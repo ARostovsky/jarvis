@@ -4,6 +4,38 @@ Voice input is an optional push-to-talk feature. A mic button next to SEND recor
 
 This page is the reference for voice: use, setup, configuration and internals. [USAGE.md](USAGE.md) only points here.
 
+## See it in action
+
+Hold, talk, let go. Jarvis does the rest.
+
+![Hold the mic, speak, release: the sentence is sent and Jarvis starts two agents](screenshots/voice/hold-to-talk.gif)
+
+1. **One button.** A MIC button sits next to SEND. Hold it (or `Ctrl+Space`, or `Alt+V`) and speak.
+
+   ![The MIC button next to SEND](screenshots/voice/01-mic-button.png)
+
+2. **Live meter.** The button turns red and a strip shows the time: `release sends`.
+
+   ![Recording: red MIC button and a timer strip](screenshots/voice/02-recording.png)
+
+3. **Local transcription.** Let go: Whisper runs on your own machine and turns the audio into text.
+
+   ![Transcribing, Esc discards](screenshots/voice/03-transcribing.png)
+
+4. **Spoken goal in, team out.** The text goes to Jarvis like a typed message. Jarvis splits the job and starts agents.
+
+   ![Two agents working after a spoken request](screenshots/voice/04-agents-working.png)
+
+5. **Report back.** When the agents are done, Jarvis tells you what they did.
+
+   ![Jarvis reports that both agents finished](screenshots/voice/05-report.png)
+
+6. **Changed your mind?** Drag the pointer away from the button and let go: nothing is sent.
+
+   ![Dragging away cancels the recording](screenshots/voice/06-cancel-by-dragging.png)
+
+*The pictures are real screenshots of Jarvis, recorded headless on an isolated instance with a stubbed microphone and a stubbed Whisper (the spoken sentence is fixed) and scripted agents, so no audio device, model or API is used.*
+
 ## Contents
 
 - [How it works](#how-it-works)

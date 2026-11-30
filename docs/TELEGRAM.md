@@ -2,6 +2,38 @@
 
 This file is the one place for everything about the Telegram bridge that you need as a user (off by default, turned on with `JARVIS_TELEGRAM`): what it does, how to set it up, every setting, how it behaves, what it protects and where it stops. For the design, invariants and code map see [Telegram bridge](ARCHITECTURE.md#telegram-bridge) in the technical documentation.
 
+## See it in action
+
+Your phone is a second window to Jarvis: one topic per workspace, replies as chat messages.
+
+![A chat in a workspace topic: a task, the eyes reaction, and Jarvis's replies](screenshots/telegram/chat.gif)
+
+1. **One topic per workspace.** The bridge makes a topic for every workspace in your private group.
+
+   ![The group with a topic for each workspace](screenshots/telegram/01-topics.png)
+
+2. **`/help` in General** lists the topics.
+
+   ![The /help answer in the General topic](screenshots/telegram/02-help.png)
+
+3. **Write a task in a topic.** 👀 means Jarvis got it. Jarvis answers in the same topic.
+
+   ![A task, the eyes reaction and Jarvis's answer](screenshots/telegram/03-task.png)
+
+4. **The same moment in the web UI.** The agents that Jarvis started appear on the map; the message from the phone is in the log like a typed one.
+
+   ![The web UI while the agents work on the task from the phone](screenshots/telegram/04-jarvis-web-ui.png)
+
+5. **Ask for status.** Jarvis answers with formatted text.
+
+   ![A status question and its answer](screenshots/telegram/05-status.png)
+
+6. **The report arrives on its own.** Bold, lists and code are shown formatted.
+
+   ![The final report in the topic](screenshots/telegram/06-report.png)
+
+*Jarvis has no Telegram window of its own, so the chat pictures are a mock Telegram client drawing the messages that the real bridge sent (real Jarvis, scripted agents, fake Telegram server, no API). The texts, order and formatting are the bridge's own; avatars, clock times and the typing indicator are made up. The web UI picture is a real screenshot.*
+
 ## Contents
 
 - [What it does](#what-it-does)
