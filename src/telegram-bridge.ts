@@ -451,6 +451,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
           // Close only when Telegram refuses the delete for good (rights); a 429, a network error, a 5xx or a timeout is retried as a delete, else a glitch would leave the topic closed forever.
           if (quit.signal.aborted || !(e instanceof TgError) || (e.code !== 400 && e.code !== 403) || GONE.test(e.message)) throw e;
           await tg('closeForumTopic', args, 30_000, quit.signal);
+          log(`topic of ${ws} closed, not deleted (${e.message}): the bot needs the can_manage_topics and can_delete_messages admin rights to delete topics`);
         }
         delete state.pending[ws];
       } catch (e) {
@@ -475,9 +476,17 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   }
 
   // Workspaces to topics; a new workspace gets a topic.
+  let swept = false; // the start sweep ran once with a usable list
   async function sync() {
     const answer = await jarvis('/workspaces');
     const list: { id: string; name: string }[] = answer?.workspaces ?? [];
+    // Only an answer with a real workspace list counts as proof of absence; a malformed one retires nothing.
+    const complete = Array.isArray(answer?.workspaces);
+    // Start sweep: every stored topic of a workspace that is not active is retired at once, not after ABSENT_SYNCS. An empty list next to stored topics looks like a wrong data dir, so it waits for the absent path.
+    if (complete && !swept && (list.length || !Object.keys(state.topics).length)) {
+      swept = true;
+      for (const ws of Object.keys(state.topics)) if (!list.some((w) => w.id === ws)) retire(ws);
+    }
     for (const a of (answer?.archived ?? []) as { id: string }[]) {
       if (quit.signal.aborted) return;
       if (state.topics[a.id] && !list.some((w) => w.id === a.id)) retire(a.id);
@@ -490,11 +499,11 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
       if (!readers.has(w.id)) { const c = new AbortController(); readers.set(w.id, c); const sig = AbortSignal.any([quit.signal, c.signal]); void follow(w.id, sig).finally(() => { if (readers.get(w.id) === c) readers.delete(w.id); }); }
     }
     for (const ws of readers.keys()) if (!ids.has(ws)) unfollow(ws);
-    // A workspace that stays away for several syncs in a row is gone (deleted or archived): its topic, cursor go. One bad answer does not wipe the map.
-    for (const ws of Object.keys(state.topics)) {
+    // A workspace that stays away for several syncs in a row is gone (deleted or archived): its topic goes to the pending list and its cursor is dropped. One bad answer does not wipe the map.
+    if (complete) for (const ws of Object.keys(state.topics)) {
       if (ids.has(ws)) { absent.delete(ws); continue; }
       const n = (absent.get(ws) ?? 0) + 1;
-      if (n >= ABSENT_SYNCS) { absent.delete(ws); forget(ws); } else absent.set(ws, n);
+      if (n >= ABSENT_SYNCS) { absent.delete(ws); retire(ws); } else absent.set(ws, n);
     }
   }
   // `kick` (the server's `archived` event) ends the wait of the sync loop at once; kicks that come during a sync merge into one more run.

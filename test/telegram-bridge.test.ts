@@ -69,12 +69,13 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
   const streams = new Map<string, ServerResponse[]>();
   let connects = 0, lists = 0;
   let gate: Promise<void> = Promise.resolve();
-  const flags = { failSay: false };
+  const flags = { failSay: false, list: 'ok' as 'ok' | 'fail' | 'bad' }; // list: how /workspaces answers (500, or 200 without a workspace list)
   let clock = 1;
   const history = new Map<string, object[]>(); // what the real server replays before `ready`; events carry `at` like the real ones
   const hist = (ws: string) => history.get(ws) ?? (history.set(ws, [{ type: 'text', agentId: 'arbiter', text: `OLD ${ws}`, at: clock++ }]), history.get(ws)!);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
+    if (url.pathname === '/workspaces' && flags.list !== 'ok') return lists++, void res.writeHead(flags.list === 'fail' ? 500 : 200, { 'content-type': 'application/json' }).end('{}');
     if (url.pathname === '/workspaces') return lists++, void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ workspaces: wss, archived }));
     if (url.pathname === '/events') {
       connects++;
@@ -95,7 +96,7 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
   const drop = (ws: string) => { streams.get(ws)?.forEach((r) => r.destroy()); streams.delete(ws); };
   const hold = () => { let open!: () => void; gate = new Promise<void>((r) => { open = r; }); return open; };
   const ping = (ws: string) => streams.get(ws)?.forEach((r) => r.write(': ping\n\n'));
-  return { server, says, emit, text, drop, hold, ping, history, lists: () => lists, connects: () => connects, set failSay(v: boolean) { flags.failSay = v; } };
+  return { server, says, emit, text, drop, hold, ping, history, lists: () => lists, connects: () => connects, set failSay(v: boolean) { flags.failSay = v; }, set list(v: 'ok' | 'fail' | 'bad') { flags.list = v; } };
 }
 
 async function setup(wss = [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }], o: { forum?: boolean; state?: string; archived?: { id: string }[] } = {}) {
@@ -1143,4 +1144,56 @@ test('mdToHtml: nesting, flanking, tables, bare URLs and fences', () => {
   assert.equal(wellFormed('<b>x</i>'), false);
   assert.equal(wellFormed('<b>x</b> &lt; <code>a</code>'), true);
   assert.equal(wellFormed('a < b'), false);
+});
+
+test('a workspace missing from both lists for several syncs has its topic removed in Telegram, not just forgotten', async () => {
+  const wss = [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }];
+  const s = await setup(wss);
+  const b = await startBridge({ ...s.cfg, syncMs: 100 });
+  await until(() => !!topicOf(s.t, 'Two'));
+  wss.pop(); // deleted: in neither list
+  await until(() => calls(s.t, 'deleteForumTopic').length === 1);
+  assert.deepEqual(calls(s.t, 'deleteForumTopic')[0].params, { chat_id: CHAT, message_thread_id: 102 });
+  await until(() => !stateOf(s.cfg).pending.w2);
+  assert.equal(stateOf(s.cfg).topics.w2, undefined);
+  assert.equal(stateOf(s.cfg).topics.w1, 101);
+  await b.stop();
+  await s.end();
+});
+
+test('start sweep: stored topics of workspaces that are not active are removed on the first sync; active ones stay', async () => {
+  const s = await setup([{ id: 'live', name: 'Live' }], { archived: [{ id: 'old' }] });
+  writeFileSync(s.cfg.stateFile, JSON.stringify({ chat: CHAT, offset: 0, topics: { live: 7, old: 8, gone: 9 }, cursors: {}, pending: {} }));
+  const b = await startBridge({ ...s.cfg, syncMs: 600_000 }); // the absent path (3 syncs) cannot be what removes them
+  await until(() => calls(s.t, 'deleteForumTopic').length === 2);
+  assert.deepEqual(calls(s.t, 'deleteForumTopic').map((c) => c.params.message_thread_id).sort(), [8, 9]);
+  await until(() => !stateOf(s.cfg).pending.old && !stateOf(s.cfg).pending.gone);
+  assert.deepEqual(stateOf(s.cfg).topics, { live: 7 });
+  await b.stop();
+  await s.end();
+});
+
+test('a failed or malformed workspace list removes nothing, however often it repeats; a closed topic logs the missing rights', async () => {
+  const s = await setup([{ id: 'live', name: 'Live' }]);
+  writeFileSync(s.cfg.stateFile, JSON.stringify({ chat: CHAT, offset: 0, topics: { live: 7, other: 8 }, cursors: {}, pending: {} }));
+  const logs: string[] = [], orig = console.error;
+  console.error = (...a: unknown[]) => { logs.push(a.join(' ')); };
+  try {
+    s.j.list = 'fail';
+    const b = await startBridge({ ...s.cfg, syncMs: 50 });
+    await until(() => s.j.lists() >= 6);
+    s.j.list = 'bad';
+    const n = s.j.lists();
+    await until(() => s.j.lists() >= n + 6);
+    assert.equal(calls(s.t, 'deleteForumTopic').length + calls(s.t, 'closeForumTopic').length, 0);
+    assert.deepEqual(stateOf(s.cfg).topics, { live: 7, other: 8 });
+    fail(s.t, 'deleteForumTopic', 'Bad Request: not enough rights');
+    s.j.list = 'ok'; // a good list: 'other' is not active
+    await until(() => calls(s.t, 'closeForumTopic').length === 1);
+    assert.equal(calls(s.t, 'closeForumTopic')[0].params.message_thread_id, 8);
+    await until(() => logs.some((l) => /can_manage_topics.*can_delete_messages/.test(l)));
+    assert.ok(logs.every((l) => !l.includes(TOKEN)));
+    await b.stop();
+  } finally { console.error = orig; }
+  await s.end();
 });
