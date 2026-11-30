@@ -1466,3 +1466,19 @@ test('notes may not contain the project; names with invisible or direction chara
   for (const bad of ['a\u202eb', 'a\u200bb', 'a\u0085b', 'a\u2066b', 'a\ufeffb', 'a\u2028b', 'a\u2029b', 'a\u061cb', 'a\u00adb', 'a\u2062b', 'a\u{e0041}b', 'a\u3164b', 'a\u115fb', 'a\u1160b']) assert.match(await g.say(`/new ${bad}`), /invisible or direction/, JSON.stringify(bad));
   assert.equal(g.s.j.creates.length, 0);
 });
+
+test('the / menu is set for the group at start; a refused setMyCommands only logs', async () => {
+  const s = await setup([]);
+  const b = await startBridge(s.cfg);
+  const c = s.t.calls.find((x) => x.method === 'setMyCommands')!;
+  assert.deepEqual(c.params, { commands: [{ command: 'help', description: 'List topics and commands' }, { command: 'status', description: 'Workspaces, cost, Claude status' }, { command: 'new', description: 'Create a workspace' }], scope: { type: 'chat', chat_id: CHAT } });
+  await b.stop();
+  await s.end();
+  const f = await setup([]);
+  f.t.failNext.push({ code: 400, description: 'Bad Request: nope', method: 'setMyCommands' });
+  const b2 = await startBridge(f.cfg);
+  f.t.updates.push(f.t.msg('/help'));
+  await until(() => f.t.msgs().length === 1);
+  await b2.stop();
+  await f.end();
+});

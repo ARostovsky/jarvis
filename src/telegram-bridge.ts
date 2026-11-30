@@ -353,6 +353,9 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     throw e;
   }
 
+  // The `/` menu of the group. Best effort: a refusal costs only the menu.
+  await tg('setMyCommands', { commands: [{ command: 'help', description: 'List topics and commands' }, { command: 'status', description: 'Workspaces, cost, Claude status' }, { command: 'new', description: 'Create a workspace' }], scope: { type: 'chat', chat_id: cfg.chat } }).catch((e) => log('setMyCommands failed:', (e as Error).message));
+
   // One queue for the whole group, one send per `gapMs` (Telegram allows about 20 messages a minute in a group). Live text goes first; the backfill of a new workspace goes out only when no live chunk waits, and while a workspace has backfill waiting its live text queues behind it, so a topic stays in order. Each lane serves the workspaces round-robin, so a noisy one cannot starve the others.
   type Item = { thread?: number; text: string; ws: string; replyTo?: number };
   const lanes = { live: new Map<string, Item[]>(), backfill: new Map<string, Item[]>() };
