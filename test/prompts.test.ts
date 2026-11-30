@@ -10,7 +10,7 @@ const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await 
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../src/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
-  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Do not run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
+  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Do not run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
 });
@@ -36,20 +36,25 @@ test('notes paragraph, save turn and agent report prompt carry the verification 
   const wsDir = '/n/workspaces/w-ab12';
   const p = arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, wsDir);
   for (const s of [
+    "At session start and after a reset, treat every '[ ]' item as not verified: keep its '[ ]' state, and verify it before you report or act on it. Never drop an item you did not verify, unless the user says it is done.",
+    "pass only the sections it needs by path and heading (for example 'read /n/CLAUDE.md, section Voice'), never 'read all notes files' or the whole notes folder",
+    'invoke the skill "jarvis-skills:notes"',
+    'Never list a \'[~]\' item in an "Anything left?" answer unless the current goal cannot continue without it or the user asks about it.',
+    'Before you read or edit open-items.md, the journal, README.md, CLAUDE.md, access.md or decisions.md in the notes folder, answer "anything left?", when the user says an item is done, and when a goal is done',
+  ]) assert.ok(p.includes(s), s);
+  const skills = readFileSync(join(import.meta.dirname, '..', 'plugins', 'jarvis-skills', 'skills', 'notes', 'SKILL.md'), 'utf8');
+  for (const s of [
     "Date every open item. Write what the user did in the journal, in past tense with its source ('user said on <DD-MM-YYYY>: pushed'). Never keep it as an open item.",
     "Do not re-check a '[~]' item unless you list it.",
-    "in that same turn remove it from open-items.md and write one line in today's journal, /n/workspaces/w-ab12/journal/YYYY-MM-DD.md: 'user said on <DD-MM-YYYY>: pushed'.",
+    "in that same turn remove it from open-items.md and write one line in today's journal, journal/YYYY-MM-DD.md in your own files folder: 'user said on <DD-MM-YYYY>: pushed'.",
     'Never list a \'[~]\' item in an "Anything left?" answer, not even as "parked" or "waiting on you", and do not say that you left it out. List it only if the current goal cannot continue without it, or the user asks about it;',
     "When you remove a '[x]' line, keep one dated journal line per removed item.",
-    "At session start and after a reset, treat every '[ ]' item as not verified: keep its '[ ]' state, and verify it before you report or act on it. Never drop an item you did not verify, unless the user says it is done.",
     'Do not re-check a verified fact that cannot change (a sha is in origin/main, a branch is deleted). Re-check a fact that can change (push state, worktrees, a running service) before you report it.',
     'Add a line only if it is durable, project-wide and prevents a mistake that would repeat',
     'First merge it into or replace an existing line. Never add one-off incident, run or PR details: they go to decisions.md or the journal.',
     'Keep CLAUDE.md small, about 40 lines or 6 KB; when it is over that, shorten or delete lines before you add one.',
     'README.md and access.md stay under about 10 KB, decisions.md is append-only but nobody reads it in full.',
-    'never paste long notes into these files: long material goes to the journal or a dedicated file under /n',
-    "pass only the sections it needs by path and heading (for example 'read /n/CLAUDE.md, section Voice'), never 'read all notes files' or the whole notes folder",
-  ]) assert.ok(p.includes(s), s);
+  ]) assert.ok(skills.includes(s), s);
   for (const kind of ['forced', 'auto'] as const) assert.ok(saveTurnText(kind, wsDir, 160_000).includes(OPEN_ITEMS_FORMAT));
 });
 
@@ -108,6 +113,6 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const { offerRules } = await import('../src/jobs-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
-  assert.ok(names.size >= 2, [...names].join(','));
+  assert.ok(names.size >= 3, [...names].join(','));
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
