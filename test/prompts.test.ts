@@ -15,8 +15,9 @@ test('arbiter prompt: verify claims, read truncated reports, check evidence befo
   }
 });
 
-test('arbiter prompt: voice dictionary words go through voice_vocab, spelled as the user wrote them', () => {
-  assert.ok(ARBITER_PROMPT.includes('call voice_vocab, if you have it, and write the word exactly as the user spelled it'));
+test('voice dictionary words: the voice_vocab tool description carries the rule, not the prompt', () => {
+  assert.ok(readFileSync(join(import.meta.dirname, '..', 'src', 'agents.ts'), 'utf8').includes('Write each word exactly as the user spelled it.'));
+  assert.ok(!ARBITER_PROMPT.includes('voice_vocab'));
 });
 
 test('capReport marks a cut report loudly and leaves a short one alone', () => {
