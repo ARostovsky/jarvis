@@ -95,10 +95,10 @@ test('arbiter prompt: files for the user are absolute paths in backticks, copied
   }
 });
 
-test('arbiter prompt: git housekeeping goes to one reused git-ops agent whose id is kept in status.md', () => {
-  for (const s of ['one long-lived agent named "git-ops"', 'model sonnet, effort low, repo = the project', 'do not spawn a new agent per merge', 'Record its id in status.md']) {
-    assert.ok(ARBITER_PROMPT.includes(s), s);
-  }
+test('arbiter prompt: git housekeeping goes through the gitops skill to one reused git-ops agent whose id is kept in status.md', () => {
+  assert.ok(ARBITER_PROMPT.includes('invoke the skill "jarvis-skills:gitops"'));
+  const skill = readFileSync(join(import.meta.dirname, '..', 'plugins', 'jarvis-skills', 'skills', 'gitops', 'SKILL.md'), 'utf8');
+  for (const s of ['named "git-ops"', 'model sonnet, effort low, repo = the project', 'Do not spawn a new agent per task', 'Record its id in status.md', 'No push without the user\'s explicit word', 'backup branch']) assert.ok(skill.includes(s), s);
 });
 
 test('every skill a prompt names ships in the jarvis-skills plugin', async () => {
@@ -108,6 +108,6 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const { offerRules } = await import('../src/jobs-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
-  assert.ok(names.size >= 1, [...names].join(','));
+  assert.ok(names.size >= 2, [...names].join(','));
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
