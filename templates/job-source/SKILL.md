@@ -1,6 +1,6 @@
 ---
 name: job-source
-description: Build a job source for a kind of long job (CI runs, Kubernetes jobs, training, deploys, pipeline runs): a small deterministic, read-only program that prints job status as JSON, so Jarvis shows it in a panel above its chat and nobody (no person, no model) has to poll it. Use when asked to "make a status view / job source for X" or to stop checking a job by hand.
+description: 'Build a job source for a kind of long job (CI runs, Kubernetes jobs, training, deploys, pipeline runs): a small deterministic, read-only program that prints job status as JSON, so Jarvis shows it in a panel above its chat and nobody (no person, no model) has to poll it. Use when asked to "make a status view / job source for X" or to stop checking a job by hand.'
 ---
 
 # Build a job source
