@@ -1,7 +1,8 @@
-// Telegram bridge: a separate, dependency-free process that is a loopback client of Jarvis (POST /say, GET /events, GET /workspaces) and a long-polling Telegram bot. It opens no listener.
+// Telegram bridge: a separate, dependency-free process that is a loopback client of Jarvis (POST /say, POST /workspaces, POST /intent/create, GET /events, GET /workspaces, GET /health) and a long-polling Telegram bot. It opens no listener.
 // The chat is a forum supergroup: one topic per workspace. Run it with `npm run telegram` (`--pair` prints the chat and sender ids once and exits).
-import { dirname, join } from 'node:path';
-import { chmodSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { localEnvFile, loadLocalEnv } from './local-env.ts';
 import { dataDir } from './tmpguard.ts';
 import { LOCK_EXIT } from './telegram-autostart.ts';
@@ -13,6 +14,7 @@ export type Cfg = {
   retryTotalMs?: number; // how long one message part is retried before it is dropped (default 60 s)
   drainMs?: number; // how long stop() waits for queued text to be sent (default 5 s)
   conflictMs?: number; // how long a 409 from getUpdates is retried before the bridge gives up (default 90 s)
+  home?: string; // paths of a workspace created from the General topic must lie inside it (default: the home folder)
   backfill: number; // events forwarded from the history of a workspace seen for the first time (Infinity: all)
 };
 
@@ -58,6 +60,48 @@ export function configFromEnv(env: NodeJS.ProcessEnv, pairing = false): Cfg {
     backfill: backfill(env.TELEGRAM_BACKFILL),
   };
 }
+
+// General-topic commands. Every value here is typed by the user or produced by a model, so nothing is trusted until it passed these checks.
+const NAME_MAX = 64;
+const USAGE = 'I can create a workspace: `/new <name> project=<absolute path> notes=<absolute path>` (project and notes are optional), or just say it in words. `/status` shows the workspaces and the Claude status. Nothing else is done from here.';
+export type NewSpec = { name: string; project?: string; notes?: string };
+
+// `/new My name project=/abs/path notes="/abs/with space"`: the name is what is left after the two key=value pairs are taken out. Quotes are allowed around any value.
+export function parseNew(text: string): NewSpec | { error: string } {
+  const rest = text.replace(/^\/new(@\w+)?/i, '');
+  const spec: Record<string, string> = {};
+  let dup = '';
+  const name = rest.replace(/(?:^|\s)(project|notes)=("[^"]*"|'[^']*'|\S*)/gi, (_m, k: string, v: string) => { k = k.toLowerCase(); if (k in spec) dup = k; spec[k] = v.replace(/^(["'])(.*)\1$/, '$2'); return ' '; }).trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+  if (dup) return { error: `${dup}= given twice` };
+  const bad = nameError(name);
+  if (bad) return { error: bad };
+  return { name, ...(spec.project !== undefined && { project: spec.project }), ...(spec.notes !== undefined && { notes: spec.notes }) };
+}
+const nameError = (name: string) => !name ? 'the name is empty' : name.length > NAME_MAX ? `the name is longer than ${NAME_MAX} characters` : /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u3164\u115f\u1160]/u.test(name) ? 'the name has control, invisible or direction characters' : '';
+
+// An absolute path with no `..` that lies strictly inside `home` once symlinks are resolved (the part that does not exist yet is checked through its nearest existing parent). Returns the resolved path, or the reason.
+export function checkPath(what: string, p: string, home: string, mustBeDir: boolean): { path: string } | { error: string } {
+  if (!p) return { error: `${what}: empty path` };
+  if (/[\u0000-\u001f\u007f]/.test(p)) return { error: `${what}: the path has control characters` };
+  if (!isAbsolute(p)) return { error: `${what}: the path must be absolute` };
+  if (p.split('/').includes('..')) return { error: `${what}: the path must not contain ..` };
+  let real: string;
+  try {
+    const abs = resolve(p), tail: string[] = [];
+    let base = abs;
+    for (;;) { try { real = realpathSync(base); break; } catch (e) { const up = dirname(base); if (up === base) throw e; tail.unshift(base.slice(up.length + 1)); base = up; } }
+    real = join(real, ...tail);
+  } catch { return { error: `${what}: cannot resolve the path` }; }
+  let h: string;
+  try { h = realpathSync(home); } catch { return { error: `${what}: the home folder is not readable` }; }
+  if (!real.startsWith(h + sep)) return { error: `${what}: the path must be inside the home folder` };
+  if (mustBeDir) { try { if (!statSync(real).isDirectory()) return { error: `${what}: not a folder` }; } catch { return { error: `${what}: the folder does not exist` }; } }
+  else { try { if (!statSync(real).isDirectory()) return { error: `${what}: exists and is not a folder` }; } catch { /* the server makes it */ } }
+  return { path: real };
+}
+// `~` and `~/x` mean the home folder; spliced as text, so a `..` after it is still seen by checkPath.
+export const tilde = (p: string, home: string) => p === '~' ? home : p.startsWith('~/') ? `${home}/${p.slice(2)}` : p;
+const code = (s: string) => `\`${s.replace(/`/g, "'")}\``;
 
 // Markdown pieces are cut at MD_LIMIT so that escaping and tags still fit under LIMIT; a piece whose HTML is longer anyway goes out as plain text.
 const MD_LIMIT = 3500;
@@ -267,11 +311,29 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     return j.result;
   }
 
-  async function jarvis<T = any>(path: string, body?: object): Promise<T | undefined> {
-    const signal = AbortSignal.any([quit.signal, AbortSignal.timeout(10_000)]);
+  async function jarvis<T = any>(path: string, body?: object, timeoutMs = 10_000): Promise<T | undefined> {
+    const signal = AbortSignal.any([quit.signal, AbortSignal.timeout(timeoutMs)]);
     const r = await fetch(cfg.jarvis + path, body === undefined ? { headers: { origin }, signal } : { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
-    if (!r.ok) throw new Error(`jarvis ${path.split('?')[0]}: ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(`jarvis ${path.split('?')[0]}: ${r.status}`), { detail: (await r.text().catch(() => '')).slice(0, 200) }); // detail: the reason Jarvis gave, for the user's reply, not for the log
     return r.status === 200 ? await r.json() as T : undefined;
+  }
+  // First event of Jarvis's own /health stream (then the stream is closed): what it reports about Claude, nothing else.
+  async function healthLine(): Promise<string> {
+    const ac = new AbortController(), signal = AbortSignal.any([quit.signal, ac.signal, AbortSignal.timeout(5000)]);
+    try {
+      const r = await fetch(cfg.jarvis + '/health', { headers: { origin }, signal });
+      if (!r.ok || !r.body) return 'Claude: unavailable';
+      let buf = '';
+      for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+        buf += chunk;
+        const m = /^data: (.*)$/m.exec(buf);
+        if (!m || !buf.includes('\n\n')) continue;
+        const h = JSON.parse(m[1]);
+        const inc = (Array.isArray(h.incidents) ? h.incidents : []).slice(0, 3).map((i: unknown) => String(i).slice(0, 100));
+        return `Claude: ${String(h.level).slice(0, 20)}${h.description ? ` - ${String(h.description).slice(0, 100)}` : ''}${inc.length ? `\nIncidents: ${inc.join('; ')}` : ''}`;
+      }
+    } catch { /* below */ } finally { ac.abort(); }
+    return 'Claude: unavailable';
   }
 
   // Topic map and update offset survive a restart.
@@ -292,7 +354,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   }
 
   // One queue for the whole group, one send per `gapMs` (Telegram allows about 20 messages a minute in a group). Live text goes first; the backfill of a new workspace goes out only when no live chunk waits, and while a workspace has backfill waiting its live text queues behind it, so a topic stays in order. Each lane serves the workspaces round-robin, so a noisy one cannot starve the others.
-  type Item = { thread?: number; text: string; ws: string };
+  type Item = { thread?: number; text: string; ws: string; replyTo?: number };
   const lanes = { live: new Map<string, Item[]>(), backfill: new Map<string, Item[]>() };
   let pumping: Promise<void> = Promise.resolve(), busy = false, last = 0; // last: end of the latest send attempt
   const pending = () => Object.values(lanes).some((l) => l.size);
@@ -325,14 +387,14 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     })();
   }
   // 429 waits retry_after; a network error (no HTTP status) and a 5xx wait 1 s, 2 s, 4 s ... with some jitter; all stop after `retryTotalMs`.
-  async function sendChunk({ thread, text, ws }: Item) {
+  async function sendChunk({ thread, text, ws, replyTo }: Item) {
     const t0 = Date.now();
     let plain = false;
     for (let tries = 0; ; tries++) {
       if (stop.signal.aborted) throw new TgError('sendMessage: stopped before it was sent');
       try {
         const html = plain ? '' : mdToHtml(text);
-        await tg('sendMessage', { chat_id: cfg.chat, ...(html && html.length <= LIMIT && wellFormed(html) ? { text: html, parse_mode: 'HTML' } : { text }), ...(thread && { message_thread_id: thread }) });
+        await tg('sendMessage', { chat_id: cfg.chat, ...(html && html.length <= LIMIT && wellFormed(html) ? { text: html, parse_mode: 'HTML' } : { text }), ...(thread && { message_thread_id: thread }), ...(replyTo && { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }) });
         return;
       } catch (e) {
         if (!plain && e instanceof TgError && /can't parse entities/i.test(e.message)) { plain = true; continue; } // Telegram refused the markup: the original Markdown goes out as plain text
@@ -344,10 +406,10 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
       }
     }
   }
-  function send(thread: number | undefined, text: string, ws = '', lane: keyof typeof lanes = 'live') {
+  function send(thread: number | undefined, text: string, ws = '', lane: keyof typeof lanes = 'live', replyTo?: number) {
     if (lanes.backfill.has(ws)) lane = 'backfill';
     const q = lanes[lane].get(ws) ?? [];
-    for (const p of split(text, MD_LIMIT)) q.push({ thread, text: p, ws });
+    for (const p of split(text, MD_LIMIT)) q.push({ thread, text: p, ws, replyTo });
     if (q.length) { lanes[lane].set(ws, q); pump(); }
   }
 
@@ -535,18 +597,74 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
       } finally { reactWaiting--; }
     });
   }
+  // The General topic: three commands and a model-read create request, nothing else. Replies go through the send queue.
+  const recent: Record<'create' | 'intent' | 'status', number[]> = { create: [], intent: [], status: [] };
+  const limited = (k: 'create' | 'intent' | 'status', max: number) => { const now = Date.now(), l = recent[k]; while (l.length && now - l[0] > 60_000) l.shift(); if (l.length >= max) return true; l.push(now); return false; };
+  const reply = (text: string, to?: number) => send(undefined, text, '', 'live', to); // to: the user's message this answers (free text, whose reply may come late)
+  async function listed(): Promise<{ id: string; name: string }[] | undefined> {
+    const a = await jarvis('/workspaces').catch(() => undefined);
+    return Array.isArray(a?.workspaces) ? [...a.workspaces, ...(Array.isArray(a.archived) ? a.archived : [])] : undefined;
+  }
+  async function status() {
+    const [a, health] = await Promise.all([jarvis('/workspaces').catch(() => undefined), healthLine()]);
+    const list: any[] | undefined = Array.isArray(a?.workspaces) ? a.workspaces : undefined;
+    const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
+    const lines = list ? list.map((w) => { const r = num(w.running), q = num(w.waiting); return `- ${code(String(w.name ?? w.id))}: ${[r && `running ${r}`, q && `waiting ${q}`].filter(Boolean).join(', ') || 'idle'}, $${num(w.costUsd).toFixed(2)}`; }) : ['Workspaces: unavailable'];
+    const total = list ? `\nTotal: $${list.reduce((n, w) => n + num(w.costUsd), 0).toFixed(2)}` : '';
+    reply(`${lines.join('\n') || '(no workspaces)'}${total}\n${health}`);
+  }
+  // One creation at a time: the name check and the POST of the next one must not interleave with this one.
+  let creating: Promise<void> = Promise.resolve();
+  const create = (spec: NewSpec, to?: number) => (creating = creating.then(() => createNow(spec, to)).catch((e) => log('create failed:', (e as Error).message)));
+  async function createNow(spec: NewSpec, to?: number) {
+    const re = (t: string) => reply(t, to);
+    const home = cfg.home ?? homedir();
+    const bad = nameError(spec.name);
+    const project = spec.project === undefined ? undefined : checkPath('project', tilde(spec.project, home), home, true);
+    const notes = spec.notes === undefined ? undefined : checkPath('notes', tilde(spec.notes, home), home, false);
+    const err = bad || (project && 'error' in project && project.error) || (notes && 'error' in notes && notes.error) || (project && notes && 'path' in project && 'path' in notes && project.path === notes.path && 'notes: must not be the project folder') || (project && notes && 'path' in project && 'path' in notes && project.path.startsWith(notes.path + sep) && 'notes: must not contain the project folder');
+    if (err) return re(`Not created: ${err}`);
+    const known = await listed();
+    if (!known) return re('Not created: Jarvis did not answer.');
+    if (known.some((w) => String(w.name).trim().toLowerCase() === spec.name.toLowerCase())) return re(`Not created: a workspace named ${code(spec.name)} exists already.`);
+    if (limited('create', 5)) return re('Not created: at most 5 workspaces a minute.');
+    try {
+      const w = await jarvis('/workspaces', { name: spec.name, ...(project && 'path' in project && { project: project.path }), ...(notes && 'path' in notes && { notes: notes.path }) });
+      re(`Created workspace ${code(String(w?.name ?? spec.name))} (${code(String(w?.id ?? '?'))}). Its topic appears within ${Math.round(cfg.syncMs / 1000)} s.`);
+    } catch (e) { log('create failed:', (e as Error).message); re('detail' in (e as object) ? `Not created: ${(e as any).detail || 'Jarvis refused.'}` : 'Result unknown (Jarvis did not answer in time): check /status.'); } // no HTTP answer: the workspace may exist
+  }
+  const inflight = new Set<Promise<void>>(); // free-text requests being read
+  async function general(m: any) {
+    const text: string = m.text.trim();
+    const cmd = /^\/(\w+)(?:@\w+)?(?:\s|$)/.exec(text)?.[1]?.toLowerCase();
+    if (cmd === 'help') {
+      const fresh = (await jarvis('/workspaces').catch(() => undefined))?.workspaces as { id: string; name: string }[] | undefined;
+      const names = new Map<string, string>((fresh ?? []).map((w) => [w.id, w.name]));
+      const lines = Object.keys(state.topics).filter((ws) => !fresh || names.has(ws)).map((ws) => `- ${names.get(ws) ?? ws}`); // not the ones Jarvis no longer has
+      return reply(`Write in a workspace topic to talk to its Jarvis.\nTopics:\n${lines.join('\n') || '(none yet)'}\n\n${USAGE}`);
+    }
+    if (cmd === 'status') return limited('status', 10) ? reply('Too many requests, wait a minute.') : await status();
+    if (cmd === 'new') {
+      react(m.message_id);
+      const spec = parseNew(text);
+      return 'error' in spec ? reply(`Not created: ${spec.error}\n${USAGE}`) : await create(spec);
+    }
+    if (cmd || !text) return reply(USAGE);
+    // Free text: one model turn extracts a request; the answer goes through the same checks as /new. It runs beside the poll loop (the call takes up to 45 s); the cap is taken here, before the first await.
+    react(m.message_id);
+    if (limited('intent', 10)) return reply('Too many requests, wait a minute.', m.message_id);
+    const job = (async () => {
+      let intent: any;
+      try { intent = await jarvis('/intent/create', { text }, 45_000); } catch (e) { if (!quit.signal.aborted) { log('intent failed:', (e as Error).message); reply(`I could not read that.\n${USAGE}`, m.message_id); } return; }
+      if (intent?.create !== true || typeof intent.name !== 'string') return reply(USAGE, m.message_id);
+      await create({ name: intent.name.trim(), ...(typeof intent.project === 'string' && { project: intent.project }), ...(typeof intent.notes === 'string' && { notes: intent.notes }) }, m.message_id);
+    })().catch((e) => log('free text failed:', (e as Error).message)).finally(() => inflight.delete(job));
+    inflight.add(job);
+  }
   async function onMessage(m: any) {
     if (!accept(m)) return;
     const thread: number | undefined = m.message_thread_id;
-    if (!thread) {
-      if (/^\/help(@\w+)?(\s|$)/.test(m.text)) {
-        const fresh = (await jarvis('/workspaces').catch(() => undefined))?.workspaces as { id: string; name: string }[] | undefined;
-        const names = new Map<string, string>((fresh ?? []).map((w) => [w.id, w.name]));
-        const lines = Object.keys(state.topics).filter((ws) => !fresh || names.has(ws)).map((ws) => `- ${names.get(ws) ?? ws}`); // not the ones Jarvis no longer has
-        send(undefined, `Write in a workspace topic to talk to its Jarvis.\nTopics:\n${lines.join('\n') || '(none yet)'}`);
-      }
-      return;
-    }
+    if (!thread) return void await general(m);
     const ws = Object.keys(state.topics).find((k) => state.topics[k] === thread);
     if (!ws) return;
     try { await jarvis('/say', { ws, text: m.text }); } catch (e) { log('say failed:', (e as Error).message); send(thread, 'Jarvis did not take the message.', ws); return; } // straight to Jarvis, not through the send queue
@@ -562,6 +680,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
         const ups: any[] = await tg('getUpdates', { offset: state.offset, timeout: 50, allowed_updates: ['message'] }, 65_000, quit.signal);
         delay = 1000; conflictSince = undefined; conflicts = 0;
         for (const u of ups) {
+          if (quit.signal.aborted) break;
           state.offset = u.update_id + 1;
           save(); // before the work: a crash in the middle drops this update (at most once) instead of running it twice
           try { await onMessage(u.message); } catch (e) { log('update failed:', (e as Error).message); }
@@ -588,7 +707,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   let closed: Promise<void> | undefined;
   const shutdown = () => closed ??= (async () => {
     quit.abort();
-    await Promise.allSettled([pollLoop, syncLoop, reacting]);
+    await Promise.allSettled([pollLoop, syncLoop, reacting, ...inflight]);
     for (const ws of [...bursts.keys()]) flush(ws); // text still waiting for its debounce goes out now
     const t = setTimeout(() => stop.abort(), cfg.drainMs ?? 5000);
     await pumping; // the queue ends by itself when the stop signal aborts a send in flight
