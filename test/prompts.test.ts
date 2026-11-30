@@ -113,6 +113,6 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const { offerRules } = await import('../src/jobs-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
-  assert.ok(names.size >= 3, [...names].join(','));
+  assert.ok(names.size >= 5, [...names].join(','));
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });

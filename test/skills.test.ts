@@ -9,7 +9,7 @@ const skills = join(base, 'plugins', 'jarvis-skills', 'skills');
 const files = [join(base, 'templates', 'job-source', 'SKILL.md'), ...readdirSync(skills).map((n) => join(skills, n, 'SKILL.md'))];
 
 test('every SKILL.md has frontmatter on line 1 with a name and a YAML-safe description', () => {
-  assert.ok(files.length >= 2);
+  assert.ok(files.length >= 6);
   for (const f of files) {
     assert.ok(existsSync(f), `${f}: a skill folder needs a SKILL.md`);
     const m = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(f, 'utf8'));
