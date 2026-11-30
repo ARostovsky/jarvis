@@ -1,16 +1,16 @@
 // Prompt rules and the report truncation marker steer the arbiter; guard their key wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-prompts-test-')); // read when agents.ts loads
-const { ARBITER_PROMPT, capReport, agentRow, readSlice } = await import('../src/agents.ts');
+const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../src/agents.ts');
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../src/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
-  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Do not run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line']) {
+  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Do not run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
 });
@@ -99,4 +99,15 @@ test('arbiter prompt: git housekeeping goes to one reused git-ops agent whose id
   for (const s of ['one long-lived agent named "git-ops"', 'model sonnet, effort low, repo = the project', 'do not spawn a new agent per merge', 'Record its id in status.md']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
+});
+
+test('every skill a prompt names ships in the jarvis-skills plugin', async () => {
+  const dir = SKILLS_PLUGIN.path;
+  assert.ok(existsSync(join(dir, '.claude-plugin', 'plugin.json')));
+  assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'jarvis-skills');
+  const { offerRules } = await import('../src/jobs-wiring.ts');
+  const texts = [ARBITER_PROMPT, offerRules('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
+  const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
+  assert.ok(names.size >= 1, [...names].join(','));
+  for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
