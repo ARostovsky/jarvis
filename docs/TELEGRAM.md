@@ -53,7 +53,7 @@ Talk to Jarvis from your phone. The bridge is a separate process (`npm run teleg
 - What you write in a topic goes to that workspace's Jarvis, as if you typed it in the web UI.
 - A 👀 on your message means: the bridge delivered it to Jarvis. It does not mean that the arbiter read or answered it.
 - Permission prompts (ALLOW / DENY) stay in the web UI, and so do alerts and the cost lines.
-- Write `/help` in the General topic to list the topics.
+- The **General** topic is a small control desk (see [General topic](#general-topic)): `/help` lists the topics, `/status` shows the workspaces and the Claude status, and `/new` (or a plain sentence) creates a workspace.
 
 The bridge talks to Jarvis only through its HTTP API on loopback and to Telegram only outbound. It opens no port, and the Jarvis server does not know it exists.
 
@@ -112,7 +112,7 @@ All settings are environment variables. The bridge reads `telegram.env` from the
 
 **What goes to Telegram.** Only the text of the arbiter. Agent-finished notices and other service lines are not sent. Texts of one workspace that come within 1.5 s are merged into one message. Markdown is shown formatted: **bold**, *italic* or _italic_, ~~strikethrough~~, `code`, fenced code blocks, links (http, https and tg only), headings (as bold), `-` and `*` lists (as •), quotes and tables (as a monospace block). Markers without a partner stay as typed, and nothing inside code is changed. Long text is split on line breaks at about 3500 characters (a code block cut by the split is closed and opened again in the next message). If Telegram refuses the formatting of a message, that message is sent again as plain text with the Markdown as written. What you typed yourself, in Telegram or in the web UI, is never repeated in the topic.
 
-**What comes from Telegram.** A text message in a topic goes to the Jarvis of that workspace. After Jarvis accepted it, the bridge puts 👀 on the message. If Jarvis did not accept it, the topic gets "Jarvis did not take the message." and there is no 👀. Messages that are not text (photos, voice, files), edited messages and messages in an unknown topic are ignored. In the General topic only `/help` is answered.
+**What comes from Telegram.** A text message in a topic goes to the Jarvis of that workspace. After Jarvis accepted it, the bridge puts 👀 on the message. If Jarvis did not accept it, the topic gets "Jarvis did not take the message." and there is no 👀. Messages that are not text (photos, voice, files), edited messages and messages in an unknown topic are ignored. In the General topic only the commands of [General topic](#general-topic) are answered; any other text gets a short usage reply.
 
 **The 👀 reaction.** It is a separate cheap call, not part of the send queue, and it never delays the message to Jarvis. Reactions go one after another; if more than 20 wait, new ones are skipped. A reaction that fails (for example, the group does not allow 👀 as a reaction) is logged once per kind of error and never retried; the message still reached Jarvis.
 
@@ -126,6 +126,15 @@ All settings are environment variables. The bridge reads `telegram.env` from the
 
 **Errors from Telegram.** A wrong token (401) ends the bridge at once with an error. A 409 means another program polls the same bot (or a webhook is set). After a quick restart Telegram still holds the old connection for up to about 50 s, so the bridge waits and retries; only a 409 that lasts 90 s ends it. At start the bridge also exits when the group is not a forum (Topics is off) and when another copy of the bridge already runs on the same data dir.
 
+**General topic.** Everything here is answered in General (the topic without a name), only to `TELEGRAM_ALLOWED_USER`:
+
+- `/help` lists the topics and the commands.
+- `/status` lists every workspace with its state (`running N`, `waiting N` for permission prompts, or `idle`) and its cost so far, the total, and what Jarvis's own health report says about Claude (level, description, up to 3 incidents). It is what the status dot of the web UI shows: no other provider is asked and the bridge holds no Claude credential. Reading it counts as a listener for Jarvis, which may then run its one small health probe (a tiny Haiku call, only when no real run finished lately). At most 10 `/status` a minute are answered. A part that cannot be read is shown as `unavailable`.
+- `/new <name> project=<path> notes=<path>` creates a workspace. `project` and `notes` are optional, quotes are allowed around a value (`/new "My blog" notes="/home/me/a b"`). Its topic appears within one sync (10 s).
+- A plain sentence such as "make a workspace Shop for /home/me/shop with notes in /home/me/notes" is read by one small Claude model (Haiku, no tools, one turn, billed to your Claude login like any run). The model only extracts name, project and notes; what it returns is checked exactly like `/new`, and it can do nothing else. Text that is not a request to create a workspace gets the usage line.
+- Rules for creation: paths must be absolute, without `..`, and inside your home folder (symlinks are resolved first); the project must be an existing folder; notes may be a folder that does not exist yet; notes and project must differ; the name is 1 to 64 characters without control characters and must not belong to another workspace (case ignored, archived ones count). A leading `~` or `~/` means your home folder. The notes folder must not contain the project. Names with control, format (invisible, direction), line or paragraph separator characters and Hangul fillers are refused. Jarvis itself only checks that the project exists, that notes and project differ and that notes is not the home folder or a parent of it; its reason is shown when it refuses. If Jarvis does not answer in time the reply says the result is unknown: check `/status`, the workspace may exist. A plain sentence is read beside everything else, so other topics keep working while it waits for the model; its answers are sent as a reply to your message, so a late answer is clearly tied to it. At most 5 workspaces are created a minute and at most 10 plain sentences are read by the model a minute.
+- Nothing else is possible from Telegram: no archive, delete, permission answers or settings.
+
 ## Security
 
 Whoever can write to the bot can make Jarvis run commands. The allowlist is the whole protection:
@@ -133,6 +142,7 @@ Whoever can write to the bot can make Jarvis run commands. The allowlist is the 
 - A message is obeyed only when it comes from `TELEGRAM_ALLOWED_USER` in the chat `TELEGRAM_CHAT_ID`. Anything else is dropped without an answer.
 - Messages sent as an anonymous admin (sent in the name of the group), forwarded messages and messages sent through an inline bot are ignored, even from you: they carry text you did not write.
 - The bridge refuses to start without both ids.
+- From General the bridge can create workspaces (and so a folder, a notes git repository and a registry entry), nothing more. The paths are checked in the bridge (absolute, no `..`, inside the home folder, symlinks resolved); Jarvis adds only its basic checks (project exists, notes differ from project, notes not the home folder or a parent). Creation is rate limited, and the model that reads plain sentences has no tools and its answer is only data.
 - Keep the group private, with only the bot and you as members: every member reads all that Jarvis writes there, including the `/help` list of your workspaces.
 - The token is a secret. Keep it outside the repo, in a file only you can read. Every log line and error is cleaned of it before it is printed.
 - `JARVIS_URL` must be on loopback, and the Telegram address must be https. Otherwise the bridge does not start.
@@ -141,6 +151,7 @@ Whoever can write to the bot can make Jarvis run commands. The allowlist is the 
 ## Limits
 
 - One user, one group, text only: no voice, files or buttons.
+- A plain sentence in General costs one small model call, and the model can misread it: the reply names what was created, and a wrong workspace is archived in the web UI.
 - What waits in the send queue is lost when the bridge crashes or is killed, and when a stop runs out of its 5 s; most of all the rest of a long backfill. It is never sent twice, because its position was saved before it was queued.
 - An event whose time is older than the saved position (the clock of the machine went backwards) is not sent.
 - Telegram limits a message to 4096 characters (longer text is split) and a group to about 20 messages a minute (the 3 s gap keeps the bridge below it). Many messages in a short time therefore arrive slowly.

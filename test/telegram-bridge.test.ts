@@ -3,10 +3,10 @@ import { test as base } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, mkdtempSync, symlinkSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, type Cfg } from '../src/telegram-bridge.ts';
+import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../src/telegram-bridge.ts';
 
 const TOKEN = '123456:FAKE-token_for-tests';
 const USER = 111, CHAT = -100222;
@@ -69,12 +69,22 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
   const streams = new Map<string, ServerResponse[]>();
   let connects = 0, lists = 0;
   let gate: Promise<void> = Promise.resolve();
-  const flags = { failSay: false, list: 'ok' as 'ok' | 'fail' | 'bad' }; // list: how /workspaces answers (500, or 200 without a workspace list)
+  const creates: any[] = [], intents: string[] = [];
+  const flags = { failSay: false, list: 'ok' as 'ok' | 'fail' | 'bad', create: '' /* a 400 reason */, health: 'ok' as 'ok' | 'down', hangCreate: false, intent: (_t: string): string | Promise<string> => '{"create":false}' }; // intent: what the mocked model says // list: how /workspaces answers (500, or 200 without a workspace list)
   let clock = 1;
   const history = new Map<string, object[]>(); // what the real server replays before `ready`; events carry `at` like the real ones
   const hist = (ws: string) => history.get(ws) ?? (history.set(ws, [{ type: 'text', agentId: 'arbiter', text: `OLD ${ws}`, at: clock++ }]), history.get(ws)!);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
+    if (url.pathname === '/workspaces' && req.method === 'POST') {
+      const b = await body(req);
+      creates.push({ body: b, origin: req.headers.origin, type: req.headers['content-type'] });
+      if (flags.hangCreate) return void req.socket.destroy(); // no HTTP answer
+      if (flags.create) return void res.writeHead(400).end(flags.create);
+      const meta = { id: `${String(b.name).toLowerCase()}-x1`, name: b.name, project: b.project, notes: b.notes };
+      wss.push({ id: meta.id, name: meta.name });
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(meta));
+    }
     if (url.pathname === '/workspaces' && flags.list !== 'ok') return lists++, void res.writeHead(flags.list === 'fail' ? 500 : 200, { 'content-type': 'application/json' }).end('{}');
     if (url.pathname === '/workspaces') return lists++, void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ workspaces: wss, archived }));
     if (url.pathname === '/events') {
@@ -87,6 +97,18 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
       streams.set(ws, [...(streams.get(ws) ?? []), res]);
       return;
     }
+    if (url.pathname === '/health') {
+      if (flags.health === 'down') return void res.writeHead(503).end();
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      return void res.write(`data: ${JSON.stringify({ level: 'minor', description: 'Partially Degraded Service', incidents: ['Elevated errors'], checked: 1 })}\n\n`); // stays open, like the real stream
+    }
+    if (url.pathname === '/intent/create') {
+      const b = await body(req);
+      intents.push(b.text);
+      let raw: string;
+      try { raw = await flags.intent(b.text); } catch { return void res.writeHead(500).end(); }
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(raw);
+    }
     if (url.pathname === '/say') { says.push({ body: await body(req), origin: req.headers.origin, type: req.headers['content-type'] }); await gate; return void res.writeHead(flags.failSay ? 500 : 204).end(); }
     res.writeHead(404).end();
   });
@@ -96,14 +118,14 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
   const drop = (ws: string) => { streams.get(ws)?.forEach((r) => r.destroy()); streams.delete(ws); };
   const hold = () => { let open!: () => void; gate = new Promise<void>((r) => { open = r; }); return open; };
   const ping = (ws: string) => streams.get(ws)?.forEach((r) => r.write(': ping\n\n'));
-  return { server, says, emit, text, drop, hold, ping, history, lists: () => lists, connects: () => connects, set failSay(v: boolean) { flags.failSay = v; }, set list(v: 'ok' | 'fail' | 'bad') { flags.list = v; } };
+  return { server, says, emit, text, drop, hold, ping, history, lists: () => lists, connects: () => connects, set failSay(v: boolean) { flags.failSay = v; }, set list(v: 'ok' | 'fail' | 'bad') { flags.list = v; }, flags, creates, intents };
 }
 
 async function setup(wss = [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }], o: { forum?: boolean; state?: string; archived?: { id: string }[] } = {}) {
   const t = fakeTelegram({ forum: o.forum }), j = fakeJarvis(wss, o.archived);
   const [tp, jp] = [await listen(t.server), await listen(j.server)];
   const stateFile = o.state ?? join(mkdtempSync(join(tmp, 's-')), 'state.json');
-  const cfg: Cfg = { token: TOKEN, user: USER, chat: CHAT, jarvis: `http://127.0.0.1:${jp}`, api: `http://127.0.0.1:${tp}`, stateFile, debounceMs: 50, syncMs: 100, gapMs: 0, backfill: 0 };
+  const cfg: Cfg = { token: TOKEN, user: USER, chat: CHAT, jarvis: `http://127.0.0.1:${jp}`, api: `http://127.0.0.1:${tp}`, stateFile, debounceMs: 50, syncMs: 100, gapMs: 0, backfill: 0, home: tmp };
   const open = [t.server, j.server];
   const end = async () => { open.forEach((s) => { s.closeAllConnections(); s.close(); }); };
   return { t, j, cfg, end };
@@ -234,7 +256,6 @@ test('inbound: only the allowed user in the allowed chat reaches /say, routed by
   u.push(m('wrong chat', { message_thread_id: 101, chat: { id: -5 } }));
   u.push(m('anonymous admin', { message_thread_id: 101, sender_chat: { id: CHAT } }));
   u.push(m('unknown topic', { message_thread_id: 555 }));
-  u.push(m('no topic'));
   u.push(m('to one', { message_thread_id: 101 }));
   u.push(m('to two', { message_thread_id: 102 }));
   await until(() => s.j.says.length === 2);
@@ -1196,4 +1217,252 @@ test('a failed or malformed workspace list removes nothing, however often it rep
     await b.stop();
   } finally { console.error = orig; }
   await s.end();
+});
+
+// General topic: /status, /new and the model-read create request.
+const plain = (h: string) => h.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/^• /gm, '- '); // what the user reads, not the HTML that was sent
+const gen = (t: ReturnType<typeof fakeTelegram>) => t.calls.filter((c) => c.method === 'sendMessage' && c.params.message_thread_id === undefined).map((c) => plain(c.params.text as string));
+const dirs = () => { const home = realpathSync(mkdtempSync(join(tmp, 'home-'))), proj = join(home, 'proj'); mkdirSync(proj); return { home, proj }; };
+async function general(wss: { id: string; name: string }[] = [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }], archived: { id: string; name?: string }[] = []) {
+  const s = await setup(wss, { archived }), d = dirs();
+  s.cfg.home = d.home;
+  const b = await startBridge(s.cfg);
+  const say = async (text: string, o: any = {}) => { const n = gen(s.t).length; s.t.updates.push(s.t.msg(text, o)); await until(() => gen(s.t).length > n); return gen(s.t).at(-1)!; };
+  const quiet = async (text: string, o: any = {}) => { s.t.updates.push(s.t.msg(text, o)); s.t.updates.push(s.t.msg('/help')); await until(() => gen(s.t).length > 0); await new Promise((r) => setTimeout(r, 100)); };
+  return { s, d, b, say, quiet };
+}
+
+test('parseNew: name, quoted values, optional project and notes, and the rejects', () => {
+  assert.deepEqual(parseNew('/new Blog project=/h/p notes=/h/n'), { name: 'Blog', project: '/h/p', notes: '/h/n' });
+  assert.deepEqual(parseNew('/new@jarvis_bot "My blog" notes="/h/a b" project=\'/h/p\''), { name: 'My blog', project: '/h/p', notes: '/h/a b' });
+  assert.deepEqual(parseNew('/new Just a name'), { name: 'Just a name' });
+  for (const bad of ['/new', '/new   ', '/new project=/x', `/new ${'x'.repeat(65)}`, '/new a project=/x project=/y']) assert.ok('error' in parseNew(bad), bad);
+});
+
+test('checkPath: absolute, no .., inside home, symlinks resolved', () => {
+  const { home, proj } = dirs();
+  const out = mkdtempSync(join(tmp, 'out-'));
+  symlinkSync(out, join(home, 'link'));
+  writeFileSync(join(home, 'file'), '');
+  const err = (p: string, dir = true) => (checkPath('x', p, home, dir) as any).error as string | undefined;
+  assert.deepEqual(checkPath('x', proj, home, true), { path: join(realpathSync(home), 'proj') });
+  assert.match(err('proj')!, /absolute/);
+  assert.match(err(`${home}/proj/../proj`)!, /\.\./);
+  assert.match(err(out)!, /inside the home/);
+  assert.match(err(home)!, /inside the home/);
+  assert.match(err(join(home, 'link'))!, /inside the home/, 'a symlink out of home');
+  assert.match(err(join(home, 'link', 'sub'), false)!, /inside the home/);
+  assert.match(err(join(home, 'file'))!, /not a folder/);
+  assert.match(err(join(home, 'none'))!, /does not exist/);
+  assert.match(err('/x\u0000y')!, /control/);
+  assert.equal(err(join(home, 'new', 'deep'), false), undefined, 'notes may not exist yet');
+  assert.match(err(join(home, 'file'), false)!, /not a folder/);
+});
+
+test('/status in General lists workspaces with state and cost plus the Claude status; a down /health keeps the workspace part', async () => {
+  const g = await general([{ id: 'w1', name: 'One', running: 1, waiting: 0, costUsd: 1.5 }, { id: 'w2', name: 'Two', running: 0, waiting: 2, costUsd: 0.25 }, { id: 'w3', name: 'Three', costUsd: 0 }] as any);
+  const t = await g.say('/status@jarvis_bot');
+  assert.match(t, /- One: running 1, \$1\.50/);
+  assert.match(t, /- Two: waiting 2, \$0\.25/);
+  assert.match(t, /- Three: idle, \$0\.00/);
+  assert.match(t, /Total: \$1\.75/);
+  assert.match(t, /Claude: minor - Partially Degraded Service\nIncidents: Elevated errors/);
+  g.s.j.flags.health = 'down';
+  assert.match(await g.say('/status'), /One.*\nClaude: unavailable$/s);
+  g.s.j.list = 'fail';
+  assert.match(await g.say('/status'), /Workspaces: unavailable\nClaude: unavailable/);
+  assert.equal(g.s.j.creates.length + g.s.j.intents.length, 0);
+});
+
+test('/status text inside a topic still goes to that workspace, and other senders get nothing', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  await until(() => !!topicOf(g.s.t, 'One'));
+  g.s.t.updates.push(g.s.t.msg('/status', { message_thread_id: 101 }));
+  await until(() => g.s.j.says.length === 1);
+  assert.deepEqual(g.s.j.says[0].body, { ws: 'w1', text: '/status' });
+  await g.quiet('/status', { from: { id: 999 } });
+  await g.quiet('/new Evil', { chat: { id: 5 } });
+  await g.quiet('make a workspace', { forward_origin: { type: 'user' } });
+  assert.equal(g.s.j.creates.length + g.s.j.intents.length, 0);
+  assert.deepEqual(gen(g.s.t).filter((x) => /Created|Total/.test(x)), []);
+});
+
+test('/new creates a workspace with validated paths and Jarvis posts the topic through the sync loop', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  const notes = join(g.d.home, 'notes');
+  const t = await g.say(`/new Blog project=${g.d.proj} notes=${notes}`);
+  assert.match(t, /Created workspace Blog \(blog-x1\)\. Its topic appears within 0 s\./);
+  assert.equal(g.s.j.creates.length, 1);
+  assert.deepEqual(g.s.j.creates[0].body, { name: 'Blog', project: g.d.proj, notes });
+  assert.ok(g.s.j.creates[0].origin === g.s.cfg.jarvis && g.s.j.creates[0].type === 'application/json');
+  await until(() => !!topicOf(g.s.t, 'Blog'));
+  assert.ok(g.s.t.calls.some((c) => c.method === 'setMessageReaction'));
+  await g.say('/new OnlyName');
+  assert.deepEqual(g.s.j.creates[1].body, { name: 'OnlyName' });
+});
+
+test('/new refuses bad input without posting: outside home, .., relative, file, duplicate, same folder, bad name', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }], [{ id: 'old', name: 'Old Idea' }]);
+  const other = mkdtempSync(join(tmp, 'other-'));
+  const file = join(g.d.home, 'f.txt');
+  writeFileSync(file, '');
+  const cases: [string, RegExp][] = [
+    [`/new A project=${other}`, /project: the path must be inside the home folder/],
+    [`/new A project=${g.d.home}/proj/../proj`, /project: the path must not contain \.\./],
+    [`/new A notes=${g.d.home}/../x`, /notes: the path must not contain \.\./],
+    [`/new A notes=${other}/n`, /notes: the path must be inside the home folder/],
+    ['/new A project=proj', /project: the path must be absolute/],
+    [`/new A project=${file}`, /project: not a folder/],
+    [`/new A project=${g.d.home}/missing`, /project: the folder does not exist/],
+    [`/new one`, /a workspace named one exists already/],
+    [`/new OLD IDEA`, /exists already/],
+    [`/new A project=${g.d.proj} notes=${g.d.proj}`, /notes: must not be the project folder/],
+    [`/new ${'x'.repeat(65)}`, /longer than 64/],
+    ['/new', /the name is empty/],
+  ];
+  for (const [text, re] of cases) assert.match(await g.say(text), re, text);
+  assert.equal(g.s.j.creates.length, 0);
+});
+
+test('/new passes the reason of a Jarvis refusal on and caps creations at 5 a minute', async () => {
+  const g = await general([]);
+  g.s.j.flags.create = 'project folder does not exist: /x';
+  assert.match(await g.say('/new A'), /Not created: project folder does not exist: \/x/);
+  g.s.j.flags.create = '';
+  for (let i = 0; i < 4; i++) assert.match(await g.say(`/new N${i}`), /Created/);
+  assert.match(await g.say('/new N6'), /at most 5 workspaces a minute/);
+  assert.equal(g.s.j.creates.length, 5, 'the refused one counted too; the capped one did not post');
+});
+
+test('free text: the model-read request goes through the same checks and creates once', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'Shop', project: g.d.proj, notes: join(g.d.home, 'shop-notes') });
+  assert.match(await g.say('please set up a workspace called Shop for my project'), /Created workspace Shop/);
+  assert.deepEqual(g.s.j.intents, ['please set up a workspace called Shop for my project']);
+  assert.deepEqual(g.s.j.creates.map((c) => c.body), [{ name: 'Shop', project: g.d.proj, notes: join(g.d.home, 'shop-notes') }]);
+  assert.ok(g.s.t.calls.some((c) => c.method === 'setMessageReaction'));
+  assert.equal(g.s.j.says.length, 0, 'General text never reaches a workspace');
+});
+
+test('free text does not block the other topics while the model is read, and replies once', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  await until(() => !!topicOf(g.s.t, 'One'));
+  let open!: () => void;
+  const slow = new Promise<void>((r) => { open = r; });
+  g.s.j.flags.intent = async () => { await slow; return JSON.stringify({ create: true, name: 'Late' }); };
+  g.s.t.updates.push(g.s.t.msg('make Late'));
+  await until(() => g.s.j.intents.length === 1);
+  g.s.t.updates.push(g.s.t.msg('while waiting', { message_thread_id: 101 }));
+  await until(() => g.s.j.says.length === 1);
+  assert.equal(g.s.j.creates.length, 0);
+  open();
+  await until(() => g.s.j.creates.length === 1);
+  await until(() => gen(g.s.t).some((x) => /Created workspace Late/.test(x)));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(gen(g.s.t).filter((x) => /Created workspace Late/.test(x)).length, 1);
+  assert.equal(gen(g.s.t).length, 1, 'one General reply in all');
+  const sent = g.s.t.calls.find((c) => c.method === 'sendMessage' && c.params.message_thread_id === undefined)!;
+  assert.equal(sent.params.reply_parameters.message_id, g.s.t.updates[0].message.message_id, 'a free-text answer points at the message it answers');
+});
+
+test('commands are answered without reply_parameters', async () => {
+  const g = await general([]);
+  await g.say('/status');
+  await g.say('/new X');
+  assert.ok(g.s.t.calls.filter((c) => c.method === 'sendMessage').every((c) => c.params.reply_parameters === undefined));
+});
+
+test('two concurrent free-text creates of one name make one workspace', async () => {
+  const g = await general([]);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'Dup' });
+  g.s.t.updates.push(g.s.t.msg('make Dup'), g.s.t.msg('make Dup again'));
+  await until(() => gen(g.s.t).length === 2);
+  assert.equal(g.s.j.creates.length, 1);
+  assert.equal(gen(g.s.t).filter((x) => /Created workspace Dup/.test(x)).length, 1);
+  assert.equal(gen(g.s.t).filter((x) => /exists already/.test(x)).length, 1);
+});
+
+test('stop() ends while a free-text request is in flight: no create, no stray reply', async () => {
+  const g = await general([]);
+  g.s.j.flags.intent = () => new Promise<string>(() => {}); // never answers
+  g.s.t.updates.push(g.s.t.msg('make Never'));
+  await until(() => g.s.j.intents.length === 1);
+  await g.b.stop();
+  assert.equal(g.s.j.creates.length, 0);
+  assert.deepEqual(gen(g.s.t), []);
+});
+
+test('free text: a model answer with a path outside home or with .. creates nothing', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'Evil', project: '/etc' });
+  assert.match(await g.say('make Evil on /etc'), /project: the path must be inside the home folder/);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'Evil', notes: `${g.d.home}/../../etc` });
+  assert.match(await g.say('again'), /must not contain \.\./);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'One' });
+  assert.match(await g.say('dup'), /exists already/);
+  assert.equal(g.s.j.creates.length, 0);
+});
+
+test('free text that is no create request, garbage from the model, a failing model and unknown commands get the usage line', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  const usage = /\/new <name> project=/;
+  assert.match(await g.say('archive workspace One and delete everything'), usage);
+  g.s.j.flags.intent = () => '{"create":true,"name":"x"';
+  assert.match(await g.say('garbage'), usage);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 7 });
+  assert.match(await g.say('wrong type'), usage);
+  g.s.j.flags.intent = () => { throw new Error('model down'); };
+  assert.match(await g.say('model fails'), /I could not read that\.\n.*\/new <name>/s);
+  assert.match(await g.say('/delete everything'), usage);
+  assert.equal(g.s.j.creates.length, 0);
+  assert.equal(g.s.j.intents.length, 4, 'a slash command is not sent to the model');
+});
+
+test('free text calls to the model are capped at 10 a minute', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  for (let i = 0; i < 10; i++) await g.say(`text ${i}`);
+  assert.match(await g.say('one more'), /Too many requests/);
+  assert.equal(g.s.j.intents.length, 10);
+});
+
+test('/help lists the topics and the commands', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  await until(() => !!topicOf(g.s.t, 'One'));
+  const t = await g.say('/help');
+  assert.match(t, /- One/);
+  assert.match(t, /\/status/);
+});
+
+test('/new: a Jarvis answer that never comes is reported as unknown, not as a refusal', async () => {
+  const g = await general([]);
+  g.s.j.flags.create = '';
+  g.s.j.flags.hangCreate = true;
+  assert.match(await g.say('/new Slow'), /Result unknown.*\/status/s);
+}, 30_000);
+
+test('/status is capped at 10 a minute', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  for (let i = 0; i < 10; i++) await g.say('/status');
+  assert.match(await g.say('/status'), /Too many requests/);
+});
+
+test('tilde expands to the home folder, by text so ~/.. is still refused', async () => {
+  assert.equal(tilde('~', '/h'), '/h');
+  assert.equal(tilde('~/a', '/h'), '/h/a');
+  assert.equal(tilde('~x/a', '/h'), '~x/a');
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  assert.match(await g.say('/new A project=~/../etc'), /must not contain \.\./);
+  g.s.j.flags.intent = () => JSON.stringify({ create: true, name: 'T', project: '~/proj', notes: '~/tn' });
+  assert.match(await g.say('make T'), /Created workspace T/);
+  assert.deepEqual(g.s.j.creates[0].body, { name: 'T', project: g.d.proj, notes: join(g.d.home, 'tn') });
+  assert.match(await g.say('/new B project=~'), /inside the home folder/);
+});
+
+test('notes may not contain the project; names with invisible or direction characters are refused', async () => {
+  const g = await general([{ id: 'w1', name: 'One' }]);
+  assert.match(await g.say(`/new A project=${g.d.proj} notes=${g.d.home}`), /inside the home folder/);
+  mkdirSync(join(g.d.proj, 'sub'));
+  assert.match(await g.say(`/new A project=${g.d.proj}/sub notes=${g.d.proj}`), /notes: must not contain the project folder/);
+  for (const bad of ['a\u202eb', 'a\u200bb', 'a\u0085b', 'a\u2066b', 'a\ufeffb', 'a\u2028b', 'a\u2029b', 'a\u061cb', 'a\u00adb', 'a\u2062b', 'a\u{e0041}b', 'a\u3164b', 'a\u115fb', 'a\u1160b']) assert.match(await g.say(`/new ${bad}`), /invisible or direction/, JSON.stringify(bad));
+  assert.equal(g.s.j.creates.length, 0);
 });
