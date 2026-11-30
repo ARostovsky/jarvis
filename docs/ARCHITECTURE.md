@@ -386,6 +386,7 @@ The server binds to `127.0.0.1` only (`PORT`, default 7777).
 | `POST /workspaces/connection` | `{ws, connectionId?}` empty = follow the default | 204; ends all sessions of the workspace (see Connections) |
 | `POST /workspaces/job-sources` | `{ws, jobSources?}` names of the job sources the workspace may use; empty clears the choice (all approved) | 204 |
 | `POST /say` | `{ws, text}` | message to the arbiter |
+| `POST /intent/create` | `{text}` | for the Telegram bridge: one Haiku turn without tools (`askHaiku`, `src/create-intent.ts`) reads a create-workspace request from free text, answers `{create: false}` or `{create: true, name, project?, notes?}` (shape checked, paths not; creates nothing) |
 | `POST /send` | `{ws, id, text}` | message to any agent |
 | `POST /answer` | `{ws, reqId, allow, answers?, annotations?}` | answer a permission prompt; for `AskUserQuestion`, `answers` (question text -> chosen labels, comma-joined) and `annotations` (question text -> `{preview?, notes?}`) are merged into its input |
 | `POST /stop` | `{ws, id}` | |
