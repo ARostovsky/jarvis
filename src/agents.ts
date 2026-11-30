@@ -2113,6 +2113,19 @@ export function loadWorkspaces() {
   for (const m of migrateArchivedNotes(listArchived(), (id) => workspaces.has(id))) afterNotesMove(m);
 }
 
+// One Haiku turn for a caller that treats the answer as untrusted text: no tools, no session, no settings files, 30 s at most.
+export async function askHaiku(system: string, prompt: string): Promise<string> {
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), 30_000);
+  try {
+    let out = '';
+    for await (const m of query({ prompt, options: { model: 'haiku', systemPrompt: system, maxTurns: 1, tools: [], persistSession: false, settingSources: [], ...withConnection(process.env, SETTINGS, resolveConnection()), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
+      if (m.type === 'result' && m.subtype === 'success') out = m.result;
+    }
+    return out;
+  } finally { clearTimeout(timer); }
+}
+
 // The health dot's fallback: one Haiku call, no tools, when no real run has finished lately and a browser watches.
 setProbe(async (abortController) => {
   const t = Date.now();
