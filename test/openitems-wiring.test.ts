@@ -33,7 +33,7 @@ after(() => { for (const w of workspaces.values()) w.stopAll?.(); });
 test('prompt text: gated by notes and JARVIS_OPEN_ITEMS, no duplicate of the format rules', () => {
   assert.equal(openItemsPrompt(), '');
   const p = openItemsPrompt('/n');
-  for (const s of ['"Open items" panel', 're-read it right before each edit', 'verified it yourself', 'read-only', 'telling you in chat', 'unless they block the goal or the user asks']) assert.ok(p.includes(s), s);
+  for (const s of ['"Open items" panel', 're-read it right before each edit', 'verified it yourself', 'read-only', 'telling you in chat', 'unless they block the goal or the user asks', 'never shows there', 'In the same turn', 'do not wait until the user asks']) assert.ok(p.includes(s), s);
   assert.ok(!OPEN_ITEMS_RULES.includes('DD-MM-YYYY'));
   process.env.JARVIS_OPEN_ITEMS = '0';
   try { assert.equal(openItemsPrompt('/n'), ''); } finally { delete process.env.JARVIS_OPEN_ITEMS; }
