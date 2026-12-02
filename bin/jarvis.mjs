@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// jarvis [start|stop|restart|status|logs|job-source-check]: runs the server in the background and opens the UI.
+// jarvis [start|stop|restart|status|logs|job-source-check|pipeline-check]: runs the server in the background and opens the UI.
 import { spawn, execFileSync } from 'node:child_process';
 import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { statusLines } from '../src/env-flag.ts';
@@ -58,4 +58,13 @@ else if (cmd === 'job-source-check') {
   const { ok, text } = await jobSourceCheck(folder, ids);
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|job-source-check <folder> <id>...]');
+} else if (cmd === 'pipeline-check') {
+  // Validates a pipeline spec with the parser `pipeline_start` uses; needs no server. Exit 0 valid, 1 invalid, 2 usage.
+  const args = process.argv.slice(3), at = args.indexOf('--notes'), notes = at < 0 ? undefined : args[at + 1];
+  const rest = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
+  if (rest.length !== 1 || (at >= 0 && !notes)) { console.error('usage: jarvis pipeline-check <file|name> [--notes <dir>]'); process.exit(2); }
+  const { pipelineCheck, SPEC_NAME } = await import(join(ROOT, 'src', 'pipeline-catalog.ts'));
+  const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
+  console.log(text);
+  process.exit(ok ? 0 : 1);
+} else console.log('usage: jarvis [start|stop|restart|status|logs|job-source-check <folder> <id>...|pipeline-check <file|name> [--notes <dir>]]');
