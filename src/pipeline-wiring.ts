@@ -10,7 +10,7 @@ export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 export const PIPELINE_TOOLS = ['pipeline_start', 'pipeline_advance', 'pipeline_status', 'pipeline_stop', 'pipeline_list'].map((t) => `mcp__jarvis__${t}`);
 export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
-export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. Do not write pipeline progress to the user, because the server posts the status table itself; write to the user only on an ESCALATE line and for the final summary. Never use git merge, create a merge commit, push or delete a pipeline branch. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
+export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. Do not write pipeline progress to the user, because the user reads the pipeline panel; write to the user only on an ESCALATE line and for the final summary. Never use git merge, create a merge commit, push or delete a pipeline branch. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
 // With a notes folder (where the specs live) the arbiter also gets the path of the instructions for the agent that writes one.
 export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill. The agent that writes a spec is told: "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
 // The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
@@ -39,17 +39,12 @@ export type PipelineDeps = {
   after?(ms: number, fn: () => void): () => void; // a timer that can be cancelled
 };
 
-// Seconds between two status blocks of one pipeline for plain moves (JARVIS_PIPELINE_STATUS_S, default 600).
-export const statusMs = () => { const n = Number(process.env.JARVIS_PIPELINE_STATUS_S ?? 600); return (Number.isFinite(n) && n >= 0 ? n : 600) * 1000; };
-
 const q = (s: string | undefined) => (s === undefined ? '' : JSON.stringify(s)); // item text is untrusted: quoted in prompts
 
 export function createPipelines(d: PipelineDeps) {
   const now = d.now ?? Date.now;
   const after = d.after ?? ((ms, fn) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t); });
   const states = new Map<string, PipelineState>();
-  const posted = new Map<string, { at: number; text: string }>(); // the last status block per pipeline (in memory: after a restart the first change posts at once)
-  const pending = new Map<string, () => void>(); // cancel of a coalesced post
   const warned = new Map<string, number>(); // pid -> the progressAt a no-progress notice was posted for (in memory)
   let looping = false;
   // Every 10 minutes while a pipeline works: one notice per stall, never a pause.
@@ -80,19 +75,13 @@ export function createPipelines(d: PipelineDeps) {
   };
   const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } d.changed?.(); };
 
-  // Chat status. A block posts at once for a start, pause, resume, stop or end. A plain move is coalesced: one block at most every interval, and none when the text did not change.
-  function post(pid: string, head?: string) {
-    pending.get(pid)?.(); pending.delete(pid);
-    const text = renderStatus(get(pid));
-    d.notice(head ? `${head}\n${text}` : text);
-    posted.set(pid, { at: now(), text });
-  }
-  function changed(pid: string) {
-    const last = posted.get(pid), text = renderStatus(get(pid));
-    if (!last) return post(pid);
-    if (text === last.text) { pending.get(pid)?.(); pending.delete(pid); return; }
-    if (pending.has(pid)) return;
-    pending.set(pid, after(Math.max(0, last.at + statusMs() - now()), () => { pending.delete(pid); if (renderStatus(get(pid)) !== posted.get(pid)?.text) post(pid); }));
+  // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table.
+  function announce(st: PipelineState, was: PipelineState['status'], lines: string[]) {
+    if (st.status === 'done' && was !== 'done') {
+      const c = st.counts, open = Object.values(st.items).filter((i) => i.state === 'escalated').map((i) => `${i.item.id} (${i.step}): ${i.reason ?? 'escalated'}`);
+      lines.push(`pipeline ${st.pid} finished: ${c.done} done, ${c.skipped} skipped, ${c.escalated} escalated${open.length ? `; ${open.join('; ')}` : ''}`);
+    }
+    if (lines.length) d.notice(lines.join('\n'));
   }
 
   // The prompt of a step for an item: placeholders filled from state, item text quoted.
@@ -194,9 +183,10 @@ export function createPipelines(d: PipelineDeps) {
     if (gone) throw new Error(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
     const kind = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && spec.steps[it.step].kind !== st.spec.steps[it.step].kind);
     if (kind) throw new Error(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
+    const was = st.status;
     commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specHash: hash, at: now() }]);
     const notes = settle(st.pid);
-    post(st.pid);
+    announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
     return [`reloaded ${st.pid} from ${st.file}`, ...notes].join('\n');
   }
   // A line under the status when the spec file differs from the snapshot.
@@ -240,7 +230,7 @@ export function createPipelines(d: PipelineDeps) {
     const out = [`ok: ${SOURCE} ${r.note}`, ...r.escalations, ...settled];
     if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
     const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:'))];
-    if (head.length) post(st.pid, head.join('\n')); else if (st.status !== was) post(st.pid); else changed(st.pid);
+    announce(st, was, head);
     return out.join('\n');
   }
 
@@ -258,7 +248,7 @@ export function createPipelines(d: PipelineDeps) {
         commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'resumed', at: now() }]);
         watchStall();
         const notes = settle(st.pid);
-        post(st.pid);
+        announce(st, 'paused', notes.filter((l) => l.startsWith('ESCALATE:')));
         return [`resumed ${st.pid}`, ...notes].join('\n');
       }
       if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume or reload with pid');
@@ -271,8 +261,8 @@ export function createPipelines(d: PipelineDeps) {
       const warn = (d.elsewhere?.(spec.pipeline) ?? []).map((w) => `warning: workspace ${JSON.stringify(w)} already works on a pipeline named ${JSON.stringify(spec.pipeline)} with the same notes folder; both may use the same spec and branch names`);
       if (taken) warn.unshift(taken);
       const notes = settle(pid);
-      post(pid, taken);
-      return [`started ${pid}`, ...warn, ...notes, renderStatus(get(pid))].join('\n');
+      announce(get(pid), 'running', [...(taken ? [taken] : []), ...notes.filter((l) => l.startsWith('ESCALATE:'))]);
+      return [`started ${pid}`, ...warn, ...notes, renderStatus(get(pid)).split('\n')[0]].join('\n');
     },
 
     // The catalog of this workspace's notes folder: what each spec is, whether it is valid, and where it runs here. Starts nothing.
@@ -316,9 +306,8 @@ export function createPipelines(d: PipelineDeps) {
       const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
       out.push(...settled);
       if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
-      // An escalation or a budget notice reaches the user's chat at once, ahead of the table, whatever the throttle says.
       const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices];
-      if (head.length) post(st.pid, head.join('\n')); else if (st.status !== was) post(st.pid); else changed(st.pid);
+      announce(st, was, head);
       return out.join('\n');
     },
 
@@ -380,7 +369,6 @@ export function createPipelines(d: PipelineDeps) {
       if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${pid} is already ${st.status}`);
       commit([{ type: 'pipeline_stopped', pid, reason: pause ? 'paused' : 'user', costUsd: pause ? undefined : liveCost(st), at: now() }]);
       if (!pause) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); }
-      post(pid);
       return `${pause ? 'paused' : 'stopped'} ${pid}`;
     },
   };

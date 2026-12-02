@@ -212,7 +212,7 @@ test('a workspace that appears later gets a topic; after an SSE reconnect the re
   await s.end();
 });
 
-test('a notice from Jarvis (a pipeline status block) is not forwarded, the arbiter text around it is', async () => {
+test('a notice from Jarvis (a pipeline chat line) is not forwarded, the arbiter text around it is', async () => {
   const s = await setup([{ id: 'w1', name: 'One' }]);
   const b = await startBridge(s.cfg);
   await until(() => s.j.connects() === 1 && !!topicOf(s.t, 'One'));

@@ -206,7 +206,7 @@ test.describe('restart', () => {
   const data = tmp('pipe-restart');
   let server: ChildProcess | undefined;
   const start = async () => {
-    server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_PIPELINE_STATUS_S: '10', JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
+    server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
@@ -313,31 +313,27 @@ test.describe('restart', () => {
     expect(report()).toContain('use verdict failed');
   });
 
-  test('chat status: 3 moves inside the interval give one block, no change no block, an escalation posts at once, and no arbiter turn', async ({ page }) => {
+  test('chat: plain moves and a user pause say nothing, an escalation is one line without a table, and no arbiter turn', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('pipestatus') })).json()).id;
+    const ws = (await (await post('/workspaces', { name: uniq('pipechat') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const blocks = () => log().filter((e) => e.type === 'text' && e.agentId === 'arbiter' && /^(ESCALATE: .*\n)?(budget: .*\n)?demo(\s\[.*?\])?: done \d+ of/.test(e.text)).map((e) => e.text as string);
     const script = async (...lines: string[]) => { const mark = uniq('mk'); await post('/say', { ws, text: [...lines, `say ${mark}`].join('\n') }); await expect.poll(() => log().some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text === mark)).toBe(true); };
     const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
     await script(tool('pipeline_start', { spec: specFile() }));
-    expect(blocks()).toHaveLength(1);
-    const first = blocks()[0];
-    expect(first).toContain('in progress 2');
-    expect(first.split('\n').filter((l) => /^\| i\d /.test(l))).toHaveLength(2); // one row per item in flight
     const ids = (item: string) => itemAgent(log(), item);
-    // three moves in two turns, well inside the 10 s interval
+    const notices = () => log().filter((e) => e.type === 'text' && e.notice).map((e) => e.text as string);
+    const tables = () => log().filter((e) => e.type === 'text' && /\| item \| step \|/.test(e.text));
     await script(tool('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: ids('i1') }), tool('pipeline_advance', { pipeline: 'demo', item: 'i2', verdict: 'verified', agent: ids('i2') }));
-    await script(tool('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: ids('i1') }));
-    expect(blocks()).toHaveLength(1); // coalesced: nothing yet
-    await expect.poll(() => blocks().length, { timeout: 25_000 }).toBe(2); // the coalesced block comes when the interval ends
-    expect(blocks()[1]).toContain('done 1 of all');
-    // an escalation posts at once, ESCALATE first; exactly 3 blocks then also shows that no block came for the unchanged state in between
+    await script(tool('pipeline_stop', { pid: 'demo', pause: true }), tool('pipeline_start', { pid: 'demo', resume: true }));
+    expect(notices()).toEqual([]);
     await script(tool('pipeline_advance', { pipeline: 'demo', item: 'i2', verdict: 'failed', agent: ids('i2') }));
-    expect(blocks()).toHaveLength(3);
-    expect(blocks()[2].split('\n')[0]).toMatch(/^ESCALATE: i2 b /);
-    // a status block is a chat line: it never reached the arbiter as a message
+    expect(notices().filter((t) => /^ESCALATE: i2 b [^\n]*$/.test(t))).toHaveLength(1);
+    expect(notices()).toHaveLength(1);
+    expect(tables()).toEqual([]);
+    await script(tool('pipeline_status', { pid: 'demo' })); // only this call shows the table
+    expect(notices()).toHaveLength(1);
+    // a notice is a chat line: it never reached the arbiter as a message
     expect(log().filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('| item | step |'))).toEqual([]);
   });
 });
