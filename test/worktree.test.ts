@@ -10,7 +10,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-worktree-test-'));
 const data = join(tmp, 'data', 'jarvis');
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'; // no user hooks or signing
-const { loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo, workCommit, DirtyWorktree } = await import('../src/agents.ts');
+const { itemDir, itemWorkdir, loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo, workCommit, DirtyWorktree } = await import('../src/agents.ts');
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
 const marker = join(tmp, 'fired');
@@ -48,6 +48,30 @@ const crashed = join(data, 'workspaces', 'seventeen', 'parked-ignored');
 mkdirSync(join(crashed, 'h6'), { recursive: true });
 writeFileSync(join(crashed, 'h6', '.env'), 'h6 secret\n');
 writeFileSync(join(crashed, 'h6.json'), JSON.stringify(['.env']));
+// A pipeline item's worktree on hatari/it, used by two step agents one after another: workspace eighteen.
+const itemCwd = join(data, 'worktrees', 'item-demo-it');
+git(repo, 'worktree', 'add', '-q', '-b', 'hatari/it', itemCwd);
+mkdirSync(join(data, 'workspaces', 'eighteen'), { recursive: true });
+writeFileSync(join(data, 'workspaces.json'), JSON.stringify([...Object.keys(seeded), 'eighteen'].map((id) => ({ id, name: id }))));
+writeFileSync(join(data, 'workspaces', 'eighteen', 'events.jsonl'), ['s1', 's2', 's3'].map((id) => JSON.stringify({ type: 'spawned', agent: { id, name: id, task: '', cwd: itemCwd, repo, branch: 'hatari/it', sharedWorkdir: true, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } })).join('\n') + '\n');
+// Workspaces nineteen (its item is done) and twenty (its item is in flight): a pipeline item and its worktree, with the events a pipeline writes.
+const { apply, advance, parse, refill } = await import('../src/pipeline.ts');
+function itemWorkspace(ws: string, topic: string, finish: boolean) {
+  const cwd = join(data, 'worktrees', `item-${ws}`);
+  git(repo, 'worktree', 'add', '-q', '-b', `hatari/${topic}`, cwd);
+  const spec = parse(`pipeline: p${ws}\nversion: 1\nsource: {kind: list, items: [{id: i1, title: ${topic}}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`);
+  const evs: object[] = [];
+  let st = apply(undefined, { type: 'pipeline_started', pid: `p${ws}`, name: `p${ws}`, spec, at: 1 });
+  const take = (list: { type: string }[]) => { for (const e of list) { evs.push(e); st = apply(st, e as never); } };
+  take(refill(st, 2).events);
+  if (finish) { const r = advance(st, { item: 'i1', verdict: 'verified' }, 3); if (!r.ok) throw new Error(r.error); take(r.events); }
+  mkdirSync(join(data, 'workspaces', ws), { recursive: true });
+  writeFileSync(join(data, 'workspaces', ws, 'events.jsonl'), [{ type: 'spawned', agent: { id: `${ws}-s`, name: 's', task: '', cwd, repo, branch: `hatari/${topic}`, sharedWorkdir: true, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } }, ...evs].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  return cwd;
+}
+const endedCwd = itemWorkspace('nineteen', 'ended', true);
+const flightCwd = itemWorkspace('twenty', 'flying', false);
+writeFileSync(join(data, 'workspaces.json'), JSON.stringify([...Object.keys(seeded), 'eighteen', 'nineteen', 'twenty'].map((id) => ({ id, name: id }))));
 loadWorkspaces();
 const wt = (id: string) => join(data, 'worktrees', id);
 const registered = (path: string) => git(repo, 'worktree', 'list', '--porcelain').split('\n').includes(`worktree ${path}`);
@@ -378,4 +402,79 @@ test('files parked by an archive that crashed go back when the workspace loads',
   ignore();
   archiveWorkspace('seventeen', true); // no "already parked"
   assert.equal(readFileSync(join(data, 'archive', 'seventeen', 'parked-ignored', 'h6', '.env'), 'utf8'), 'h6 secret\n');
+});
+
+test('a clean, merged item worktree is not removed by stop or cleanup, as an agent worktree would be', () => {
+  const w = workspaces.get('eighteen')!;
+  git(repo, 'merge-base', '--is-ancestor', 'hatari/it', git(repo, 'branch', '--show-current')); // merged and clean: a normal agent's worktree would go
+  git(repo, 'branch', 'jarvis/s1', 'HEAD'); // a merged jarvis/<id> branch: the agent's own worktree would be removed with it
+  w.stopAgent('s1');
+  assert.ok(existsSync(itemCwd), 'stop');
+  assert.deepEqual(w.cleanup(), []);
+  assert.ok(existsSync(itemCwd), 'cleanup');
+  assert.equal(git(repo, 'branch', '--list', 'jarvis/s1'), 'jarvis/s1'); // the merged branch is still there too
+  git(repo, 'branch', '-D', 'jarvis/s1');
+  assert.ok(registered(itemCwd));
+});
+
+test('deleting a step agent leaves the item worktree and its uncommitted files, with no dirty choice asked', () => {
+  const w = workspaces.get('eighteen')!;
+  if (!existsSync(itemCwd)) restoreWorkspace('eighteen'); // when run after the archive test
+  writeFileSync(join(itemCwd, 'unsaved.txt'), 'work\n');
+  w.deleteAgent('s1'); // no DirtyWorktree, no commit, no discard
+  assert.equal(readFileSync(join(itemCwd, 'unsaved.txt'), 'utf8'), 'work\n');
+  assert.ok(registered(itemCwd));
+  assert.equal(git(repo, 'branch', '--list', 'jarvis/s1'), '');
+});
+
+test('archiving with an item in flight commits its work on the item branch once, and a restore puts the worktree back on that branch', () => {
+  if (!existsSync(itemCwd)) restoreWorkspace('eighteen');
+  writeFileSync(join(itemCwd, 'unsaved.txt'), 'work\n');
+  assert.throws(() => archiveWorkspace('eighteen'), (e) => e instanceof DirtyWorktree); // as for any dirty worktree: the user chooses
+  assert.ok(existsSync(itemCwd));
+  archiveWorkspace('eighteen', true);
+  assert.ok(!existsSync(itemCwd));
+  assert.equal(git(repo, 'show', 'hatari/it:unsaved.txt'), 'work');
+  assert.equal(git(repo, 'branch', '--list', 'jarvis/s2'), ''); // no jarvis/ branch for a pipeline agent
+  restoreWorkspace('eighteen');
+  assert.equal(readFileSync(join(itemCwd, 'unsaved.txt'), 'utf8'), 'work\n');
+  assert.equal(git(itemCwd, 'rev-parse', '--abbrev-ref', 'HEAD'), 'hatari/it');
+});
+
+test('item folders of different pipelines, topics and workspaces never share a name', () => {
+  const names = [itemDir('w1', 'demo', 'hatari/2-x'), itemDir('w1', 'demo-2', 'hatari/x'), itemDir('w2', 'demo', 'hatari/2-x'), itemDir('w1', 'demo', 'hatari/2/x')];
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(itemDir('w1', 'demo', 'hatari/2-x'), itemDir('w1', 'demo', 'hatari/2-x')); // stable: a later step finds the folder
+  assert.match(names[0], /item-demo-2-x-[0-9a-f]{8}$/);
+});
+
+test('an item whose folder is gone does not drop the registration of a worktree of another branch at that path', () => {
+  const cwd = itemDir('w9', 'demo', 'hatari/mine');
+  git(repo, 'worktree', 'add', '-q', '-b', 'hatari/theirs', cwd);
+  rmSync(cwd, { recursive: true }); // the folder is gone, the registration stays
+  assert.throws(() => itemWorkdir(repo, 'w9', 'demo', 'hatari/mine'), /registered as a worktree of hatari\/theirs, not of hatari\/mine/);
+  assert.ok(registered(cwd), "the other branch's registration is still there");
+  git(repo, 'worktree', 'remove', '--force', cwd);
+  git(repo, 'worktree', 'prune');
+  git(repo, 'branch', '-D', 'hatari/theirs');
+});
+
+test('a restore does not add back the worktree of an item that ended, even when its branch is checked out elsewhere', () => {
+  archiveWorkspace('nineteen');
+  assert.ok(!existsSync(endedCwd));
+  const elsewhere = join(tmp, 'user-checkout-ended');
+  git(repo, 'worktree', 'add', '-q', elsewhere, 'hatari/ended'); // the user works on the branch: a re-add would fail
+  restoreWorkspace('nineteen');
+  assert.ok(!existsSync(endedCwd), 'the freed worktree stays gone');
+  assert.ok(registered(elsewhere));
+});
+
+test('an item in flight whose branch is checked out elsewhere does not roll back the restore', () => {
+  archiveWorkspace('twenty');
+  assert.ok(!existsSync(flightCwd));
+  const elsewhere = join(tmp, 'user-checkout-flying');
+  git(repo, 'worktree', 'add', '-q', elsewhere, 'hatari/flying');
+  assert.doesNotThrow(() => restoreWorkspace('twenty'));
+  assert.ok(workspaces.has('twenty'));
+  assert.ok(!existsSync(flightCwd)); // made again, from its branch, at the item's next step
 });
