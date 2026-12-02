@@ -470,46 +470,18 @@ test('a job that finishes in the fast run still gets its slow values, and a fini
   assert.equal(f.calls().length, n, 'a job source with only finished rows is not run');
 });
 
-// ---- rows of the pipelines in the panel ----
-const pipeRows = (): Row[] => [
-  { id: 'p', source: '@pipelines', state: 'waiting', progress: { done: 1, total: 3 } },
-  { id: 'p/a', source: '@pipelines', parent: '@pipelines:p', label: 'A', state: 'waiting', error: 'escalated: x' },
-  { id: 'p/b', source: '@pipelines', parent: '@pipelines:p', label: 'B', state: 'running' },
-];
-
-test('extra rows are published and counted in the badge, never polled, never kept as watch entries', async () => {
-  const f = fixture(), j = f.make({ extra: pipeRows });
-  j.republish();
-  assert.deepEqual(f.rows().map((r) => r.id), ['p', 'p/a', 'p/b'], 'rows with no watch list at all');
-  assert.deepEqual(f.last()!.badge, { text: '◐1', level: 'warn' }, 'the group row does not count: one escalated item');
-  assert.deepEqual(j.jobs().rows, [], 'jobs_status shows the watch list only');
-  f.ctl({ rows: { w: { state: 'running' } } });
+// ---- runs watched for pipeline items ----
+test('a run watched for a pipeline item keeps its parent through a poll and is no job of the panel: no badge from it, not even a failure', async () => {
+  const f = fixture(), j = f.make();
+  f.ctl({ rows: { w: { state: 'running' }, plain: { state: 'running' } } });
   await j.watch('fake', ['w'], undefined, '@pipelines:p/b');
-  assert.equal(f.calls().length, 1, 'only the job source runs');
-  assert.deepEqual(f.rows().map((r) => `${r.source}:${r.id}`), ['fake:w', '@pipelines:p', '@pipelines:p/a', '@pipelines:p/b']);
   assert.equal(f.rows()[0].parent, '@pipelines:p/b', 'the watched id keeps its parent through a poll');
-  const n = f.panelCalls.length;
-  j.republish();
-  assert.equal(f.panelCalls.length, n, 'no change, no panel event');
-  j.clear({ keepCurrent: true }); j.unwatch('p'); j.unwatch('p/a');
-  assert.deepEqual(f.rows().map((r) => r.id).sort(), ['p', 'p/a', 'p/b', 'w'].sort(), 'clear and unwatch never remove pipeline rows');
-  const j2 = f.make({ extra: pipeRows }); // a restart: the panel holds all four rows
-  assert.deepEqual(j2.jobs().rows.map((r) => [r.id, r.parent]), [['w', '@pipelines:p/b']], 'the watch list has no @ rows and keeps the parent');
-  const m = f.panelCalls.length;
-  j2.republish();
-  assert.equal(f.panelCalls.length, m, 'the restored panel is current: no event');
-});
-
-test('pipeline rows alone make the panel; it goes when they do; JARVIS_JOBS=0 shows none', () => {
-  let on = true;
-  const f = fixture(), j = f.make({ extra: () => (on ? pipeRows() : []) });
-  j.republish();
-  assert.equal(f.rows().length, 3);
-  on = false; j.republish();
-  assert.deepEqual(f.removed, ['jobs']);
-  on = true;
-  process.env.JARVIS_JOBS = '0';
-  try { const f2 = fixture(), j2 = f2.make({ extra: pipeRows }); j2.republish(); assert.equal(f2.panelCalls.length, 0); } finally { delete process.env.JARVIS_JOBS; }
+  assert.equal(f.last()!.badge, undefined, 'the item shows in its pipeline panel, so the jobs panel has nothing running');
+  await j.watch('fake', ['plain']);
+  assert.deepEqual(f.last()!.badge, { text: '▶1', level: 'active' }, 'the plain job only');
+  f.ctl({ rows: { w: { state: 'failed', error: 'boom' }, plain: { state: 'running' } } });
+  await j.refresh();
+  assert.deepEqual(f.last()!.badge, { text: '▶1', level: 'active' }, 'a failed watched run is shown by its item, not counted here');
 });
 
 test('maxIds counts only rows still polled: finished rows leave room', async () => {
@@ -542,21 +514,4 @@ test('unwatch and clear with ids refuse the row of an id a pipeline item still w
   assert.equal(j.clear({ keepCurrent: true }).removed, 1, 'a final row is no hang risk');
   assert.equal(j.unwatch('z').removed, 1, 'nobody waits on it');
   assert.deepEqual(j.jobs().rows.map((r) => r.id), ['a']);
-});
-
-test('100 pipeline moves in separate calls log no pipeline rows, and a restart rebuilds them', () => {
-  const f = fixture(), log: any[] = [], last = new Map<string, Panel>();
-  const emitTo = (log: any[]) => (type: string, data: object, persist?: object | null) => { if (persist !== null) log.push({ type, ...data, ...persist }); };
-  let n = 0;
-  const extra = (): Row[] => [{ id: 'p', source: '@pipelines', state: 'running' }, { id: 'p/a', source: '@pipelines', parent: '@pipelines:p', state: 'running', detail: `attempt ${n}/200` }];
-  const j = createJobs({ panels: createPanels(emitTo(log), last), registry: f.registry, timers: false, extra });
-  for (n = 1; n <= 100; n++) j.republish();
-  assert.equal(JSON.stringify(log).includes('@pipelines'), false, 'no pipeline row in a logged panel event');
-  assert.ok(log.length <= 1);
-  assert.equal(last.get('jobs')!.data && (last.get('jobs')!.data as any).rows[1].detail, 'attempt 100/200', 'the UI side holds the current rows');
-  const restored = new Map<string, Panel>(), p2 = createPanels(() => {}, restored);
-  for (const e of log) p2.restore(e);
-  const j2 = createJobs({ panels: p2, registry: f.registry, timers: false, extra });
-  j2.load(); j2.republish();
-  assert.deepEqual((restored.get('jobs')!.data as any).rows.map((r: any) => r.id), ['p', 'p/a']);
 });

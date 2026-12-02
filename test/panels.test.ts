@@ -76,3 +76,12 @@ test('setPanel with logData logs the panel only when the logged part changes; th
   assert.deepEqual(ui.map((e) => e.data.rebuilt), [1, 2, 2]);
   assert.deepEqual(JSON.parse(panels.snapshotLines()[0]).data, { own: 2, rebuilt: 2 }, 'a connecting UI gets the full panel');
 });
+
+test('setPanel with null log data reaches the UI but is never logged, and nothing of it comes back at a restore', () => {
+  const log: any[] = [], seen: any[] = [], last = new Map<string, Panel>();
+  const panels = createPanels((type, data, persist) => { seen.push({ type, ...data }); if (persist !== null) log.push({ type, ...data, ...persist }); }, last);
+  panels.setPanel(p({ n: 1 }), null); panels.setPanel(p({ n: 2 }, { badge: { text: '\u25b61', level: 'active' } }), null);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(log, []);
+  assert.deepEqual((last.get('a')!.data), { n: 2 });
+});

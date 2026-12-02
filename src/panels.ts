@@ -13,12 +13,13 @@ export function createPanels(emit: (type: string, data: object, persist?: object
   const handlers = new Map<string, Handler>();
 
   return {
-    // The UI gets an event when the panel differs from the last one; the log gets one only when `logData` (default: data) differs from what it holds, so rows that are rebuilt at start stay out of it.
+    // The UI gets an event when the panel differs from the last one; the log gets one only when `logData` (default: data) differs from what it holds, so rows that are rebuilt at start stay out of it. `logData` null: never logged (the owner rebuilds the panel at start).
     setPanel(p: Panel, logData: unknown = p.data) {
       const prev = last.get(p.panelId);
       if (prev && same(prev, p)) return;
       const panel: Panel = { panelId: p.panelId, kind: p.kind, title: p.title, data: p.data, ...(p.badge && { badge: p.badge }) };
       last.set(p.panelId, panel);
+      if (logData === null) return emit('panel', panel, null);
       const json = JSON.stringify([p.kind, p.title, logData, p.badge]);
       if (json === saved.get(p.panelId)) return emit('panel', panel, null);
       saved.set(p.panelId, json);

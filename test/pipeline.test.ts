@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { advance, apply, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelRows, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
+import { advance, apply, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
 
 const TEMPLATES = new URL('../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -814,63 +814,81 @@ test('a watch step ignores the live agent cap and the spawn cap that block an ag
   assert.equal(p.st.status, 'done');
 });
 
-test('panelRows golden: group row, items in flight, retrying, escalated, done and skipped; nothing without items', () => {
-  assert.deepEqual(panelRows([drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st]), [], 'a pipeline without items adds no row');
+const items = (v: ReturnType<typeof panelViews>[number]) => v.data.items;
+
+test('panelViews golden: the counts, items in flight, retrying, escalated first, done and skipped; a panel for a pipeline without items too', () => {
+  const empty = panelViews([drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st])[0];
+  assert.deepEqual([empty.panelId, empty.title, empty.data.items, empty.data.finishedCount, empty.badge], ['pipeline:t', 'Pipeline t', [], 0, undefined]);
   const p = drive(spec('source: {kind: list, items: [{id: P-1, title: One, link: "https://x.test/1"}, {id: P-2, title: Two, link: "javascript:alert(1)"}, {id: P-3, title: Three}, {id: P-4, title: Four}]}\ngoal: {done: 5}\npool: 3\nbudget_usd: 80'));
   p.move({ item: 'P-1', verdict: 'verified', costUsd: 12.4 });
   p.move({ item: 'P-1', verdict: 'verified' }); // P-1 done
   p.emit([{ type: 'pipeline_moved', pid: 't', item: 'P-2', from: 'a', to: 'a', verdict: 'partial', attempt: 2, at: 1 }]);
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
-  const rows = panelRows([p.st]);
-  const g = rows.find((r) => r.id === 't')!;
-  assert.deepEqual(g, { id: 't', source: '@pipelines', state: 'waiting', detail: 'in progress 2 · retrying 1 · escalated 1', progress: { done: 1, total: 5 }, costUsd: 12.4 });
-  const by = (id: string) => rows.find((r) => r.id === `t/${id}`)!;
-  const base = { source: '@pipelines', parent: '@pipelines:t' };
-  assert.deepEqual(by('P-2'), { ...base, id: 't/P-2', label: 'Two', state: 'running', step: 'a', detail: 'attempt 2/2', changedAt: '1970-01-01T00:00:00.001Z' }, 'retrying: attempt 2, a javascript: link is dropped');
-  assert.deepEqual(by('P-3'), { ...base, id: 't/P-3', label: 'Three', state: 'waiting', step: 'a', detail: 'attempt 1/2', error: 'escalated: step a verdict failed: no transition', changedAt: by('P-3').changedAt });
-  assert.deepEqual(by('P-4'), { ...base, id: 't/P-4', label: 'Four', state: 'running', step: 'a', detail: 'attempt 1/2', agent: 'ag-4' });
-  const done = by('P-1');
-  assert.deepEqual([done.state, done.step, done.detail, done.link, done.agent, !!done.finishedAt], ['done', 'done', undefined, 'https://x.test/1', undefined, true]);
+  const [v] = panelViews([p.st]);
+  assert.deepEqual(v.data, { pid: 't', status: 'running', goal: 5, done: 1, inFlight: 2, retrying: 1, escalated: 1, costUsd: 12.4, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
+  assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
+  const by = (id: string) => items(v).find((i) => i.id === id)!;
+  assert.deepEqual(by('P-2'), { id: 'P-2', title: 'Two', state: 'running', step: 'a', attempt: 2, max: 2 }, 'retrying: attempt 2 (only a retry has one), a javascript: link is dropped and so is the ticket');
+  assert.deepEqual(by('P-3'), { id: 'P-3', title: 'Three', state: 'escalated', step: 'a', reason: 'step a verdict failed: no transition' });
+  assert.deepEqual(by('P-4'), { id: 'P-4', title: 'Four', state: 'running', step: 'a', agent: 'ag-4' });
+  assert.deepEqual(v.data.finished, [{ id: 'P-1', title: 'One', ticket: 'P-1', state: 'done', step: 'done', link: 'https://x.test/1' }]);
   p.move({ item: 'P-3', resolve: 'skip' });
-  assert.deepEqual([panelRows([p.st]).find((r) => r.id === 't/P-3')!.state, panelRows([p.st]).find((r) => r.id === 't/P-3')!.step], ['stopped', 'skipped']);
+  const [w] = panelViews([p.st]);
+  assert.deepEqual([w.data.finished.map((i) => [i.id, i.state, i.step]), w.data.escalated], [[['P-3', 'skipped', 'skipped'], ['P-1', 'done', 'done']], 0]);
   p.st.items['P-4'].agent = undefined;
-  assert.equal(JSON.stringify(panelRows([p.st])), JSON.stringify(panelRows([reduce(p.events)])), 'rebuilt from the events alone');
+  assert.equal(JSON.stringify(panelViews([p.st])), JSON.stringify(panelViews([reduce(p.events)])), 'rebuilt from the events alone');
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', note: 'budget', at: 9 }]);
-  assert.deepEqual([panelRows([p.st])[0].state, panelRows([p.st])[0].detail], ['waiting', 'paused: budget · in progress 2 · retrying 1']);
+  assert.deepEqual([panelViews([p.st])[0].data.status, panelViews([p.st])[0].data.note], ['paused', 'budget']);
 });
 
-test('panelRows keeps the items in flight and the last 10 finished of a long pipeline', () => {
+test('panelViews keeps the items in flight and the last 10 finished of a long pipeline', () => {
   const p = drive(sigSpec().replace('pool: 5', 'pool: 20').replace('done: 50', 'done: 100'));
   for (let i = 1; i <= 15; i++) { p.move({ item: `t-${i}`, verdict: 'verified' }); p.move({ item: `t-${i}`, verdict: 'verified' }); }
-  const rows = panelRows([p.st]);
-  assert.equal(rows.filter((r) => r.state === 'done').length, 10);
-  assert.equal(rows.filter((r) => r.parent && r.state === 'running').length, 20);
-  assert.equal(rows[0].progress?.done, 15);
+  const [v] = panelViews([p.st]);
+  assert.deepEqual([v.data.finished.length, v.data.finishedCount, items(v).length, v.data.done], [10, 15, 20, 15]);
+  assert.equal(v.data.finished[0].id, 't-15', 'the newest finished first');
 });
 
-test('panelRows: items of a stopped or done pipeline show as stopped with no agent, no escalation and nothing running', () => {
+test('panelViews: items of a stopped or done pipeline show as stopped with no agent, no escalation and nothing running', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 3'));
   p.move({ item: 'i3', verdict: 'failed' }); // escalated
   p.st.items.i1.agent = 'ag-1';
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
-  const rows = panelRows([p.st]);
-  assert.deepEqual(rows.map((r) => [r.id, r.state]), [['t', 'stopped'], ['t/i1', 'stopped'], ['t/i2', 'stopped'], ['t/i3', 'stopped']]);
-  assert.deepEqual(rows.filter((r) => r.agent || r.error), []);
-  assert.equal(rows[0].detail, '');
+  const [v] = panelViews([p.st]);
+  assert.deepEqual(items(v).map((i) => [i.id, i.state]), [['i1', 'stopped'], ['i2', 'stopped'], ['i3', 'stopped']]);
+  assert.deepEqual(items(v).filter((i) => i.agent || i.reason || i.run), []);
+  assert.deepEqual([v.data.status, v.data.inFlight, v.data.escalated, v.badge], ['stopped', 0, 0, undefined]);
 });
 
-test('panelRows: only the last 5 ended pipelines stay, running ones always', () => {
+test('panelViews: only the last 5 ended pipelines keep a panel, running ones always', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1'));
   const mk = (pid: string, status: 'running' | 'stopped') => ({ ...structuredClone(p.st), pid, status });
   const all = [mk('p1', 'stopped'), mk('p2', 'running'), ...['p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map((x) => mk(x, 'stopped'))];
-  assert.deepEqual(panelRows(all).filter((r) => !r.parent).map((r) => r.id), ['p2', 'p4', 'p5', 'p6', 'p7', 'p8']);
+  assert.deepEqual(panelViews(all).map((v) => v.data.pid), ['p2', 'p4', 'p5', 'p6', 'p7', 'p8']);
 });
 
-test('panelRows: an item whose agent a restart cut off says so', () => {
+test('panelViews: an item whose agent a restart cut off says so', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2'));
   p.st.items.i1.agent = 'ag-1'; p.st.items.i2.agent = 'ag-2';
-  const by = (rows: ReturnType<typeof panelRows>, id: string) => rows.find((r) => r.id === `t/${id}`)!.detail;
-  assert.deepEqual([by(panelRows([p.st], (id) => id === 'ag-1'), 'i1'), by(panelRows([p.st], (id) => id === 'ag-1'), 'i2')], ['interrupted by a restart · attempt 1/2', 'attempt 1/2']);
-  assert.equal(by(panelRows([p.st]), 'i1'), 'attempt 1/2');
+  const cut = (id: string) => items(panelViews([p.st], (a) => a === 'ag-1')[0]).find((i) => i.id === id)!.cut;
+  assert.deepEqual([cut('i1'), cut('i2')], [true, undefined]);
+  assert.equal(items(panelViews([p.st])[0]).some((i) => i.cut), false);
+});
+
+test('panelViews: an item at a watch step says what it waits on and which run', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1', 'start: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: w}\n  w:\n    kind: watch\n    status_source: zenml-runs\n    max_attempts: 3\n    on: {verified: done}\n'));
+  p.move({ item: 'i1', verdict: 'verified', ref: 'R1' });
+  const [i] = items(panelViews([p.st])[0]);
+  assert.deepEqual([i.step, i.attempt, i.max, i.run], ['Waiting on zenml-runs', undefined, undefined, { source: 'zenml-runs', ref: 'R1' }]);
+});
+
+test('panelViews: a title that starts with the item id shows the id once, as the ticket; an id without link or lead is left out', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-30, title: "IDEA-3 not the id"}, {id: IDEA-4, title: "IDEA-4"}]}\ngoal: {done: all}\npool: 4'));
+  const by = (id: string) => items(panelViews([p.st])[0]).find((i) => i.id === id)!;
+  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['Spring 7: fix', 'IDEA-1']);
+  assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['colon', 'IDEA-2']);
+  assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]);
+  assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', undefined]);
 });

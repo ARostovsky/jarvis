@@ -1,7 +1,6 @@
 // Pipelines: items go through a graph of steps without the user. Pure core, no SDK, no I/O: spec parse and validation, the reducer over the pipeline events, the legal moves and their escalation rules, the pool refill and the chat status text. The server (T2 and later) persists the events this file returns and runs the effects.
 import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
 import { z } from 'zod';
-import type { Row } from './jobs.ts';
 
 export const MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_POOL = 20, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5;
 const TERMINALS = ['done', 'skip', 'escalate'] as const;
@@ -451,47 +450,54 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken): Refi
   return { events, intake: false };
 }
 
-// ---- Jobs panel rows ----
-// The jobs panel shows each pipeline as a group row and each item as a row under it (`parent`); a watch step's external id is a watched row under its item. The source name starts with `@`, so no job source can have it.
+// ---- Pipeline panels ----
+// Each pipeline is a panel of its own (`pipeline:<pid>`), shown beside Jobs. A watched external id stays a row of the jobs panel with `parent` set to its item's key (the source name starts with `@`, so no job source can have it); the jobs panel hides such rows and the item's line in the pipeline panel shows the run instead.
 export const PIPELINE_SOURCE = '@pipelines';
-export const groupKey = (pid: string) => `${PIPELINE_SOURCE}:${pid}`;
 export const itemKey = (pid: string, item: string) => `${PIPELINE_SOURCE}:${pid}/${item}`;
-const PANEL_ACTIVE = 50, PANEL_FINISHED = 10, PANEL_ENDED = 5; // rows per pipeline: items in flight or escalated, and the last finished ones; and how many ended pipelines stay in the panel (the last ones started)
+export const panelId = (pid: string) => `pipeline:${pid}`;
+const PANEL_ACTIVE = 50, PANEL_FINISHED = 10, PANEL_ENDED = 5; // items shown per pipeline: in flight or escalated, and the last finished ones; and how many ended pipelines keep their panel (the last ones started)
 const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.test(l) && /^https?:\/\/\S/i.test(l) ? l : undefined);
-const at = (ms?: number) => (ms ? new Date(ms).toISOString() : undefined);
 
-// Rows for the jobs panel: nothing for a pipeline without items, and only the last PANEL_ENDED ended pipelines (nothing else would ever take their rows off). `interrupted` tells an agent that a server restart cut off. Pure.
-export function panelRows(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): Row[] {
-  const out: Row[] = [], list = [...states], dropped = new Set(list.filter((s) => s.status === 'done' || s.status === 'stopped').slice(0, -PANEL_ENDED));
-  for (const st of list) {
-    if (dropped.has(st)) continue;
-    const ended = st.status === 'done' || st.status === 'stopped';
+export type PanelItem = {
+  id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; attempt?: number; max?: number;
+  link?: string; agent?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
+};
+export type PipelinePanel = {
+  pid: string; status: PipelineState['status']; note?: string; goal: number | 'all'; done: number; inFlight: number; retrying: number; escalated: number; costUsd?: number;
+  items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
+};
+export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
+
+// The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
+export function panelViews(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): PipelineView[] {
+  const list = [...states], dropped = new Set(list.filter((s) => s.status === 'done' || s.status === 'stopped').slice(0, -PANEL_ENDED));
+  return list.filter((st) => !dropped.has(st)).map((st) => {
+    const ended = st.status === 'done' || st.status === 'stopped', c = st.counts;
     const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
-    if (!all.length) continue;
-    const c = st.counts, limit = st.spec.goal.done;
-    const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
-    const detail = ended ? '' : [st.status === 'paused' && `paused${st.pauseNote ? `: ${st.pauseNote}` : ''}`, `in progress ${c.inFlight}`, retrying > 0 && `retrying ${retrying}`, c.escalated > 0 && `escalated ${c.escalated}`].filter(Boolean).join(' · ');
-    const state = st.status === 'done' ? 'done' : st.status === 'stopped' ? 'stopped' : st.status === 'paused' || c.escalated > 0 ? 'waiting' : 'running';
-    out.push({ id: st.pid, source: PIPELINE_SOURCE, state, detail, progress: limit === 'all' ? { done: c.done } : { done: c.done, total: limit }, ...(st.spendUsd > 0 && { costUsd: st.spendUsd }) });
-    const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').slice(0, PANEL_ACTIVE);
-    const fin = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean);
-    for (const i of [...active, ...fin]) {
-      const n = own(i.attempts, i.step) ?? 1, fin_ = i.state === 'done' || i.state === 'skipped', last = i.history.at(-1)?.at;
-      const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent); // a pipeline that ended has no item at work
-      out.push({
-        id: `${st.pid}/${i.item.id}`, source: PIPELINE_SOURCE, parent: groupKey(st.pid), label: i.item.title,
-        state: ended && !fin_ ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state === 'escalated' ? 'waiting' : i.state === 'done' ? 'done' : 'stopped',
-        step: i.state === 'skipped' ? 'skipped' : i.state === 'done' ? 'done' : i.step,
-        ...(!fin_ && { detail: `${cut ? 'interrupted by a restart · ' : ''}attempt ${n}/${stepMax(st, i.step)}` }),
-        ...(i.state === 'escalated' && !ended && { error: `escalated: ${i.reason ?? 'no reason given'}` }),
+    const line = (i: ItemState): PanelItem => {
+      const fin = i.state === 'done' || i.state === 'skipped', step = own(st.spec.steps, i.step), watch = step?.kind === 'watch';
+      const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent);
+      const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, rest = title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: show the id once, as the ticket
+      return {
+        id, title: led ? rest.replace(/^[\s:\u2013\u2014-]+/, '') : title, ...((led || httpLink(i.item.link)) && { ticket: id }),
+        state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
+        step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : i.step,
+        ...(!fin && n > 1 && { attempt: n, max: stepMax(st, i.step) }), // only a retry carries it
         ...(httpLink(i.item.link) && { link: i.item.link }),
         ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
-        ...(fin_ && last && { finishedAt: at(last) }),
-        ...(last && { changedAt: at(last) }),
-      });
-    }
-  }
-  return out;
+        ...(i.state === 'in_flight' && !ended && watch && i.ref !== undefined && step.status_source && { run: { source: step.status_source, ref: i.ref } }),
+        ...(i.state === 'escalated' && !ended && { reason: i.reason ?? 'no reason given' }),
+        ...(cut && { cut }),
+      };
+    };
+    const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE).map(line);
+    const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
+    const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+    const open = !ended && c.escalated > 0 ? c.escalated : 0;
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, done: c.done, inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retrying, escalated: open, ...(st.spendUsd > 0 && { costUsd: st.spendUsd }), items, finished, finishedCount: st.finished.length };
+    const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
+    return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
+  });
 }
 
 // ---- Status text ----
