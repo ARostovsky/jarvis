@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { advance, apply, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
+import { advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
 
 const TEMPLATES = new URL('../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -891,4 +891,101 @@ test('panelViews: a title that starts with the item id shows the id once, as the
   assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['colon', 'IDEA-2']);
   assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]);
   assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', undefined]);
+});
+
+// ---- Agent reuse (reducer) ----
+const REUSE_SPEC = (reuse: string) => spec(undefined, `start: a
+steps:
+  a:
+    agent: {name: wa${reuse}}
+    workdir: none
+    prompt: do a
+    on: {verified: b, failed: escalate}
+  b:
+    prompt: do b
+    on: {verified: done}
+`);
+const started = (reuse = ', reuse: true') => reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(REUSE_SPEC(reuse)), at: 1 }]);
+type Moved = Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+const moved = (o: Partial<Moved> & { item: string; from: string; to: string }): Moved => ({ type: 'pipeline_moved', pid: 't', verdict: 'verified', attempt: 1, at: 5, ...o });
+const added = (id: string, agent: string): PipelineEvent => ({ type: 'pipeline_item_added', pid: 't', item: { id, title: id }, branch: `hatari/${id}`, agent, at: 2 });
+
+test('reuse: the schema takes true or limits, and rejects other keys and values', () => {
+  assert.deepEqual(reuseOf(parse(REUSE_SPEC(', reuse: true')).steps.a), { items: 5, tokens: 80000 });
+  assert.deepEqual(reuseOf(parse(REUSE_SPEC(', reuse: {items: 3, usd: 2.5}')).steps.a), { items: 3, tokens: 80000, usd: 2.5 });
+  assert.equal(reuseOf(parse(REUSE_SPEC('')).steps.a), undefined);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, reuse: {foo: 1}}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, reuse: false}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
+  assert.ok(specFields().includes('steps.<step>.agent.reuse.tokens'));
+});
+
+test('reuse: a parked move keeps the agent in the pool; the next binding takes it out without counting a start', () => {
+  let st = started();
+  for (const e of [added('i1', 'ag-1'), added('i2', 'ag-2')]) st = apply(st, e);
+  assert.equal(st.spawned, 2);
+  st = apply(st, moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-3', parked: true, costUsd: 3 }));
+  assert.deepEqual(st.parked, { a: ['ag-1'] });
+  assert.equal(st.spawned, 3); // only b's agent started
+  assert.deepEqual(pick(st, 'a', 'i3'), ['ag-1']);
+  st = apply(st, moved({ item: 'i1', from: 'b', to: 'done', agent: undefined }));
+  st = apply(st, added('i3', 'ag-1'));
+  assert.deepEqual([st.parked.a, st.spawned, st.served['ag-1']], [[], 3, ['i1', 'i3']]);
+  assert.equal(st.items.i3.agent, 'ag-1');
+});
+
+test('reuse: pick respects the step, and a workdir item step only gives back the agent of the same item', () => {
+  let st = started();
+  st = apply(apply(st, added('i1', 'ag-1')), moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-2', parked: true }));
+  assert.deepEqual([pick(st, 'a', 'i9'), pick(st, 'b', 'i1')], [['ag-1'], []]);
+  const item = reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(REUSE_SPEC(', reuse: true').replace('workdir: none', 'workdir: item')), at: 1 }]);
+  const s2 = apply(apply(item, added('i1', 'ag-1')), moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-2', parked: true }));
+  assert.deepEqual([pick(s2, 'a', 'i1'), pick(s2, 'a', 'i2')], [['ag-1'], []]);
+});
+
+test('reuse: parkLimit rotates by items, tokens and usd, and keeps the pool and the live cap', () => {
+  let st = started(', reuse: {items: 2, tokens: 1000, usd: 1}');
+  st = apply(st, added('i1', 'ag-1'));
+  const ok = { tokens: 10, costUsd: 0.1 };
+  assert.equal(parkLimit(st, 'a', 'ag-1', ok), undefined);
+  assert.match(parkLimit(st, 'a', 'ag-1', { ...ok, tokens: 1000 }) ?? '', /context 1000 tokens, limit 1000/);
+  assert.match(parkLimit(st, 'a', 'ag-1', { ...ok, costUsd: 1 }) ?? '', /spend \$1\.00, limit \$1/);
+});
+
+test('reuse: served count reaches the items limit', () => {
+  let st = started(', reuse: {items: 2}');
+  st = apply(apply(st, added('i1', 'ag-1')), moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-2', parked: true }));
+  st = apply(apply(st, moved({ item: 'i1', from: 'b', to: 'done' })), added('i3', 'ag-1'));
+  assert.deepEqual(st.served['ag-1'], ['i1', 'i3']);
+  assert.match(parkLimit(st, 'a', 'ag-1', { tokens: 0, costUsd: 0 }) ?? '', /served 2 items/);
+});
+
+test('reuse: a retry binds a new agent and counts a start; released removes the agent and books its spend', () => {
+  let st = started();
+  st = apply(apply(st, added('i1', 'ag-1')), moved({ item: 'i1', from: 'a', to: 'a', verdict: 'retry', retry: true, agent: 'ag-9', costUsd: 1 }));
+  assert.deepEqual([st.spawned, st.items.i1.agent, st.charged['ag-1']], [2, 'ag-9', 1]);
+  st = apply(apply(st, added('i2', 'ag-2')), moved({ item: 'i2', from: 'a', to: 'b', agent: 'ag-3', parked: true }));
+  assert.deepEqual(st.parked.a, ['ag-2']);
+  const before = st.spendUsd;
+  st = apply(st, { type: 'pipeline_agent_released', pid: 't', agent: 'ag-2', reason: 'ended', costUsd: 0.5, at: 9 });
+  assert.deepEqual([st.parked.a, st.spendUsd - before, st.served['ag-2']], [[], 0.5, []]);
+});
+
+test('reuse: cost delta is the spend minus what earlier moves booked, and the state rebuilds from events', () => {
+  const evs: PipelineEvent[] = [{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(REUSE_SPEC(', reuse: true')), at: 1 }, added('i1', 'ag-1'), moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-2', parked: true, costUsd: 3 })];
+  const st = reduce(evs);
+  assert.equal(unbooked(st, 'ag-1', 5), 2);
+  assert.equal(unbooked(st, 'ag-1', 2), 0);
+  assert.equal(unbooked(st, 'ag-1', undefined), undefined);
+  assert.equal(unbooked(st, 'ag-7', 4), 4);
+  assert.deepEqual(reduce(evs).parked, st.parked);
+  assert.equal(st.spendUsd, 3);
+});
+
+test('reuse: parked agents count toward the live cap', () => {
+  let st = started();
+  st = apply(apply(st, added('i1', 'ag-1')), moved({ item: 'i1', from: 'a', to: 'b', agent: 'ag-2', parked: true }));
+  assert.equal(parkedCount(st), 1);
+  const live = Object.values(st.items).filter((i) => i.agent).length;
+  assert.equal(capHit(st, 1, 0), undefined);
+  assert.equal(capHit({ ...st, spec: { ...st.spec, pool: 1 } }, 10 - live - parkedCount(st) + 1) !== undefined, true);
 });

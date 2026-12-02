@@ -33,6 +33,7 @@ A pipeline takes items from a source and sends each through a graph of steps. Ja
 - Never use `git merge` and never create a merge commit. Never tell a step to merge, rebase onto the base branch or push. Jarvis collects the results of items itself.
 - Never start the pipeline (you have no `pipeline_start`), never commit, and never use git in the notes folder.
 - A step with `workdir: item` (the default) works in the worktree of the item on its own branch. Use `workdir: none` for a step that needs no repository.
+- `agent.reuse` keeps a step's agent for the next item (limits `items`, `tokens`, `usd`). Offer it only for a step that does short, independent work per item, with `workdir: none` and a prompt that does not depend on earlier items. The agent gets each new item as a message, so the prompt must stand alone. Never on a review step. `jarvis pipeline-check` warns about both.
 - A prompt says what to verify and what to report, because the step ends with the agent's VERDICT. State which result is `verified`, which is `partial` (try this step again) and which is `failed`.
 - An `agent` source needs `{{seen}}` in its prompt, or the intake agent may offer an item again (the server refuses a repeated id). Its report ends with `ITEM: <id> | <title> | <link>` and the item text, or `NO MORE ITEMS`. A `counter` source needs a `goal.done` number.
 - A `watch` step waits on the external status of one id. The step before it must tell its agent to end the report with `REF: <external id>`, an id the status source accepts, because the arbiter passes it on. The first step cannot be a `watch` step. `jarvis pipeline-check` warns about each watch step: `pipeline_start` refuses a spec whose status source is not approved and enabled for the workspace. Never write a command or a secret to approve one: only the user approves a status source. Route the verdicts: `verified` when the external status is `done`, `failed` when it is `failed` or `stopped`; the arbiter confirms each one. Give a `failed` verdict a step that looks at the cause, with `max_attempts` to bound the loop.
@@ -77,6 +78,10 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `steps.<step>.agent.name` | required, at most 60 chars |
 | `steps.<step>.agent.model` | optional: `haiku`, `sonnet` or `opus` |
 | `steps.<step>.agent.effort` | optional: `low`, `medium`, `high`, `xhigh` or `max` |
+| `steps.<step>.agent.reuse` | optional: `true` or an object. The agent waits for the next item of this step instead of stopping, until a limit is hit. Use it only with `workdir: none` (with `workdir: item` the agent is reused within one item only); avoid it on review steps, which lose their fresh eyes |
+| `steps.<step>.agent.reuse.items` | optional, default 5: items one agent serves before it is replaced |
+| `steps.<step>.agent.reuse.tokens` | optional, default 80000: context size at which the agent is replaced |
+| `steps.<step>.agent.reuse.usd` | optional: spend of one agent at which it is replaced; no limit by default |
 | `steps.<step>.prompt` | `agent` step, required, at most 8000 chars |
 | `steps.<step>.workdir` | `item` (default): the worktree of the item on its branch; `none`: an empty folder |
 | `steps.<step>.status_source` | `watch` step, required: the name of a status source that is approved and enabled for the workspace that starts the pipeline. A `watch` step has no `prompt` or `agent`; an `agent` step has no `status_source` |

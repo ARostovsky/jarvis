@@ -15,10 +15,14 @@ const absPath = z.string().max(500).refine((p) => /^\/[A-Za-z0-9_.\/-]+$/.test(p
 const baseName = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.\/-]*$/, 'must be a branch name of a-z A-Z 0-9 _ . / -, not starting with - or .').refine((b) => !/\.\.|\/\/|\/\.|\.lock(\/|$)|[\/.]$/.test(b), 'is not a valid git branch name');
 // The same lists as MODELS and EFFORTS in agents.ts (a test compares them): an unknown name is an error, not a silent default.
 const agentSchema = z.strictObject({ name: z.string().min(1).max(60), model: z.enum(['haiku', 'sonnet', 'opus']).optional(), effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional() });
+// `reuse` on a step agent: after its step the agent waits for the next item of the same step instead of stopping, until a limit is hit (items served, context tokens, optional spend).
+export const REUSE_ITEMS = 5, REUSE_TOKENS = 80_000;
+const reuseSchema = z.union([z.literal(true), z.strictObject({ items: z.number().int().min(1).max(100).optional(), tokens: z.number().int().min(1000).optional(), usd: z.number().min(0).optional() })]);
+const stepAgentSchema = agentSchema.extend({ reuse: reuseSchema.optional() });
 const target = z.string().min(1).max(40);
 const stepSchema = z.strictObject({
   kind: z.enum(['agent', 'watch']).default('agent'),
-  agent: agentSchema.optional(),
+  agent: stepAgentSchema.optional(),
   prompt: z.string().max(MAX_PROMPT).optional(),
   workdir: z.enum(['item', 'none']).default('item'),
   status_source: z.string().min(1).max(60).optional(),
@@ -149,8 +153,9 @@ export type PipelineEvent =
   | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specHash?: string; file?: string; at: number }
   | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specHash?: string; at: number } // the spec file was read again: the new spec replaces the snapshot
   | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
-  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; at: number }
+  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; parked?: true; at: number } // parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge)
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
+  | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
   | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
 
 export type ItemState = {
@@ -167,6 +172,9 @@ export type PipelineState = {
   signatures: Record<string, string[]>; // signature -> item ids
   finished: string[]; // ids of done and skipped items, oldest first
   items: Record<string, ItemState>;
+  parked: Record<string, string[]>; // step -> idle agents that wait for the next item of that step (reuse)
+  served: Record<string, string[]>; // reusable agent -> ids of the items it was bound to, oldest first
+  charged: Record<string, number>; // agent -> spend already booked to the pipeline (an agent serves several items: only the rest is new)
 };
 
 // Ids, step names and signatures come from specs and agents: look them up as own keys only, so `constructor` or `toString` is never a hit and `__proto__` is a plain key.
@@ -177,10 +185,45 @@ const listItems = (s: Spec) => (s.source.kind === 'list' ? s.source.items ?? [] 
 // A list source is exhausted when every entry was added. An agent source ends by a pipeline_source event with `exhausted`: apply() keeps that flag and never recomputes it. A counter never ends.
 const exhaustedAfter = (st: PipelineState) => st.spec.source.kind === 'list' ? st.counts.n >= listItems(st.spec).length : st.spec.source.kind === 'agent' && st.sourceExhausted;
 
+// ---- Agent reuse ----
+export type Reuse = { items: number; tokens: number; usd?: number };
+export const reuseOf = (s: Step | undefined): Reuse | undefined => { const r = s?.agent?.reuse; return r ? { items: REUSE_ITEMS, tokens: REUSE_TOKENS, ...(r === true ? {} : Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined))) } : undefined; };
+export const parkedCount = (st: PipelineState) => Object.values(st.parked).reduce((n, l) => n + l.length, 0);
+const isParked = (st: PipelineState, agent: string) => Object.values(st.parked).some((l) => l.includes(agent));
+export const servedBy = (st: PipelineState, agent: string) => own(st.served, agent) ?? [];
+// Binds an agent to an item at `step`: takes it out of the pools and records the item it serves. True when it was parked, i.e. no new agent was started.
+function bindAgent(st: PipelineState, agent: string, item: string, step: string): boolean {
+  const reused = isParked(st, agent);
+  if (reused) for (const k of Object.keys(st.parked)) st.parked[k] = st.parked[k].filter((x) => x !== agent);
+  if (reuseOf(own(st.spec.steps, step))) { const l = own(st.served, agent) ?? []; if (!l.includes(item)) l.push(item); setOwn(st.served, agent, l); }
+  return reused;
+}
+// The parked agents that may take `item` at `step`: the step's pool; a step with its own item worktree only takes back the agent of the same item. The caller checks that an agent is still idle and has the model and effort.
+export function pick(st: PipelineState, step: string, item: string): string[] {
+  const s = own(st.spec.steps, step), list = own(st.parked, step) ?? [];
+  if (!reuseOf(s)) return [];
+  return s!.workdir === 'item' ? list.filter((a) => servedBy(st, a).at(-1) === item) : [...list];
+}
+// Why the agent that ended `step` is not parked (undefined: it may be): a limit that rotates it out, or a full pool or live cap.
+export function parkLimit(st: PipelineState, step: string, agent: string, used: { tokens: number; costUsd: number }): string | undefined {
+  const r = reuseOf(own(st.spec.steps, step));
+  if (!r) return 'step has no reuse';
+  if (servedBy(st, agent).length >= r.items) return `served ${r.items} items`;
+  if (used.tokens >= r.tokens) return `context ${used.tokens} tokens, limit ${r.tokens}`;
+  if (r.usd !== undefined && used.costUsd >= r.usd) return `spend $${used.costUsd.toFixed(2)}, limit $${r.usd}`;
+  if ((own(st.parked, step) ?? []).length >= st.spec.pool) return `pool of ${st.spec.pool} parked agents is full`;
+  const live = Object.values(st.items).filter((i) => i.state === 'in_flight' && i.agent).length;
+  if (live + parkedCount(st) >= st.spec.pool * LIVE_FACTOR) return 'live agent cap reached';
+  return undefined;
+}
+// Spend of an agent not yet booked to the pipeline.
+export const unbooked = (st: PipelineState, agent: string, total: number | undefined) => (total === undefined ? undefined : Math.max(0, total - (own(st.charged, agent) ?? 0)));
+const charge = (st: PipelineState, agent: string | undefined, usd: number | undefined) => { if (agent && usd) setOwn(st.charged, agent, (own(st.charged, agent) ?? 0) + usd); };
+
 // Applies one event to a state in place. A started event makes a fresh state.
 export function apply(st: PipelineState | undefined, ev: PipelineEvent): PipelineState {
   if (ev.type === 'pipeline_started') {
-    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, signatures: {}, finished: [], items: {} };
+    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, signatures: {}, finished: [], items: {}, parked: {}, served: {}, charged: {} };
     s.sourceExhausted = exhaustedAfter(s);
     return s;
   }
@@ -190,15 +233,18 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
   else if (ev.type === 'pipeline_item_added') {
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
     setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
-    c.inFlight++; st.spawned++;
+    c.inFlight++;
+    if (!(ev.agent && bindAgent(st, ev.agent, ev.item.id, st.spec.start))) st.spawned++;
   } else if (ev.type === 'pipeline_moved') {
     const it = itemOf(st, ev.item);
     if (!it) return st;
-    if (ev.retry) { st.spendUsd += ev.costUsd ?? 0; it.agent = ev.agent; st.spawned++; return st; } // the same step again with a new agent: no attempt, no history
+    if (ev.retry) { st.spendUsd += ev.costUsd ?? 0; charge(st, it.agent, ev.costUsd); it.agent = ev.agent; if (!(ev.agent && bindAgent(st, ev.agent, ev.item, it.step))) st.spawned++; return st; } // the same step again with a new agent: no attempt, no history
     if (it.state === 'escalated') { c.escalated--; c.inFlight++; it.state = 'in_flight'; it.reason = undefined; }
     if (ev.resolve) it.attempts = {};
     it.history = [...it.history, { step: ev.from, verdict: ev.verdict, at: ev.at }].slice(-MAX_HISTORY);
     st.spendUsd += ev.costUsd ?? 0;
+    const prev = it.agent;
+    charge(st, prev, ev.costUsd);
     it.agent = ev.agent; // the agent of the step entered; none for a terminal
     if (ev.ref !== undefined) it.ref = ev.ref;
     if (ev.report !== undefined) it.lastReport = ev.report;
@@ -208,7 +254,13 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
       it.state = ev.to === 'done' ? 'done' : 'skipped'; c.inFlight--; c[ev.to === 'done' ? 'done' : 'skipped']++; st.finished.push(ev.item);
     } else if (ev.to === 'escalate') {
       it.state = 'escalated'; it.reason = ev.note; c.inFlight--; c.escalated++;
-    } else { it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1; if (st.spec.steps[ev.to]?.kind === 'agent') st.spawned++; }
+    } else { it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1; if (st.spec.steps[ev.to]?.kind === 'agent' && !(ev.agent && bindAgent(st, ev.agent, ev.item, ev.to))) st.spawned++; }
+    if (ev.parked && prev) setOwn(st.parked, ev.from, [...(own(st.parked, ev.from) ?? []), prev]);
+  } else if (ev.type === 'pipeline_agent_released') {
+    st.spendUsd += ev.costUsd ?? 0;
+    charge(st, ev.agent, ev.costUsd);
+    for (const k of Object.keys(st.parked)) st.parked[k] = st.parked[k].filter((x) => x !== ev.agent);
+    setOwn(st.served, ev.agent, []);
   } else if (ev.type === 'pipeline_source') {
     st.spendUsd += ev.costUsd ?? 0;
     st.intake = ev.agent;
@@ -254,7 +306,7 @@ export const spawnLimit = (st: PipelineState) => {
 export function capHit(st: PipelineState, extra = 1, leaving = 0): string | undefined {
   if (st.status === 'paused' && st.pauseNote === 'budget') return 'budget reached: the pipeline is paused, resume it to start more step agents';
   if (st.spawned + extra > spawnLimit(st)) return `spawn cap reached: ${st.spawned} step agents started, limit ${spawnLimit(st)}`;
-  const live = Object.values(st.items).filter((i) => i.state === 'in_flight' && i.agent).length;
+  const live = Object.values(st.items).filter((i) => i.state === 'in_flight' && i.agent).length + parkedCount(st);
   if (live - leaving + extra > st.spec.pool * LIVE_FACTOR) return `live agent cap reached: limit ${st.spec.pool * LIVE_FACTOR}`;
   return undefined;
 }
