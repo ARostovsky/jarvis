@@ -10,7 +10,9 @@ export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 export const PIPELINE_TOOLS = ['pipeline_start', 'pipeline_advance', 'pipeline_status', 'pipeline_stop', 'pipeline_list'].map((t) => `mcp__jarvis__${t}`);
 export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
-export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. Do not write pipeline progress to the user, because the user reads the pipeline panel; write to the user only on an ESCALATE line and for the final summary. Never use git merge, create a merge commit, push or delete a pipeline branch. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
+// Last line of a plain pipeline_advance result: the result must not invite a chat reply.
+export const QUIET = 'No reply to the user: end your turn now.';
+export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
 // With a notes folder (where the specs live) the arbiter also gets the path of the instructions for the agent that writes one.
 export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill. The agent that writes a spec is told: "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
 // The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
@@ -230,6 +232,7 @@ export function createPipelines(d: PipelineDeps) {
     const out = [`ok: ${SOURCE} ${r.note}`, ...r.escalations, ...settled];
     if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
     const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:'))];
+    if (!head.length && st.status === 'running') out.push(QUIET);
     announce(st, was, head);
     return out.join('\n');
   }
@@ -307,6 +310,7 @@ export function createPipelines(d: PipelineDeps) {
       out.push(...settled);
       if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
       const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices];
+      if (!head.length && st.status === 'running') out.push(QUIET);
       announce(st, was, head);
       return out.join('\n');
     },
