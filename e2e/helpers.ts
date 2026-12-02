@@ -68,8 +68,8 @@ export async function addFakeAgent(page: Page, ws: string, agentId: string) {
 
 // A copy of e2e/fake-job-source under a unique name, placed in the job sources folder. `manifest` overrides fields of manifest.json (e.g. slow_fields, notify).
 // Not approved yet: `approve()` does what the Approve button does. `set(id, row)` is the state of a job: the job source prints the row in <jobs dir>/<id>.json.
-export function fakeJobSource(manifest: object = {}, into = JOB_SOURCES_DIR) {
-  const name = uniq('fp'), dir = join(into, name), jobs = tmp('jobs');
+export function fakeJobSource(manifest: object = {}, into = JOB_SOURCES_DIR, name = uniq('fp')) {
+  const dir = join(into, name), jobs = tmp('jobs');
   cpSync(join(import.meta.dirname, 'fake-job-source'), dir, { recursive: true });
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_JOBS_DIR: jobs } }, ...manifest }));
@@ -105,8 +105,8 @@ const polling: string[] = [];
 export const archivePolling = async (page: Page) => { for (const ws of polling.splice(0)) await post(page, '/workspaces/archive', { ws }); };
 
 // A workspace with an approved fake job source, opened on the arbiter.
-export async function jobsWorkspace(page: Page, manifest: object = {}, extra: object = {}) {
-  const p = fakeJobSource(manifest);
+export async function jobsWorkspace(page: Page, manifest: object = {}, extra: object = {}, sourceName?: string) {
+  const p = fakeJobSource(manifest, undefined, sourceName);
   await p.approve(page);
   const name = uniq('jobs');
   const ws = await createWs(page, name, extra);
