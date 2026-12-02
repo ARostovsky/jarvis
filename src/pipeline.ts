@@ -516,10 +516,16 @@ export type PanelItem = {
   link?: string; agent?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
 };
 export type PipelinePanel = {
-  pid: string; status: PipelineState['status']; note?: string; goal: number | 'all'; done: number; inFlight: number; retrying: number; escalated: number; costUsd?: number;
+  pid: string; status: PipelineState['status']; note?: string; goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
 };
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
+
+// The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added, skipped for a repeated id or still queued); other sources do not know it.
+export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'total'> {
+  const c = st.counts, total = st.spec.source.kind === 'list' ? listItems(st.spec).length : undefined;
+  return { done: c.done, skipped: c.skipped, queued: total === undefined ? 0 : Math.max(0, total - c.n), ...(total !== undefined && { total }) };
+}
 
 // The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
 export function panelViews(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): PipelineView[] {
@@ -547,7 +553,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
     const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, done: c.done, inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retrying, escalated: open, ...(st.spendUsd > 0 && { costUsd: st.spendUsd }), items, finished, finishedCount: st.finished.length };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retrying, escalated: open, items, finished, finishedCount: st.finished.length };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });
