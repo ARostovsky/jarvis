@@ -35,6 +35,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 - **Notes folder.** Optional shared markdown folder Jarvis keeps current and commits to git. [Details](docs/NOTES.md)
 - **Connections.** Your Anthropic login or a company gateway such as LiteLLM, per workspace. [Details](docs/USAGE.md#connections)
 - **Jobs panel.** Long jobs (CI, training, deploys) polled by small approved scripts, with no tokens per poll. [Details](docs/USAGE.md#panels-and-jobs), [contract](docs/JOB-SOURCES.md), [skill](templates/job-source/SKILL.md) and [examples](templates/job-source/examples/README.md)
+- **Pipelines.** Items go through agent steps without you, from specs in your notes folder. [Details](docs/PIPELINES.md)
 - **Voice input** (optional, off by default). Push-to-talk with a local Whisper model. [Details](docs/VOICE.md)
 - **Open items panel.** The workspace's `open-items.md` above the chat, read-only. [Details](docs/NOTES.md#open-items)
 - **Telegram** (optional, off by default). Talk to Jarvis from your phone: a topic per workspace in your private group. [Details](docs/TELEGRAM.md)
@@ -59,6 +60,9 @@ All optional, set as environment variables before `jarvis` or `npm start`. Data 
 | `JARVIS_VOICE_AUTOSEND` | `1` | `0` inserts the transcript into the input box instead of sending it |
 | `JARVIS_JOBS` | `1` | `0` turns off the Jobs panel, its tools and prompt text |
 | `JARVIS_OPEN_ITEMS` | `1` | `0` turns off the Open items panel and its prompt text |
+| `JARVIS_PIPELINES` | `1` | `0` turns off pipelines: no pipeline tools or prompt text. See [docs/PIPELINES.md](docs/PIPELINES.md#settings) |
+| `JARVIS_PIPELINE_STATUS_S` | `600` | Seconds between two pipeline status blocks in the chat for plain moves |
+| `JARVIS_GIT_TIMEOUT_MS` | `120000` | Milliseconds before a git call of a pipeline's collect and branch steps is stopped |
 
 The full list (effort, plugins, reset bounds, Claude binary, job sources folder, every voice variable) is in [docs/USAGE.md](docs/USAGE.md#settings) and [docs/VOICE.md](docs/VOICE.md#configuration).
 
