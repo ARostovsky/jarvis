@@ -1006,6 +1006,8 @@ test('reuse: a parked candidate means no new agent starts, so the spawn cap does
   const r = refill(base, 9, undefined, (step) => step === 'a');
   assert.deepEqual(r.events.map((e) => e.type), ['pipeline_item_added', 'pipeline_item_added']);
   // the same step again is never reusable: a fresh agent
-  const again = advance(st, { item: 'i1', verdict: 'failed', agent: 'ag-1', reusable: () => true }, 9);
-  assert.ok(again.ok);
+  const loop = apply(reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(REUSE_SPEC(', reuse: true').replace('failed: escalate', 'failed: a')), at: 1 }]), added('i1', 'ag-1'));
+  loop.spawned = spawnLimit(loop);
+  const again = advance(loop, { item: 'i1', verdict: 'failed', agent: 'ag-1', reusable: () => true }, 9);
+  assert.ok(again.ok && again.to === 'escalate' && /spawn cap reached/.test((again.events[0] as { note?: string }).note ?? ''), 'a reusable agent does not help a step that runs again: it starts a new agent, which the cap refuses');
 });

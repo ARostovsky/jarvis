@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../src/pipeline-wiring.ts';
-import { refClash, type PipelineEvent } from '../src/pipeline.ts';
+import { parse, refClash, type PipelineEvent } from '../src/pipeline.ts';
 
 const SPEC = `pipeline: demo
 version: 1
@@ -1024,7 +1024,7 @@ test('reuse: an agent the user stopped or deleted leaves the pool at once', () =
   p.sweep();
   assert.equal(p.parked('ag-1'), false);
   assert.deepEqual(released().map((r) => [r.agent, r.reason]), [['ag-1', 'rotated']]);
-  assert.ok(stopped.includes('ag-1'));
+  assert.ok(!stopped.includes('ag-1'), 'already stopped: not stopped again');
   p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
   assert.notEqual(bound('i3'), 'ag-1');
   assert.equal(spawned.filter((s) => s.name === 'wa').length, 3);
@@ -1045,4 +1045,52 @@ test('reuse: tokens limit uses the agent info the server gives', () => {
   const { p, released } = reuseSetup(REUSE('{tokens: 2000}'), { agentInfo: () => ({ idle: true, tokens: 2500, costUsd: 0, model: 'haiku', cwd: '/e' }) });
   p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
   assert.deepEqual(released().map((r) => r.reason), ['rotated']);
+});
+
+// A log in which every start is used (goal 3 allows 24) and one agent waits in the pool of step a: i1 is at b, two pool slots are free.
+const CAPPED = REUSE().replace('pool: 2', 'pool: 3').replace('goal: {done: all}', 'goal: {done: 3}').replace('{id: i4, title: Four}', '{id: i4, title: Four}, {id: i5, title: Five}');
+function capped(over: Partial<PipelineDeps> = {}) {
+  const t = setup({ agentInfo: () => ({ idle: true, tokens: 1, costUsd: 0, model: 'haiku', cwd: '/empty' }), send: () => {}, ...over });
+  const p = t.p, at = 1;
+  const released = () => t.log.filter((e) => e.type === 'pipeline_agent_released') as Extract<PipelineEvent, { type: 'pipeline_agent_released' }>[];
+  const moved = (agent: string, extra: object): PipelineEvent => ({ type: 'pipeline_moved', pid: 'demo', item: 'i1', from: 'a', to: 'a', verdict: 'retry', attempt: 1, agent, at, ...extra } as PipelineEvent);
+  const evs: PipelineEvent[] = [{ type: 'pipeline_started', pid: 'demo', name: 'demo', spec: parse(CAPPED), at }, { type: 'pipeline_item_added', pid: 'demo', item: { id: 'i1', title: 'One' }, branch: 'hatari/one', agent: 'r0', at }];
+  for (let n = 1; n <= 22; n++) evs.push(moved(`r${n}`, { retry: true }));
+  evs.push(moved('ab', { to: 'b', verdict: 'verified', parked: true }), { type: 'pipeline_stopped', pid: 'demo', reason: 'paused', at });
+  for (const e of evs) p.restore(e);
+  return { ...t, p, released };
+}
+
+test('reuse: one parked agent serves one item of a refill; the second item meets the spawn cap', () => {
+  const t = capped();
+  const out = t.p.start({ pid: 'demo', resume: true });
+  const items = t.log.filter((e) => e.type === 'pipeline_item_added') as { item: { id: string }; agent?: string }[];
+  assert.deepEqual(items.map((e) => [e.item.id, e.agent]), [['i2', 'r22']], 'only the first new item took the parked agent');
+  assert.match(out, /ESCALATE: spawn cap reached: 24 step agents started, limit 24/);
+  assert.equal(t.spawned.length, 0);
+});
+
+test('reuse: when the message to the parked agent fails, the fallback start meets the caps again', () => {
+  const t = capped({ send: () => { throw new Error('gone'); } });
+  const out = t.p.start({ pid: 'demo', resume: true });
+  assert.match(out, /ESCALATE: could not start item i2: spawn cap reached/);
+  assert.equal(t.spawned.length, 0);
+  assert.ok(t.released().some((r) => r.agent === 'r22' && r.reason === 'rotated'));
+});
+
+test('reuse: sweep only logs the release of stopped parked agents: no stop call, no duplicate event, also after a restore', () => {
+  const gone = new Set<string>();
+  const t = setup({ agentInfo: (id) => (gone.has(id) ? undefined : { idle: true, tokens: 1, costUsd: 0, model: 'haiku', cwd: '/e' }), send: () => {} });
+  const p = t.p, at = 1;
+  const evs: PipelineEvent[] = [{ type: 'pipeline_started', pid: 'w', name: 'w', spec: parse(REUSE().replace('pipeline: demo', 'pipeline: w')), at },
+    { type: 'pipeline_item_added', pid: 'w', item: { id: 'i1', title: 'One' }, branch: 'hatari/one', agent: 'x1', at }, { type: 'pipeline_item_added', pid: 'w', item: { id: 'i2', title: 'Two' }, branch: 'hatari/two', agent: 'x2', at },
+    { type: 'pipeline_moved', pid: 'w', item: 'i1', from: 'a', to: 'b', verdict: 'verified', attempt: 1, agent: 'x3', parked: true, at }, { type: 'pipeline_moved', pid: 'w', item: 'i2', from: 'a', to: 'b', verdict: 'verified', attempt: 1, agent: 'x4', parked: true, at }];
+  for (const e of evs) p.restore(e);
+  const before = t.log.length, stoppedBefore = t.stopped.length;
+  gone.add('x1'); gone.add('x2');
+  p.sweep(); p.sweep();
+  const rel = t.log.slice(before).filter((e) => e.type === 'pipeline_agent_released') as { agent: string; reason: string }[];
+  assert.deepEqual(rel.map((r) => [r.agent, r.reason]), [['x1', 'rotated'], ['x2', 'rotated']]);
+  assert.equal(t.stopped.length, stoppedBefore, 'the agents are already stopped: nothing is stopped again');
+  assert.equal(p.parked('x1') || p.parked('x2'), false);
 });
