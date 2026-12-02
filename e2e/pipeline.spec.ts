@@ -230,28 +230,27 @@ test.describe('restart', () => {
     expect(named(log(), 'wa')).toHaveLength(3);
   });
 
-  test('after a server restart the jobs panel shows the same pipeline rows, rebuilt from the pipeline events', async ({ page }) => {
+  test('after a server restart the pipeline panel shows the same items, rebuilt from the pipeline events', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const ws = (await (await post('/workspaces', { name: uniq('pipepanel') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const rows = async () => ((await (await fetch(`${URL}/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'jobs')?.data.rows ?? [];
+    const view = async () => ((await (await fetch(`${URL}/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:demo')?.data;
     const call = caller((...l) => post('/say', { ws, text: l.join('\n') }), log);
     await call('pipeline_start', { spec: specFile() });
     await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: itemAgent(log(), 'i1') });
-    const before = await rows();
-    expect(before.map((r: any) => r.id)).toEqual(expect.arrayContaining(['demo', 'demo/i1', 'demo/i2']));
-    expect(before.find((r: any) => r.id === 'demo/i1')).toMatchObject({ source: '@pipelines', parent: '@pipelines:demo', step: 'b' });
+    const before = await view();
+    expect(before.items.map((i: any) => i.id)).toEqual(['i1', 'i2']);
+    expect(before.items[0]).toMatchObject({ id: 'i1', step: 'b', state: 'running' });
     await stop();
     const file = join(data, 'jarvis', 'workspaces', ws, 'events.jsonl');
-    expect(readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('{"type":"panel"')).join('\n')).not.toContain('@pipelines'); // the log holds no pipeline row
+    expect(readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('{"type":"panel"')).join('\n')).not.toContain('pipeline:'); // the log holds no pipeline panel
     // No panel event in the log: the rows can only come from the pipeline events, republished at start.
     const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
     writeFileSync(file, `${lines.filter((l) => !/^\{"type":"panel(_removed)?"/.test(l)).join('\n')}\n`);
     expect(readFileSync(file, 'utf8')).not.toContain('"type":"panel"');
-    expect(lines.length).toBeGreaterThan(readFileSync(file, 'utf8').split('\n').filter(Boolean).length);
     await start();
-    await expect.poll(rows).toEqual(before);
+    await expect.poll(view).toEqual(before);
   });
 
   test('after a server restart each interrupted item gets one note, and retry restarts its step without using an attempt', async ({ page }) => {

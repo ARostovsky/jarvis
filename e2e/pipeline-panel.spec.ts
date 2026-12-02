@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from './helpers.ts';
 
-// Pipeline items are rows of the jobs panel: a group row per pipeline, an item row under it, and a watched external id as a row under its item.
+// Every pipeline is a panel of its own beside Jobs: a header summary, one line per item in flight (escalated first), the finished ones folded into one line. A run an item waits on is shown in the item's line, never as a job.
 const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
 const specFile = (name: string, text: string) => { const f = join(tmp('pipepanel'), `${name}.yaml`); writeFileSync(f, text); return f; };
 // Runs one tool through the fake SDK as the arbiter and returns its result text (a marker line ends the script).
@@ -14,8 +14,10 @@ const caller = (page: Page, ws: string) => async (name: string, input: object) =
   return texts()[texts().indexOf(mark) - 1];
 };
 const agentOf = (ws: string, item: string) => ([...events(ws)].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item && e.agent) || (e.type === 'pipeline_item_added' && e.item.id === item))?.agent) as string;
-const row = (page: Page, key: string) => jobsBlock(page).locator(`li.jr[data-key="${key}"]`);
-const subRows = (page: Page, key: string) => row(page, key).locator(':scope > ul.pn-sub > li.jr');
+const block = (page: Page, pid: string) => page.locator(`#panels section.pn[data-panel="pipeline:${pid}"]`);
+const line = (page: Page, pid: string, item: string) => block(page, pid).locator(`li.pi[data-item="${item}"]`);
+const uiState = (page: Page, ws: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.panels.${ws}`);
+const sum = (page: Page, pid: string) => block(page, pid).locator('.pn-sum');
 
 // A ticket-style pipeline: a list source and agent steps only.
 const TIX = `pipeline: tix
@@ -46,250 +48,237 @@ steps:
   wait:
     kind: watch
     status_source: ${source}
+    max_attempts: 3
     on: {verified: done, failed: go}
 `;
 
 test.afterEach(({ page }) => archivePolling(page));
 
-test('a pipeline without watch steps: group row with done/total, items under it with step and attempt, an escalated item in amber with its reason, no tab bar', async ({ page }) => {
+test('a pipeline panel: its own section with a summary, one line per item, the escalated one first with what it needs, finished ones folded into one line; no Jobs panel and no tab', async ({ page }) => {
   const name = uniq('pipepanel'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
-  await expect(jobsBlock(page)).toBeVisible();
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(4);
-  // nothing finished yet: the group row has the bar at 0 of 4, the items are running at attempt 1 of 2
-  await expect(row(page, '@pipelines:tix').locator(':scope > .l2 .cnt')).toHaveText('0/4');
-  await expect(row(page, '@pipelines:tix/t1')).toHaveCount(1); // the key of an item row is @pipelines:<pid>/<item>
+  const b = block(page, 'tix');
+  await expect(b).toBeVisible();
+  await expect(b.locator('.pn-title')).toHaveText('Pipeline tix');
+  await expect(sum(page, 'tix')).toHaveText('4 in progress · done 0 of 4'); // every number has its words
+  await expect(b.locator('li.pi')).toHaveCount(4);
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't1', verdict: 'verified', agent: agentOf(ws, 't1') })).toContain('t1 a -> done');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(ws, 't2') })).toContain('ESCALATE');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't3', verdict: 'partial', agent: agentOf(ws, 't3') })).toContain('t3 a -> a');
 
-  const group = row(page, '@pipelines:tix');
-  await expect(group).toHaveClass(/st-waiting/); // an escalated item turns the group row amber
-  await expect(group.locator(':scope > .l2 .cnt')).toHaveText('1/4');
-  await expect(group.locator(':scope > .l2 .det')).toHaveText('in progress 2 · retrying 1 · escalated 1');
-  await expect(group.locator(':scope > .l1 .lab')).toContainText('tix');
-  // items sit inside the group row's ul.pn-sub, none at the top level
-  await expect(jobsBlock(page).locator('ul.pn-list > li.jr')).toHaveCount(1);
-  const item = (id: string) => row(page, `@pipelines:tix/${id}`);
-  for (const id of ['t1', 't2', 't3', 't4']) await expect(group.locator(`:scope > ul.pn-sub > li.jr[data-key="@pipelines:tix/${id}"]`)).toHaveCount(1);
-  // step and attempt per item; the retried one shows attempt 2/2
-  await expect(item('t4').locator(':scope > .l2 .step')).toHaveText('a');
-  await expect(item('t4').locator(':scope > .l2 .det')).toContainText('attempt 1/2');
-  await expect(item('t3').locator(':scope > .l2 .det')).toContainText('attempt 2/2');
-  await expect(item('t3')).toHaveClass(/st-running/);
-  // the escalated item: amber edge class and the red reason
-  await expect(item('t2')).toHaveClass(/st-waiting/);
-  await expect(item('t2').locator(':scope > .l2 .err')).toHaveText('escalated: step a verdict failed: no transition');
-  // the done item: its own id and the tracker link, the agent link only on items in flight
-  await expect(item('t1')).toHaveClass(/st-done/);
-  await expect(item('t1').locator(':scope > .l2 a')).toHaveAttribute('href', 'https://tracker.test/t1');
-  await expect(item('t1').locator('.agent')).toHaveCount(0);
-  await expect(item('t4').locator(':scope > .l2 .agent')).toHaveText(`agent ${agentOf(ws, 't4')}`);
-  // one source: no tab bar; no × on pipeline rows; nothing for Clear done to remove
-  await expect(jobsBlock(page).getByRole('tab')).toHaveCount(0);
-  await expect(jobsBlock(page).locator('li.jr .x')).toHaveCount(0);
-  await expect(jobsBlock(page).getByRole('button', { name: 'Clear done' })).toHaveCount(0);
-  // the panel summary counts items, not the group row
-  await jobsBlock(page).locator('.pn-tog').click();
-  await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('2 running · 1 waiting · 1 done');
-  await jobsBlock(page).locator('.pn-tog').click();
-  // the same rows are in the panel snapshot of the server
-  const rows = await jobRows(page, ws);
-  expect(rows.map((r) => r.id)).toEqual(expect.arrayContaining(['tix', 'tix/t1', 'tix/t2', 'tix/t3', 'tix/t4']));
-  expect(rows.find((r) => r.id === 'tix')).toMatchObject({ source: '@pipelines', state: 'waiting', progress: { done: 1, total: 4 } });
-  expect(rows.find((r) => r.id === 'tix/t2')).toMatchObject({ parent: '@pipelines:tix', state: 'waiting', step: 'a', error: 'escalated: step a verdict failed: no transition' });
-
-  // the group row folds its items away and the choice survives a reload
-  await group.locator(':scope > .l1 .fold').click();
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(0);
-  await expect(group.locator(':scope > .l1 .fold')).toHaveAttribute('aria-expanded', 'false');
+  await expect(sum(page, 'tix')).toHaveText('2 in progress · 1 needs you · done 1 of 4');
+  // in flight and escalated items only, the escalated one first, no group row
+  await expect(b.locator('li.pi')).toHaveCount(3);
+  await expect(b.locator('li.pi').evaluateAll((l) => l.map((x) => (x as HTMLElement).dataset.item))).resolves.toEqual(['t2', 't3', 't4']);
+  const t2 = line(page, 'tix', 't2');
+  await expect(t2).toHaveAttribute('data-state', 'escalated');
+  await expect(t2).toHaveClass(/\bjr\b.*st-waiting/); // a Jobs row with the amber bar of a waiting job
+  await expect(t2.locator('.pneed')).toHaveText('step a verdict failed: no transition');
+  await expect(t2.locator('.pst')).toHaveText('needs you');
+  // no ticket (no link, the title does not lead with the id): the title is the main text and there is no dim title
+  const t4 = line(page, 'tix', 't4');
+  await expect(t4.locator('.ptk')).toHaveText('Update docs');
+  await expect(t4.locator('.pt')).toHaveText('');
+  await expect(t4.locator('.pst')).toHaveText('a');
+  await expect(t4.locator('.prt')).toHaveCount(0); // the first attempt is not named
+  await expect(t4.locator('.pa')).toHaveText(agentOf(ws, 't4')); // the id only, no label
+  await expect(line(page, 'tix', 't3').locator('.prt')).toHaveText('retry 2/2'); // a retry has its own cell
+  await expect(line(page, 'tix', 't3').locator('.pst')).toHaveText('a');
+  // the panel is 440 px by default: narrow, two lines (the item, then the status)
+  const box = async (sel: string) => (await t4.locator(sel).boundingBox())!;
+  const spread = async () => { const bs = [await box('.ptk'), await box('.pst')]; return Math.max(...bs.map((x) => x.y)) - Math.min(...bs.map((x) => x.y)); };
+  expect(await spread()).toBeGreaterThan(12);
+  // a wide panel: one line, the item, its status and the title on the same row
+  await page.setViewportSize({ width: 1800, height: 900 });
+  // The app clamps the panel to the window on every resize event and resets --panel-w: set it only after that event has run (it fires before the next frame).
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1800);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(0))));
+  await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1400px'));
+  await expect.poll(spread).toBeLessThan(8);
+  // the status column is resized like the Jobs columns: drag its right edge, kept per panel, double-click resets
+  const status = () => b.locator('li.pi .pst').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const edge = b.locator('.pn-cr').nth(5);
+  await expect(edge).toBeVisible();
+  const auto = await status(), g = (await edge.boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 60, g.y + g.height / 2, { steps: 5 }); await page.mouse.up();
+  expect(Math.abs((await status()) - (auto + 60))).toBeLessThanOrEqual(1);
+  expect((await uiState(page, ws))['pipeline:tix'].cols.status).toBe(auto + 60);
+  await edge.dblclick();
+  expect(await status()).toBe(auto);
+  // finished ones: one line, a click lists them with the tracker link
+  const done = b.locator('button.pd');
+  await expect(done).toHaveText('▸ 1 done');
+  await expect(b.locator('li.pi[data-item="t1"]')).toHaveCount(0);
+  await done.click();
+  await expect(done).toHaveText('▾ 1 done');
+  await expect(line(page, 'tix', 't1')).toHaveClass(/st-done/);
+  await expect(line(page, 'tix', 't1').locator('a')).toHaveAttribute('href', 'https://tracker.test/t1'); // the ticket is the only link
+  await expect(line(page, 'tix', 't1').locator('a')).toHaveCount(1);
+  await expect(line(page, 'tix', 't1').locator('a')).toHaveClass('ptk');
+  await expect(line(page, 'tix', 't1').locator('.pa')).toHaveCount(0);
+  // the choice survives a reload, and pipelines are not in the Jobs panel
   await page.reload();
   await open(page, name);
-  await expect(row(page, '@pipelines:tix')).toBeVisible();
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(0);
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click();
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(4);
-
+  await expect(block(page, 'tix').locator('button.pd')).toHaveText('▾ 1 done');
+  await expect(jobsBlock(page)).toHaveCount(0);
+  expect(await jobRows(page, ws)).toEqual([]);
+  // the panel snapshot of the server, with the tab badge
+  const p = (await panelsOf(page, ws)).find((x) => x.panelId === 'pipeline:tix')!;
+  expect(p).toMatchObject({ kind: 'pipeline', title: 'Pipeline tix', badge: { text: '◐1', level: 'warn' } });
+  expect(p.data.items.map((i: any) => i.id)).toEqual(['t2', 't3', 't4']);
+  // the section folds like Jobs and Open items
+  await block(page, 'tix').locator('.pn-tog').click();
+  await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
+  await block(page, 'tix').locator('.pn-tog').click();
   // the agent link opens that agent
-  await item('t4').locator(':scope > .l2 .agent').click();
+  await line(page, 'tix', 't4').locator('.pa').click();
   await expect(page.locator('#ptitle')).toContainText(agentOf(ws, 't4'));
 });
 
-test('a watch step: the external id is a row under its item, not in its own tab; the plain job keeps its tab next to Pipelines', async ({ page }) => {
+test('a watch step: the run is in the item line, not a row; the Jobs panel counts the plain job only', async ({ page }) => {
   test.setTimeout(90_000);
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: specFile('cnt', counter(src.name)) })).toContain('started cnt');
-  src.set('RUN-1', { state: 'running', detail: 'job 7 of 12' });
+  src.set('RUN-1', { state: 'running', step: 'generate_examples', detail: 'job 7 of 12', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString() });
   expect(await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'RUN-1', agent: agentOf(ws, 'cnt-1') })).toContain('cnt-1 go -> wait');
   src.set('plain-1', { state: 'running', label: 'Nightly build' });
   await watchJobs(page, ws, src.name, ['plain-1']);
 
-  // two top-level sources: two tabs, Pipelines first
-  const tabs = jobsBlock(page).getByRole('tab');
-  await expect(tabs).toHaveCount(2);
-  await expect(tabs.first()).toContainText('Pipelines');
-  await expect(tabs.nth(1)).toContainText(src.name);
-  // the group row shows done/total; the item rows are under it
-  await expect(row(page, '@pipelines:cnt').locator(':scope > .l2 .cnt')).toHaveText('0/4');
-  await expect(subRows(page, '@pipelines:cnt')).toHaveCount(2);
-  // the external id is inside its item's ul.pn-sub, listed once in the whole panel
-  const item = row(page, '@pipelines:cnt/cnt-1');
-  await expect(item.locator(':scope > .l2 .step')).toHaveText('wait');
-  await expect(subRows(page, '@pipelines:cnt/cnt-1')).toHaveCount(1);
-  await expect(item.locator(`:scope > ul.pn-sub > li.jr[data-key="${src.name}:RUN-1"]`)).toHaveCount(1);
-  await expect(jobsBlock(page).locator(`li.jr[data-key="${src.name}:RUN-1"]`)).toHaveCount(1);
-  await expect(row(page, `${src.name}:RUN-1`).locator(':scope > .l2 .det')).toHaveText('job 7 of 12');
-  await expect(row(page, `${src.name}:RUN-1`)).toHaveAttribute('data-depth', '2'); // group row 0, item 1, external id 2
-  await expect(row(page, '@pipelines:cnt/cnt-1')).toHaveAttribute('data-depth', '1');
-  // the snapshot carries the parent
-  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === 'RUN-1')).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
-  // the plain job is in its own tab only
-  await expect(jobsBlock(page).locator(`li.jr[data-key="${src.name}:plain-1"]`)).toHaveCount(0);
-  await tabs.nth(1).click();
+  const item = line(page, 'cnt', 'cnt-1');
+  const slot = item.locator('.pst');
+  // separate cells as in a job row: status (plain text, no link), steps, time, run id; the bar has the colour of the run's state
+  await expect(slot).toHaveText(src.name);
+  await expect(slot.locator('a')).toHaveCount(0);
+  await expect(item).toHaveClass(/st-running/);
+  await expect(item.locator('.prog .cnt')).toHaveText('0/8');
+  await expect(item.locator('.prog .bar i')).toHaveCount(8);
+  await expect(item.locator('.dur')).toHaveText(/^0h 0[34]m$/);
+  await expect(item.locator('.prt')).toHaveCount(0); // the first attempt is not named
+  await expect(item.locator('.pwho')).toHaveText('RUN-1');
+  await expect(slot).toHaveAttribute('title', `${src.name}: run RUN-1 · generate_examples`); // run id and run step are in the tooltip
+  // the other item has its agent in the same cell
+  await expect(line(page, 'cnt', 'cnt-2').locator('.pa')).toHaveText(agentOf(ws, 'cnt-2'));
+  // the run is no row anywhere: the Jobs panel has the plain job, no tab, and counts one running job
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
-  await expect(row(page, `${src.name}:plain-1`)).toBeVisible();
-  await expect(jobsBlock(page).locator(`li.jr[data-key="${src.name}:RUN-1"]`)).toHaveCount(0); // not again in the source's tab
-  await tabs.first().click();
-  // a failed external id: the failure shows in the Pipelines tab, the item row keeps what the pipeline does
-  src.set('RUN-1', { state: 'failed', error: 'tests failed', detail: 'job 7 of 12' });
-  await expect(row(page, `${src.name}:RUN-1`)).toHaveClass(/st-failed/);
-  await expect(tabs.first().locator('.jt-f')).toHaveText('✕1');
-  // the summary counts items and watched rows, not the group row
-  await jobsBlock(page).locator('.pn-tog').click();
-  await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('3 running · 1 failed'); // cnt-1, cnt-2, plain-1 and the failed RUN-1
-  await jobsBlock(page).locator('.pn-tog').click();
-  // the item row folds its external id away
-  await item.locator(':scope > .l1 .fold').click();
-  await expect(subRows(page, '@pipelines:cnt/cnt-1')).toHaveCount(0);
-  await item.locator(':scope > .l1 .fold').click();
-  await expect(subRows(page, '@pipelines:cnt/cnt-1')).toHaveCount(1);
-  // Clear done takes the finished external id and never a pipeline row
-  await jobsBlock(page).getByRole('button', { name: 'Clear done' }).click();
-  await expect(row(page, `${src.name}:RUN-1`)).toHaveCount(0);
-  await expect(subRows(page, '@pipelines:cnt')).toHaveCount(2);
-  expect((await jobRows(page, ws)).filter((r) => r.source === '@pipelines').map((r) => r.id).sort()).toEqual(['cnt', 'cnt/cnt-1', 'cnt/cnt-2']);
+  await expect(jobsBlock(page).getByRole('tab')).toHaveCount(0);
+  await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running');
+  await expect(sum(page, 'cnt')).toHaveText('2 in progress · done 0 of 4');
+  expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'jobs')!.badge)).toMatchObject({ text: '▶1' });
+  expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'pipeline:cnt')!.badge)).toMatchObject({ text: '▶2' });
+  // the snapshot keeps the parent of the watched run
+  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === 'RUN-1')).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
+  // a failed run shows in its item line
+  src.set('RUN-1', { state: 'failed', error: 'tests failed', step: 'generate_examples' });
+  await expect(slot).toHaveText('Run failed');
+  await expect(item.locator('.err')).toHaveText('tests failed');
+  await expect(item).toHaveClass(/st-failed/);
+  await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running'); // a watched run is no job of this panel
 });
 
-test('a workspace without pipeline items shows a jobs panel exactly as before', async ({ page }) => {
+test('a pipeline without items says it is idle, and a workspace without pipelines shows the Jobs panel exactly as before', async ({ page }) => {
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
   src.set('only', { state: 'running' });
   await watchJobs(page, ws, src.name, ['only']);
+  expect((await panelsOf(page, ws)).filter((p) => p.kind === 'pipeline')).toEqual([]);
   expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['only']);
-  // a started pipeline whose first item is not added yet (an agent source) adds no row
   const spec = `pipeline: lazy\nversion: 1\nsource: {kind: agent, prompt: find one}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: w}\n    workdir: none\n    prompt: say hi\n    on: {verified: done}\n`;
   expect(await call('pipeline_start', { spec: specFile('lazy', spec) })).toContain('started lazy');
-  expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['only']);
-  await expect(jobsBlock(page).getByRole('tab')).toHaveCount(0);
+  await expect(block(page, 'lazy').locator('.pn-empty')).toHaveText('No items yet. Pipeline is idle.');
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
-  await expect(jobsBlock(page).locator('ul.pn-sub')).toHaveCount(0);
-  await expect(jobsBlock(page).locator('.fold')).toHaveCount(0);
   expect((await panelsOf(page, ws)).find((p) => p.panelId === 'jobs')!.badge).toMatchObject({ text: '▶1' });
 });
 
-// Screenshots for a human to look at: set PANEL_SHOTS to a folder. Three states in one panel: a ticket pipeline with an escalated item, a counter pipeline with an external id, a plain job.
-test('screenshots of the jobs panel with pipeline rows', async ({ page }) => {
-  test.skip(!process.env.PANEL_SHOTS, 'set PANEL_SHOTS=<folder> to take them');
-  test.setTimeout(90_000);
-  const dir = process.env.PANEL_SHOTS!;
-  mkdirSync(dir, { recursive: true });
-  const src = await jobsWorkspace(page, {}, {}, 'ci-builds'), { ws } = src; // a neutral job source name for the tab
-  const call = caller(page, ws);
-  await call('pipeline_start', { spec: specFile('tix', TIX.replace('Rename the settings page so users find it', 'Rename settings page')) });
-  await call('pipeline_advance', { pipeline: 'tix', item: 't1', verdict: 'verified', agent: agentOf(ws, 't1') });
-  await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(ws, 't2') });
-  await call('pipeline_advance', { pipeline: 'tix', item: 't3', verdict: 'partial', agent: agentOf(ws, 't3') });
-  await call('pipeline_start', { spec: specFile('cnt', counter(src.name)) });
-  src.set('RUN-1', { state: 'running', detail: 'job 7 of 12', progress: { done: 7, total: 12 } });
-  await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'RUN-1', agent: agentOf(ws, 'cnt-1') });
-  src.set('plain-1', { state: 'running', label: 'Nightly build' });
-  await watchJobs(page, ws, src.name, ['plain-1']);
-  await expect(subRows(page, '@pipelines:cnt/cnt-1')).toHaveCount(1);
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(4);
-  await page.setViewportSize({ width: 2200, height: 1600 });
-  await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1000px')); // the one-line-per-row grid needs a panel of 640px or more
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(9);
-  await jobsBlock(page).screenshot({ path: join(dir, '01-pipelines-wide.png') });
-  await jobsBlock(page).getByRole('tab').nth(1).click();
-  await jobsBlock(page).screenshot({ path: join(dir, '02-plain-tab.png') });
-  await jobsBlock(page).getByRole('tab').first().click();
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click();
-  await jobsBlock(page).screenshot({ path: join(dir, '03-tix-folded.png') });
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click();
-  await page.evaluate(() => document.documentElement.style.removeProperty('--panel-w'));
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(9);
-  await jobsBlock(page).screenshot({ path: join(dir, '04-pipelines-narrow.png') });
-});
-
-test('rows of the Pipelines tab: counts without the group row, depth, fold aria, a nested row is not dragged with its group, the agent button is not cut off', async ({ page }) => {
-  test.setTimeout(90_000);
-  const src = await jobsWorkspace(page), { ws } = src;
+test('several pipelines are several sections, folded until opened', async ({ page }) => {
+  const name = uniq('pipemany'), ws = await createWs(page, name);
+  await open(page, name);
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('tix', TIX) });
-  await call('pipeline_start', { spec: specFile('cnt', counter(src.name)) });
-  src.set('RUN-1', { state: 'running' });
-  await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'RUN-1', agent: agentOf(ws, 'cnt-1') });
-  src.set('plain-1', { state: 'running' });
-  await watchJobs(page, ws, src.name, ['plain-1']);
-  const tabs = jobsBlock(page).getByRole('tab');
-  await expect(tabs).toHaveCount(2);
-  // 4 tix items + cnt-1 + cnt-2 + RUN-1 run; the two group rows are no jobs
-  await expect(tabs.first().locator('.jt-r')).toHaveText('▶7');
-  // fold button: aria-controls names the list of the rows under it, and only while it is open
-  const fold = row(page, '@pipelines:tix').locator(':scope > .l1 .fold');
-  const sub = await fold.getAttribute('aria-controls');
-  expect(sub).toBeTruthy();
-  await expect(row(page, '@pipelines:tix').locator(':scope > ul.pn-sub')).toHaveAttribute('id', sub!);
-  await fold.click();
-  await expect(fold).not.toHaveAttribute('aria-controls');
-  await fold.click();
-  // an item sits at depth 1, its external id at 2
-  await expect(row(page, '@pipelines:tix/t1')).toHaveAttribute('data-depth', '1');
-  await expect(row(page, `${src.name}:RUN-1`)).toHaveAttribute('data-depth', '2');
-  // dragging an item row does not drag its pipeline (no manual order appears); dragging the group row does
-  const reset = jobsBlock(page).getByRole('button', { name: 'Reset order' });
-  await row(page, '@pipelines:tix/t1').locator(':scope > .l1 .lab').dragTo(row(page, '@pipelines:cnt').locator(':scope > .l1 .lab'));
-  await expect(reset).toHaveCount(0);
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .lab').dragTo(row(page, '@pipelines:cnt').locator(':scope > .l1 .lab'));
-  await expect(reset).toHaveCount(1);
-  // narrow wide-layout: the agent button of an item stays inside its detail cell
-  await page.evaluate(() => { document.documentElement.style.setProperty('--panel-w', '800px'); document.documentElement.style.setProperty('--col-name', '330px'); }); // a narrow detail column
-  const cell = row(page, '@pipelines:tix/t1').locator(':scope > .l2 .det'), btn = cell.locator('.agent');
-  await expect(btn).toBeVisible();
-  const [c, b] = [await cell.boundingBox(), await btn.boundingBox()];
-  expect(b!.x + b!.width).toBeLessThanOrEqual(c!.x + c!.width + 1);
+  await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true'); // one pipeline: open
+  await call('pipeline_start', { spec: specFile('tix', TIX) }); // the same name again starts tix-2
+  await expect(block(page, 'tix-2')).toBeVisible();
+  for (const pid of ['tix', 'tix-2']) await expect(block(page, pid).locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
+  await expect(sum(page, 'tix-2')).toHaveText('4 in progress · done 0 of 4');
+  await block(page, 'tix-2').locator('.pn-tog').click();
+  await expect(block(page, 'tix-2').locator('li.pi')).toHaveCount(4);
 });
 
-test('an ended pipeline: its items show as stopped without agent button, and only the last five ended pipelines stay in the panel, their fold marks with them', async ({ page }) => {
+test('an ended pipeline: its items show as stopped without agent, it folds itself, and only the last five ended pipelines keep a panel', async ({ page }) => {
   test.setTimeout(120_000);
   const name = uniq('pipeend'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('tix', TIX) });
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click(); // a fold mark for the pipeline that will go
   await call('pipeline_stop', { pid: 'tix' });
-  const tog = jobsBlock(page).locator('.pn-tog');
-  await expect(tog).toHaveAttribute('aria-expanded', 'false'); // nothing runs any more: the panel closes itself
+  const tog = block(page, 'tix').locator('.pn-tog');
+  await expect(tog).toHaveAttribute('aria-expanded', 'false'); // nothing runs any more
+  await expect(sum(page, 'tix')).toHaveText('stopped · done 0 of 4');
   await tog.click();
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click();
-  await expect(row(page, '@pipelines:tix')).toHaveClass(/st-stopped/);
-  await expect(subRows(page, '@pipelines:tix')).toHaveCount(4);
-  await expect(subRows(page, '@pipelines:tix').first()).toHaveClass(/st-stopped/);
-  await expect(row(page, '@pipelines:tix').locator('.agent')).toHaveCount(0);
-  await expect(jobsBlock(page).locator('li.jr.st-running, li.jr.st-waiting')).toHaveCount(0);
-  await row(page, '@pipelines:tix').locator(':scope > .l1 .fold').click(); // folded again, and stays so
-  const folds = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').jobs?.fold ?? [], `jarvis.panels.${ws}`);
-  expect(await folds()).toEqual(['@pipelines:tix']);
+  await expect(block(page, 'tix').locator('li.pi')).toHaveCount(4);
+  await expect(block(page, 'tix').locator('li.pi.st-stopped')).toHaveCount(4);
+  await expect(block(page, 'tix').locator('.pa')).toHaveCount(0);
   for (let i = 0; i < 5; i++) {
     await call('pipeline_start', { spec: specFile('tix', TIX) });
     await call('pipeline_stop', { pid: `tix-${i + 2}` });
   }
-  const groups = jobsBlock(page).locator('ul.pn-list > li.jr');
-  await expect(groups).toHaveCount(5);
-  await expect(row(page, '@pipelines:tix')).toHaveCount(0); // the first one made room
-  await expect(row(page, '@pipelines:tix-6')).toHaveCount(1);
-  await expect.poll(folds).toEqual([]);
+  await expect(page.locator('#panels section.pn[data-kind="pipeline"]')).toHaveCount(5);
+  await expect(block(page, 'tix')).toHaveCount(0); // the first one made room
+  await expect(block(page, 'tix-6')).toHaveCount(1);
+});
+
+// Screenshots for a human to look at: set PANEL_SHOTS to a folder. Wide and narrow of: one pipeline with items running; the same with an escalated item and a waiting run (the docs images); two pipelines.
+test('screenshots of the pipeline panels', async ({ page }) => {
+  test.skip(!process.env.PANEL_SHOTS, 'set PANEL_SHOTS=<folder> to take them');
+  test.setTimeout(120_000);
+  const dir = process.env.PANEL_SHOTS!;
+  mkdirSync(dir, { recursive: true });
+  const src = await jobsWorkspace(page, {}, {}, 'zenml-runs'), { ws } = src;
+  const call = caller(page, ws);
+  const ultimate = `pipeline: ultimate\nversion: 1\nsource: {kind: list, items: [{id: IDEA-379106, title: "Spring 7: prepare the migration of the build to the new framework", link: "https://tracker.test/IDEA-379106"}, {id: IJPL-67480, title: "Kubernetes: show and choose the active namespace from the editor", link: "https://tracker.test/IJPL-67480"}, {id: IJPL-71002, title: "Gradle: keep the daemon alive between two sync runs", link: "https://tracker.test/IJPL-71002"}, {id: IDEA-380221, title: "Refactoring: rename a record component in the call hierarchy", link: "https://tracker.test/IDEA-380221"}]}\ngoal: {done: all}\npool: 4\nstart: launch\nsteps:\n  launch:\n    agent: {name: launch}\n    workdir: none\n    prompt: say launching {{item.id}}\n    on: {verified: wait, partial: launch, failed: escalate}\n  wait:\n    kind: watch\n    status_source: ${src.name}\n    max_attempts: 3\n    on: {verified: done, failed: launch}\n`;
+  const shoot = async (file: string, width: number) => {
+    await page.setViewportSize({ width: 2200, height: 1400 });
+    // set the width on every try: a late resize event clamps the panel and resets --panel-w
+    await expect.poll(async () => { await page.evaluate((w) => document.documentElement.style.setProperty('--panel-w', `${w}px`), width); return Math.abs((await page.locator('#panels').boundingBox())!.width - width); }).toBeLessThan(30);
+    await page.locator('#panels').screenshot({ path: join(dir, file) });
+  };
+  // plain jobs in the Jobs panel above, to compare the rows
+  src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://zenml.test/runs/nightly' });
+  src.set('lint-88', { state: 'waiting', label: 'Lint and format', step: 'queue', startedAt: new Date(Date.now() - 300_000).toISOString() });
+  await watchJobs(page, ws, src.name, ['nightly-4127', 'lint-88']);
+  // 1: one pipeline, four items running (the first shot is this state)
+  await call('pipeline_start', { spec: specFile('ultimate', ultimate) });
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
+  await shoot('1-running-wide.png', 1800);
+  await shoot('1-running-narrow.png', 440);
+  // 2: one item waits on a run, one is escalated, two keep running
+  src.set('8c574c9e-4f3a', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString(), link: 'https://zenml.test/runs/8c574c9e' });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IDEA-379106', verdict: 'verified', ref: '8c574c9e-4f3a', agent: agentOf(ws, 'IDEA-379106') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-67480', verdict: 'failed', agent: agentOf(ws, 'IJPL-67480') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-71002', verdict: 'partial', agent: agentOf(ws, 'IJPL-71002') });
+  await expect(line(page, 'ultimate', 'IJPL-71002').locator('.prt')).toHaveText('retry 2/2');
+  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('zenml-runs');
+  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.cnt')).toHaveText('0/8');
+  await shoot('2-escalated-wide.png', 1800);
+  await shoot('2-escalated-narrow.png', 440);
+  // the status column dragged wider, the mouse on its resize line: the progress bar keeps clear of the line
+  await shoot('2-escalated-wide.png', 1800);
+  const edge = block(page, 'ultimate').locator('.pn-cr').nth(5);
+  await expect(edge).toBeVisible();
+  const g = (await edge.boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + 20);
+  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 20, { steps: 5 }); await page.mouse.up();
+  const after = (await edge.boundingBox())!, bar = (await line(page, 'ultimate', 'IDEA-379106').locator('.prog').boundingBox())!;
+  expect(bar.x - (after.x + after.width / 2)).toBeGreaterThanOrEqual(8);
+  await page.locator('#panels').screenshot({ path: join(dir, '2-escalated-wide-status-dragged.png') });
+  await edge.dblclick();
+  // 3: two pipelines, both open
+  await call('pipeline_start', { spec: specFile('tix', TIX) });
+  await expect(block(page, 'tix')).toBeVisible();
+  for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
+  await shoot('3-two-wide.png', 1800);
+  await shoot('3-two-narrow.png', 440);
 });
