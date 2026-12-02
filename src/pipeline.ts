@@ -290,6 +290,7 @@ export type Move = {
   nextAgent?: string; // the agent the caller spawned for the step entered
   retry?: boolean; // runs the step of an item in progress again with a new agent, without using an attempt: for an agent that was cut off (a server restart)
   resolve?: 'retry' | 'skip' | `step:${string}`; // answers an escalated item and resets its attempts
+  reusable?: (step: string) => boolean; // the caller has an idle parked agent that could take the item at this step: no new agent starts, so no cap counts it
   holdDone?: string; // set by the caller when the work of an item that would reach done could not be collected: the item escalates with this note instead
 };
 export type AdvanceResult =
@@ -383,7 +384,7 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
       let { to, note } = enter(st, it.attempts, t ?? 'escalate');
       if (to === 'done' && m.holdDone) (to = 'escalate', note = m.holdDone);
       
-      if (isAgentStep(st, to)) { const hit = capHit(st, 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? hit : undefined); } // an already paused pipeline keeps its own pause note
+      if (isAgentStep(st, to)) { const hit = capHit(st, m.reusable?.(to) && to !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? hit : undefined); } // an already paused pipeline keeps its own pause note
       const attempt = isStep(st, to) ? (own(it.attempts, to) ?? 0) + 1 : own(it.attempts, it.step) ?? 1;
       ev = { ...base, to, verdict, attempt, agent: isStep(st, to) ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd,
         note: to === 'escalate' ? note ?? `step ${it.step} verdict ${verdict}: no transition` : undefined };
@@ -476,7 +477,7 @@ function intakeMove(st: PipelineState, m: IntakeMove, at: number, other?: Branch
 export type RefillResult = { events: PipelineEvent[]; intake: boolean };
 
 // Fills free pool slots from a list or counter source and ends the pipeline when its goal is reached. `intake` is true when an agent source should now fetch one item (the caller spawns the intake agent and adds its item with addItem). Nothing is added unless the pipeline runs, the pool has room, the goal is not covered by done and in-flight items, and open escalations are below their cap.
-export function refill(st: PipelineState, at: number, other?: BranchTaken): RefillResult {
+export function refill(st: PipelineState, at: number, other?: BranchTaken, reusable?: (step: string, item: string) => boolean): RefillResult {
   const events: PipelineEvent[] = [];
   if (st.status !== 'running') return { events, intake: false };
   const s = structuredClone(st), goal = s.spec.goal.done;
@@ -486,18 +487,18 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken): Refi
     if (goal !== 'all' && s.counts.done >= goal) { stop('goal'); break; }
     if (s.sourceExhausted && s.counts.inFlight === 0 && s.counts.escalated === 0) { stop(goal === 'all' || s.counts.done >= goal ? 'goal' : 'exhausted'); break; }
     if (s.sourceExhausted || !room() || s.intake) break; // an intake agent at work already holds the next fetch
-    const hit = capHit(s);
+    const src = s.spec.source, n = s.counts.n + 1;
+    const item: Item | undefined = src.kind === 'list' ? listItems(s.spec)[n - 1] : src.kind === 'counter' ? { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) } : undefined;
+    const reuse = !!item && !!reusable?.(s.spec.start, item.id), hit = capHit(s, reuse ? 0 : 1); // a parked agent takes the item: no new agent starts
     if (hit) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: hit, at }; events.push(ev); apply(s, ev); break; }
-    const src = s.spec.source;
-    if (src.kind === 'agent') return { events, intake: true };
-    const n = s.counts.n + 1;
-    const item: Item = src.kind === 'list' ? listItems(s.spec)[n - 1] : { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) };
+    if (!item) return { events, intake: true };
     const r = addItem(s, item, at, other);
     if (!r.ok && r.branch) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: r.error, at }; events.push(ev); apply(s, ev); break; }
     if (!r.ok) { // a list that repeats an id: skip the entry rather than loop
       s.counts.n++; s.sourceExhausted = exhaustedAfter(s); continue;
     }
     for (const ev of r.events) { events.push(ev); apply(s, ev); }
+    if (reuse) s.spawned--; // the copy counted a start the real binding will not make
   }
   return { events, intake: false };
 }

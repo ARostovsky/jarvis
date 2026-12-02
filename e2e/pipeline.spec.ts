@@ -350,6 +350,8 @@ test('reuse: a parked step agent takes the next item instead of a new agent, and
   const adv = (item: string) => call('pipeline_advance', { pipeline: 'reuse', item, verdict: 'verified', agent: itemAgent(events(ws), item) });
   await adv('i1');
   expect(events(ws).find((e) => e.type === 'pipeline_moved' && e.item === 'i1')?.parked).toBe(true);
+  expect(await call('send_to_agent', { id: first, message: 'hello' })).toContain('belongs to the server'); // parked: the arbiter cannot message it
+  expect(events(ws).some((e) => e.type === 'routed' && e.to === first && e.text === 'hello')).toBe(false);
   await adv('i1'); // b -> done frees the slot: i3 takes the parked agent
   expect(named(events(ws), 'wa')).toHaveLength(2); // no third step a agent
   expect(itemAgent(events(ws), 'i3')).toBe(first);

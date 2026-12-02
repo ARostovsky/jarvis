@@ -749,6 +749,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     a.status = status;
     if (status === 'running') restartCut.delete(a.id);
     emit('status', { agentId: a.id, status });
+    if (status === 'stopped' || status === 'error') pipelines.sweep(); // a parked agent that was stopped leaves its pool
   }
 
   function answerAsk(reqId: string, allow: boolean, reply?: AskReply) {
@@ -793,7 +794,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     finish: (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdir(r, meta.id, pid, branch) : undefined; },
     stop: (id) => stopAgent(id),
     // Agent reuse: a parked agent must be idle (and not cut off by a restart) to take the next item.
-    agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, cwd: a.cwd } : undefined; },
+    agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, cwd: a.cwd } : undefined; },
     send: (id, text) => sendToAgent(id, text),
     checkSource: (source) => { jobs.check(source); },
     // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
@@ -1347,6 +1348,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
     removedUsd += a.costUsd;
     agents.delete(id);
+    pipelines.sweep(); // a deleted agent leaves its pipeline pool
     if (!sessions.has(id)) dropTmp(a); // a session still ending writes there: pump's end drops it then
     emit('removed', { agentId: id });
   }
@@ -1625,7 +1627,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         tool('send_to_agent', 'Send a follow-up message or context to an existing agent. A stopped agent is resumed with its previous conversation.', {
           id: z.string(),
           message: z.string(),
-        }, async ({ id, message }) => (sendToAgent(mine(id), message, owner), ok('sent'))),
+        }, async ({ id, message }) => { const to = mine(id); if (pipelines.parked(to)) throw new Error(`agent ${to} waits in a pipeline pool and belongs to the server: it takes no messages`); sendToAgent(to, message, owner); return ok('sent'); }),
         tool('list_agents', `List agents you manage: id, name, status, repo, cost and the first ${LIST_TEXT} chars of the last message. Not the task text. Use read_agent for the full message.`, {}, async () =>
           ok((owner === ARBITER ? [...agents.values()] : children(owner)).map(agentRow))),
         tool('read_agent', `Last message of an agent, ${READ_MAX} chars per call by default. A cut message ends with a notice that gives the offset of the rest.`, {
