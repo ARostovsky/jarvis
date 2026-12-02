@@ -99,7 +99,7 @@ Ask Jarvis "start pipeline `<name>`". Jarvis calls `pipeline_start`. Only the ar
 
 | Tool | Arguments | What it does and refuses |
 |---|---|---|
-| `pipeline_start` | `spec` (name or absolute `.yaml` path) | Reads the file, checks it, copies it as a snapshot, creates the integration branch, starts the pool and posts the status table. Refuses an invalid spec, a missing `base` branch and a `watch` step whose job source is not usable (see [Watch steps](#watch-steps)). A second start of the same name gets the id `<name>-2`. Warns when another workspace with the same notes folder already runs a pipeline of that name. |
+| `pipeline_start` | `spec` (name or absolute `.yaml` path) | Reads the file, checks it, copies it as a snapshot, creates the integration branch, starts the pool. The result is a progress line. Refuses an invalid spec, a missing `base` branch and a `watch` step whose job source is not usable (see [Watch steps](#watch-steps)). A second start of the same name gets the id `<name>-2`. Warns when another workspace with the same notes folder already runs a pipeline of that name. |
 | `pipeline_start` | `pid`, `resume: true` | Resumes a paused pipeline. Refuses one that is not paused. |
 | `pipeline_start` | `pid`, `reload: true` | Replaces the snapshot with the file as it is now. Later edits of the file change nothing until a reload. Refused when the pipeline name changed, the pipeline is done or stopped, an item sits in a step the file no longer has, or a step that holds items changes between `agent` and `watch`. |
 | `pipeline_list` | none | Lists the specs of the notes folder: name, valid or its first error, steps, source, goal, pool, description and where each runs. Starts nothing. |
@@ -107,12 +107,12 @@ Ask Jarvis "start pipeline `<name>`". Jarvis calls `pipeline_start`. Only the ar
 | `pipeline_advance` | `resolve`: `retry`, `skip` or `step:<name>` | Answers an escalated item. The attempts of the item reset. |
 | `pipeline_advance` | `retry: true`, `agent` | Runs the step again with a new agent and uses no attempt. For an agent cut off by a restart. |
 | `pipeline_advance` | `item: "@source"`, `verdict`, `new_item` or `exhausted: true`, `agent` | Routes the report of the intake agent of an `agent` source. `verified` with `new_item` adds the item. `verified` with `exhausted` says no items are left. `partial` drops the fetch and another starts. `failed` pauses the pipeline. A repeated item id is refused. |
-| `pipeline_status` | optional `pid` | The status table of one pipeline or of all pipelines of the workspace. Adds a line when the spec file changed since start. |
+| `pipeline_status` | optional `pid` | The status table of one pipeline or of all pipelines of the workspace (the only place the table appears in the chat). Adds a line when the spec file changed since start. |
 | `pipeline_stop` | `pid`, optional `pause: true` | Stops the pipeline and its step agents. With `pause`, only no new item starts. |
 
 When an agent bound to an item reports, the server adds a `[pipeline <id>]` line to the report with the exact `pipeline_advance` call. The arbiter makes that call in the same turn and does not ask you. A report whose agent ended with an error or a stop gets the note to use verdict `failed`.
 
-The arbiter writes to you only on an `ESCALATE:` line and in the final summary. The server posts the status table itself. The arbiter never runs `git merge`, never pushes and never deletes a pipeline branch.
+The arbiter writes to you only on an `ESCALATE:` line and in the final summary. After a `pipeline_advance` call it writes no text at all: the pipeline panel shows the state. The arbiter never runs `git merge`, never pushes and never deletes a pipeline branch.
 
 ## Check a spec
 
@@ -151,7 +151,7 @@ A `watch` step makes an item wait on an external status, for example a CI run or
 
 ## Escalation, caps and budget
 
-An item escalates when its target is `escalate`, when no `on` entry matches the verdict, when attempts are used up and `on_exhausted` is `escalate`, when its collect failed, or when a cap stops it. Jarvis posts an `ESCALATE:` line in the chat at once. The item waits.
+An item escalates when its target is `escalate`, when no `on` entry matches the verdict, when attempts are used up and `on_exhausted` is `escalate`, when its collect failed, or when a cap stops it. Jarvis posts one `ESCALATE:` line about that item in the chat at once (item, step, reason), with no table. The item waits.
 
 You answer in chat. Jarvis calls `pipeline_advance` with `resolve`: `retry` (the same step), `skip`, or `step:<name>`. The attempts reset. A retry or step needs a free pool slot, and the goal must not be covered already.
 
@@ -169,7 +169,7 @@ The budget counts the spend of the step agents and of intake agents when they en
 
 ## What you see
 
-- **Chat status.** A table with a progress line (`done N of goal, in progress, retrying, escalated, spend`) and one row per item in flight or escalated, then the last finished ones. The server posts it, so it causes no arbiter turn. A start, pause, resume, stop, end, an escalation or a budget notice posts at once. Plain moves are coalesced: at most one block per `JARVIS_PIPELINE_STATUS_S` seconds, and none when the text did not change.
+- **Chat.** The server posts only lines that need you, with no arbiter turn: one `ESCALATE:` line per escalated item (item, step, reason); one `budget: $X of $Y spent (80%)` line, once; one `ESCALATE: budget ... pipeline paused` line, and one line for any other pause the server starts (a cap, a failed spawn); and when the pipeline ends, `pipeline <id> finished: N done, N skipped, N escalated` followed by each escalated item with its reason. Plain moves, and a pause, resume, stop or reload you ask for, post nothing. The pipeline panel updates on every change; `pipeline_status` gives the table.
 - **Pipeline panels.** Each pipeline is a collapsible section of its own, like `Jobs` and `Open items`, titled `Pipeline <name>`. There is no Pipelines tab and no group row. The header summary counts items only, for example `2 in progress · 1 needs you · done 1 of 4` (with `goal: {done: all}` it says `done N` once an item is done), then the spend. A section is open by default; with several pipelines they are all folded until you open them. A finished or stopped pipeline folds itself.
 - **One line per item.** An item in flight or escalated (at most 50 per pipeline) is one row drawn like a row of the Jobs panel, with a coloured bar on its left (cyan running, amber needs you, red when the run it waits on failed) and separate cells: the ticket id (the link to the tracker when the item has an http(s) `link`), the status, which names only the step (`launch`) or, at a watch step, the job source it waits on (`zenml-runs`), as the bar already shows the state; `needs you` for an escalated item and `Run failed` when the run failed, `retry 2/3` from the second attempt on, the run's progress bar and step count (`0/8`), its elapsed time, then the agent's id with no label (`launch-3p1n6`, a button that opens it) or the run id (a link to the run when the job source gives one; the run step is in the status tooltip), and last the title, dim, which is cut with `…` first. The status is never a link. An item without a ticket (no link, and a title that does not start with its id) shows its title in the ticket's place. A title that starts with the id shows the id once. A narrow section (the default 440 px) takes two lines per item, as a job does: ticket, title and time, then the small line with the status, retry, progress and agent or run. An item whose agent a server restart cut off says `Interrupted by a restart`.
 - **Resize the columns.** In a wide section the right edges of the ticket and the status column take the same drag handles as the Jobs columns: drag to set the width, double-click to reset. The width is kept per panel in the browser.
@@ -178,7 +178,7 @@ The budget counts the spend of the step agents and of intake agents when they en
 - **Finished items.** They fold into one line `N done`. A click lists the last 10, with their tracker links.
 - **Empty.** A pipeline with no item yet says `No items yet. Pipeline is idle.`
 - **Ended pipelines.** A stopped or done pipeline cannot be removed by hand. Its in-flight and escalated items show as `Stopped at <step>`, with no agent button and no escalation text, and count as nothing running. The panels keep the last 5 ended pipelines (in the order they started) and drop the older ones. Running and paused pipelines always show. The pipeline itself stays in `pipeline_status`.
-- `JARVIS_JOBS=0` turns off the Jobs panel. The pipeline sections stay, but a waiting item shows only the name of the job source: the progress, time and link come from the Jobs panel. The pipelines run and post their chat status as before.
+- `JARVIS_JOBS=0` turns off the Jobs panel. The pipeline sections stay, but a waiting item shows only the name of the job source: the progress, time and link come from the Jobs panel. The pipelines run and post their chat lines as before.
 
 ![Two jobs, then Pipeline ultimate in a wide panel: one item escalated with its reason, one waiting on a run with its progress, elapsed time and run id, one running a retry and one running, each with its agent](screenshots/pipeline-panel.png)
 
@@ -192,7 +192,7 @@ The same section in a narrow panel:
 - The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
 - A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
 - A watch step whose external status turned final during the restart gets its suggestion line again.
-- The first status block after a restart posts at once. The no-progress notice may repeat once.
+- The no-progress notice may repeat once.
 - After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`. The arbiter reads the full table before it acts.
 
 ## Settings
@@ -200,7 +200,6 @@ The same section in a narrow panel:
 | Variable | Default | Effect |
 |---|---|---|
 | `JARVIS_PIPELINES` | `1` | `0` turns pipelines off: no pipeline tools and no prompt text for the arbiter. |
-| `JARVIS_PIPELINE_STATUS_S` | `600` | Seconds between two status blocks of one pipeline for plain moves. `0` posts every change. |
 | `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout in milliseconds of each git call of the collect and branch steps. |
 
 ## Write your own pipeline
@@ -268,7 +267,7 @@ The same section in a narrow panel:
 - The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
 - A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
 - A watch step whose external status turned final during the restart gets its suggestion line again.
-- The first status block after a restart posts at once. The no-progress notice may repeat once.
+- The no-progress notice may repeat once.
 - After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`. The arbiter reads the full table before it acts.
 
 ## Settings
@@ -276,7 +275,6 @@ The same section in a narrow panel:
 | Variable | Default | Effect |
 |---|---|---|
 | `JARVIS_PIPELINES` | `1` | `0` turns pipelines off: no pipeline tools and no prompt text for the arbiter. |
-| `JARVIS_PIPELINE_STATUS_S` | `600` | Seconds between two status blocks of one pipeline for plain moves. `0` posts every change. |
 | `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout in milliseconds of each git call of the collect and branch steps. |
 
 ## Write your own pipeline

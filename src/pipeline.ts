@@ -1,4 +1,4 @@
-// Pipelines: items go through a graph of steps without the user. Pure core, no SDK, no I/O: spec parse and validation, the reducer over the pipeline events, the legal moves and their escalation rules, the pool refill and the chat status text. The server (T2 and later) persists the events this file returns and runs the effects.
+// Pipelines: items go through a graph of steps without the user. Pure core, no SDK, no I/O: spec parse and validation, the reducer over the pipeline events, the legal moves and their escalation rules, the pool refill and the status table text. The server (T2 and later) persists the events this file returns and runs the effects.
 import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
 import { z } from 'zod';
 
@@ -503,7 +503,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
 // ---- Status text ----
 const cell = (t: string) => t.replace(/[\r\n]+/g, ' ').replaceAll('|', '\\|');
 
-// The chat status block: a progress line and one table row per item in flight or escalated, then the last finished ones. Deterministic, no LLM.
+// The status table (pipeline_status): a progress line and one table row per item in flight or escalated, then the last finished ones. Deterministic, no LLM.
 export function renderStatus(st: PipelineState): string {
   const c = st.counts, limit = st.spec.budget_usd;
   const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);

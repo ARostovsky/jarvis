@@ -5,7 +5,7 @@ description: Suggest, start, route, pause, stop and resume a pipeline, and answe
 
 # Pipelines
 
-A pipeline passes items through steps without the user. The server spawns each step agent from the spec, counts attempts, refills the pool and posts the status table to the chat. You only judge each report and move the item.
+A pipeline passes items through steps without the user. The server spawns each step agent from the spec, counts attempts, refills the pool; the user reads the pipeline panel. The chat gets only an `ESCALATE:` line per escalated item and one line when the pipeline ends. You only judge each report and move the item.
 
 ## Suggest and write
 
@@ -16,7 +16,7 @@ A pipeline passes items through steps without the user. The server spawns each s
 
 ## Start
 
-1. The spec is a file in the catalog `<notes>/pipelines/<name>.yaml`, or any absolute `.yaml` path. Call `pipeline_list` to see the catalog (names, descriptions, validity), then `pipeline_start {spec: <name or path>}`. The result is the status table. A name needs the notes folder of this workspace.
+1. The spec is a file in the catalog `<notes>/pipelines/<name>.yaml`, or any absolute `.yaml` path. Call `pipeline_list` to see the catalog (names, descriptions, validity), then `pipeline_start {spec: <name or path>}`. The result is one progress line; `pipeline_status` gives the table. A name needs the notes folder of this workspace.
 2. The server copies the spec at start. When `pipeline_status` shows `file changed since start`, the running pipeline still uses the copy. Apply the edit only when the user wants it: `pipeline_start {pid, reload: true}`.
 3. A line that starts with `warning:` in the result means another workspace with the same notes folder already works on a pipeline of that name. Tell the user in one sentence and go on.
 4. Never start a pipeline the user did not ask for.
@@ -28,7 +28,7 @@ A pipeline passes items through steps without the user. The server spawns each s
 3. A report that ends with a `[pipeline <id>] source:` line is from the intake agent of an agent source. Call `pipeline_advance` with item `"@source"`, the agent and a verdict: `verified` with `new_item` (`id`, `title`, and `link` or `payload` if given; copy them from its `ITEM:` line and text) adds the item, `verified` with `exhausted: true` when it wrote `NO MORE ITEMS`, `partial` when it found nothing usable, `failed` when it could not fetch. A refused repeated id is not an error to bring to the user: answer `partial`.
 4. A step of kind `watch` waits on an external status of an id (its `ref`) instead of an agent. The step before it must report `REF: <external id>`: pass it as `ref` when you move the item into the watch step. The server watches that id with the approved status source named in the step, with no model turn per poll, and refuses a status source that is not approved or not enabled here. Only the user approves a status source: never try to. When the external status of the ref changes, you get the usual status message plus a `[pipeline <id>]` line. A final status carries a suggested verdict (`done` is `verified`; `failed` or `stopped` is `failed`) and the exact call. Look at the details in the status message, then call `pipeline_advance` with the verdict you judge right and the same `ref`; the server advances nothing by itself. A status that is not final needs no call. A `ref` that is not the item's is refused.
 5. A tool error lists the allowed moves. Fix the call. Do not ask the user.
-6. Write nothing to the user about progress. The server posts the status table.
+6. Write nothing to the user about progress. The panel shows it.
 
 ## After a restart
 

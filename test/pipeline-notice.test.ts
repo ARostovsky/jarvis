@@ -1,4 +1,4 @@
-// A status block is a chat notice, not something the arbiter said: a restart must not make it the arbiter's last message.
+// A pipeline chat line is a chat notice, not something the arbiter said: a restart must not make it the arbiter's last message.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../s
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
 
-test('after a restart the last arbiter text is its own message, not the latest status block', async () => {
+test('after a restart the last arbiter text is its own message, not the latest notice', async () => {
   const w = addWorkspace('notice');
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -30,16 +30,22 @@ test('after a restart the last arbiter text is its own message, not the latest s
   assert.doesNotMatch(seed, /STATUS-BLOCK/);
 });
 
-test('a pipeline status block is logged as a notice', async () => {
+test('a pipeline chat line is logged as a notice', async () => {
   const w = addWorkspace('notice-flag');
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const spec = join(tmp, 'p.yaml');
-  appendFileSync(spec, 'pipeline: p\nversion: 1\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: "say hi", workdir: none}}\n');
+  appendFileSync(spec, 'pipeline: p\nversion: 1\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: "say hi", workdir: none, on: {failed: escalate}}}\n');
   w.tellArbiter(`tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec })}`);
   await until(() => readFileSync(log, 'utf8').includes('pipeline_started'));
+  const ev = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  await until(() => ev().some((e) => e.type === 'spawned'));
+  const agent = ev().find((e) => e.type === 'pipeline_item_added').agent;
+  w.tellArbiter(`tool mcp__jarvis__pipeline_advance ${JSON.stringify({ pipeline: 'p', item: 'i1', verdict: 'failed', agent })}`);
+  await until(() => ev().some((e) => e.type === 'text' && /^ESCALATE: i1 /.test(e.text)));
   w.stopAll();
-  const blocks = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'text' && /^p: done 0 of 1/.test(e.text));
-  assert.ok(blocks.length >= 1 && blocks.every((e) => e.notice === true));
+  const lines = ev().filter((e) => e.type === 'text' && /^ESCALATE: i1 /.test(e.text));
+  assert.ok(lines.length >= 1 && lines.every((e) => e.notice === true && !e.text.includes('| item |')));
+  assert.ok(!ev().some((e) => e.type === 'text' && /^p: done 0 of 1/.test(e.text)), 'no table in the chat');
 });
 
 test('the model and effort names of a pipeline spec are the ones an agent can have', async () => {

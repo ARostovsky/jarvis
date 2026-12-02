@@ -132,7 +132,7 @@ test('a spawn that fails while the pool fills pauses the pipeline with the error
   const out = p.start({ spec: write() });
   assert.match(out, /^started demo\nESCALATE: could not start item i1: no worktree\n/);
   assert.match(p.status('demo'), /\[paused: could not start item i1: no worktree\]/);
-  assert.match(notices.at(-1) ?? '', /\[paused: could not start item i1: no worktree\]/); // visible in the chat
+  assert.match(notices.at(-1) ?? '', /^ESCALATE: could not start item i1: no worktree$/); // one line in the chat
   assert.equal(log.filter((e) => e.type === 'pipeline_item_added').length, 0);
   assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo\nESCALATE: could not start item i1/); // still failing: paused again
   fail = false;
@@ -296,54 +296,67 @@ test('seed lines: counts and tool names for a working pipeline, none for a finis
   assert.deepEqual(p.seedLines(), []);
 });
 
-const withInterval = (s: string, f: () => void) => { process.env.JARVIS_PIPELINE_STATUS_S = s; try { f(); } finally { delete process.env.JARVIS_PIPELINE_STATUS_S; } };
+const lineCount = (t: string) => t.split('\n').length;
+const one = 'pipeline: one\nversion: 1\nsource: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2\nstart: a\nsteps: {a: {prompt: x, on: {verified: done, failed: escalate}}}\n';
 
-test('chat status: a start posts at once; moves within the interval give one coalesced block; no change, no block', () => {
-  withInterval('1', () => {
-    const { p, notices, clock } = setup();
-    p.start({ spec: write() });
-    assert.equal(notices.length, 1);
-    assert.match(notices[0], /^demo: done 0 of all, in progress 2, retrying 0, escalated 0 · \$0\.00\n\| item \|/);
-    assert.equal(notices[0].split('\n').filter((l) => /^\| i\d /.test(l)).length, 2, 'one row per item in flight');
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
-    clock.advance(100);
-    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
-    clock.advance(100);
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
-    assert.equal(notices.length, 1, 'nothing before the interval is over');
-    clock.advance(1000);
-    assert.equal(notices.length, 2, '3 moves, 1 block');
-    assert.match(notices[1], /done 1 of all/);
-    clock.advance(5000);
-    assert.equal(notices.length, 2, 'no change, no block');
-  });
+test('chat: a start, plain moves, and a user pause, resume, reload and stop say nothing', () => {
+  const { p, notices } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  p.stop('demo', true); p.start({ pid: 'demo', resume: true }); p.stop('demo');
+  assert.deepEqual(notices, []);
 });
 
-test('chat status: a move that changes nothing visible posts nothing; the first change after a restart posts at once', () => {
-  withInterval('600', () => {
-    const { p, make, log, notices } = setup();
-    p.start({ spec: write() });
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/r/a.md' }); // a row changes: pending, 600 s away
-    assert.equal(notices.length, 1);
-    const again = make();
-    for (const e of log) again.restore(e);
-    again.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
-    assert.equal(notices.length, 2, 'no earlier block in memory: posts at once');
-  });
+test('chat: an escalation is one line about that item, no table', () => {
+  const { p, notices } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^ESCALATE: i1 a step a verdict failed: no transition$/);
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
+  assert.equal(notices.length, 2);
+  assert.match(notices[1], /^ESCALATE: i2 a /);
+  assert.equal(lineCount(notices[1]), 1);
 });
 
-test('chat status: stop, pause, resume and the end post at once', () => {
-  withInterval('600', () => {
-    const { p, notices } = setup();
-    p.start({ spec: write() });
-    p.stop('demo', true); p.start({ pid: 'demo', resume: true }); p.stop('demo');
-    assert.equal(notices.length, 4);
-    assert.match(notices[1], /^demo \[paused\]: /);
-    assert.match(notices[3], /^demo \[stopped\]: /);
-  });
+test('chat: the end of a pipeline is one line with counts and the escalated items with their reasons', () => {
+  const { p, notices } = setup();
+  p.start({ spec: write(one) });
+  p.advance({ pipeline: 'one', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(notices, []);
+  p.advance({ pipeline: 'one', item: 'i2', verdict: 'failed' });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^ESCALATE: i2 a /);
+  p.advance({ pipeline: 'one', item: 'i2', resolve: 'skip' });
+  assert.equal(notices.length, 2);
+  assert.match(notices[1], /^pipeline one finished: 1 done, 1 skipped, 0 escalated$/);
 });
 
-test('chat status: a status block is a chat line, not a message to the arbiter', () => {
+test('chat: the end line names the escalated items left', () => {
+  const { p, notices } = setup();
+  p.start({ spec: write(one.replace('goal: {done: all}', 'goal: {done: 2}').replace('{id: i2, title: Two}', '{id: i2, title: Two}, {id: i3, title: Three}')) });
+  p.advance({ pipeline: 'one', item: 'i2', verdict: 'failed' });
+  p.advance({ pipeline: 'one', item: 'i1', verdict: 'verified' });
+  p.advance({ pipeline: 'one', item: 'i3', verdict: 'verified' });
+  assert.match(notices.at(-1) ?? '', /^pipeline one finished: 2 done, 0 skipped, 1 escalated; i2 \(a\): step a verdict failed: no transition$/);
+});
+
+test('chat: the 80% budget notice comes once, the budget pause is one ESCALATE line', () => {
+  const { p, notices, costs } = setup();
+  p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 2\nbudget_usd: 10')) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // ag-1 cost 3 of 10
+  assert.deepEqual(notices, []);
+  costs['ag-3'] = 5.5; // i1's second step agent
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // 8.50 of 10
+  assert.deepEqual(notices, ['budget: $8.50 of $10 spent (80%)']);
+  costs['ag-2'] = 2;
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // 10.50: paused
+  assert.equal(notices.length, 2);
+  assert.match(notices[1], /^ESCALATE: budget \$10 reached \(spent \$11\); pipeline paused$/);
+});
+
+test('chat: a notice is a chat line, not a message to the arbiter', () => {
   const { p, log } = setup();
   p.start({ spec: write() });
   assert.ok(!log.some((e) => (e as { to?: string }).to === 'arbiter'));
@@ -364,47 +377,15 @@ test('same spec elsewhere: a warning in the start result, and the pipeline start
   assert.deepEqual(p.activeNames(), [], 'a stopped pipeline does not count');
 });
 
-test('chat status: an escalation posts at once with ESCALATE first, then the table, whatever the throttle', () => {
-  withInterval('600', () => {
-    const { p, notices } = setup();
-    p.start({ spec: write() });
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // plain move: coalesced
-    assert.equal(notices.length, 1);
-    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
-    assert.equal(notices.length, 2);
-    assert.match(notices[1], /^ESCALATE: i2 a step a verdict failed: no transition\n|^ESCALATE: i2 a /);
-    assert.match(notices[1].split('\n')[1], /^demo: done 0 of all/);
-  });
-});
-
-test('chat status: a budget notice at 80% and the pause at 100% post at once', () => {
-  withInterval('600', () => {
-    const { p, notices, costs } = setup();
-    p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 2\nbudget_usd: 10')) });
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // ag-1 cost 3 of 10: coalesced
-    assert.equal(notices.length, 1);
-    costs['ag-3'] = 5.5; // i1's second step agent
-    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // 8.50 of 10
-    assert.equal(notices.length, 2);
-    assert.match(notices[1], /^budget: \$8\.50 of \$10 spent \(80%\)\ndemo: done 1 of all/);
-    costs['ag-2'] = 2;
-    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // 10.50: paused
-    assert.equal(notices.length, 3);
-    assert.match(notices[2], /^ESCALATE: budget \$10 reached \(spent \$11\); pipeline paused\ndemo \[paused: budget\]: /);
-  });
-});
-
 test('a runaway loop through the controller: the cap posts ESCALATE at once and pauses without stopping other agents', () => {
-  withInterval('600', () => {
-    const { p, notices, spawned } = setup();
-    const ping = 'pipeline: ping\nversion: 1\nsource: {kind: list, items: [{id: ping-1, title: One}, {id: ping-2, title: Two}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n';
-    p.start({ spec: write(ping) });
-    let out = '';
-    for (let i = 0; i < 12 && !out.includes('ESCALATE'); i++) out = p.advance({ pipeline: 'ping', item: 'ping-1', verdict: 'verified' });
-    assert.match(out, /ESCALATE: ping-1 \w spawn cap reached: 8 step agents started, limit 8/);
-    assert.match(notices.at(-1) ?? '', /^ESCALATE: ping-1 \w spawn cap reached[^]*\nping \[paused: spawn cap reached/);
-    assert.equal(spawned.length, 8);
-  });
+  const { p, notices, spawned } = setup();
+  const ping = 'pipeline: ping\nversion: 1\nsource: {kind: list, items: [{id: ping-1, title: One}, {id: ping-2, title: Two}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n';
+  p.start({ spec: write(ping) });
+  let out = '';
+  for (let i = 0; i < 12 && !out.includes('ESCALATE'); i++) out = p.advance({ pipeline: 'ping', item: 'ping-1', verdict: 'verified' });
+  assert.match(out, /ESCALATE: ping-1 \w spawn cap reached: 8 step agents started, limit 8/);
+  assert.match(notices.at(-1) ?? '', /^ESCALATE: ping-1 \w spawn cap reached[^\n]*$/);
+  assert.equal(spawned.length, 8);
 });
 
 const HOUR = 3600_000, TEN_MIN = 600_000;
@@ -526,11 +507,11 @@ test('the note of a collect reaches the arbiter in the advance result', () => {
   assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /\nitem done with uncommitted files in its worktree: nothing collected for them, worktree kept/);
 });
 
-test('a warning from prepare is in the start result and in the first status block', () => {
+test('a warning from prepare is in the start result and in the chat', () => {
   const { p, notices } = setup({ prepare: () => 'warning: branch hatari/demo-fixes already existed with 2 commits not in main; it is used as it is' });
   const out = p.start({ spec: write() });
   assert.match(out, /^started demo\nwarning: branch hatari\/demo-fixes already existed with 2 commits/);
-  assert.match(notices[0], /^warning: branch hatari\/demo-fixes already existed with 2 commits[^\n]*\ndemo: done 0/);
+  assert.match(notices[0], /^warning: branch hatari\/demo-fixes already existed with 2 commits[^\n]*$/);
 });
 
 // ---- agent and counter sources ----
@@ -846,4 +827,23 @@ test('a list file with text that is no JSON names the line, blank lines counted'
   fails(() => setup().p.start({ spec: write(SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`)) }), /items\.jsonl line 3: not valid JSON/);
   writeFileSync(list, '{"id":"f1","title":"First"}\n\n{"id":"f2"}\n');
   fails(() => setup().p.start({ spec: write(SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`)) }), /items\.jsonl line 3: title/);
+});
+
+test('chat: a reload that pauses the pipeline on a failed spawn, or ends it because the goal was lowered, says so in one line', () => {
+  let fail = false, n = 0;
+  const { p, notices } = setup({ spawn: () => { if (fail) throw new Error('no worktree'); return `y${++n}`; } });
+  const file = write(SPEC.replace('pool: 2', 'pool: 1'));
+  p.start({ spec: file });
+  writeFileSync(file, SPEC.replace('pool: 2', 'pool: 3'));
+  fail = true;
+  p.start({ pid: 'demo', reload: true });
+  assert.deepEqual(notices, ['ESCALATE: could not start item i2: no worktree']);
+  fail = false;
+  p.start({ pid: 'demo', resume: true });
+  writeFileSync(file, SPEC.replace('goal: {done: all}', 'goal: {done: 1}'));
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(notices.length, 1, 'plain moves and a resume say nothing');
+  p.start({ pid: 'demo', reload: true });
+  assert.match(notices.at(-1) ?? '', /^pipeline demo finished: 1 done, 0 skipped, \d escalated$/);
 });

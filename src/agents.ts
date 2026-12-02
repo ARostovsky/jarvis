@@ -1543,7 +1543,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Arbiter only. The server checks every move against the spec; the arbiter supplies the verdict and the values it read from a report.
   const pipelineTools = () => [
-    tool('pipeline_start', 'Start a pipeline from a spec: a name from pipeline_list (the file <notes>/pipelines/<name>.yaml of this workspace\'s notes folder), or the absolute path of a .yaml file. The spec is copied at start: later edits of the file change nothing until {pid, reload: true} reads it again (refused while an item sits in a step the file no longer has). Resume a paused pipeline with {pid, resume: true}. The server starts the first items and their step agents. Returns the status table.', {
+    tool('pipeline_start', 'Start a pipeline from a spec: a name from pipeline_list (the file <notes>/pipelines/<name>.yaml of this workspace\'s notes folder), or the absolute path of a .yaml file. The spec is copied at start: later edits of the file change nothing until {pid, reload: true} reads it again (refused while an item sits in a step the file no longer has). Resume a paused pipeline with {pid, resume: true}. The server starts the first items and their step agents. Returns one progress line.', {
       spec: z.string().optional().describe('spec name (a-z 0-9 -), or absolute path of a .yaml file'),
       pid: z.string().optional().describe('pipeline id, for resume or reload'),
       resume: z.boolean().optional(),
