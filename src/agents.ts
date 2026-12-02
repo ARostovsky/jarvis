@@ -18,6 +18,8 @@ import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSour
 import { openItemsOn, openItemsPrompt } from './openitems-wiring.ts';
 import { voiceVocab } from './voice-vocab.ts';
 import { resolveFlag } from './env-flag.ts';
+import { collect, integrationBranch, branchTaken, prepareIntegration } from './pipeline-git.ts';
+import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from './pipeline-wiring.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from './jobs-wiring.ts';
 import { claudeTmpDir, removeAgentTmp } from './tmpguard.ts';
 import { hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey } from './connections.ts';
@@ -42,6 +44,8 @@ export type Agent = {
   effort?: EffortLevel; // unset = the default for its role
   runtimeModel?: string; // the model the SDK session actually reports, e.g. claude-opus-5-5[1m]
   repo?: string; // set when cwd is a git worktree of this repo
+  branch?: string; // the branch of that worktree when it is not jarvis/<id> (an item worktree of a pipeline)
+  sharedWorkdir?: boolean; // cwd belongs to a pipeline item and is used by that item's step agents one after another: stop, cleanup, delete and archive never remove or discard it
   sessionId?: string;
   connection?: string; // connectionKey the session id belongs to; '' or unset = Anthropic login
   context?: { tokens: number; max: number }; // context window use after the last turn
@@ -218,12 +222,31 @@ function inbox() {
 }
 
 // The repo's main branch, or undefined when it has none of the usual names.
+// The branch of an agent's worktree: jarvis/<id>, or the item branch of a pipeline worktree.
+const branchOf = (a: Agent) => a.branch ?? `jarvis/${a.id}`;
 const mainBranch = (repo: string) => ['main', 'master'].find((b) => hasBranch(repo, b));
+// Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
+type Wd = Pick<Agent, 'cwd' | 'repo'>;
+function removeCleanWorktree(a: Wd): string | undefined {
+  const at = wtGit(a);
+  const nm = join(a.cwd, 'node_modules');
+  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
+  const dirty = wtChanges(a, at).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
+  const ignored = wtIgnored(a).filter((p) => !isNm(p));
+  if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
+  // An untracked node_modules (a symlink or an npm ci dir) is the only thing it may hold besides the checkout, and blocks git worktree remove.
+  if (!git(a.cwd, ...at, 'ls-files', '--', 'node_modules').trim()) {
+    const st = lstatSync(nm, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) unlinkSync(nm); // the link only, never its target
+    else if (st) rmSync(nm, { recursive: true });
+  }
+  git(a.repo!, 'worktree', 'remove', a.cwd);
+}
 // Removes an agent's worktree and jarvis/<id> branch when that loses nothing, else returns why it was kept (undefined: removed or nothing to do).
 // Safe: every commit of the branch is on main (ancestor, or a rebase-merge that git cherry shows as all '-'; an agent that changed nothing is an ancestor too),
 // and the worktree has no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force, never -D unless cherry proved the commits are on main.
 function cleanupWorktree(a: Agent): string | undefined {
-  if (!a.repo || a.id === ARBITER) return;
+  if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return; // a pipeline item's worktree outlives its step agents: only the pipeline frees it, when the item ends
   const branch = `jarvis/${a.id}`;
   try {
     if (!hasBranch(a.repo, branch)) return;
@@ -238,19 +261,8 @@ function cleanupWorktree(a: Agent): string | undefined {
     if (!ancestor && git(a.repo, 'cherry', main, branch).split('\n').some((l) => l.startsWith('+')))
       return `${branch} kept: it has commits that are not on ${main}`;
     if (existsSync(a.cwd)) {
-      const at = wtGit(a);
-      const nm = join(a.cwd, 'node_modules');
-      const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
-      const dirty = wtChanges(a, at).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
-      const ignored = wtIgnored(a).filter((p) => !isNm(p));
-      if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
-      // An untracked node_modules (a symlink or an npm ci dir) is the only thing it may hold besides the checkout, and blocks git worktree remove.
-      if (!git(a.cwd, ...at, 'ls-files', '--', 'node_modules').trim()) {
-        const st = lstatSync(nm, { throwIfNoEntry: false });
-        if (st?.isSymbolicLink()) unlinkSync(nm); // the link only, never its target
-        else if (st) rmSync(nm, { recursive: true });
-      }
-      git(a.repo, 'worktree', 'remove', a.cwd);
+      const kept = removeCleanWorktree(a);
+      if (kept) return kept;
     }
     try {
       git(a.repo, 'branch', '-d', branch);
@@ -264,7 +276,7 @@ function cleanupWorktree(a: Agent): string | undefined {
 
 // Git options for an agent's worktree. The agent can replace the .git file in its cwd with its own repo, whose hooks and config would then run here,
 // so the git dir comes from the repo the server chose: <its common git dir>/worktrees/<name>, named by git worktree add after the worktree folder.
-function wtGit(a: Agent): string[] {
+function wtGit(a: Wd): string[] {
   const common = git(a.repo!, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
   return ['--git-dir', join(common, 'worktrees', basename(a.cwd)), '--work-tree', a.cwd];
 }
@@ -272,9 +284,9 @@ function wtGit(a: Agent): string[] {
 // git status and git add -A run git inside a tracked nested repo (a submodule) with that repo's own config, which the agent can write too.
 // So status skips submodule work trees and add leaves gitlinks out; git worktree remove then refuses a worktree with submodules, so nothing is lost.
 // --untracked-files=normal: status.showUntrackedFiles=no in a config would hide untracked files, which git worktree remove deletes too.
-const wtChanges = (a: Agent, at = wtGit(a)) => git(a.cwd, ...at, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty').trim();
+const wtChanges = (a: Wd, at = wtGit(a)) => git(a.cwd, ...at, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty').trim();
 // What git ignores (.env, node_modules): status leaves it out, a commit too, and git worktree remove deletes it without asking. An ignored dir is one entry.
-function wtIgnored(a: Agent) {
+function wtIgnored(a: Wd) {
   const fields = git(a.cwd, ...wtGit(a), 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=dirty').split('\0');
   const paths: string[] = [];
   for (let i = 0; i < fields.length; i++) {
@@ -552,6 +564,43 @@ function makeWorkdir(id: string, repo?: string, from?: string, owner?: string): 
   return { cwd: dir };
 }
 
+// ---- pipeline item worktrees ----
+// An item of a pipeline works in worktrees/item-<pid>-<topic>-<hash> on its branch hatari/<topic>. It is made from the integration branch hatari/<pid>-fixes at the item's first workdir step; later steps of the item find it there.
+type ItemWorkdir = { cwd: string; repo: string; branch: string };
+// The folder name ends in a hash of workspace, pipeline and branch (joined by a character none of them holds), so `demo` + `2-x` and `demo-2` + `x`, or two workspaces with the same pid, never share a folder; the readable part is for the user.
+export const itemDir = (ws: string, pid: string, branch: string) => join(WORKTREES, `${`item-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 100)}-${createHash('sha256').update([ws, pid, branch].join('\0')).digest('hex').slice(0, 8)}`);
+// The branch a registered worktree of the repo has at that path, '' for a detached one, undefined when none is registered there.
+function worktreeBranch(repo: string, cwd: string): string | undefined {
+  const at = join(realpathSync(dirname(cwd)), basename(cwd)); // git lists real paths
+  for (const block of git(repo, 'worktree', 'list', '--porcelain').split('\n\n')) {
+    const lines = block.split('\n');
+    if (lines[0] === `worktree ${at}`) return lines.find((l) => l.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length) ?? '';
+  }
+}
+// Makes or finds the item's worktree. Refuses a folder that is not the item's own, so two items never share one by a name clash.
+export function itemWorkdir(repo: string, ws: string, pid: string, branch: string): ItemWorkdir {
+  mkdirSync(WORKTREES, { recursive: true });
+  const cwd = itemDir(ws, pid, branch), at = worktreeBranch(repo, cwd);
+  if (at === branch && existsSync(cwd)) return { cwd, repo, branch };
+  if (existsSync(cwd)) throw new Error(`${cwd} exists and is not the worktree of ${branch}`);
+  if (at !== undefined && at !== branch) throw new Error(`${cwd} is registered as a worktree of ${at || 'a detached head'}, not of ${branch}: left as it is`);
+  if (at !== undefined) git(repo, 'worktree', 'remove', cwd); // registered for this branch, but the folder is gone: drop only this registration
+  if (hasBranch(repo, branch)) git(repo, 'worktree', 'add', cwd, branch); // the branch outlived its worktree (item ended, archive)
+  else git(repo, 'worktree', 'add', '-b', branch, cwd, integrationBranch(pid));
+  return { cwd, repo, branch };
+}
+// The end of an item: its worktree is removed when it has nothing uncommitted or ignored, the branch always stays. Returns why the worktree stayed, or undefined.
+function freeItemWorkdir(repo: string, ws: string, pid: string, branch: string): string | undefined {
+  const cwd = itemDir(ws, pid, branch);
+  try {
+    if (!existsSync(cwd) || worktreeBranch(repo, cwd) !== branch) return;
+    const kept = removeCleanWorktree({ cwd, repo });
+    return kept && `item worktree ${kept}; branch ${branch} stays`;
+  } catch (e) {
+    return `item worktree ${cwd} kept: ${(e as Error).message.trim().split('\n')[0]}`;
+  }
+}
+
 // canCommit: whether committing would keep anything, so the UI knows whether to offer it.
 export class DirtyWorktree extends Error {
   canCommit: boolean;
@@ -641,11 +690,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const history: string[] = [];
   let closed = false; // set once archived: late events from dying sessions must not write into the moved folder
 
-  function emit(type: string, data: object) {
+  // `persist`: null writes nothing to the log, an object replaces fields of the logged copy (the UI still gets the event whole).
+  function emit(type: string, data: object, persist?: object | null) {
     if (closed) return;
     const event = { type, at: Date.now(), ...data }; // at: when it happened, so the UI can tell how long an agent has been idle
-    if (!TRANSIENT.has(type)) {
-      const line = JSON.stringify(event);
+    if (!TRANSIENT.has(type) && persist !== null) {
+      const line = JSON.stringify({ ...event, ...persist });
       history.push(line);
       appendFileSync(LOG, line + '\n');
     }
@@ -719,6 +769,35 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const restartCut = new Set<string>(); // agents that were running when the server went down: no report will come from them
   let lastReset: { unhandled: string[]; handled: { text: string; reply: string }[] } | undefined; // the message lists logged with the latest reset
   let resetUnseeded = false; // the log ends with a reset whose new session never started: the seed was not delivered
+  // Pipelines (src/pipeline-wiring.ts): state is rebuilt by restore() from the pipeline_* events.
+  // The git project of the workspace, when it is a repo: item worktrees, the integration branch and the collect step work there. Without one, workdir item steps run as any agent does.
+  const projectRepo = () => (meta.project && existsSync(join(meta.project, '.git')) ? resolve(meta.project) : undefined);
+  const pipelines = createPipelines({
+    emit,
+    changed: () => jobs.republish(),
+    // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch.
+    spawn: (s) => {
+      const repo = s.workdir === 'item' ? projectRepo() : undefined;
+      return spawnAgent(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, (MODELS as readonly string[]).includes(s.model ?? '') ? (s.model as (typeof MODELS)[number]) : undefined, EFFORTS.includes(s.effort as EffortLevel) ? (s.effort as EffortLevel) : undefined, undefined, repo ? itemWorkdir(repo, meta.id, s.pid, s.branch) : undefined).id;
+    },
+    prepare: (pid, base) => { const r = projectRepo(); if (r) return prepareIntegration(r, pid, base); },
+    branchTaken: (b) => { const r = projectRepo(); return !!r && branchTaken(r, b); },
+    collect: (pid, branch, base) => { const r = projectRepo(); return r ? collect(r, branch, integrationBranch(pid), base) : { ok: true, picked: 0 }; },
+    finish: (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdir(r, meta.id, pid, branch) : undefined; },
+    stop: (id) => stopAgent(id),
+    checkSource: (source) => { jobs.check(source); },
+    // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
+    watch: (source, ref, label, parent) => {
+      jobs.enlist(source, [ref], { [ref]: label }, parent);
+      void jobs.poll(source).catch(() => {});
+    },
+    costOf: (id) => agents.get(id)?.costUsd,
+    notice: (text) => emit('text', { agentId: ARBITER, text, notice: true }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram
+    notes: () => meta.notes,
+    elsewhere: (name) => (meta.notes ? [...workspaces.values()].filter((w) => w.meta.id !== meta.id && w.meta.notes === meta.notes && w.pipelineNames().includes(name)).map((w) => w.meta.name) : []),
+    reportsDir: (pid) => (meta.notes ? join(workspaceDir(meta as { id: string; notes: string }), 'reports', pid) : join(dir, 'pipelines', pid, 'reports')),
+  });
+
   function restore() {
     mkdirSync(ARBITER_HOME, { recursive: true });
     if (!existsSync(LOG)) return;
@@ -744,12 +823,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
       }
       else if (e.type === 'tool' && e.agentId === ARBITER && e.name === 'mcp__jarvis__create_workspace') created++;
       else if (e.type === 'panel' || e.type === 'panel_removed') panels.restore(e);
+      else if (e.type.startsWith('pipeline_')) pipelines.restore(e);
       else if (e.type === 'job_source_proposed' || e.type === 'provider_proposed') proposals.set(`${e.name}:${e.hash}`, e);
       else if (e.type === 'job_source_decided' || e.type === 'provider_decided') proposals.delete(`${e.name}:${e.hash}`);
       else if (!a) continue;
       else if (e.type === 'compacted' && e.trigger === 'reset') (resetUnseeded = true, lastReset = { unhandled: e.unhandled ?? [], handled: e.handled ?? [] });
       else if (e.type === 'status') a.status = e.status;
-      else if (e.type === 'text') a.lastText = e.text;
+      else if (e.type === 'text') { if (!e.notice) a.lastText = e.text; }
       else if (e.type === 'result') a.costUsd = e.costUsd;
       else if (e.type === 'session') (a.sessionId = e.sessionId, a.connection = e.connection, e.sessionId && (resetUnseeded = false));
       else if (e.type === 'config') Object.assign(a, { model: e.model, effort: e.effort, runtimeModel: e.model !== a.model ? undefined : a.runtimeModel });
@@ -970,7 +1050,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // Cap what lands in the parent's context; the full text stays available via read_agent.
           const brief = cap(a, text);
           const compacted = compacting.delete(a.id);
-          if (a.parentId && !compacted && !interrupted && !waitsForChildren) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}`);
+          if (a.parentId && !compacted && !interrupted && !waitsForChildren) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}`, true);
           if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           // The SDK counts what still waits in its own queue and may fold or merge sends, so no count of ours is trusted: a message stays
           // in `unsettled` until a result that leaves the SDK queue empty. The reset itself waits for a quiet second, see settleCheck.
@@ -999,8 +1079,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     } catch (e) {
       if (current()) {
         if (onDefaultConnection()) recordOutcome(classify(apiError) ? apiError : (e as Error).message, 0); // a recognized typed error seen before the throw wins over the thrown text
+        const reported = a.status === 'error'; // an error result already told the parent
         setStatus(a, a.status === 'stopped' ? 'stopped' : 'error');
         emit('text', { agentId: a.id, text: `session ended: ${(e as Error).message}` });
+        if (!reported && a.status === 'error') reportEnded(a);
       }
     } finally {
       if (current()) {
@@ -1013,7 +1095,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
   }
 
-  const seedFacts = (a: Agent, s?: Session) => ({ workspace: meta.name, project: meta.project, notes: meta.notes, wsNotes: meta.notes && workspaceDir(meta as { id: string; notes: string }), openItems: openItemTexts(), agents: [...agents.values()].filter((x) => x.id !== a.id).map((x) => (restartCut.has(x.id) && x.status === 'idle' ? { ...x, status: 'idle (interrupted by a server restart, no report will come)' } : x)), last: a.lastText, unhandled: s?.unsettled.map((u) => u.text) ?? [], handled: s?.handled ?? [] });
+  const seedFacts = (a: Agent, s?: Session) => ({ workspace: meta.name, project: meta.project, notes: meta.notes, wsNotes: meta.notes && workspaceDir(meta as { id: string; notes: string }), openItems: openItemTexts(), pipelines: pipelines.seedLines(), agents: [...agents.values()].filter((x) => x.id !== a.id).map((x) => (restartCut.has(x.id) && x.status === 'idle' ? { ...x, status: 'idle (interrupted by a server restart, no report will come)' } : x)), last: a.lastText, unhandled: s?.unsettled.map((u) => u.text) ?? [], handled: s?.handled ?? [] });
 
   // Ends the bloated arbiter session and starts a fresh one in the same workspace. Synchronous, so a report arriving now goes to the new session.
   // The empty session id logged here keeps a restart before the new init from resuming the old session (restore resends the seed then).
@@ -1053,15 +1135,22 @@ export function createWorkspace(meta: WorkspaceMeta) {
     pending.delete(p.id);
     if (results?.length) return deliver(p, results.join('\n\n'));
     setStatus(p, 'idle');
-    if (p.parentId) report(p, `[agent ${p.id} finished, status idle]\n${cap(p, p.lastText)}`);
+    if (p.parentId) report(p, `[agent ${p.id} finished, status idle]\n${cap(p, p.lastText)}`, true);
   }
 
-  function report(a: Agent, text: string) {
+  // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before.
+  function reportEnded(a: Agent) {
+    if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, `[agent ${a.id} finished, status ${a.status}]\n${cap(a, a.lastText)}`, true);
+  }
+
+  // `final`: the agent's finished report. Only that one is pipeline work for the arbiter: the context and cost alerts are plain news.
+  function report(a: Agent, text: string, final = false) {
     let to = agents.get(a.parentId!);
     // A parent without a workdir (its branch is gone) cannot run: the nearest ancestor that can gets the report.
     while (to && !existsSync(to.cwd)) to = agents.get(to.parentId!);
     if (!to) return void console.warn(`report of ${a.id} dropped: no ancestor has a workdir`);
     if (to.status === 'stopped') return;
+    if (final && to.id === ARBITER) text += pipelines.annotation(a.id, a.status); // a step agent's report is pipeline work
     emit('routed', { from: a.id, to: to.id, text });
     // A held parent waits for its other children, so their results arrive together in one turn.
     if (held.has(to.id) && children(to.id).some((c) => c.id !== a.id && working(c))) return void pending.set(to.id, [...(pending.get(to.id) ?? []), text]);
@@ -1186,7 +1275,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
   }
 
-  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean): Agent {
+  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir): Agent {
     const parent = agent(parentId);
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
     // Time suffix keeps ids, worktree dirs and jarvis/<id> branches unique across server restarts.
@@ -1198,7 +1287,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const owner = [...agents.values()].find((x) => x.repo && x.cwd === at);
     // In the parent's repo or its worktree, start from what the parent has now, uncommitted work included, not from a HEAD.
     const from = parent.repo && (at === parent.repo || at === parent.cwd) ? workCommit(parent) : undefined;
-    const wd = makeWorkdir(id, base, from, owner?.repo);
+    const wd: Partial<Agent> & { cwd: string } = workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : makeWorkdir(id, base, from, owner?.repo); // workdir: an existing item worktree, none is made
     if (parentId !== ARBITER) ({ model, effort } = clampSpawn(parent, model, effort));
     const a: Agent = { id, name, task, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId, model, effort, lead: !!lead };
     agents.set(id, a);
@@ -1216,9 +1305,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (!a || id === ARBITER) throw new Error(`cannot delete ${id}`);
     if (children(id).length) throw new Error(`${id} has sub-agents, delete them first`);
     const there = existsSync(a.cwd);
-    const changes = a.repo && there ? wtChanges(a) : '';
-    const ignored = a.repo && there ? wtIgnored(a) : [];
-    const parked = a.repo ? parkedIgnored(a.id) : []; // the agent has no workdir, or a restore could not put them back
+    const shared = !!a.sharedWorkdir; // a pipeline item's worktree: deleting a step agent never touches it, uncommitted files included
+    const changes = a.repo && there && !shared ? wtChanges(a) : '';
+    const ignored = a.repo && there && !shared ? wtIgnored(a) : [];
+    const parked = a.repo && !shared ? parkedIgnored(a.id) : []; // the agent has no workdir, or a restore could not put them back
     const plain = ownPlainDir(a) && there ? readdirSync(a.cwd) : [];
     if (plain.length && dirty === 'commit') throw new Error(`${id}'s workdir is not in git, there is no branch to commit it to`);
     const why = [
@@ -1229,7 +1319,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     ].filter(Boolean);
     if (why.length && !dirty) throw new DirtyWorktree(why.join('\n\n'), !!changes);
     stopAgent(id);
-    if (a.repo && there) {
+    if (shared) { /* the worktree stays */ } else if (a.repo && there) {
       if (changes && dirty === 'commit') commitWork(a, `jarvis: save uncommitted work of ${id} before delete`);
       // --force only for changes the user chose to discard: without changes it would also delete populated submodules.
       git(a.repo, 'worktree', 'remove', ...(changes && dirty === 'discard' ? ['--force'] : []), a.cwd);
@@ -1238,7 +1328,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         git(a.repo, 'worktree', 'remove', a.cwd); // the folder is gone: drop only its own stale registration
       } catch {} // not registered, or the repo is gone too
     }
-    if (a.repo) {
+    if (a.repo && !shared) {
       rmSync(join(IGNORED, a.id), { recursive: true, force: true });
       rmSync(join(IGNORED, `${a.id}.json`), { force: true });
     } else if (ownPlainDir(a)) {
@@ -1329,6 +1419,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     held.delete(id);
     pending.delete(id);
     setStatus(a, 'stopped');
+    if (wasWorking) reportEnded(a); // its turn ends without a report of its own
     releaseParent(a);
     const s = sessions.get(id);
     let asked = false;
@@ -1444,6 +1535,32 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }, async ({ name, dir: from, report, note }) => ok(proposeJobSource(name, from, report, note)))] : []),
   ];
 
+  // Arbiter only. The server checks every move against the spec; the arbiter supplies the verdict and the values it read from a report.
+  const pipelineTools = () => [
+    tool('pipeline_start', 'Start a pipeline from a spec: a name from pipeline_list (the file <notes>/pipelines/<name>.yaml of this workspace\'s notes folder), or the absolute path of a .yaml file. The spec is copied at start: later edits of the file change nothing until {pid, reload: true} reads it again (refused while an item sits in a step the file no longer has). Resume a paused pipeline with {pid, resume: true}. The server starts the first items and their step agents. Returns the status table.', {
+      spec: z.string().optional().describe('spec name (a-z 0-9 -), or absolute path of a .yaml file'),
+      pid: z.string().optional().describe('pipeline id, for resume or reload'),
+      resume: z.boolean().optional(),
+      reload: z.boolean().optional().describe('replace the snapshot of pipeline pid with its spec file as it is now'),
+    }, async (a) => ok(pipelines.start(a))),
+    tool('pipeline_list', 'List the specs in <notes>/pipelines/ of this workspace: name, description, steps, source, goal, whether each is valid (else its first error) and which pipelines of this workspace use it. Starts nothing.', {}, async () => ok(pipelines.list())),
+    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true.', {
+      pipeline: z.string(),
+      item: z.string(),
+      verdict: z.enum(['verified', 'partial', 'failed']).optional(),
+      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional() }).optional().describe('item "@source" only: the item the intake agent found (its ITEM line and text)'),
+      exhausted: z.boolean().optional().describe('item "@source" only: the intake agent found no more items'),
+      report: z.string().optional().describe('absolute path of the report file, if the agent named one'),
+      ref: z.string().optional(),
+      signature: z.string().optional().describe('short failure class, if the agent named one'),
+      agent: z.string().optional().describe('id of the agent that reported; required while the item has an agent'),
+      retry: z.boolean().optional().describe('runs the step of an item in progress again with a new agent and no verdict, without using an attempt: for an agent a server restart cut off'),
+      resolve: z.string().regex(/^(retry|skip|step:[a-z0-9_-]+)$/).optional(),
+    }, async (a) => ok(pipelines.advance({ ...a, resolve: a.resolve as 'retry' | 'skip' | `step:${string}` | undefined }))),
+    tool('pipeline_status', 'The status table of a pipeline, or of all pipelines of this workspace without pid.', { pid: z.string().optional() }, async ({ pid }) => ok(pipelines.status(pid))),
+    tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items.', { pid: z.string(), pause: z.boolean().optional() }, async ({ pid, pause }) => ok(pipelines.stop(pid, pause))),
+  ];
+
   // The arbiter manages every agent; a lead agent only manages its own sub-agents; everyone gets the board.
   function jarvisTools(owner: string, team: boolean) {
     const mine = (id: string) => {
@@ -1479,7 +1596,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           action: z.enum(['add', 'remove', 'list']),
           words: z.array(z.string()).optional().describe('words or short phrases, for add and remove'),
         }, async ({ action, words }) => ok(voiceVocab(action, words))),
-      ] : []), ...(owner === ARBITER && jobsOn() ? jobsTools() : []), ...(owner === ARBITER && meta.notes ? [
+      ] : []), ...(owner === ARBITER && jobsOn() ? jobsTools() : []), ...(owner === ARBITER && pipelinesOn() ? pipelineTools() : []), ...(owner === ARBITER && meta.notes ? [
         tool('notes_message', 'Set the git commit message for this turn\'s changes to the notes folder: one line in imperative mood saying what you changed and why, e.g. "Record PR #2 approval, fix verification and review gotchas". Call once per turn in which you changed the notes; a later call replaces the earlier one.', {
           message: z.string(),
         }, async ({ message }) => (notesMessage(message), ok('noted'))),
@@ -1519,13 +1636,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const notes = !meta.notes ? '' : a.id === ARBITER
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       // Each agent gets its own browser: isolated, so parallel agents don't fight over one profile dir.
       // Screenshots go outside the worktree, so they don't get committed or block deletion.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...(PLAYWRIGHT !== '0' ? { playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest', '--isolated', ...(PLAYWRIGHT === 'headed' ? [] : ['--headless']), '--output-dir', join(dir, 'playwright', a.id)] } } : {}) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? jobsToolNames(meta.notes) : []), ...(PLAYWRIGHT !== '0' ? ['mcp__playwright'] : [])],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? jobsToolNames(meta.notes) : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...(PLAYWRIGHT !== '0' ? ['mcp__playwright'] : [])],
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead.
       ...(team ? { disallowedTools: ['Agent', 'Task'] } : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: prompt },
@@ -1535,7 +1652,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // ---- archive support ----
   const PARKED = join(dir, 'parked-workdirs'); // plain (non-git) agent workdirs travel with the archive
   const ownPlainDir = (a: Agent) => !a.repo && resolve(a.cwd) === join(WORKTREES, a.id);
-  const workers = () => [...agents.values()].filter((a) => a.id !== ARBITER);
+  // One agent per shared item worktree (the first), so archive and restore handle that folder once.
+  const workers = () => {
+    const seen = new Set<string>();
+    return [...agents.values()].filter((a) => a.id !== ARBITER && !(a.sharedWorkdir && (seen.has(a.cwd) || !seen.add(a.cwd))));
+  };
   // Files git ignores travel with the archive too: parked-ignored/<id>/<path>, listed in parked-ignored/<id>.json.
   const IGNORED = join(dir, 'parked-ignored');
   const parkedIgnored = (id: string): string[] => (existsSync(join(IGNORED, `${id}.json`)) ? readJson(join(IGNORED, `${id}.json`)) : []);
@@ -1656,11 +1777,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
       try {
         if (existsSync(a.cwd)) {
           if (a.repo) unpark(a); // an archive that failed after parking: the files go back into the worktree that is still there
+        } else if (a.repo && a.sharedWorkdir && a.branch && pipelines.itemEnded(a.branch)) {
+          // the item ended: the pipeline freed its worktree on purpose
         } else if (a.repo) {
           try {
             git(a.repo, 'worktree', 'remove', a.cwd); // a folder deleted by hand leaves its registration, which blocks add; drop only this one
           } catch {} // not registered
-          git(a.repo, 'worktree', 'add', a.cwd, `jarvis/${a.id}`);
+          git(a.repo, 'worktree', 'add', a.cwd, branchOf(a));
           put.push(a);
           unpark(a);
         } else if (ownPlainDir(a) && existsSync(join(PARKED, a.id))) {
@@ -1671,7 +1794,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
       } catch (e) {
         const msg = (e as Error).message.trim();
         // Branch merged and deleted, or repo gone: the agent stays, without a workdir.
-        if (a.repo && !hasBranch(a.repo, `jarvis/${a.id}`)) console.warn(`no workdir for ${a.id}: ${msg}`);
+        if (a.repo && !hasBranch(a.repo, branchOf(a))) console.warn(`no workdir for ${a.id}: ${msg}`);
+        // An item's worktree is made again from its branch at the item's next step, which then names the problem: one item must not roll back the whole restore.
+        else if (a.sharedWorkdir) console.warn(`no item workdir for ${a.id}: ${msg}`);
         // Anything the user can fix (branch checked out elsewhere, a locked stale worktree, a permission error under worktrees/) fails loudly; the callers roll back.
         else failed.push(`${a.id}: ${msg}`);
       }
@@ -1696,11 +1821,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
   restore();
   // Jobs source: the watch list comes back from the panel's last rows; it polls at startup only when a job is unfinished.
   const jobs = createJobs({
-    panels, registry: registry(), allowed: () => meta.jobSources,
-    onChanges: (changes) => systemNote(jobsMessage(changes)),
+    panels, registry: registry(), allowed: () => meta.jobSources, extra: () => pipelines.rows((id) => restartCut.has(id) && agents.get(id)?.status === 'idle'),
+    always: (source, id) => pipelines.watching(source, id),
+    onChanges: (changes) => systemNote(jobsMessage(changes) + changes.map((c) => pipelines.externalLine(c)).filter(Boolean).map((l) => `\n${l}`).join('')), // a watch step's item gets the exact pipeline_advance call
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
   });
   if (jobs.jobs().rows.some((r) => !TERMINAL.has(r.state))) jobs.start();
+  jobs.republish(); // the pipeline rows of the restored state
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
   // Open items source (area C2): file-driven, only with a notes folder and JARVIS_OPEN_ITEMS not 0. Also called when the notes folder changes.
   let openItems: OpenItemsSource | undefined;
@@ -1713,6 +1840,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
   const openItemTexts = () => { openItems?.refresh(); return ((panelsLast.get(OPEN_ITEMS_PANEL_ID)?.data as { items?: { kind: string; text: string }[] } | undefined)?.items ?? []).filter((i) => i.kind !== 'done').map((i) => i.text); };
   syncOpenItems();
+  const interruptedSteps = pipelines.restartNotes((id) => restartCut.has(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
+  if (interruptedSteps.length) setImmediate(() => interruptedSteps.forEach(systemNote)); // after the workspace is registered, one note per item
   if (resetUnseeded && agents.get(ARBITER)) setImmediate(() => { // after the workspace is registered
     resetUnseeded = false;
     resetBorn = true; // the floor guard applies to the resent session too
@@ -1752,6 +1881,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     fileBases: () => [meta.project, meta.notes && workspaceDir(meta as { id: string; notes: string }), meta.notes, ...[...agents.values()].filter((a) => a.repo).map((a) => a.cwd)].filter((x): x is string => !!x),
     proposals: () => [...proposals.values()],
     systemNote,
+    pipelineNames: () => pipelines.activeNames(),
     answerAsk,
     sendToAgent,
     stopAgent,
@@ -2065,7 +2195,7 @@ export function archivedInfo(id: string) {
       const paths: string[] = readJson(join(ignoredDir, f));
       return `${f.slice(0, -5)}: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`;
     });
-  const branches = [...agents.values()].filter((a) => a.repo).map((a) => `${a.repo}: jarvis/${a.id}`);
+  const branches = [...new Set([...agents.values()].filter((a) => a.repo).map((a) => `${a.repo}: ${branchOf(a)}`))];
   return { ...meta, agents: agents.size - 1, parked, ignored, branches };
 }
 

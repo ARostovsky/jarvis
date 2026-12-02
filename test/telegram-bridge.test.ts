@@ -212,6 +212,19 @@ test('a workspace that appears later gets a topic; after an SSE reconnect the re
   await s.end();
 });
 
+test('a notice from Jarvis (a pipeline status block) is not forwarded, the arbiter text around it is', async () => {
+  const s = await setup([{ id: 'w1', name: 'One' }]);
+  const b = await startBridge(s.cfg);
+  await until(() => s.j.connects() === 1 && !!topicOf(s.t, 'One'));
+  s.j.text('w1', 'before');
+  s.j.emit('w1', { type: 'text', agentId: 'arbiter', text: 'demo: done 1 of all, in progress 2\n| item | step |', notice: true });
+  s.j.text('w1', 'after');
+  await until(() => s.t.msgs(101).length === 1);
+  assert.deepEqual(s.t.msgs(101), ['before\n\nafter']);
+  await b.stop();
+  await s.end();
+});
+
 test('bursts merge, agent-finished notices are dropped, long text is split and sent in order', async () => {
   const s = await setup([{ id: 'w1', name: 'One' }]);
   const b = await startBridge(s.cfg);
