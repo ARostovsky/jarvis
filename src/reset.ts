@@ -22,6 +22,7 @@ export type SeedFacts = {
   wsNotes?: string; // this workspace's own folder under notes
   agents: { id: string; name: string; status: string; repo?: string; lastText: string }[];
   openItems?: string[]; // texts of the open and parked items of the panel (only with notes)
+  pipelines?: string[]; // one line per pipeline that still works
   last: string; // the arbiter's last assistant text
   unhandled: string[]; // sent to the old session, no result for them yet: the SDK may not have handled them
   handled: { text: string; reply: string }[]; // sent while it was asked to save, answered by the old session
@@ -41,6 +42,7 @@ export function resetSeed(f: SeedFacts): string {
     : `Notes folder: ${f.notes}. Read README.md, CLAUDE.md, status.md and your journal there first to recover the state.`);
   const oi = f.notes ? openItemsSeed(f.openItems ?? []) : '';
   if (oi) out.push(oi);
+  if (f.pipelines?.length) out.push(f.pipelines.join('\n'));
   // The agent list gets its own budget, so many agents cannot push the last text and late messages out of the cap.
   const lines: string[] = [];
   let size = 0;

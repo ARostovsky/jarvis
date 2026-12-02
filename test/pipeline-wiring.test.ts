@@ -1,0 +1,849 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../src/pipeline-wiring.ts';
+import { refClash, type PipelineEvent } from '../src/pipeline.ts';
+
+const SPEC = `pipeline: demo
+version: 1
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
+goal: {done: all}
+pool: 2
+start: a
+steps:
+  a:
+    agent: {name: wa, model: haiku, effort: low}
+    prompt: "work {{item.id}} {{item.title}} on {{branch}} attempt {{attempt}}/{{max}} reports {{reports_dir}} last [{{last_report}}] history {{history}}"
+    on: {verified: b, failed: escalate}
+  b:
+    agent: {name: wb}
+    workdir: none
+    prompt: finish {{item.id}} after {{last_report}}
+    on: {verified: done}
+`;
+const tmp = () => mkdtempSync(join(tmpdir(), 'jarvis-pw-'));
+const write = (text = SPEC) => { const f = join(tmp(), 'demo.yaml'); writeFileSync(f, text); return f; };
+
+// A clock the test moves by hand: timers fire in order when it advances.
+function fakeClock() {
+  let t = 1_000_000, timers: { at: number; fn: () => void }[] = [];
+  return {
+    now: () => t,
+    after: (ms: number, fn: () => void) => { const x = { at: t + ms, fn }; timers.push(x); return () => { timers = timers.filter((y) => y !== x); }; },
+    advance(ms: number) { t += ms; for (const x of timers.filter((y) => y.at <= t).sort((a, b) => a.at - b.at)) { timers = timers.filter((y) => y !== x); x.fn(); } },
+  };
+}
+
+function setup(extra: Partial<PipelineDeps> = {}) {
+  const log: PipelineEvent[] = [], spawned: (StepSpawn & { id: string })[] = [], stopped: string[] = [], notices: string[] = [], clock = fakeClock(), costs: Record<string, number> = { 'ag-1': 3 };
+  let n = 0;
+  const make = () => createPipelines({
+    emit: (_t, e) => log.push(e as PipelineEvent),
+    spawn: (s) => { const id = `ag-${++n}`; spawned.push({ ...s, id }); return id; },
+    stop: (id) => { stopped.push(id); },
+    costOf: (id) => costs[id],
+    reportsDir: (pid) => `/reports/${pid}`,
+    notice: (t) => { notices.push(t); },
+    ...clock,
+    ...extra,
+  });
+  // Like the arbiter, a call passes the agent bound to the item (the [pipeline] line says so) unless the test gives one itself.
+  const named = (c: ReturnType<typeof createPipelines>) => ({ ...c, advance: (a: Parameters<typeof c.advance>[0]) => c.advance('agent' in a ? a : { agent: boundAgent(a.item), ...a }) });
+  const boundAgent = (item: string) => ([...log].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item) || (e.type === 'pipeline_item_added' && e.item.id === item)) as { agent?: string } | undefined)?.agent;
+  return { p: named(make()), make: () => named(make()), log, spawned, stopped, notices, clock, costs };
+}
+const fails = (f: () => unknown, re: RegExp) => assert.throws(f, re);
+
+test('start spawns exactly pool step agents from the spec, with the prompt filled and item text quoted', () => {
+  const { p, spawned, log } = setup();
+  const out = p.start({ spec: write() });
+  assert.match(out, /^started demo/);
+  assert.equal(spawned.length, 2);
+  assert.deepEqual([spawned[0].name, spawned[0].model, spawned[0].effort, spawned[0].workdir], ['wa', 'haiku', 'low', 'item']);
+  assert.equal(spawned[0].task, 'work "i1" "One" on hatari/one attempt 1/2 reports /reports/demo last [] history none');
+  assert.deepEqual(log.filter((e) => e.type === 'pipeline_item_added').map((e) => (e as { agent?: string }).agent), ['ag-1', 'ag-2']);
+  assert.match(p.status('demo'), /in progress 2/);
+  assert.doesNotMatch(p.status('demo'), /i3/);
+});
+
+test('advance: next step agent starts, the old one stops, the freed slot refills, the goal ends it', () => {
+  const { p, spawned, stopped, log } = setup();
+  p.start({ spec: write() });
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/r/i1.md' }), /ok: i1 a -> b, agent ag-3/);
+  assert.equal(spawned[2].task, 'finish "i1" after /r/i1.md');
+  assert.equal(spawned[2].workdir, 'none');
+  assert.deepEqual(stopped, ['ag-1']);
+  const m = log.find((e) => e.type === 'pipeline_moved') as { costUsd?: number; agent?: string };
+  assert.deepEqual([m.costUsd, m.agent], [3, 'ag-3']); // cost of the step agent that reported
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-3' });
+  assert.equal(spawned.at(-1)?.task, 'work "i3" "Three" on hatari/three attempt 1/2 reports /reports/demo last [] history none');
+  for (const [item, ag] of [['i2', 'ag-2'], ['i3', 'ag-4']]) {
+    const next = (p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: ag }).match(/agent (\S+)/) as RegExpMatchArray)[1];
+    p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: next });
+  }
+  assert.match(p.status('demo'), /^demo \[done\]: done 3 of all/);
+  assert.equal((log.at(-1) as { reason?: string }).reason, 'goal');
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /is done/);
+});
+
+test('an illegal move is an error that lists the allowed moves and changes nothing', () => {
+  const { p, log, spawned } = setup();
+  p.start({ spec: write() });
+  const before = [log.length, spawned.length];
+  fails(() => p.advance({ pipeline: 'demo', item: 'zzz', verdict: 'verified' }), /unknown item "zzz"/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', agent: 'ag-1' }), /ESCALATE: i1 a /); // partial has no transition: escalates, not an error
+  assert.equal(p.status('demo').includes('escalated 1'), true);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', agent: 'ag-9' }), /not bound to item i2.*Allowed at step a: verified -> b, failed -> escalate/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i2', resolve: 'retry' }), /not escalated/);
+  fails(() => p.advance({ pipeline: 'nope', item: 'i2', verdict: 'verified' }), /no pipeline "nope"/);
+  assert.equal(before[0] < log.length, true); // only the escalation was logged
+});
+
+test('a failed spawn changes nothing', () => {
+  const { log } = setup();
+  let fail = false;
+  const p = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => { if (fail) throw new Error('no worktree'); return `x${log.length}`; }, stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice() {} });
+  p.start({ spec: write() });
+  const n = log.length;
+  fail = true;
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'x1' }), /no worktree/);
+  assert.equal(log.length, n);
+  assert.match(p.status('demo'), /\| i1 \| a \| 1\/2 \| running/);
+});
+
+test('the spec must be a .yaml file of at most 64 KB', () => {
+  const { p } = setup();
+  const dir = tmp();
+  const at = (name: string, text: string) => { const f = join(dir, name); writeFileSync(f, text); return f; };
+  fails(() => p.start({ spec: at('demo.yml', SPEC) }), /must be a \.yaml file/);
+  fails(() => p.start({ spec: at('demo.txt', SPEC) }), /must be a \.yaml file/);
+  fails(() => p.start({ spec: at('big.yaml', `${SPEC}#${'x'.repeat(64 * 1024)}\n`) }), /big\.yaml is larger than 64 KB/);
+  const exact = `${SPEC}#${'x'.repeat(64 * 1024 - SPEC.length - 2)}\n`;
+  assert.equal(Buffer.byteLength(exact), 64 * 1024);
+  assert.match(p.start({ spec: at('exact.yaml', exact) }), /^started demo/);
+});
+
+test('a spawn that fails while the pool fills pauses the pipeline with the error, and resume tries again', () => {
+  const { log, notices } = setup();
+  let fail = true, n = 0;
+  const p = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => { if (fail) throw new Error('no worktree'); return `y${++n}`; }, stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice: (t) => { notices.push(t); } });
+  const out = p.start({ spec: write() });
+  assert.match(out, /^started demo\nESCALATE: could not start item i1: no worktree\n/);
+  assert.match(p.status('demo'), /\[paused: could not start item i1: no worktree\]/);
+  assert.match(notices.at(-1) ?? '', /\[paused: could not start item i1: no worktree\]/); // visible in the chat
+  assert.equal(log.filter((e) => e.type === 'pipeline_item_added').length, 0);
+  assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo\nESCALATE: could not start item i1/); // still failing: paused again
+  fail = false;
+  assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo/);
+  assert.match(p.status('demo'), /^demo: done 0 of all, in progress 2/);
+  assert.equal(n, 2);
+});
+
+test('restart: one note per interrupted item; retry starts the step again with a new agent and keeps the attempt', () => {
+  const { p, spawned, stopped, costs, log } = setup();
+  p.start({ spec: write() });
+  assert.deepEqual(p.restartNotes((id) => id === 'ag-1'), ['[pipeline demo] "i1" step a: agent ag-1 interrupted by a restart; call pipeline_advance("demo","i1", retry: true, agent: "ag-1").']);
+  assert.equal(p.restartNotes((id) => id === 'ag-1' || id === 'ag-2').length, 2);
+  assert.deepEqual(p.restartNotes(() => false), []);
+  costs['ag-2'] = 1;
+  assert.match(p.advance({ pipeline: 'demo', item: 'i2', retry: true, agent: 'ag-2' }), /^ok: i2 step a runs again, agent ag-3/);
+  assert.equal(spawned[2].task, 'work "i2" "Two" on hatari/two attempt 1/2 reports /reports/demo last [] history none'); // the same prompt, the same attempt
+  assert.deepEqual(stopped, ['ag-2']);
+  assert.match(p.status('demo'), /\| i2 \| a \| 1\/2 \| running/);
+  assert.equal((log.at(-1) as { costUsd?: number }).costUsd, 1);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i2', retry: true, agent: 'ag-2' }), /not bound to item i2 \(bound: ag-3\)/); // the old agent is gone
+  assert.deepEqual(p.restartNotes((id) => id === 'ag-3'), ['[pipeline demo] "i2" step a: agent ag-3 interrupted by a restart; call pipeline_advance("demo","i2", retry: true, agent: "ag-3").']);
+  p.stop('demo');
+  assert.deepEqual(p.restartNotes(() => true), [], 'no note for a stopped pipeline');
+});
+
+test('a call without the agent of a bound item is refused, and it stays refused when repeated', () => {
+  const { p, log } = setup();
+  const raw = p.advance;
+  p.start({ spec: write() });
+  const n = log.length;
+  for (let i = 0; i < 2; i++) fails(() => raw({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: undefined }), /agent is required: item i1 is bound to agent ag-1/);
+  assert.equal(log.length, n);
+  assert.match(raw({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-1' }), /i1 a -> b/);
+});
+
+test('stop stops the step agents; pause only holds new items; resume continues', () => {
+  const { p, stopped } = setup();
+  p.start({ spec: write() });
+  p.stop('demo', true);
+  assert.deepEqual(stopped, []);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates; paused: no refill
+  assert.doesNotMatch(p.status('demo'), /i3/);
+  fails(() => p.start({ pid: 'nope', resume: true }), /no pipeline/);
+  assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo/);
+  assert.match(p.status('demo'), /i3/);
+  assert.match(p.stop('demo'), /stopped demo/);
+  assert.deepEqual(stopped, ['ag-1', 'ag-2', 'ag-3']); // i1 stopped when it escalated, then i2 and i3 by the stop
+  fails(() => p.stop('demo'), /already stopped/);
+});
+
+test('stop counts the known cost of the agents it stops', () => {
+  const { p, costs, log } = setup();
+  p.start({ spec: write() });
+  costs['ag-2'] = 2;
+  p.stop('demo');
+  assert.match(p.status('demo'), /\[stopped\]: .* · \$5\.00$/m);
+  assert.equal((log.at(-1) as { costUsd?: number }).costUsd, 5);
+});
+
+test('the same spec started twice in one workspace gets demo and demo-2', () => {
+  const { p } = setup();
+  const f = write();
+  assert.match(p.start({ spec: f }), /^started demo\n/);
+  assert.match(p.start({ spec: f }), /^started demo-2\n/);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-1' });
+  assert.match(p.status('demo-2'), /i1 \| a \| 1\/2 \| running/);
+});
+
+test('restore() rebuilds the same state and status from the logged events', () => {
+  const { p, make, log } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/r/x.md' });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e); // as read back from events.jsonl
+  assert.equal(again.status(), p.status());
+  assert.equal(again.status('demo'), p.status('demo'));
+  // and it goes on: the restored controller applies the next move
+  assert.match(again.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /ok: i1 b -> done/);
+});
+
+test('a list file is read once at start; bad lines, relative paths and symlinks are refused', () => {
+  const dir = tmp(), list = join(dir, 'items.jsonl');
+  writeFileSync(list, '{"id":"f1","title":"First"}\n\n{"id":"f2","title":"Second"}\n');
+  const spec = SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`);
+  const { p, spawned } = setup();
+  p.start({ spec: write(spec) });
+  assert.equal(spawned.length, 2);
+  assert.match(p.status('demo'), /f1[^]*f2/);
+  writeFileSync(list, '{"id":"f1"}\n');
+  fails(() => setup().p.start({ spec: write(spec) }), /items\.jsonl line 1: title/);
+  writeFileSync(list, '{"id":"f1","title":"A"}\n{"id":"f2","title":"B"}\n{"id":"f1","title":"C"}\n');
+  fails(() => setup().p.start({ spec: write(spec) }), /items\.jsonl: duplicate id "f1"/);
+  fails(() => p.start({ spec: 'demo.yaml' }), /"demo\.yaml" must be an absolute path/);
+  const link = join(dir, 'link.yaml');
+  symlinkSync(write(), link);
+  fails(() => p.start({ spec: link }), /ELOOP|symbolic/i);
+  mkdirSync(join(dir, 'd.yaml'));
+  fails(() => p.start({ spec: join(dir, 'd.yaml') }), /not a plain file|EISDIR/);
+});
+
+test('tool names: five pipeline tools, off with JARVIS_PIPELINES=0', () => {
+  assert.equal(PIPELINE_TOOLS.length, 5);
+  assert.deepEqual(pipelineToolNames(), PIPELINE_TOOLS);
+  process.env.JARVIS_PIPELINES = '0';
+  try { assert.deepEqual(pipelineToolNames(), []); } finally { delete process.env.JARVIS_PIPELINES; }
+});
+
+test('annotation: the exact advance call for a bound agent, nothing for others, follows the binding', () => {
+  const { p } = setup();
+  p.start({ spec: write() });
+  assert.equal(p.annotation('ag-1'), '\n[pipeline demo] "i1" step a attempt 1/2: route with pipeline_advance("demo","i1",verdict, report?, ref?, signature?, agent: "ag-1").');
+  assert.equal(p.annotation('someone-else'), '');
+  assert.match(p.annotation('ag-2', 'error'), /status error: use verdict failed\.$/);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(p.annotation('ag-1'), '', 'the old step agent is no longer bound');
+  assert.match(p.annotation('ag-3'), /"i1" step b attempt 1\/2/);
+  p.stop('demo');
+  assert.equal(p.annotation('ag-3'), '', 'a stopped pipeline routes nothing');
+});
+
+test('annotation: an item the user must answer has no bound agent to report', () => {
+  const { p } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  assert.equal(p.annotation('ag-1'), '');
+});
+
+// The pipeline text is domain-free: no run, job or benchmark words. "running" stays: it is the state word of an item in flight.
+const DOMAIN = /\b(runs?|jobs?|benchmarks?|bench)\b/i;
+
+test('the arbiter prompt for pipelines is short, names the skill and has no run, job or benchmark words', async () => {
+  const { pipelinePrompt, PIPELINE_RULES } = await import('../src/pipeline-wiring.ts');
+  assert.equal(pipelinePrompt(), `\n${PIPELINE_RULES}`);
+  assert.ok((PIPELINE_RULES.match(/[.;:] |\.$/g) ?? []).length <= 12);
+  assert.ok(PIPELINE_RULES.split(/(?<=\.) /).length <= 6, 'at most 6 sentences');
+  for (const s of ['pipeline_advance', 'same turn', 'never ask or wait for the user', 'ESCALATE', 'git merge', 'merge commit', 'jarvis-skills:pipeline']) assert.ok(PIPELINE_RULES.includes(s), s);
+  assert.doesNotMatch(PIPELINE_RULES, DOMAIN);
+  process.env.JARVIS_PIPELINES = '0';
+  try { assert.equal(pipelinePrompt(), ''); } finally { delete process.env.JARVIS_PIPELINES; }
+});
+
+test('the pipeline skill and the status text are generic too', async () => {
+  const { readFileSync } = await import('node:fs');
+  const skill = readFileSync(new URL('../plugins/jarvis-skills/skills/pipeline/SKILL.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(skill, DOMAIN);
+  assert.match(skill, /^---\nname: pipeline\n/);
+  const { p } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  assert.doesNotMatch(p.status('demo'), DOMAIN);
+});
+
+test('seed lines: counts and tool names for a working pipeline, none for a finished one', () => {
+  const { p } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  assert.deepEqual(p.seedLines(), ['Pipeline demo (running): 0 of all done, 2 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.']);
+  p.stop('demo');
+  assert.deepEqual(p.seedLines(), []);
+});
+
+const withInterval = (s: string, f: () => void) => { process.env.JARVIS_PIPELINE_STATUS_S = s; try { f(); } finally { delete process.env.JARVIS_PIPELINE_STATUS_S; } };
+
+test('chat status: a start posts at once; moves within the interval give one coalesced block; no change, no block', () => {
+  withInterval('1', () => {
+    const { p, notices, clock } = setup();
+    p.start({ spec: write() });
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /^demo: done 0 of all, in progress 2, retrying 0, escalated 0 · \$0\.00\n\| item \|/);
+    assert.equal(notices[0].split('\n').filter((l) => /^\| i\d /.test(l)).length, 2, 'one row per item in flight');
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+    clock.advance(100);
+    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+    clock.advance(100);
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+    assert.equal(notices.length, 1, 'nothing before the interval is over');
+    clock.advance(1000);
+    assert.equal(notices.length, 2, '3 moves, 1 block');
+    assert.match(notices[1], /done 1 of all/);
+    clock.advance(5000);
+    assert.equal(notices.length, 2, 'no change, no block');
+  });
+});
+
+test('chat status: a move that changes nothing visible posts nothing; the first change after a restart posts at once', () => {
+  withInterval('600', () => {
+    const { p, make, log, notices } = setup();
+    p.start({ spec: write() });
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/r/a.md' }); // a row changes: pending, 600 s away
+    assert.equal(notices.length, 1);
+    const again = make();
+    for (const e of log) again.restore(e);
+    again.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+    assert.equal(notices.length, 2, 'no earlier block in memory: posts at once');
+  });
+});
+
+test('chat status: stop, pause, resume and the end post at once', () => {
+  withInterval('600', () => {
+    const { p, notices } = setup();
+    p.start({ spec: write() });
+    p.stop('demo', true); p.start({ pid: 'demo', resume: true }); p.stop('demo');
+    assert.equal(notices.length, 4);
+    assert.match(notices[1], /^demo \[paused\]: /);
+    assert.match(notices[3], /^demo \[stopped\]: /);
+  });
+});
+
+test('chat status: a status block is a chat line, not a message to the arbiter', () => {
+  const { p, log } = setup();
+  p.start({ spec: write() });
+  assert.ok(!log.some((e) => (e as { to?: string }).to === 'arbiter'));
+});
+
+test('same spec elsewhere: a warning in the start result, and the pipeline starts anyway', () => {
+  const { log } = setup();
+  const make = (others: string[]) => createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => 'x', stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice() {}, elsewhere: (n) => (n === 'demo' ? others : []) });
+  const out = make(['Other tab']).start({ spec: write() });
+  assert.match(out, /^started demo\nwarning: workspace "Other tab" already works on a pipeline named "demo" with the same notes folder/);
+  assert.match(out, /in progress 2/);
+  assert.doesNotMatch(make([]).start({ spec: write() }), /warning/);
+  const { p } = setup();
+  assert.deepEqual(p.activeNames(), []);
+  p.start({ spec: write() });
+  assert.deepEqual(p.activeNames(), ['demo']);
+  p.stop('demo');
+  assert.deepEqual(p.activeNames(), [], 'a stopped pipeline does not count');
+});
+
+test('chat status: an escalation posts at once with ESCALATE first, then the table, whatever the throttle', () => {
+  withInterval('600', () => {
+    const { p, notices } = setup();
+    p.start({ spec: write() });
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // plain move: coalesced
+    assert.equal(notices.length, 1);
+    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
+    assert.equal(notices.length, 2);
+    assert.match(notices[1], /^ESCALATE: i2 a step a verdict failed: no transition\n|^ESCALATE: i2 a /);
+    assert.match(notices[1].split('\n')[1], /^demo: done 0 of all/);
+  });
+});
+
+test('chat status: a budget notice at 80% and the pause at 100% post at once', () => {
+  withInterval('600', () => {
+    const { p, notices, costs } = setup();
+    p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 2\nbudget_usd: 10')) });
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // ag-1 cost 3 of 10: coalesced
+    assert.equal(notices.length, 1);
+    costs['ag-3'] = 5.5; // i1's second step agent
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // 8.50 of 10
+    assert.equal(notices.length, 2);
+    assert.match(notices[1], /^budget: \$8\.50 of \$10 spent \(80%\)\ndemo: done 1 of all/);
+    costs['ag-2'] = 2;
+    p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // 10.50: paused
+    assert.equal(notices.length, 3);
+    assert.match(notices[2], /^ESCALATE: budget \$10 reached \(spent \$11\); pipeline paused\ndemo \[paused: budget\]: /);
+  });
+});
+
+test('a runaway loop through the controller: the cap posts ESCALATE at once and pauses without stopping other agents', () => {
+  withInterval('600', () => {
+    const { p, notices, spawned } = setup();
+    const ping = 'pipeline: ping\nversion: 1\nsource: {kind: list, items: [{id: ping-1, title: One}, {id: ping-2, title: Two}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n';
+    p.start({ spec: write(ping) });
+    let out = '';
+    for (let i = 0; i < 12 && !out.includes('ESCALATE'); i++) out = p.advance({ pipeline: 'ping', item: 'ping-1', verdict: 'verified' });
+    assert.match(out, /ESCALATE: ping-1 \w spawn cap reached: 8 step agents started, limit 8/);
+    assert.match(notices.at(-1) ?? '', /^ESCALATE: ping-1 \w spawn cap reached[^]*\nping \[paused: spawn cap reached/);
+    assert.equal(spawned.length, 8);
+  });
+});
+
+const HOUR = 3600_000, TEN_MIN = 600_000;
+const hours = (clock: { advance(ms: number): void }, h: number) => { for (let i = 0; i < h * 6; i++) clock.advance(TEN_MIN); };
+
+test('no progress for 6 hours with items in flight: one notice, no pause; a done item starts the count again', () => {
+  const { p, notices, clock } = setup();
+  p.start({ spec: write() });
+  const n = notices.length;
+  hours(clock, 5);
+  assert.equal(notices.length, n, 'nothing before 6 hours');
+  hours(clock, 2);
+  const stall = notices.slice(n);
+  assert.equal(stall.length, 1, 'one notice per stall, not one per check');
+  assert.match(stall[0], /^no progress: pipeline demo has had no item done for 6 hours, with 2 in progress\. Nothing was paused/);
+  assert.match(p.status('demo'), /^demo: /, 'still running');
+  hours(clock, 3);
+  assert.equal(notices.length, n + 1);
+  // an item reaches done: the clock for progress restarts, so the next notice comes 6 hours after it
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  const m = notices.length;
+  hours(clock, 5);
+  assert.equal(notices.filter((t) => t.startsWith('no progress')).length, 1);
+  hours(clock, 2);
+  assert.equal(notices.filter((t) => t.startsWith('no progress')).length, 2);
+  assert.ok(notices.length > m);
+});
+
+test('no progress: nothing in flight, or an ended pipeline, gives no notice', () => {
+  const { p, notices, clock } = setup();
+  p.start({ spec: write() });
+  p.stop('demo');
+  const n = notices.length;
+  hours(clock, 8);
+  assert.equal(notices.length, n);
+});
+
+// ---- item branches and the collect step ----
+test('a second pipeline of the same spec (demo-2) does not reuse the branch names of the first', () => {
+  const { p, spawned } = setup();
+  const f = write();
+  p.start({ spec: f });
+  p.start({ spec: f });
+  assert.deepEqual(spawned.map((s) => [s.pid, s.branch]), [['demo', 'hatari/one'], ['demo', 'hatari/two'], ['demo-2', 'hatari/one-2'], ['demo-2', 'hatari/two-2']]);
+});
+
+test('an item branch never takes the name of an integration branch or of a branch git already has', () => {
+  const { p, spawned } = setup({ branchTaken: (b) => b === 'hatari/two' });
+  const f = write(SPEC.replace('title: One', 'title: demo fixes'));
+  p.start({ spec: f });
+  assert.deepEqual(spawned.map((s) => s.branch), ['hatari/demo-fixes-2', 'hatari/two-2']);
+});
+
+test('prepare runs before the start is logged with the pid and base, and a failure starts nothing', () => {
+  const calls: string[] = [];
+  const { p, log } = setup({ prepare: (pid, base) => { calls.push(`${pid}:${base}:${log.length}`); } });
+  p.start({ spec: write(SPEC.replace('start: a', 'base: dev\nstart: a')) });
+  assert.deepEqual(calls, ['demo:dev:0']); // nothing logged yet
+  const bad = setup({ prepare: () => { throw new Error('base branch "dev" does not exist'); } });
+  fails(() => bad.p.start({ spec: write() }), /base branch "dev" does not exist/);
+  assert.equal(bad.log.length, 0);
+  assert.equal(bad.spawned.length, 0);
+});
+
+test('an item reaching done is collected first; a conflict escalates it instead, nothing counts as done, and its worktree is not freed', () => {
+  const asked: string[] = [], freed: string[] = [];
+  let conflict = true;
+  const { p, log, spawned } = setup({
+    collect: (pid, branch, base) => { asked.push(`${pid}:${branch}:${base}`); return conflict ? { ok: false, error: 'cherry-pick of hatari/one onto hatari/demo-fixes stopped: CONFLICT in f' } : { ok: true, picked: 1 }; },
+    finish: (pid, branch) => { freed.push(`${pid}:${branch}`); return undefined; },
+  });
+  p.start({ spec: write(SPEC.replace(', {id: i2, title: Two}, {id: i3, title: Three}', '')) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // a -> b: no collect yet
+  assert.deepEqual(asked, []);
+  const out = p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // b -> done
+  assert.deepEqual(asked, ['demo:hatari/one:main']);
+  assert.match(out, /ESCALATE: i1 b cherry-pick of hatari\/one onto hatari\/demo-fixes stopped/);
+  assert.deepEqual(freed, []);
+  assert.match(p.status('demo'), /done 0 of all, in progress 0, retrying 0, escalated 1/);
+  const moved = log.filter((e) => e.type === 'pipeline_moved').at(-1) as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+  assert.equal(moved.to, 'escalate');
+  // the user fixes the branch by hand; resolve retry runs step b again and the next done is collected
+  conflict = false;
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' });
+  const agent = spawned.at(-1)!;
+  assert.equal(agent.branch, 'hatari/one');
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(asked, ['demo:hatari/one:main', 'demo:hatari/one:main']);
+  assert.deepEqual(freed, ['demo:hatari/one']);
+  assert.match(p.status('demo'), /done 1 of all/);
+});
+
+test('a skipped item frees its worktree; a note from finish reaches the arbiter', () => {
+  const { p } = setup({ finish: () => 'item worktree /x kept: it has uncommitted or ignored files; branch hatari/one stays' });
+  p.start({ spec: write(SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: b, failed: skip}')) });
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }), /branch hatari\/one stays/);
+});
+
+test('a template with a path after the slug leaves a parent branch behind and a title like the integration branch picks another name; with every name taken the pipeline pauses', () => {
+  const git = new Set(['hatari/alpha']);
+  const taken = (b: string) => [...git].some((g) => refClash(g, b)); // git: a branch and its parent or child cannot both exist
+  const tpl = (t: string) => write(SPEC.replace('start: a', `branch: ${t}\nstart: a`).replace('title: One', 'title: Alpha'));
+  const a = setup({ branchTaken: taken });
+  a.p.start({ spec: tpl('hatari/{{item.slug}}/work') });
+  assert.deepEqual(a.spawned.map((s) => s.branch), ['hatari/alpha-2/work', 'hatari/two/work']);
+  const b = setup({ branchTaken: taken });
+  b.p.start({ spec: write(SPEC.replace('title: One', 'title: demo fixes').replace('start: a', 'branch: hatari/{{item.slug}}/x\nstart: a')) });
+  assert.equal(b.spawned[0].branch, 'hatari/demo-fixes-2/x'); // hatari/demo-fixes is the integration branch
+  const c = setup({ branchTaken: () => true });
+  assert.match(c.p.start({ spec: write() }), /ESCALATE: no free branch name for item "i1" after 1000 tries/);
+  assert.equal(c.spawned.length, 0);
+  assert.match(c.p.status('demo'), /\[paused/);
+});
+
+test('the note of a collect reaches the arbiter in the advance result', () => {
+  const { p } = setup({ collect: () => ({ ok: true, picked: 0, note: 'item done with uncommitted files in its worktree: nothing collected for them, worktree kept' }) });
+  p.start({ spec: write(SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: done, failed: escalate}')) });
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /\nitem done with uncommitted files in its worktree: nothing collected for them, worktree kept/);
+});
+
+test('a warning from prepare is in the start result and in the first status block', () => {
+  const { p, notices } = setup({ prepare: () => 'warning: branch hatari/demo-fixes already existed with 2 commits not in main; it is used as it is' });
+  const out = p.start({ spec: write() });
+  assert.match(out, /^started demo\nwarning: branch hatari\/demo-fixes already existed with 2 commits/);
+  assert.match(notices[0], /^warning: branch hatari\/demo-fixes already existed with 2 commits[^\n]*\ndemo: done 0/);
+});
+
+// ---- agent and counter sources ----
+const INTAKE = `pipeline: tk
+version: 1
+source:
+  kind: agent
+  agent: {name: fetcher, model: haiku, effort: low}
+  prompt: "fetch for goal {{goal}}; taken: {{seen}}"
+goal: {done: all}
+pool: 2
+start: a
+steps:
+  a:
+    agent: {name: wa}
+    workdir: none
+    prompt: "work {{item.id}}"
+    on: {verified: done, failed: escalate}
+`;
+const fetched = (s: (StepSpawn & { id: string })[]) => s.filter((x) => x.name === 'fetcher');
+
+test('agent source: start spawns one intake agent with {{seen}} and {{goal}} filled; its item starts a step agent and the next fetch follows', () => {
+  const { p, spawned, log } = setup();
+  p.start({ spec: write(INTAKE) });
+  assert.equal(fetched(spawned).length, 1);
+  assert.deepEqual([spawned[0].task, spawned[0].model, spawned[0].effort, spawned[0].workdir], ['fetch for goal all; taken: none', 'haiku', 'low', 'none']);
+  assert.match(p.status('tk'), /fetching the next item/);
+  const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one', link: 'http://x/1' } });
+  assert.match(out, /^ok: @source item T-1 added/);
+  assert.equal(spawned.filter((s) => s.name === 'wa').length, 1);
+  assert.equal(spawned.find((s) => s.name === 'wa')?.task, 'work "T-1"');
+  assert.equal(fetched(spawned).length, 2, 'a slot is free: the next intake agent starts');
+  assert.equal(fetched(spawned)[1].task, 'fetch for goal all; taken: "T-1"');
+  assert.ok(spawned[0] && log.some((e) => e.type === 'pipeline_source' && e.agent === spawned[0].id) && log.some((e) => e.type === 'pipeline_source' && !e.agent));
+  assert.ok(p.annotation(fetched(spawned)[1].id).includes('"@source"'));
+  assert.equal(p.annotation('nobody'), '');
+});
+
+test('agent source: a repeated id and a wrong or missing agent are refused, and the intake agent stays bound', () => {
+  const { p, spawned } = setup();
+  p.start({ spec: write(INTAKE) });
+  const ok = (id: string, agent: string) => p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent, new_item: { id, title: id } });
+  ok('T-1', spawned[0].id);
+  const second = fetched(spawned)[1].id;
+  fails(() => ok('T-1', second), /item "T-1" already exists in pipeline tk.*still waiting/);
+  fails(() => p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: 'ag-99', new_item: { id: 'T-2', title: 'x' } }), /not the intake agent/);
+  fails(() => p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', new_item: { id: 'T-2', title: 'x' } }), /agent is required/);
+  assert.match(ok('T-2', second), /item T-2 added/, 'still bound: another item is taken');
+});
+
+test('agent source: exhausted with items in flight ends the pipeline only after they finish; the intake agent is not started again', () => {
+  const { p, spawned, log, stopped } = setup();
+  p.start({ spec: write(INTAKE) });
+  p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
+  const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: fetched(spawned)[1].id, exhausted: true });
+  assert.match(out, /source is exhausted/);
+  assert.equal(fetched(spawned).length, 2, 'no further intake agent');
+  assert.ok(stopped.includes(fetched(spawned)[1].id), 'the finished intake agent is stopped');
+  assert.match(p.status('tk'), /no more items/);
+  assert.ok(!log.some((e) => e.type === 'pipeline_stopped'), 'T-1 is still in flight');
+  const done = p.advance({ pipeline: 'tk', item: 'T-1', verdict: 'verified' });
+  assert.match(done, /pipeline tk finished: 1 done/);
+  assert.deepEqual(log.filter((e) => e.type === 'pipeline_stopped').map((e) => (e as { reason: string }).reason), ['goal']);
+});
+
+test('agent source: restore keeps the intake binding, the taken ids and the exhausted flag; restart notes tell the arbiter to fetch again', () => {
+  const { p, make, log, spawned } = setup();
+  p.start({ spec: write(INTAKE) });
+  p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.equal(again.status('tk'), p.status('tk'));
+  assert.deepEqual(again.restartNotes((id) => id === fetched(spawned)[1].id), ['[pipeline tk] source: intake agent ag-3 interrupted by a restart; call pipeline_advance("tk","@source", verdict: "partial", agent: "ag-3") to fetch again.']);
+  assert.match(again.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: 'ag-3', exhausted: true }), /exhausted/);
+  const third = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) third.restore(e); // log now holds the exhausted event
+  assert.match(third.status('tk'), /no more items/);
+  fails(() => third.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: 'ag-3', exhausted: true }), /no intake agent at work: the source is exhausted/);
+});
+
+test('agent source: a failing intake agent pauses with ESCALATE, a start failure pauses, and resume fetches again', () => {
+  const { p, spawned } = setup();
+  p.start({ spec: write(INTAKE) });
+  const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'failed', agent: spawned[0].id });
+  assert.match(out, /ESCALATE: the intake agent failed/);
+  assert.match(p.status('tk'), /\[paused/);
+  assert.match(p.start({ pid: 'tk', resume: true }), /resumed tk/);
+  assert.equal(fetched(spawned).length, 2);
+});
+
+test('counter source: done 3 with pool 2 starts 2 step agents, then 1 more when one is done, and ends at 3', () => {
+  const { p, spawned } = setup();
+  p.start({ spec: write('pipeline: ct\nversion: 1\nsource: {kind: counter, title: "n {{n}}"}\ngoal: {done: 3}\npool: 2\nstart: a\nsteps: {a: {agent: {name: wa}, workdir: none, prompt: "work {{item.id}} {{item.title}}", on: {verified: done}}}\n') });
+  assert.deepEqual(spawned.map((s) => s.task), ['work "ct-1" "n 1"', 'work "ct-2" "n 2"']);
+  p.advance({ pipeline: 'ct', item: 'ct-1', verdict: 'verified' });
+  assert.equal(spawned.length, 3);
+  p.advance({ pipeline: 'ct', item: 'ct-2', verdict: 'verified' });
+  assert.equal(spawned.length, 3, 'never past the goal');
+  assert.match(p.advance({ pipeline: 'ct', item: 'ct-3', verdict: 'verified' }), /pipeline ct finished: 3 done/);
+  fails(() => p.advance({ pipeline: 'ct', item: '@source', verdict: 'partial', agent: 'x' }), /is done|no intake agent/);
+});
+
+test('an agent source stops its intake agent when the pipeline is stopped', () => {
+  const { p, spawned, stopped } = setup();
+  p.start({ spec: write(INTAKE) });
+  p.stop('tk');
+  assert.ok(stopped.includes(spawned[0].id));
+});
+
+// ---- watch steps ----
+// Step a, then a watch step w on the status source ci (done: b, failed: a), then b, which sees the ref.
+const WATCH = SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: w, failed: escalate}').replace('  b:\n', '  w:\n    kind: watch\n    status_source: ci\n    on: {verified: b, failed: a}\n  b:\n').replace('finish {{item.id}} after {{last_report}}', 'finish {{item.id}} ref {{ref}}');
+function watching(extra: Partial<PipelineDeps> = {}) {
+  const watched: string[][] = [], checked: string[] = [];
+  const s = setup({ checkSource: (src) => { checked.push(src); }, watch: (src, ref, label) => { watched.push([src, ref, label]); }, ...extra });
+  return { ...s, watched, checked };
+}
+const toWatch = (p: ReturnType<typeof setup>['p'], item = 'i1', ref = 'CI-1') => p.advance({ pipeline: 'demo', item, verdict: 'verified', ref });
+
+test('watch: start refuses a status source that cannot be used here, with the step and the reason, and starts nothing', () => {
+  const { p, log, spawned } = watching({ checkSource: () => { throw new Error('job source ci is not approved'); } });
+  fails(() => p.start({ spec: write(WATCH) }), /step "w" waits on status source "ci", which cannot be used here: job source ci is not approved/);
+  const off = watching({ checkSource: () => { throw new Error('job source ci is not enabled for this workspace'); } });
+  fails(() => off.p.start({ spec: write(WATCH) }), /which cannot be used here: job source ci is not enabled for this workspace/);
+  const none = setup(); // a workspace without status sources
+  fails(() => none.p.start({ spec: write(WATCH) }), /which cannot be used here: this workspace has no status sources/);
+  assert.deepEqual([log, spawned, off.log, off.spawned, none.log, none.spawned].map((x) => x.length), [0, 0, 0, 0, 0, 0]);
+});
+
+test('watch: a reload that adds a watch step is refused when its status source cannot be used', () => {
+  let ok = true;
+  const { p, log } = watching({ checkSource: () => { if (!ok) throw new Error('job source ci is not approved'); } });
+  const file = write();
+  p.start({ spec: file });
+  writeFileSync(file, WATCH);
+  ok = false;
+  const before = log.length;
+  fails(() => p.start({ pid: 'demo', reload: true }), /step "w" waits on status source "ci", which cannot be used here/);
+  assert.equal(log.length, before);
+  ok = true;
+  assert.match(p.start({ pid: 'demo', reload: true }), /reloaded demo/);
+});
+
+test('watch: entering a watch step starts no agent, watches the ref and binds it to the item', () => {
+  const { p, log, spawned, watched, checked } = watching();
+  p.start({ spec: write(WATCH) });
+  assert.deepEqual(checked, ['ci']);
+  const n = spawned.length;
+  assert.match(toWatch(p), /^ok: i1 a -> w$/); // no agent in the result
+  assert.equal(spawned.length, n, 'a watch step spawns nothing');
+  assert.deepEqual(watched, [['ci', 'CI-1', 'One']]);
+  const ev = log.at(-1) as { type: string; to: string; ref?: string; agent?: string };
+  assert.deepEqual([ev.type, ev.to, ev.ref, ev.agent], ['pipeline_moved', 'w', 'CI-1', undefined]);
+  assert.match(p.status('demo'), /\| i1 \| w \| 1\/2 \| running/);
+});
+
+test('watch: the external id is watched as a row under its item, and the panel is told after every logged move', () => {
+  const parents: string[] = []; let changed = 0;
+  const { p } = watching({ watch: (_s, _r, _l, parent) => { parents.push(parent); }, changed: () => { changed++; } });
+  p.start({ spec: write(WATCH) });
+  const n = changed;
+  assert.ok(n > 0, 'start logs events');
+  toWatch(p);
+  assert.deepEqual(parents, ['@pipelines:demo/i1']);
+  assert.equal(changed, n + 1);
+  assert.deepEqual(p.rows().filter((r) => r.id === 'demo/i1').map((r) => [r.parent, r.step, r.state]), [['@pipelines:demo', 'w', 'running']]);
+});
+
+test('watch: no ref, or a status source that refuses it, changes nothing', () => {
+  const refuse = { on: false };
+  const { p, log, spawned, watched } = watching({ watch: () => { if (refuse.on) throw new Error('job source ci is not enabled for this workspace'); } });
+  p.start({ spec: write(WATCH) });
+  const [l, n] = [log.length, spawned.length];
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /step w waits on an external status: pass ref/);
+  refuse.on = true;
+  fails(() => toWatch(p), /step w: status source ci refused "CI-1": job source ci is not enabled for this workspace/);
+  assert.deepEqual([log.length, spawned.length, watched.length], [l, n, 0]);
+  assert.match(p.status('demo'), /\| i1 \| a \| 1\/2 \| running/); // still at step a
+});
+
+test('watch: one external id is waited on by one item only', () => {
+  const { p, watched } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p, 'i1', 'CI-1');
+  fails(() => toWatch(p, 'i2', 'CI-1'), /ref "CI-1" is already waited on by item "i1" of pipeline demo \(status source ci\)/);
+  assert.match(toWatch(p, 'i2', 'CI-2'), /^ok: i2 a -> w/);
+  assert.deepEqual(watched.map((w) => w[1]), ['CI-1', 'CI-2']);
+});
+
+test('watch: a status change gives the exact call with the suggested verdict, and the server advances nothing itself', () => {
+  const { p, log, spawned } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  const [l, n, status] = [log.length, spawned.length, p.status('demo')];
+  const line = (to: string, id = 'CI-1', source = 'ci') => p.externalLine({ source, id, to });
+  assert.equal(line('done'), '[pipeline demo] "i1" step w: external status of "CI-1" is "done". Suggested verdict verified (done is verified, failed or stopped is failed): check the details above, then confirm with pipeline_advance(pipeline: "demo", item: "i1", verdict: "verified", ref: "CI-1").');
+  assert.match(line('failed'), /Suggested verdict failed .*verdict: "failed", ref: "CI-1"\)\.$/);
+  assert.match(line('stopped'), /Suggested verdict failed/);
+  assert.match(line('running'), /is "running", not final: make no call yet\.$/);
+  assert.match(line('waiting'), /not final/);
+  assert.equal(line('done', 'CI-9'), '', 'an id nobody waits on');
+  assert.equal(line('done', 'CI-1', 'other'), '', 'the same id of another status source');
+  assert.deepEqual([log.length, spawned.length, p.status('demo')], [l, n, status], 'nothing moved by itself');
+  assert.equal(p.watching('ci', 'CI-1'), true);
+  assert.equal(p.watching('ci', 'CI-2'), false);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' });
+  assert.equal(line('done'), '', 'after the arbiter moved the item the line is gone');
+  assert.equal(p.watching('ci', 'CI-1'), false);
+});
+
+test('watch: the move out needs the ref of the item; the verdict maps through on, and the next agent sees the ref', () => {
+  const { p, spawned } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /ref is required: item i1 waits on external id "CI-1" \(step w\)/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-2' }), /ref "CI-2" is not bound to item i1 \(bound: "CI-1"\)/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }), /^ok: i1 w -> b, agent ag-/);
+  assert.equal(spawned.at(-1)!.task, 'finish "i1" ref CI-1');
+  toWatch(p, 'i2', 'CI-2');
+  assert.match(p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed', ref: 'CI-2' }), /^ok: i2 w -> a, agent ag-/); // failed goes back to step a
+  assert.match(p.status('demo'), /\| i2 \| a \| 2\/2 \| retrying/);
+});
+
+test('watch: retry is refused at a watch step (no agent to run again)', () => {
+  const { p } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', retry: true }), /step w is not an agent step/);
+});
+
+test('watch: after a restart an item whose external status became final gets the suggested-verdict line; an unfinished one gets none', () => {
+  const { p, make, log } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  const ext = (state?: string) => (_s: string, _r: string) => state;
+  assert.deepEqual(again.restartNotes(() => false, ext('done')), [again.externalLine({ source: 'ci', id: 'CI-1', to: 'done' })]);
+  assert.match(again.restartNotes(() => false, ext('failed'))[0], /Suggested verdict failed/);
+  assert.deepEqual(again.restartNotes(() => false, ext('running')), []);
+  assert.deepEqual(again.restartNotes(() => false, ext(undefined)), []);
+  assert.deepEqual(again.restartNotes(() => false), []);
+  // the agent of i2 (step a) is still reported as interrupted; the watching item is not
+  assert.equal(again.restartNotes((id) => id === 'ag-2', ext('running')).length, 1);
+});
+
+test('watch: a pipeline without watch steps never touches a status source', () => {
+  const { p, watched, checked } = watching();
+  p.start({ spec: write() });
+  for (const item of ['i1', 'i2', 'i1', 'i2', 'i3', 'i3']) p.advance({ pipeline: 'demo', item, verdict: 'verified' });
+  assert.match(p.status('demo'), /\[done\]/);
+  assert.deepEqual([watched, checked], [[], []]);
+  assert.equal(p.watching('ci', 'CI-1'), false);
+});
+
+test('a repeated item id from the intake agent is refused again after a restore', () => {
+  const { p, make, log, spawned } = setup();
+  p.start({ spec: write(INTAKE) });
+  p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  const intakeId = fetched(spawned)[1].id, n = log.length;
+  fails(() => again.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: intakeId, new_item: { id: 'T-1', title: 'again' } }), /item "T-1" already exists in pipeline tk/);
+  assert.equal(log.length, n);
+  assert.match(again.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: intakeId, new_item: { id: 'T-2', title: 'two' } }), /item T-2 added/);
+});
+
+test('watch: a stopped pipeline no longer holds its ref or counts as watching', () => {
+  const { p } = watching();
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  p.stop('demo');
+  assert.equal(p.watching('ci', 'CI-1'), false);
+  assert.match(p.start({ spec: write(WATCH) }), /^started demo-2/);
+  assert.match(p.advance({ pipeline: 'demo-2', item: 'i1', verdict: 'verified', ref: 'CI-1' }), /^ok: i1 a -> w/);
+});
+
+test('reload is refused when a step that holds an item changes between agent and watch', () => {
+  const { p, log } = watching();
+  const file = write(WATCH);
+  p.start({ spec: file });
+  toWatch(p); // i1 sits in the watch step w
+  writeFileSync(file, WATCH.replace('  w:\n    kind: watch\n    status_source: ci\n', '  w:\n    agent: {name: ww}\n    prompt: again\n'));
+  const n = log.length;
+  fails(() => p.start({ pid: 'demo', reload: true }), /cannot reload: step w holds item i1 and the file changes it from watch to agent/);
+  assert.equal(log.length, n);
+});
+
+test('a placeholder named like an Object property stays as written in step and intake prompts', () => {
+  const a = setup();
+  a.p.start({ spec: write(SPEC.replace('reports {{reports_dir}}', 'x {{constructor}} y')) });
+  assert.match(a.spawned[0].task, / x \{\{constructor\}\} y /);
+  const b = setup();
+  b.p.start({ spec: write(INTAKE.replace('fetch for goal {{goal}}', '{{constructor}}')) });
+  assert.match(b.spawned[0].task, /^\{\{constructor\}\};/);
+});
+
+test('agent source: the spend of the running intake agent is logged with the stop, and its report can end the pipeline on the budget', () => {
+  const s = setup();
+  s.p.start({ spec: write(INTAKE) });
+  s.p.stop('tk');
+  assert.equal((s.log.find((e) => e.type === 'pipeline_stopped') as { costUsd?: number }).costUsd, 3);
+  const b = setup();
+  b.p.start({ spec: write(INTAKE.replace('pool: 2', 'pool: 2\nbudget_usd: 2')) });
+  const out = b.p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: 'ag-1', new_item: { id: 'T-1', title: 'one' } });
+  assert.match(out, /ESCALATE: budget \$2.00 reached/);
+  assert.match(b.p.status('tk'), /\[paused/);
+});
+
+test('a list file with text that is no JSON names the line, blank lines counted', () => {
+  const list = join(tmp(), 'items.jsonl');
+  writeFileSync(list, '{"id":"f1","title":"First"}\n\n{"id":"f2",\n');
+  fails(() => setup().p.start({ spec: write(SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`)) }), /items\.jsonl line 3: not valid JSON/);
+  writeFileSync(list, '{"id":"f1","title":"First"}\n\n{"id":"f2"}\n');
+  fails(() => setup().p.start({ spec: write(SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`)) }), /items\.jsonl line 3: title/);
+});

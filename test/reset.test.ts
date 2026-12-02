@@ -65,3 +65,10 @@ test('force resets or asks whatever the size and the bounds', () => {
   assert.deepEqual(atResult('none', 1_000, { soft: 0, hard: 0 }, false, true, true), { phase: 'saving', act: 'ask' }); // automatic reset off
   assert.deepEqual(atResult('saving', 1_000, b, false, true, true), { phase: 'saving', act: 'reset' });
 });
+
+test('seed names each pipeline that still works, with its counts and the tools to use', () => {
+  const seed = resetSeed({ workspace: 'W', agents: [], last: 'L', unhandled: [], handled: [], pipelines: ['Pipeline demo (running): 4 of all done, 2 in progress, 1 retrying, 0 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.'] });
+  assert.ok(seed.indexOf('Pipeline demo (running): 4 of all done') > 0 && seed.indexOf('Pipeline demo') < seed.indexOf('Agents:'));
+  assert.match(seed, /pipeline_status\("demo"\)[^]*need pipeline_advance/);
+  assert.ok(!resetSeed({ workspace: 'W', agents: [], last: 'L', unhandled: [], handled: [] }).includes('Pipeline '));
+});

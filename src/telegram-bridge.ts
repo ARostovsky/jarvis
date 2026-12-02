@@ -431,8 +431,8 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     if (b) { clearTimeout(b.timer); if (state.topics[ws]) send(state.topics[ws], b.lines.join('\n\n'), ws); }
   }
   // `result.text` repeats the last arbiter `text` of the turn, so only `text` events are forwarded. `ask` prompts stay in the web UI.
-  // Relevant: the arbiter's own text. Agent-finished notices and other service lines (also `routed` events) are not sent, nor arbiter text that is only such a `[agent ...` header. What the user typed is not shown in the topic.
-  const relevant = (e: any) => e.type === 'text' && e.agentId === 'arbiter' && typeof e.text === 'string' && !/^\s*\[agent \S+ [^\]\n]*\]\s*$/.test(e.text);
+  // Relevant: the arbiter's own text, not a notice from Jarvis (a pipeline status block). Agent-finished notices and other service lines (also `routed` events) are not sent, nor arbiter text that is only such a `[agent ...` header. What the user typed is not shown in the topic.
+  const relevant = (e: any) => e.type === 'text' && e.agentId === 'arbiter' && !e.notice && typeof e.text === 'string' && !/^\s*\[agent \S+ [^\]\n]*\]\s*$/.test(e.text);
   const lineOf = (e: any): string => e.text;
   // The cursor never moves back: an event older than it (a clock that went back) is not forwarded.
   const cursor = (ws: string, at: number) => { const c = state.cursors[ws]; if (c && at < c.at) return; if (c && c.at === at) c.skip++; else state.cursors[ws] = { at, skip: 1 }; };

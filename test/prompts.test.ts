@@ -112,8 +112,19 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   assert.ok(existsSync(join(dir, '.claude-plugin', 'plugin.json')));
   assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'jarvis-skills');
   const { offerRules } = await import('../src/jobs-wiring.ts');
-  const texts = [ARBITER_PROMPT, offerRules('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
+  const { pipelinePrompt } = await import('../src/pipeline-wiring.ts');
+  const texts = [ARBITER_PROMPT, offerRules('/n'), pipelinePrompt('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
-  assert.ok(names.size >= 5, [...names].join(','));
+  assert.ok(names.has('pipeline') && names.size >= 6, [...names].join(','));
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
+});
+
+test('the arbiter prompt gives the path of the pipeline-authoring skill, which exists', async () => {
+  const { pipelinePrompt } = await import('../src/pipeline-wiring.ts');
+  const path = join(import.meta.dirname, '..', 'templates', 'pipelines', 'SKILL.md');
+  assert.ok(pipelinePrompt('/n').includes(`Read and follow ${path}.`), path);
+  assert.ok(!pipelinePrompt().includes('SKILL.md'), 'no notes folder: nowhere to write a spec');
+  assert.ok(pipelinePrompt('/n').split(/(?<=\.) /).length <= 7);
+  assert.match(readFileSync(path, 'utf8'), /^---\nname: pipeline\n/);
+  assert.match(readFileSync(join(SKILLS_PLUGIN.path, 'skills', 'pipeline', 'SKILL.md'), 'utf8'), /Read and follow `<jarvis repo>\/templates\/pipelines\/SKILL\.md`/);
 });
