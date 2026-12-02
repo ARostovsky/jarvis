@@ -2182,7 +2182,7 @@ const PANEL_KINDS = {
     summary(d) {
       const ended = d.status === 'done' || d.status === 'stopped';
       return [ended ? (d.status === 'done' ? 'done' : 'stopped') : d.status === 'paused' && `paused${d.note ? `: ${d.note}` : ''}`, d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
-        d.goal !== 'all' ? `done ${d.done} of ${d.goal}` : d.done > 0 && `${d.done} done`, Number.isFinite(d.costUsd) && `$${d.costUsd.toFixed(2)}`].filter(Boolean).join(' · ');
+        d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`].filter(Boolean).join(' · ');
     },
     collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
     render(el, d, status, act, ctx) {
@@ -2219,7 +2219,7 @@ const PANEL_KINDS = {
       ul.append(...d.items.map(item)); // the server sends the escalated ones first
       if (ul.children.length) el.append(ul);
       if (d.finishedCount) {
-        const open = !!ctx.ui.doneOpen, b = h('button', 'pd', `${open ? '▾' : '▸'} ${d.finishedCount} done`); b.type = 'button'; b.dataset.fk = 'done'; b.setAttribute('aria-expanded', String(open));
+        const open = !!ctx.ui.doneOpen, b = h('button', 'pd', `${open ? '▾' : '▸'} ${d.skipped > 0 ? `${d.finishedCount} finished (${d.done} done, ${d.skipped} skipped)` : `${d.finishedCount} done`}`); b.type = 'button'; b.dataset.fk = 'done'; b.setAttribute('aria-expanded', String(open));
         b.onclick = () => { ctx.setUi({ doneOpen: !open }); ctx.rerender(); };
         el.append(b);
         if (open) { const dl = h('ul', 'pn-list pi-list'); dl.append(...d.finished.map(item)); if (d.finishedCount > d.finished.length) dl.append(h('li', 'pn-empty', `${d.finishedCount - d.finished.length} older not shown`)); el.append(dl); }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
+import { panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
 
 const TEMPLATES = new URL('../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -826,7 +826,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', goal: 5, done: 1, inFlight: 2, retrying: 1, escalated: 1, costUsd: 12.4, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -841,6 +841,19 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   assert.equal(JSON.stringify(panelViews([p.st])), JSON.stringify(panelViews([reduce(p.events)])), 'rebuilt from the events alone');
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', note: 'budget', at: 9 }]);
   assert.deepEqual([panelViews([p.st])[0].data.status, panelViews([p.st])[0].data.note], ['paused', 'budget']);
+});
+
+test('panelCounts: done, skipped, in progress, needs you and queued items of a list; counter and agent sources have no total', () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7];
+  const p = drive(spec(`source: {kind: list, items: [${ids.map((n) => `{id: q${n}, title: Q${n}}`).join(', ')}]}\ngoal: {done: all}\npool: 3`));
+  p.move({ item: 'q1', verdict: 'verified' }); p.move({ item: 'q1', verdict: 'verified' }); // done
+  p.move({ item: 'q2', verdict: 'failed' }); p.move({ item: 'q2', resolve: 'skip' }); // skipped
+  p.move({ item: 'q3', verdict: 'failed' }); // needs you
+  const [v] = panelViews([p.st]);
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 1, queued: 1, total: 7 }); // q1 done, q2 skipped, q3 needs you (frees its slot), q4 q5 q6 refilled, q7 waits
+  assert.deepEqual([v.data.done, v.data.skipped, v.data.queued, v.data.total, v.data.inFlight, v.data.escalated, v.data.finishedCount], [1, 1, 1, 7, 3, 1, 2]);
+  const c = panelCounts(drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st);
+  assert.deepEqual(c, { done: 0, skipped: 0, queued: 0 });
 });
 
 test('panelViews keeps the items in flight and the last 10 finished of a long pipeline', () => {
