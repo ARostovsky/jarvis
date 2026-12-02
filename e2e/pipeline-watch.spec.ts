@@ -255,8 +255,7 @@ steps:
   expect(await call('pipeline_status', { pid: 'plain' })).toMatch(/^plain \[done\]/);
   await sleep(2500); // a poll timer would have run by now
   const rows = await jobRows(page, ws);
-  expect(rows.map((r) => r.id).sort()).toEqual(['plain', 'plain/p1', 'plain/p2']); // the pipeline's own rows: no row of the status source, so nothing was watched or polled
-  expect(rows.every((r) => r.source === '@pipelines')).toBe(true);
+  expect(rows).toEqual([]); // the jobs panel holds no row: nothing was watched or polled, and a pipeline has its own panel
   expect(system(events(ws)).filter((t) => t.startsWith('[jobs]'))).toEqual([]);
 });
 
