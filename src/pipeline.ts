@@ -1,0 +1,531 @@
+// Pipelines: items go through a graph of steps without the user. Pure core, no SDK, no I/O: spec parse and validation, the reducer over the pipeline events, the legal moves and their escalation rules, the pool refill and the chat status text. The server (T2 and later) persists the events this file returns and runs the effects.
+import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
+import { z } from 'zod';
+import type { Row } from './jobs.ts';
+
+export const MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_POOL = 20, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5;
+const TERMINALS = ['done', 'skip', 'escalate'] as const;
+const DEFAULT_MAX_ATTEMPTS = 2;
+
+// ---- Schema ----
+const name = z.string().regex(/^[a-z0-9-]{1,40}$/, 'must match [a-z0-9-], 1 to 40 chars');
+const stepName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, 'must match [a-z0-9][a-z0-9_-], 1 to 40 chars').refine((s) => !(TERMINALS as readonly string[]).includes(s), 'is a reserved target');
+export const itemSchema = z.strictObject({ id: z.string().min(1).max(200), title: z.string().min(1).max(200), link: z.string().max(2000).optional(), payload: z.string().max(4000).optional() });
+// Paths and names from a spec reach prompts and git: plain characters only, no `..`.
+const absPath = z.string().max(500).refine((p) => /^\/[A-Za-z0-9_.\/-]+$/.test(p) && !p.split('/').includes('..'), { error: (i) => `${JSON.stringify(i.input)} must be an absolute path of a-z A-Z 0-9 _ . / - without ..` });
+const baseName = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.\/-]*$/, 'must be a branch name of a-z A-Z 0-9 _ . / -, not starting with - or .').refine((b) => !/\.\.|\/\/|\/\.|\.lock(\/|$)|[\/.]$/.test(b), 'is not a valid git branch name');
+// The same lists as MODELS and EFFORTS in agents.ts (a test compares them): an unknown name is an error, not a silent default.
+const agentSchema = z.strictObject({ name: z.string().min(1).max(60), model: z.enum(['haiku', 'sonnet', 'opus']).optional(), effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional() });
+const target = z.string().min(1).max(40);
+const stepSchema = z.strictObject({
+  kind: z.enum(['agent', 'watch']).default('agent'),
+  agent: agentSchema.optional(),
+  prompt: z.string().max(MAX_PROMPT).optional(),
+  workdir: z.enum(['item', 'none']).default('item'),
+  status_source: z.string().min(1).max(60).optional(),
+  on: z.strictObject({ verified: target.optional(), partial: target.optional(), failed: target.optional() }).default({}),
+  max_attempts: z.number().int().min(1).max(20).default(DEFAULT_MAX_ATTEMPTS),
+  on_exhausted: target.default('escalate'),
+});
+const sourceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('list'), items: z.array(itemSchema).max(MAX_ITEMS).optional(), file: absPath.optional() }),
+  z.strictObject({ kind: z.literal('agent'), agent: agentSchema.optional(), prompt: z.string().min(1).max(MAX_PROMPT) }),
+  z.strictObject({ kind: z.literal('counter'), title: z.string().min(1).max(200).optional() }),
+]);
+const specSchema = z.strictObject({
+  pipeline: name,
+  version: z.literal(1),
+  description: z.string().max(200).optional(),
+  source: sourceSchema,
+  goal: z.strictObject({ done: z.union([z.number().int().min(1), z.literal('all')]) }),
+  pool: z.number().int().min(1).max(MAX_POOL),
+  branch: z.string().min(1).max(200).default('hatari/{{item.slug}}'),
+  base: baseName.default('main'),
+  reports_dir: absPath.optional(),
+  budget_usd: z.number().min(0).optional(),
+  escalate: z.strictObject({ same_failure: z.number().int().min(1).default(3), open_escalations: z.number().int().min(1).default(2) }).default({ same_failure: 3, open_escalations: 2 }),
+  start: stepName,
+  steps: z.record(z.string(), stepSchema),
+});
+
+export type Spec = z.output<typeof specSchema>;
+export type Step = Spec['steps'][string];
+export type Item = z.output<typeof itemSchema>;
+export type Verdict = 'verified' | 'partial' | 'failed';
+export const VERDICTS: readonly Verdict[] = ['verified', 'partial', 'failed'];
+
+export class PipelineSpecError extends Error {
+  errors: string[];
+  constructor(errors: string[]) { super(errors.join('\n')); this.errors = errors; }
+}
+
+// Every key a spec may hold, as dotted paths (`steps.<step>.on.verified`, `source.items[].id`), read from the schema itself. The authoring skill lists exactly these keys: a test compares the two. An unknown kind of schema node throws, so a new construct cannot drop fields from the list unnoticed.
+export function specFields(): string[] {
+  const out = new Set<string>();
+  const walk = (schema: { _zod: { def: any } }, path: string): void => {
+    const d = schema._zod.def;
+    if (d.type === 'optional' || d.type === 'default') walk(d.innerType, path);
+    else if (d.type === 'array') walk(d.element, `${path}[]`);
+    else if (d.type === 'union') for (const o of d.options) walk(o, path);
+    else if (d.type === 'record') walk(d.valueType, `${path}.<step>`);
+    else if (d.type === 'object') for (const [k, v] of Object.entries(d.shape)) { const p = path ? `${path}.${k}` : k; out.add(p); walk(v as never, p); }
+    else if (!['string', 'number', 'boolean', 'enum', 'literal'].includes(d.type)) throw new Error(`specFields: unknown schema type ${d.type} at ${path || '(spec)'}`);
+  };
+  walk(specSchema, '');
+  return [...out];
+}
+
+// The work branch template: `hatari/` and then lowercase path text around {{item.slug}}. The result must be a safe git branch name, since a step agent receives it in a prompt and runs git with it.
+const SLUG = '{{item.slug}}';
+function branchError(b: string): string | undefined {
+  if (b.startsWith('-')) return 'must not start with -';
+  if (!b.startsWith('hatari/')) return 'must start with hatari/';
+  if (!b.includes(SLUG)) return `must contain ${SLUG}`;
+  const unknown = b.replaceAll(SLUG, '').match(/\{\{[^}]*\}\}/);
+  if (unknown) return `unknown placeholder ${unknown[0]}; only ${SLUG} exists`;
+  if (!/^[a-z0-9/_.-]+$/.test(b.replaceAll(SLUG, ''))) return `only a-z 0-9 / _ . - and ${SLUG} are allowed`;
+  if (/\.\.|\/\/|\/\.|\.lock(\/|$)/.test(b.replaceAll(SLUG, 'x'))) return 'is not a valid git branch name';
+  return undefined;
+}
+
+// Parses and validates spec text. Throws PipelineSpecError: one line per problem, `<file>:<line>:<col>: ` first (no file part without `file`), then `<key path>: ` for a schema error. The position is the key the problem is about.
+type Path = (string | number)[];
+export function parse(text: string, file?: string): Spec {
+  const lc = new LineCounter(), doc = parseDocument(text, { lineCounter: lc });
+  const at = (path: Path) => {
+    let node: unknown = doc.contents, off: number | undefined = (node as { range?: number[] } | null)?.range?.[0];
+    for (const seg of path) { // the last key or item that exists: a missing key points at its parent
+      let next: { range?: number[] | null } | null | undefined, from: { range?: number[] | null } | null | undefined;
+      if (isMap(node)) { const pair = node.items.find((p) => String((p.key as { value?: unknown })?.value ?? p.key) === String(seg)); from = pair?.key as typeof from; next = pair?.value as typeof next; }
+      else if (isSeq(node)) from = next = node.items[Number(seg)] as typeof next;
+      if (!from) break;
+      off = from.range?.[0] ?? off; node = next;
+    }
+    const p = lc.linePos(off ?? 0);
+    return `${file ? `${file}:` : ''}${p.line}:${p.col}: `;
+  };
+  if (doc.errors.length) {
+    const p = doc.errors[0].linePos?.[0];
+    throw new PipelineSpecError([`${file ? `${file}:` : ''}${p ? `${p.line}:${p.col}` : '1:1'}: ${doc.errors[0].message.split('\n')[0]}`]);
+  }
+  const r = specSchema.safeParse(doc.toJS());
+  if (!r.success) throw new PipelineSpecError(r.error.issues.map((i) => {
+    const path = [...i.path] as Path;
+    if (i.code === 'unrecognized_keys') path.push(i.keys[0]);
+    return `${at(path)}${i.path.join('.') || '(spec)'}: ${i.message}`;
+  }));
+  const s = r.data, errs: string[] = [], bad = (path: Path, msg: string) => errs.push(`${at(path)}${path.join('.')}: ${msg}`);
+  const names = Object.keys(s.steps);
+  for (const n of names) { const r = stepName.safeParse(n); if (!r.success) bad(['steps', n], r.error.issues[0].message); }
+  if (names.length > MAX_STEPS) bad(['steps'], `at most ${MAX_STEPS} steps, got ${names.length}`);
+  if (!names.includes(s.start)) bad(['start'], `unknown step "${s.start}"`);
+  const be = branchError(s.branch);
+  if (be) bad(['branch'], be);
+  if (s.source.kind === 'counter' && s.goal.done === 'all') bad(['goal', 'done'], '"all" needs a source that ends; a counter source needs a number');
+  if (s.source.kind === 'list' && !!s.source.items === !!s.source.file) bad(['source'], 'a list source needs exactly one of items or file');
+  if (s.source.kind === 'list' && s.source.items) {
+    const seen = new Set<string>();
+    for (const [i, it] of s.source.items.entries()) { if (seen.has(it.id)) bad(['source', 'items', i, 'id'], `duplicate id "${it.id}"`); seen.add(it.id); }
+  }
+  if (names.includes(s.start) && s.steps[s.start].kind === 'watch') bad(['start'], `the start step "${s.start}" is a watch step: a new item has no external id to wait on yet, so start with an agent step`);
+  const known = (t: string) => (TERMINALS as readonly string[]).includes(t) || names.includes(t);
+  for (const [n, st] of Object.entries(s.steps)) {
+    if (st.kind === 'agent') {
+      if (!st.prompt) bad(['steps', n, 'prompt'], 'an agent step needs a prompt');
+      if (st.status_source) bad(['steps', n, 'status_source'], 'only a watch step has one');
+    } else {
+      if (!st.status_source) bad(['steps', n, 'status_source'], 'a watch step needs a status_source');
+      if (st.prompt || st.agent) bad(['steps', n], 'a watch step has no prompt or agent');
+    }
+    for (const [v, t] of Object.entries(st.on)) if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
+    if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished); use escalate, skip or a step');
+    else if (!known(st.on_exhausted)) bad(['steps', n, 'on_exhausted'], `unknown target "${st.on_exhausted}"`);
+  }
+  if (errs.length) throw new PipelineSpecError(errs);
+  return s;
+}
+
+// ---- Events and state ----
+export type PipelineEvent =
+  | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specHash?: string; file?: string; at: number }
+  | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specHash?: string; at: number } // the spec file was read again: the new spec replaces the snapshot
+  | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
+  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; at: number }
+  | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
+  | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
+
+export type ItemState = {
+  item: Item; branch: string; seq: number; step: string; state: 'in_flight' | 'done' | 'skipped' | 'escalated';
+  attempts: Record<string, number>; agent?: string; ref?: string; lastReport?: string; reason?: string;
+  history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
+};
+export type PipelineState = {
+  pid: string; spec: Spec; file?: string; specHash?: string; /* the spec file and the hash of its text when the snapshot was taken */ status: 'running' | 'paused' | 'done' | 'stopped'; pauseNote?: string; sourceExhausted: boolean; intake?: string; /* the intake agent of an agent source while it works */
+  counts: { done: number; skipped: number; escalated: number; inFlight: number; n: number };
+  spendUsd: number;
+  progressAt: number; // when the pipeline started or an item last reached done
+  spawned: number; // step agents started so far: one per item added and per step entered
+  signatures: Record<string, string[]>; // signature -> item ids
+  finished: string[]; // ids of done and skipped items, oldest first
+  items: Record<string, ItemState>;
+};
+
+// Ids, step names and signatures come from specs and agents: look them up as own keys only, so `constructor` or `toString` is never a hit and `__proto__` is a plain key.
+const setOwn = <T>(o: Record<string, T>, k: string, v: T) => void Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.hasOwn(o, k) ? o[k] : undefined);
+export const itemOf = (st: PipelineState, id: string) => own(st.items, id);
+const listItems = (s: Spec) => (s.source.kind === 'list' ? s.source.items ?? [] : []);
+// A list source is exhausted when every entry was added. An agent source ends by a pipeline_source event with `exhausted`: apply() keeps that flag and never recomputes it. A counter never ends.
+const exhaustedAfter = (st: PipelineState) => st.spec.source.kind === 'list' ? st.counts.n >= listItems(st.spec).length : st.spec.source.kind === 'agent' && st.sourceExhausted;
+
+// Applies one event to a state in place. A started event makes a fresh state.
+export function apply(st: PipelineState | undefined, ev: PipelineEvent): PipelineState {
+  if (ev.type === 'pipeline_started') {
+    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, signatures: {}, finished: [], items: {} };
+    s.sourceExhausted = exhaustedAfter(s);
+    return s;
+  }
+  if (!st) throw new Error(`${ev.type} before pipeline_started`);
+  const c = st.counts;
+  if (ev.type === 'pipeline_reloaded') { st.spec = ev.spec; st.specHash = ev.specHash; }
+  else if (ev.type === 'pipeline_item_added') {
+    if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
+    setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
+    c.inFlight++; st.spawned++;
+  } else if (ev.type === 'pipeline_moved') {
+    const it = itemOf(st, ev.item);
+    if (!it) return st;
+    if (ev.retry) { st.spendUsd += ev.costUsd ?? 0; it.agent = ev.agent; st.spawned++; return st; } // the same step again with a new agent: no attempt, no history
+    if (it.state === 'escalated') { c.escalated--; c.inFlight++; it.state = 'in_flight'; it.reason = undefined; }
+    if (ev.resolve) it.attempts = {};
+    it.history = [...it.history, { step: ev.from, verdict: ev.verdict, at: ev.at }].slice(-MAX_HISTORY);
+    st.spendUsd += ev.costUsd ?? 0;
+    it.agent = ev.agent; // the agent of the step entered; none for a terminal
+    if (ev.ref !== undefined) it.ref = ev.ref;
+    if (ev.report !== undefined) it.lastReport = ev.report;
+    if (ev.signature) { if (!own(st.signatures, ev.signature)) setOwn(st.signatures, ev.signature, []); const ids = st.signatures[ev.signature]; if (!ids.includes(ev.item)) ids.push(ev.item); }
+    if (ev.to === 'done' || ev.to === 'skip') {
+      if (ev.to === 'done') st.progressAt = ev.at;
+      it.state = ev.to === 'done' ? 'done' : 'skipped'; c.inFlight--; c[ev.to === 'done' ? 'done' : 'skipped']++; st.finished.push(ev.item);
+    } else if (ev.to === 'escalate') {
+      it.state = 'escalated'; it.reason = ev.note; c.inFlight--; c.escalated++;
+    } else { it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1; if (st.spec.steps[ev.to]?.kind === 'agent') st.spawned++; }
+  } else if (ev.type === 'pipeline_source') {
+    st.spendUsd += ev.costUsd ?? 0;
+    st.intake = ev.agent;
+    if (ev.agent) st.spawned++;
+    if (ev.exhausted) st.sourceExhausted = true;
+  } else {
+    st.spendUsd += ev.costUsd ?? 0;
+    if (ev.reason === 'user') st.status = 'stopped';
+    else if (ev.reason === 'goal' || ev.reason === 'exhausted') st.status = 'done';
+    else if (ev.reason === 'resumed') { st.status = 'running'; st.pauseNote = undefined; } else { st.status = 'paused'; st.pauseNote = ev.note ?? (ev.reason === 'paused' ? undefined : ev.reason); }
+  }
+  st.sourceExhausted = exhaustedAfter(st);
+  return st;
+}
+
+export function reduce(events: PipelineEvent[]): PipelineState {
+  let st: PipelineState | undefined;
+  for (const ev of events) st = apply(st, ev);
+  if (!st) throw new Error('no pipeline_started event');
+  return st;
+}
+
+// ---- Moves ----
+export type Move = {
+  item: string; verdict?: Verdict; report?: string; ref?: string; signature?: string; costUsd?: number;
+  agent?: string; // the agent that reported: required when one is bound to the item, and must be that one (not for a resolve: an escalated item has none)
+  nextAgent?: string; // the agent the caller spawned for the step entered
+  retry?: boolean; // runs the step of an item in progress again with a new agent, without using an attempt: for an agent that was cut off (a server restart)
+  resolve?: 'retry' | 'skip' | `step:${string}`; // answers an escalated item and resets its attempts
+  holdDone?: string; // set by the caller when the work of an item that would reach done could not be collected: the item escalates with this note instead
+};
+export type AdvanceResult =
+  | { ok: true; events: PipelineEvent[]; to: string; attempt: number; escalations: string[]; notices: string[] }
+  | { ok: false; error: string };
+
+// Hard caps against a runaway loop, whatever the spec says: live step agents at most pool x 10, agents started in all at most goal x 8 (done: all: 20 per listed item, 400 for an agent source).
+export const LIVE_FACTOR = 10, SPAWN_FACTOR = 8;
+export const spawnLimit = (st: PipelineState) => {
+  const g = st.spec.goal.done, src = st.spec.source;
+  return g === 'all' ? (src.kind === 'list' ? 20 * listItems(st.spec).length : 400) : g * SPAWN_FACTOR;
+};
+// The reason no further step agent may start now, or undefined. `extra` agents are about to start besides the live ones, `leaving` of the live ones are about to stop.
+export function capHit(st: PipelineState, extra = 1, leaving = 0): string | undefined {
+  if (st.status === 'paused' && st.pauseNote === 'budget') return 'budget reached: the pipeline is paused, resume it to start more step agents';
+  if (st.spawned + extra > spawnLimit(st)) return `spawn cap reached: ${st.spawned} step agents started, limit ${spawnLimit(st)}`;
+  const live = Object.values(st.items).filter((i) => i.state === 'in_flight' && i.agent).length;
+  if (live - leaving + extra > st.spec.pool * LIVE_FACTOR) return `live agent cap reached: limit ${st.spec.pool * LIVE_FACTOR}`;
+  return undefined;
+}
+
+const stepMax = (st: PipelineState, step: string) => own(st.spec.steps, step)?.max_attempts ?? DEFAULT_MAX_ATTEMPTS;
+const isStep = (st: PipelineState, t: string) => Object.hasOwn(st.spec.steps, t);
+const isAgentStep = (st: PipelineState, t: string) => isStep(st, t) && st.spec.steps[t].kind === 'agent'; // a watch step starts no agent: it waits on an external status
+// The verdict an external status suggests for a watch step: the arbiter confirms it with pipeline_advance. A status that is not final suggests none.
+export const externalVerdict = (status: string): Verdict | undefined => (status === 'done' ? 'verified' : status === 'failed' || status === 'stopped' ? 'failed' : undefined);
+const fmt = (n: number) => (n < 10 ? n.toFixed(2) : String(Math.round(n)));
+
+// Resolves a target for an item that has `attempts`: a step whose attempts are used up goes to its on_exhausted; an exhausted fallback step escalates.
+function enter(st: PipelineState, attempts: Record<string, number>, t: string): { to: string; note?: string } {
+  if (!isStep(st, t)) return { to: t };
+  if ((own(attempts, t) ?? 0) < stepMax(st, t)) return { to: t };
+  const ex = st.spec.steps[t].on_exhausted;
+  if (isStep(st, ex) && (own(attempts, ex) ?? 0) >= stepMax(st, ex)) return { to: 'escalate', note: `step ${t} and ${ex} attempts used up` };
+  return { to: ex, note: ex === 'escalate' ? `step ${t} attempts used up (${stepMax(st, t)})` : undefined };
+}
+export const allowedMoves = (st: PipelineState, step: string) => Object.entries(st.spec.steps[step].on).map(([v, t]) => `${v} -> ${t}`).join(', ') || 'none (every verdict escalates)';
+
+// The pause event and escalation when spend crosses the budget, the notice when it crosses 80%. A cost arrives with a step move or with the report of an intake agent.
+function budgetCheck(st: PipelineState, before: number, after: number, at: number): { events: PipelineEvent[]; escalations: string[]; notices: string[] } {
+  const out = { events: [] as PipelineEvent[], escalations: [] as string[], notices: [] as string[] }, limit = st.spec.budget_usd;
+  if (!limit) return out;
+  if (before < limit && after >= limit) {
+    out.events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'budget', at });
+    out.escalations.push(`ESCALATE: budget $${fmt(limit)} reached (spent $${fmt(after)}); pipeline paused`);
+  } else if (before < limit * 0.8 && after >= limit * 0.8) out.notices.push(`budget: $${fmt(after)} of $${fmt(limit)} spent (80%)`);
+  return out;
+}
+
+// Checks one move and returns the events it causes, or an error that lists the allowed moves. Does not change `st` and does not refill: apply the events, then call refill().
+export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
+  const bad = (error: string): AdvanceResult => ({ ok: false, error });
+  if (st.status === 'done' || st.status === 'stopped') return bad(`pipeline ${st.pid} is ${st.status}`);
+  const it = itemOf(st, m.item);
+  if (!it) return bad(`unknown item "${m.item}" in pipeline ${st.pid}`);
+  const base = { type: 'pipeline_moved' as const, pid: st.pid, item: m.item, from: it.step, at };
+  const spendBefore = st.spendUsd;
+  let ev: Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+  let pauseNote: string | undefined; // set when a cap ends the moves: the pipeline pauses
+
+  if (m.resolve) {
+    if (m.retry) return bad('retry and resolve cannot be combined');
+    if (it.state !== 'escalated') return bad(`item ${m.item} is ${it.state}, not escalated: resolve answers an escalation`);
+    let t: string;
+    if (m.resolve === 'retry') t = it.step;
+    else if (m.resolve === 'skip') t = 'skip';
+    else { t = m.resolve.slice(5); if (!isStep(st, t)) return bad(`resolve: unknown step "${t}"; steps: ${Object.keys(st.spec.steps).join(', ')}`); }
+    if (t !== 'skip' && st.counts.inFlight >= st.spec.pool) return bad(`pool is full (${st.counts.inFlight} of ${st.spec.pool}): resolve with retry or step:<name> after an item finishes, or skip the item`);
+    const goal = st.spec.goal.done; // refill keeps done + in flight within the goal: a resolve must too, or the goal ends the pipeline with an agent still running
+    if (t !== 'skip' && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
+    if (t !== 'skip' && isAgentStep(st, t)) { const hit = capHit(st); if (hit) return bad(hit); }
+    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: m.nextAgent };
+  } else {
+    if (it.state !== 'in_flight') return bad(`item ${m.item} is ${it.state}: no move allowed${it.state === 'escalated' ? ' except resolve' : ''}`);
+    if (!m.retry && (!m.verdict || !VERDICTS.includes(m.verdict))) return bad(`verdict must be one of ${VERDICTS.join(', ')}`);
+    if (it.agent && !m.agent) return bad(`agent is required: item ${m.item} is bound to agent ${it.agent}, pass it with the call`);
+    if (it.agent && m.agent !== it.agent) return bad(`agent ${m.agent} is not bound to item ${m.item} (bound: ${it.agent})`);
+    if (m.retry) {
+      if (m.verdict) return bad('retry runs the step again: pass no verdict');
+      if (st.spec.steps[it.step].kind !== 'agent') return bad(`step ${it.step} is not an agent step: nothing to run again`);
+      const hit = capHit(st, 1, it.agent ? 1 : 0);
+      if (hit) return bad(hit);
+      ev = { ...base, to: it.step, verdict: 'retry', attempt: own(it.attempts, it.step) ?? 1, retry: true, agent: m.nextAgent, costUsd: m.costUsd };
+    } else {
+      if (st.spec.steps[it.step].kind === 'watch' && it.ref !== undefined) { // the arbiter names the external id it read the status of: a status of another id moves nothing
+        if (!m.ref) return bad(`ref is required: item ${m.item} waits on external id ${JSON.stringify(it.ref)} (step ${it.step}), pass it with the call`);
+        if (m.ref !== it.ref) return bad(`ref ${JSON.stringify(m.ref)} is not bound to item ${m.item} (bound: ${JSON.stringify(it.ref)})`);
+      }
+      const verdict = m.verdict as Verdict;
+      const t = st.spec.steps[it.step].on[verdict];
+      let { to, note } = enter(st, it.attempts, t ?? 'escalate');
+      if (to === 'done' && m.holdDone) (to = 'escalate', note = m.holdDone);
+      
+      if (isAgentStep(st, to)) { const hit = capHit(st, 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? hit : undefined); } // an already paused pipeline keeps its own pause note
+      const attempt = isStep(st, to) ? (own(it.attempts, to) ?? 0) + 1 : own(it.attempts, it.step) ?? 1;
+      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd,
+        note: to === 'escalate' ? note ?? `step ${it.step} verdict ${verdict}: no transition` : undefined };
+    }
+  }
+  if (m.resolve) { ev.ref = m.ref; ev.report = m.report; ev.signature = m.signature; }
+  const events: PipelineEvent[] = [ev];
+  const escalations: string[] = [], notices: string[] = [];
+  if (ev.to === 'escalate') escalations.push(`ESCALATE: ${m.item} ${it.step} ${ev.note}`);
+  if (pauseNote) { events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note: pauseNote, at }) }
+  const next = apply(structuredClone(st), ev);
+  const sigIds = ev.signature ? own(next.signatures, ev.signature) : undefined;
+  if (sigIds && ev.signature && sigIds.length === st.spec.escalate.same_failure && !(own(st.signatures, ev.signature) ?? []).includes(m.item)) {
+    const note = `same failure on ${sigIds.length} items: ${ev.signature}`;
+    events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at });
+    escalations.push(`ESCALATE: ${note}; no new items until you resume`);
+  }
+  const b = budgetCheck(st, spendBefore, next.spendUsd, at);
+  events.push(...b.events); escalations.push(...b.escalations); notices.push(...b.notices);
+  return { ok: true, events, to: ev.to, attempt: ev.attempt, escalations, notices };
+}
+
+// ---- Items and refill ----
+// The topic of an item's branch and file names: its title, else its id, else `item` (a title of letters outside a-z would otherwise give every item the same slug). A clash is resolved by branchOf.
+const lower = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const itemSlug = (item: Item) => (lower(item.title).slice(0, 40).replace(/-$/, '') || lower(item.id).slice(0, 40).replace(/-$/, '') || 'item');
+// `other` tells names the pipeline cannot see itself: branches of other pipelines of the workspace, integration branches and branches that already exist in git. A clash adds -2, -3, never a date.
+export type BranchTaken = (branch: string) => boolean;
+// Git cannot hold both `a` and `a/b` as branches: two names clash when they are equal or one lies below the other.
+export const refClash = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+const MAX_BRANCH_TRIES = 1000;
+// The suffix goes on the slug, wherever the template puts it, so `hatari/{{item.slug}}/work` can leave a parent branch `hatari/alpha` behind. Gives up after MAX_BRANCH_TRIES names instead of looping.
+const branchOf = (st: PipelineState, item: Item, other?: BranchTaken): string | undefined => {
+  const mine = Object.values(st.items).map((i) => i.branch), slug = itemSlug(item);
+  for (let n = 1; n <= MAX_BRANCH_TRIES; n++) {
+    const out = st.spec.branch.replaceAll('{{item.slug}}', n === 1 ? slug : `${slug}-${n}`);
+    if (!mine.some((b) => refClash(b, out)) && !other?.(out)) return out;
+  }
+};
+
+// Adds an item at the start step. Refuses an id this pipeline already has, so an intake agent cannot take an item twice.
+export function addItem(st: PipelineState, item: Item, at: number, other?: BranchTaken): { ok: true; events: PipelineEvent[] } | { ok: false; error: string; branch?: true } {
+  const r = itemSchema.safeParse(item);
+  if (!r.success) return { ok: false, error: `item: ${r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}` };
+  if (itemOf(st, item.id)) return { ok: false, error: `item "${item.id}" already exists in pipeline ${st.pid}` };
+  if (st.status !== 'running') return { ok: false, error: `pipeline ${st.pid} is ${st.status}: no new item` };
+  if (st.counts.inFlight >= st.spec.pool) return { ok: false, error: `pool is full (${st.counts.inFlight} of ${st.spec.pool})` };
+  const goal = st.spec.goal.done;
+  if (goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return { ok: false, error: `the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress` };
+  const branch = branchOf(st, r.data, other);
+  if (!branch) return { ok: false, branch: true, error: `no free branch name for item "${item.id}" after ${MAX_BRANCH_TRIES} tries (template ${st.spec.branch}): remove the branches that clash with it` };
+  return { ok: true, events: [{ type: 'pipeline_item_added', pid: st.pid, item: r.data, branch, at }] };
+}
+
+export type IntakeMove = { agent?: string; verdict?: Verdict; item?: Item; exhausted?: boolean; costUsd?: number };
+export type IntakeResult = { ok: true; events: PipelineEvent[]; note: string; escalations: string[] } | { ok: false; error: string };
+
+// The report of the intake agent of an agent source. verified with an item adds it (a repeated id or a full pool is refused and the intake agent stays bound, so the caller can answer partial); verified with `exhausted` says no items are left; partial ends the fetch so the next refill starts another; failed ends it and pauses the pipeline. Changes nothing itself: apply the events, then call refill().
+export function intake(st: PipelineState, m: IntakeMove, at: number, other?: BranchTaken): IntakeResult {
+  const r = intakeMove(st, m, at, other);
+  if (!r.ok) return r;
+  const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
+  if (next.status !== 'running') return r; // this move already paused it: its own note stands
+  const b = budgetCheck(st, st.spendUsd, next.spendUsd, at);
+  return { ...r, events: [...r.events, ...b.events], escalations: [...r.escalations, ...b.escalations] };
+}
+function intakeMove(st: PipelineState, m: IntakeMove, at: number, other?: BranchTaken): IntakeResult {
+  const bad = (error: string): IntakeResult => ({ ok: false, error });
+  if (st.spec.source.kind !== 'agent') return bad(`pipeline ${st.pid} has a ${st.spec.source.kind} source, which has no intake agent`);
+  if (st.status === 'done' || st.status === 'stopped') return bad(`pipeline ${st.pid} is ${st.status}`);
+  if (!st.intake) return bad(`pipeline ${st.pid} has no intake agent at work${st.sourceExhausted ? ': the source is exhausted' : ''}`);
+  if (!m.agent) return bad(`agent is required: the intake agent is ${st.intake}, pass it with the call`);
+  if (m.agent !== st.intake) return bad(`agent ${m.agent} is not the intake agent of pipeline ${st.pid} (${st.intake})`);
+  if (!m.verdict || !VERDICTS.includes(m.verdict)) return bad(`verdict must be one of ${VERDICTS.join(', ')}`);
+  const end: PipelineEvent = { type: 'pipeline_source', pid: st.pid, costUsd: m.costUsd, at };
+  if (m.verdict !== 'verified') {
+    if (m.item || m.exhausted) return bad(`verdict ${m.verdict} takes no item and no exhausted: use verified`);
+    if (m.verdict === 'partial') return { ok: true, events: [end], note: 'fetch ended without an item: another starts when the pool has room', escalations: [] };
+    const note = 'the intake agent failed, so no item can be fetched';
+    return { ok: true, events: [end, { type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at }], note, escalations: [`ESCALATE: ${note}; resume the pipeline to try again`] };
+  }
+  if (!!m.item === !!m.exhausted) return bad('verified needs exactly one of new_item or exhausted: true');
+  if (m.exhausted) return { ok: true, events: [{ ...end, exhausted: true }], note: 'the source is exhausted: the pipeline ends when its items in progress are done', escalations: [] };
+  if (st.status !== 'running') return { ok: true, events: [end], note: `pipeline ${st.pid} is ${st.status}: the item was not taken and is fetched again after a resume`, escalations: [] };
+  const r = addItem(st, m.item as Item, at, other);
+  if (!r.ok) return bad(`${r.error}. The intake agent is still waiting: answer verdict partial to drop this fetch, or verified with another new_item`);
+  return { ok: true, events: [end, ...r.events], note: `item ${(m.item as Item).id} added`, escalations: [] };
+}
+
+export type RefillResult = { events: PipelineEvent[]; intake: boolean };
+
+// Fills free pool slots from a list or counter source and ends the pipeline when its goal is reached. `intake` is true when an agent source should now fetch one item (the caller spawns the intake agent and adds its item with addItem). Nothing is added unless the pipeline runs, the pool has room, the goal is not covered by done and in-flight items, and open escalations are below their cap.
+export function refill(st: PipelineState, at: number, other?: BranchTaken): RefillResult {
+  const events: PipelineEvent[] = [];
+  if (st.status !== 'running') return { events, intake: false };
+  const s = structuredClone(st), goal = s.spec.goal.done;
+  const stop = (reason: 'goal' | 'exhausted') => { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason, at }; events.push(ev); apply(s, ev); };
+  const room = () => s.counts.inFlight < s.spec.pool && (goal === 'all' || s.counts.done + s.counts.inFlight < goal) && s.counts.escalated < s.spec.escalate.open_escalations;
+  for (;;) {
+    if (goal !== 'all' && s.counts.done >= goal) { stop('goal'); break; }
+    if (s.sourceExhausted && s.counts.inFlight === 0 && s.counts.escalated === 0) { stop(goal === 'all' || s.counts.done >= goal ? 'goal' : 'exhausted'); break; }
+    if (s.sourceExhausted || !room() || s.intake) break; // an intake agent at work already holds the next fetch
+    const hit = capHit(s);
+    if (hit) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: hit, at }; events.push(ev); apply(s, ev); break; }
+    const src = s.spec.source;
+    if (src.kind === 'agent') return { events, intake: true };
+    const n = s.counts.n + 1;
+    const item: Item = src.kind === 'list' ? listItems(s.spec)[n - 1] : { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) };
+    const r = addItem(s, item, at, other);
+    if (!r.ok && r.branch) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: r.error, at }; events.push(ev); apply(s, ev); break; }
+    if (!r.ok) { // a list that repeats an id: skip the entry rather than loop
+      s.counts.n++; s.sourceExhausted = exhaustedAfter(s); continue;
+    }
+    for (const ev of r.events) { events.push(ev); apply(s, ev); }
+  }
+  return { events, intake: false };
+}
+
+// ---- Jobs panel rows ----
+// The jobs panel shows each pipeline as a group row and each item as a row under it (`parent`); a watch step's external id is a watched row under its item. The source name starts with `@`, so no job source can have it.
+export const PIPELINE_SOURCE = '@pipelines';
+export const groupKey = (pid: string) => `${PIPELINE_SOURCE}:${pid}`;
+export const itemKey = (pid: string, item: string) => `${PIPELINE_SOURCE}:${pid}/${item}`;
+const PANEL_ACTIVE = 50, PANEL_FINISHED = 10, PANEL_ENDED = 5; // rows per pipeline: items in flight or escalated, and the last finished ones; and how many ended pipelines stay in the panel (the last ones started)
+const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.test(l) && /^https?:\/\/\S/i.test(l) ? l : undefined);
+const at = (ms?: number) => (ms ? new Date(ms).toISOString() : undefined);
+
+// Rows for the jobs panel: nothing for a pipeline without items, and only the last PANEL_ENDED ended pipelines (nothing else would ever take their rows off). `interrupted` tells an agent that a server restart cut off. Pure.
+export function panelRows(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): Row[] {
+  const out: Row[] = [], list = [...states], dropped = new Set(list.filter((s) => s.status === 'done' || s.status === 'stopped').slice(0, -PANEL_ENDED));
+  for (const st of list) {
+    if (dropped.has(st)) continue;
+    const ended = st.status === 'done' || st.status === 'stopped';
+    const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
+    if (!all.length) continue;
+    const c = st.counts, limit = st.spec.goal.done;
+    const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+    const detail = ended ? '' : [st.status === 'paused' && `paused${st.pauseNote ? `: ${st.pauseNote}` : ''}`, `in progress ${c.inFlight}`, retrying > 0 && `retrying ${retrying}`, c.escalated > 0 && `escalated ${c.escalated}`].filter(Boolean).join(' · ');
+    const state = st.status === 'done' ? 'done' : st.status === 'stopped' ? 'stopped' : st.status === 'paused' || c.escalated > 0 ? 'waiting' : 'running';
+    out.push({ id: st.pid, source: PIPELINE_SOURCE, state, detail, progress: limit === 'all' ? { done: c.done } : { done: c.done, total: limit }, ...(st.spendUsd > 0 && { costUsd: st.spendUsd }) });
+    const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').slice(0, PANEL_ACTIVE);
+    const fin = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean);
+    for (const i of [...active, ...fin]) {
+      const n = own(i.attempts, i.step) ?? 1, fin_ = i.state === 'done' || i.state === 'skipped', last = i.history.at(-1)?.at;
+      const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent); // a pipeline that ended has no item at work
+      out.push({
+        id: `${st.pid}/${i.item.id}`, source: PIPELINE_SOURCE, parent: groupKey(st.pid), label: i.item.title,
+        state: ended && !fin_ ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state === 'escalated' ? 'waiting' : i.state === 'done' ? 'done' : 'stopped',
+        step: i.state === 'skipped' ? 'skipped' : i.state === 'done' ? 'done' : i.step,
+        ...(!fin_ && { detail: `${cut ? 'interrupted by a restart · ' : ''}attempt ${n}/${stepMax(st, i.step)}` }),
+        ...(i.state === 'escalated' && !ended && { error: `escalated: ${i.reason ?? 'no reason given'}` }),
+        ...(httpLink(i.item.link) && { link: i.item.link }),
+        ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
+        ...(fin_ && last && { finishedAt: at(last) }),
+        ...(last && { changedAt: at(last) }),
+      });
+    }
+  }
+  return out;
+}
+
+// ---- Status text ----
+const cell = (t: string) => t.replace(/[\r\n]+/g, ' ').replaceAll('|', '\\|');
+
+// The chat status block: a progress line and one table row per item in flight or escalated, then the last finished ones. Deterministic, no LLM.
+export function renderStatus(st: PipelineState): string {
+  const c = st.counts, limit = st.spec.budget_usd;
+  const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
+  const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+  const mark = st.status === 'running' ? '' : ` [${st.status}${st.pauseNote ? `: ${st.pauseNote}` : ''}]`;
+  const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retrying}, escalated ${c.escalated}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
+  const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated'), shown = active.slice(0, MAX_ROWS);
+  const fin = st.finished.slice(st.finished.length - Math.min(FINISHED_ROWS, MAX_ROWS - shown.length)).reverse().map((id) => st.items[id]);
+  const link = (i: ItemState) => (i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
+  const row = (i: ItemState) => {
+    const max = stepMax(st, i.step), n = own(i.attempts, i.step) ?? 1;
+    const state = i.state === 'in_flight' ? (n >= 2 ? 'retrying' : 'running') : i.state === 'done' || i.state === 'skipped' ? i.state : 'escalated';
+    const attempt = i.state === 'done' || i.state === 'skipped' ? String(n) : `${n}/${max}`;
+    return `| ${cell(i.item.id)} | ${i.state === 'done' ? 'done' : i.state === 'skipped' ? 'skipped' : cell(i.step)} | ${attempt} | ${state} | ${link(i)} |`;
+  };
+  const lines = [head, '| item | step | attempt | state | link |', '|---|---|---|---|---|', ...[...shown, ...fin].map(row)];
+  if (active.length > shown.length) lines.push(`+ ${active.length - shown.length} more in progress`);
+  if (st.finished.length > fin.length) lines.push(`+ ${st.finished.length - fin.length} more done`);
+  return lines.join('\n');
+}
+
+// One line for the arbiter's reset seed: counts and where to look, for a pipeline that still works. '' for a finished one.
+export function seedLine(st: PipelineState): string {
+  if (st.status === 'done' || st.status === 'stopped') return '';
+  const c = st.counts, retrying = Object.values(st.items).filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+  return `Pipeline ${st.pid} (${st.status}): ${c.done} of ${st.spec.goal.done} done, ${c.inFlight} in progress, ${retrying} retrying, ${c.escalated} escalated. Call pipeline_status("${st.pid}") before acting; report lines marked [pipeline] need pipeline_advance.`;
+}
+
+export const STALL_MS = 6 * 3600_000;
+// True when items are in flight and none has reached done for 6 hours. A notice only: nothing pauses.
+export const stalled = (st: PipelineState, now: number) => (st.status === 'running' || st.status === 'paused') && st.counts.inFlight > 0 && now - st.progressAt >= STALL_MS;

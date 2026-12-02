@@ -1,0 +1,46 @@
+pipeline: tickets
+version: 1
+source:
+  kind: agent
+  agent: {name: intake, model: haiku, effort: low}
+  prompt: |
+    Fetch the next open ticket from YouTrack query "project: APP #Unresolved assignee: me sort by: priority"
+    that is not one of: {{seen}}. Change nothing in the tracker.
+    Report `ITEM: <ticket id> | <summary> | <url>` and the ticket text, or `NO MORE ITEMS`.
+goal: {done: all}
+pool: 2
+branch: "hatari/{{item.slug}}"
+start: open
+steps:
+  open:
+    agent: {name: ticket, model: haiku, effort: low}
+    workdir: none
+    prompt: Mark ticket {{item.id}} ({{item.link}}) "In progress" and assign it to me. Nothing else.
+    on: {verified: plan, partial: open, failed: escalate}
+  plan:
+    agent: {name: planner, model: sonnet, effort: medium}
+    prompt: |
+      Ticket {{item.id}}: {{item.title}}. {{item.payload}}
+      Write {{reports_dir}}/{{item.slug}}-plan.md: approach, files, acceptance criteria. Change no code.
+      Report `REPORT: <path>`. Unclear ticket: VERDICT failed with the questions.
+    on: {verified: code, partial: plan, failed: escalate}
+  code:
+    agent: {name: code, model: sonnet, effort: medium}
+    prompt: |
+      Implement {{last_report}} on branch {{branch}} (attempt {{attempt}}/{{max}}). Commit there.
+      Never run `git merge`, never rebase onto {{base}}, never push. Earlier steps: {{history}}.
+    on: {verified: review, partial: code, failed: escalate}
+    max_attempts: 3
+  review:
+    agent: {name: review, model: opus, effort: medium}
+    prompt: |
+      Independent review of {{branch}} against main for ticket {{item.id}} and plan {{last_report}}.
+      Change no code. Findings to {{reports_dir}}/{{item.slug}}-review.md, `REPORT: <path>`.
+    on: {verified: test, partial: code, failed: code}
+    max_attempts: 2
+  test:
+    agent: {name: tests, model: sonnet, effort: low}
+    prompt: |
+      Run the full test suite on {{branch}}. Change no code. Failures to a file, `REPORT: <path>`.
+    on: {verified: done, partial: test, failed: code}
+    max_attempts: 2

@@ -1,0 +1,43 @@
+pipeline: bench
+version: 1
+source: {kind: counter, title: "bench {{n}}"}
+goal: {done: 50}
+pool: 8
+branch: "hatari/{{item.slug}}"
+escalate: {same_failure: 3, open_escalations: 2}
+start: start
+steps:
+  start:
+    agent: {name: launcher, model: haiku, effort: low}
+    prompt: |
+      Start benchmark {{item.title}} from this worktree, detached (nohup/systemd-run/queue), so it
+      survives your session. Do not wait. Report `REF: <id the status source "bench" knows>`.
+    on: {verified: wait, partial: start, failed: escalate}
+  wait:
+    kind: watch
+    status_source: bench
+    on: {verified: collect, failed: diagnose}
+  collect:
+    agent: {name: reporter, model: haiku, effort: low}
+    prompt: |
+      Collect results and logs of {{ref}} into {{reports_dir}}/{{item.slug}}.md (metrics, config, commit,
+      duration). `REPORT: <path>`. Missing or corrupt results: VERDICT failed.
+    on: {verified: done, partial: collect, failed: diagnose}
+  diagnose:
+    agent: {name: diagnose, model: sonnet, effort: medium}
+    prompt: |
+      {{ref}} failed. Read its logs; earlier steps: {{history}}. Root cause with log lines.
+      verified = a code fix can solve it, partial = transient (rerun as is), failed = needs a human.
+      `SIGNATURE: <short class>`. Change no code.
+    on: {verified: fix, partial: start, failed: escalate}
+    max_attempts: 3
+  fix:
+    agent: {name: fix, model: sonnet, effort: medium}
+    prompt: Fix the root cause in {{last_report}} on {{branch}}. Commit there. Never run `git merge`, never push. Run fast checks.
+    on: {verified: review, partial: fix, failed: escalate}
+    max_attempts: 2
+  review:
+    agent: {name: review, model: opus, effort: medium}
+    prompt: Independent review of {{branch}} against main; fix claims {{last_report}}. Change no code.
+    on: {verified: start, partial: fix, failed: fix}
+    max_attempts: 2

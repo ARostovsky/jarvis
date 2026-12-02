@@ -1,0 +1,876 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { advance, apply, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelRows, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../src/pipeline.ts';
+
+const TEMPLATES = new URL('../templates/pipelines/', import.meta.url);
+const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
+
+// A small spec as text; `extra` is appended top-level YAML, `steps` replaces the default steps.
+const STEPS = `start: a
+steps:
+  a:
+    prompt: do a
+    on: {verified: b, failed: escalate}
+  b:
+    prompt: do b
+    on: {verified: done}
+`;
+const spec = (head = 'source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 2', steps = STEPS) =>
+  `pipeline: t\nversion: 1\n${head}\n${steps}`;
+const errs = (text: string) => { try { parse(text); } catch (e) { assert.ok(e instanceof PipelineSpecError); return e.errors.join('\n'); } assert.fail('parse accepted the spec'); };
+
+// Drives a pipeline: every returned event goes through apply() and is kept, so tests can compare with reduce().
+function drive(text: string, o: { spec?: Spec } = {}) {
+  const events: PipelineEvent[] = [];
+  let st: PipelineState;
+  let t = 1000;
+  const emit = (evs: PipelineEvent[]) => { for (const e of evs) { events.push(e); st = apply(st, e); } };
+  const s = o.spec ?? parse(text);
+  emit([{ type: 'pipeline_started', pid: 't', name: 't', spec: s, at: t }]);
+  const fill = () => emit(refill(st, ++t).events);
+  const move = (m: Move) => { const r = advance(st, m, ++t); if (r.ok) emit(r.events); fill(); return r; };
+  fill();
+  return { events, get st() { return st; }, move, fill, emit };
+}
+
+test('all three templates parse', () => {
+  const names = readdirSync(TEMPLATES).filter((f) => f.endsWith('.yaml')).sort();
+  assert.deepEqual(names, ['benchmark-loop.yaml', 'module-migration.yaml', 'tickets.yaml']);
+  for (const f of names) { const s = parse(tpl(f)); assert.ok(Object.keys(s.steps).length >= 4, f); }
+  assert.equal(parse(tpl('benchmark-loop.yaml')).source.kind, 'counter');
+  assert.equal(parse(tpl('module-migration.yaml')).steps.ci.kind, 'watch');
+  assert.equal(parse(tpl('tickets.yaml')).source.kind, 'agent');
+});
+
+test('defaults: max_attempts 2, escalate rules, branch, base, on_exhausted', () => {
+  const s = parse(spec());
+  assert.equal(s.steps.a.max_attempts, 2);
+  assert.equal(s.steps.a.on_exhausted, 'escalate');
+  assert.deepEqual(s.escalate, { same_failure: 3, open_escalations: 2 });
+  assert.equal(s.branch, 'hatari/{{item.slug}}');
+  assert.equal(s.base, 'main');
+});
+
+test('validation: unknown keys', () => {
+  assert.match(errs(spec() + 'bogus: 1\n'), /Unrecognized key: "bogus"/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'prompt: do a\n    colour: red'))), /steps\.a: Unrecognized key: "colour"/);
+  assert.match(errs(spec(undefined, STEPS.replace('{verified: b,', '{verified: b, bogus: b,'))), /steps\.a\.on: Unrecognized key: "bogus"/);
+});
+
+test('validation: unknown targets and start', () => {
+  assert.match(errs(spec(undefined, STEPS.replace('verified: b', 'verified: nowhere'))), /steps\.a\.on\.verified: unknown target "nowhere"/);
+  assert.match(errs(spec(undefined, STEPS.replace('on: {verified: done}', 'on: {verified: done}\n    on_exhausted: nowhere'))), /steps\.b\.on_exhausted: unknown target "nowhere"/);
+  assert.match(errs(spec(undefined, STEPS.replace('start: a', 'start: zzz'))), /start: unknown step "zzz"/);
+  assert.match(errs(spec(undefined, STEPS.replace('  a:', '  done:'))), /steps\.done: is a reserved target/);
+});
+
+test('validation: missing prompt, watch step without status_source, mixed kinds', () => {
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a\n    ', ''))), /steps\.a\.prompt: an agent step needs a prompt/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'kind: watch'))), /steps\.a\.status_source: a watch step needs/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'kind: watch\n    status_source: ci\n    prompt: x'))), /watch step has no prompt/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'prompt: x\n    status_source: ci'))), /only a watch step has one/);
+});
+
+test('validation: the start step cannot be a watch step', () => {
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'kind: watch\n    status_source: ci'))), /start: the start step "a" is a watch step: a new item has no external id/);
+  parse(spec(undefined, STEPS.replace('  b:\n', '  b:\n    kind: watch\n    status_source: ci\n').replace(/    prompt: do b\n/, '')));
+});
+
+test('validation: branch template needs hatari/ and {{item.slug}} and allows nothing else odd', () => {
+  const withBranch = (b: string) => spec().replace('version: 1', `version: 1\nbranch: ${JSON.stringify(b)}`);
+  assert.match(errs(withBranch('jarvis/{{item.slug}}')), /branch: must start with hatari\//);
+  assert.match(errs(withBranch('-x/{{item.slug}}')), /branch: must not start with -/);
+  assert.match(errs(withBranch('hatari/fixed')), /branch: must contain \{\{item\.slug\}\}/);
+  assert.match(errs(withBranch('hatari/{{date}}-{{item.slug}}')), /unknown placeholder \{\{date\}\}/);
+  assert.match(errs(withBranch('hatari/{{item.id}}-{{item.slug}}')), /unknown placeholder \{\{item\.id\}\}/);
+  for (const b of ['hatari/Up-{{item.slug}}', 'hatari/a b-{{item.slug}}', 'hatari/$(x){{item.slug}}', 'hatari/a;b{{item.slug}}', 'hatari/{{item.slug}}~1']) assert.match(errs(withBranch(b)), /branch: only a-z/, b);
+  for (const b of ['hatari/a..b{{item.slug}}', 'hatari//{{item.slug}}', 'hatari/.x{{item.slug}}', 'hatari/{{item.slug}}.lock']) assert.match(errs(withBranch(b)), /not a valid git branch name/, b);
+  assert.equal(parse(withBranch('hatari/migrate-{{item.slug}}')).branch, 'hatari/migrate-{{item.slug}}');
+});
+
+test('validation: done all with a counter source', () => {
+  assert.match(errs(spec('source: {kind: counter}\ngoal: {done: all}\npool: 1')), /counter source needs a number/);
+  assert.equal(parse(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 1')).goal.done, 3);
+});
+
+test('validation: an agent model or effort that does not exist is an error, not a default', () => {
+  const agent = (a: string) => spec(undefined, STEPS.replace('prompt: do a', `agent: ${a}\n    prompt: do a`));
+  assert.match(errs(agent('{name: x, model: gpt}')), /steps\.a\.agent\.model: /);
+  assert.match(errs(agent('{name: x, effort: huge}')), /steps\.a\.agent\.effort: /);
+  assert.match(errs(spec('source: {kind: agent, agent: {name: i, model: nope}, prompt: p}\ngoal: {done: all}\npool: 1')), /source\.agent\.model: /);
+  for (const model of ['haiku', 'sonnet', 'opus']) for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) assert.ok(parse(agent(`{name: x, model: ${model}, effort: ${effort}}`)));
+});
+
+test('validation: caps (steps, prompt, pool, description) and list source shape', () => {
+  const many = 'start: s0\nsteps:\n' + Array.from({ length: 31 }, (_, i) => `  s${i}: {prompt: p, on: {verified: done}}`).join('\n') + '\n';
+  assert.match(errs(spec(undefined, many)), /at most 30 steps/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', `prompt: "${'x'.repeat(8001)}"`))), /steps\.a\.prompt/);
+  assert.match(errs(spec().replace('pool: 2', 'pool: 21')), /pool/);
+  assert.match(errs(spec().replace('pool: 2', 'pool: 0')), /pool/);
+  assert.match(errs(spec().replace('version: 1', `version: 1\ndescription: ${'d'.repeat(201)}`)), /description/);
+  assert.match(errs(spec('source: {kind: list}\ngoal: {done: all}\npool: 1')), /exactly one of items or file/);
+  assert.match(errs(spec().replace('pipeline: t', 'pipeline: Bad_Name')), /pipeline:/);
+});
+
+test('validation: YAML syntax error carries the line and column of the error', () => {
+  assert.match(errs('pipeline: t\nversion: 1\nversion: 2\n'), /^3:1: Map keys must be unique/);
+  assert.match(errs('pipeline: t\nsource: [unclosed\n'), /^3:1: Flow sequence/);
+});
+
+test('legal moves follow the graph; illegal ones are refused with the allowed moves', () => {
+  const p = drive(spec());
+  assert.equal(p.st.counts.inFlight, 2);
+  const r = p.move({ item: 'i1', verdict: 'verified' });
+  assert.ok(r.ok && r.to === 'b' && r.attempt === 1);
+  assert.equal(p.st.items.i1.step, 'b');
+  // refused: unknown item, bad verdict, wrong agent, item not in flight, nothing changes
+  const before = JSON.stringify(p.st);
+  for (const m of [{ item: 'nope', verdict: 'verified' }, { item: 'i1', verdict: 'maybe' }, { item: 'i1' }] as Move[]) assert.equal(advance(p.st, m, 1).ok, false);
+  assert.equal(JSON.stringify(p.st), before);
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'i2', from: 'a', to: 'a', verdict: 'partial', attempt: 2, agent: 'ag-1', at: 1 }]); // binds agent ag-1 to i2
+  const wrong = advance(p.st, { item: 'i2', verdict: 'verified', agent: 'ag-9' }, 2);
+  assert.ok(!wrong.ok && /not bound/.test(wrong.error));
+  const none = advance(p.st, { item: 'i2', verdict: 'verified' }, 2); // a repeated call without the agent
+  assert.ok(!none.ok && /agent is required: item i2 is bound to agent ag-1/.test(none.error));
+  assert.ok(advance(p.st, { item: 'i2', verdict: 'verified', agent: 'ag-1' }, 2).ok);
+  p.move({ item: 'i1', verdict: 'verified' }); // i1 done
+  const late = advance(p.st, { item: 'i1', verdict: 'verified' }, 3);
+  assert.ok(!late.ok && /is done/.test(late.error));
+  assert.ok(!advance(p.st, { item: 'i2', resolve: 'retry' }, 3).ok); // resolve only for escalated
+});
+
+test('retry runs the step of an item in progress again: new agent, no attempt, no history', () => {
+  const p = drive(spec());
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'i1', from: 'a', to: 'a', verdict: 'partial', attempt: 2, agent: 'ag-1', at: 1 }]); // i1 is at attempt 2 of a, bound to ag-1
+  const hist = p.st.items.i1.history.length, spawned = p.st.spawned;
+  assert.ok(!advance(p.st, { item: 'i1', retry: true }, 2).ok, 'the bound agent is required');
+  assert.ok(!advance(p.st, { item: 'i1', retry: true, agent: 'ag-1', verdict: 'verified' }, 2).ok, 'no verdict with retry');
+  assert.ok(!advance(p.st, { item: 'i1', retry: true, agent: 'ag-1', resolve: 'retry' }, 2).ok);
+  assert.ok(!advance(p.st, { item: 'i1', retry: true, agent: 'ag-9' }, 2).ok, 'not the bound agent');
+  const r = advance(p.st, { item: 'i1', retry: true, agent: 'ag-1', nextAgent: 'ag-2', costUsd: 1.5 }, 3);
+  assert.ok(r.ok && r.to === 'a' && r.attempt === 2 && r.escalations.length === 0);
+  p.emit(r.ok ? r.events : []);
+  const it = p.st.items.i1;
+  assert.deepEqual([it.step, it.attempts, it.agent, it.history.length, p.st.spawned, p.st.spendUsd], ['a', { a: 2 }, 'ag-2', hist, spawned + 1, 1.5]);
+  assert.deepEqual(reduce(p.events), p.st);
+  p.move({ item: 'i1', verdict: 'failed', agent: 'ag-2' }); // escalated: nothing to retry in place
+  const esc = advance(p.st, { item: 'i1', retry: true }, 5);
+  assert.ok(!esc.ok && /is escalated/.test(esc.error));
+});
+
+test('a missing on key escalates, with the step and verdict in the reason', () => {
+  const p = drive(spec());
+  const r = p.move({ item: 'i1', verdict: 'partial' }); // step a has no partial
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.match(r.escalations[0], /^ESCALATE: i1 a .*partial/);
+  assert.equal(p.st.items.i1.state, 'escalated');
+});
+
+const loop = (exhausted: string) => spec(undefined, `start: a\nsteps:\n  a:\n    prompt: x\n    on: {partial: a, verified: done}\n    max_attempts: 2\n    on_exhausted: ${exhausted}\n  fb:\n    prompt: y\n    on: {verified: done, partial: a}\n    max_attempts: 1\n`);
+
+test('max_attempts: a step is entered max_attempts times, then on_exhausted escalate', () => {
+  const p = drive(loop('escalate'));
+  assert.deepEqual([p.move({ item: 'i1', verdict: 'partial' })].map((r) => r.ok && [r.to, r.attempt]), [['a', 2]]);
+  const r = p.move({ item: 'i1', verdict: 'partial' });
+  assert.ok(r.ok && r.to === 'escalate' && /attempts used up \(2\)/.test(r.escalations[0]));
+  assert.equal(p.st.counts.escalated, 1);
+});
+
+test('max_attempts: on_exhausted skip frees the slot and does not count toward the goal', () => {
+  const p = drive(loop('skip'));
+  p.move({ item: 'i1', verdict: 'partial' });
+  const r = p.move({ item: 'i1', verdict: 'partial' });
+  assert.ok(r.ok && r.to === 'skip' && r.escalations.length === 0);
+  assert.equal(p.st.items.i1.state, 'skipped');
+  assert.deepEqual([p.st.counts.done, p.st.counts.skipped], [0, 1]);
+  assert.ok(p.st.items.i3, 'the freed slot refilled');
+});
+
+test('max_attempts: on_exhausted <step> goes there; an exhausted fallback escalates', () => {
+  const p = drive(loop('fb'));
+  p.move({ item: 'i1', verdict: 'partial' });
+  const r = p.move({ item: 'i1', verdict: 'partial' });
+  assert.ok(r.ok && r.to === 'fb' && r.attempt === 1);
+  const back = p.move({ item: 'i1', verdict: 'partial' }); // fb partial -> a, whose attempts (2) are used up, fallback fb has 1 of 1
+  assert.ok(back.ok && back.to === 'escalate' && /a and fb attempts used up/.test(back.escalations[0]));
+});
+
+test('a fix loop through ordinary steps ends at its cap', () => {
+  const text = spec(undefined, `start: code\nsteps:\n  code:\n    prompt: c\n    on: {verified: review, failed: escalate}\n    max_attempts: 3\n  review:\n    prompt: r\n    on: {verified: done, failed: code}\n    max_attempts: 5\n`);
+  const p = drive(text, {});
+  const trail: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const it = p.st.items.i1;
+    if (it.state !== 'in_flight') break;
+    const r = p.move({ item: 'i1', verdict: it.step === 'code' ? 'verified' : 'failed' });
+    assert.ok(r.ok); trail.push(r.to);
+  }
+  // code(1) -> review(1) -> code(2) -> review(2) -> code(3) -> review(3) -> code would be the 4th entry: escalate
+  assert.deepEqual(trail, ['review', 'code', 'review', 'code', 'review', 'escalate']);
+  assert.equal(p.st.items.i1.attempts.code, 3);
+  assert.match(p.st.items.i1.reason ?? '', /attempts used up \(3\)/);
+});
+
+test('resolve answers an escalation: retry resets attempts, step:x jumps, skip ends the item', () => {
+  const p = drive(loop('escalate'));
+  p.move({ item: 'i1', verdict: 'partial' }); p.move({ item: 'i1', verdict: 'partial' });
+  assert.equal(p.st.items.i1.state, 'escalated');
+  assert.ok(!advance(p.st, { item: 'i1', verdict: 'verified' }, 9).ok);
+  assert.ok(!advance(p.st, { item: 'i1', resolve: 'step:zzz' }, 9).ok);
+  const full = advance(p.st, { item: 'i1', resolve: 'retry' }, 9); // i2 and i3 fill the pool of 2
+  assert.ok(!full.ok && /pool is full/.test(full.error));
+  p.move({ item: 'i2', verdict: 'verified' }); // i2 done: a slot is free
+  assert.ok(p.move({ item: 'i1', resolve: 'retry' }).ok);
+  assert.deepEqual([p.st.items.i1.state, p.st.items.i1.attempts], ['in_flight', { a: 1 }]);
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight], [0, 2]);
+  p.move({ item: 'i1', verdict: 'partial' }); p.move({ item: 'i1', verdict: 'partial' });
+  assert.ok(p.move({ item: 'i1', resolve: 'step:fb' }).ok);
+  assert.equal(p.st.items.i1.step, 'fb');
+  p.move({ item: 'i1', verdict: 'partial' }); // fb -> a (attempts reset to {fb:1} so a is fresh)
+  assert.equal(p.st.items.i1.step, 'a');
+  p.move({ item: 'i1', verdict: 'partial' }); p.move({ item: 'i1', verdict: 'partial' }); // a exhausted -> escalate
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.deepEqual([p.st.items.i1.state, p.st.counts.skipped, p.st.counts.escalated], ['skipped', 1, 0]);
+});
+
+const sigSpec = (extra = '') => spec(`source: {kind: counter}\ngoal: {done: 50}\npool: 5\n${extra}`.trimEnd());
+
+test('same_failure: the same signature on 3 items pauses the source once; items in flight go on', () => {
+  const p = drive(sigSpec());
+  assert.equal(p.st.counts.inFlight, 5);
+  const r1 = p.move({ item: 't-1', verdict: 'failed', signature: 'oom' });
+  const r2 = p.move({ item: 't-2', verdict: 'failed', signature: 'oom' });
+  assert.ok(r1.ok && r2.ok && r1.escalations.length === 1 && r2.escalations.length === 1); // only the item escalations
+  assert.equal(p.st.status, 'running');
+  p.move({ item: 't-3', verdict: 'failed', signature: 'other' });
+  const r3 = p.move({ item: 't-4', verdict: 'failed', signature: 'oom' });
+  assert.ok(r3.ok && r3.escalations.some((e) => /same failure on 3 items: oom/.test(e)));
+  assert.equal(p.st.status, 'paused');
+  assert.match(renderStatus(p.st), /\[paused: same failure/);
+  const n = p.st.counts.n;
+  p.fill();
+  assert.equal(p.st.counts.n, n, 'no new items while paused');
+  assert.ok(p.move({ item: 't-5', verdict: 'verified' }).ok, 'items in flight go on');
+  const again = p.move({ item: 't-6', resolve: 'retry' }); // not escalated: refused
+  assert.equal(again.ok, false);
+});
+
+test('same_failure: one item repeating a signature does not count, and the pause fires once', () => {
+  const p = drive(sigSpec('escalate: {same_failure: 2, open_escalations: 1}'));
+  p.move({ item: 't-1', verdict: 'partial', signature: 'x' }); // escalates; one open escalation: no refill, a slot stays free
+  const back = p.move({ item: 't-1', resolve: 'retry', signature: 'x' });
+  assert.ok(back.ok, 'the resolve went through');
+  assert.equal(back.ok && (back.events[0] as { signature?: string }).signature, 'x', 'a resolve keeps the signature it was given');
+  assert.deepEqual(p.st.signatures.x, ['t-1']);
+  assert.ok(p.move({ item: 't-1', verdict: 'failed', signature: 'x' }).ok); // the same item, the same signature again
+  assert.deepEqual(p.st.signatures.x, ['t-1']);
+  assert.equal(p.st.status, 'running');
+  p.move({ item: 't-2', verdict: 'failed', signature: 'x' });
+  assert.equal(p.st.status, 'paused');
+  const r = p.move({ item: 't-3', verdict: 'failed', signature: 'x' });
+  assert.ok(r.ok && r.events.every((e) => e.type !== 'pipeline_stopped'));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 5 }]);
+  assert.equal(p.st.status, 'running');
+});
+
+test('open_escalations: no new items while the cap of open escalations is reached', () => {
+  const p = drive(sigSpec('escalate: {open_escalations: 2}').replace('pool: 5', 'pool: 3'));
+  p.move({ item: 't-1', verdict: 'failed' });
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 3, 4], 'one escalation: the slot refilled');
+  p.move({ item: 't-2', verdict: 'failed' });
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [2, 2, 4], 'cap reached: no refill');
+  p.move({ item: 't-3', verdict: 'verified' }); p.move({ item: 't-3', verdict: 'verified' }); // t-3 done, a slot frees
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.n], [1, 4]);
+  p.move({ item: 't-1', resolve: 'retry' });
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 3, 5], 'resolved: new items again');
+});
+
+test('budget: notice at 80%, pause and escalate at 100%, nothing without a limit', () => {
+  const p = drive(sigSpec('budget_usd: 10'));
+  const r1 = p.move({ item: 't-1', verdict: 'verified', costUsd: 7 });
+  assert.ok(r1.ok && r1.notices.length === 0);
+  const r2 = p.move({ item: 't-2', verdict: 'verified', costUsd: 1.5 }); // 8.5 >= 8
+  assert.ok(r2.ok && r2.notices.length === 1 && /80%/.test(r2.notices[0]) && p.st.status === 'running');
+  const r3 = p.move({ item: 't-3', verdict: 'verified', costUsd: 0.2 });
+  assert.ok(r3.ok && r3.notices.length === 0, 'the notice comes once');
+  const r4 = p.move({ item: 't-4', verdict: 'verified', costUsd: 2 });
+  assert.ok(r4.ok && /^ESCALATE: budget/.test(r4.escalations[0]));
+  assert.equal(p.st.status, 'paused');
+  assert.equal(p.st.pauseNote, 'budget');
+  const free = drive(sigSpec());
+  const f = free.move({ item: 't-1', verdict: 'verified', costUsd: 1000 });
+  assert.ok(f.ok && f.notices.length === 0 && f.escalations.length === 0 && free.st.status === 'running');
+  assert.match(renderStatus(free.st), /· \$1000$/m);
+});
+
+test('budget pause: an item in flight gets no new step agent until resume', () => {
+  const p = drive(sigSpec('budget_usd: 10'));
+  p.move({ item: 't-1', verdict: 'verified' }); // t-1 now at step b
+  p.move({ item: 't-2', verdict: 'verified', costUsd: 11 });
+  assert.deepEqual([p.st.status, p.st.pauseNote], ['paused', 'budget']);
+  const spawned = p.st.spawned;
+  const r = p.move({ item: 't-3', verdict: 'verified' }); // a -> b would start an agent
+  assert.ok(r.ok && r.to === 'escalate' && /budget reached/.test(r.escalations[0]) && r.events.length === 1);
+  assert.equal(p.st.spawned, spawned);
+  assert.equal(p.st.pauseNote, 'budget', 'the pause note stays');
+  assert.ok(p.move({ item: 't-1', verdict: 'verified' }).ok, 'a move that ends the item needs no agent');
+  const retry = advance(p.st, { item: 't-3', resolve: 'retry' }, 9);
+  assert.ok(!retry.ok && /budget reached/.test(retry.error));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 5 }]);
+  const after = p.move({ item: 't-4', verdict: 'verified' });
+  assert.ok(after.ok && after.to === 'b', 'resume continues');
+});
+
+test('a stop that ends agents adds their known cost to the spend', () => {
+  const p = drive(sigSpec('budget_usd: 10'));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', costUsd: 4.5, at: 5 }]);
+  assert.equal(p.st.spendUsd, 4.5);
+  assert.deepEqual(reduce(p.events), p.st);
+});
+
+test('a jump over both thresholds in one move gives the 100% escalation only', () => {
+  const p = drive(sigSpec('budget_usd: 10'));
+  const r = p.move({ item: 't-1', verdict: 'verified', costUsd: 11 });
+  assert.ok(r.ok && r.notices.length === 0 && r.escalations.length === 1);
+});
+
+test('a resolve cannot push done + in progress past the goal: no goal stop with an agent still running', () => {
+  const p = drive(sigSpec().replace('done: 50', 'done: 2').replace('pool: 5', 'pool: 2'));
+  p.move({ item: 't-1', verdict: 'failed' }); // t-1 escalates, t-3 takes the slot
+  p.move({ item: 't-2', verdict: 'verified' }); p.move({ item: 't-2', verdict: 'verified' }); // done 1, t-3 in progress
+  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.counts.escalated], [1, 1, 1]);
+  const r = advance(p.st, { item: 't-1', resolve: 'retry' }, 9);
+  assert.ok(!r.ok && /goal of 2 is covered/.test(r.error));
+  assert.ok(advance(p.st, { item: 't-1', resolve: 'skip' }, 9).ok, 'skip is always allowed');
+  p.move({ item: 't-3', verdict: 'verified' }); p.move({ item: 't-3', verdict: 'verified' });
+  assert.deepEqual([p.st.status, p.st.counts.done, p.st.counts.inFlight], ['done', 2, 0]);
+});
+
+test('refill never goes above pool and never past goal.done', () => {
+  const p = drive(sigSpec().replace('done: 50', 'done: 3').replace('pool: 5', 'pool: 2'));
+  const done = (id: string) => { p.move({ item: id, verdict: 'verified' }); p.move({ item: id, verdict: 'verified' }); };
+  assert.equal(p.st.counts.inFlight, 2);
+  done('t-1');
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.n], [2, 3]);
+  done('t-2');
+  // done 2 + inFlight 1 = 3 = goal: no fourth item
+  assert.deepEqual([p.st.counts.n, p.st.counts.inFlight, p.st.status], [3, 1, 'running']);
+  for (let i = 0; i < 20; i++) { assert.ok(p.st.counts.inFlight <= 2); p.fill(); }
+  assert.equal(p.st.counts.n, 3);
+});
+
+test('a skipped item does not count toward the goal, so the counter creates a replacement', () => {
+  const p = drive(sigSpec().replace('done: 50', 'done: 2').replace('pool: 5', 'pool: 1'));
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 't-1', from: 'a', to: 'skip', verdict: 'failed', attempt: 1, at: 9 }]);
+  p.fill();
+  assert.deepEqual([p.st.counts.skipped, p.st.counts.n, p.st.counts.inFlight], [1, 2, 1]);
+});
+
+test('goal done: N is reached: status done, reason goal', () => {
+  const p = drive(sigSpec().replace('done: 50', 'done: 2').replace('pool: 5', 'pool: 2'));
+  p.move({ item: 't-1', verdict: 'verified' }); // a -> b
+  p.move({ item: 't-1', verdict: 'verified' }); // b -> done
+  p.move({ item: 't-2', verdict: 'verified' }); p.move({ item: 't-2', verdict: 'verified' });
+  assert.deepEqual([p.st.status, p.st.counts.done], ['done', 2]);
+  assert.equal((p.events.at(-1) as { reason: string }).reason, 'goal');
+  assert.ok(!advance(p.st, { item: 't-3', verdict: 'verified' }, 99).ok, 'no move after the end');
+  assert.deepEqual(refill(p.st, 100).events, []);
+});
+
+test('goal done: all ends when the source is exhausted and the pool is empty', () => {
+  const p = drive(spec());
+  for (const id of ['i1', 'i2', 'i3']) { assert.equal(p.st.status, 'running'); p.move({ item: id, verdict: 'verified' }); p.move({ item: id, verdict: 'verified' }); }
+  assert.deepEqual([p.st.status, p.st.counts.done, p.st.counts.n, p.st.sourceExhausted], ['done', 3, 3, true]);
+});
+
+test('goal done: all waits for an open escalation instead of ending; ends after it resolves', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1'));
+  p.move({ item: 'i1', verdict: 'failed' });
+  assert.deepEqual([p.st.status, p.st.counts.escalated], ['running', 1]);
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.equal(p.st.status, 'done');
+});
+
+test('a numeric goal the source cannot reach ends as exhausted', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 5}\npool: 1'));
+  p.move({ item: 'i1', verdict: 'verified' }); p.move({ item: 'i1', verdict: 'verified' });
+  assert.equal((p.events.at(-1) as { reason: string }).reason, 'exhausted');
+});
+
+test('names that exist on every object (constructor, toString, __proto__) are plain ids, steps and signatures', () => {
+  const list = `source: {kind: list, items: [{id: constructor, title: A}, {id: toString, title: B}, {id: __proto__, title: C}]}\ngoal: {done: all}\npool: 3`;
+  const p = drive(spec(list));
+  assert.deepEqual(Object.keys(p.st.items), ['constructor', 'toString', '__proto__']);
+  assert.equal(p.st.counts.inFlight, 3);
+  assert.ok(p.move({ item: 'constructor', verdict: 'failed', signature: 'constructor' }).ok); // escalates, signature is a key like any
+  assert.ok(p.move({ item: '__proto__', verdict: 'failed', signature: '__proto__' }).ok);
+  assert.deepEqual(p.st.signatures.constructor, ['constructor']);
+  for (const t of ['constructor', 'toString', 'valueOf', '__proto__']) {
+    const r = advance(p.st, { item: 'constructor', resolve: `step:${t}` }, 9);
+    assert.ok(!r.ok && /unknown step/.test(r.error), t);
+  }
+  assert.ok(!addItem(p.st, { id: 'toString', title: 'again' }, 5).ok);
+  assert.deepEqual(reduce(p.events), p.st);
+});
+
+test('a duplicate item id is refused', () => {
+  const p = drive(spec().replace('pool: 2', 'pool: 3'));
+  const dup = addItem(p.st, { id: 'i1', title: 'again' }, 5);
+  assert.ok(!dup.ok && /already exists/.test(dup.error));
+  assert.ok(!addItem(p.st, { id: '', title: 'x' }, 5).ok);
+  assert.ok(!addItem(p.st, { id: 'x', title: 'x' }, 5).ok, 'pool 3 is full with i1 to i3');
+  p.move({ item: 'i1', verdict: 'failed' }); // i1 escalates and frees a slot
+  const fresh = addItem(p.st, { id: 'new', title: 'New thing' }, 5);
+  assert.ok(fresh.ok);
+  // a replayed duplicate event changes nothing
+  const before = JSON.stringify(p.st);
+  apply(p.st, { type: 'pipeline_item_added', pid: 't', item: { id: 'i1', title: 'x' }, branch: 'x', at: 1 });
+  assert.equal(JSON.stringify(p.st), before);
+});
+
+test('addItem checks pipeline status, pool and goal like refill does', () => {
+  const a = parse(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: 2}\npool: 3\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  const p = drive('', { spec: a });
+  assert.ok(addItem(p.st, { id: 'x1', title: 'x' }, 1).ok);
+  p.emit([{ type: 'pipeline_item_added', pid: 't', item: { id: 'x1', title: 'x' }, branch: 'b1', at: 1 }, { type: 'pipeline_item_added', pid: 't', item: { id: 'x2', title: 'x' }, branch: 'b2', at: 2 }]);
+  const goal = addItem(p.st, { id: 'x3', title: 'x' }, 3);
+  assert.ok(!goal.ok && /goal of 2 is covered/.test(goal.error), 'two in progress cover the goal of 2');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 4 }]);
+  const paused = addItem(p.st, { id: 'x4', title: 'x' }, 5);
+  assert.ok(!paused.ok && /is paused/.test(paused.error));
+  const full = drive(spec());
+  const r = addItem(full.st, { id: 'x5', title: 'x' }, 5);
+  assert.ok(!r.ok && /pool is full \(2 of 2\)/.test(r.error));
+});
+
+test('validation: duplicate ids in a list, on_exhausted done, odd paths and base', () => {
+  const items = (...ids: string[]) => `source: {kind: list, items: [${ids.map((i) => `{id: ${i}, title: T}`).join(', ')}]}\ngoal: {done: all}\npool: 1`;
+  assert.match(errs(spec(items('a', 'b', 'a'))), /source\.items\.2\.id: duplicate id "a"/);
+  assert.match(errs(spec(undefined, STEPS.replace('on: {verified: done}', 'on: {verified: done}\n    on_exhausted: done'))), /steps\.b\.on_exhausted: done is not allowed/);
+  for (const ok of ['skip', 'escalate', 'a']) assert.ok(parse(spec(undefined, STEPS.replace('on: {verified: done}', `on: {verified: done}\n    on_exhausted: ${ok}`))));
+  const top = (line: string) => spec().replace('version: 1', `version: 1\n${line}`);
+  for (const bad of ['reports_dir: relative/dir', 'reports_dir: "/tmp/a b"', 'reports_dir: "/tmp/$(x)"', 'reports_dir: /tmp/../etc']) assert.match(errs(top(bad)), /reports_dir/, bad);
+  assert.equal(parse(top('reports_dir: /home/u/notes/reports_1.x-y')).reports_dir, '/home/u/notes/reports_1.x-y');
+  for (const bad of ['base: -rf', 'base: "a b"', 'base: "a;b"', 'base: a..b', 'base: main.lock', 'base: ".hidden"']) assert.match(errs(top(bad)), /base/, bad);
+  assert.equal(parse(top('base: release/1.2')).base, 'release/1.2');
+  assert.match(errs(spec('source: {kind: list, file: rel.jsonl}\ngoal: {done: all}\npool: 1')), /source\.file: "rel\.jsonl" must be an absolute path/);
+  assert.match(errs(spec('source: {kind: list, file: "/tmp/x;y"}\ngoal: {done: all}\npool: 1')), /source\.file/);
+});
+
+test('titles with no ASCII letters do not all share one branch; the id or a counter tells them apart', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: ticket-7, title: "修正"}, {id: "チケット", title: "バグ"}, {id: "😀", title: "😀"}, {id: "x", title: "---"}]}\ngoal: {done: all}\npool: 4'));
+  assert.deepEqual(Object.values(p.st.items).map((i) => i.branch), ['hatari/ticket-7', 'hatari/item', 'hatari/item-2', 'hatari/x']);
+  assert.equal(itemSlug({ id: 'a', title: 'Fix the Login!' }), 'fix-the-login');
+});
+
+test('branch comes from the template and slug of the title; a clash adds -2', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: a, title: Fix the Login!}, {id: b, title: fix the login}]}\ngoal: {done: all}\npool: 2'));
+  assert.equal(p.st.items.a.branch, 'hatari/fix-the-login');
+  assert.equal(p.st.items.b.branch, 'hatari/fix-the-login-2');
+  assert.ok(!Object.values(p.st.items).some((i) => i.branch.startsWith('jarvis/')));
+});
+
+test('an agent source asks for intake while there is room, and adds nothing itself', () => {
+  const p = drive(tpl('tickets.yaml'));
+  assert.equal(p.st.counts.n, 0);
+  const r = refill(p.st, 5);
+  assert.deepEqual([r.intake, r.events.length], [true, 0]);
+  assert.ok(addItem(p.st, { id: 'P-1', title: 'one' }, 6).ok);
+});
+
+test('reduce(emitted events) equals the live state', () => {
+  const p = drive(spec());
+  p.move({ item: 'i1', verdict: 'verified', report: '/r/i1.md', costUsd: 0.5 });
+  p.move({ item: 'i2', verdict: 'failed', signature: 's' });
+  p.move({ item: 'i1', verdict: 'verified' });
+  p.move({ item: 'i2', resolve: 'retry' });
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 1 }, { type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 2 }]);
+  p.move({ item: 'i3', verdict: 'verified' });
+  assert.deepEqual(reduce(p.events), p.st);
+  assert.deepEqual(reduce(JSON.parse(JSON.stringify(p.events))), p.st, 'the same after a JSON round trip (the event log)');
+  assert.ok(p.events.length > 8);
+});
+
+test('reduce(emitted events) equals the live state across duplicate list entries, a signature pause and a budget pause', () => {
+  const s = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\nbudget_usd: 5\nescalate: {same_failure: 2, open_escalations: 3}'));
+  const row = (id: string) => ({ id, title: id });
+  s.source = { kind: 'list', items: [row('i1'), row('i1'), row('i2'), row('i3'), row('i2'), row('i4')] }; // forged past parse(): refill must skip the repeats
+  const p = drive('', { spec: s });
+  assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2']);
+  p.move({ item: 'i1', verdict: 'failed', signature: 'boom' });
+  const second = p.move({ item: 'i2', verdict: 'failed', signature: 'boom' }); // the second item with it: advance computes the pause from its next state
+  assert.ok(second.ok && second.events.some((e) => e.type === 'pipeline_stopped' && /same failure/.test(e.note ?? '')));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 1 }]);
+  assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2', 'i3']);
+  const spend = p.move({ item: 'i3', verdict: 'verified', costUsd: 6 }); // crosses the budget
+  assert.ok(spend.ok && spend.events.some((e) => e.type === 'pipeline_stopped' && e.reason === 'budget'));
+  assert.equal(p.st.status, 'paused');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 2 }]);
+  p.move({ item: 'i3', verdict: 'verified' });
+  assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2', 'i3', 'i4'], 'the repeats were skipped, the last entry added');
+  p.move({ item: 'i1', resolve: 'skip' });
+  p.move({ item: 'i2', resolve: 'step:b' });
+  p.move({ item: 'i2', verdict: 'verified' });
+  p.move({ item: 'i4', verdict: 'verified' }); p.move({ item: 'i4', verdict: 'verified' });
+  assert.equal(p.st.status, 'done');
+  assert.deepEqual(reduce(p.events), p.st);
+  assert.deepEqual(reduce(JSON.parse(JSON.stringify(p.events))), p.st);
+});
+
+test('renderStatus golden text: progress line and rows', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: P-1, title: One, link: "https://x.test/1"}, {id: P-2, title: Two}, {id: P-3, title: Three}, {id: P-4, title: Four}]}\ngoal: {done: all}\npool: 3\nbudget_usd: 80'));
+  p.move({ item: 'P-1', verdict: 'verified', report: '/r/p1-plan.md', costUsd: 12.4 });
+  p.move({ item: 'P-1', verdict: 'verified' }); // P-1 done
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'P-2', from: 'a', to: 'a', verdict: 'partial', attempt: 2, at: 1 }]);
+  p.move({ item: 'P-3', verdict: 'failed' }); // escalated
+  assert.equal(renderStatus(p.st), [
+    't: done 1 of all, in progress 2, retrying 1, escalated 1 · $12 of $80',
+    '| item | step | attempt | state | link |',
+    '|---|---|---|---|---|',
+    '| P-2 | a | 2/2 | retrying |  |',
+    '| P-3 | a | 1/2 | escalated |  |',
+    '| P-4 | a | 1/2 | running |  |',
+    '| P-1 | done | 1 | done | `/r/p1-plan.md` |',
+  ].join('\n'));
+});
+
+test('renderStatus caps rows and shows the item link when there is no report', () => {
+  const p = drive(sigSpec().replace('pool: 5', 'pool: 20').replace('done: 50', 'done: 100'));
+  for (let i = 1; i <= 7; i++) { p.move({ item: `t-${i}`, verdict: 'verified' }); p.move({ item: `t-${i}`, verdict: 'verified' }); }
+  const lines = renderStatus(p.st).split('\n');
+  assert.equal(lines.length, 1 + 2 + 25 + 1);
+  assert.equal(lines.filter((l) => / \| done \| \d \| done \|/.test(l)).length, 5);
+  assert.equal(lines.at(-1), '+ 2 more done');
+  assert.match(lines[0], /^t: done 7 of 100, in progress 20, retrying 0, escalated 0 · \$0\.00$/);
+  const q = drive(spec('source: {kind: list, items: [{id: "a|b", title: T, link: "http://l/x"}]}\ngoal: {done: all}\npool: 1'));
+  assert.match(renderStatus(q.st), /\| a\\\|b \| a \| 1\/2 \| running \| http:\/\/l\/x \|/);
+});
+
+test('renderStatus with as many active items as the row cap shows no finished row', () => {
+  const p = drive(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 20\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  for (let i = 0; i < 28; i++) p.emit([{ type: 'pipeline_item_added', pid: 't', item: { id: `x${i}`, title: `x${i}` }, branch: `b${i}`, at: i }]);
+  for (let i = 0; i < 3; i++) p.emit([{ type: 'pipeline_moved', pid: 't', item: `x${i}`, from: 'a', to: 'done', verdict: 'verified', attempt: 1, at: 50 + i }]);
+  assert.equal(p.st.counts.inFlight, 25);
+  const lines = renderStatus(p.st).split('\n');
+  assert.equal(lines.length, 1 + 2 + 25 + 1);
+  assert.ok(!lines.some((l) => /\| done \|/.test(l)), 'no finished row');
+  assert.equal(lines.at(-1), '+ 3 more done');
+});
+
+const PING = (goal: string, pool = 1, source = 'source: {kind: counter}') =>
+  `pipeline: t\nversion: 1\n${source}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n`;
+
+test('a runaway loop stops at the spawn cap (goal x 8), escalates the item and pauses the pipeline', () => {
+  const p = drive(PING('1'));
+  const trail: string[] = [];
+  for (let i = 0; i < 12 && p.st.items['t-1'].state === 'in_flight'; i++) {
+    const r = p.move({ item: 't-1', verdict: 'verified' });
+    assert.ok(r.ok); trail.push(r.to);
+    if (!r.ok) break;
+    if (r.to === 'escalate') assert.match(r.escalations[0], /^ESCALATE: t-1 \w spawn cap reached: 8 step agents started, limit 8/);
+  }
+  assert.equal(trail.length, 8, 'item added (1 agent) plus 7 moves, the 8th move is refused a new agent');
+  assert.equal(trail.at(-1), 'escalate');
+  assert.equal(p.st.spawned, 8);
+  assert.deepEqual([p.st.status, p.st.counts.escalated], ['paused', 1]);
+  assert.match(p.st.pauseNote ?? '', /^spawn cap reached/);
+  assert.match(renderStatus(p.st), /\[paused: spawn cap reached/);
+  const n = p.st.counts.n;
+  p.fill();
+  assert.equal(p.st.counts.n, n, 'no new items while paused');
+  const retry = advance(p.st, { item: 't-1', resolve: 'retry' }, 1);
+  assert.ok(!retry.ok && /spawn cap reached/.test(retry.error), 'a retry cannot start another agent past the cap');
+  assert.deepEqual(reduce(p.events), p.st);
+});
+
+test('the spawn cap for done: all is 20 per listed item; refill never adds an item past it', () => {
+  const list = (n: number) => `source: {kind: list, items: [${Array.from({ length: n }, (_, i) => `{id: i${i}, title: T${i}}`).join(', ')}]}`;
+  const p = drive(PING('all', 1, list(1)));
+  assert.equal(spawnLimit(p.st), 20);
+  for (let i = 0; i < 25 && p.st.items.i0.state === 'in_flight'; i++) p.move({ item: 'i0', verdict: 'verified' });
+  assert.equal(p.st.spawned, 20);
+  assert.equal(p.st.items.i0.state, 'escalated');
+  const q = drive(PING('all', 1, list(3)));
+  assert.equal(spawnLimit(q.st), 60);
+  const agent = parse(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 1\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  assert.equal(spawnLimit({ spec: agent } as PipelineState), 400);
+});
+
+test('refill pauses at the spawn cap instead of adding an item', () => {
+  const p = drive(PING('1', 5));
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 't-1', from: 'a', to: 'skip', verdict: 'failed', attempt: 1, at: 9 }]);
+  p.st.spawned = 8; // forged: the budget of agents is used up
+  p.fill();
+  assert.equal(p.st.status, 'paused');
+  assert.match(p.st.pauseNote ?? '', /spawn cap reached: 8 step agents/);
+});
+
+test('the live agent cap (pool x 10) counts step agents, not items, and refuses another one', () => {
+  const p = drive(PING('all', 1, 'source: {kind: agent, prompt: p}'));
+  const add = (i: number, agent?: string) => p.emit([{ type: 'pipeline_item_added', pid: 't', item: { id: `x${i}`, title: `x${i}` }, branch: `b${i}`, agent, at: i }]);
+  for (let i = 0; i < 11; i++) add(i, i === 10 ? undefined : `ag-${i}`); // an intake source can add past the pool: the cap is the backstop
+  assert.equal(p.st.counts.inFlight, 11);
+  const ok = p.move({ item: 'x1', verdict: 'verified', agent: 'ag-1', nextAgent: 'ag-1b' }); // 10 agents live, this one is replaced: still 10
+  assert.ok(ok.ok && ok.to === 'b');
+  add(11, 'ag-11'); // an 11th live agent
+  const r = p.move({ item: 'x0', verdict: 'verified', agent: 'ag-0' });
+  assert.ok(r.ok && r.to === 'escalate' && /live agent cap reached: limit 10/.test(r.escalations[0]));
+  assert.equal(p.st.status, 'paused');
+});
+
+test('stalled(): items in flight and no done for 6 hours; any done moves the mark; not for an ended pipeline', () => {
+  const p = drive(spec());
+  const t0 = p.st.progressAt, H = 3600_000;
+  assert.equal(stalled(p.st, t0 + 6 * H - 1), false);
+  assert.equal(stalled(p.st, t0 + 6 * H), true);
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'i1', from: 'b', to: 'done', verdict: 'verified', attempt: 1, at: t0 + 5 * H }]);
+  assert.equal(stalled(p.st, t0 + 6 * H), false);
+  assert.equal(stalled(p.st, t0 + 11 * H), true);
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'i2', from: 'a', to: 'skip', verdict: 'failed', attempt: 1, at: t0 + 6 * H }]);
+  assert.equal(p.st.progressAt, t0 + 5 * H, 'a skip is not progress');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 1 }]);
+  assert.equal(stalled(p.st, t0 + 99 * H), false);
+  assert.deepEqual(reduce(p.events), p.st);
+});
+
+// A spec with known line numbers: line 1 is `pipeline`, the steps start at line 8.
+const LINED = `pipeline: t
+version: 1
+source: {kind: list, items: [{id: i1, title: One}]}
+goal: {done: all}
+pool: 2
+start: a
+steps:
+  a:
+    prompt: do a
+    on: {verified: b, failed: escalate}
+  b:
+    prompt: do b
+    on: {verified: done}
+`;
+const at = (text: string, file = '/n/pipelines/t.yaml') => { try { parse(text, file); } catch (e) { return (e as PipelineSpecError).errors; } assert.fail('parse accepted the spec'); };
+
+test('parse positions: a YAML syntax error and every kind of schema error carry <file>:<line>:<col>: of the key', () => {
+  const syntax = at(LINED.replace('pool: 2', 'pool: [2'));
+  assert.equal(syntax.length, 1);
+  assert.match(syntax[0], /^\/n\/pipelines\/t\.yaml:\d+:\d+: /);
+  assert.equal(Number(syntax[0].split(':')[1]) >= 5, true, 'the line is where the bracket opens or later, not line 1');
+  const dup = at(LINED.replace('pool: 2', 'pool: 2\npool: 3'));
+  assert.match(dup[0], /^\/n\/pipelines\/t\.yaml:6:1: /); // duplicate key: the second one
+  assert.deepEqual(at(LINED.replace('pool: 2', 'pool: 0')), ['/n/pipelines/t.yaml:5:1: pool: Too small: expected number to be >=1']); // zod issue: the key line
+  assert.match(at(LINED.replace('on: {verified: b,', 'on: {verified: nowhere,'))[0], /^\/n\/pipelines\/t\.yaml:10:10: steps\.a\.on\.verified: unknown target "nowhere"$/); // graph check
+  assert.match(at(LINED.replace('prompt: do b\n    ', ''))[0], /^\/n\/pipelines\/t\.yaml:11:3: steps\.b\.prompt: an agent step needs a prompt$/); // a missing key points at its parent
+  assert.match(at(LINED.replace('prompt: do a', 'prompt: do a\n    colour: red'))[0], /^\/n\/pipelines\/t\.yaml:10:5: steps\.a: Unrecognized key: "colour"$/); // an unknown key: its own line
+  assert.match(at(LINED.replace('start: a', 'start: zzz'))[0], /^\/n\/pipelines\/t\.yaml:6:1: start: unknown step "zzz"$/);
+  assert.match(at('')[0], /^\/n\/pipelines\/t\.yaml:1:1: \(spec\): /);
+  assert.match(at(LINED.replace('pool: 2', 'pool: 0'), '/other.yaml')[0], /^\/other\.yaml:5:1: /);
+  assert.match(errs(LINED.replace('pool: 2', 'pool: 0')), /^5:1: pool: /m); // no file: the position alone
+});
+
+// ---- agent and counter sources ----
+const AGENT = (goal = 'all', pool = 2) => `pipeline: t\nversion: 1\nsource: {kind: agent, prompt: "next, not {{seen}}"}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps: {a: {prompt: x}}\n`;
+// An intake agent starts when refill asks for it; the caller records it with a pipeline_source event.
+function intakeDrive(goal = 'all', pool = 2) {
+  const p = drive(AGENT(goal, pool));
+  const ask = (agent: string) => { const r = refill(p.st, 50); p.emit(r.events); if (r.intake) p.emit([{ type: 'pipeline_source', pid: 't', agent, at: 51 }]); return r.intake; };
+  const report = (m: Parameters<typeof intake>[1]) => { const r = intake(p.st, m, 60); if (r.ok) p.emit(r.events); return r; };
+  return { p, ask, report };
+}
+
+test('intake: an item is added, a repeated id is refused and the intake agent stays bound; exhausted ends the source', () => {
+  const { p, ask, report } = intakeDrive();
+  assert.equal(ask('in-1'), true);
+  assert.equal(ask('in-1'), false, 'one intake agent at a time');
+  assert.deepEqual([p.st.intake, p.st.spawned], ['in-1', 1]);
+  assert.ok(report({ agent: 'in-1', verdict: 'verified', item: { id: 'P-1', title: 'one' } }).ok);
+  assert.deepEqual([p.st.intake, Object.keys(p.st.items), p.st.counts.inFlight], [undefined, ['P-1'], 1]);
+  assert.equal(ask('in-2'), true);
+  const dup = report({ agent: 'in-2', verdict: 'verified', item: { id: 'P-1', title: 'again' } });
+  assert.ok(!dup.ok && /item "P-1" already exists.*still waiting: answer verdict partial/.test(dup.error));
+  assert.equal(p.st.intake, 'in-2');
+  assert.ok(report({ agent: 'in-2', verdict: 'verified', item: { id: 'P-2', title: 'two' } }).ok);
+  assert.equal(p.st.counts.inFlight, 2);
+  assert.equal(ask('in-3'), false, 'pool is full');
+});
+
+test('intake: exhausted is kept by every later event and the pipeline ends only when the items in flight are done', () => {
+  const p = drive(AGENT().replace('steps: {a: {prompt: x}}', 'steps: {a: {prompt: x, on: {verified: done}}}'));
+  const go = (agent: string, m: Parameters<typeof intake>[1]) => { const r = refill(p.st, 50); p.emit(r.events); assert.ok(r.intake); p.emit([{ type: 'pipeline_source', pid: 't', agent, at: 51 }]); const x = intake(p.st, { agent, ...m }, 60); assert.ok(x.ok, x.ok ? '' : x.error); p.emit(x.events); };
+  go('in-1', { verdict: 'verified', item: { id: 'P-1', title: 'one' } });
+  go('in-2', { verdict: 'verified', item: { id: 'P-2', title: 'two' } });
+  p.emit(refill(p.st, 61).events);
+  const r = refill(p.st, 62); // the pool is full: no third fetch
+  assert.equal(r.intake, false);
+  p.move({ item: 'P-1', verdict: 'verified' }); // a slot frees: the third intake starts
+  assert.equal(p.st.intake, undefined);
+  p.emit([{ type: 'pipeline_source', pid: 't', agent: 'in-3', at: 70 }]);
+  const ex = intake(p.st, { agent: 'in-3', verdict: 'verified', exhausted: true }, 71);
+  assert.ok(ex.ok);
+  p.emit(ex.events);
+  assert.equal(p.st.sourceExhausted, true);
+  p.emit(refill(p.st, 72).events);
+  assert.equal(p.st.status, 'running', 'P-2 is still in flight');
+  // events of every other kind recompute the flags: the exhausted flag of an agent source must survive them
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 73 }, { type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 74 }]);
+  assert.equal(p.st.sourceExhausted, true);
+  p.move({ item: 'P-2', verdict: 'verified' });
+  assert.equal(p.st.status, 'done');
+  assert.equal(p.events.filter((e) => e.type === 'pipeline_stopped' && e.reason === 'goal').length, 1);
+  assert.deepEqual(reduce(p.events), p.st, 'reduce(events) keeps the source state');
+  assert.equal(reduce(p.events).sourceExhausted, true);
+});
+
+test('intake: wrong agent, no agent, both or neither of item and exhausted, a verdict other than verified with an item, and a non-agent source are refused', () => {
+  const { p, ask } = intakeDrive();
+  assert.ok(!intake(p.st, { verdict: 'partial' }, 1).ok, 'no intake agent at work');
+  ask('in-1');
+  const err = (m: Parameters<typeof intake>[1]) => { const r = intake(p.st, m, 60); assert.ok(!r.ok); return r.ok ? '' : r.error; };
+  assert.match(err({ verdict: 'partial' }), /agent is required: the intake agent is in-1/);
+  assert.match(err({ agent: 'zz', verdict: 'partial' }), /agent zz is not the intake agent/);
+  assert.match(err({ agent: 'in-1' }), /verdict must be one of/);
+  assert.match(err({ agent: 'in-1', verdict: 'verified' }), /exactly one of new_item or exhausted/);
+  assert.match(err({ agent: 'in-1', verdict: 'verified', exhausted: true, item: { id: 'a', title: 'a' } }), /exactly one of/);
+  assert.match(err({ agent: 'in-1', verdict: 'failed', exhausted: true }), /takes no item/);
+  assert.match(err({ agent: 'in-1', verdict: 'verified', item: { id: '', title: 'a' } }), /item: id/);
+  assert.equal(p.st.intake, 'in-1', 'every refusal leaves the intake agent bound');
+  const c = drive(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 2'));
+  const r = intake(c.st, { agent: 'x', verdict: 'verified', exhausted: true }, 1);
+  assert.ok(!r.ok && /counter source, which has no intake agent/.test(r.error));
+});
+
+test('intake: partial asks for another fetch, failed pauses the pipeline, a report while paused drops its item, the cost of the intake agent is counted', () => {
+  const { p, ask, report } = intakeDrive();
+  ask('in-1');
+  const r = intake(p.st, { agent: 'in-1', verdict: 'partial', costUsd: 0.25 }, 60);
+  assert.ok(r.ok); p.emit(r.events);
+  assert.deepEqual([p.st.intake, p.st.spendUsd, p.st.status], [undefined, 0.25, 'running']);
+  assert.equal(ask('in-2'), true, 'the next refill starts another intake agent');
+  const f = report({ agent: 'in-2', verdict: 'failed' });
+  assert.ok(f.ok && f.escalations[0].startsWith('ESCALATE: the intake agent failed'));
+  assert.deepEqual([p.st.status, p.st.intake], ['paused', undefined]);
+  assert.equal(ask('in-x'), false, 'no fetch while paused');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 70 }]);
+  assert.equal(ask('in-3'), true);
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 71 }]);
+  const late = report({ agent: 'in-3', verdict: 'verified', item: { id: 'P-9', title: 'late' } });
+  assert.ok(late.ok && /not taken/.test(late.note));
+  assert.deepEqual([Object.keys(p.st.items), p.st.intake], [[], undefined], 'the item is fetched again after a resume, not lost to a half state');
+});
+
+test('counter source: done 3 with pool 2 creates exactly 3 items, ids <pipeline>-<n>, then ends', () => {
+  const p = drive(spec('source: {kind: counter, title: "attempt {{n}}"}\ngoal: {done: 3}\npool: 2'));
+  assert.deepEqual(Object.keys(p.st.items), ['t-1', 't-2']);
+  assert.equal(p.st.items['t-2'].item.title, 'attempt 2');
+  p.move({ item: 't-1', verdict: 'verified' }); p.move({ item: 't-1', verdict: 'verified' });
+  assert.deepEqual(Object.keys(p.st.items), ['t-1', 't-2', 't-3'], 'a freed slot refills');
+  p.move({ item: 't-2', verdict: 'verified' }); p.move({ item: 't-2', verdict: 'verified' });
+  assert.deepEqual(Object.keys(p.st.items), ['t-1', 't-2', 't-3'], 'never past the goal');
+  p.move({ item: 't-3', verdict: 'verified' }); p.move({ item: 't-3', verdict: 'verified' });
+  assert.deepEqual([p.st.status, p.st.counts.done, Object.keys(p.st.items).length], ['done', 3, 3]);
+});
+
+test('status text of an agent source names the fetch and the end of the source', () => {
+  const { p, ask, report } = intakeDrive();
+  ask('in-1');
+  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, fetching the next item · /);
+  report({ agent: 'in-1', verdict: 'verified', exhausted: true });
+  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, no more items · /);
+});
+
+test('externalVerdict: done is verified, failed and stopped are failed, anything else suggests nothing', () => {
+  assert.deepEqual(['done', 'failed', 'stopped', 'running', 'queued', 'waiting', 'unknown', ''].map(externalVerdict), ['verified', 'failed', 'failed', undefined, undefined, undefined, undefined, undefined]);
+});
+
+test('a watch step starts no agent: it counts no spawn; the move out needs the bound ref; failed loops back until the attempts are used', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1', 'start: a\nsteps:\n  a:\n    prompt: do a\n    max_attempts: 5\n    on: {verified: w}\n  w:\n    kind: watch\n    status_source: ci\n    max_attempts: 2\n    on: {verified: done, failed: a}\n'));
+  assert.equal(p.st.spawned, 1);
+  assert.equal(p.move({ item: 'i1', verdict: 'verified', ref: 'CI-1' }).ok, true);
+  assert.equal(p.st.spawned, 1, 'entering the watch step started no agent');
+  assert.deepEqual([p.st.items.i1.step, p.st.items.i1.agent, p.st.items.i1.ref], ['w', undefined, 'CI-1']);
+  const bad = (m: Partial<Move>) => { const r = advance(p.st, { item: 'i1', verdict: 'verified', ...m }, 9000); assert.equal(r.ok, false); return (r as { error: string }).error; };
+  assert.match(bad({}), /^ref is required: item i1 waits on external id "CI-1" \(step w\)/);
+  assert.match(bad({ ref: 'CI-2' }), /^ref "CI-2" is not bound to item i1 \(bound: "CI-1"\)/);
+  assert.match(bad({ ref: 'CI-1', verdict: undefined, retry: true }), /not an agent step/);
+  assert.equal(p.move({ item: 'i1', verdict: 'failed', ref: 'CI-1' }).ok, true); // failed loops back to a (the next agent starts)
+  assert.equal(p.st.items.i1.step, 'a');
+  assert.equal(p.st.spawned, 2, 'the agent step a started again');
+  p.move({ item: 'i1', verdict: 'verified', agent: undefined, ref: 'CI-3' });
+  assert.deepEqual([p.st.items.i1.step, p.st.items.i1.ref], ['w', 'CI-3']);
+  assert.equal(p.st.spawned, 2);
+  assert.equal(p.move({ item: 'i1', verdict: 'verified', ref: 'CI-3' }).ok, true);
+  assert.equal(p.st.status, 'done');
+});
+
+test('a watch step ignores the live agent cap and the spawn cap that block an agent step', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 1}\npool: 1', 'start: a\nsteps:\n  a:\n    prompt: do a\n    max_attempts: 20\n    on: {verified: w}\n  w:\n    kind: watch\n    status_source: ci\n    max_attempts: 20\n    on: {failed: a, verified: done}\n'));
+  // goal 1: at most 8 agents in all. Seven loops through a and w use 7 more; the watch steps in between cost none.
+  for (let i = 0; i < 7; i++) { p.move({ item: 'i1', verdict: 'verified', ref: `R${i}` }); assert.equal(p.move({ item: 'i1', verdict: 'failed', ref: `R${i}` }).ok, true); }
+  assert.equal(p.st.spawned, 8);
+  p.move({ item: 'i1', verdict: 'verified', ref: 'R7' }); // into w: no agent, so the cap does not stop it
+  assert.equal(p.st.items.i1.step, 'w');
+  assert.equal(p.st.items.i1.state, 'in_flight');
+  assert.equal(p.move({ item: 'i1', verdict: 'verified', ref: 'R7' }).ok, true);
+  assert.equal(p.st.status, 'done');
+});
+
+test('panelRows golden: group row, items in flight, retrying, escalated, done and skipped; nothing without items', () => {
+  assert.deepEqual(panelRows([drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st]), [], 'a pipeline without items adds no row');
+  const p = drive(spec('source: {kind: list, items: [{id: P-1, title: One, link: "https://x.test/1"}, {id: P-2, title: Two, link: "javascript:alert(1)"}, {id: P-3, title: Three}, {id: P-4, title: Four}]}\ngoal: {done: 5}\npool: 3\nbudget_usd: 80'));
+  p.move({ item: 'P-1', verdict: 'verified', costUsd: 12.4 });
+  p.move({ item: 'P-1', verdict: 'verified' }); // P-1 done
+  p.emit([{ type: 'pipeline_moved', pid: 't', item: 'P-2', from: 'a', to: 'a', verdict: 'partial', attempt: 2, at: 1 }]);
+  p.move({ item: 'P-3', verdict: 'failed' }); // escalated
+  p.st.items['P-4'].agent = 'ag-4';
+  const rows = panelRows([p.st]);
+  const g = rows.find((r) => r.id === 't')!;
+  assert.deepEqual(g, { id: 't', source: '@pipelines', state: 'waiting', detail: 'in progress 2 · retrying 1 · escalated 1', progress: { done: 1, total: 5 }, costUsd: 12.4 });
+  const by = (id: string) => rows.find((r) => r.id === `t/${id}`)!;
+  const base = { source: '@pipelines', parent: '@pipelines:t' };
+  assert.deepEqual(by('P-2'), { ...base, id: 't/P-2', label: 'Two', state: 'running', step: 'a', detail: 'attempt 2/2', changedAt: '1970-01-01T00:00:00.001Z' }, 'retrying: attempt 2, a javascript: link is dropped');
+  assert.deepEqual(by('P-3'), { ...base, id: 't/P-3', label: 'Three', state: 'waiting', step: 'a', detail: 'attempt 1/2', error: 'escalated: step a verdict failed: no transition', changedAt: by('P-3').changedAt });
+  assert.deepEqual(by('P-4'), { ...base, id: 't/P-4', label: 'Four', state: 'running', step: 'a', detail: 'attempt 1/2', agent: 'ag-4' });
+  const done = by('P-1');
+  assert.deepEqual([done.state, done.step, done.detail, done.link, done.agent, !!done.finishedAt], ['done', 'done', undefined, 'https://x.test/1', undefined, true]);
+  p.move({ item: 'P-3', resolve: 'skip' });
+  assert.deepEqual([panelRows([p.st]).find((r) => r.id === 't/P-3')!.state, panelRows([p.st]).find((r) => r.id === 't/P-3')!.step], ['stopped', 'skipped']);
+  p.st.items['P-4'].agent = undefined;
+  assert.equal(JSON.stringify(panelRows([p.st])), JSON.stringify(panelRows([reduce(p.events)])), 'rebuilt from the events alone');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', note: 'budget', at: 9 }]);
+  assert.deepEqual([panelRows([p.st])[0].state, panelRows([p.st])[0].detail], ['waiting', 'paused: budget · in progress 2 · retrying 1']);
+});
+
+test('panelRows keeps the items in flight and the last 10 finished of a long pipeline', () => {
+  const p = drive(sigSpec().replace('pool: 5', 'pool: 20').replace('done: 50', 'done: 100'));
+  for (let i = 1; i <= 15; i++) { p.move({ item: `t-${i}`, verdict: 'verified' }); p.move({ item: `t-${i}`, verdict: 'verified' }); }
+  const rows = panelRows([p.st]);
+  assert.equal(rows.filter((r) => r.state === 'done').length, 10);
+  assert.equal(rows.filter((r) => r.parent && r.state === 'running').length, 20);
+  assert.equal(rows[0].progress?.done, 15);
+});
+
+test('panelRows: items of a stopped or done pipeline show as stopped with no agent, no escalation and nothing running', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 3'));
+  p.move({ item: 'i3', verdict: 'failed' }); // escalated
+  p.st.items.i1.agent = 'ag-1';
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
+  const rows = panelRows([p.st]);
+  assert.deepEqual(rows.map((r) => [r.id, r.state]), [['t', 'stopped'], ['t/i1', 'stopped'], ['t/i2', 'stopped'], ['t/i3', 'stopped']]);
+  assert.deepEqual(rows.filter((r) => r.agent || r.error), []);
+  assert.equal(rows[0].detail, '');
+});
+
+test('panelRows: only the last 5 ended pipelines stay, running ones always', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1'));
+  const mk = (pid: string, status: 'running' | 'stopped') => ({ ...structuredClone(p.st), pid, status });
+  const all = [mk('p1', 'stopped'), mk('p2', 'running'), ...['p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map((x) => mk(x, 'stopped'))];
+  assert.deepEqual(panelRows(all).filter((r) => !r.parent).map((r) => r.id), ['p2', 'p4', 'p5', 'p6', 'p7', 'p8']);
+});
+
+test('panelRows: an item whose agent a restart cut off says so', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2'));
+  p.st.items.i1.agent = 'ag-1'; p.st.items.i2.agent = 'ag-2';
+  const by = (rows: ReturnType<typeof panelRows>, id: string) => rows.find((r) => r.id === `t/${id}`)!.detail;
+  assert.deepEqual([by(panelRows([p.st], (id) => id === 'ag-1'), 'i1'), by(panelRows([p.st], (id) => id === 'ag-1'), 'i2')], ['interrupted by a restart · attempt 1/2', 'attempt 1/2']);
+  assert.equal(by(panelRows([p.st]), 'i1'), 'attempt 1/2');
+});
