@@ -1,0 +1,33 @@
+pipeline: migrate
+version: 1
+source:
+  kind: list
+  items:
+    - {id: auth, title: auth module}
+    - {id: billing, title: billing module}
+    - {id: search, title: search module}
+goal: {done: all}
+pool: 3
+branch: "hatari/migrate-{{item.slug}}"
+start: migrate
+steps:
+  migrate:
+    agent: {name: migrate, model: sonnet, effort: medium}
+    prompt: |
+      Migrate {{item.title}} to the new HTTP client (docs/MIGRATION.md) on {{branch}}. Commit there,
+      never push. Start CI for this commit with the project's local CI script and report `REF: <ci id>`.
+    on: {verified: ci, partial: migrate, failed: escalate}
+  ci:
+    kind: watch
+    status_source: ci
+    on: {verified: review, failed: fix}
+  fix:
+    agent: {name: fix, model: sonnet, effort: medium}
+    prompt: |
+      CI {{ref}} failed for {{item.title}}. Read the log, fix on {{branch}}, start CI again, `REF: <id>`.
+    on: {verified: ci, partial: fix, failed: escalate}
+    max_attempts: 3
+  review:
+    agent: {name: review, model: opus, effort: medium}
+    prompt: Independent review of {{branch}} against main for {{item.title}}. Change no code.
+    on: {verified: done, partial: fix, failed: escalate}
