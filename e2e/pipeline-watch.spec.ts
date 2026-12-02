@@ -128,8 +128,8 @@ steps:
   expect(await advance('x3', { verdict: 'verified', agent: agent('x3') })).toMatch(/step wait waits on an external status: pass ref/);
   expect(inflight(events(ws), 'go').get('x3')!.step).toBe('go');
   src.set('a1', { state: 'running' }); src.set('a2', { state: 'running' });
-  expect(await advance('x1', { verdict: 'verified', agent: agent('x1'), ref: 'a1' })).toBe('ok: x1 go -> wait');
-  expect(await advance('x2', { verdict: 'verified', agent: agent('x2'), ref: 'a2' })).toBe('ok: x2 go -> wait');
+  expect(await advance('x1', { verdict: 'verified', agent: agent('x1'), ref: 'a1' })).toMatch(/^ok: x1 go -> wait\n/);
+  expect(await advance('x2', { verdict: 'verified', agent: agent('x2'), ref: 'a2' })).toMatch(/^ok: x2 go -> wait\n/);
   expect(await advance('x3', { verdict: 'verified', agent: agent('x3'), ref: 'a1' })).toMatch(/ref "a1" is already waited on by item "x1"/); // one id, one item
   // the ids are rows of the jobs panel, labelled with the item
   await expect.poll(async () => (await jobRows(page, ws)).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}:${r.label}`).sort()).toEqual(['a1:running:one', 'a2:running:two']);

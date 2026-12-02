@@ -660,7 +660,7 @@ test('watch: entering a watch step starts no agent, watches the ref and binds it
   p.start({ spec: write(WATCH) });
   assert.deepEqual(checked, ['ci']);
   const n = spawned.length;
-  assert.match(toWatch(p), /^ok: i1 a -> w$/); // no agent in the result
+  assert.match(toWatch(p), /^ok: i1 a -> w\nNo reply/); // no agent in the result
   assert.equal(spawned.length, n, 'a watch step spawns nothing');
   assert.deepEqual(watched, [['ci', 'CI-1', 'One']]);
   const ev = log.at(-1) as { type: string; to: string; ref?: string; agent?: string };
@@ -846,4 +846,20 @@ test('chat: a reload that pauses the pipeline on a failed spawn, or ends it beca
   assert.equal(notices.length, 1, 'plain moves and a resume say nothing');
   p.start({ pid: 'demo', reload: true });
   assert.match(notices.at(-1) ?? '', /^pipeline demo finished: 1 done, 0 skipped, \d escalated$/);
+});
+
+test('the arbiter rule forbids text after pipeline_advance and a plain result ends with the quiet line', async () => {
+  const { PIPELINE_RULES, QUIET } = await import('../src/pipeline-wiring.ts');
+  assert.match(PIPELINE_RULES, /After a pipeline_advance call write NO text to the user/);
+  const { p } = setup();
+  p.start({ spec: write() });
+  assert.ok(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }).endsWith(QUIET));
+});
+
+test('agent source: a plain intake result ends with the quiet line', async () => {
+  const { QUIET } = await import('../src/pipeline-wiring.ts');
+  const { p, spawned } = setup();
+  p.start({ spec: write(INTAKE) });
+  const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
+  assert.ok(out.endsWith(QUIET));
 });
