@@ -989,3 +989,23 @@ test('reuse: parked agents count toward the live cap', () => {
   assert.equal(capHit(st, 1, 0), undefined);
   assert.equal(capHit({ ...st, spec: { ...st.spec, pool: 1 } }, 10 - live - parkedCount(st) + 1) !== undefined, true);
 });
+
+test('reuse: a parked candidate means no new agent starts, so the spawn cap does not count it (advance and refill)', () => {
+  let st = started();
+  st = apply(st, added('i1', 'ag-1'));
+  st.spawned = spawnLimit(st); // every start used
+  const m: Move = { item: 'i1', verdict: 'verified', agent: 'ag-1' };
+  const hit = advance(st, m, 9);
+  assert.ok(hit.ok && hit.to === 'escalate', 'a new agent would pass the cap');
+  const free = advance(st, { ...m, reusable: (step) => step === 'b' }, 9);
+  assert.ok(free.ok && free.to === 'b');
+  // refill: an item at the start step
+  const base = started();
+  base.spawned = spawnLimit(base);
+  assert.match(refill(base, 9).events.map((e) => (e.type === 'pipeline_stopped' ? e.note : '')).join(''), /spawn cap reached/);
+  const r = refill(base, 9, undefined, (step) => step === 'a');
+  assert.deepEqual(r.events.map((e) => e.type), ['pipeline_item_added', 'pipeline_item_added']);
+  // the same step again is never reusable: a fresh agent
+  const again = advance(st, { item: 'i1', verdict: 'failed', agent: 'ag-1', reusable: () => true }, 9);
+  assert.ok(again.ok);
+});

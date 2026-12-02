@@ -115,13 +115,20 @@ export function createPipelines(d: PipelineDeps) {
     return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), model: src.agent?.model, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
   }
 
+  const fits = (i: NonNullable<ReturnType<NonNullable<PipelineDeps['agentInfo']>>>, sp: { model?: string; effort?: string }) => !!d.send && i.idle && (!sp.model || i.model === sp.model) && (!sp.effort || i.effort === sp.effort);
+  // True when an idle parked agent that fits could take the item at the step: no new agent would start.
+  const reusable = (st: PipelineState, step: string, item: string) => { const a = st.spec.steps[step]?.agent; return pick(st, step, item).some((id) => { const i = d.agentInfo?.(id); return !!i && fits(i, a ?? {}); }); };
+  // Parked agents the user stopped or deleted leave the pool at once, so they hold no slot.
+  function sweep() {
+    for (const st of states.values()) release(st, Object.values(st.parked).flat().filter((id) => !d.agentInfo?.(id)), 'rotated');
+  }
   // The agent for an item at a step: a parked one of the step's pool when one fits (idle, same model and effort), else a new one. A parked agent that is gone or stopped is dropped from the pool.
   function begin(st: PipelineState, item: string, sp: StepSpawn, step: string): string {
     for (const id of pick(st, step, item)) {
       const i = d.agentInfo?.(id);
       if (!i) { release(st, [id], 'rotated'); continue; }
-      if (!d.send || !i.idle || (sp.model && i.model !== sp.model) || (sp.effort && i.effort !== sp.effort)) continue;
-      try { d.send(id, `New item. The previous item is closed: do not continue it and leave its files alone. Work only in ${i.cwd || 'your working directory'}.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
+      if (!fits(i, sp)) continue;
+      try { d.send?.(id, `New item. The previous item is closed: do not continue it and leave its files alone. Work only in ${i.cwd || 'your working directory'}.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
     }
     return d.spawn(sp);
   }
@@ -136,7 +143,8 @@ export function createPipelines(d: PipelineDeps) {
   // Fills free slots and ends the pipeline at its goal. A new item is added only after its first step agent started.
   function settle(pid: string): string[] {
     const st = get(pid), notes: string[] = [];
-    const r = refill(st, now(), taken);
+    sweep();
+    const r = refill(st, now(), taken, (step, item) => reusable(st, step, item));
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
         try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) {
@@ -308,7 +316,8 @@ export function createPipelines(d: PipelineDeps) {
     advance(a: { pipeline: string; item: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
       if (a.item === SOURCE) return advanceSource(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
-      const move = { item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
+      sweep();
+      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead.
       let collectNote: string | undefined;
@@ -324,14 +333,14 @@ export function createPipelines(d: PipelineDeps) {
         else {
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
-          ev.agent = a.retry || a.resolve ? d.spawn(sp) : begin(st, a.item, sp, r.to); // a retry or a resolved escalation starts a fresh agent
+          ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
         }
       }
-      // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
+      // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry or an escalation, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
       let rotated: string | undefined;
       if (prev && it && !a.retry && !a.resolve && reuseOf(st.spec.steps[it.step])) {
         const i = d.agentInfo?.(prev), ends = (r.to === 'done' || r.to === 'skip') && st.spec.steps[it.step].workdir === 'item';
-        if (i?.idle && !ends && r.to !== it.step) { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; }
+        if (i?.idle && !ends && r.to !== it.step && r.to !== 'escalate') { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; }
       }
       commit(r.events);
       if (prev && rotated) commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: prev, reason: 'rotated', at: now() }]);
@@ -381,8 +390,11 @@ export function createPipelines(d: PipelineDeps) {
 
     tick,
 
-    // True for an agent the pipeline reuses: one that waits in a pool, or works an item at a step with reuse. Its context and spend are bounded by the reuse limits, so the generic alerts stay quiet.
-    managed: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id)) || Object.values(st.items).some((i) => i.state === 'in_flight' && i.agent === id && reuseOf(st.spec.steps[i.step]))),
+    // True for an agent that waits in a pool: it belongs to the server, and send_to_agent refuses it.
+    parked: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id))),
+    // True for an agent that was parked or works a later item at a step with reuse: the reuse limits bound its context and spend, so the generic alerts stay quiet. Not for an agent on its first item.
+    managed: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id)) || (servedBy(st, id).length > 1 && Object.values(st.items).some((i) => i.state === 'in_flight' && i.agent === id && reuseOf(st.spec.steps[i.step])))),
+    sweep,
 
     externalLine,
     // True while an item waits on this external id: its final status reaches the arbiter whatever the status source's notify setting says.

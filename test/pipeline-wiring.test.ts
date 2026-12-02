@@ -997,3 +997,52 @@ test('reuse: the arbiter rule says parked agents belong to the server', async ()
   const { PIPELINE_RULES } = await import('../src/pipeline-wiring.ts');
   assert.match(PIPELINE_RULES, /never send_to_agent to an agent that waits in a pipeline pool/);
 });
+
+test('reuse: a step that runs again after it failed gets a fresh agent, not a parked one', () => {
+  const { p, spawned, sent, moves } = reuseSetup();
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // ag-1 parks
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' }); // failed -> a again
+  const m = moves().at(-1)!;
+  assert.deepEqual([m.item, m.to, m.agent, sent.length], ['i2', 'a', 'ag-4', 0]);
+  assert.equal(spawned.at(-1)?.id, 'ag-4');
+  assert.equal(p.parked('ag-1'), true, 'ag-1 stays in the pool');
+});
+
+test('reuse: a move to escalate does not park the agent', () => {
+  const { p, stopped, moves, released } = reuseSetup();
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' }); // no transition: escalate
+  assert.deepEqual([moves()[0].to, moves()[0].parked, stopped, released().length], ['escalate', undefined, ['ag-1'], 0]);
+  assert.equal(p.parked('ag-1'), false);
+});
+
+test('reuse: an agent the user stopped or deleted leaves the pool at once', () => {
+  const gone = new Set<string>();
+  const { p, released, stopped, bound, spawned } = reuseSetup(REUSE(), { agentInfo: (id) => (gone.has(id) ? undefined : { idle: true, tokens: 1, costUsd: 0, model: 'haiku', cwd: '/empty' }) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(p.parked('ag-1'), true);
+  gone.add('ag-1');
+  p.sweep();
+  assert.equal(p.parked('ag-1'), false);
+  assert.deepEqual(released().map((r) => [r.agent, r.reason]), [['ag-1', 'rotated']]);
+  assert.ok(stopped.includes('ag-1'));
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.notEqual(bound('i3'), 'ag-1');
+  assert.equal(spawned.filter((s) => s.name === 'wa').length, 3);
+});
+
+test('reuse: managed() is false on the first item, true once parked and on a later item', () => {
+  const { p } = reuseSetup();
+  assert.equal(p.managed('ag-1'), false, 'working its first item');
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(p.managed('ag-1'), true, 'parked');
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i3 takes ag-1
+  assert.equal(p.parked('ag-1'), false);
+  assert.equal(p.managed('ag-1'), true, 'a later item');
+  assert.equal(p.managed('ag-2'), false);
+});
+
+test('reuse: tokens limit uses the agent info the server gives', () => {
+  const { p, released } = reuseSetup(REUSE('{tokens: 2000}'), { agentInfo: () => ({ idle: true, tokens: 2500, costUsd: 0, model: 'haiku', cwd: '/e' }) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(released().map((r) => r.reason), ['rotated']);
+});

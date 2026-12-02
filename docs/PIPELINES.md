@@ -151,16 +151,17 @@ steps:
     workdir: none
 ```
 
-- **Parking.** When the step ends, the server does not stop the agent. It parks it in the pool of that step if the agent is idle, the step has `reuse`, and no limit is hit: `items` items served, `tokens` of context, and `usd` of spend if set. A `failed` verdict also parks. The pool of a step holds at most `pool` agents, and parked agents count toward the cap of live agents.
-- **Taking.** An item that enters the step takes a parked agent of the same model and effort that is idle. The server sends it a message that says a new item starts, the previous item is closed, and where to work, followed by the step prompt. Such an agent is not a new start: it does not count toward the cap on started agents.
+- **Parking.** When the step ends, the server does not stop the agent. It parks it in the pool of that step if the agent is idle, the step has `reuse`, the move does not go to `escalate`, and no limit is hit: `items` items served, `tokens` of context, and `usd` of spend if set. A `failed` verdict also parks, unless it leads to `escalate`. The pool of a step holds at most `pool` agents, and parked agents count toward the cap of live agents.
+- **Stopped or deleted.** A parked agent that the user stops or deletes leaves the pool at once (reason `rotated`) and holds no slot.
+- **Taking.** An item that enters the step takes a parked agent of the same model and effort that is idle. The server sends it a message that says a new item starts, the previous item is closed, and where to work, followed by the step prompt. Such an agent is not a new start: it does not count toward the cap on started agents, and an item that a parked agent can take is not held back by that cap.
 - **Rotation.** A parked agent that reached a limit is stopped instead, and the log gets `pipeline_agent_released` with reason `rotated`.
-- **Fresh agent.** A retry (`retry: true` after a restart, `resolve`) and a step that runs again right after it failed (`failed -> same step`) always get a new agent.
+- **Fresh agent.** A retry (`retry: true` after a restart, `resolve`) and a step that runs again right after it failed (`failed -> same step`) always get a new agent: the agent that failed is stopped and the pool is not used.
 - **Cross-item reuse needs `workdir: none`.** The worktree of an item goes when the item ends. With `workdir: item` a parked agent only takes back the same item (a loop such as code, review, code again) and is released when the item reaches `done` or `skip`.
 - **Cost.** An agent serves several items, so each move books only the spend since the agent's last booking.
-- **Alerts.** The generic context and cost alerts stay quiet for these agents; the limits above bound them.
+- **Alerts.** The generic context and cost alerts stay quiet for an agent that is parked or works a later item, because the limits above bound it. An agent on its first item gets them as any agent does.
 - **Ends.** Parked agents are stopped when the pipeline ends or the user stops it, and when a reload changes the step's agent or workdir or removes `reuse`. A pause keeps them.
 - **Restart.** The pool is rebuilt from the events. An idle parked agent stays parked. An agent that was working on an item is cut off, and the retry starts a new one.
-- The arbiter never sends a message to a parked agent: the server owns it. The panels need no change.
+- The arbiter never sends a message to a parked agent: the server owns it, and `send_to_agent` refuses it. The panels need no change.
 
 Do not use `reuse` on a review step: a reviewer that kept the context of earlier items loses its fresh eyes.
 
