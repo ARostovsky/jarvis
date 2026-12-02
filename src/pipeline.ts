@@ -523,8 +523,10 @@ export type PipelineView = { panelId: string; title: string; data: PipelinePanel
 
 // The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added, skipped for a repeated id or still queued); other sources do not know it.
 export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'total'> {
-  const c = st.counts, total = st.spec.source.kind === 'list' ? listItems(st.spec).length : undefined;
-  return { done: c.done, skipped: c.skipped, queued: total === undefined ? 0 : Math.max(0, total - c.n), ...(total !== undefined && { total }) };
+  const c = st.counts, goal = st.spec.goal.done, total = st.spec.source.kind === 'list' ? listItems(st.spec).length : undefined;
+  const ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
+  const queued = total === undefined || ended ? 0 : Math.min(Math.max(0, total - c.n), goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight));
+  return { done: c.done, skipped: c.skipped, queued, ...(total !== undefined && { total }) };
 }
 
 // The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
