@@ -1,0 +1,255 @@
+# Pipelines
+
+A pipeline sends items through a graph of agent steps without you in the loop. A spec file in your notes folder says where items come from, what the steps are and how a failed step is routed. Jarvis starts one agent per item and step, and you answer only when an item escalates.
+
+This page is the reference. `templates/pipelines/SKILL.md` repeats the schema for the agent that writes a spec: change both together.
+
+## Contents
+
+- [Concept](#concept)
+- [Spec fields](#spec-fields)
+- [Where specs live](#where-specs-live)
+- [Start and arbiter tools](#start-and-arbiter-tools)
+- [Check a spec](#check-a-spec)
+- [Branches and worktrees](#branches-and-worktrees)
+- [Watch steps](#watch-steps)
+- [Escalation, caps and budget](#escalation-caps-and-budget)
+- [What you see](#what-you-see)
+- [Restart and reset](#restart-and-reset)
+- [Settings](#settings)
+- [Write your own pipeline](#write-your-own-pipeline)
+- [Known limits](#known-limits)
+
+## Concept
+
+- An **item** has an `id` and a `title`. It may have a `link` and a `payload` (free text).
+- A **source** makes items. Kinds: `list` (fixed items, inline or from a file), `agent` (an intake agent fetches the next item) and `counter` (numbered items, never ends).
+- A **step** is `agent` (Jarvis starts an agent for the item) or `watch` (the item waits on the external status of one id, see [Watch steps](#watch-steps)).
+- A step agent ends with a verdict: `verified`, `partial` or `failed`. The arbiter (the Jarvis agent of the workspace) reads the report and calls `pipeline_advance` with that verdict.
+- The `on` map of the step turns the verdict into a target: a step name or a terminal. A step may point back to an earlier step: that is a fix loop.
+- Terminals: `done` (counts toward the goal), `skip` (the item ends and does not count) and `escalate` (the item waits for you).
+- The **pool** is how many items are in flight at once. The **goal** is how many must reach `done`, or `all`.
+- Jarvis checks every move against the spec. The arbiter supplies only the verdict and the values it read from the report.
+
+## Spec fields
+
+A spec is one YAML file. Every key not in this table is an error.
+
+| Field | Type, default | Meaning and limits |
+|---|---|---|
+| `pipeline` | required | Name, `[a-z0-9-]`, 1 to 40 chars. |
+| `version` | required | `1`. |
+| `description` | optional | At most 200 chars. `pipeline_list` shows it. |
+| `source` | required | One of three kinds, chosen by `source.kind`. |
+| `source.kind` | required | `list`, `agent` or `counter`. |
+| `source.items` | `list` | Inline items, at most 500. Give `items` or `file`, not both. |
+| `source.items[].id` | required | Unique in the list, at most 200 chars. |
+| `source.items[].title` | required | At most 200 chars. |
+| `source.items[].link` | optional | At most 2000 chars. The panel shows it as a link only when it is an http(s) URL of at most 500 chars with no space or control character. |
+| `source.items[].payload` | optional | Free text, at most 4000 chars. |
+| `source.file` | `list` | Absolute path of a file with one JSON object per line (`id`, `title`, optional `link`, `payload`), at most 8 MB. Read once, at start. A line that is no valid JSON or no valid item is an error that names the file and the line. |
+| `source.agent` | `agent`, optional | The intake agent: `name` (at most 60 chars, default `intake`), `model` (`haiku`, `sonnet`, `opus`), `effort` (`low`, `medium`, `high`, `xhigh`, `max`). |
+| `source.prompt` | `agent`, required | How to fetch the next item, at most 8000 chars. `{{seen}}` is the list of taken ids, `{{goal}}` the goal. |
+| `source.title` | `counter`, optional | Title of each item. `{{n}}` is its number. Default `<pid> {{n}}`. The item id is `<pid>-<n>`, where `<pid>` is the id of the pipeline: a second start of `cnt` is `cnt-2` and its items are `cnt-2-1`, `cnt-2-2`. |
+| `goal` | required | Holds `done`. |
+| `goal.done` | required | A number of at least 1, or `all` (the source ends and no item is in progress). A `counter` source needs a number. |
+| `pool` | required | Items in flight, 1 to 20. |
+| `branch` | `hatari/{{item.slug}}` | Work branch of each item. Must start with `hatari/`, contain `{{item.slug}}` and use only a-z 0-9 / _ . - besides it. |
+| `base` | `main` | The branch the work starts from and the collect step excludes. |
+| `reports_dir` | optional | Absolute path (a-z A-Z 0-9 _ . / -, no `..`) for step reports. Default: a folder Jarvis makes for the pipeline. |
+| `budget_usd` | optional | Number of at least 0. See [Escalation, caps and budget](#escalation-caps-and-budget). |
+| `escalate.same_failure` | 3 | The same failure signature on this many items pauses the pipeline. |
+| `escalate.open_escalations` | 2 | No new item starts while this many items wait for you. |
+| `start` | required | Name of the first step. It must be an agent step. |
+| `steps` | required | Map of step name to step, at most 30. A name is `[a-z0-9][a-z0-9_-]`, at most 40 chars, and not `done`, `skip` or `escalate`. |
+| `steps.<step>.kind` | `agent` | `agent` or `watch`. |
+| `steps.<step>.agent` | optional | `name`, `model`, `effort` as for the intake agent. Default name: the step name. |
+| `steps.<step>.prompt` | `agent` step, required | At most 8000 chars. |
+| `steps.<step>.workdir` | `item` | `item`: the worktree of the item on its branch. `none`: an empty folder. |
+| `steps.<step>.status_source` | `watch` step, required | Name of a job source. A `watch` step has no `prompt` or `agent`. An `agent` step has no `status_source`. |
+| `steps.<step>.on` | optional | Map from a verdict (`verified`, `partial`, `failed`) to a target. A missing verdict escalates. |
+| `steps.<step>.max_attempts` | 2 | 1 to 20: how many times an item may enter this step. |
+| `steps.<step>.on_exhausted` | `escalate` | Where the item goes when the attempts are used up: `escalate`, `skip` or a step. Not `done`. |
+
+Prompt placeholders, filled from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (these four are quoted, because item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{last_report}}`, `{{ref}}` and `{{history}}`. An unknown placeholder stays as written.
+
+A step agent ends its report with lines the arbiter copies into the next move: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`. An intake agent ends with `ITEM: <id> | <title> | <link>` and the item text, or `NO MORE ITEMS`. Jarvis never parses these lines itself.
+
+Validation errors read `<file>:<line>:<col>: <key path>: <message>`, for example `spec.yaml:10:10: steps.a.on.verified: unknown target "nowhere"`. Examples: a `branch` that does not start with `hatari/`, `done: all` with a counter source, a target that names no step, a `watch` step as `start`, `on_exhausted: done`, a list source with both `items` and `file`.
+
+## Where specs live
+
+Specs live in `<notes>/pipelines/<name>.yaml`. `<notes>` is the notes folder of the workspace (tab menu). The file name is the name you start by: `[a-z0-9-]`, at most 40 chars. A link that leads out of the notes folder is refused.
+
+`templates/pipelines/` holds examples. Copy one to `<notes>/pipelines/<name>.yaml`, edit the prompts and start it. Never edit the example in place.
+
+| Template | Shows |
+|---|---|
+| `tickets.yaml` | An `agent` source (an intake agent reads a tracker), a plan, code, review and test chain, and fix loops back to `code`. |
+| `module-migration.yaml` | A `list` source, `done: all`, and a `watch` step on a CI job source. |
+| `benchmark-loop.yaml` | A `counter` source with a numeric goal, a pool of 8, a launch step and a `watch` step on a benchmark job source. |
+
+`templates/pipelines/SKILL.md` is the instruction file for the agent that writes a spec. When you ask Jarvis for a pipeline, it passes that path to a builder agent. The builder writes the file, runs `jarvis pipeline-check` and never starts it.
+
+Without a notes folder, start a spec by absolute path to a `.yaml` file. The file must be a plain file (no symlink) of at most 64 KB.
+
+## Start and arbiter tools
+
+Ask Jarvis "start pipeline `<name>`". Jarvis calls `pipeline_start`. Only the arbiter has the pipeline tools; no other agent does.
+
+| Tool | Arguments | What it does and refuses |
+|---|---|---|
+| `pipeline_start` | `spec` (name or absolute `.yaml` path) | Reads the file, checks it, copies it as a snapshot, creates the integration branch, starts the pool and posts the status table. Refuses an invalid spec, a missing `base` branch and a `watch` step whose job source is not usable (see [Watch steps](#watch-steps)). A second start of the same name gets the id `<name>-2`. Warns when another workspace with the same notes folder already runs a pipeline of that name. |
+| `pipeline_start` | `pid`, `resume: true` | Resumes a paused pipeline. Refuses one that is not paused. |
+| `pipeline_start` | `pid`, `reload: true` | Replaces the snapshot with the file as it is now. Later edits of the file change nothing until a reload. Refused when the pipeline name changed, the pipeline is done or stopped, an item sits in a step the file no longer has, or a step that holds items changes between `agent` and `watch`. |
+| `pipeline_list` | none | Lists the specs of the notes folder: name, valid or its first error, steps, source, goal, pool, description and where each runs. Starts nothing. |
+| `pipeline_advance` | `pipeline`, `item`, `verdict`, `agent`, optional `report`, `ref`, `signature` | Moves an item after its agent reported. `agent` is required while the item has an agent. Refuses a verdict the step does not know, a finished item and a full pool. The error lists the moves the step allows. |
+| `pipeline_advance` | `resolve`: `retry`, `skip` or `step:<name>` | Answers an escalated item. The attempts of the item reset. |
+| `pipeline_advance` | `retry: true`, `agent` | Runs the step again with a new agent and uses no attempt. For an agent cut off by a restart. |
+| `pipeline_advance` | `item: "@source"`, `verdict`, `new_item` or `exhausted: true`, `agent` | Routes the report of the intake agent of an `agent` source. `verified` with `new_item` adds the item. `verified` with `exhausted` says no items are left. `partial` drops the fetch and another starts. `failed` pauses the pipeline. A repeated item id is refused. |
+| `pipeline_status` | optional `pid` | The status table of one pipeline or of all pipelines of the workspace. Adds a line when the spec file changed since start. |
+| `pipeline_stop` | `pid`, optional `pause: true` | Stops the pipeline and its step agents. With `pause`, only no new item starts. |
+
+When an agent bound to an item reports, the server adds a `[pipeline <id>]` line to the report with the exact `pipeline_advance` call. The arbiter makes that call in the same turn and does not ask you. A report whose agent ended with an error or a stop gets the note to use verdict `failed`.
+
+The arbiter writes to you only on an `ESCALATE:` line and in the final summary. The server posts the status table itself. The arbiter never runs `git merge`, never pushes and never deletes a pipeline branch.
+
+## Check a spec
+
+```
+jarvis pipeline-check <file|name> [--notes <dir>]
+```
+
+- `<file>` is a path. `<name>` is a spec name, read from `<dir>/pipelines/<name>.yaml` with `--notes <dir>`.
+- It needs no server and no API. It uses the same parser as `pipeline_start`.
+- Exit 0: valid. The first line is `OK <pipeline>: <n> steps, source <kind>, goal <goal>, pool <n>`, followed by `warning:` lines. Exit 1: invalid, one `<file>:<line>:<col>: <key path>: <message>` per error. Exit 2: wrong usage.
+- Warnings do not fail the check: an `agent` source prompt without `{{seen}}`, a step that is not reachable from `start`, a fix loop in which every step allows more than 2 attempts, text that looks like a secret, and each `watch` step.
+
+## Branches and worktrees
+
+This applies when the workspace project is a git repo. Without one, steps run as any agent does: no item worktree and no collect step.
+
+- `pipeline_start` creates the integration branch `hatari/<pid>-fixes` from `base`. An existing one is kept as it is, and the start warns when it already has commits not in `base`.
+- Each item gets one worktree and one branch, from the `branch` template: `hatari/<topic>`, where the topic comes from the item title (else its id). A name that clashes with a branch of the project or of another pipeline gets `-2`, `-3`. There is no date suffix, and the branch is never `jarvis/<id>`.
+- The worktree is made at the first step with `workdir: item`. The step agents of that item use it one after another. A step with `workdir: none` gets an empty folder instead.
+- When a move would reach `done`, Jarvis **collects** the item: it cherry-picks the commits of the item branch that the integration branch lacks, in a throwaway worktree, and then moves `hatari/<pid>-fixes`. Commits already in `base` are never copied.
+- A conflict, a merge commit on the item branch, an integration branch checked out in a worktree, or a missing git identity aborts the pick. Nothing changes, and the item escalates with the git message. Answer with `resolve`.
+- The item worktree is removed at `done` or `skip` when it is clean. A dirty one stays, and the move reply says why. The branch always stays. An escalated item and a stopped pipeline keep their worktrees.
+- Git calls run with hooks and signing off and with a timeout (`JARVIS_GIT_TIMEOUT_MS`).
+- Jarvis never runs `git merge`, never makes a merge commit, never pushes, never touches `base` and never deletes a branch. You review `hatari/<pid>-fixes` and merge it yourself.
+
+## Watch steps
+
+A `watch` step makes an item wait on an external status, for example a CI run or a benchmark. It starts no agent.
+
+1. The step before it tells its agent to end the report with `REF: <external id>`. The id must be one the job source accepts.
+2. The arbiter passes `ref` in the `pipeline_advance` call that enters the watch step. The item row then gets a watched sub-row for that id.
+3. When the job source reports a final status, the server tells the arbiter with the exact call to confirm. A `done` status suggests `verified`. A `failed` or `stopped` status suggests `failed`. A status that is not final changes nothing.
+4. The arbiter checks and confirms with `pipeline_advance` and the same `ref`. A `ref` of another id is refused. Nothing advances by itself.
+
+`pipeline_start` refuses a spec whose `status_source` is not approved and enabled for the workspace that starts it. Approval is the same as for any job source: see [JOB-SOURCES.md](JOB-SOURCES.md#approval). Give the `failed` verdict a step that looks at the cause, and bound the loop with `max_attempts`. The first step cannot be a `watch` step.
+
+## Escalation, caps and budget
+
+An item escalates when its target is `escalate`, when no `on` entry matches the verdict, when attempts are used up and `on_exhausted` is `escalate`, when its collect failed, or when a cap stops it. Jarvis posts an `ESCALATE:` line in the chat at once. The item waits.
+
+You answer in chat. Jarvis calls `pipeline_advance` with `resolve`: `retry` (the same step), `skip`, or `step:<name>`. The attempts reset. A retry or step needs a free pool slot, and the goal must not be covered already.
+
+| Rule | Default | Effect |
+|---|---|---|
+| `escalate.same_failure` | 3 | The same `SIGNATURE` on this many items pauses the pipeline. Resume with `resume: true`. |
+| `escalate.open_escalations` | 2 | No new item starts while this many items are escalated. |
+| `max_attempts` and `on_exhausted` | 2, `escalate` | Bound each fix loop. |
+| `budget_usd` | none | At 80% a notice. At 100% the pipeline pauses. |
+| Live agent cap | `pool` x 10 | A move that needs more step agents escalates and pauses the pipeline. |
+| Spawn cap | `goal.done` x 8; with `all`: 20 per listed item, 400 for an `agent` source | Same. |
+| No progress | 6 hours | When items are in flight and none reached `done` in 6 hours, a notice. Nothing pauses. |
+
+The budget counts the spend of the step agents and of intake agents when they end. It does not count the arbiter.
+
+## What you see
+
+- **Chat status.** A table with a progress line (`done N of goal, in progress, retrying, escalated, spend`) and one row per item in flight or escalated, then the last finished ones. The server posts it, so it causes no arbiter turn. A start, pause, resume, stop, end, an escalation or a budget notice posts at once. Plain moves are coalesced: at most one block per `JARVIS_PIPELINE_STATUS_S` seconds, and none when the text did not change.
+- **Jobs panel.** The Jobs panel has a `Pipelines` tab. Each pipeline is a group row with a progress bar, and detail `in progress K · retrying M · escalated E`. The group is `waiting` when paused or when an item is escalated. Each item in flight or escalated (at most 50 per pipeline), and the last 10 finished, is a row under its group with its step and `attempt n/max`. An item whose agent a server restart cut off says `interrupted by a restart`. An escalated item shows `escalated: <reason>`. An http(s) `link` of the item is a link. An item in flight has an agent button that opens its step agent. A watched external id is a nested row under its item. Fold buttons hide the rows. Pipeline rows have no `×`.
+- The tab bar appears only when rows of two or more job sources are in the panel. With pipelines alone there is no tab bar and the rows are listed directly. The tab counts items and watched ids, not group rows.
+- **Ended pipelines.** A stopped or done pipeline cannot be removed by hand. Its in-flight and escalated items show as `stopped`, with no agent button and no escalation text, and count as nothing running. The panel keeps the last 5 ended pipelines (in the order they started) and drops the older ones. Running and paused pipelines always show. The pipeline itself stays in `pipeline_status`.
+- `JARVIS_JOBS=0` turns off the Jobs panel, so no pipeline rows show. The pipelines run and post their chat status as before.
+- A pipeline without watch steps has group and item rows only.
+
+![The Pipelines tab: group tix with one finished, two running (one on attempt 2 of 2) and one escalated item with its reason; group cnt with an item that waits on the watched id RUN-1](screenshots/pipelines.png)
+
+In a narrow panel each row wraps onto several lines:
+
+![The same Pipelines tab in a narrow panel](screenshots/pipelines-narrow.png)
+
+## Restart and reset
+
+- The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
+- A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
+- A watch step whose external status turned final during the restart gets its suggestion line again.
+- The first status block after a restart posts at once. The no-progress notice may repeat once.
+- After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`. The arbiter reads the full table before it acts.
+
+## Settings
+
+| Variable | Default | Effect |
+|---|---|---|
+| `JARVIS_PIPELINES` | `1` | `0` turns pipelines off: no pipeline tools and no prompt text for the arbiter. |
+| `JARVIS_PIPELINE_STATUS_S` | `600` | Seconds between two status blocks of one pipeline for plain moves. `0` posts every change. |
+| `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout in milliseconds of each git call of the collect and branch steps. |
+
+## Write your own pipeline
+
+This example is a reading list: each paper is summarized, then fact-checked, and a failed check goes back to the summary.
+
+1. **Name the item.** One paper: an id (`p1`) and a title.
+2. **Choose the source.** The papers are known, so `source.kind: list`. For a long list use `file`. For a tracker use `agent`.
+3. **Set the goal and the pool.** `goal: {done: all}`, `pool: 2`.
+4. **Pick the steps.** `summarize` writes a file, `check` reads it against the paper.
+5. **Say what each verdict means in the prompt.** `verified`: done. `partial`: try again. `failed`: the work is wrong.
+6. **Route failures.** `check` sends `failed` back to `summarize`. `summarize` sends `failed` to `escalate`.
+7. **Bound the loops.** `summarize` allows 3 attempts, `check` the default 2, so the loop ends. An item that runs out escalates. `pipeline-check` warns when every step of a failed-loop allows more than 2.
+8. **Choose `workdir`.** These steps need no repository, so `workdir: none`.
+9. **Check it.** Run `jarvis pipeline-check <notes>/pipelines/papers.yaml`. Fix every error. Read each warning.
+10. **Start it.** Ask Jarvis "start pipeline `papers`". Or let a builder agent do steps 1 to 9 with `templates/pipelines/SKILL.md`: it writes and checks, and you start.
+
+```yaml
+# Reference: docs/PIPELINES.md
+pipeline: papers
+version: 1
+description: Summarize each paper and fact-check the summary
+source:
+  kind: list
+  items:
+    - {id: p1, title: First paper, link: "https://example.com/p1"}
+    - {id: p2, title: Second paper, link: "https://example.com/p2"}
+    - {id: p3, title: Third paper, link: "https://example.com/p3"}
+goal: {done: all}
+pool: 2
+start: summarize
+steps:
+  summarize:
+    agent: {name: summarizer, model: sonnet, effort: low}
+    workdir: none
+    prompt: |
+      Summarize {{item.title}} ({{item.link}}) in {{reports_dir}}/{{item.slug}}.md. Attempt {{attempt}}/{{max}}.
+      Problems found by the last check: {{last_report}}.
+      Report `REPORT: <path>`. VERDICT verified when the summary is written.
+    on: {verified: check, partial: summarize, failed: escalate}
+    max_attempts: 3
+  check:
+    agent: {name: checker, model: opus, effort: medium}
+    workdir: none
+    prompt: |
+      Check {{last_report}} against {{item.link}}. Change nothing. Problems to {{reports_dir}}/{{item.slug}}-check.md, then `REPORT: <path>`.
+      VERDICT verified when every claim holds, failed when one does not.
+    on: {verified: done, partial: check, failed: summarize}
+```
+
+## Known limits
+
+- `jarvis pipeline-check` does not read job source approvals. It warns about each `watch` step, and `pipeline_start` does the real check.
+- The budget counts only step agents and intake agents. The arbiter's own spend is not in it.
+- The collect step needs a git identity (`user.name`, `user.email`) in the project repo. Without it the item escalates; set them and answer with `retry`.
+- The spec is a snapshot. An edit of the file changes nothing until `reload`.
+- Jarvis does not parse the report lines (`REF`, `REPORT`, `SIGNATURE`, `ITEM`): the arbiter copies them, and the server checks only the `ref` of a watch step.

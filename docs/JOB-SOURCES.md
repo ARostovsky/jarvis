@@ -23,6 +23,7 @@ This page is the contract (schema v1). `templates/job-source/SKILL.md` repeats t
 2. The user approves the folder once, in the Jarvis UI. Approval pins the exact files by hash.
 3. The arbiter passes job ids to the server (`watch_jobs`). The server runs the job source on the manifest interval with those ids.
 4. The server validates the output and shows it in the Jobs panel. The arbiter is told about state changes in one batched `[jobs]` message per poll, never one LLM turn per poll.
+5. A pipeline step of kind `watch` can wait on a job source id: the step before it reports the id, the arbiter passes it on, and the pipeline starts only when the job source is approved and enabled for the workspace. The final status of that id is sent to the arbiter whatever `notify` says, with a suggested verdict, and the arbiter advances the item. Nothing here lets a pipeline approve a job source.
 
 ## Invocation
 
