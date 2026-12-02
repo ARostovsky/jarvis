@@ -257,3 +257,16 @@ test('messages of the catalog and the check use no run, job or benchmark words',
   const text = [pipelineCheck('ok', notes).text, pipelineCheck('bad', notes).text, pipelineCheck('counter', notes).text, pipelineCheck('nope', notes).text, pipelineCheck('x').text, NO_NOTES, controller(notes).c.list()].join('\n');
   assert.doesNotMatch(text, /\b(runs?|jobs?|benchmarks?|bench)\b/i);
 });
+
+test('pipeline-check warns about reuse on a workdir item step and on a review step', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis-pc-')), f = join(dir, 'r.yaml');
+  const spec = (steps: string) => `pipeline: r\nversion: 1\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: code\nsteps:\n${steps}`;
+  writeFileSync(f, spec('  code:\n    agent: {name: c, reuse: true}\n    prompt: p\n    on: {verified: review}\n  review:\n    agent: {name: r, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
+  const out = pipelineCheck(f);
+  assert.ok(out.ok);
+  assert.match(out.text, /warning: step "code" reuses its agent but has workdir item/);
+  assert.match(out.text, /warning: step "review" reuses its agent: a reviewer/);
+  assert.doesNotMatch(out.text, /step "review" reuses its agent but has workdir/);
+  writeFileSync(f, spec('  code:\n    agent: {name: c, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
+  assert.doesNotMatch(pipelineCheck(f).text, /warning/);
+});

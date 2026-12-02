@@ -337,3 +337,28 @@ test.describe('restart', () => {
     expect(log().filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('| item | step |'))).toEqual([]);
   });
 });
+
+test('reuse: a parked step agent takes the next item instead of a new agent, and goes when the pipeline ends', async ({ page }) => {
+  const ws = await createWs(page, uniq('pipereuse'));
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  const file = join(tmp('pipe'), 'reuse.yaml');
+  writeFileSync(file, SPEC.replace('pipeline: demo', 'pipeline: reuse').replace('agent: {name: wa}', 'agent: {name: wa, reuse: true}'));
+  await call('pipeline_start', { spec: file });
+  expect(named(events(ws), 'wa')).toHaveLength(2);
+  const first = itemAgent(events(ws), 'i1');
+  await expect.poll(() => events(ws).some((e) => e.type === 'result' && e.agentId === first)).toBe(true); // idle: it may be parked
+  const adv = (item: string) => call('pipeline_advance', { pipeline: 'reuse', item, verdict: 'verified', agent: itemAgent(events(ws), item) });
+  await adv('i1');
+  expect(events(ws).find((e) => e.type === 'pipeline_moved' && e.item === 'i1')?.parked).toBe(true);
+  await adv('i1'); // b -> done frees the slot: i3 takes the parked agent
+  expect(named(events(ws), 'wa')).toHaveLength(2); // no third step a agent
+  expect(itemAgent(events(ws), 'i3')).toBe(first);
+  expect(events(ws).some((e) => e.type === 'routed' && e.to === first && /^New item\. The previous item is closed/.test(e.text) && e.text.includes('say step a "i3"'))).toBe(true);
+  await adv('i2'); await adv('i2');
+  await expect.poll(() => events(ws).filter((e) => e.type === 'result' && e.agentId === first).length >= 2).toBe(true);
+  await adv('i3');
+  expect(await adv('i3')).toContain('pipeline reuse finished: 3 done');
+  const released = events(ws).filter((e) => e.type === 'pipeline_agent_released');
+  expect(released.length).toBeGreaterThanOrEqual(1);
+  expect(released.every((e) => e.reason === 'ended')).toBe(true);
+});

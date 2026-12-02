@@ -12,6 +12,7 @@ This page is the reference. `templates/pipelines/SKILL.md` repeats the schema fo
 - [Start and arbiter tools](#start-and-arbiter-tools)
 - [Check a spec](#check-a-spec)
 - [Branches and worktrees](#branches-and-worktrees)
+- [Agent reuse](#agent-reuse)
 - [Watch steps](#watch-steps)
 - [Escalation, caps and budget](#escalation-caps-and-budget)
 - [What you see](#what-you-see)
@@ -64,6 +65,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `steps` | required | Map of step name to step, at most 30. A name is `[a-z0-9][a-z0-9_-]`, at most 40 chars, and not `done`, `skip` or `escalate`. |
 | `steps.<step>.kind` | `agent` | `agent` or `watch`. |
 | `steps.<step>.agent` | optional | `name`, `model`, `effort` as for the intake agent. Default name: the step name. |
+| `steps.<step>.agent.reuse` | optional | `true` or `{items, tokens, usd}`: the agent waits for the next item of this step instead of stopping. Defaults: `items` 5, `tokens` 80000, `usd` no limit. See [Agent reuse](#agent-reuse). |
 | `steps.<step>.prompt` | `agent` step, required | At most 8000 chars. |
 | `steps.<step>.workdir` | `item` | `item`: the worktree of the item on its branch. `none`: an empty folder. |
 | `steps.<step>.status_source` | `watch` step, required | Name of a job source. A `watch` step has no `prompt` or `agent`. An `agent` step has no `status_source`. |
@@ -123,7 +125,7 @@ jarvis pipeline-check <file|name> [--notes <dir>]
 - `<file>` is a path. `<name>` is a spec name, read from `<dir>/pipelines/<name>.yaml` with `--notes <dir>`.
 - It needs no server and no API. It uses the same parser as `pipeline_start`.
 - Exit 0: valid. The first line is `OK <pipeline>: <n> steps, source <kind>, goal <goal>, pool <n>`, followed by `warning:` lines. Exit 1: invalid, one `<file>:<line>:<col>: <key path>: <message>` per error. Exit 2: wrong usage.
-- Warnings do not fail the check: an `agent` source prompt without `{{seen}}`, a step that is not reachable from `start`, a fix loop in which every step allows more than 2 attempts, text that looks like a secret, and each `watch` step.
+- Warnings do not fail the check: an `agent` source prompt without `{{seen}}`, a step that is not reachable from `start`, a fix loop in which every step allows more than 2 attempts, text that looks like a secret, each `watch` step, a `reuse` step with `workdir: item` (the agent can only be reused within one item), and a `reuse` step named like a review (a reviewer loses its fresh eyes).
 
 ## Branches and worktrees
 
@@ -137,6 +139,30 @@ This applies when the workspace project is a git repo. Without one, steps run as
 - The item worktree is removed at `done` or `skip` when it is clean. A dirty one stays, and the move reply says why. The branch always stays. An escalated item and a stopped pipeline keep their worktrees.
 - Git calls run with hooks and signing off and with a timeout (`JARVIS_GIT_TIMEOUT_MS`).
 - Jarvis never runs `git merge`, never makes a merge commit, never pushes, never touches `base` and never deletes a branch. You review `hatari/<pid>-fixes` and merge it yourself.
+
+## Agent reuse
+
+A step agent normally starts for one item and stops at its report. A step with `agent.reuse` keeps the agent instead, so the next item at that step needs no new session and no new context build-up.
+
+```yaml
+steps:
+  summarize:
+    agent: {name: summarizer, reuse: {items: 5, tokens: 80000, usd: 2}}
+    workdir: none
+```
+
+- **Parking.** When the step ends, the server does not stop the agent. It parks it in the pool of that step if the agent is idle, the step has `reuse`, and no limit is hit: `items` items served, `tokens` of context, and `usd` of spend if set. A `failed` verdict also parks. The pool of a step holds at most `pool` agents, and parked agents count toward the cap of live agents.
+- **Taking.** An item that enters the step takes a parked agent of the same model and effort that is idle. The server sends it a message that says a new item starts, the previous item is closed, and where to work, followed by the step prompt. Such an agent is not a new start: it does not count toward the cap on started agents.
+- **Rotation.** A parked agent that reached a limit is stopped instead, and the log gets `pipeline_agent_released` with reason `rotated`.
+- **Fresh agent.** A retry (`retry: true` after a restart, `resolve`) and a step that runs again right after it failed (`failed -> same step`) always get a new agent.
+- **Cross-item reuse needs `workdir: none`.** The worktree of an item goes when the item ends. With `workdir: item` a parked agent only takes back the same item (a loop such as code, review, code again) and is released when the item reaches `done` or `skip`.
+- **Cost.** An agent serves several items, so each move books only the spend since the agent's last booking.
+- **Alerts.** The generic context and cost alerts stay quiet for these agents; the limits above bound them.
+- **Ends.** Parked agents are stopped when the pipeline ends or the user stops it, and when a reload changes the step's agent or workdir or removes `reuse`. A pause keeps them.
+- **Restart.** The pool is rebuilt from the events. An idle parked agent stays parked. An agent that was working on an item is cut off, and the retry starts a new one.
+- The arbiter never sends a message to a parked agent: the server owns it. The panels need no change.
+
+Do not use `reuse` on a review step: a reviewer that kept the context of earlier items loses its fresh eyes.
 
 ## Watch steps
 

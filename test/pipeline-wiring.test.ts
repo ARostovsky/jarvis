@@ -863,3 +863,137 @@ test('agent source: a plain intake result ends with the quiet line', async () =>
   const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
   assert.ok(out.endsWith(QUIET));
 });
+
+// ---- Agent reuse ----
+const REUSE = (reuse = 'true', goal = 'all') => `pipeline: demo
+version: 1
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}
+goal: {done: ${goal}}
+pool: 2
+start: a
+steps:
+  a:
+    agent: {name: wa, model: haiku, reuse: ${reuse}}
+    workdir: none
+    prompt: "work {{item.id}} {{last_report}}"
+    on: {verified: b, failed: a}
+  b:
+    agent: {name: wb}
+    workdir: none
+    prompt: finish {{item.id}}
+    on: {verified: done}
+`;
+function reuseSetup(spec = REUSE(), over: Partial<PipelineDeps> = {}) {
+  const sent: { id: string; text: string }[] = [], info: Record<string, { idle: boolean; tokens: number; costUsd: number; model?: string; effort?: string; cwd: string }> = {};
+  const s = setup({
+    agentInfo: (id) => (info[id] ??= { idle: true, tokens: 1000, costUsd: 0, model: 'haiku', cwd: '/empty' }),
+    send: (id, text) => { sent.push({ id, text }); },
+    ...over,
+  });
+  s.p.start({ spec: write(spec) });
+  const moves = () => s.log.filter((e) => e.type === 'pipeline_moved') as Extract<PipelineEvent, { type: 'pipeline_moved' }>[];
+  const released = () => s.log.filter((e) => e.type === 'pipeline_agent_released') as Extract<PipelineEvent, { type: 'pipeline_agent_released' }>[];
+  const bound = (item: string) => (s.log.find((e) => e.type === 'pipeline_item_added' && e.item.id === item) as { agent?: string }).agent;
+  return { ...s, sent, info, moves, released, bound };
+}
+
+// An item goes through a and b (the pool slot frees at the end of b, so the next item starts then).
+const through = (p: { advance(a: { pipeline: string; item: string; verdict: 'verified' }): string }, item: string) => { p.advance({ pipeline: 'demo', item, verdict: 'verified' }); p.advance({ pipeline: 'demo', item, verdict: 'verified' }); };
+
+test('reuse: the agent that ended its step is parked, the next item takes it with a header and no new spawn', () => {
+  const { p, spawned, stopped, sent, moves, bound } = reuseSetup();
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/r' });
+  assert.equal(moves()[0].parked, true);
+  assert.deepEqual([stopped, spawned.map((s) => s.id)], [[], ['ag-1', 'ag-2', 'ag-3']], 'parked, not stopped; only the step b agent started');
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(bound('i3'), 'ag-1', 'i3 took the parked agent');
+  assert.deepEqual(spawned.map((s) => s.id), ['ag-1', 'ag-2', 'ag-3'], 'no spawn for the reused agent');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, 'ag-1');
+  assert.match(sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+});
+
+test('reuse: cost of a reused agent is booked as the part not booked before', () => {
+  const { p, costs, moves } = reuseSetup();
+  costs['ag-1'] = 3; costs['ag-3'] = 0;
+  through(p, 'i1'); // ag-1 parked at 3, then serves i3
+  costs['ag-1'] = 5;
+  p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified' });
+  assert.deepEqual(moves().filter((m) => m.from === 'a' && m.agent !== undefined).map((m) => [m.item, m.costUsd]), [['i1', 3], ['i3', 2]]);
+  assert.match(p.status('demo'), /· \$5\.00/);
+});
+
+test('reuse: the items limit rotates the agent out (stopped, released as rotated)', () => {
+  const { p, stopped, released, bound } = reuseSetup(REUSE('{items: 2}'));
+  through(p, 'i1'); // ag-1 served i1, parked, serves i3
+  assert.equal(bound('i3'), 'ag-1');
+  p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified' }); // served 2: rotated
+  assert.ok(stopped.includes('ag-1'));
+  assert.deepEqual(released().map((r) => [r.agent, r.reason]), [['ag-1', 'rotated']]);
+  p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified' });
+  assert.notEqual(bound('i4'), 'ag-1');
+});
+
+test('reuse: a parked agent with another model, or a failed send, gives a new agent', () => {
+  const m = reuseSetup();
+  m.info['ag-1'] = { idle: true, tokens: 1, costUsd: 0, model: 'opus', cwd: '/empty' };
+  through(m.p, 'i1');
+  assert.notEqual(m.bound('i3'), 'ag-1', 'another model: not reused');
+  assert.equal(m.sent.length, 0);
+  const t = reuseSetup(REUSE(), { send: () => { throw new Error('gone'); } });
+  through(t.p, 'i1');
+  assert.notEqual(t.bound('i3'), 'ag-1');
+  assert.deepEqual(t.released().map((r) => [r.agent, r.reason]), [['ag-1', 'rotated']]);
+  assert.ok(t.stopped.includes('ag-1'));
+});
+
+test('reuse: parked agents are released when the user stops the pipeline (a pause keeps them) and when the goal ends it', () => {
+  const s = reuseSetup();
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  s.p.stop('demo', true);
+  assert.equal(s.stopped.length, 0, 'pause keeps them');
+  s.p.stop('demo');
+  assert.deepEqual(s.released().map((r) => [r.agent, r.reason]), [['ag-1', 'ended']]);
+  assert.ok(s.stopped.includes('ag-1'));
+  const g = reuseSetup(REUSE('true', '2'));
+  through(g.p, 'i1');
+  through(g.p, 'i2');
+  assert.match(g.p.status('demo'), /\[done\]/);
+  assert.deepEqual(g.released().map((r) => r.reason), ['ended', 'ended']);
+  assert.ok(g.stopped.includes('ag-1') && g.stopped.includes('ag-2'));
+});
+
+test('reuse: with workdir item a parked agent only returns to the same item, and its item ending releases it', () => {
+  const spec = `pipeline: demo
+version: 1
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
+goal: {done: all}
+pool: 2
+start: code
+steps:
+  code:
+    agent: {name: code, reuse: true}
+    prompt: "code {{item.id}}"
+    on: {verified: review}
+  review:
+    agent: {name: review}
+    prompt: "review {{item.id}}"
+    on: {verified: done, failed: code}
+`;
+  const t = reuseSetup(spec);
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // code agent ag-1 parks for i1
+  t.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // ag-2 parks for i2
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // back to code: i1 gets ag-1 again, not ag-2
+  assert.equal(t.moves().at(-1)?.agent, 'ag-1');
+  assert.deepEqual(t.sent.map((x) => x.id), ['ag-1']);
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // code ends again: ag-1 parked
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // review done: i1's worktree goes, so ag-1 goes
+  assert.deepEqual(t.released().map((r) => [r.agent, r.reason]), [['ag-1', 'item']]);
+  assert.ok(t.stopped.includes('ag-1'));
+  assert.ok(!t.stopped.includes('ag-2'), 'the agent parked for i2 stays');
+});
+
+test('reuse: the arbiter rule says parked agents belong to the server', async () => {
+  const { PIPELINE_RULES } = await import('../src/pipeline-wiring.ts');
+  assert.match(PIPELINE_RULES, /never send_to_agent to an agent that waits in a pipeline pool/);
+});

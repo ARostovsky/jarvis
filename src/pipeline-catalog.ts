@@ -76,6 +76,10 @@ export function specWarnings(spec: Spec, text: string, file: string): string[] {
   const reach = (from: string) => { const seen = new Set<string>([from]); for (const n of seen) for (const t of next(n)) seen.add(t); return seen; };
   if (spec.source.kind === 'agent' && !spec.source.prompt.includes('{{seen}}')) out.push('the source prompt has no {{seen}}: the intake agent is not told which items are taken, so it may offer the same one again (a repeated id is refused)');
   for (const [n, st] of Object.entries(spec.steps)) if (st.kind === 'watch') out.push(`step "${n}" is a watch step on status source "${st.status_source}": pipeline_start refuses the spec unless that status source is approved and enabled for the workspace that starts it, and a step before it must report REF: <external id>`);
+  for (const [n, st] of Object.entries(spec.steps)) if (st.agent?.reuse) {
+    if (st.workdir === 'item') out.push(`step "${n}" reuses its agent but has workdir item: an item's worktree goes when the item ends, so the agent is reused only within one item (a loop back to this step), never for the next item; use workdir: none to reuse it across items`);
+    if (/review/i.test(n)) out.push(`step "${n}" reuses its agent: a reviewer that kept the context of earlier items loses its fresh eyes`);
+  }
   const fromStart = reach(spec.start);
   for (const n of names) if (!fromStart.has(n)) out.push(`step "${n}" is not reachable from start "${spec.start}"`);
   // A loop that a `failed` move closes leaves after the smallest max_attempts of its steps: warn when even that is above the default.

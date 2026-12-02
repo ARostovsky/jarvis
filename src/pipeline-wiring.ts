@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, refClash, refill, renderStatus, seedLine, stalled, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -12,7 +12,7 @@ export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
 // Last line of a plain pipeline_advance result: the result must not invite a chat reply.
 export const QUIET = 'No reply to the user: end your turn now.';
-export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
+export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch, and never send_to_agent to an agent that waits in a pipeline pool between items: the server owns it. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
 // With a notes folder (where the specs live) the arbiter also gets the path of the instructions for the agent that writes one.
 export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill. The agent that writes a spec is told: "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
 // The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
@@ -24,6 +24,9 @@ export type PipelineDeps = {
   changed?(): void; // the state changed: the pipeline panels show it
   spawn(s: StepSpawn): string; // starts a step agent owned by the arbiter, returns its id
   stop(agentId: string): void;
+  // Agent reuse, both optional (without them a step agent is always new): the state of a step agent, and a message to an idle one.
+  agentInfo?(agentId: string): { idle: boolean; tokens: number; costUsd: number; model?: string; effort?: string; cwd: string } | undefined; // undefined: the agent is gone or stopped
+  send?(agentId: string, text: string): void;
   // Git on the project repo, all optional (a workspace without a git project has none; steps then run as before).
   prepare?(pid: string, base: string): string | void; // before a start: creates hatari/<pid>-fixes from base, throws when base is no branch; returns a warning when the branch already had commits of its own
   branchTaken?(branch: string): boolean; // a branch of this name exists in git
@@ -112,13 +115,31 @@ export function createPipelines(d: PipelineDeps) {
     return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), model: src.agent?.model, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
   }
 
+  // The agent for an item at a step: a parked one of the step's pool when one fits (idle, same model and effort), else a new one. A parked agent that is gone or stopped is dropped from the pool.
+  function begin(st: PipelineState, item: string, sp: StepSpawn, step: string): string {
+    for (const id of pick(st, step, item)) {
+      const i = d.agentInfo?.(id);
+      if (!i) { release(st, [id], 'rotated'); continue; }
+      if (!d.send || !i.idle || (sp.model && i.model !== sp.model) || (sp.effort && i.effort !== sp.effort)) continue;
+      try { d.send(id, `New item. The previous item is closed: do not continue it and leave its files alone. Work only in ${i.cwd || 'your working directory'}.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
+    }
+    return d.spawn(sp);
+  }
+  // Parked agents leave the pool: logged, then stopped (their spend since the last booking goes with the event).
+  function release(st: PipelineState, ids: string[], reason: 'rotated' | 'item' | 'reload' | 'ended') {
+    for (const id of [...ids]) { commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: id, reason, costUsd: unbooked(st, id, d.costOf(id)) || undefined, at: now() }]); stopQuiet(id); }
+  }
+  const releaseAll = (st: PipelineState, reason: 'ended' | 'reload') => release(st, Object.values(st.parked).flat(), reason);
+  // An item with its own worktree ended: the agents parked for it go before the worktree does.
+  const releaseItem = (st: PipelineState, item: string) => release(st, Object.entries(st.parked).filter(([step]) => st.spec.steps[step]?.workdir === 'item').flatMap(([, l]) => l).filter((a) => servedBy(st, a).at(-1) === item), 'item');
+
   // Fills free slots and ends the pipeline at its goal. A new item is added only after its first step agent started.
   function settle(pid: string): string[] {
     const st = get(pid), notes: string[] = [];
     const r = refill(st, now(), taken);
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
-        try { ev.agent = d.spawn(task(st, ev.item, ev.branch, st.spec.start)); } catch (e) {
+        try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) {
           // Nothing would start the item later: pause with the error as the note, so it shows in the chat and resume tries again.
           const note = `could not start item ${ev.item.id}: ${(e as Error).message}`;
           commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
@@ -129,7 +150,7 @@ export function createPipelines(d: PipelineDeps) {
       if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) ev.costUsd = liveCost(st);
       commit([ev]);
       if (ev.type === 'pipeline_stopped' && ev.note) notes.push(`ESCALATE: ${ev.note}`); // a cap or another reason paused it
-      if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); }
+      if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); releaseAll(st, 'ended'); }
     }
     if (r.intake && st.status === 'running' && !st.intake) { // an agent source: one intake agent fetches the next item
       try { commit([{ type: 'pipeline_source', pid, agent: d.spawn(intakeTask(st)), at: now() }]); } catch (e) {
@@ -142,7 +163,7 @@ export function createPipelines(d: PipelineDeps) {
   }
   const stopQuiet = (id: string) => { try { d.stop(id); } catch {} }; // already stopped or deleted
   // The spend of the step agents still in flight, known now: logged with the stop that ends them, so it is not lost.
-  const liveCost = (st: PipelineState) => Object.values(st.items).reduce((n, it) => n + (it.state === 'in_flight' && it.agent ? d.costOf(it.agent) ?? 0 : 0), st.intake ? d.costOf(st.intake) ?? 0 : 0) || undefined;
+  const liveCost = (st: PipelineState) => Object.values(st.items).reduce((n, it) => n + (it.state === 'in_flight' && it.agent ? unbooked(st, it.agent, d.costOf(it.agent)) ?? 0 : 0), st.intake ? d.costOf(st.intake) ?? 0 : 0) || undefined;
 
   // Reads and parses the spec a start names; a file list is read once, here: the snapshot holds the items.
   function load(ref: string) {
@@ -185,8 +206,11 @@ export function createPipelines(d: PipelineDeps) {
     if (gone) throw new Error(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
     const kind = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && spec.steps[it.step].kind !== st.spec.steps[it.step].kind);
     if (kind) throw new Error(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
-    const was = st.status;
+    const was = st.status, old = st.spec;
     commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specHash: hash, at: now() }]);
+    // Agents parked for a step whose reuse, agent or workdir changed or went: they were set up for the old spec.
+    const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.model, s?.agent?.effort, s?.workdir]) : '');
+    release(st, Object.entries(st.parked).filter(([step, l]) => l.length && key(spec.steps[step]) !== key(old.steps[step])).flatMap(([, l]) => l), 'reload');
     const notes = settle(st.pid);
     announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
     return [`reloaded ${st.pid} from ${st.file}`, ...notes].join('\n');
@@ -225,7 +249,7 @@ export function createPipelines(d: PipelineDeps) {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
     const r = intake(st, { agent: a.agent, verdict: a.verdict, item: a.new_item, exhausted: a.exhausted, costUsd: prev ? d.costOf(prev) : undefined }, now(), taken);
     if (!r.ok) throw new Error(r.error);
-    for (const ev of r.events) if (ev.type === 'pipeline_item_added') ev.agent = d.spawn(task(st, ev.item, ev.branch, st.spec.start)); // the first step agent starts before the item is logged: a failed spawn changes nothing
+    for (const ev of r.events) if (ev.type === 'pipeline_item_added') ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); // the first step agent starts before the item is logged: a failed spawn changes nothing
     commit(r.events);
     if (prev) stopQuiet(prev);
     const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
@@ -284,7 +308,7 @@ export function createPipelines(d: PipelineDeps) {
     advance(a: { pipeline: string; item: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
       if (a.item === SOURCE) return advanceSource(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
-      const move = { item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? d.costOf(prev) : undefined };
+      const move = { item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead.
       let collectNote: string | undefined;
@@ -299,11 +323,20 @@ export function createPipelines(d: PipelineDeps) {
         if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref); // a watch step starts no agent: its external id is watched instead
         else {
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
-          ev.agent = d.spawn(task(next, it.item, it.branch, r.to, itemOf(next, a.item)));
+          const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
+          ev.agent = a.retry || a.resolve ? d.spawn(sp) : begin(st, a.item, sp, r.to); // a retry or a resolved escalation starts a fresh agent
         }
       }
+      // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
+      let rotated: string | undefined;
+      if (prev && it && !a.retry && !a.resolve && reuseOf(st.spec.steps[it.step])) {
+        const i = d.agentInfo?.(prev), ends = (r.to === 'done' || r.to === 'skip') && st.spec.steps[it.step].workdir === 'item';
+        if (i?.idle && !ends && r.to !== it.step) { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; }
+      }
       commit(r.events);
-      if (prev) stopQuiet(prev);
+      if (prev && rotated) commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: prev, reason: 'rotated', at: now() }]);
+      if (prev && !ev.parked) stopQuiet(prev);
+      if (it && (r.to === 'done' || r.to === 'skip')) releaseItem(st, a.item);
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
       const out = [a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...r.escalations, ...r.notices];
       const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
@@ -348,6 +381,9 @@ export function createPipelines(d: PipelineDeps) {
 
     tick,
 
+    // True for an agent the pipeline reuses: one that waits in a pool, or works an item at a step with reuse. Its context and spend are bounded by the reuse limits, so the generic alerts stay quiet.
+    managed: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id)) || Object.values(st.items).some((i) => i.state === 'in_flight' && i.agent === id && reuseOf(st.spec.steps[i.step]))),
+
     externalLine,
     // True while an item waits on this external id: its final status reaches the arbiter whatever the status source's notify setting says.
     watching: (source: string, ref: string) => [...states.values()].some((st) => st.status !== 'done' && st.status !== 'stopped' && Object.values(st.items).some((i) => waiting(st, i) && i.ref === ref && st.spec.steps[i.step].status_source === source)),
@@ -372,7 +408,7 @@ export function createPipelines(d: PipelineDeps) {
       const st = get(pid);
       if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${pid} is already ${st.status}`);
       commit([{ type: 'pipeline_stopped', pid, reason: pause ? 'paused' : 'user', costUsd: pause ? undefined : liveCost(st), at: now() }]);
-      if (!pause) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); }
+      if (!pause) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); releaseAll(st, 'ended'); }
       return `${pause ? 'paused' : 'stopped'} ${pid}`;
     },
   };

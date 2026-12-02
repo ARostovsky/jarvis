@@ -38,6 +38,7 @@ export type Agent = {
   status: Status;
   lastText: string;
   costUsd: number;
+  ctxTokens?: number; // size of the last top-level call (in memory only): a reusable pipeline agent is rotated out by it
   parentId?: string; // undefined only for the arbiter
   lead?: boolean; // the arbiter opted in: this agent has spawn_agent and may coordinate sub-agents
   model?: string; // alias (haiku | sonnet | opus); unset = model from settings
@@ -791,6 +792,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     collect: (pid, branch, base) => { const r = projectRepo(); return r ? collect(r, branch, integrationBranch(pid), base) : { ok: true, picked: 0 }; },
     finish: (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdir(r, meta.id, pid, branch) : undefined; },
     stop: (id) => stopAgent(id),
+    // Agent reuse: a parked agent must be idle (and not cut off by a restart) to take the next item.
+    agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, cwd: a.cwd } : undefined; },
+    send: (id, text) => sendToAgent(id, text),
     checkSource: (source) => { jobs.check(source); },
     // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
     watch: (source, ref, label, parent) => {
@@ -1000,8 +1004,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (m.error && m.parent_tool_use_id === null) apiError = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
           const u = m.message.usage;
           const used = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-          if (m.parent_tool_use_id === null) ctx = used;
-          if (a.parentId && m.parent_tool_use_id === null && !ctxAlerted && used > CONTEXT_ALERT_TOKENS) {
+          if (m.parent_tool_use_id === null) (ctx = used, a.ctxTokens = used);
+          if (a.parentId && m.parent_tool_use_id === null && !ctxAlerted && used > CONTEXT_ALERT_TOKENS && !pipelines.managed(a.id)) {
             ctxAlerted = true;
             report(a, `[agent ${a.id} context ${Math.round(used / 1000)}k tokens, over ${CONTEXT_ALERT_TOKENS / 1000}k]\nEvery call re-reads this context. When it reaches a stopping point, restart it with a short summary of its state and the remaining work.`);
           }
@@ -1043,7 +1047,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (waitsForChildren) held.add(a.id); // stays running: a child's result starts its next turn
           else if (!interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // an interrupted turn is neither done nor failed: status is stopped, or running when a message is queued
           emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage) });
-          if (a.parentId && !budgetAlerted && a.costUsd > BUDGET_ALERT_USD) {
+          if (a.parentId && !budgetAlerted && a.costUsd > BUDGET_ALERT_USD && !pipelines.managed(a.id)) {
             budgetAlerted = true;
             report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
           }
