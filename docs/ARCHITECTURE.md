@@ -420,7 +420,7 @@ curl -X POST http://127.0.0.1:7777/say \
 
 `public/index.html` is one file: CSS in `<style>`, markup, then one `<script>`. Main parts of the script, in order:
 
-- Graph state: the `agents` map (`id -> {agent, g, link, act, live}`), `layout()`, `fit()`, `place()`, positions in `localStorage` (`jarvis.positions.<ws>`).
+- Graph state: the `agents` map (`id -> {agent, g, link, act, live}`), `layout()`, `fit()`, `place()`, positions in `localStorage` (`jarvis.positions.<ws>`). `layout()` does nothing while `replaying` (the snapshot after a connect or workspace switch); `ready` lays out once, and nodes created during the replay start folded, so the tree shows only its final state.
 - `addAgent`, `removeAgent`, `setStatus`, `pulse` (animation along a link), `log`, `renderTitle`, `select` (side panel), `showAsk` (ALLOW/DENY card), `showQuestions` (option picker for `AskUserQuestion`).
 - `renderMd`: the Markdown subset shown in the log (``` fences (a `div.codeblock` with the `pre` and a Copy button that writes the block text to the clipboard), pipe tables, `code`, `**bold**`, `[label](url)` and bare URLs, http(s) only, opened in a new tab with `noopener`). It builds DOM nodes with `textContent` and never uses `innerHTML`: agent text is untrusted, and the page can answer permission requests. Tool and meta lines stay plain text.
 - `handlers`: one function per event type. To show a new event, add a handler here.
