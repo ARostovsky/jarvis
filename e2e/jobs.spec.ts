@@ -36,6 +36,8 @@ test('prompt gating: no offer text and no propose_job_source without notes; both
   expect(bareRules).toContain('needs a notes folder');
   expect(notesRules).toContain('job-sources.md');
   expect(notesRules).toContain('SKILL.md');
+  expect(notesRules).toContain('templates/pipelines/SKILL.md'); // the arbiter can brief an agent that writes a pipeline spec
+  expect(bareRules).not.toContain('templates/pipelines/SKILL.md'); // and cannot without a notes folder
 });
 
 test('propose_job_source shows the card, Approve installs it and the arbiter is told', async ({ page }) => {

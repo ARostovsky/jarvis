@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJobs, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../src/jobs.ts';
+import { createJobs, type JobsOpts, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../src/jobs.ts';
 import { createRegistry, validateManifest, hashFolder } from '../src/job-sources.ts';
+import { createPanels } from '../src/panels.ts';
 
 process.env.JARVIS_JOBS_MIN_POLL_S = '0.1';
 before(() => { process.env.ANTHROPIC_API_KEY = 'sk-secret'; process.env.OTHER_SECRET = 'x'; process.env.PASSME = 'yes'; });
@@ -52,7 +53,7 @@ function fixture(manifest: object = {}, o: { allowed?: string[]; now?: () => num
     panels: () => (last ? [last] : []),
   };
   const changes: Change[][] = [], notices: string[] = [];
-  const make = () => createJobs({ panels, registry, timers: false, now: o.now, allowed: o.allowed ? () => o.allowed! : undefined, onChanges: (c) => changes.push(c), onNotice: (n) => notices.push(n.kind) });
+  const make = (extra: Partial<JobsOpts> = {}) => createJobs({ panels, registry, timers: false, now: o.now, allowed: o.allowed ? () => o.allowed! : undefined, onChanges: (c) => changes.push(c), onNotice: (n) => notices.push(n.kind), ...extra });
   const calls = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const rows = (): Row[] => ((last?.data as { rows: Row[] } | undefined)?.rows ?? []);
   return { r, dir, ctl, registry, approve, panelCalls, removed, statuses, handlers, changes, notices, make, calls, rows, panels, logFile, last: () => last };
@@ -188,6 +189,47 @@ test('notify filters the batch', async () => {
   f.ctl({ rows: { a: { state: 'failed' }, b: { state: 'done' } } });
   await j.refresh();
   assert.deepEqual(f.changes.flat().map((c) => c.id), ['a']);
+});
+
+test('always: the final status of a chosen id is told whatever notify says; other ids and other changes still follow notify', async () => {
+  const f = fixture({ notify: 'failed' }), j = f.make({ always: (source, id) => source === 'fake' && id === 'a' });
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b']);
+  f.ctl({ rows: { a: { state: 'waiting' }, b: { state: 'done' } } });
+  await j.refresh();
+  assert.deepEqual(f.changes.flat(), [], 'a plain change of a and a done b are filtered by notify failed');
+  f.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' } } });
+  await j.refresh();
+  assert.deepEqual(f.changes.flat().map((c) => [c.id, c.from, c.to]), [['a', 'waiting', 'done']]);
+  // a status that is final at the first poll of a new watch is a change too, for such an id only
+  const h = fixture({ notify: 'any' }), q = h.make({ always: (_s, id) => id === 'a' });
+  h.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' } } });
+  await q.watch('fake', ['a', 'b']);
+  assert.deepEqual(h.changes.flat().map((c) => [c.id, c.from, c.to]), [['a', 'unknown', 'done']]);
+  const g = fixture({ notify: 'none' }), k = g.make({ always: () => true });
+  g.ctl({ rows: { a: { state: 'running' } } });
+  await k.watch('fake', ['a']);
+  g.ctl({ rows: { a: { state: 'stopped' } } });
+  await k.refresh();
+  assert.deepEqual(g.changes.flat().map((c) => c.to), ['stopped']);
+});
+
+test('enlist adds the ids and refuses like watch but runs nothing; check refuses unapproved and disabled sources, an unwatched source and bad ids', async () => {
+  const f = fixture({ idPattern: '^[a-z]+$' }), j = f.make();
+  f.ctl({ rows: { a: { state: 'running' } } });
+  assert.equal(j.enlist('fake', ['a'], { a: 'label a' }), 1);
+  assert.deepEqual(f.calls(), [], 'enlist runs no poll');
+  assert.deepEqual(f.rows().map((r) => [r.id, r.label, r.state]), [['a', 'label a', 'unknown']]);
+  assert.equal(j.enlist('fake', ['a']), 0, 'a known id is not added twice');
+  assert.throws(() => j.enlist('fake', ['A1']), /id not accepted by job source fake: "A1"/);
+  assert.throws(() => j.enlist('fake', []), /no ids given/);
+  assert.throws(() => j.check('nope'), /nope/);
+  const off = fixture({}, { allowed: ['other'] }).make();
+  assert.throws(() => off.check('fake'), /job source fake is not enabled for this workspace/);
+  assert.throws(() => off.enlist('fake', ['a']), /not enabled for this workspace/);
+  await j.poll('fake');
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.rows()[0].state, 'running');
 });
 
 test('the watch list is rebuilt from the panel last data.rows', async () => {
@@ -426,4 +468,95 @@ test('a job that finishes in the fast run still gets its slow values, and a fini
   t += 5000;
   await j.tick(t);
   assert.equal(f.calls().length, n, 'a job source with only finished rows is not run');
+});
+
+// ---- rows of the pipelines in the panel ----
+const pipeRows = (): Row[] => [
+  { id: 'p', source: '@pipelines', state: 'waiting', progress: { done: 1, total: 3 } },
+  { id: 'p/a', source: '@pipelines', parent: '@pipelines:p', label: 'A', state: 'waiting', error: 'escalated: x' },
+  { id: 'p/b', source: '@pipelines', parent: '@pipelines:p', label: 'B', state: 'running' },
+];
+
+test('extra rows are published and counted in the badge, never polled, never kept as watch entries', async () => {
+  const f = fixture(), j = f.make({ extra: pipeRows });
+  j.republish();
+  assert.deepEqual(f.rows().map((r) => r.id), ['p', 'p/a', 'p/b'], 'rows with no watch list at all');
+  assert.deepEqual(f.last()!.badge, { text: '◐1', level: 'warn' }, 'the group row does not count: one escalated item');
+  assert.deepEqual(j.jobs().rows, [], 'jobs_status shows the watch list only');
+  f.ctl({ rows: { w: { state: 'running' } } });
+  await j.watch('fake', ['w'], undefined, '@pipelines:p/b');
+  assert.equal(f.calls().length, 1, 'only the job source runs');
+  assert.deepEqual(f.rows().map((r) => `${r.source}:${r.id}`), ['fake:w', '@pipelines:p', '@pipelines:p/a', '@pipelines:p/b']);
+  assert.equal(f.rows()[0].parent, '@pipelines:p/b', 'the watched id keeps its parent through a poll');
+  const n = f.panelCalls.length;
+  j.republish();
+  assert.equal(f.panelCalls.length, n, 'no change, no panel event');
+  j.clear({ keepCurrent: true }); j.unwatch('p'); j.unwatch('p/a');
+  assert.deepEqual(f.rows().map((r) => r.id).sort(), ['p', 'p/a', 'p/b', 'w'].sort(), 'clear and unwatch never remove pipeline rows');
+  const j2 = f.make({ extra: pipeRows }); // a restart: the panel holds all four rows
+  assert.deepEqual(j2.jobs().rows.map((r) => [r.id, r.parent]), [['w', '@pipelines:p/b']], 'the watch list has no @ rows and keeps the parent');
+  const m = f.panelCalls.length;
+  j2.republish();
+  assert.equal(f.panelCalls.length, m, 'the restored panel is current: no event');
+});
+
+test('pipeline rows alone make the panel; it goes when they do; JARVIS_JOBS=0 shows none', () => {
+  let on = true;
+  const f = fixture(), j = f.make({ extra: () => (on ? pipeRows() : []) });
+  j.republish();
+  assert.equal(f.rows().length, 3);
+  on = false; j.republish();
+  assert.deepEqual(f.removed, ['jobs']);
+  on = true;
+  process.env.JARVIS_JOBS = '0';
+  try { const f2 = fixture(), j2 = f2.make({ extra: pipeRows }); j2.republish(); assert.equal(f2.panelCalls.length, 0); } finally { delete process.env.JARVIS_JOBS; }
+});
+
+test('maxIds counts only rows still polled: finished rows leave room', async () => {
+  const f = fixture({ maxIds: 2 }), j = f.make();
+  f.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' }, c: { state: 'running' }, d: { state: 'running' }, e: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b']);
+  await j.watch('fake', ['c', 'd']); // a and b are final: no room needed
+  await assert.rejects(j.watch('fake', ['e']), /allows at most 2 ids/);
+  assert.equal(j.jobs().rows.length, 4);
+});
+
+test('a pipeline that watches an id that was already final sets it back to unknown and the poll tells the status again', async () => {
+  const f = fixture(), j = f.make({ always: () => true });
+  f.ctl({ rows: { a: { state: 'done' } } });
+  await j.watch('fake', ['a']);
+  f.changes.length = 0;
+  await j.watch('fake', ['a'], undefined, '@pipelines:p/x');
+  assert.deepEqual(f.changes.flat().map((c) => [c.id, c.to]), [['a', 'done']]);
+  assert.equal(j.jobs().rows[0].parent, '@pipelines:p/x');
+  assert.equal(f.calls().length, 2, 'the id was asked again');
+});
+
+test('unwatch and clear with ids refuse the row of an id a pipeline item still waits on; a final one can go', async () => {
+  const f = fixture(), j = f.make({ always: (_s, id) => id !== 'z' });
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'done' }, z: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b', 'z']);
+  assert.throws(() => j.unwatch('a'), /waited on by a pipeline item/);
+  assert.throws(() => j.clear({ ids: ['z', 'a'] }), /waited on by a pipeline item/);
+  assert.deepEqual(j.jobs().rows.map((r) => r.id).sort(), ['a', 'b', 'z']);
+  assert.equal(j.clear({ keepCurrent: true }).removed, 1, 'a final row is no hang risk');
+  assert.equal(j.unwatch('z').removed, 1, 'nobody waits on it');
+  assert.deepEqual(j.jobs().rows.map((r) => r.id), ['a']);
+});
+
+test('100 pipeline moves in separate calls log no pipeline rows, and a restart rebuilds them', () => {
+  const f = fixture(), log: any[] = [], last = new Map<string, Panel>();
+  const emitTo = (log: any[]) => (type: string, data: object, persist?: object | null) => { if (persist !== null) log.push({ type, ...data, ...persist }); };
+  let n = 0;
+  const extra = (): Row[] => [{ id: 'p', source: '@pipelines', state: 'running' }, { id: 'p/a', source: '@pipelines', parent: '@pipelines:p', state: 'running', detail: `attempt ${n}/200` }];
+  const j = createJobs({ panels: createPanels(emitTo(log), last), registry: f.registry, timers: false, extra });
+  for (n = 1; n <= 100; n++) j.republish();
+  assert.equal(JSON.stringify(log).includes('@pipelines'), false, 'no pipeline row in a logged panel event');
+  assert.ok(log.length <= 1);
+  assert.equal(last.get('jobs')!.data && (last.get('jobs')!.data as any).rows[1].detail, 'attempt 100/200', 'the UI side holds the current rows');
+  const restored = new Map<string, Panel>(), p2 = createPanels(() => {}, restored);
+  for (const e of log) p2.restore(e);
+  const j2 = createJobs({ panels: p2, registry: f.registry, timers: false, extra });
+  j2.load(); j2.republish();
+  assert.deepEqual((restored.get('jobs')!.data as any).rows.map((r: any) => r.id), ['p', 'p/a']);
 });

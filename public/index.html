@@ -297,7 +297,10 @@
   .jr.st-done, .ci.st-done { --e: var(--cyan-dim); }
   .jr.st-failed { --e: var(--red); }
   .jr.st-unknown::before { background: repeating-linear-gradient(180deg, var(--e) 0 4px, transparent 4px 7px); }
-  .jr.st-done > * { opacity: .7; } .jr.st-stopped > *, .jr.st-unknown > * { opacity: .6; } .jr.stale > * { opacity: .55; }
+  .jr.st-done > :not(.pn-sub) { opacity: .7; } .jr.st-stopped > :not(.pn-sub), .jr.st-unknown > :not(.pn-sub) { opacity: .6; } .jr.stale > :not(.pn-sub) { opacity: .55; }
+  .pn-sub { list-style: none; margin: 4px 0 0; padding: 0 0 0 18px; } /* rows under a parent row: a pipeline's items, an item's external id */
+  .jr .fold { flex: none; width: 18px; margin: 0 4px 0 -2px; padding: 0; border: 0; background: none; color: var(--cyan-dim); font: 400 12px 'JetBrains Mono', monospace; cursor: pointer; vertical-align: baseline; } .jr .fold:hover, .jr .fold:focus-visible { color: var(--cyan); outline: none; }
+  .jr .agent { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--cyan); font: inherit; cursor: pointer; } .jr .agent:hover, .jr .agent:focus-visible { text-decoration: underline; outline: none; }
   .jr.hot::before { width: 5px; box-shadow: 0 0 10px 1px var(--red); animation: pnhot 1.6s ease-in-out infinite; } /* failed under a manual order: the edge pulses until the row is dragged or its state changes (static and bright under reduced motion) */
   .jr .dgrip { position: absolute; left: 1px; top: 2px; bottom: 2px; width: 20px; display: flex; align-items: center; justify-content: center; z-index: 0; cursor: grab; opacity: .35; font-size: 10px; line-height: 1; letter-spacing: -2px; user-select: none; }
   .jr:hover .dgrip, .jr:focus-within .dgrip { opacity: .9; }
@@ -328,6 +331,8 @@
     .jr .lab, .jr .job-source, .jr .id, .jr .step, .jr .det { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .jr .job-source, .jr .l2 > .id, .jr .l2 > a, .jr .step, .jr .det { padding-left: 6px; } /* air between a column's resize line (on the track edge) and the next column's text */
     .jr .lab { grid-column: 1; } .jr .job-source { grid-column: 2; } .jr .l2 > .id, .jr .l2 > a { grid-column: 3; } .jr .step { grid-column: 4; }
+    .jr > .pn-sub { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: subgrid; } /* the children share the list's columns */
+    .jr .det:has(> .agent) { display: flex; overflow: visible; } .jr .det > .dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .jr .det > .agent { flex: none; white-space: nowrap; }
     .jr .det { grid-column: 5; } .jr .det.sw, .jr .err { grid-column: 5; grid-row: 2; } .jr .prog { grid-column: 6; }
     .jr .dur { grid-column: 7; min-width: 5ch; text-align: right; } .jr .cost { grid-column: 8; } .jr .x { position: relative; top: auto; bottom: auto; align-self: stretch; margin: 2px 0; grid-column: 9; grid-row: 1 / span 2; padding-right: 0; min-width: 30px; } .jr:has(> .l1 > .x) .l1 { padding-right: 0; } /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
   }
@@ -1211,7 +1216,7 @@ async function refreshTabs() {
   }), Object.assign(document.createElement('button'), { textContent: '+', title: 'New workspace', onclick: openNewWs }));
   if ($('job-sources').open) renderJobSources();
   $('tabs').scrollLeft = keepScroll;
-  if (shownWs !== WS) $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (shownWs !== WS) $('tabs').querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shownWs = WS;
 }
 
@@ -1934,7 +1939,17 @@ const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', lab
 const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);
 const jobRows = (data) => (Array.isArray(data?.rows) ? data.rows : []).map((r) => (r && r.source === undefined && r.provider !== undefined ? { ...r, source: r.provider } : r)); // `provider` is the field of older logs
 const jobKey = (r) => `${r.source}:${r.id}`;
-const jobSrcLabel = (n) => jobSrcList.find((p) => p.name === n)?.label || n; // manifests have no label field today: the id
+const PIPE = '@pipelines', isGroup = (r) => r.source === PIPE && !r.parent; // a pipeline's group row repeats its items: it is no job in the counts
+const jobSrcLabel = (n) => (n === PIPE ? 'Pipelines' : jobSrcList.find((p) => p.name === n)?.label || n); // manifests have no label field today: the id
+// Rows under their parent row, at most two levels (pipeline, item, external id); a row whose parent is not in the list (or would make a deeper tree) stays at the top. `top` are the top-level rows, `kids` maps a parent key to its rows, `root(r)` is the top-level row r hangs under.
+function jobTree(rows) {
+  const byKey = new Map(rows.map((r) => [jobKey(r), r])), pk = (r) => (r.parent && r.parent !== jobKey(r) && byKey.has(r.parent) ? r.parent : undefined);
+  const nested = (r) => { const p = pk(r); return !!p && !(pk(byKey.get(p)) && pk(byKey.get(pk(byKey.get(p))))); };
+  const kids = new Map(), top = [];
+  for (const r of rows) { if (nested(r)) { const k = pk(r); kids.set(k, [...(kids.get(k) ?? []), r]); } else top.push(r); }
+  const root = (r) => { for (let i = 0; i < 2 && nested(r); i++) r = byKey.get(pk(r)); return r; };
+  return { top, kids, root, keys: new Set(byKey.keys()) };
+}
 // Job sources that cannot be trusted right now: a failed poll, or files changed since approval. Rows of those are dimmed and sort as "needs attention".
 function jobStale(data, status) {
   const det = Array.isArray(status?.detail) ? status.detail : [], bad = new Map(det.filter((d) => d?.ok === false).map((d) => [d.source, d]));
@@ -1960,22 +1975,32 @@ function jobOrder(rows, st, order) {
 function jobRow(r, o) {
   const state = JOB_STATES.has(r.state) ? r.state : 'unknown', end = JOB_END.has(state), t = jobChangeTime(r);
   const li = h('li', `jr st-${state}${o.stale ? ' stale' : ''}${o.hot ? ' hot' : ''}${rowSeen.get(o.key)?.fresh && Date.now() - t < 1500 ? ' chg' : ''}`);
-  li.dataset.key = o.key; li.draggable = true;
+  li.dataset.key = o.key; li.draggable = !o.nested; if (o.nested) li.dataset.depth = String(o.depth); // 1 under a pipeline's group row, 2 for an external id under its item
   li.title = [state, Date.parse(r.startedAt) ? `started ${fmtTs(Date.parse(r.startedAt))}` : ''].filter(Boolean).join(' · ');
-  const sid = r.id.length > 12 ? r.id.slice(0, 8) : r.id; // the id shows once: under the label, or as the label when there is none
+  const own = r.source === PIPE && r.parent ? r.id.slice(r.id.indexOf('/') + 1) : r.id; // a pipeline item shows its own id, not pipeline/item
+  const sid = own.length > 12 ? own.slice(0, 8) : own; // the id shows once: under the label, or as the label when there is none
   let idEl;
   if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', '', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
   else idEl = h('span', 'id', sid);
   idEl.title = r.id;
-  const l1 = h('div', 'l1', h('span', 'lab', r.label || idEl), o.multi && h('span', 'job-source', r.source));
+  let fold;
+  if (o.fold) {
+    fold = h('button', 'fold', o.fold.open ? '▾' : '▸'); fold.type = 'button'; fold.dataset.fk = `f:${o.key}`;
+    fold.setAttribute('aria-expanded', String(o.fold.open)); if (o.fold.open) fold.setAttribute('aria-controls', o.fold.sub); fold.setAttribute('aria-label', `${o.fold.open ? 'Collapse' : 'Expand'} ${r.label || r.id}`);
+    fold.onclick = (ev) => { ev.stopPropagation(); o.fold.toggle(); };
+  }
+  const label = r.label && r.label !== o.parentLabel ? r.label : ''; // under a row of the same name (an external id watched for an item of that title) the id alone is clearer
+  const l1 = h('div', 'l1', h('span', 'lab', fold, label || idEl), o.multi && h('span', 'job-source', r.source));
   if (Date.parse(r.startedAt) && (!end || Date.parse(r.finishedAt))) {
     const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt; tickDur(d); l1.append(d);
   }
-  if (end) { const x = h('button', 'x xg', '×'); x.type = 'button'; x.setAttribute('aria-label', `Remove ${r.label || r.id}`); x.dataset.fk = `x:${o.key}`; x.onclick = () => o.act('unwatch', { ids: [r.id], source: r.source }); l1.append(x); }
+  if (end && !r.source.startsWith('@')) { const x = h('button', 'x xg', '×'); x.type = 'button'; x.setAttribute('aria-label', `Remove ${r.label || r.id}`); x.dataset.fk = `x:${o.key}`; x.onclick = () => o.act('unwatch', { ids: [r.id], source: r.source }); l1.append(x); }
   const l2 = h('div', 'l2');
-  if (r.label) l2.append(idEl);
+  if (label) l2.append(idEl);
   if (r.step) l2.append(h('span', 'step', r.step));
-  if (r.detail) l2.append(h('span', 'det', r.detail));
+  const ag = r.agent && agents.has(r.agent) ? h('button', 'agent', `agent ${r.agent}`) : null; // jumps to the agent working on a pipeline item
+  if (ag) { ag.type = 'button'; ag.dataset.fk = `g:${o.key}`; ag.title = `Open agent ${r.agent}`; ag.onclick = () => select(r.agent); }
+  if (r.detail || ag) l2.append(h('span', 'det', ag ? h('span', 'dt', r.detail) : r.detail, ag)); // with a button the text alone is cut with an ellipsis
   const pr = r.progress;
   if (pr && Number.isFinite(pr.done)) {
     if (Number.isFinite(pr.total) && pr.total > 0) {
@@ -1993,6 +2018,7 @@ function jobRow(r, o) {
   if (r.stale) l2.append(h('span', 'det sw', r.stale));
   li.append(h('span', 'dgrip', '⋮⋮'), l1, l2);
   li.querySelector('.dgrip').setAttribute('aria-hidden', 'true');
+  if (o.nested) li.querySelector('.dgrip').remove(); // only top-level rows are dragged
   return li;
 }
 
@@ -2000,7 +2026,7 @@ const PANEL_KINDS = {
   jobs: {
     rank: 10,
     summary(data, status) {
-      const rows = jobRows(data), n = (f) => rows.filter(f).length, st = jobStale(data, status);
+      const rows = jobRows(data).filter((r) => !isGroup(r)), n = (f) => rows.filter(f).length, st = jobStale(data, status);
       const parts = [[n((r) => r.state === 'running' || r.state === 'queued'), 'running'], [n((r) => r.state === 'waiting'), 'waiting'], [n((r) => r.state === 'failed'), 'failed'], [n((r) => r.pending), 'checking'], [n((r) => r.state === 'unknown' && !r.pending), 'unknown'], [n((r) => r.state === 'done' || r.state === 'stopped'), 'done']].filter(([c]) => c).map(([c, l]) => `${c} ${l}`);
       if (st.bad.size || st.all || st.changed.size || st.marked.size) parts.push('stale');
       return parts.join(' · ') || 'no jobs';
@@ -2015,7 +2041,7 @@ const PANEL_KINDS = {
       return [
         !ctx.collapsed && ctx.ui.order?.length && pnBtn('Reset order', () => { hotRows.clear(); ctx.setUi({ order: undefined }); ctx.rerender(); }),
         pnBtn('↻', () => act('refresh'), 'Check now'),
-        !ctx.collapsed && jobRows(data).some((r) => JOB_END.has(r.state)) && pnBtn('Clear done', () => act('clear')),
+        !ctx.collapsed && jobRows(data).some((r) => JOB_END.has(r.state) && !r.source.startsWith('@')) && pnBtn('Clear done', () => act('clear')),
       ].filter(Boolean);
     },
     render(el, data, status, act, ctx) {
@@ -2029,16 +2055,16 @@ const PANEL_KINDS = {
       if (st.all) notes.push(h('div', 'pn-note', `Check failed${status.error ? `: ${status.error}` : ''}`));
       for (const name of st.changed) { const n = h('div', 'pn-note', `${name} files changed.`); n.append(pnBtn('Approve again', () => openJobSources())); notes.push(n); }
       if (!status && !replaying && rows.length) notes.push(h('div', 'pn-note', 'Not checked since restart'));
-      const keys = () => ordered.map(jobKey), ordered = jobOrder(rows, st, ctx.ui.order);
+      const tree = jobTree(rows), keys = () => ordered.map(jobKey), ordered = jobOrder(tree.top, st, ctx.ui.order);
       // One sub-tab per job source when there are several. Rows are only filtered: the order, the drop keys and CLEAR DONE stay panel-wide.
-      const rowNames = new Set(rows.map((r) => r.source)), approved = new Set(jobSrcList.filter((p) => p.status === 'approved').map((p) => p.name));
+      const rowNames = new Set(tree.top.map((r) => r.source)), approved = new Set(jobSrcList.filter((p) => p.status === 'approved').map((p) => p.name));
       const added = arr(ctx.ui.added).filter((n) => !jobSrcList.length || approved.has(n) || rowNames.has(n)); // a job source that lost approval or is gone drops out (not before /job-sources has loaded)
       const names = [...new Set([...rowNames, ...added])].sort(), saved = arr(ctx.ui.tabOrder).filter((n) => names.includes(n)), jobSrcs = [...saved, ...names.filter((n) => !saved.includes(n))], tabbed = jobSrcs.length > 1;
       // Closing a tab only hides it (`closedTabs`): the job source is still polled and watched. `added` = tabs of approved job sources without rows here, opened with "+".
       const hid = arr(ctx.ui.closedTabs).filter((n) => jobSrcs.includes(n)), vis = jobSrcs.filter((n) => !hid.includes(n)).length ? jobSrcs.filter((n) => !hid.includes(n)) : jobSrcs; // never nothing visible
       const sel = vis.includes(ctx.ui.tab) ? ctx.ui.tab : vis[0];
       let shown = ordered, host = el;
-      const last = (n) => Math.max(0, ...rows.filter((r) => r.source === n).map((r) => Date.parse(r.changedAt) || 0)); // newest server-stamped state change of that job source (no local clock: it would beat `seen` on every reload)
+      const last = (n) => Math.max(0, ...rows.filter((r) => tree.root(r).source === n).map((r) => Date.parse(r.changedAt) || 0)); // newest server-stamped state change of that job source (no local clock: it would beat `seen` on every reload)
       const seen = Object.fromEntries(jobSrcs.filter((n) => ctx.ui.seen?.[n] !== undefined).map((n) => [n, ctx.ui.seen[n]])); // job sources that are gone drop out
       for (const n of jobSrcs) if (seen[n] === undefined || n === sel) seen[n] = last(n); // first sight and the open tab count as seen, also in the single-job-source view
       const patch = {};
@@ -2047,6 +2073,7 @@ const PANEL_KINDS = {
       if (ctx.ui.tabOrder && JSON.stringify(jobSrcs) !== JSON.stringify(arr(ctx.ui.tabOrder))) patch.tabOrder = jobSrcs; // vanished job sources drop out, new ones sit at the end
       if (ctx.ui.closedTabs && JSON.stringify(hid) !== JSON.stringify(ctx.ui.closedTabs)) patch.closedTabs = hid;
       if (ctx.ui.added && JSON.stringify(added) !== JSON.stringify(ctx.ui.added)) patch.added = added;
+      if (!replaying && arr(ctx.ui.fold).some((k) => !tree.keys.has(k))) patch.fold = arr(ctx.ui.fold).filter((k) => tree.keys.has(k)); // the rows of a pipeline that left the panel take their fold marks with them
       if (tabbed && sel !== ctx.ui.tab) patch.tab = sel; // the saved tab is gone: keep what is shown
       if (Object.keys(patch).length) ctx.setUi(patch);
       if (tabbed) {
@@ -2060,7 +2087,7 @@ const PANEL_KINDS = {
         };
         const tabMenu = (ev, n) => menu(ev, [vis.length < 2 ? ['Close tab (last one)', null, false, 'The last open tab cannot be closed'] : ['Close tab', () => { closeTab(n); el.querySelector('.jt.on')?.focus(); }]]);
         for (const n of vis) {
-          const mine = rows.filter((r) => r.source === n), nf = mine.filter((r) => r.state === 'failed').length, nr = mine.filter((r) => r.state === 'running' || r.state === 'queued').length;
+          const mine = rows.filter((r) => !isGroup(r) && tree.root(r).source === n), nf = mine.filter((r) => r.state === 'failed').length, nr = mine.filter((r) => r.state === 'running' || r.state === 'queued').length;
           const hot = n !== sel && last(n) > (ctx.ui.seen?.[n] ?? Infinity);
           const b = h('button', `jt${n === sel ? ' on' : ''}${hot ? ' chg' : ''}`, h('span', 'jt-n', jobSrcLabel(n)), nf > 0 && h('span', 'jt-f', `✕${nf}`), nr > 0 && h('span', 'jt-r', `▶${nr}`));
           b.type = 'button'; b.dataset.fk = `t:${n}`; b.dataset.tab = n; b.id = `jt-${jobSrcs.indexOf(n)}`; b.setAttribute('aria-controls', 'jt-panel');
@@ -2125,11 +2152,20 @@ const PANEL_KINDS = {
       }
       const ul = h('ul', 'pn-list');
       const clear = () => ul.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
-      for (const r of shown) {
-        const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key));
+      const folded = new Set(arr(ctx.ui.fold)), stale = (r) => st.bad.has(r.source) || st.changed.has(r.source) || st.marked.has(r.source) || st.all;
+      // A row with its rows underneath (a pipeline's items, an item's external id), collapsible by its ▾.
+      const build = (r, depth, parentLabel) => {
+        const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key)), kids = jobOrder(tree.kids.get(key) ?? [], st);
         if (sn.turned) { sn.turned = false; if (manual && r.state === 'failed' && sn.fresh) hotRows.add(`${key}@${sn.t}`); } // only a live turn to failed, not an old failure seen after a reload
-        const li = jobRow(r, { key, multi: false, act, stale: st.bad.has(r.source) || st.changed.has(r.source) || st.marked.has(r.source) || st.all, hot: manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`) });
+        const open = !folded.has(key), toggle = () => { ctx.setUi({ fold: open ? [...folded, key] : [...folded].filter((k) => k !== key) }); ctx.rerender(); };
+        const subId = `jsub-${key.replace(/[^\w-]/g, '_')}`, li = jobRow(r, { key, multi: false, act, nested: depth > 0, depth, parentLabel, fold: kids.length ? { open, toggle, sub: subId } : undefined, stale: stale(r), hot: manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`) });
         if (!rowSeen.get(key)?.shown) { rowSeen.get(key).shown = true; if (!replaying && rowSeen.get(key).fresh) li.classList.add('new'); }
+        if (kids.length && open) { const sub = h('ul', 'pn-sub'); sub.id = subId; sub.append(...kids.map((k) => build(k, depth + 1, r.label))); li.append(sub); }
+        return li;
+      };
+      for (const r of shown) {
+        const key = jobKey(r), li = build(r, 0);
+        li.addEventListener('pointerdown', (ev) => { li.draggable = !ev.target.closest?.('.pn-sub'); }); // a press on a nested row would drag the whole group row
         li.ondragstart = (ev) => { if (ev.target !== li) return; pdrag = { key, panelId: ctx.panelId }; ev.dataTransfer.setData('text/plain', key); ev.dataTransfer.effectAllowed = 'move'; };
         li.ondragover = (ev) => {
           if (!pdrag || pdrag.tab || pdrag.panelId !== ctx.panelId || pdrag.key === key) return;

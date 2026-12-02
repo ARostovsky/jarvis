@@ -9,7 +9,7 @@ import { idOk, limits, loadJobSource, type Locations, type Manifest, type Regist
 export type Panel = { panelId: string; kind: string; title: string; data: unknown; badge?: { text: string; level: 'active' | 'ok' | 'warn' | 'error' } };
 export type PanelStatus = { panelId: string; at: number; ok: boolean; error?: string; detail?: unknown };
 export type PanelsApi = {
-  setPanel(p: Panel): void; removePanel(id: string): void; setPanelStatus(s: PanelStatus): void;
+  setPanel(p: Panel, logData?: unknown): void; removePanel(id: string): void; setPanelStatus(s: PanelStatus): void;
   onPanelAction(id: string, h: (action: string, args: any) => unknown | Promise<unknown>): void;
   panels(): Panel[];
 };
@@ -23,6 +23,8 @@ export type Row = {
   costUsd?: number; error?: string; stale?: string; pending?: boolean; changedAt?: string;
   asOf?: Record<string, string>; // ISO fetch time of each slow field
   watchLabel?: string; // the label given to watch_jobs; it wins over the job source's and survives a restart with the row
+  parent?: string; // the key `source:id` of the row this one is drawn under (an external id watched for a pipeline item)
+  agent?: string; // a pipeline item row: the step agent working on it
 };
 export type Change = { id: string; source: string; label?: string; from: State; to: State; detail?: string; step?: string; error?: string; link?: string };
 export type JobSourceStatus = { source: string; at: number; ok: boolean; error?: string; errorKind?: string };
@@ -178,6 +180,8 @@ export type JobsOpts = {
   allowed?: () => string[] | undefined;                      // job sources enabled for this workspace; undefined = all approved
   onChanges?: (changes: Change[]) => void;                   // one call per poll round, already filtered by each job source's `notify`
   onNotice?: (n: { kind: 'changed' | 'unreachable'; source: string; text: string }) => void;
+  extra?: () => Row[];                                       // rows the pipelines add to the panel: published and counted in the badge, never polled, never kept in the watch list
+  always?: (source: string, id: string) => boolean;          // ids someone must hear about at the end whatever the job source's `notify` says (a pipeline watch step)
   now?: () => number; timers?: boolean; unreachableMs?: number;
 };
 
@@ -190,17 +194,19 @@ export function createJobs(o: JobsOpts) {
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, lastJson = '';
   const state = (p: string): PState => st.get(p) ?? (st.set(p, { nextFast: 0, failures: 0, nextSlow: [], slowFailures: 0, busy: false }), st.get(p)!);
 
-  // Watch list from the panel's last data.rows (the panel event is the only persisted record).
+  const extra = () => (on() ? o.extra?.() ?? [] : []);
+  const everything = () => [...rows.values(), ...extra()];
+  // Watch list from the panel's last data.rows (the panel event is the only persisted record). Rows of `@` sources belong to pipelines and are rebuilt from their events.
   function load() {
     rows.clear();
     const p = o.panels.panels().find((x) => x.panelId === 'jobs');
     const list = isObj(p?.data) && Array.isArray(p.data.rows) ? p.data.rows : [];
-    for (const r0 of list.slice(0, MAX_ROWS)) { const r = isObj(r0) && r0.source === undefined && typeof r0.provider === 'string' ? { ...r0, source: r0.provider } : r0; if (isObj(r) && typeof r.id === 'string' && typeof r.source === 'string' && (STATES as readonly string[]).includes(r.state as string)) rows.set(key(r.source, r.id), r as unknown as Row); }
-    lastJson = JSON.stringify([...rows.values()]);
+    for (const r0 of list.slice(0, MAX_ROWS)) { const r = isObj(r0) && r0.source === undefined && typeof r0.provider === 'string' ? { ...r0, source: r0.provider } : r0; if (isObj(r) && typeof r.id === 'string' && typeof r.source === 'string' && !r.source.startsWith('@') && (STATES as readonly string[]).includes(r.state as string)) rows.set(key(r.source, r.id), r as unknown as Row); }
+    lastJson = JSON.stringify(list); // what the panel holds now: the next publish writes only when the rows differ from it (also the pipeline rows)
   }
 
   function badge(): Panel['badge'] {
-    const all = [...rows.values()];
+    const all = everything().filter((r) => !(r.source.startsWith('@') && !r.parent)); // a pipeline's group row repeats its items
     const n = (f: (r: Row) => boolean) => all.filter(f).length;
     const failed = n((r) => r.state === 'failed'), stale = n((r) => !!r.stale), waiting = n((r) => r.state === 'waiting'), active = n((r) => r.state === 'running' || r.state === 'queued');
     if (failed) return { text: `✕${failed}`, level: 'error' };
@@ -211,11 +217,12 @@ export function createJobs(o: JobsOpts) {
   }
   // setPanel only when the rows really changed; time passing is no change.
   function publish() {
-    if (!rows.size) { if (lastJson !== '[]') { lastJson = '[]'; o.panels.removePanel('jobs'); } return; }
-    const list = [...rows.values()], json = JSON.stringify(list);
+    const list = everything();
+    if (!list.length) { if (lastJson !== '[]') { lastJson = '[]'; o.panels.removePanel('jobs'); } return; }
+    const json = JSON.stringify(list);
     if (json === lastJson) return;
     lastJson = json;
-    o.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: list }, badge: badge() });
+    o.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: list }, badge: badge() }, { rows: [...rows.values()] }); // pipeline rows are not logged: load() rebuilds them from the pipeline events
   }
   function status() {
     const detail = [...st.entries()].filter(([p]) => [...rows.values()].some((r) => r.source === p)).map(([, s]) => s.last).filter(Boolean) as JobSourceStatus[];
@@ -223,7 +230,6 @@ export function createJobs(o: JobsOpts) {
     o.panels.setPanelStatus({ panelId: 'jobs', at: now(), ok: !bad, error: bad?.error, detail });
   }
 
-  const idsOf = (p: string) => [...rows.values()].filter((r) => r.source === p).map((r) => r.id);
   // Finished rows are not polled again.
   const pollIds = (p: string) => [...rows.values()].filter((r) => r.source === p && !TERMINAL.has(r.state)).map((r) => r.id);
   const sources = () => [...new Set([...rows.values()].map((r) => r.source))];
@@ -269,6 +275,7 @@ export function createJobs(o: JobsOpts) {
         const r = rows.get(key(p, id)), got = fast.rows.get(id);
         if (!r || !got) continue;
         const next: Row = { id, source: p, state: got.state };
+        if (r.parent) next.parent = r.parent;
         for (const f of ROW_FIELDS) if (got[f] !== undefined) (next as any)[f] = got[f];
         // The watch label wins over the source's label.
         if (r.watchLabel) next.label = next.watchLabel = r.watchLabel;
@@ -277,11 +284,10 @@ export function createJobs(o: JobsOpts) {
         next.changedAt = r.changedAt ?? at;
         if (r.state !== next.state) {
           next.changedAt = at;
-          if (!r.pending) { // the first state of a new watch is no change
-            const c: Change = { id, source: p, label: next.label, from: r.state, to: next.state, detail: next.detail, step: next.step, error: next.error, link: next.link };
-            const n = m.notify;
-            if (n === 'any' || (n === 'terminal' && TERMINAL.has(next.state)) || (n === 'failed' && next.state === 'failed')) changes.push(c);
-          }
+          const c: Change = { id, source: p, label: next.label, from: r.state, to: next.state, detail: next.detail, step: next.step, error: next.error, link: next.link };
+          const n = m.notify, must = TERMINAL.has(next.state) && o.always?.(p, id);
+          if (r.pending) { if (must) changes.push(c); } // the first state of a new watch is no change, unless someone must hear that it is final
+          else if (n === 'any' || (n === 'terminal' && TERMINAL.has(next.state)) || (n === 'failed' && next.state === 'failed') || must) changes.push(c);
         }
         rows.set(key(p, id), next);
       }
@@ -348,12 +354,16 @@ export function createJobs(o: JobsOpts) {
     timer.unref();
   }
 
-  function addRows(source: string, ids: string[], given: Record<string, string> = {}) {
+  function addRows(source: string, ids: string[], given: Record<string, string> = {}, parent?: string) {
     for (const id of ids) {
       const l = clean(given[id], 200);
       const old = rows.get(key(source, id));
-      if (old) { if (l) old.label = old.watchLabel = l; continue; }
-      rows.set(key(source, id), { id, source, state: 'unknown', pending: true, ...(l ? { label: l, watchLabel: l } : {}) });
+      if (old) {
+        if (l) old.label = old.watchLabel = l;
+        if (parent) { old.parent = parent; if (TERMINAL.has(old.state)) { old.state = 'unknown'; old.pending = true; delete old.stale; } } // a pipeline asks again: the old final status must not answer for the new wait
+        continue;
+      }
+      rows.set(key(source, id), { id, source, state: 'unknown', pending: true, ...(l ? { label: l, watchLabel: l } : {}), ...(parent ? { parent } : {}) });
     }
   }
 
@@ -371,8 +381,13 @@ export function createJobs(o: JobsOpts) {
     });
   }
 
+  // A row an item of a pipeline waits on, not final yet, cannot be dropped: the item would never hear of its end.
+  const held = (r: Row) => !TERMINAL.has(r.state) && !!o.always?.(r.source, r.id); // a final row was told already: removing it hangs nothing
+  const refuse = (r: Row) => new Error(`${r.source} ${r.id} is waited on by a pipeline item: stop the pipeline or move the item on first`);
   function unwatch(id: string, source?: string) {
     const gone = [...rows.values()].filter((r) => r.id === id && (!source || r.source === source));
+    const h = gone.find(held);
+    if (h) throw refuse(h);
     for (const r of gone) rows.delete(key(r.source, r.id));
     publish(); status();
     return { removed: gone.length };
@@ -381,33 +396,47 @@ export function createJobs(o: JobsOpts) {
   function clear(a: { ids?: string[]; keepCurrent?: boolean } = {}) {
     const ids = new Set(a.ids ?? []);
     let n = 0;
+    const h = [...rows.values()].find((r) => ids.has(r.id) && held(r));
+    if (h) throw refuse(h);
     for (const [k, r] of [...rows]) if (ids.has(r.id) || (a.keepCurrent && TERMINAL.has(r.state))) { rows.delete(k); n++; }
     publish(); status();
     return { removed: n };
   }
-  // Adds ids to the watch list and polls now. Throws a one-line Error when the job source or an id is refused.
-  async function watch(source: string, ids: string[], labels?: Record<string, string>) {
+  // Throws a one-line Error when jobs are off or the job source is disabled here, not approved, changed or invalid. Runs nothing.
+  function check(source: string) {
     if (!on()) throw new Error('jobs are turned off (JARVIS_JOBS=0)');
     if (!allowedNow(source)) throw new Error(`job source ${source} is not enabled for this workspace`);
-    const loaded = o.registry.use(source); // refuses unapproved, changed and invalid job sources
-    const m = loaded.manifest;
+    return o.registry.use(source);
+  }
+  // Adds ids to the watch list, without polling. Throws a one-line Error when the job source or an id is refused.
+  function enlist(source: string, ids: string[], labels?: Record<string, string>, parent?: string) {
+    const m = check(source).manifest;
     if (!Array.isArray(ids) || !ids.length) throw new Error('no ids given');
     const bad = ids.filter((i) => !idOk(m, i));
     if (bad.length) throw new Error(`id not accepted by job source ${source}: ${JSON.stringify(String(bad[0]).slice(0, 60))}`);
     const fresh = [...new Set(ids)].filter((i) => !rows.has(key(source, i)));
-    if (idsOf(source).length + fresh.length > m.maxIds) throw new Error(`job source ${source} allows at most ${m.maxIds} ids per workspace`);
-    addRows(source, [...new Set(ids)], labels);
+    // Finished rows are no longer polled, so they do not count against the limit.
+    const live = (i: string) => { const r = rows.get(key(source, i)); return !r || TERMINAL.has(r.state); };
+    if (pollIds(source).length + [...new Set(ids)].filter(live).length > m.maxIds) throw new Error(`job source ${source} allows at most ${m.maxIds} ids per workspace`);
+    addRows(source, [...new Set(ids)], labels, parent);
     const s = state(source); s.nextSlow = []; s.nextFast = 0; if (s.busy) s.repoll = true;
     publish();
     started = true;
-    await round([source]);
-    arm();
-    return { added: fresh.length, rows: [...rows.values()].filter((r) => r.source === source && ids.includes(r.id)) };
+    return fresh.length;
+  }
+  const poll = async (source: string) => { await round([source]); arm(); };
+  // Adds ids to the watch list and polls now.
+  async function watch(source: string, ids: string[], labels?: Record<string, string>, parent?: string) {
+    const added = enlist(source, ids, labels, parent);
+    await poll(source);
+    return { added, rows: [...rows.values()].filter((r) => r.source === source && ids.includes(r.id)) };
   }
   const refresh = async () => { await round(sources()); return { rows: rows.size }; };
 
   return {
-    watch, clear, unwatch, refresh, tick, load,
+    watch, enlist, poll, check, clear, unwatch, refresh, tick, load,
+    // Publishes the panel again after the pipelines changed their rows.
+    republish() { if (on()) publish(); },
     start() { started = true; if (on()) { for (const p of pollable()) state(p).nextFast = 0; void round(pollable()).catch(() => {}).finally(arm); } },
     stop() { started = false; if (timer) clearTimeout(timer); timer = undefined; },
     // jobs_status: from server memory, runs nothing.
