@@ -541,6 +541,7 @@ const kidsOf = (id) => [...agents.values()].filter((a) => (a.agent.parentId ?? A
 const GAP = 165; // node plus its labels, measured along the ring's short (vertical) axis
 const RING_GAP = 230; // inner ring to outer ring
 function layout() {
+  if (replaying) return; // the snapshot replay lays out once, at `ready`: per event it would fold and unfold groups that settle later and cost O(agents) each
   const all = kidsOf(ARBITER), foldJ = isFolded(ARBITER), hand = hiddenByHand();
   const keep = (a) => !hand[a.agent.id] && (!foldJ || busyTree(a) || a.agent.id === selected || a.agent.id === parentOf(selected));
   const tops = all.filter(keep);
@@ -690,8 +691,9 @@ function addAgent(agent, at = Date.now()) {
     agents.set(ARBITER, { agent, g: $('core'), log: [] });
     return setStatus(ARBITER, agent.status, at);
   }
-  const link = el('line', { class: 'link', x1: 0, y1: 0, x2: 0, y2: 0 }, $('links'));
-  const g = el('g', { class: 'node', role: 'button', tabindex: 0 }, $('nodes'));
+  const fold = replaying ? ' folded' : ''; // unplaced until `ready` lays them out
+  const link = el('line', { class: 'link' + fold, x1: 0, y1: 0, x2: 0, y2: 0 }, $('links'));
+  const g = el('g', { class: 'node' + fold, role: 'button', tabindex: 0 }, $('nodes'));
   el('circle', { class: 'halo', r: 50 }, g);
   el('circle', { class: 'ring', r: 38 }, g);
   el('text', { y: 5 }, g).textContent = short(agent.name, 12);
