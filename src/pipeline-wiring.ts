@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, capHit, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -117,24 +117,35 @@ export function createPipelines(d: PipelineDeps) {
 
   const fits = (i: NonNullable<ReturnType<NonNullable<PipelineDeps['agentInfo']>>>, sp: { model?: string; effort?: string }) => !!d.send && i.idle && (!sp.model || i.model === sp.model) && (!sp.effort || i.effort === sp.effort);
   // True when an idle parked agent that fits could take the item at the step: no new agent would start.
-  const reusable = (st: PipelineState, step: string, item: string) => { const a = st.spec.steps[step]?.agent; return pick(st, step, item).some((id) => { const i = d.agentInfo?.(id); return !!i && fits(i, a ?? {}); }); };
+  // `used` holds the agents promised to an earlier item of the same refill: one parked agent serves one item.
+  const reusable = (st: PipelineState, step: string, item: string, used?: Set<string>) => {
+    const a = st.spec.steps[step]?.agent, id = pick(st, step, item).find((x) => { const i = d.agentInfo?.(x); return !used?.has(x) && !!i && fits(i, a ?? {}); });
+    if (id) used?.add(id);
+    return !!id;
+  };
   // Parked agents the user stopped or deleted leave the pool at once, so they hold no slot.
-  function sweep() {
-    for (const st of states.values()) release(st, Object.values(st.parked).flat().filter((id) => !d.agentInfo?.(id)), 'rotated');
+  function sweep() { // the agents are already stopped or deleted: only the pool is told, nothing is stopped again
+    for (const st of states.values()) release(st, Object.values(st.parked).flat().filter((id) => !d.agentInfo?.(id)), 'rotated', false);
   }
   // The agent for an item at a step: a parked one of the step's pool when one fits (idle, same model and effort), else a new one. A parked agent that is gone or stopped is dropped from the pool.
-  function begin(st: PipelineState, item: string, sp: StepSpawn, step: string): string {
-    for (const id of pick(st, step, item)) {
+  function begin(st: PipelineState, item: string, sp: StepSpawn, step: string, leaving = 0): string {
+    const candidates = pick(st, step, item);
+    for (const id of candidates) {
       const i = d.agentInfo?.(id);
       if (!i) { release(st, [id], 'rotated'); continue; }
       if (!fits(i, sp)) continue;
       try { d.send?.(id, `New item. The previous item is closed: do not continue it and leave its files alone. Work only in ${i.cwd || 'your working directory'}.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
     }
+    if (candidates.length) { const hit = capHit(st, 1, leaving); if (hit) throw new Error(hit); } // the caps were checked as if a parked agent would take the item: it did not, so a new agent needs room
     return d.spawn(sp);
   }
   // Parked agents leave the pool: logged, then stopped (their spend since the last booking goes with the event).
-  function release(st: PipelineState, ids: string[], reason: 'rotated' | 'item' | 'reload' | 'ended') {
-    for (const id of [...ids]) { commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: id, reason, costUsd: unbooked(st, id, d.costOf(id)) || undefined, at: now() }]); stopQuiet(id); }
+  function release(st: PipelineState, ids: string[], reason: 'rotated' | 'item' | 'reload' | 'ended', stop = true) {
+    for (const id of [...ids]) {
+      if (!Object.values(st.parked).some((l) => l.includes(id))) continue; // already released
+      commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: id, reason, costUsd: unbooked(st, id, d.costOf(id)) || undefined, at: now() }]);
+      if (stop) stopQuiet(id);
+    }
   }
   const releaseAll = (st: PipelineState, reason: 'ended' | 'reload') => release(st, Object.values(st.parked).flat(), reason);
   // An item with its own worktree ended: the agents parked for it go before the worktree does.
@@ -144,7 +155,7 @@ export function createPipelines(d: PipelineDeps) {
   function settle(pid: string): string[] {
     const st = get(pid), notes: string[] = [];
     sweep();
-    const r = refill(st, now(), taken, (step, item) => reusable(st, step, item));
+    const used = new Set<string>(), r = refill(st, now(), taken, (step, item) => reusable(st, step, item, used));
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
         try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) {
@@ -333,7 +344,7 @@ export function createPipelines(d: PipelineDeps) {
         else {
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
-          ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
+          ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
         }
       }
       // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry or an escalation, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
