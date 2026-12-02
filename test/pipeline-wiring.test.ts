@@ -696,7 +696,7 @@ test('watch: the external id is watched as a row under its item, and the panel i
   toWatch(p);
   assert.deepEqual(parents, ['@pipelines:demo/i1']);
   assert.equal(changed, n + 1);
-  assert.deepEqual(p.rows().filter((r) => r.id === 'demo/i1').map((r) => [r.parent, r.step, r.state]), [['@pipelines:demo', 'w', 'running']]);
+  assert.deepEqual(p.views().flatMap((v) => v.data.items).filter((i) => i.id === 'i1').map((i) => [i.step, i.state, i.run]), [['Waiting on ci', 'running', { source: 'ci', ref: 'CI-1' }]]);
 });
 
 test('watch: no ref, or a status source that refuses it, changes nothing', () => {

@@ -180,7 +180,6 @@ export type JobsOpts = {
   allowed?: () => string[] | undefined;                      // job sources enabled for this workspace; undefined = all approved
   onChanges?: (changes: Change[]) => void;                   // one call per poll round, already filtered by each job source's `notify`
   onNotice?: (n: { kind: 'changed' | 'unreachable'; source: string; text: string }) => void;
-  extra?: () => Row[];                                       // rows the pipelines add to the panel: published and counted in the badge, never polled, never kept in the watch list
   always?: (source: string, id: string) => boolean;          // ids someone must hear about at the end whatever the job source's `notify` says (a pipeline watch step)
   now?: () => number; timers?: boolean; unreachableMs?: number;
 };
@@ -194,8 +193,7 @@ export function createJobs(o: JobsOpts) {
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, lastJson = '';
   const state = (p: string): PState => st.get(p) ?? (st.set(p, { nextFast: 0, failures: 0, nextSlow: [], slowFailures: 0, busy: false }), st.get(p)!);
 
-  const extra = () => (on() ? o.extra?.() ?? [] : []);
-  const everything = () => [...rows.values(), ...extra()];
+  const everything = () => [...rows.values()];
   // Watch list from the panel's last data.rows (the panel event is the only persisted record). Rows of `@` sources belong to pipelines and are rebuilt from their events.
   function load() {
     rows.clear();
@@ -206,7 +204,7 @@ export function createJobs(o: JobsOpts) {
   }
 
   function badge(): Panel['badge'] {
-    const all = everything().filter((r) => !(r.source.startsWith('@') && !r.parent)); // a pipeline's group row repeats its items
+    const all = everything().filter((r) => !r.parent); // a run watched for a pipeline item shows in that pipeline's panel, not here
     const n = (f: (r: Row) => boolean) => all.filter(f).length;
     const failed = n((r) => r.state === 'failed'), stale = n((r) => !!r.stale), waiting = n((r) => r.state === 'waiting'), active = n((r) => r.state === 'running' || r.state === 'queued');
     if (failed) return { text: `✕${failed}`, level: 'error' };

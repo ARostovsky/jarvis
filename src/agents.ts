@@ -772,9 +772,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Pipelines (src/pipeline-wiring.ts): state is rebuilt by restore() from the pipeline_* events.
   // The git project of the workspace, when it is a repo: item worktrees, the integration branch and the collect step work there. Without one, workdir item steps run as any agent does.
   const projectRepo = () => (meta.project && existsSync(join(meta.project, '.git')) ? resolve(meta.project) : undefined);
+  // One panel per pipeline, never logged: restore() rebuilds the state from the pipeline events and this publishes it. A panel of a pipeline that left the list goes.
+  const publishPipelines = () => {
+    const views = pipelines.views((id) => restartCut.has(id) && agents.get(id)?.status === 'idle'), keep = new Set(views.map((v) => v.panelId));
+    for (const v of views) panels.setPanel({ panelId: v.panelId, kind: 'pipeline', title: v.title, data: v.data, ...(v.badge && { badge: v.badge }) }, null);
+    for (const p of panels.panels()) if (p.panelId.startsWith('pipeline:') && !keep.has(p.panelId)) panels.removePanel(p.panelId);
+  };
   const pipelines = createPipelines({
     emit,
-    changed: () => jobs.republish(),
+    changed: () => publishPipelines(),
     // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch.
     spawn: (s) => {
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
@@ -1821,13 +1827,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
   restore();
   // Jobs source: the watch list comes back from the panel's last rows; it polls at startup only when a job is unfinished.
   const jobs = createJobs({
-    panels, registry: registry(), allowed: () => meta.jobSources, extra: () => pipelines.rows((id) => restartCut.has(id) && agents.get(id)?.status === 'idle'),
+    panels, registry: registry(), allowed: () => meta.jobSources,
     always: (source, id) => pipelines.watching(source, id),
     onChanges: (changes) => systemNote(jobsMessage(changes) + changes.map((c) => pipelines.externalLine(c)).filter(Boolean).map((l) => `\n${l}`).join('')), // a watch step's item gets the exact pipeline_advance call
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
   });
   if (jobs.jobs().rows.some((r) => !TERMINAL.has(r.state))) jobs.start();
-  jobs.republish(); // the pipeline rows of the restored state
+  publishPipelines(); // the panels of the restored pipelines
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
   // Open items source (area C2): file-driven, only with a notes folder and JARVIS_OPEN_ITEMS not 0. Also called when the notes folder changes.
   let openItems: OpenItemsSource | undefined;

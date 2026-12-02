@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelRows, refClash, refill, renderStatus, seedLine, stalled, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, refClash, refill, renderStatus, seedLine, stalled, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -19,7 +19,7 @@ export const pipelinePrompt = (notes?: string, root = REPO_ROOT) => (pipelinesOn
 export type StepSpawn = { name: string; task: string; model?: string; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
 export type PipelineDeps = {
   emit(type: string, data: object): void; // persists one event
-  changed?(): void; // the state changed: the jobs panel shows it
+  changed?(): void; // the state changed: the pipeline panels show it
   spawn(s: StepSpawn): string; // starts a step agent owned by the arbiter, returns its id
   stop(agentId: string): void;
   // Git on the project repo, all optional (a workspace without a git project has none; steps then run as before).
@@ -367,8 +367,8 @@ export function createPipelines(d: PipelineDeps) {
 
     seedLines: () => [...states.values()].map(seedLine).filter(Boolean),
 
-    // The rows of the jobs panel: a group row per pipeline with items, and one row per item shown.
-    rows: (interrupted?: (agentId: string) => boolean) => panelRows(states.values(), interrupted),
+    // One panel per pipeline (see panelViews).
+    views: (interrupted?: (agentId: string) => boolean) => panelViews(states.values(), interrupted),
 
     status(pid?: string): string {
       if (pid) return renderStatus(get(pid)) + drift(get(pid));
