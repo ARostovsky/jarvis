@@ -49,7 +49,7 @@ test('panel_status goes through emit and its latest shows in snapshotLines and p
   panels.setPanelStatus({ panelId: 'a', at: 1, ok: true });
   panels.setPanelStatus({ panelId: 'a', at: 2, ok: false, error: 'x' });
   assert.equal(events.filter((e) => e.type === 'panel_status').length, 2);
-  assert.deepEqual(panels.snapshotLines().map((l) => JSON.parse(l)), [{ type: 'panel_status', panelId: 'a', at: 2, ok: false, error: 'x' }]);
+  assert.deepEqual(panels.snapshotLines().map((l) => JSON.parse(l)).filter((e) => e.type === 'panel_status'), [{ type: 'panel_status', panelId: 'a', at: 2, ok: false, error: 'x' }]);
   assert.equal(panels.panels()[0].status?.error, 'x');
 });
 
@@ -64,4 +64,15 @@ test('runAction reaches the handler; unknown panel gives 400, handler errors pas
 
 test('the seam knows no panel kinds', () => {
   assert.doesNotMatch(readFileSync(new URL('../src/panels.ts', import.meta.url), 'utf8'), /job|job source|open.?item/i);
+});
+
+test('setPanel with logData logs the panel only when the logged part changes; the UI event always carries the full data', () => {
+  const log: any[] = [], ui: any[] = [], last = new Map<string, Panel>();
+  const panels = createPanels((type, data, persist) => { ui.push({ type, ...data }); if (persist !== null) log.push({ type, ...data, ...persist }); }, last);
+  panels.setPanel(p({ own: 1, rebuilt: 1 }), { own: 1 });
+  panels.setPanel(p({ own: 1, rebuilt: 2 }), { own: 1 });
+  panels.setPanel(p({ own: 2, rebuilt: 2 }), { own: 2 });
+  assert.deepEqual(log.map((e) => e.data), [{ own: 1 }, { own: 2 }]);
+  assert.deepEqual(ui.map((e) => e.data.rebuilt), [1, 2, 2]);
+  assert.deepEqual(JSON.parse(panels.snapshotLines()[0]).data, { own: 2, rebuilt: 2 }, 'a connecting UI gets the full panel');
 });
