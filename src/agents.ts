@@ -66,6 +66,8 @@ const NOTES_GIT = join(DATA, 'notes-git');
 const RECENT = join(DATA, 'recent.json');
 const NOTES_OWNER = join(DATA, 'notes-owner.json');
 // Live-only events: replaying them after a restart would show stale typing or dead permission prompts.
+const LOG_TYPES = new Set(['text', 'tool', 'result', 'compacted', 'routed', 'board', 'intercom']); // events that add a line to some agent's log in the UI
+const logIds = (e: any): string[] => e.type === 'routed' ? [e.to, e.from] : e.type === 'board' ? [e.from, ...(e.to.includes('all') ? ['*'] : e.to)] : e.type === 'intercom' ? [ARBITER] : [e.agentId];
 const TRANSIENT = new Set(['delta', 'ask', 'answered', 'panel_status']);
 
 export const ARBITER = 'arbiter';
@@ -699,7 +701,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, routed, board, board_seen, intercom, intercom_seen, ask, answered, result, session, panel, panel_removed, panel_status.
   const bus = new EventEmitter();
   // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
-  const history: string[] = [];
+  // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
+  type Entry = { line: string; type: string; agent?: string; ids?: string[] };
+  const history: Entry[] = [];
+  const lastOf = new Map<string, Entry>(); // `<type>:<agentId>` -> last result or context entry: the snapshot keeps their numbers, not their lines
+  const record = (line: string, e: any) => {
+    const en: Entry = { line, type: e.type, agent: e.agentId };
+    if (LOG_TYPES.has(e.type)) en.ids = logIds(e);
+    history.push(en);
+    if (e.type === 'result' || e.type === 'context') lastOf.set(`${e.type}:${e.agentId}`, en);
+  };
   let closed = false; // set once archived: late events from dying sessions must not write into the moved folder
 
   // `persist`: null writes nothing to the log, an object replaces fields of the logged copy (the UI still gets the event whole).
@@ -708,10 +719,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const event = { type, at: Date.now(), ...data }; // at: when it happened, so the UI can tell how long an agent has been idle
     if (!TRANSIENT.has(type) && persist !== null) {
       const line = JSON.stringify({ ...event, ...persist });
-      history.push(line);
+      record(line, event);
       appendFileSync(LOG, line + '\n');
     }
-    bus.emit('event', event);
+    bus.emit('event', { ...event, n: history.length }); // `n`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
   }
 
   // Panels seam (src/panels.ts): `panelsLast` is filled by restore() from the log.
@@ -769,9 +780,24 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks.
-  // Panel events stay out of the log part: `panels.snapshotLines()` carries the current version of each, and the superseded ones were a third of the bytes of a long log.
-  const PANEL_LINE = /^\{"type":"panel(_removed)?"/;
-  const snapshot = (): string[] => [...history.filter((l) => !PANEL_LINE.test(l)), ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
+  // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks. It scales with the graph and Jarvis's own log, not with the history of every agent:
+  // the log lines of the other agents come from `agentLog()` when one is opened, `result` and `context` keep only their last event per agent (a result as numbers only),
+  // and panel events are left out because `panels.snapshotLines()` carries the current version of each panel.
+  const snapshot = (): string[] => {
+    const out: string[] = [];
+    for (const en of history) {
+      if (en.type === 'panel' || en.type === 'panel_removed') continue;
+      if (en.ids && !en.ids.includes(ARBITER) && !en.ids.includes('*')) {
+        if (en.type === 'result' && lastOf.get(`result:${en.agent}`) === en) { const { at, costUsd } = JSON.parse(en.line); out.push(JSON.stringify({ type: 'result', at, agentId: en.agent, costUsd, slim: true })); }
+        continue;
+      }
+      if (en.type === 'context' && lastOf.get(`context:${en.agent}`) !== en) continue;
+      out.push(en.line);
+    }
+    return [...out, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
+  };
+  // Everything the log of one agent is made of, as one JSON object `{n, events}`; `n` is the position in the log it is complete up to. `status` is there for the text of a result.
+  const agentLog = (id: string) => `{"n":${history.length},"events":[${history.filter((en) => en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id)).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
   const summary = () => {
@@ -830,7 +856,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const log = readFileSync(LOG, 'utf8');
     if (log && !log.endsWith('\n')) appendFileSync(LOG, '\n'); // end a torn tail so the next event starts on its own line
     for (const { line, e } of readLog(LOG)) {
-      history.push(line);
+      record(line, e);
       const a = agents.get(e.agentId);
       if (e.type === 'spawned') (agents.set(e.agent.id, spawned(e, repoAt)), spawnedIds.add(e.agent.id));
       else if (e.type === 'removed') (removedUsd += a?.costUsd ?? 0, agents.delete(e.agentId));
@@ -1915,6 +1941,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     detach,
     reattach,
     snapshot,
+    agentLog,
     summary,
     panels,
     jobs,

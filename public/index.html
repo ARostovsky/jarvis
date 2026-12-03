@@ -107,6 +107,7 @@
   #log pre { margin: 4px 0; padding: 6px 10px; background: rgba(0, 0, 0, .3); border-left: 2px solid var(--line); overflow-x: auto; white-space: pre; }
   #log a { color: var(--cyan); overflow-wrap: anywhere; } #log code { color: #e8d2a8; } #log strong { color: var(--text); }
   #log .tool, #log .meta { color: #8fb8cc; } #log .user, #log .outgoing { color: var(--amber); } #log .report { color: #d9b77a; } #log .result { color: var(--cyan); }
+  #log .more { cursor: pointer; text-decoration: underline; }
   #log:not(.hide-ts) [data-ts]::before { content: attr(data-ts); font-size: 11px; color: var(--cyan-dim); margin-right: 8px; }
   #log.hide-user .user, #log.hide-report .report, #log.hide-outgoing .outgoing, #log.hide-tool .tool, #log.hide-note .note, #log.hide-cost .cost { display: none; }
   #viewMenu { position: absolute; top: 52px; right: 12px; z-index: 3; background: var(--panel); border: 1px solid var(--cyan); padding: 8px 12px; display: none; font-size: 14px; }
@@ -688,7 +689,7 @@ const savePos = (id, p) => saveJson(posKey(), { ...savedPos(), [id]: p });
 function addAgent(agent, at = Date.now()) {
   if (agents.has(agent.id)) return Object.assign(agents.get(agent.id).agent, agent);
   if (agent.id === ARBITER) {
-    agents.set(ARBITER, { agent, g: $('core'), log: [] });
+    agents.set(ARBITER, { agent, g: $('core'), log: [], loaded: true });
     return setStatus(ARBITER, agent.status, at);
   }
   const fold = replaying ? ' folded' : ''; // unplaced until `ready` lays them out
@@ -716,7 +717,7 @@ function addAgent(agent, at = Date.now()) {
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };
   const p = savedPos()[agent.id];
-  agents.set(agent.id, { agent, g, link, sub, act, badge, log: [], p, pinned: !!p });
+  agents.set(agent.id, { agent, g, link, sub, act, badge, log: [], loaded: !replaying, p, pinned: !!p });
   if (agent.parentId && agent.parentId !== ARBITER) link.classList.add('sublink');
   setStatus(agent.id, agent.status, at);
   layout();
@@ -783,8 +784,46 @@ function pulse(from, to, cls = '') {
 function log(id, cls, text, cost, at) {
   const a = agents.get(id);
   if (!a) return;
+  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, n: curN }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
   a.log.push({ cls, text, cost, at });
   if (selected === id) appendLog(cls, text, cost, at);
+}
+// The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
+function logLines(e, statusOf) {
+  switch (e.type) {
+    case 'text': return [[e.agentId, '', e.text]];
+    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${short(JSON.stringify(e.input), 400)}`]];
+    case 'routed': {
+      // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
+      const input = e.from === 'user' || e.from === parentOf(e.to);
+      return [[e.to, input ? 'user' : 'report', `⇐ ${who(e.from)}: ${e.text}`], ...(e.from !== 'user' ? [[e.from, 'outgoing', `⇒ ${who(e.to)}: ${short(e.text, 300)}`]] : [])];
+    }
+    case 'board': {
+      const to = e.to.includes('all') ? [...agents.keys()].filter((id) => id !== e.from) : e.to;
+      return [[e.from, 'note', `✎ board #${e.n} → ${e.to.map(who).join(', ')}: ${e.text}`], ...to.map((id) => [id, 'note', `✎ board #${e.n} from ${who(e.from)}: ${e.text}`])];
+    }
+    case 'intercom': return [[ARBITER, 'note', `✉ from ${e.fromName}: ${e.text}`]];
+    case 'result': { // the server sets status error just before an error result, whose text says why (error: <subtype>)
+      const st = statusOf(e.agentId);
+      return [[e.agentId, 'result', st === 'error' ? `■ ${e.text}` : st === 'stopped' ? '■ stopped' : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
+    }
+    case 'compacted': return [[e.agentId, 'result', e.trigger === 'reset' ? `⇣ context reset at ${kTok(e.pre)}` : `⇣ ${e.trigger === 'auto' ? 'auto-' : ''}compacted ${kTok(e.pre)}${e.post ? ` → ${kTok(e.post)}` : ''}`]];
+  }
+  return [];
+}
+const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status).forEach(([id, cls, text, cost]) => log(id, cls, text, cost, e.at));
+// The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). Lines that came live meanwhile and are not in the answer follow it.
+function loadLog(id) {
+  const a = agents.get(id), ws = WS;
+  if (!a || a.loaded) return Promise.resolve();
+  return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ n, events }) => {
+    if (WS !== ws || agents.get(id) !== a) return;
+    let st;
+    const lines = [];
+    for (const e of events) { if (e.type === 'status') st = e.status; else for (const [to, cls, text, cost] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at }); }
+    a.log = [...lines, ...a.log.filter((l) => l.n > n)];
+    a.loaded = true;
+  }).finally(() => { a.loading = null; }));
 }
 // What model an agent really runs: what its session reported, else what was asked for, else the settings default.
 let settingsModel = null, arbiterModel = null, voice = false, voiceAutosend = true, voiceMaxS = 60;
@@ -919,6 +958,14 @@ function logLine(cls, text, cost, at) {
   if (cost) d.append(Object.assign(document.createElement('span'), { className: 'cost', textContent: cost }));
   return d;
 }
+// One append and one scroll: following the bottom per line forced a layout per line. Only the last LOG_TAIL lines are built until "earlier lines" is clicked: a log of thousands of lines took seconds to lay out.
+const LOG_TAIL = 300;
+function fillLog(a, all = false) {
+  const lines = a.loaded ? a.log : [], skip = all ? 0 : Math.max(0, lines.length - LOG_TAIL);
+  const more = skip && Object.assign(logLine('meta', `▲ ${skip} earlier lines`), { onclick: () => { fillLog(a, true); $('log').scrollTop = 0; } });
+  $('log').replaceChildren(...[a.agent.task && logLine('meta', `task: ${a.agent.task}`), a.agent.cwd && logLine('meta', `cwd: ${a.agent.cwd}`), more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
+  if (more) more.classList.add('more');
+}
 function appendLog(cls, text, cost, at) {
   const box = $('log');
   const stick = atBottom(box);
@@ -965,9 +1012,8 @@ function select(id) {
   applyView();
   renderPanels();
   $('viewMenu').classList.remove('open');
-  $('log').replaceChildren();
-  // one append and one scroll below: following the bottom per line forced a layout per line
-  $('log').append(...[a.agent.task && logLine('meta', `task: ${a.agent.task}`), a.agent.cwd && logLine('meta', `cwd: ${a.agent.cwd}`), ...a.log.map((l) => logLine(l.cls, l.text, l.cost, l.at))].filter(Boolean));
+  fillLog(a);
+  if (!a.loaded) loadLog(id).then(() => selected === id && (fillLog(a), $('log').scrollTop = $('log').scrollHeight), () => { if (selected === id) $('log').append(logLine('meta', 'could not load the log: select the agent again')); });
   $('panel').classList.add('open'); // first: a hidden panel has scrollHeight 0
   $('log').scrollTop = $('log').scrollHeight;
   document.body.classList.add('panel-open');
@@ -1062,7 +1108,7 @@ function endLive(id) {
   if (selected === id) $('log').querySelector('.live')?.remove();
 }
 
-let replaying = true;
+let replaying = true, curN = 0; // curN: the log position of the live event being handled
 const handlers = {
   ready: () => {
     replaying = false;
@@ -1091,32 +1137,28 @@ const handlers = {
   spawned: (e) => addAgent(e.agent, e.at ?? 0),
   removed: (e) => removeAgent(e.agentId),
   status: (e) => setStatus(e.agentId, e.status, e.at ?? 0), // events from before `at` existed count as long ago
-  text: (e) => { endLive(e.agentId); log(e.agentId, '', e.text, undefined, e.at); },
+  text: (e) => { endLive(e.agentId); logEvent(e); },
   tool: (e) => {
     endLive(e.agentId);
-    log(e.agentId, 'tool', `→ ${e.name} ${short(JSON.stringify(e.input), 400)}`, undefined, e.at);
+    logEvent(e);
     const a = agents.get(e.agentId);
     if (a?.act) a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18);
   },
   routed: (e) => {
     if (!replaying && agents.has(e.from)) pulse(e.from, e.to); // from another workspace there is no node to pulse from
     // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
-    const input = e.from === 'user' || e.from === parentOf(e.to);
-    log(e.to, input ? 'user' : 'report', `⇐ ${who(e.from)}: ${e.text}`, undefined, e.at);
-    if (e.from !== 'user' && agents.has(e.from)) log(e.from, 'outgoing', `⇒ ${who(e.to)}: ${short(e.text, 300)}`, undefined, e.at);
+    logEvent(e);
   },
   board: (e) => {
     const to = e.to.includes('all') ? [...agents.keys()].filter((id) => id !== e.from) : e.to;
     if (!replaying) to.forEach((id) => pulse(e.from, id, 'note'));
-    log(e.from, 'note', `✎ board #${e.n} → ${e.to.map(who).join(', ')}: ${e.text}`, undefined, e.at);
-    to.forEach((id) => log(id, 'note', `✎ board #${e.n} from ${who(e.from)}: ${e.text}`, undefined, e.at));
+    logEvent(e);
   },
-  intercom: (e) => log(ARBITER, 'note', `✉ from ${e.fromName}: ${e.text}`, undefined, e.at),
+  intercom: logEvent,
   result: (e) => {
     const a = agents.get(e.agentId);
     if (a) a.agent.costUsd = e.costUsd;
-    // The server sets status error just before an error result, whose text says why (error: <subtype>).
-    log(e.agentId, 'result', a?.agent.status === 'error' ? `■ ${e.text}` : a?.agent.status === 'stopped' ? '■ stopped' : '■ done', ` · $${e.costUsd.toFixed(3)}`, e.at);
+    if (!e.slim) logEvent(e); // slim: the snapshot's last result of an agent whose log is not loaded, just its cost
     renderTitle();
   },
   runtime: (e) => {
@@ -1146,7 +1188,7 @@ const handlers = {
     setStatus(e.agentId, a.agent.status);
     renderTitle();
   },
-  compacted: (e) => log(e.agentId, 'result', e.trigger === 'reset' ? `⇣ context reset at ${kTok(e.pre)}` : `⇣ ${e.trigger === 'auto' ? 'auto-' : ''}compacted ${kTok(e.pre)}${e.post ? ` → ${kTok(e.post)}` : ''}`, undefined, e.at),
+  compacted: logEvent,
   ask: showAsk,
   answered: (e) => document.querySelector(`[data-req="${CSS.escape(e.reqId)}"]`)?.remove(),
 };
@@ -1504,7 +1546,7 @@ function connect() {
     panelMap.clear(); panelStatus.clear(); rowSeen.clear(); hotRows.clear(); $('panels').replaceChildren();
     replaying = true;
   };
-  es.onmessage = (m) => { const e = JSON.parse(m.data); handlers[e.type]?.(e); };
+  es.onmessage = (m) => { const e = JSON.parse(m.data); curN = e.n ?? 0; handlers[e.type]?.(e); };
   es.onerror = () => { $('conn').textContent = 'LINK LOST · RETRYING'; };
 }
 
