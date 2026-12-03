@@ -10,7 +10,7 @@ const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await 
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../src/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
-  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Do not run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
+  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Never run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
 });

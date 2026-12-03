@@ -1,5 +1,5 @@
 // Automatic arbiter context reset: when to act and what the fresh session is told. Pure, so the logic is unit-tested without a session.
-import { openItemsSeed } from './openitems-wiring.ts';
+import { CLOSE_EVIDENCE, openItemsSeed } from './openitems-wiring.ts';
 
 // A configured bound lowered to 60% of the model window once that is known; the plain bound until then. 0 stays 0 (off).
 export const resetLimit = (bound: number, max?: number) => (bound > 0 ? (max ? Math.min(bound, 0.6 * max) : bound) : 0);
@@ -52,7 +52,7 @@ export function resetSeed(f: SeedFacts): string {
     lines.push(line);
   }
   out.push(f.agents.length ? `Agents:\n${lines.join('\n')}${f.agents.length > lines.length ? `\n… and ${f.agents.length - lines.length} more (list_agents)` : ''}` : 'Agents: none yet.');
-  if (f.last) out.push(`Your last message before the reset (may be stale: do not repeat its open items or "on you" lists without re-verifying them):\n${clip(f.last, 1500)}${f.wsNotes ? `\nTreat every '- [ ]' item as not verified: keep its '[ ]' state, and check it before you claim its state. Never drop an item you did not verify, unless the user says it is done. Do not re-check a verified fact that cannot change. Open items are '- [ ]' lines, parked ones '- [~]' lines, done and verified ones '- [x] ... verified <DD-MM-YYYY>' lines of ${f.wsNotes}/open-items.md.` : ''}`);
+  if (f.last) out.push(`Your last message before the reset (may be stale: do not repeat its open items or "on you" lists without re-verifying them):\n${clip(f.last, 1500)}${f.wsNotes ? `\nTreat every '- [ ]' item as not verified: keep its '[ ]' state. Do not sweep all items or spawn check agents for all of them; a check delegated to an agent for one item you act on is fine. ${CLOSE_EVIDENCE} Write it as '- [x] <text> verified <date>: <check>'. Never drop an item you did not verify, unless the user says it is done. Do not re-check a verified fact that cannot change. Open items are '- [ ]' lines, parked ones '- [~]' lines, done and verified ones '- [x] ... verified <DD-MM-YYYY>' lines of ${f.wsNotes}/open-items.md.` : ''}`);
   if (f.handled.length) out.push(`Already handled by your old session after it was asked to save, with its final reply; do not redo them, they may be missing from the notes:\n${f.handled.slice(-8).map((h) => `${clip(h.text, 400)}\n=> ${clip(h.reply, 300)}`).join('\n---\n')}`);
   if (f.unhandled.length) out.push(`Sent to your old session but possibly not handled yet; handle them now:\n${f.unhandled.slice(-8).map((t) => clip(t, 600)).join('\n---\n')}`);
   return clip(out.join('\n\n'), SEED_CAP);
