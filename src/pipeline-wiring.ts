@@ -189,7 +189,9 @@ export function createPipelines(d: PipelineDeps) {
     const r = resolveSpec(ref, d.notes?.()), spec = r.spec;
     const file = spec.source.kind === 'list' ? spec.source.file : undefined;
     if (file) {
-      const items = readPlain(file, 8 * 1024 * 1024).split('\n').flatMap((l, i) => { // i + 1 is the line number: blank lines count
+      const text = readPlain(file, 8 * 1024 * 1024);
+      r.hash = hashOf(r.text + '\0' + text); // an items file edit changes the hash too, so a reload picks it up
+      const items = text.split('\n').flatMap((l, i) => { // i + 1 is the line number: blank lines count
         if (!l.trim()) return [];
         let json: unknown;
         try { json = JSON.parse(l); } catch { throw new Error(`${file} line ${i + 1}: not valid JSON`); }
@@ -236,8 +238,8 @@ export function createPipelines(d: PipelineDeps) {
   }
   // A line under the status when the spec file differs from the snapshot.
   function drift(st: PipelineState): string {
-    if (!st.file || !st.specHash) return '';
-    try { return hashOf(readPlain(st.file, MAX_SPEC_BYTES)) === st.specHash ? '' : `\nfile changed since start: ${st.file} (pipeline_start {pid: ${JSON.stringify(st.pid)}, reload: true} applies it)`; } catch (e) { return `\nfile unreadable now: ${(e as Error).message}`; }
+    if (!st.file || !st.specHash || st.status === 'done' || st.status === 'stopped') return ''; // an ended pipeline never reloads: skip the file read
+    try { const r = load(st.file); return r.hash === st.specHash || hashOf(r.text) === st.specHash ? '' /* old format: the hash of the YAML alone */ : `\nfile changed since start: ${st.file} (pipeline_start {pid: ${JSON.stringify(st.pid)}, reload: true} applies it)`; } catch (e) { return `\nfile unreadable now: ${(e as Error).message}`; }
   }
 
   const waiting = (st: PipelineState, it: ItemState) => it.state === 'in_flight' && st.spec.steps[it.step]?.kind === 'watch'; // an item at a watch step waits on its ref

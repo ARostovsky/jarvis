@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../src/pipeline-wiring.ts';
+import { hashOf } from '../src/pipeline-catalog.ts';
 import { parse, refClash, type PipelineEvent } from '../src/pipeline.ts';
 
 const SPEC = `pipeline: demo
@@ -1093,4 +1094,48 @@ test('reuse: sweep only logs the release of stopped parked agents: no stop call,
   assert.deepEqual(rel.map((r) => [r.agent, r.reason]), [['x1', 'rotated'], ['x2', 'rotated']]);
   assert.equal(t.stopped.length, stoppedBefore, 'the agents are already stopped: nothing is stopped again');
   assert.equal(p.parked('x1') || p.parked('x2'), false);
+});
+
+// ---- Items by id ----
+const FILE_SPEC = (list: string) => SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`).replace('pool: 2', 'pool: 3').replace('failed: escalate', 'failed: skip');
+const itemsFile = (ids: string[]) => { const f = join(tmp(), 'items.jsonl'); writeFileSync(f, ids.map((id) => JSON.stringify({ id, title: id.toUpperCase() })).join('\n') + '\n'); return f; };
+const added = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_item_added').map((e) => (e as { item: { id: string } }).item.id);
+
+test('items by id: a line re-added before the old cursor is launched once on reload; started, done and skipped ids never again', () => {
+  const t = setup(), list = itemsFile(['i1', 'i2', 'i3']);
+  t.p.start({ spec: write(FILE_SPEC(list)) });
+  assert.deepEqual(added(t.log), ['i1', 'i2', 'i3']);
+  t.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' }); // skipped: its slot frees, the list has nothing left
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // done
+  writeFileSync(list, ['i1', 'i2-r2', 'i2', 'i3', 'i4'].map((id) => JSON.stringify({ id, title: id.toUpperCase() })).join('\n') + '\n'); // only the items file changed
+  assert.match(t.p.status('demo'), /file changed since start/);
+  t.p.start({ pid: 'demo', reload: true });
+  assert.deepEqual(added(t.log), ['i1', 'i2', 'i3', 'i2-r2', 'i4'], 'both new ids, once, in file order');
+  assert.match(t.p.start({ pid: 'demo', reload: true }), /nothing to reload/);
+  assert.deepEqual(added(t.log), ['i1', 'i2', 'i3', 'i2-r2', 'i4']);
+});
+
+test('items by id: a persisted state with the old position cursor resumes from the per-item state', () => {
+  // The log of the position-cursor version: three of three lines started (cursor 3), i2 skipped, paused; the file then gained a line in the middle.
+  const t = setup(), at = 1, old = parse(FILE_SPEC('/x').replace(/source: .*\n/, `source: {kind: list, items: [{id: i1, title: I1}, {id: i2, title: I2}, {id: i3, title: I3}]}\n`)), spec = parse(FILE_SPEC('/x').replace(/source: .*\n/, `source: {kind: list, items: [{id: i1, title: I1}, {id: i2-r2, title: R2}, {id: i2, title: I2}, {id: i3, title: I3}]}\n`));
+  const evs: PipelineEvent[] = [{ type: 'pipeline_started', pid: 'demo', name: 'demo', spec: old, at },
+    ...['i1', 'i2', 'i3'].map((id, k) => ({ type: 'pipeline_item_added', pid: 'demo', item: { id, title: id.toUpperCase() }, branch: `hatari/${id}`, agent: `o${k + 1}`, at }) as PipelineEvent),
+    { type: 'pipeline_moved', pid: 'demo', item: 'i2', from: 'a', to: 'skip', verdict: 'failed', attempt: 1, at },
+    { type: 'pipeline_reloaded', pid: 'demo', spec, at }, { type: 'pipeline_stopped', pid: 'demo', reason: 'paused', at }];
+  for (const e of evs) t.p.restore(e);
+  t.p.start({ pid: 'demo', resume: true });
+  assert.deepEqual(added(t.log), ['i2-r2'], 'only the not-yet-started id launches; i1, i2 (skipped) and i3 stay');
+});
+
+test('items by id: a run started with the old spec hash (YAML only) shows no false drift; a changed YAML does; an ended run is not checked', () => {
+  const t = setup(), list = itemsFile(['i1', 'i2']), f = write(FILE_SPEC(list)), text = FILE_SPEC(list);
+  t.p.start({ spec: f });
+  assert.doesNotMatch(t.p.status('demo'), /file changed/);
+  t.p.restore({ type: 'pipeline_reloaded', pid: 'demo', spec: parse(text), specHash: hashOf(text), at: 1 }); // the old format: the hash of the YAML alone
+  assert.doesNotMatch(t.p.status('demo'), /file changed/, 'old-format hash of an unchanged YAML is no drift');
+  writeFileSync(f, text + '# edited\n');
+  assert.match(t.p.status('demo'), /file changed since start/);
+  t.p.stop('demo');
+  assert.doesNotMatch(t.p.status('demo'), /file changed/, 'a stopped pipeline skips the drift check');
 });

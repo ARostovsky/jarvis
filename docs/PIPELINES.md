@@ -48,7 +48,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `source.items[].title` | required | At most 200 chars. |
 | `source.items[].link` | optional | At most 2000 chars. The panel shows it as a link only when it is an http(s) URL of at most 500 chars with no space or control character. |
 | `source.items[].payload` | optional | Free text, at most 4000 chars. |
-| `source.file` | `list` | Absolute path of a file with one JSON object per line (`id`, `title`, optional `link`, `payload`), at most 8 MB. Read once, at start. A line that is no valid JSON or no valid item is an error that names the file and the line. |
+| `source.file` | `list` | Absolute path of a file with one JSON object per line (`id`, `title`, optional `link`, `payload`), at most 8 MB. Read at start and again on `reload` (an edit of this file counts as a change, so `pipeline_start {reload: true}` takes it). Items are tracked by id, not by position: a reload starts every id not started before exactly once, wherever the line sits (an appended or re-added id included); a started, done or skipped id never starts again, so re-add a skipped item under a new id. A renamed id is a new item and runs again; the old id keeps its state and counts in the total. A line that is no valid JSON or no valid item is an error that names the file and the line. |
 | `source.agent` | `agent`, optional | The intake agent: `name` (at most 60 chars, default `intake`), `model` (`haiku`, `sonnet`, `opus`), `effort` (`low`, `medium`, `high`, `xhigh`, `max`). |
 | `source.prompt` | `agent`, required | How to fetch the next item, at most 8000 chars. `{{seen}}` is the list of taken ids, `{{goal}}` the goal. |
 | `source.title` | `counter`, optional | Title of each item. `{{n}}` is its number. Default `<pid> {{n}}`. The item id is `<pid>-<n>`, where `<pid>` is the id of the pipeline: a second start of `cnt` is `cnt-2` and its items are `cnt-2-1`, `cnt-2-2`. |
@@ -59,7 +59,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `base` | `main` | The branch the work starts from and the collect step excludes. |
 | `reports_dir` | optional | Absolute path (a-z A-Z 0-9 _ . / -, no `..`) for step reports. Default: a folder Jarvis makes for the pipeline. |
 | `budget_usd` | optional | Number of at least 0. See [Escalation, caps and budget](#escalation-caps-and-budget). |
-| `escalate.same_failure` | 3 | The same failure signature on this many items pauses the pipeline. |
+| `escalate.same_failure` | 3 | The same failure signature on this many items pauses the pipeline. A signature that names no failure (empty, `none`, `none:none`, `n/a`) is ignored. |
 | `escalate.open_escalations` | 2 | No new item starts while this many items wait for you. |
 | `start` | required | Name of the first step. It must be an agent step. |
 | `steps` | required | Map of step name to step, at most 30. A name is `[a-z0-9][a-z0-9_-]`, at most 40 chars, and not `done`, `skip` or `escalate`. |

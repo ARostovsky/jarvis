@@ -54,7 +54,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `source.items[].title` | required, at most 200 chars |
 | `source.items[].link` | optional, at most 2000 chars |
 | `source.items[].payload` | optional free text, at most 4000 chars |
-| `source.file` | `list`: absolute path of a file with one JSON object per line (`id`, `title`, optional `link`, `payload`); read once at start |
+| `source.file` | `list`: absolute path of a file with one JSON object per line (`id`, `title`, optional `link`, `payload`); read at start and on reload; items are tracked by id, so a reload starts each new id once and never restarts a known id |
 | `source.agent` | `agent` source: the intake agent |
 | `source.agent.name` | required, at most 60 chars |
 | `source.agent.model` | optional: `haiku`, `sonnet` or `opus` |

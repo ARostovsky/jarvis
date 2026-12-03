@@ -183,7 +183,9 @@ const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.hasOw
 export const itemOf = (st: PipelineState, id: string) => own(st.items, id);
 const listItems = (s: Spec) => (s.source.kind === 'list' ? s.source.items ?? [] : []);
 // A list source is exhausted when every entry was added. An agent source ends by a pipeline_source event with `exhausted`: apply() keeps that flag and never recomputes it. A counter never ends.
-const exhaustedAfter = (st: PipelineState) => st.spec.source.kind === 'list' ? st.counts.n >= listItems(st.spec).length : st.spec.source.kind === 'agent' && st.sourceExhausted;
+// Items are tracked by id, never by position: a line added or re-added anywhere in the list is picked up once, whatever was started before.
+const nextListItem = (st: PipelineState) => listItems(st.spec).find((it) => !itemOf(st, it.id));
+const exhaustedAfter = (st: PipelineState) => st.spec.source.kind === 'list' ? !nextListItem(st) : st.spec.source.kind === 'agent' && st.sourceExhausted;
 
 // ---- Agent reuse ----
 export type Reuse = { items: number; tokens: number; usd?: number };
@@ -220,6 +222,9 @@ export function parkLimit(st: PipelineState, step: string, agent: string, used: 
 export const unbooked = (st: PipelineState, agent: string, total: number | undefined) => (total === undefined ? undefined : Math.max(0, total - (own(st.charged, agent) ?? 0)));
 const charge = (st: PipelineState, agent: string | undefined, usd: number | undefined) => { if (agent && usd) setOwn(st.charged, agent, (own(st.charged, agent) ?? 0) + usd); };
 
+// A signature that names no failure (empty, `none`, `none:none`, `n/a`) is no signature: it must never count as a repeat. Normalised at the one place that reads it.
+export const sigOf = (s: string | undefined) => { const t = s?.trim(); return t && !t.split(/[:\s]+/).every((w) => !w || /^(none|null|nil|n\/a|na|-)$/i.test(w)) ? t : undefined; };
+
 // Applies one event to a state in place. A started event makes a fresh state.
 export function apply(st: PipelineState | undefined, ev: PipelineEvent): PipelineState {
   if (ev.type === 'pipeline_started') {
@@ -248,7 +253,8 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     it.agent = ev.agent; // the agent of the step entered; none for a terminal
     if (ev.ref !== undefined) it.ref = ev.ref;
     if (ev.report !== undefined) it.lastReport = ev.report;
-    if (ev.signature) { if (!own(st.signatures, ev.signature)) setOwn(st.signatures, ev.signature, []); const ids = st.signatures[ev.signature]; if (!ids.includes(ev.item)) ids.push(ev.item); }
+    const sig = sigOf(ev.signature);
+    if (sig) { if (!own(st.signatures, sig)) setOwn(st.signatures, sig, []); const ids = st.signatures[sig]; if (!ids.includes(ev.item)) ids.push(ev.item); }
     if (ev.to === 'done' || ev.to === 'skip') {
       if (ev.to === 'done') st.progressAt = ev.at;
       it.state = ev.to === 'done' ? 'done' : 'skipped'; c.inFlight--; c[ev.to === 'done' ? 'done' : 'skipped']++; st.finished.push(ev.item);
@@ -396,9 +402,9 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
   if (ev.to === 'escalate') escalations.push(`ESCALATE: ${m.item} ${it.step} ${ev.note}`);
   if (pauseNote) { events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note: pauseNote, at }) }
   const next = apply(structuredClone(st), ev);
-  const sigIds = ev.signature ? own(next.signatures, ev.signature) : undefined;
-  if (sigIds && ev.signature && sigIds.length === st.spec.escalate.same_failure && !(own(st.signatures, ev.signature) ?? []).includes(m.item)) {
-    const note = `same failure on ${sigIds.length} items: ${ev.signature}`;
+  const sig = sigOf(ev.signature), sigIds = sig ? own(next.signatures, sig) : undefined;
+  if (sigIds && sig && sigIds.length === st.spec.escalate.same_failure && !(own(st.signatures, sig) ?? []).includes(m.item)) {
+    const note = `same failure on ${sigIds.length} items: ${sig}`;
     events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at });
     escalations.push(`ESCALATE: ${note}; no new items until you resume`);
   }
@@ -488,15 +494,13 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
     if (s.sourceExhausted && s.counts.inFlight === 0 && s.counts.escalated === 0) { stop(goal === 'all' || s.counts.done >= goal ? 'goal' : 'exhausted'); break; }
     if (s.sourceExhausted || !room() || s.intake) break; // an intake agent at work already holds the next fetch
     const src = s.spec.source, n = s.counts.n + 1;
-    const item: Item | undefined = src.kind === 'list' ? listItems(s.spec)[n - 1] : src.kind === 'counter' ? { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) } : undefined;
+    const item: Item | undefined = src.kind === 'list' ? nextListItem(s) : src.kind === 'counter' ? { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) } : undefined;
     const reuse = !!item && !!reusable?.(s.spec.start, item.id), hit = capHit(s, reuse ? 0 : 1); // a parked agent takes the item: no new agent starts
     if (hit) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: hit, at }; events.push(ev); apply(s, ev); break; }
     if (!item) return { events, intake: true };
     const r = addItem(s, item, at, other);
     if (!r.ok && r.branch) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: r.error, at }; events.push(ev); apply(s, ev); break; }
-    if (!r.ok) { // a list that repeats an id: skip the entry rather than loop
-      s.counts.n++; s.sourceExhausted = exhaustedAfter(s); continue;
-    }
+    if (!r.ok) break; // refused (the id is started, or the pool or goal changed): never retry the same entry in a loop
     for (const ev of r.events) { events.push(ev); apply(s, ev); }
     if (reuse) s.spawned--; // the copy counted a start the real binding will not make
   }
@@ -521,11 +525,11 @@ export type PipelinePanel = {
 };
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
 
-// The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added, skipped for a repeated id or still queued); other sources do not know it.
+// The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added or still queued; never below the items known, which an id removed or renamed by a reload leaves in the state); other sources do not know it.
 export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'total'> {
-  const c = st.counts, goal = st.spec.goal.done, total = st.spec.source.kind === 'list' ? listItems(st.spec).length : undefined;
+  const c = st.counts, goal = st.spec.goal.done, total = st.spec.source.kind === 'list' ? Math.max(listItems(st.spec).length, Object.keys(st.items).length) : undefined;
   const ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
-  const queued = total === undefined || ended ? 0 : Math.min(Math.max(0, total - c.n), goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight));
+  const queued = total === undefined || ended ? 0 : Math.min(listItems(st.spec).filter((it) => !itemOf(st, it.id)).length, goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight));
   return { done: c.done, skipped: c.skipped, queued, ...(total !== undefined && { total }) };
 }
 
