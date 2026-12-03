@@ -92,23 +92,17 @@ test('urgent does not wake a stopped arbiter; the message arrives with the next 
   await expect.poll(() => events(ib).some((e) => e.type === 'text' && e.text.includes(`- from ${a} (${ia}) [urgent: reply with tell_workspace urgent true]: while stopped`))).toBe(true);
 });
 
-test('an urgent send from an urgent-woken turn is queued, not waking the other side', async ({ page }) => {
+test('an urgent reply from an urgent-woken turn wakes the idle sender, and the tool result says so', async ({ page }) => {
   const [a, b] = [uniq('pa'), uniq('pb')];
   const [ia, ib] = [await createWs(page, a), await createWs(page, b)];
   // The fake runs indented lines of a message as script commands, so B's woken turn replies urgently to A.
-  // It waits first, so A is idle when the reply comes: without the guard A would be woken.
+  // It waits first, so A is idle when the reply comes.
   const reply = `sleep 800\n${tell([ia], 'reply', true)}\nresult`;
   await say(page, ia, tell([b], `ping\n${reply}`, true));
-  await expect.poll(() => events(ia).filter((e) => e.type === 'status' && e.agentId === 'arbiter').at(-1)?.status).toBe('idle');
-  await expect.poll(() => mail(ia).length).toBe(1);
-  await expect.poll(() => events(ib).some((e) => e.type === 'text' && e.text.includes('urgent ignored'))).toBe(true);
-  await page.waitForTimeout(500);
-  expect(events(ia).filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === ib)).toEqual([]); // A was not woken
-  expect(events(ia).some((e) => e.type === 'intercom_seen')).toBe(false);
-  // once the user writes to B, its urgent sends wake again
-  // as the UI input does
-  expect((await post(page, '/send', { ws: ib, id: 'arbiter', text: tell([ia], 'again', true) })).ok()).toBe(true);
-  await expect.poll(() => events(ia).some((e) => e.type === 'routed' && e.from === ib && e.to === 'arbiter')).toBe(true);
+  await expect.poll(() => events(ia).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === ib)).toBe(true);
+  await expect.poll(() => events(ia).some((e) => e.type === 'intercom_seen')).toBe(true);
+  expect(mail(ia)[0]).toMatchObject({ text: 'reply', urgent: true });
+  await expect.poll(() => events(ib).some((e) => e.type === 'text' && e.text.includes('recipient woken: ' + ia))).toBe(true);
 });
 
 test('a reply to a workspace that sent urgent mail is urgent even when sent with urgent false', async ({ page }) => {
@@ -175,7 +169,7 @@ test('urgent to a stopped target says it was not woken; same-project without a p
   expect((await post(page, '/stop', { ws: ib, id: 'arbiter' })).ok()).toBe(true);
   await say(page, ia, tell([b], 'x', true), 'result', tell(['same-project'], 'y'), 'result');
   await expect.poll(() => events(ia).filter((e) => e.type === 'text').map((e) => e.text)).toEqual([
-    `sent to ${ib}\nqueued, not woken (not idle: busy, stopped or failed): ${ib}`,
+    `sent to ${ib}\nqueued only, not woken (not idle: busy, stopped or failed): ${ib}`,
     'this workspace has no project folder, so "same-project" matches nothing',
   ]);
 });
