@@ -57,3 +57,22 @@ test('switching to a workspace of 90 agents renders the tree once, without fold 
   expect(r.shown).toBe(6);
   expect(r.layouts).toBeLessThanOrEqual(5);
 });
+
+test('the snapshot carries the current version of a panel, not every version of the log', async ({ page }) => {
+  const ws = await createWs(page, uniq('pan'));
+  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  const at = Date.now() - 3600_000;
+  const panel = (v: number) => JSON.stringify({ type: 'panel', at: at + v, panelId: 'p1', kind: 'unknown-kind', title: 'P', data: { v } });
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), [1, 2, 3, 4, 5].map(panel).join('\n') + '\n');
+  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  await page.goto('/');
+  const sse = await page.evaluate(async (ws) => {
+    const r = await fetch(`/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
+    let text = '';
+    while (!text.includes('"type":"ready"')) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); }
+    rd.cancel();
+    return text;
+  }, ws);
+  expect(sse.match(/"type":"panel"/g)?.length).toBe(1);
+  expect(sse).toContain('"v":5');
+});

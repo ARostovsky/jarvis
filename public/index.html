@@ -906,19 +906,23 @@ function renderMd(text) {
   return out;
 }
 // HH:MM local time, with the date when `at` is not from today. Shown by CSS from data-ts (View > Timestamps), so the text content stays as is.
+const tsTime = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false }), tsDate = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }); // built once: toLocale*String builds a formatter per call
 function fmtTs(at, now = Date.now()) {
-  const d = new Date(at), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  return d.toDateString() === new Date(now).toDateString() ? t : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${t}`;
+  const d = new Date(at), t = tsTime.format(d);
+  return d.toDateString() === new Date(now).toDateString() ? t : `${tsDate.format(d)} ${t}`;
 }
-function appendLog(cls, text, cost, at) {
+function logLine(cls, text, cost, at) {
   const d = document.createElement('div');
   d.className = cls;
   if (Number.isFinite(at) && at > 0) d.dataset.ts = fmtTs(at); // events from before `at` existed (or with junk) show nothing
   if (cls === 'tool' || cls === 'meta') d.textContent = text; else d.append(...renderMd(text));
   if (cost) d.append(Object.assign(document.createElement('span'), { className: 'cost', textContent: cost }));
+  return d;
+}
+function appendLog(cls, text, cost, at) {
   const box = $('log');
   const stick = atBottom(box);
-  box.appendChild(d);
+  box.appendChild(logLine(cls, text, cost, at));
   if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -962,9 +966,8 @@ function select(id) {
   renderPanels();
   $('viewMenu').classList.remove('open');
   $('log').replaceChildren();
-  if (a.agent.task) appendLog('meta', `task: ${a.agent.task}`);
-  if (a.agent.cwd) appendLog('meta', `cwd: ${a.agent.cwd}`);
-  a.log.forEach((l) => appendLog(l.cls, l.text, l.cost, l.at));
+  // one append and one scroll below: following the bottom per line forced a layout per line
+  $('log').append(...[a.agent.task && logLine('meta', `task: ${a.agent.task}`), a.agent.cwd && logLine('meta', `cwd: ${a.agent.cwd}`), ...a.log.map((l) => logLine(l.cls, l.text, l.cost, l.at))].filter(Boolean));
   $('panel').classList.add('open'); // first: a hidden panel has scrollHeight 0
   $('log').scrollTop = $('log').scrollHeight;
   document.body.classList.add('panel-open');

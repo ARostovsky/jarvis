@@ -769,7 +769,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks.
-  const snapshot = (): string[] => [...history, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
+  // Panel events stay out of the log part: `panels.snapshotLines()` carries the current version of each, and the superseded ones were a third of the bytes of a long log.
+  const PANEL_LINE = /^\{"type":"panel(_removed)?"/;
+  const snapshot = (): string[] => [...history.filter((l) => !PANEL_LINE.test(l)), ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
 
   // For the tab bar: how much is going on in this workspace.
   const summary = () => {
