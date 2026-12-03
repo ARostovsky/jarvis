@@ -48,7 +48,7 @@ test('seed names workspace, notes, agents and last text, and is capped', () => {
   const agents = [{ id: 'a-1', name: 'A', status: 'running', repo: '/r', lastText: 'x'.repeat(500) }, { id: 'b-2', name: 'B', status: 'idle', lastText: '' }];
   const seed = resetSeed({ workspace: 'W', project: '/p', notes: '/n', wsNotes: '/n/workspaces/w-1', agents, last: 'LAST', unhandled: ['REPORT'], handled: [] });
   assert.match(seed, /may be stale/);
-  assert.match(seed, /Treat every '- \[ \]' item as not verified: keep its '\[ \]' state, and check it before you claim its state\. Never drop an item you did not verify, unless the user says it is done\./);
+  assert.match(seed, /Treat every '- \[ \]' item as not verified: keep its '\[ \]' state\. Do not sweep all items or spawn check agents for all of them; a check delegated to an agent for one item you act on is fine\. Close an item only on evidence already present in an agent report of this goal \(VERDICT: verified naming its check\) or from a check an agent was delegated; never run the check yourself\. Write it as '- \[x\] <text> verified <date>: <check>'\. Never drop an item you did not verify, unless the user says it is done\./);
   for (const s of ['[context reset]', 'same workspace "W"', 'do not tell the user to start a new workspace', '/n', 'status.md', '- a-1 (A): running, repo /r, branch jarvis/a-1', '- b-2 (B): idle', 'LAST', 'REPORT']) assert.ok(seed.includes(s), s);
   assert.ok(!seed.includes('x'.repeat(301)));
   const many = Array.from({ length: 100 }, (_, i) => ({ id: `i${i}`, name: 'n', status: 'idle', lastText: 'y'.repeat(400) }));
