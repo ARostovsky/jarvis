@@ -16,7 +16,7 @@ const caller = (page: Page, ws: string) => async (name: string, input: object) =
 const agentOf = (ws: string, item: string) => ([...events(ws)].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item && e.agent) || (e.type === 'pipeline_item_added' && e.item.id === item))?.agent) as string;
 const block = (page: Page, pid: string) => page.locator(`#panels section.pn[data-panel="pipeline:${pid}"]`);
 const line = (page: Page, pid: string, item: string) => block(page, pid).locator(`li.pi[data-item="${item}"]`);
-const uiState = (page: Page, ws: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.panels.${ws}`);
+const colsState = (page: Page, ws: string, id: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.cols.${ws}.${id}`);
 const sum = (page: Page, pid: string) => block(page, pid).locator('.pn-sum');
 
 // A ticket-style pipeline: a list source and agent steps only.
@@ -99,13 +99,14 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect.poll(spread).toBeLessThan(8);
   // the status column is resized like the Jobs columns: drag its right edge, kept per panel, double-click resets
   const status = () => b.locator('li.pi .pst').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
-  const edge = b.locator('.pn-cr').nth(5);
+  await expect(b.locator('.pn-cr:visible')).toHaveCount(7); // a handle on every column, also those without cells
+  const edge = b.locator('.pn-cr').nth(1);
   await expect(edge).toBeVisible();
   const auto = await status(), g = (await edge.boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 60, g.y + g.height / 2, { steps: 5 }); await page.mouse.up();
   expect(Math.abs((await status()) - (auto + 60))).toBeLessThanOrEqual(1);
-  expect((await uiState(page, ws))['pipeline:tix'].cols.status).toBe(auto + 60);
+  expect((await colsState(page, ws, 'pipeline:tix')).status).toBe(auto + 60);
   await edge.dblclick();
   expect(await status()).toBe(auto);
   // finished ones: one line, a click lists them with the tracker link
@@ -279,7 +280,7 @@ test('screenshots of the pipeline panels', async ({ page }) => {
   await shoot('2-escalated-narrow.png', 440);
   // the status column dragged wider, the mouse on its resize line: the progress bar keeps clear of the line
   await shoot('2-escalated-wide.png', 1800);
-  const edge = block(page, 'ultimate').locator('.pn-cr').nth(5);
+  const edge = block(page, 'ultimate').locator('.pn-cr').nth(1);
   await expect(edge).toBeVisible();
   const g = (await edge.boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + 20);
@@ -294,4 +295,70 @@ test('screenshots of the pipeline panels', async ({ page }) => {
   for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
   await shoot('3-two-wide.png', 1800);
   await shoot('3-two-narrow.png', 440);
+});
+
+test('every column has a handle on its right edge, also an empty one; widths are per panel, survive a reload and bad storage is ignored', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  for (const id of ['n1', 'n2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['n1', 'n2']);
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
+  const J = jobsBlock(page), P = block(page, 'tix');
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(J.locator('.pn-cr:visible')).toHaveCount(9);
+  await expect(P.locator('.pn-cr:visible')).toHaveCount(7);
+  // a handle sits on the right edge of its column (the first cell of the column)
+  const atEdge = async (blk: ReturnType<typeof block>, handle: number, cell: string) => {
+    const h = (await blk.locator('.pn-cr').nth(handle).boundingBox())!, c = (await blk.locator(cell).first().boundingBox())!;
+    expect(Math.abs(h.x + h.width / 2 - (c.x + c.width)), cell).toBeLessThanOrEqual(1);
+  };
+  await atEdge(J, 0, '.jr .lab'); await atEdge(J, 3, '.jr .step');
+  await atEdge(P, 0, '.pi .ptk'); await atEdge(P, 1, '.pi .pst'); await atEdge(P, 5, '.pi .pwho');
+  const drag = async (blk: ReturnType<typeof block>, handle: number, dx: number) => {
+    const g = (await blk.locator('.pn-cr').nth(handle).boundingBox())!;
+    await page.mouse.move(g.x + g.width / 2, g.y + 20);
+    await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 20, { steps: 5 }); await page.mouse.up();
+  };
+  await drag(J, 1, 70); // the job source column has no cells: 0 wide
+  await drag(P, 0, -20);
+  const jobs = await colsState(page, p.ws, 'jobs'), pipe = await colsState(page, p.ws, 'pipeline:tix');
+  expect(jobs.jobSource).toBe(70);
+  expect(Object.keys(jobs)).toEqual(['jobSource']);
+  expect(Object.keys(pipe)).toEqual(['ticket']); // each panel keeps its own widths
+  // a drag past the room stores the width that fits, not the pointer's
+  await drag(J, 3, 3000);
+  const shown = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width)), capped = (await colsState(page, p.ws, 'jobs')).step;
+  expect(capped).toBeLessThan(3000);
+  expect(Math.abs(capped - shown)).toBeLessThanOrEqual(1);
+  await J.locator('.pn-cr').nth(3).dblclick();
+  // the ticket column dragged far past the room: the list does not overflow, the stored width is the rendered one
+  await drag(P, 0, 3000);
+  const list = await P.locator('.pn-body').evaluate((e) => [e.scrollWidth, e.clientWidth]), tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns))); // the first track
+  expect(list[0]).toBeLessThanOrEqual(list[1]);
+  expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - tk)).toBeLessThanOrEqual(1);
+  await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk));
+  await P.locator('.pn-cr').nth(0).dblclick();
+  // the keyboard resizes too, Shift steps wider
+  await J.locator('.pn-cr').nth(3).focus();
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
+  const step = (await colsState(page, p.ws, 'jobs')).step;
+  await page.reload(); await open(page, p.wsName);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ jobSource: 70, step });
+  expect(await J.locator('.jr .job-source').count()).toBe(0);
+  // double-click removes the key; the last key removes the entry
+  await J.locator('.pn-cr').nth(3).dblclick();
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ jobSource: 70 });
+  await J.locator('.pn-cr').nth(1).dblclick();
+  expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.cols.${p.ws}.jobs`)).toBeNull();
+  // junk in storage is ignored
+  await page.evaluate((ws) => { localStorage.setItem(`jarvis.cols.${ws}.jobs`, '[1,'); localStorage.setItem(`jarvis.cols.${ws}.pipeline:tix`, '{"ticket":"x","status":-5,"retry":null}'); }, p.ws);
+  await page.reload(); await open(page, p.wsName);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  await expect(J.locator('.pn-cr:visible')).toHaveCount(9);
 });

@@ -5,6 +5,7 @@ import { test, expect, createWs, open, tab, uniq, post, addFakeAgent, panelsOf, 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const order = (page: Page) => jobsBlock(page).locator('li.jr').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key!.split(':')[1]));
 const tabOf = (page: Page, name: string) => page.locator('#tabs button', { hasText: name }); // the tab also carries badges
+const colsState = (page: Page, ws: string, id: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.cols.${ws}.${id}`);
 const uiState = (page: Page, ws: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.panels.${ws}`);
 
 test.afterEach(({ page }) => archivePolling(page));
@@ -161,6 +162,7 @@ test('dragging the name column edge sets its width for all rows, it survives a r
   await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
   const widths = () => jobsBlock(page).locator('.jr .lab').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().width)));
   await expect(jobsBlock(page).locator('.pn-cr').first()).toBeVisible();
+  await expect(jobsBlock(page).locator('.pn-cr:visible')).toHaveCount(9); // a handle on every column, also those without cells
   const auto = (await widths())[0];
   expect(auto).toBeGreaterThan(150);
   const drag = async (dx: number) => {
@@ -202,7 +204,7 @@ test('dragging the step column edge widens it, the width is kept when switching 
   await tabOf(page, p.wsName).click();
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   expect(await widths()).toEqual(set);
-  expect((await uiState(page, p.ws))['jobs'].cols.step).toBe(set[0]);
+  expect((await colsState(page, p.ws, 'jobs')).step).toBe(set[0]);
 });
 
 test('every column starts at the same x in all rows, whatever the text lengths', async ({ page }) => {
@@ -544,4 +546,44 @@ test('the fold icon is one axis-aligned triangle: same size and centre x in both
   expect(shut.w).toBeCloseTo(open.w, 1); expect(shut.h).toBeCloseTo(open.h, 1);
   expect(shut.cx).toBeCloseTo(open.cx, 1);
   expect(open.dy).toBeLessThanOrEqual(2); expect(shut.dy).toBeLessThanOrEqual(2);
+});
+
+test('the progress column follows its drag: the bar stretches or shrinks and no gap is left between the count and the column edge', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('g1', { state: 'running', step: 'x', progress: { done: 1, total: 4 } }); p.set('g2', { state: 'running', step: 'x', progress: { done: 12, total: 100 } });
+  await watchJobs(page, p.ws, p.name, ['g1', 'g2']);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  const handle = jobsBlock(page).locator('.pn-cr').nth(5);
+  const measure = () => jobsBlock(page).locator('li.jr').evaluateAll((rows, hx) => rows.map((r) => ({ gap: Math.round(hx - r.querySelector('.cnt')!.getBoundingClientRect().right), bar: Math.round(r.querySelector('.bar')!.getBoundingClientRect().width) })), 0);
+  const gaps = async () => { const h = (await handle.boundingBox())!, hx = h.x + h.width / 2; return (await measure()).map((m) => ({ ...m, gap: m.gap + Math.round(hx) })); };
+  const drag = async (dx: number) => { const g = (await handle.boundingBox())!; await page.mouse.move(g.x + g.width / 2, g.y + 20); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 20, { steps: 5 }); await page.mouse.up(); await page.mouse.move(0, 0); };
+  const before = await gaps();
+  for (const r of before) expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); // the cell's own 10px of air, nothing more
+  await drag(120);
+  const wide = await gaps();
+  for (const [i, r] of wide.entries()) { expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); expect(r.bar).toBeGreaterThan(before[i].bar + 100); }
+  await drag(-110);
+  const narrow = await gaps();
+  for (const [i, r] of narrow.entries()) { expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); expect(r.bar).toBeLessThan(wide[i].bar - 80); }
+});
+
+test('counters of one length leave no gap between the bar and the digits, and a bar ends right before them', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('u1', { state: 'running', step: 'x', progress: { done: 4, total: 8 } }); p.set('u2', { state: 'running', step: 'x', progress: { done: 1, total: 8 } });
+  await watchJobs(page, p.ws, p.name, ['u1', 'u2']);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(jobsBlock(page).locator('.pn-cr:visible')).toHaveCount(9);
+  const gaps = () => jobsBlock(page).locator('li.jr').evaluateAll((rows) => rows.map((r) => { const rg = document.createRange(); rg.selectNodeContents(r.querySelector('.cnt')!); return Math.round(rg.getBoundingClientRect().left - r.querySelector('.bar')!.getBoundingClientRect().right); }));
+  for (const g of await gaps()) expect(g).toBeLessThanOrEqual(8);
+  const g = (await jobsBlock(page).locator('.pn-cr').nth(5).boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + 20); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 80, g.y + 20, { steps: 5 }); await page.mouse.up();
+  for (const x of await gaps()) expect(x).toBeLessThanOrEqual(8);
 });
