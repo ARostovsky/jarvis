@@ -785,8 +785,9 @@ function log(id, cls, text, cost, at) {
   const a = agents.get(id);
   if (!a) return;
   if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, n: curN }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
+  if (a.n !== undefined && curN <= a.n) return; // the fetched log already holds it (a loaded log answered after this event was sent)
   a.log.push({ cls, text, cost, at });
-  if (selected === id) appendLog(cls, text, cost, at);
+  if (selected === id && !replaying) appendLog(cls, text, cost, at); // a replay is shown by `showLog` at `ready`
 }
 // The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
 function logLines(e, statusOf) {
@@ -817,11 +818,13 @@ function loadLog(id) {
   const a = agents.get(id), ws = WS;
   if (!a || a.loaded) return Promise.resolve();
   return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ n, events }) => {
-    if (WS !== ws || agents.get(id) !== a) return;
+    if (WS !== ws) return;
+    if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
     let st;
     const lines = [];
     for (const e of events) { if (e.type === 'status') st = e.status; else for (const [to, cls, text, cost] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at }); }
     a.log = [...lines, ...a.log.filter((l) => l.n > n)];
+    a.n = n;
     a.loaded = true;
   }).finally(() => { a.loading = null; }));
 }
@@ -958,6 +961,13 @@ function logLine(cls, text, cost, at) {
   if (cost) d.append(Object.assign(document.createElement('span'), { className: 'cost', textContent: cost }));
   return d;
 }
+// Builds the log of the selected agent, fetching it first when the snapshot did not carry it. Also run at `ready`, because a reconnect replaces the agent entries.
+function showLog(id) {
+  const a = agents.get(id);
+  if (!a) return;
+  fillLog(a);
+  if (!a.loaded) loadLog(id).then(() => { const cur = agents.get(id); if (selected === id && cur?.loaded) { fillLog(cur); $('log').scrollTop = $('log').scrollHeight; } }, () => { if (selected === id) $('log').append(logLine('meta', 'could not load the log: select the agent again')); });
+}
 // One append and one scroll: following the bottom per line forced a layout per line. Only the last LOG_TAIL lines are built until "earlier lines" is clicked: a log of thousands of lines took seconds to lay out.
 const LOG_TAIL = 300;
 function fillLog(a, all = false) {
@@ -1012,8 +1022,7 @@ function select(id) {
   applyView();
   renderPanels();
   $('viewMenu').classList.remove('open');
-  fillLog(a);
-  if (!a.loaded) loadLog(id).then(() => selected === id && (fillLog(a), $('log').scrollTop = $('log').scrollHeight), () => { if (selected === id) $('log').append(logLine('meta', 'could not load the log: select the agent again')); });
+  showLog(id);
   $('panel').classList.add('open'); // first: a hidden panel has scrollHeight 0
   $('log').scrollTop = $('log').scrollHeight;
   document.body.classList.add('panel-open');
@@ -1118,6 +1127,7 @@ const handlers = {
     saveOverride();
     layout();
     if (!selected) select(ARBITER);
+    else if (agents.has(selected)) showLog(selected); // after a reconnect: the entries are new
   },
   delta: (e) => {
     const a = agents.get(e.agentId);
@@ -1140,7 +1150,7 @@ const handlers = {
   text: (e) => { endLive(e.agentId); logEvent(e); },
   tool: (e) => {
     endLive(e.agentId);
-    logEvent(e);
+    if (!e.slim) logEvent(e); // slim: the snapshot's last tool of an agent whose log is not loaded, just the label
     const a = agents.get(e.agentId);
     if (a?.act) a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18);
   },

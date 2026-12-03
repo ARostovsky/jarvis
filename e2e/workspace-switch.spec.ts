@@ -108,3 +108,72 @@ test('the snapshot holds the log of Jarvis only: another agent log is fetched wh
   await expect(page.locator('#log')).toContainText(/⇐ .*: do it/);
   await expect(page.locator('#log')).toContainText('■ done · $0.500');
 });
+
+// An archived log with idle agents `ids` that each wrote 'old <id> line', and `extra` more arbiter lines; restored, so a page can open it.
+async function lazyWorkspace(page: any, ids: string[], extra = 0) {
+  const name = uniq('lz'), ws = await createWs(page, name);
+  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  const at = Date.now() - 3600_000, lines: object[] = [];
+  for (const id of ids) {
+    lines.push({ type: 'spawned', at, agent: { id, name: id, task: 't', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } });
+    lines.push({ type: 'text', at: at + 1, agentId: id, text: `old ${id} line` });
+  }
+  for (let i = 0; i < extra; i++) lines.push({ type: 'text', at: at + 10 + i, agentId: 'arbiter', text: `arbiter line ${i}` });
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  await open(page, name);
+  return ws;
+}
+const selectAgent = (page: any, id: string) => page.evaluate((id: string) => (0, eval)('select')(id), id);
+const count = (page: any, text: RegExp) => page.locator('#log div', { hasText: text }).count(); // the lines of an agent that was sent `say X`: the message `⇐ …: say X` and the text `X`
+
+test('a line that arrives live while a log loads shows once, whichever of the stream and the fetch is first', async ({ page }) => {
+  const ws = await lazyWorkspace(page, ['wa', 'wb']);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  // wa: the server answers first, the page gets the answer after the live line; wb: the server answers after the live line
+  await page.route('**/agent-log**', async (route) => {
+    if (route.request().url().includes('id=wa')) { const res = await route.fetch(); await gate; await route.fulfill({ response: res }); }
+    else { await gate; await route.continue(); }
+  });
+  await selectAgent(page, 'wa');
+  await expect(page.locator('#log')).toContainText('loading the log');
+  expect((await post(page, '/send', { ws, id: 'wa', text: 'say live A' })).ok()).toBe(true);
+  await expect.poll(() => page.evaluate(() => (0, eval)('agents').get('wa').log.length)).toBeGreaterThan(0);
+  await selectAgent(page, 'wb');
+  expect((await post(page, '/send', { ws, id: 'wb', text: 'say live B' })).ok()).toBe(true);
+  await expect.poll(() => page.evaluate(() => (0, eval)('agents').get('wb').log.length)).toBeGreaterThan(0);
+  release();
+  await expect(page.locator('#log')).toContainText('old wb line');
+  await expect(page.locator('#log')).toContainText('live B');
+  expect(await count(page, /: say live B$/)).toBe(1);
+  expect(await count(page, /^live B$/)).toBe(1);
+  await selectAgent(page, 'wa');
+  await expect(page.locator('#log')).toContainText('old wa line');
+  await expect(page.locator('#log')).toContainText('live A');
+  expect(await count(page, /: say live A$/)).toBe(1);
+  expect(await count(page, /^live A$/)).toBe(1);
+});
+
+test('after the event stream reconnects, the open agent log shows new lines', async ({ page }) => {
+  const ws = await lazyWorkspace(page, ['wr']);
+  await selectAgent(page, 'wr');
+  await expect(page.locator('#log')).toContainText('old wr line');
+  await page.evaluate(() => (0, eval)('connect')()); // what the browser does after a dropped stream
+  await expect(page.locator('#log')).toContainText('old wr line');
+  expect((await post(page, '/send', { ws, id: 'wr', text: 'say after reconnect' })).ok()).toBe(true);
+  await expect(page.locator('#log')).toContainText('after reconnect');
+  await expect(page.locator('#log')).not.toContainText('loading the log');
+  expect(await count(page, /^old wr line$/)).toBe(1);
+});
+
+test('a log of more than 300 lines builds the last 300 and an "earlier lines" link builds the rest', async ({ page }) => {
+  await lazyWorkspace(page, [], 350);
+  const more = page.locator('#log .more');
+  await expect(more).toHaveText('▲ 50 earlier lines');
+  await expect(page.locator('#log div', { hasText: /^arbiter line \d+$/ })).toHaveCount(300);
+  await expect(page.locator('#log div', { hasText: /^arbiter line 49$/ })).toHaveCount(0);
+  await more.click();
+  await expect(page.locator('#log div', { hasText: /^arbiter line \d+$/ })).toHaveCount(350);
+  await expect(page.locator('#log .more')).toHaveCount(0);
+});

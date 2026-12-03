@@ -702,14 +702,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const bus = new EventEmitter();
   // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
   // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
-  type Entry = { line: string; type: string; agent?: string; ids?: string[] };
+  type Entry = { line: string; type: string; agent?: string; name?: string; ids?: string[] };
   const history: Entry[] = [];
   const lastOf = new Map<string, Entry>(); // `<type>:<agentId>` -> last result or context entry: the snapshot keeps their numbers, not their lines
   const record = (line: string, e: any) => {
-    const en: Entry = { line, type: e.type, agent: e.agentId };
+    const en: Entry = { line, type: e.type, agent: e.agentId, name: e.name };
     if (LOG_TYPES.has(e.type)) en.ids = logIds(e);
     history.push(en);
-    if (e.type === 'result' || e.type === 'context') lastOf.set(`${e.type}:${e.agentId}`, en);
+    if (e.type === 'result' || e.type === 'context' || e.type === 'tool') lastOf.set(`${e.type}:${e.agentId}`, en);
   };
   let closed = false; // set once archived: late events from dying sessions must not write into the moved folder
 
@@ -779,15 +779,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
     pendingAsks.delete(reqId);
   }
 
-  // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks.
   // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks. It scales with the graph and Jarvis's own log, not with the history of every agent:
-  // the log lines of the other agents come from `agentLog()` when one is opened, `result` and `context` keep only their last event per agent (a result as numbers only),
+  // the log lines of the other agents come from `agentLog()` when one is opened; `context` keeps only its last event per agent, `result` and `tool` their last as numbers and name only,
   // and panel events are left out because `panels.snapshotLines()` carries the current version of each panel.
   const snapshot = (): string[] => {
     const out: string[] = [];
     for (const en of history) {
       if (en.type === 'panel' || en.type === 'panel_removed') continue;
       if (en.ids && !en.ids.includes(ARBITER) && !en.ids.includes('*')) {
+        if (en.type === 'tool' && lastOf.get(`tool:${en.agent}`) === en) out.push(JSON.stringify({ type: 'tool', at: JSON.parse(en.line).at, agentId: en.agent, name: en.name, slim: true })); // only the node's label
         if (en.type === 'result' && lastOf.get(`result:${en.agent}`) === en) { const { at, costUsd } = JSON.parse(en.line); out.push(JSON.stringify({ type: 'result', at, agentId: en.agent, costUsd, slim: true })); }
         continue;
       }
