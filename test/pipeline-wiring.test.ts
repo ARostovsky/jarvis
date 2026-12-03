@@ -1139,3 +1139,17 @@ test('items by id: a run started with the old spec hash (YAML only) shows no fal
   t.p.stop('demo');
   assert.doesNotMatch(t.p.status('demo'), /file changed/, 'a stopped pipeline skips the drift check');
 });
+
+// ---- Agent reuse at a later step ----
+test('reuse: the agent of the last step (verify/report) serves the next item with no new spawn', () => {
+  const spec = REUSE().replace('agent: {name: wa, model: haiku, reuse: true}', 'agent: {name: wa, model: haiku}').replace('agent: {name: wb}', 'agent: {name: wb, model: haiku, reuse: true}');
+  const { p, spawned, sent, moves, bound } = reuseSetup(spec);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i1 enters b: ag-3
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // b ends i1: ag-3 parks, i3 starts at a
+  assert.equal(moves().at(-1)?.parked, true);
+  const before = spawned.length;
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // i2 enters b
+  assert.equal(spawned.length, before, 'no new spawn for the step b agent');
+  assert.deepEqual(sent.map((s) => [s.id, /finish "i2"/.test(s.text)]), [['ag-3', true]]);
+  assert.equal(bound('i1'), 'ag-1');
+});
