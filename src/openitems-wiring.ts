@@ -1,4 +1,4 @@
-// Pure pieces of the open items wiring: switch, prompt text with its gating, the reset seed lines. No SDK, no state. The line format and the (you) rule live in notes-layout.ts (OPEN_ITEMS_FORMAT); this adds only what the panel changes.
+// Pure pieces of the open items wiring: switch, prompt text with its gating, the reset seed lines. No SDK; the lint hint keeps one small state object. The line format and the (you) rule live in notes-layout.ts (OPEN_ITEMS_FORMAT); this adds only what the panel changes.
 export const openItemsOn = () => process.env.JARVIS_OPEN_ITEMS !== '0';
 
 // One evidence rule for the open items rules, the reset seed and (in wording) ARBITER_PROMPT.
@@ -9,6 +9,23 @@ Upkeep: on every "[agent … finished" message with VERDICT: verified (and a bod
 
 // The arbiter's open items paragraph: only with the switch on and a notes folder (the file lives there).
 export const openItemsPrompt = (notes?: string) => (openItemsOn() && notes ? `\n${OPEN_ITEMS_RULES}` : '');
+
+// One hint line for the arbiter's next turn: the count and up to 3 examples of lintOpenItems(). Stateful: the same issue list is not hinted twice in a row; a changed one is, an empty one resets. check() only proposes; sent() records it after the message went out, reset() makes a fresh session get the hint again.
+export function createLintHint() {
+  let last = '', pending: string | undefined;
+  return {
+    check(issues: string[]): string | undefined {
+      const key = issues.join('\n');
+      pending = undefined;
+      if (key === last) return;
+      if (!issues.length) return void (last = '');
+      pending = key;
+      return `[open items check] ${issues.length} open item${issues.length > 1 ? 's' : ''} in open-items.md are possibly stale, done or duplicated: ${issues.slice(0, 3).join('; ')}${issues.length > 3 ? '; …' : ''}. Informational only: close an item only if you already have evidence, merge only real duplicates (a shared ticket id can be distinct sub-tasks).`;
+    },
+    sent() { if (pending !== undefined) last = pending; pending = undefined; },
+    reset() { last = ''; pending = undefined; },
+  };
+}
 
 export const SEED_ITEMS = 20;
 // Seed lines for a reset: the texts of the open and parked items, so the new arbiter does not raise them again. '' when there are none.

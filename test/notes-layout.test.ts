@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_ITEMS_FORMAT, archiveNotes, countOpenItems, migrateArchivedNotes, arbiterNotesPrompt, ensureWorkspaceNotes, migrationNotice, parseOpenItems, restoreArchivedNotes, saveTurnText, workspaceDir, writeIndex } from '../src/notes-layout.ts';
+import { OPEN_ITEMS_FORMAT, archiveNotes, countOpenItems, migrateArchivedNotes, arbiterNotesPrompt, ensureWorkspaceNotes, lintOpenItems, migrationNotice, parseOpenItems, restoreArchivedNotes, saveTurnText, workspaceDir, writeIndex } from '../src/notes-layout.ts';
 import { resetSeed } from '../src/reset.ts';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'jarvis-layout-'));
@@ -236,4 +236,61 @@ test('migration moves archived ids once, never an active workspace', (t) => {
   assert.ok(!existsSync(ws(notes, 'a-1111')) && existsSync(ws(notes, 'b-2222')) && existsSync(ws(notes, 'c-3333')));
   assert.deepEqual(migrateArchivedNotes([shared], () => false), []); // idempotent
   assert.ok(existsSync(join(ws(notes, '_archive'), 'a-1111')));
+});
+
+test('lintOpenItems: done word, duplicate leading id, age; no hit on [x] or [~]; empty file', () => {
+  const now = new Date(2026, 11, 3, 12); // local noon: the age counts calendar days in local time
+  assert.deepEqual(lintOpenItems('', now), []);
+  assert.deepEqual(lintOpenItems('# Open items\n- [ ] 01-12-2026 fresh item\n', now), []);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 push is Verified in CI', now)[0], /^says done: push/);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 DONE', now)[0], /says done/);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 PR 4 merged', now)[0], /says done/);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 DONE green', now)[0], /says done/);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 verified 01-12-2026', now)[0], /says done/);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 verified: ran the suite', now)[0], /says done/);
+  assert.deepEqual(lintOpenItems('- [ ] 02-12-2026 undone work and unverified bits', now), []);
+  const dup = lintOpenItems('- [ ] 02-12-2026 ABC-123 fix a\n- [ ] 02-12-2026 ABC-123 fix b\n- [ ] 02-12-2026 ABC-124 other\n- [ ] 02-12-2026 #7 x\n- [ ] 02-12-2026 #7 y\n- [ ] 02-12-2026 PR 9 a\n- [ ] 02-12-2026 PR-9 b', now);
+  assert.equal(dup.length, 6);
+  assert.ok(dup.every((l) => l.startsWith('shares id:')));
+  assert.match(lintOpenItems('- [ ] 25-11-2026 old', now)[0], /^older than 7 days: old/);
+  assert.deepEqual(lintOpenItems('- [ ] 26-11-2026 exactly seven days', now), []);
+  assert.match(lintOpenItems('- [ ] 2026-11-01 iso date', now)[0], /older than 7 days/);
+  assert.match(lintOpenItems('- [ ] 01-01-2026 DONE and old', now)[0], /^says done, older than 7 days/);
+  // Not a claim: a wait, a negation, a condition, a check or a question.
+  for (const t of ['wait until PR 4 is merged', 'PR 4 is not merged yet', 'not merged yet', 'check the verified flag works', '(you) decide: done or drop?', 'is it done?', 'tell me when it is done', 'if merged, delete the branch', 'unverified bits and undone work',
+    'deploy after PR 4 is merged', 'verify PR 3 is merged', 'confirm ABC-1 is merged', 'make sure the build is done before release', 'ensure tests are verified', 'retry before it is done', 'nothing is done for X', 'Done button styling', 'merged view in UI', 'verified-flag cleanup', 'merged upstream'])
+    assert.deepEqual(lintOpenItems(`- [ ] 02-12-2026 ${t}`, now), [], t);
+  assert.match(lintOpenItems('- [ ] 02-12-2026 PR 4 is merged', now)[0], /^says done/);
+  // Plain words with a dash or digit are no ticket ids; a lower-case form is none either.
+  const words = lintOpenItems('- [ ] 02-12-2026 Step-1 write it\n- [ ] 02-12-2026 Step-1 test it\n- [ ] 02-12-2026 UTF-8 fix a\n- [ ] 02-12-2026 UTF-8 fix b\n- [ ] 02-12-2026 GPT-4 a\n- [ ] 02-12-2026 GPT-4 b\n- [ ] 02-12-2026 HTTP-2 a\n- [ ] 02-12-2026 HTTP-2 b\n- [ ] 02-12-2026 RFC-9110 a\n- [ ] 02-12-2026 RFC-9110 b\n- [ ] 02-12-2026 ISO-8601 a\n- [ ] 02-12-2026 ISO-8601 b\n- [ ] 02-12-2026 SHA-256 a\n- [ ] 02-12-2026 SHA-256 b\n- [ ] 02-12-2026 TLS-1 a\n- [ ] 02-12-2026 TLS-1 b\n- [ ] 02-12-2026 SSL-3 a\n- [ ] 02-12-2026 SSL-3 b\n- [ ] 02-12-2026 IPV-6 a\n- [ ] 02-12-2026 IPV-6 b\n- [ ] 02-12-2026 CVE-2024 a\n- [ ] 02-12-2026 CVE-2024 b\n- [ ] 02-12-2026 abc-123 a\n- [ ] 02-12-2026 abc-123 b', now);
+  assert.deepEqual(words, []);
+  // (you) items wait on the user: never aged; a plain item of the same date is.
+  assert.deepEqual(lintOpenItems('- [ ] 01-01-2026 (you) decide the name', now), []);
+  assert.equal(lintOpenItems('- [ ] 01-01-2026 plain old', now).length, 1);
+  const ignored = '- [x] ABC-1 merged verified 01-01-2026: ran tests\n- [x] ABC-1 again verified 01-01-2026: ran tests\n- [~] 01-01-2026 ABC-1 DONE (waiting on user)\n- [~] 01-01-2026 ABC-1 DONE (not verified)';
+  assert.deepEqual(lintOpenItems(ignored, now), []);
+});
+
+test('lintOpenItems: age counts calendar days in local time (midnight edges, injected now)', () => {
+  const old = (d: string) => lintOpenItems(`- [ ] ${d} item`, now);
+  let now = new Date(2026, 11, 3, 0, 0, 0); // 7 calendar days after 26-11: not older
+  assert.deepEqual(old('26-11-2026'), []);
+  assert.equal(old('25-11-2026').length, 1);
+  now = new Date(2026, 11, 3, 0, 0, 1); // one second past the 7-day mark is still day 7
+  assert.deepEqual(old('26-11-2026'), []);
+  now = new Date(2026, 11, 3, 23, 59, 59);
+  assert.deepEqual(old('26-11-2026'), []);
+  assert.equal(old('25-11-2026').length, 1);
+  now = new Date(2026, 11, 4, 0, 0, 0); // the next calendar day: 8 days
+  assert.equal(old('26-11-2026').length, 1);
+  assert.deepEqual(old('2026-11-27'), []);
+  assert.equal(lintOpenItems('- [ ] 26-11-2026 item', now.getTime()).length, 1);
+});
+
+test('lintOpenItems: 20k items stay fast (no quadratic id count)', () => {
+  const text = Array.from({ length: 20_000 }, (_, i) => `- [ ] 02-12-2026 ABC-${i % 5000} item ${i}`).join('\n');
+  const t0 = performance.now();
+  const out = lintOpenItems(text, new Date(2026, 11, 3, 12));
+  assert.equal(out.length, 20_000);
+  assert.ok(performance.now() - t0 < 2000, `took ${performance.now() - t0} ms`);
 });

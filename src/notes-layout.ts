@@ -143,8 +143,41 @@ export function parseOpenItems(text: string): { items: OpenItem[]; invalid: stri
   return { items, invalid };
 }
 
+const STALE_DAYS = 7;
+// A done word counts only as a claim ("... is merged", "PR 4 merged", "DONE ...", "verified: ...", "verified <date>"): not after a doubt, a wait, a condition, an instruction (verify, confirm, ensure, make sure) or a time word, nor inside a question. A leading DONE/MERGED/VERIFIED counts only in capitals, so "Done button styling" or "merged view in UI" stay silent.
+const DONE_CLAIM = /\b(?:is|are|was|were|been|already|now)\s+(?:verified|done|merged)\b|(?:\b[A-Z]{2,}-\d+|#\d+|\bPR[ -]?#?\d+)\s+(?:verified|done|merged)\b|^(?:verified|done|merged)\s*[:;]|^verified\s+\d/i;
+const DONE_CAPS = /^(?:DONE|MERGED|VERIFIED)\b/;
+const DOUBT = /\b(?:not|never|nothing|until|till|yet|when|if|unless|once|whether|or|check|wait|waiting|after|before|verify|confirm|ensure|make\s+sure)\b|n't|\?/i;
+const ID_NOT_TICKET = /^(?:GPT|HTTPS?|RFC|UTF|ISO|SHA|TLS|SSL|IPV|CVE|MD|UTC|ES|CP|TCP|UDP|AES|RSA)-/;
+const leadId = (text: string) => {
+  const m = /^(?:[A-Z]{2,}-\d+|#\d+|PR[ -]?#?\d+)\b/.exec(text);
+  return m && !ID_NOT_TICKET.test(m[0]) ? m[0].replace(/^PR[ -]?#?/, 'PR-') : undefined;
+};
+// Calendar day number of a date in the item's own (local) days; `now` is read in local time too.
+const dayNo = (d: string) => { const [a, b, c] = d.split('-').map(Number); return (d.indexOf('-') === 4 ? Date.UTC(a, b - 1, c) : Date.UTC(c, b - 1, a)) / 86_400_000; };
+const localDayNo = (t: number) => { const d = new Date(t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000; };
+
+// Issue lines for '[ ]' items that look stale or possibly duplicated: a done claim in the text, a leading ticket id that another open item has too (distinct sub-tasks can share one), a date more than 7 calendar days (local time) before now (not for '(you)' items, which wait on the user). '[x]' and '[~]' lines are never hit.
+export function lintOpenItems(text: string, now: number | Date = Date.now()): string[] {
+  const open = parseOpenItems(text).items.filter((i) => i.kind === 'open');
+  const ids = open.map((i) => leadId(i.text));
+  const count = new Map<string, number>();
+  for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
+  const t = typeof now === 'number' ? now : now.getTime();
+  const today = localDayNo(t), out: string[] = [];
+  open.forEach((i, n) => {
+    const why = [
+      (DONE_CLAIM.test(i.text) || DONE_CAPS.test(i.text)) && !DOUBT.test(i.text) && 'says done',
+      ids[n] && count.get(ids[n]!)! > 1 && 'shares id',
+      !i.you && today - dayNo(i.date) > STALE_DAYS && `older than ${STALE_DAYS} days`,
+    ].filter(Boolean);
+    if (why.length) out.push(`${why.join(', ')}: ${oneLine(i.text).slice(0, 60)}`);
+  });
+  return out;
+}
+
 // Reads a plain small file without following a symlink (agents write these folders); undefined for anything else.
-function readPlain(p: string): string | undefined {
+export function readPlain(p: string): string | undefined {
   let fd: number;
   try { fd = openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
   try {

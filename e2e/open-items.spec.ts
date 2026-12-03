@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../playwright.config.ts';
 import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchJobs, jobsBlock, archivePolling, panelsOf, type Page } from './helpers.ts';
@@ -264,4 +265,35 @@ test.describe('own server', () => {
     await sleep(800);
     expect(await (await page.request.get(`/panels?ws=${ws}`)).json()).toEqual([]);
   });
+});
+
+test('a stale item gets one hint line in the next turn, not repeated while the file is unchanged', async ({ page }) => {
+  const w = await itemsWorkspace(page, [line('stale hint item')]);
+  const echoes = () => events(w.ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string).filter((t) => t.includes('[open items check]'));
+  await say(page, w.ws, 'echo');
+  await expect.poll(() => results(w.ws)).toBe(1);
+  await say(page, w.ws, 'echo');
+  await expect.poll(() => results(w.ws)).toBe(2);
+  expect(echoes()).toHaveLength(1);
+  expect(echoes()[0]).toContain('older than 7 days: stale hint item');
+  appendFileSync(w.file, line('second stale item') + '\n');
+  await say(page, w.ws, 'echo');
+  await expect.poll(() => results(w.ws)).toBe(3);
+  expect(echoes()).toHaveLength(2);
+});
+
+test('a FIFO or a symlink as open-items.md blocks nothing and gives no hint', async ({ page }) => {
+  const w = await itemsWorkspace(page, [line('x')], { open: false });
+  const hints = () => events(w.ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter' && (e.text as string).includes('[open items check]')).length;
+  rmSync(w.file);
+  execFileSync('mkfifo', [w.file]);
+  await say(page, w.ws, 'echo'); // a server blocked on the FIFO never gets here
+  await expect.poll(() => results(w.ws)).toBe(1);
+  rmSync(w.file);
+  const target = join(tmp('oiout'), 'real.md');
+  writeFileSync(target, line('stale behind a link') + '\n');
+  symlinkSync(target, w.file);
+  await say(page, w.ws, 'echo');
+  await expect.poll(() => results(w.ws)).toBe(2);
+  expect(hints()).toBe(0);
 });
