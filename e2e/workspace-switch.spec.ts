@@ -76,3 +76,35 @@ test('the snapshot carries the current version of a panel, not every version of 
   expect(sse.match(/"type":"panel"/g)?.length).toBe(1);
   expect(sse).toContain('"v":5');
 });
+
+test('the snapshot holds the log of Jarvis only: another agent log is fetched when it is opened, with log events of the rest', async ({ page }) => {
+  const name = uniq('lazy'), ws = await createWs(page, name);
+  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  const cwd = tmp('agent'), at = Date.now() - 3600_000;
+  const agent = { id: 'w1', name: 'w1', task: 't', cwd, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
+  const lines = [
+    { type: 'spawned', at, agent },
+    { type: 'text', at: at + 1, agentId: 'w1', text: 'old worker line' },
+    { type: 'text', at: at + 2, agentId: 'arbiter', text: 'old arbiter line' },
+    { type: 'routed', at: at + 3, from: 'arbiter', to: 'w1', text: 'do it' },
+    { type: 'result', at: at + 4, agentId: 'w1', costUsd: 0.5, text: 'x' },
+  ].map((e) => JSON.stringify(e));
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.join('\n') + '\n');
+  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  await open(page, name);
+  const sse = await page.evaluate(async (ws) => {
+    const r = await fetch(`/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
+    let text = '';
+    while (!text.includes('"type":"ready"')) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); }
+    rd.cancel();
+    return text;
+  }, ws);
+  expect(sse).toContain('old arbiter line');
+  expect(sse).not.toContain('old worker line');
+  expect(sse).toContain('"slim":true');
+  await expect(page.locator('#log')).toContainText('old arbiter line');
+  await page.evaluate(() => (0, eval)('select')('w1'));
+  await expect(page.locator('#log')).toContainText('old worker line');
+  await expect(page.locator('#log')).toContainText(/⇐ .*: do it/);
+  await expect(page.locator('#log')).toContainText('■ done · $0.500');
+});

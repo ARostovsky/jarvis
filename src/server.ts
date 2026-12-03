@@ -139,6 +139,10 @@ createServer(async (req, res) => {
     health.on('change', send);
     maybeProbe(); // a client appeared: probe now if nothing ran lately, not at the next poll
     req.on('close', () => health.off('change', send));
+  } else if (req.method === 'GET' && url.pathname === '/agent-log') {
+    const w = workspaces.get(url.searchParams.get('ws') ?? '');
+    if (!w) return void res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? ''));
   } else if (req.method === 'GET' && url.pathname === '/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
