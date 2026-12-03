@@ -1039,3 +1039,29 @@ test('reuse: a parked candidate means no new agent starts, so the spawn cap does
   const again = advance(loop, { item: 'i1', verdict: 'failed', agent: 'ag-1', reusable: () => true }, 9);
   assert.ok(again.ok && again.to === 'escalate' && /spawn cap reached/.test((again.events[0] as { note?: string }).note ?? ''), 'a reusable agent does not help a step that runs again: it starts a new agent, which the cap refuses');
 });
+
+test('signature: none, none:none and an empty signature never count as a repeat; a real one still does', () => {
+  const p = drive(sigSpec('escalate: {same_failure: 2, open_escalations: 50}'));
+  const sigs = ['none:none', 'none', 'None:None', ' ', 'n/a', '', undefined, 'none:none', 'none:none'];
+  sigs.forEach((signature, i) => assert.ok(p.move({ item: `t-${i + 1}`, verdict: 'failed', signature }).ok));
+  assert.deepEqual(p.st.signatures, {});
+  assert.equal(p.st.status, 'running', 'no pause from a signature that names no failure');
+  const a = p.move({ item: 't-10', verdict: 'failed', signature: 'c-infra:none' }), b = p.move({ item: 't-11', verdict: 'failed', signature: 'c-infra:none' });
+  assert.ok(a.ok && b.ok && b.escalations.some((e) => /same failure on 2 items: c-infra:none/.test(e)));
+});
+
+test('items by id: a line re-added after the cursor passed is started once; started, done and skipped ids never again', () => {
+  const items = (ids: string[]) => ids.map((id) => `{id: ${id}, title: ${id}}`).join(', ');
+  const list = (ids: string[]) => spec(`source: {kind: list, items: [${items(ids)}]}\ngoal: {done: all}\npool: 5`);
+  const p = drive(list(['a', 'b', 'c']));
+  p.move({ item: 'b', verdict: 'failed' }); // escalate
+  p.move({ item: 'b', resolve: 'skip' });
+  p.move({ item: 'a', verdict: 'verified' }); p.move({ item: 'a', verdict: 'verified' });
+  assert.equal(p.st.status, 'running', 'c is still open');
+  p.emit([{ type: 'pipeline_reloaded', pid: 't', spec: parse(list(['a', 'b-r2', 'b', 'c', 'd'])), at: 5000 }]);
+  p.fill();
+  assert.deepEqual(Object.values(p.st.items).sort((x, y) => x.seq - y.seq).map((i) => i.item.id), ['a', 'b', 'c', 'b-r2', 'd']);
+  assert.deepEqual(refill(p.st, 6000).events, [], 'nothing left to start');
+  assert.deepEqual([p.st.counts.skipped, p.st.counts.done], [1, 1]);
+  assert.equal(panelCounts(p.st).queued, 0);
+});
