@@ -722,7 +722,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       record(line, event);
       appendFileSync(LOG, line + '\n');
     }
-    bus.emit('event', { ...event, n: history.length }); // `n`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
+    bus.emit('event', { ...event, pos: history.length }); // `pos`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
   }
 
   // Panels seam (src/panels.ts): `panelsLast` is filled by restore() from the log.
@@ -796,8 +796,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
     return [...out, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
   };
-  // Everything the log of one agent is made of, as one JSON object `{n, events}`; `n` is the position in the log it is complete up to. `status` is there for the text of a result.
-  const agentLog = (id: string) => `{"n":${history.length},"events":[${history.filter((en) => en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id)).map((en) => en.line).join(',')}]}`;
+  // Everything the log of one agent is made of, as one JSON object `{pos, events}`; `pos` is the position in the log it is complete up to. `status` is there for the text of a result.
+  const agentLog = (id: string) => `{"pos":${history.length},"events":[${history.filter((en) => en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id)).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
   const summary = () => {
