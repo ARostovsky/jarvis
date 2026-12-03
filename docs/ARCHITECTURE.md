@@ -325,7 +325,7 @@ jarvis/
 
 `connections.json` (gateway connections, with API keys, mode 0600) is outside `$DATA` too: `$XDG_CONFIG_HOME/jarvis/connections.json`. The job sources folder itself (`JARVIS_JOB_SOURCES_DIR`, default `$XDG_CONFIG_HOME/jarvis/job-sources`) is outside `$DATA`. Legacy names (the concept was called status providers): `jobSourcesDir()` also honours `JARVIS_PROVIDERS_DIR`; `legacyJobSourcesDir()` is `$XDG_CONFIG_HOME/jarvis/status-providers` when it exists (and no env variable names the folder): the registry lists the union of both folders, `job-sources/` wins on a name clash, the old one is read-only (`folderOf(name)` finds a source); `createRegistry` renames `providers.json`, `provider-staging/` and `provider-old/` once; `restore()` also reads `provider_proposed` and `provider_decided` events, the browser handles both, workspace meta `providers` is read as `jobSources` (`legacyMeta` in `agents.ts`), and job rows with a `provider` field are read as `source`.
 
-`history` keeps the whole log in memory; each new SSE client gets it as a snapshot, then `ready`, then live events.
+`history` keeps the whole log in memory; each new SSE client gets it as a snapshot, then `ready`, then live events. The snapshot leaves out `panel` and `panel_removed` lines of the log (`panels.snapshotLines()` adds the current version of each panel), so superseded panel versions are not sent.
 
 ## Workdirs, git worktrees, deleting and archiving
 
