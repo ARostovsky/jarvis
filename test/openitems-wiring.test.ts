@@ -10,7 +10,7 @@ process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
 const { archiveWorkspace, restoreWorkspace, addWorkspace, setWorkspaceNotes, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents.ts');
-const { openItemsPrompt, OPEN_ITEMS_RULES, openItemsSeed } = await import('../src/openitems-wiring.ts');
+const { openItemsPrompt, OPEN_ITEMS_RULES, openItemsSeed, createLintHint } = await import('../src/openitems-wiring.ts');
 const { resetSeed } = await import('../src/reset.ts');
 const { workspaceDir } = await import('../src/notes-layout.ts');
 
@@ -120,4 +120,28 @@ test('restore from the archive shows the panel without a panel_removed', () => {
   const after = log(w.meta.id).slice(before);
   assert.ok(!after.some((e) => e.type === 'panel_removed'), 'no spurious removal');
   assert.ok(items(workspaces.get(w.meta.id))?.length);
+});
+
+test('lint hint: one line with count and 3 examples, once while unchanged, again when changed, after a clean file or a reset; state moves only on sent()', () => {
+  const h = createLintHint();
+  const hint = (i: string[]) => { const t = h.check(i); h.sent(); return t; };
+  assert.equal(hint([]), undefined);
+  const four = ['a', 'b', 'c', 'd'];
+  const t = hint(four)!;
+  assert.match(t, /^\[open items check\] 4 open items .*: a; b; c; …\./);
+  assert.ok(!t.includes('\n') && !t.includes('d;') && t.includes('possibly stale, done or duplicated') && t.includes('Informational only') && !t.includes('Re-verify'));
+  assert.equal(hint(four), undefined);
+  assert.equal(hint(four), undefined);
+  assert.match(hint(['a'])!, /1 open item in open-items.md/);
+  assert.equal(hint([]), undefined);
+  assert.ok(hint(['a']));
+  assert.equal(hint(['a']), undefined);
+  h.reset();
+  assert.ok(hint(['a']), 'a fresh session gets the hint again');
+  // A push that failed never calls sent(): the same list is proposed again.
+  const x = createLintHint();
+  assert.ok(x.check(['a']));
+  assert.ok(x.check(['a']));
+  x.sent();
+  assert.equal(x.check(['a']), undefined);
 });

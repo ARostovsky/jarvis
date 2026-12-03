@@ -10,12 +10,12 @@ import { homedir, tmpdir } from 'node:os';
 import { atResult, resetLimit, resetSeed, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome, setProbe } from './health.ts';
 import { slugOf, idSuffix, journalKey, uniqueSuffix } from './slug.ts';
-import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotes, countOpenItems, migrateArchivedNotes, workspaceDir, writeIndex } from './notes-layout.ts';
+import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotes, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from './notes-layout.ts';
 import { createPanels, type Panel } from './panels.ts';
 import { createJobs, TERMINAL } from './jobs.ts';
 import { checkLocations, createRegistry, NAME_RE, type Locations, type Registry } from './job-sources.ts';
 import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSource } from './openitems.ts';
-import { openItemsOn, openItemsPrompt } from './openitems-wiring.ts';
+import { createLintHint, openItemsOn, openItemsPrompt } from './openitems-wiring.ts';
 import { voiceVocab } from './voice-vocab.ts';
 import { resolveFlag } from './env-flag.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from './pipeline-git.ts';
@@ -1137,6 +1137,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     a.context = a.context && { tokens: 0, max: a.context.max }; // the old size must not stay on screen until the new session's first result
     if (a.context) emit('context', { agentId: a.id, ...a.context });
     resetBorn = true;
+    lintHint.reset();
     try {
       sendToAgent(ARBITER, resetSeed(facts), 'system');
     } catch (e) {
@@ -1202,8 +1203,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
     } catch (e) { console.warn(`notes: cannot create the folder of ${meta.id}: ${(e as Error).message}`); }
   }
   // Every message into a session carries the board notes this agent has not seen yet.
+  const lintHint = createLintHint();
   function deliver(a: Agent, text: string) {
+    let hinted = false;
     if (a.id === ARBITER && meta.notes && !sessions.has(a.id)) ensureOwnNotes(); // a new session: the notice must ride on this first message
+    if (a.id === ARBITER && meta.notes && openItemsOn() && !/^\[pipeline /m.test(text)) { // a pipeline report wants a silent pipeline_advance
+      const hint = lintHint.check(lintOpenItems(readPlain(openItemsFile(meta as { id: string; notes: string })) ?? '')); // no plain file: nothing to hint
+      if (hint) { text = `${hint}\n\n${text}`; hinted = true; }
+    }
     if (a.id === ARBITER && jobsNotes.length) text = `${jobsNotes.splice(0).join('\n\n')}\n\n${text}`;
     if (a.id === ARBITER && journalNote) {
       text = `${journalNote}\n\n${text}`;
@@ -1225,6 +1232,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       text = `[board notes for you]\n${notes.map((x) => `- from ${x.from}: ${x.text}`).join('\n')}\n\n${text}`;
     }
     session(a).push(text);
+    if (hinted) lintHint.sent();
   }
 
   function markSeen(a: Agent) {
