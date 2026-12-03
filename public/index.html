@@ -784,8 +784,8 @@ function pulse(from, to, cls = '') {
 function log(id, cls, text, cost, at) {
   const a = agents.get(id);
   if (!a) return;
-  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, n: curN }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
-  if (a.n !== undefined && curN <= a.n) return; // the fetched log already holds it (a loaded log answered after this event was sent)
+  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, pos: curPos }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
+  if (a.pos !== undefined && curPos <= a.pos) return; // the fetched log already holds it (a loaded log answered after this event was sent)
   a.log.push({ cls, text, cost, at });
   if (selected === id && !replaying) appendLog(cls, text, cost, at); // a replay is shown by `showLog` at `ready`
 }
@@ -817,14 +817,14 @@ const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status).forEac
 function loadLog(id) {
   const a = agents.get(id), ws = WS;
   if (!a || a.loaded) return Promise.resolve();
-  return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ n, events }) => {
+  return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
     if (WS !== ws) return;
     if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
     let st;
     const lines = [];
     for (const e of events) { if (e.type === 'status') st = e.status; else for (const [to, cls, text, cost] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at }); }
-    a.log = [...lines, ...a.log.filter((l) => l.n > n)];
-    a.n = n;
+    a.log = [...lines, ...a.log.filter((l) => l.pos > pos)];
+    a.pos = pos;
     a.loaded = true;
   }).finally(() => { a.loading = null; }));
 }
@@ -1117,7 +1117,7 @@ function endLive(id) {
   if (selected === id) $('log').querySelector('.live')?.remove();
 }
 
-let replaying = true, curN = 0; // curN: the log position of the live event being handled
+let replaying = true, curPos = 0; // curPos: the log position of the live event being handled
 const handlers = {
   ready: () => {
     replaying = false;
@@ -1127,7 +1127,8 @@ const handlers = {
     saveOverride();
     layout();
     if (!selected) select(ARBITER);
-    else if (agents.has(selected)) showLog(selected); // after a reconnect: the entries are new
+    else if (agents.has(selected)) { showLog(selected); $('log').scrollTop = $('log').scrollHeight; } // after a reconnect: the entries are new
+    else $('pclose').onclick(); // the open agent was removed while the link was down
   },
   delta: (e) => {
     const a = agents.get(e.agentId);
@@ -1556,7 +1557,7 @@ function connect() {
     panelMap.clear(); panelStatus.clear(); rowSeen.clear(); hotRows.clear(); $('panels').replaceChildren();
     replaying = true;
   };
-  es.onmessage = (m) => { const e = JSON.parse(m.data); curN = e.n ?? 0; handlers[e.type]?.(e); };
+  es.onmessage = (m) => { const e = JSON.parse(m.data); curPos = e.pos ?? 0; handlers[e.type]?.(e); };
   es.onerror = () => { $('conn').textContent = 'LINK LOST · RETRYING'; };
 }
 

@@ -177,3 +177,19 @@ test('a log of more than 300 lines builds the last 300 and an "earlier lines" li
   await expect(page.locator('#log div', { hasText: /^arbiter line \d+$/ })).toHaveCount(350);
   await expect(page.locator('#log .more')).toHaveCount(0);
 });
+
+test('a live board note shows its note number, not its position in the log', async ({ page }) => {
+  const ws = await lazyWorkspace(page, [], 40);
+  expect((await post(page, '/board', { ws, to: ['all'], text: 'hello note' })).ok()).toBe(true);
+  await expect(page.locator('#log')).toContainText(/✎ board #1 from .*: hello note/);
+});
+
+test('an open agent that the new snapshot does not have closes the panel after a reconnect', async ({ page }) => {
+  await lazyWorkspace(page, ['wx']);
+  await selectAgent(page, 'wx');
+  await expect(page.locator('#log')).toContainText('old wx line');
+  await page.evaluate(() => (0, eval)("selected = 'ghost'")); // the open agent is not in the snapshot: its removal is not in the log the new stream replays
+  await page.evaluate(() => (0, eval)('connect')());
+  await expect(page.locator('#panel')).not.toHaveClass(/open/);
+  expect(await page.evaluate(() => (0, eval)('selected'))).toBe(null);
+});
