@@ -626,6 +626,17 @@ const CONTEXT_ALERT_TOKENS = 200_000;
 // The arbiter is not alerted: its session is reset in place (same bounds measure as above, at most 60% of the window). Above soft at the
 // first calm moment, above hard at its next result. JARVIS_RESET_SOFT_TOKENS=0 turns off the soft bound, JARVIS_RESET_HARD_TOKENS=0 the reset.
 const RESET_SOFT_TOKENS = Number(process.env.JARVIS_RESET_SOFT_TOKENS ?? 150_000);
+// Loop guards of tell_workspace, both only for urgent wakes of an idle target (a send that is queued only never counts). Window: one workspace
+// wakes the same target at most URGENT_WAKE_MAX times per URGENT_WAKE_WINDOW_MS; it bounds how fast a loop runs, not how long. Chain: one counter
+// per unordered pair of workspaces counts urgent wakes in both directions; at URGENT_PAIR_CHAIN_MAX further urgent sends between the two are queued
+// only (read at the recipient's next turn) until the user writes to either arbiter.
+export const URGENT_WAKE_MAX = 4;
+export const URGENT_WAKE_WINDOW_MS = 5 * 60_000;
+export const URGENT_PAIR_CHAIN_MAX = 6;
+const pairChains = new Map<string, number>(); // "idA|idB" (sorted) -> urgent wakes since the user last wrote to either
+const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+// Clock of the window; tests replace it. performance.now() is monotonic, so a wall-clock jump cannot open or close the window.
+export const wakeClock = { now: () => performance.now() };
 const MAX_CREATES = 3; // create_workspace calls of one arbiter between two user messages
 const RESET_SAVE_TIMEOUT_MS = Number(process.env.JARVIS_RESET_SAVE_TIMEOUT_MS ?? 120_000); // longest the RESET button waits for the save turn
 const RESET_MARGIN_TOKENS = 50_000; // a reset session must grow this much beyond its first turn before it can be reset again
@@ -729,7 +740,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   let mailSeen = 0; // last mail number delivered
   let fromOutside = false; // the arbiter's latest incoming message came from another workspace; until the user writes it may not create workspaces
   let created = 0; // workspaces created since the user last wrote
-  let urgentWoken = false; // a turn started by an urgent message; until the user writes, this arbiter's urgent sends are downgraded, so two arbiters cannot wake each other forever
+  const wakeLog = new Map<string, number[]>(); // target id -> times this workspace woke it, for the URGENT_WAKE_MAX guard
 
   function agent(id: string) {
     const a = agents.get(id);
@@ -1256,7 +1267,6 @@ export function createWorkspace(meta: WorkspaceMeta) {
   function wake(fromId: string) {
     const a = agent(ARBITER);
     if (a.status !== 'idle') return false;
-    urgentWoken = true;
     sendToAgent(ARBITER, 'Urgent message from another workspace, see above.', fromId);
     return true;
   }
@@ -1365,7 +1375,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   function sendToAgent(id: string, text: string, from = ARBITER) {
-    if (id === ARBITER && from === 'user') (urgentWoken = false, fromOutside = false, created = 0);
+    if (id === ARBITER && from === 'user') {
+      (fromOutside = false, created = 0);
+      for (const k of pairChains.keys()) if (k.split('|').includes(meta.id)) pairChains.delete(k); // the user spoke: this workspace's chains start over
+    }
     else if (id === ARBITER && from !== 'system') fromOutside = true;
     const a = agent(id);
     needWorkdir(a);
@@ -1465,7 +1478,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // `to` takes workspace ids or names (case-insensitive), "same-project" or "all"; this workspace is never a target.
   // A workspace named "all" or "same-project" cannot be addressed by name; several with one name all receive it.
-  function tellWorkspace(to: string[], text: string, urgent?: boolean) {
+  function tellWorkspace(to: string[], text: string, urgent?: boolean): { ids: string[]; woken: string[]; quiet: string[]; limited: string[]; errors: string[]; notWoken: string[] } {
     if (text.length > MAIL_CAP) throw new Error(`message is ${text.length} chars, limit is ${MAIL_CAP}: shorten it, split it into several messages, or put the details in a notes file and send its path`);
     const all = [...workspaces.values()];
     const hits = new Set<Workspace>();
@@ -1478,18 +1491,24 @@ export function createWorkspace(meta: WorkspaceMeta) {
       found.forEach((w) => w.meta.id !== meta.id && hits.add(w));
     }
     // A reply to a workspace that sent urgent mail is urgent whatever the model passed.
-    const wakes = [...hits].filter((w) => urgent || urgentFrom.has(w.meta.id));
+    const wakes: Workspace[] = [...hits].filter((w) => urgent || urgentFrom.has(w.meta.id));
     hits.forEach((w) => (w.receive(meta.id, meta.name, text, wakes.includes(w)), urgentFrom.delete(w.meta.id)));
-    const downgraded = wakes.length > 0 && urgentWoken;
-    const errors: string[] = [], notWoken: string[] = [];
+    const errors: string[] = [], notWoken: string[] = [], woken: string[] = [], limited: string[] = [];
     // After everyone is queued: a failing wake must not leave a half-sent call that gets retried.
-    if (!downgraded) for (const w of wakes) try { if (!w.wake(meta.id)) notWoken.push(w.meta.id); } catch (e) { errors.push(`${w.meta.id}: ${(e as Error).message}`); }
-    return { ids: [...hits].map((w) => w.meta.id), downgraded, errors, notWoken };
+    for (const w of wakes) {
+      if (!w.isIdle()) { notWoken.push(w.meta.id); continue; } // the true reason first: a busy or stopped target is not "limit reached"
+      const now = wakeClock.now(), recent = (wakeLog.get(w.meta.id) ?? []).filter((t) => now - t < URGENT_WAKE_WINDOW_MS), pair = pairKey(meta.id, w.meta.id);
+      wakeLog.set(w.meta.id, recent);
+      if (recent.length >= URGENT_WAKE_MAX || (pairChains.get(pair) ?? 0) >= URGENT_PAIR_CHAIN_MAX) { limited.push(w.meta.id); continue; }
+      try { if (w.wake(meta.id)) (woken.push(w.meta.id), recent.push(now), pairChains.set(pair, (pairChains.get(pair) ?? 0) + 1)); else notWoken.push(w.meta.id); } catch (e) { errors.push(`${w.meta.id}: ${(e as Error).message}`); }
+    }
+    const quiet = [...hits].map((w) => w.meta.id).filter((id) => !wakes.some((w) => w.meta.id === id));
+    return { ids: [...hits].map((w) => w.meta.id), woken, quiet, limited, errors, notWoken };
   }
 
   // A new workspace for a separate task: same project (unless given), notes folder and arbiter setup. This one is not touched.
   function createWorkspaceFor(name: string, task: string, project?: string) {
-    if (fromOutside || urgentWoken) throw new Error('create_workspace is refused while working on a message from another workspace: only the user can start new workspaces then');
+    if (fromOutside) throw new Error('create_workspace is refused while working on a message from another workspace: only the user can start new workspaces then');
     if (created >= MAX_CREATES) throw new Error(`already created ${created} workspaces since the user last wrote: ask the user before creating more`);
     if (project !== undefined && !isAbsolute(project)) throw new Error(`project must be an absolute path, got "${project}"`);
     name = name.trim();
@@ -1584,16 +1603,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
       tools: [...boardTools(owner), ...(owner === ARBITER ? [
         tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run or wait for the user.', {}, async () =>
           ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting }; }))),
-        tool('tell_workspace', 'Send a message to the arbiter of other workspaces. It gets it with its next message; an idle one is woken unless urgent is false. Only for things another workspace needs. Text over 12000 chars is rejected.', {
+        tool('tell_workspace', 'Send a message to the arbiter of other workspaces. It gets it with its next message; an idle one is woken unless urgent is false (the result says whether it was woken or only queued; urgent wakes are capped per workspace pair, then queued only). Only for things another workspace needs. Text over 12000 chars is rejected.', {
           to: z.array(z.string()).describe('workspace ids or names, or ["same-project"] (other workspaces on your project), or ["all"]'),
           text: z.string(),
           urgent: z.boolean().default(true).describe('wake an idle arbiter now (default true); false only queues it for its next message'),
         }, async ({ to, text, urgent }) => {
-          const { ids, downgraded, errors, notWoken } = tellWorkspace(to, text, urgent);
+          const { ids, woken, quiet, limited, errors, notWoken } = tellWorkspace(to, text, urgent);
           return ok([ids.length ? `sent to ${ids.join(', ')}` : 'no other workspace matched, nothing sent',
-            downgraded && 'urgent ignored: you were woken by an urgent message, so this was queued normally',
-            notWoken.length && `queued, not woken (not idle: busy, stopped or failed): ${notWoken.join(', ')}`,
-            errors.length && `queued, but waking failed: ${errors.join('; ')}`].filter(Boolean).join('\n'));
+            woken.length && `recipient woken: ${woken.join(', ')}`,
+            quiet.length && `queued only, not woken (urgent was false): ${quiet.join(', ')}`,
+            limited.length && `queued only, not woken: urgent wake limit reached (at most ${URGENT_WAKE_MAX} wakes of the same workspace per ${URGENT_WAKE_WINDOW_MS / 60_000} min, and ${URGENT_PAIR_CHAIN_MAX} urgent wakes between the same two workspaces until the user writes to one of them; a guard against urgent ping-pong): ${limited.join(', ')}. It reads the message at its next turn`,
+            notWoken.length && `queued only, not woken (not idle: busy, stopped or failed): ${notWoken.join(', ')}`,
+            errors.length && `queued only, waking failed: ${errors.join('; ')}`].filter(Boolean).join('\n'));
         }),
         tool('create_workspace', 'Create a new workspace (own Jarvis, agents and log) for a separate task, on this project unless you pass project, with the same notes folder (its own subfolder under workspaces/) and model. It sees only the task text plus the shared notes folder, so the task must be self-contained (paths, context, acceptance criteria). This workspace keeps running. The result gives the new workspace id: use tell_workspace for follow-ups. Task over 12000 chars is rejected.', {
           name: z.string().describe('name of the new workspace, unique among workspaces'),
@@ -1906,6 +1927,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     configure,
     postNote,
     receive,
+    tellWorkspace,
     noteJournalMoved: (key: string) => void (journalNote = [journalNote, `[workspace renamed] Your old journal files in ${meta.notes} were renamed to journal/YYYY-MM-DD-${key}.md; do not add to them. New entries go to ${workspaceDir(meta as { id: string; notes: string })}/journal/YYYY-MM-DD.md.`].filter(Boolean).join('\n\n')),
     markNotesTold: () => { try { mkdirSync(dir, { recursive: true }); writeFileSync(toldFile, ''); } catch {} },
     // For the temp-volume guard (src/tmpguard.ts): a chat warning from the system, and the cwds of the agents that run.
@@ -1913,6 +1935,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     liveCwds: () => [...agents.values()].filter((x) => x.status !== 'stopped').map((x) => x.cwd),
     emitJobSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`${d.name}:${d.hash}`), emit('job_source_decided', d)),
     wake,
+    isIdle: () => agent(ARBITER).status === 'idle',
     notesMessage,
     tellArbiter: (text: string) => sendToAgent(ARBITER, text, 'user'),
   };
