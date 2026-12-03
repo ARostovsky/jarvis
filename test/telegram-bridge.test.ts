@@ -1125,8 +1125,12 @@ test('messages go out as HTML, a long message stays under 4096 after conversion,
   assert.equal(first.params.parse_mode, 'HTML');
   assert.equal(first.params.text, '<b>hi</b> &lt;b&gt; &amp; <code>x</code>');
   await new Promise((r) => setTimeout(r, 100));
-  s.j.text('w1', ['```', ...Array.from({ length: 300 }, () => `<<<&&& ${'<'.repeat(30)}`), '```'].join('\n'));
-  await until(() => s.t.msgs(101).length >= 4);
+  const long = ['```', ...Array.from({ length: 300 }, () => `<<<&&& ${'<'.repeat(30)}`), '```'].join('\n');
+  s.j.text('w1', long);
+  // every part must be out before `n` is read, or a late part would be mistaken for the next message; 3500 is the bridge's MD_LIMIT
+  const parts = split(long, 3500).length;
+  assert.ok(parts >= 3);
+  await until(() => s.t.msgs(101).length === 1 + parts);
   const sent = s.t.calls.filter((c) => c.method === 'sendMessage').slice(1);
   assert.ok(sent.every((c) => c.params.text.length <= 4096), 'every converted or plain part fits');
   s.t.reject.html = true;
