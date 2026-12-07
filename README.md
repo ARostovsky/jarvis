@@ -38,7 +38,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 
 ## Docs
 
-- [docs/HARNESS.md](docs/HARNESS.md): agent turn and spend limits.
+- [docs/HARNESS.md](docs/HARNESS.md): agent turn and spend limits, verdict parsing and an optional gate.
 - [docs/JOB-SOURCES.md](docs/JOB-SOURCES.md): job source contract, with a [skill](templates/job-source/SKILL.md) and [examples](templates/job-source/examples/README.md).
 - [docs/NOTES.md](docs/NOTES.md): notes folder and open items.
 - [docs/PIPELINES.md](docs/PIPELINES.md): pipelines.
