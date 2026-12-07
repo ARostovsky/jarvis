@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-gate-test-')));
-const repos = Object.fromEntries(['pass', 'fail', 'slow', 'off', 'stopg', 'delg', 'rest', 'canc', 'hold', 'nf', 'nfmiss', 'nfempty', 'nfother', 'nfenv', 'nfedit', 'queue'].map((k) => {
+const repos = Object.fromEntries(['pass', 'fail', 'slow', 'off', 'stopg', 'delg', 'rest', 'canc', 'hold', 'nf', 'nfmiss', 'nfempty', 'nfother', 'nfenv', 'nfedit', 'queue', 'broken', 'detach'].map((k) => {
   const r = join(tmp, k);
   mkdirSync(r);
   for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', r, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);
@@ -17,16 +17,16 @@ process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
 process.env.JARVIS_VERIFY_GATE_TIMEOUT_S = '3';
-process.env.JARVIS_VERIFY_GATE = JSON.stringify({ [repos.pass]: 'echo all green', [repos.fail]: 'echo one; echo boom >&2; exit 2', [repos.slow]: 'echo started; sleep 30', ...Object.fromEntries(['stopg', 'delg', 'rest', 'canc'].map((k) => [repos[k], `echo $$ > ${tmp}/${k}.pid; sleep 60`])), [repos.hold]: 'sleep 1.5; echo held ok', [repos.nfenv]: 'echo from env', [repos.queue]: `echo x >> ${tmp}/queue.cnt` }); // 'off' has no gate
+process.env.JARVIS_VERIFY_GATE = JSON.stringify({ [repos.pass]: 'echo all green', [repos.broken]: 'echo broken ok', [repos.detach]: 'echo detach ok', [repos.fail]: 'echo one; echo boom >&2; exit 2', [repos.slow]: 'echo started; sleep 30', ...Object.fromEntries(['stopg', 'delg', 'rest', 'canc'].map((k) => [repos[k], `echo $$ > ${tmp}/${k}.pid; sleep 60`])), [repos.hold]: 'sleep 1.5; echo held ok', [repos.nfenv]: 'echo from env', [repos.queue]: `echo x >> ${tmp}/queue.cnt` }); // 'off' has no gate
 const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents.ts');
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
 
-async function finished(kind: string, verdict = 'verified'): Promise<string> {
+async function finished(kind: string, verdict = 'verified', edit = 'write change.txt x\n'): Promise<string> {
   const w = addWorkspace(kind, repos[kind]);
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: `say VERDICT: ${verdict}\nsay done` })}\nresult`, 'system');
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: `${edit}say VERDICT: ${verdict}\nsay done` })}\nresult`, 'system');
   await until(() => events().some((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)));
   return events().find((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)).text;
 }
@@ -57,12 +57,39 @@ test('no gate for the repo, or a verdict other than verified: no gate line', asy
   assert.doesNotMatch(await finished('fail', 'partial'), /gate/);
 });
 
+test('an agent that changed nothing skips the gate and says so', async () => {
+  const t = await finished('pass', 'verified', '');
+  assert.match(t, /\[server: parsed VERDICT verified\]\n\[server gate skipped: no changes in worktree\]$/);
+  assert.doesNotMatch(t, /gate passed/);
+});
+
+test('a broken repo during the check does not lose the report: the gate runs', async () => {
+  const w = addWorkspace('broken', repos.broken);
+  const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
+  const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const task = `bash rm -rf ${join(repos.broken, '.git')}\nsay VERDICT: verified\nsay done`;
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task })}\nresult`, 'system');
+  await until(() => events().some((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)));
+  assert.ok(events().some((e) => e.type === 'result' && e.verdict === 'verified'));
+  assert.match(events().find((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)).text, /gate (passed|FAILED)/);
+});
+
+test('a commit hidden by a detach back to the start commit still runs the gate', async () => {
+  const task = 'bash git -c user.name=t -c user.email=t@t commit -q --allow-empty -m w && git checkout -q --detach HEAD~1\nsay VERDICT: verified\nsay done';
+  const w = addWorkspace('detach', repos.detach);
+  const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
+  const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task })}\nresult`, 'system');
+  await until(() => events().some((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)));
+  assert.match(events().find((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)).text, /gate passed: echo detach ok/);
+});
+
 // A verified agent stays running while its gate runs.
 async function gating(kind: string, name = 'worker') {
   const w = addWorkspace(kind, repos[kind]);
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task: 'say VERDICT: verified\nsay done' })}\nresult`, 'system');
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task: 'write change.txt x\nsay VERDICT: verified\nsay done' })}\nresult`, 'system');
   const pidFile = join(tmp, `${kind}.pid`);
   await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '');
   const id = events().find((e) => e.type === 'spawned' && e.agent.name === name).agent.id as string;
@@ -83,7 +110,7 @@ test('stop during the gate kills it and sends no report', async () => {
 
 test('delete during the gate kills it and sends no report', async () => {
   const g = await gating('delg');
-  g.w.deleteAgent(g.id);
+  g.w.deleteAgent(g.id, 'discard');
   await until(() => !alive(g.pid));
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(reports(g.events).length, 0);
@@ -117,7 +144,7 @@ test('a held lead waits for a child still in its gate and gets one combined turn
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const spawn = (name: string, task: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`;
-  const task = [spawn('a', 'say VERDICT: verified\nsay a'), spawn('b', 'sleep 600\nsay VERDICT: partial\nsay b'), 'say lead waits'].join('\n');
+  const task = [spawn('a', 'write change.txt x\nsay VERDICT: verified\nsay a'), spawn('b', 'sleep 600\nsay VERDICT: partial\nsay b'), 'say lead waits'].join('\n');
   w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'lead', task, lead: true })}\nresult`, 'system');
   const lead = () => events().find((e) => e.type === 'spawned' && e.agent.name === 'lead')?.agent.id;
   const results = () => events().filter((e) => e.type === 'result' && e.agentId === lead()).length;
@@ -137,7 +164,7 @@ async function reportOf(project: string, notes: string, repo?: string): Promise<
   const w = addWorkspace(`n${Math.random()}`, project, undefined, notes);
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: 'say VERDICT: verified\nsay done', ...(repo && { repo }) })}\nresult`, 'system');
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: 'write change.txt x\nsay VERDICT: verified\nsay done', ...(repo && { repo }) })}\nresult`, 'system');
   await until(() => reports(events).length > 0);
   return reports(events)[0].text;
 }
@@ -173,7 +200,7 @@ test('a verified report with another turn already queued starts no gate; the las
   const w = addWorkspace('queue', repos.queue);
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: 'say VERDICT: verified\nsleep 800\nsay done' })}\nresult`, 'system');
+  w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: 'write change.txt x\nsay VERDICT: verified\nsleep 800\nsay done' })}\nresult`, 'system');
   await until(() => events().some((e) => e.type === 'spawned' && e.agent.name === 'worker'));
   const id = events().find((e) => e.type === 'spawned' && e.agent.name === 'worker').agent.id as string;
   w.sendToAgent(id, 'say VERDICT: verified\nsay again'); // arrives while the first turn runs: queued behind it

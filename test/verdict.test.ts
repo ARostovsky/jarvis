@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseVerdict, gateFor, gateFromNotes, runGate, gateNote } from '../src/verdict.ts';
+import { parseVerdict, gateFor, gateFromNotes, runGate, gateNote, hasChanges } from '../src/verdict.ts';
 
 test('parseVerdict reads only the first non-empty line, none otherwise', () => {
   for (const v of ['verified', 'partial', 'failed']) assert.equal(parseVerdict(`VERDICT: ${v}\nnotes`), v);
@@ -91,4 +91,74 @@ test('gateFromNotes: only for the project repo, trimmed, none when missing or em
   assert.equal(gateFromNotes(n, '/r', '/other'), undefined);
   assert.equal(gateFromNotes(n, undefined, '/r'), undefined);
   assert.equal(gateFromNotes(undefined, '/r', '/r'), undefined);
+});
+
+test('hasChanges: only a worktree as it started skips the gate', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis-changes-'));
+  const git = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'a.txt'), 'a');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  const base = git('rev-parse', 'HEAD');
+  assert.equal(hasChanges(dir, base), false, 'clean');
+  writeFileSync(join(dir, 'a.txt'), 'b');
+  assert.equal(hasChanges(dir, base), true, 'uncommitted edit');
+  git('checkout', '-q', '--', 'a.txt');
+  git('config', 'status.showUntrackedFiles', 'no'); // a config must not hide the file
+  writeFileSync(join(dir, 'new.txt'), 'n');
+  assert.equal(hasChanges(dir, base), true, 'untracked file');
+  rmSync(join(dir, 'new.txt'));
+  assert.equal(hasChanges(dir, base), false, 'clean again');
+  git('commit', '-q', '--allow-empty', '-m', 'work');
+  assert.equal(hasChanges(dir, base), true, 'commit beyond base');
+  git('reset', '-q', '--hard', 'HEAD~1');
+  assert.equal(hasChanges(dir, base), false, 'back on base');
+  git('commit', '-q', '--allow-empty', '-m', 'second');
+  const tip = git('rev-parse', 'HEAD');
+  git('reset', '-q', '--hard', 'HEAD~1');
+  assert.equal(hasChanges(dir, tip), true, 'clean tree after a reset to a commit before base');
+  writeFileSync(join(dir, '.gitignore'), 'ign.txt\n');
+  git('add', '.gitignore');
+  git('commit', '-q', '-m', 'ignore');
+  const base2 = git('rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'ign.txt'), 'x');
+  assert.equal(hasChanges(dir, base2), false, 'ignored files are no change');
+  assert.equal(hasChanges(dir, 'no-such-ref'), true, 'git error');
+  assert.equal(hasChanges(join(dir, 'missing'), base), true, 'git error: no folder');
+  assert.equal(hasChanges(dir, undefined), true, 'no base');
+});
+
+test('hasChanges: a commit hidden by a detach or a switch off the branch still counts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis-changes-'));
+  const git = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'work');
+  git('commit', '-q', '--allow-empty', '-m', 'init');
+  const base = git('rev-parse', 'HEAD');
+  assert.equal(hasChanges(dir, base, [], 'work'), false, 'clean');
+  assert.equal(hasChanges(dir, base, [], 'gone'), true, 'branch deleted or never there');
+  git('commit', '-q', '--allow-empty', '-m', 'work');
+  git('checkout', '-q', '--detach', base);
+  assert.equal(hasChanges(dir, base), false, 'without the branch the commit is invisible');
+  assert.equal(hasChanges(dir, base, [], 'work'), true, 'detached to base, branch has the commit');
+  git('checkout', '-q', 'work');
+  git('switch', '-q', '-c', 'other', base);
+  assert.equal(hasChanges(dir, base, [], 'work'), true, 'switched to another branch at base');
+});
+
+test('hasChanges: a dirty submodule is no change (--ignore-submodules=dirty)', () => {
+  const sub = mkdtempSync(join(tmpdir(), 'jarvis-sub-')), dir = mkdtempSync(join(tmpdir(), 'jarvis-changes-'));
+  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...a], { encoding: 'utf8' }).trim();
+  g(sub, 'init', '-q', '-b', 'main');
+  writeFileSync(join(sub, 's.txt'), 's');
+  g(sub, 'add', '.');
+  g(sub, 'commit', '-q', '-m', 'sub');
+  g(dir, 'init', '-q', '-b', 'main');
+  g(dir, 'submodule', 'add', '-q', sub, 'mod');
+  g(dir, 'commit', '-q', '-m', 'init');
+  const base = g(dir, 'rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'mod', 's.txt'), 'dirty'); // tracked file edited inside the submodule
+  writeFileSync(join(dir, 'mod', 'u.txt'), 'untracked');
+  assert.match(g(dir, 'status', '--porcelain'), /mod/, 'plain status sees it');
+  assert.equal(hasChanges(dir, base, [], 'main'), false);
 });

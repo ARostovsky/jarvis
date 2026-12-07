@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { readPlain } from './notes-layout.ts';
 
@@ -30,6 +30,22 @@ export function gateFromNotes(notes: string | undefined, projectRepo: string | u
 
 // Order: env override for the repo, then the notes file, else no gate.
 export const resolveGate = (repo: string | undefined, notes: string | undefined, projectRepo: string | undefined) => gateFor(repo) ?? gateFromNotes(notes, projectRepo, repo);
+
+// git status args shared with wtChanges in agents.ts: --untracked-files=normal (a config cannot hide untracked files), --ignore-submodules=dirty (a submodule's own config, which the agent can write, never runs here).
+export const STATUS_ARGS = ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty'];
+
+// False only when git proves the worktree is as it started: `status --porcelain` is empty (ignored files do not count), and HEAD and the branch tip are both still `base` (a commit moved off the branch by a detach or a switch does not hide it). No base, or any git error (a deleted branch too): true, so the gate runs. `at` = extra git options (see wtGit in agents.ts).
+export function hasChanges(cwd: string, base: string | undefined, at: string[] = [], branch?: string): boolean {
+  if (!base) return true;
+  try {
+    const git = (...a: string[]) => execFileSync('git', ['-C', cwd, ...at, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    if (git(...STATUS_ARGS)) return true;
+    const tips = git('rev-parse', 'HEAD', ...(branch ? [`refs/heads/${branch}`] : [])).split('\n'); // not a commit count: a reset to an older commit leaves 0 commits beyond base
+    return tips.some((t) => t !== base);
+  } catch {
+    return true;
+  }
+}
 
 export const GATE_TIMEOUT_S = (() => {
   const n = Number(process.env.JARVIS_VERIFY_GATE_TIMEOUT_S ?? 600);

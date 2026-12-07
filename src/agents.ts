@@ -22,7 +22,7 @@ import { conflictsOf } from './conflicts.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from './pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from './pipeline-wiring.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from './jobs-wiring.ts';
-import { parseVerdict, resolveGate, runGate, gateNote } from './verdict.ts';
+import { parseVerdict, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from './tmpguard.ts';
 import { hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey } from './connections.ts';
 import { HASH_RE, jobSourceDetails, jobSourceFiles, jobSourceList, jobSourceScreenshot } from './job-source-admin.ts';
@@ -47,6 +47,7 @@ export type Agent = {
   effort?: EffortLevel; // unset = the default for its role
   runtimeModel?: string; // the model the SDK session actually reports, e.g. claude-opus-5-5[1m]
   repo?: string; // set when cwd is a git worktree of this repo
+  base?: string; // commit the worktree was created from; the gate is skipped while nothing changed since. Unset (old logs, item worktrees): no skip
   branch?: string; // the branch of that worktree when it is not jarvis/<id> (an item worktree of a pipeline)
   sharedWorkdir?: boolean; // cwd belongs to a pipeline item and is used by that item's step agents one after another: stop, cleanup, delete and archive never remove or discard it
   sessionId?: string;
@@ -289,7 +290,7 @@ function wtGit(a: Wd): string[] {
 // git status and git add -A run git inside a tracked nested repo (a submodule) with that repo's own config, which the agent can write too.
 // So status skips submodule work trees and add leaves gitlinks out; git worktree remove then refuses a worktree with submodules, so nothing is lost.
 // --untracked-files=normal: status.showUntrackedFiles=no in a config would hide untracked files, which git worktree remove deletes too.
-const wtChanges = (a: Wd, at = wtGit(a)) => git(a.cwd, ...at, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty').trim();
+const wtChanges = (a: Wd, at = wtGit(a)) => git(a.cwd, ...at, ...STATUS_ARGS).trim();
 // What git ignores (.env, node_modules): status leaves it out, a commit too, and git worktree remove deletes it without asking. An ignored dir is one entry.
 function wtIgnored(a: Wd) {
   const fields = git(a.cwd, ...wtGit(a), 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=dirty').split('\0');
@@ -555,13 +556,13 @@ export function commitNotes(notes: string, id: string, name: string) {
 }
 
 // owner: the repo to record instead of repo, when repo is another agent's worktree.
-function makeWorkdir(id: string, repo?: string, from?: string, owner?: string): { cwd: string; repo?: string } {
+function makeWorkdir(id: string, repo?: string, from?: string, owner?: string): { cwd: string; repo?: string; base?: string } {
   mkdirSync(WORKTREES, { recursive: true });
   const dir = join(WORKTREES, id);
   // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
   if (repo && existsSync(join(repo, '.git'))) {
     git(repo, 'worktree', 'add', '-b', `jarvis/${id}`, dir, ...(from ? [from] : []));
-    return { cwd: dir, repo: owner ?? resolve(repo) };
+    return { cwd: dir, repo: owner ?? resolve(repo), base: git(dir, 'rev-parse', 'HEAD').trim() };
   }
   // shortcut: non-git repo is used in place (no isolation), add copy/sandbox if this bites
   if (repo) return { cwd: resolve(repo) };
@@ -1122,8 +1123,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const compacted = compacting.delete(a.id);
           const verdict = m.subtype === 'success' ? parseVerdict(text) : 'none';
           const sends = !!a.parentId && !compacted && !interrupted && !waitsForChildren; // a report goes to the parent
-          const gate = verdict === 'verified' && sends && !m.queued_turn_count ? // another turn is queued: this report is not the last word
+          let gate = verdict === 'verified' && sends && !m.queued_turn_count ? // another turn is queued: this report is not the last word
              resolveGate(a.repo, meta.notes, projectRepo()) : undefined;
+          let skipped = false; // a read-only agent changed nothing: the gate has nothing to check; a failing check (wtGit throws when the repo is gone) runs the gate
+          if (gate && a.repo && a.base && (() => { try { return !hasChanges(a.cwd, a.base, wtGit(a), branchOf(a)); } catch { return false; } })()) { gate = undefined; skipped = true; emit('text', { agentId: a.id, text: 'gate skipped: no changes' }); }
           if (waitsForChildren) held.add(a.id); // stays running: a child's result starts its next turn
           else if (!gate && !interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // an interrupted turn is neither done nor failed: status is stopped, or running when a message is queued
           emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage), verdict });
@@ -1164,7 +1167,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
               setStatus(a, 'idle');
               finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
             });
-          } else finish(verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]`);
+          } else finish(verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`);
           // The SDK counts what still waits in its own queue and may fold or merge sends, so no count of ours is trusted: a message stays
           // in `unsettled` until a result that leaves the SDK queue empty. The reset itself waits for a quiet second, see settleCheck.
           // A push after the last message of this turn may have missed it, so it stays (and is carried by a reset as not yet handled).
