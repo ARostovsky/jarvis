@@ -1,0 +1,81 @@
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { readPlain } from './notes-layout.ts';
+
+export type Verdict = 'verified' | 'partial' | 'failed' | 'none';
+
+// The first non-empty line of a report must be `VERDICT: verified|partial|failed` (the prompt asks agents for it there; later lines may quote a child's report or sit in a code block); anything else is 'none'. The keyword is upper case, so prose like "verdict: failed tests" does not count. Heading, list, bold and backtick markers around it are fine, the value is case-insensitive.
+export function parseVerdict(text: string): Verdict {
+  const m = /^[ \t#*_`\d.)-]*VERDICT[*_`]*:?[ \t*_`]*((?i:verified|partial|failed))(?![\w-])/.exec(text.trimStart().split('\n', 1)[0]);
+  return m ? (m[1].toLowerCase() as Verdict) : 'none';
+}
+
+// Env override: JARVIS_VERIFY_GATE is a JSON object {"<repo path>": "<shell command>"}. Unset, invalid or no entry = none.
+export function gateFor(repo: string | undefined, raw = process.env.JARVIS_VERIFY_GATE): string | undefined {
+  if (!repo || !raw) return undefined;
+  try {
+    const cmd = JSON.parse(raw)[repo];
+    return typeof cmd === 'string' && cmd.trim() ? cmd : undefined;
+  } catch {
+    console.warn('JARVIS_VERIFY_GATE is not a JSON object: no gate');
+    return undefined;
+  }
+}
+
+// The workspace's own gate: file `gate` in the root of its notes folder, read at call time. Only for the workspace's project repo. Missing, unreadable or empty file, or no notes folder or project repo = none.
+export function gateFromNotes(notes: string | undefined, projectRepo: string | undefined, repo: string | undefined): string | undefined {
+  if (!notes || !projectRepo || repo !== projectRepo) return undefined;
+  return readPlain(join(notes, 'gate'))?.trim() || undefined;
+}
+
+// Order: env override for the repo, then the notes file, else no gate.
+export const resolveGate = (repo: string | undefined, notes: string | undefined, projectRepo: string | undefined) => gateFor(repo) ?? gateFromNotes(notes, projectRepo, repo);
+
+export const GATE_TIMEOUT_S = (() => {
+  const n = Number(process.env.JARVIS_VERIFY_GATE_TIMEOUT_S ?? 600);
+  return Number.isFinite(n) && n > 0 ? n : 600;
+})();
+
+export type GateResult = { ok: boolean; timedOut: boolean; code: number | null; signal: string | null; tail: string; seconds: number };
+
+const TAIL_CHARS = 1500; // what reaches the arbiter, about the size of a capped report
+const live = new Set<number>(); // process groups of running gates
+const killLive = () => live.forEach((pid) => { try { process.kill(-pid, 'SIGKILL'); } catch {} });
+process.on('exit', killLive);
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(sig, () => { killLive(); process.kill(process.pid, sig); }); // `exit` does not fire on a signal; the default action runs once the handler is gone
+
+// Runs the command once in cwd, asynchronously. The whole process group is killed on timeout, on kill() and when the shell exits (a background child must not hold the gate open or leak). Never rejects.
+export function runGate(cmd: string, cwd: string, timeoutS = GATE_TIMEOUT_S): Promise<GateResult> & { kill: () => void } {
+  let kill = () => {};
+  const p = new Promise<GateResult>((resolve) => {
+    let out = '', timedOut = false, done = false;
+    const t0 = Date.now();
+    const finish = (code: number | null, extra = '', signal: string | null = null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      live.delete(child.pid!);
+      resolve({ ok: code === 0 && !timedOut, timedOut, code, signal, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: (out + extra).slice(-TAIL_CHARS).trimEnd().split('\n').slice(-30).join('\n') });
+    };
+    const child = spawn('sh', ['-c', cmd], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const killGroup = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch {} };
+    kill = killGroup;
+    live.add(child.pid!);
+    const take = (d: string) => { out = (out + d).slice(-TAIL_CHARS); };
+    for (const s of [child.stdout, child.stderr]) (s.setEncoding('utf8'), s.on('data', take));
+    const timer = setTimeout(() => { timedOut = true; killGroup(); finish(null); }, timeoutS * 1000);
+    child.on('error', (e) => finish(null, `\n${(e as NodeJS.ErrnoException).code === 'ENOENT' ? `cannot start the gate: its folder ${cwd} is gone (or sh is missing)` : e.message}`));
+    child.on('exit', (code, signal) => { // pipes held by a grandchild that left the group (setsid) would delay 'close' for good: give the output a moment, then settle
+      killGroup();
+      setTimeout(() => (finish(code, '', signal), child.stdout.destroy(), child.stderr.destroy()), 200);
+    });
+    child.on('close', (code, signal) => (killGroup(), finish(code, '', signal)));
+  });
+  return Object.assign(p, { kill: () => kill() });
+}
+
+// The line(s) the arbiter reads after the agent's report.
+export function gateNote(cmd: string, r: GateResult): string {
+  if (r.ok) return `\n[server gate passed: ${cmd} (${r.seconds}s)]`;
+  return `\n[server gate FAILED: ${r.timedOut ? 'timed out' : (r.signal ? `killed by ${r.signal}` : `exit ${r.code}`)}: ${cmd} (${r.seconds}s). The VERDICT is downgraded from verified to partial because the gate failed. Last output:]\n${r.tail}`;
+}

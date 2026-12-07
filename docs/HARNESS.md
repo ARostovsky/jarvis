@@ -1,6 +1,6 @@
-# Harness: session limits
+# Harness: verdict, gate and session limits
 
-What the server enforces around an agent's work. Internals: [ARCHITECTURE.md](ARCHITECTURE.md).
+What the server checks on its own around an agent's work. Internals: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Session limits
 
@@ -13,3 +13,24 @@ Every coding-agent session (not Jarvis itself, not probes) gets two hard limits 
 
 `0` switches a limit off. The turn ends with an error and the report to Jarvis names the limit and its variable. The budget counts per session (one SDK query): once it is hit, every later turn stops at once, so restart the agent to reset it.
 
+## Verdict
+
+Prompts make an agent start its final message with `VERDICT: verified|partial|failed`. The server reads only the first non-empty line: keyword in upper case, value in any case, optional heading, list, bold or backtick markers before or around it. A quote (`> VERDICT: ...`), a line further down, a code block or `verified-ish` is `none`, and so is a failed turn. The `result` event logs it as `verdict`. With a parsed verdict the report to the parent ends with `[server: parsed VERDICT <v>]`; with `none` the report is unchanged.
+
+## Gate
+
+Off by default. The command comes from the first of these that has one:
+
+1. Env override: `JARVIS_VERIFY_GATE` is a JSON object from repo path (exactly as the agent's repo) to a shell command, e.g. `{"/home/me/app": "npm run check && npm test"}`.
+2. The file `gate` in the root of the workspace's notes folder (for example `<notes>/gate`). Its whole trimmed content is the command, run with `sh -c`; several lines are fine. The file may not exist yet in a new project (it appears when someone writes it into the notes). A missing or empty file means no gate. It applies only to agents whose repo is the workspace's own project repo; agents in other repos get no file gate. Without a notes folder or a project repo there is no file gate. The file is read each time a gate starts, so an edit counts from the next run, no restart needed.
+3. Otherwise no gate.
+
+`<notes>/gate` is trusted and not protected: agents have the notes folder and can write the file. `JARVIS_VERIFY_GATE_TIMEOUT_S` (default `600`) is the time limit.
+
+When an agent that has a parent reports `VERDICT: verified` and its repo has a gate, the command runs once with `sh -c` in the agent's worktree. The agent counts as running meanwhile, so a lead waits for it. The report then carries `[server gate passed: <cmd> (<n>s)]`, or, after a non-zero exit or a timeout, a line (with the duration, `(<n>s)`, after the command) saying the verdict is downgraded from verified to partial because the gate failed, with the last output (30 lines, at most 1500 characters). The `result` event keeps the agent's own verdict.
+
+A verified report with another turn already queued runs no gate: the parent gets `[server: parsed VERDICT verified]` without a gate line, and the report of the next turn is gated.
+
+The gate is dropped, its process group killed and no report sent when the agent is stopped, deleted or archived, gets a new message (the log says `gate cancelled: new turn`) or the session ends. The same happens when the server stops (SIGTERM, SIGINT, SIGHUP or exit); after a restart the agent is treated as a lost turn. The log shows `gate running: <cmd>` while it runs. A gate that is not a verified report of a finished turn (/compact, interrupted turn, lead still waiting for children) does not run.
+
+Gates are not serialized. Gates of one repo that start servers on fixed ports (for example `npm run e2e`) can fail each other: give them separate ports in the command (`E2E_PORT=7810 npm run e2e`).
