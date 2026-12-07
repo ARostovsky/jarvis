@@ -7,5 +7,5 @@ test('GET /workspaces names the arbiter default, and Jarvis shows it before a se
   expect(body.arbiterModel).toBe('sonnet');
   await open(page, name);
   await page.locator('#core').click({ force: true });
-  await expect(page.locator('#pmeta')).toContainText(/^sonnet · medium/);
+  await expect(page.locator('#pmeta')).toContainText(/^sonnet\s·\smedium/);
 });
