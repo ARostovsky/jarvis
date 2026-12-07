@@ -14,8 +14,11 @@ Jarvis installer. Options (flags or environment):
   --dry-run          print the steps, write nothing
   JARVIS_VERSION     release to install, e.g. 1.2.3 (default: the latest release)
   JARVIS_PREFIX      install prefix. Default: the prefix the existing ~/.local/bin/jarvis link points into, else ~/.local/lib/jarvis
+  --voice | --no-voice, JARVIS_INSTALL_VOICE=yes|no   install voice input (Python packages and a speech model) without asking, or skip it silently.
+                     Default: ask on the terminal (/dev/tty); without a terminal, skip. A working <prefix>/voice-venv is kept and not asked about again.
   JARVIS_BASE_URL    where SHA256SUMS and the tarball are fetched from (https:// or file://; for tests and mirrors)
 Keeps the new version and the one before it (<prefix>/previous); older versions are removed, unless the server is running.
+Voice input is optional and goes to <prefix>/voice-venv; its setup may fail without failing the install. Run 'jarvis voice-setup' to add it later.
 Never touches the data dir (~/.local/share/jarvis) or the config dir (~/.config/jarvis). Never uses sudo.
 USAGE
 }
@@ -59,13 +62,18 @@ related() { case "$1/" in "$2"/*) return 0 ;; esac; case "$2/" in "$1"/*) return
 main() {
   set -eu
   dry=0
+  voice=${JARVIS_INSTALL_VOICE:-}
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
+      --voice) voice=yes ;;
+      --no-voice) voice=no ;;
       -h|--help) usage; exit 0 ;;
       *) echo "install.sh: unknown option $a" >&2; exit 2 ;;
     esac
   done
+
+  case $voice in ''|yes|no) ;; *) die "JARVIS_INSTALL_VOICE must be yes or no, got $voice" ;; esac
 
   # 1. Preflight, before anything is downloaded or written.
   have node || die "Node.js $MIN_NODE or newer is required, but node is not on PATH"
@@ -137,6 +145,7 @@ main() {
     echo "  would verify the tarball against its SHA256SUMS line; a mismatch aborts"
     echo "  would unpack to $prefix/<version> and run: npm ci --omit=dev"
     echo "  would point $prefix/current at it, keep the version before it and remove older versions in $prefix"
+    [ "$voice" = no ] || echo "  would offer voice input in $prefix/voice-venv unless it already works (optional; a failure does not fail the install)"
     echo "  would link $launcher -> $prefix/current/bin/jarvis.mjs"
     exit 0
   fi
@@ -203,6 +212,33 @@ main() {
     if [ -n "$busy" ]; then skipped=1; else say "removing old version ${d##*/}"; rm -rf "$d"; fi
   done
   [ -z "$skipped" ] || say "server is running; run 'jarvis restart', then run the installer again to remove old versions"
+
+  # Voice input (optional, the user's choice): the venv lives in the prefix, outside the version dirs, so upgrades and the prune above keep it.
+  venv=$prefix/voice-venv
+  if "$venv/bin/python" -I -c 'import faster_whisper' >/dev/null 2>&1; then
+    say "voice: $venv already works, kept"
+  elif [ "$voice" != no ]; then
+    # Piped from curl, stdin is this script: ask on the terminal, and only when there is one.
+    if [ -z "$voice" ]; then
+      if ( : </dev/tty ) 2>/dev/null; then
+        printf 'jarvis: Install voice input (downloads Python packages and a speech model, needs python3)? [y/N] ' >/dev/tty
+        ans=
+        read -r ans </dev/tty || ans=
+        case $ans in y|Y|yes|YES|Yes) voice=yes ;; *) voice=no; say "voice: skipped. To add it later run: jarvis voice-setup" ;; esac
+      else
+        voice=no
+        say "voice: not installed (no terminal to ask). To add it later run: jarvis voice-setup"
+      fi
+    fi
+    if [ "$voice" = yes ]; then
+      say "voice: setting up $venv (takes a while)"
+      if JARVIS_VOICE_VENV=$venv ${JARVIS_VOICE_SETUP_CMD:-bash "$dest/voice/setup.sh"}; then
+        say "voice: ready"
+      else
+        say "warning: voice setup failed (needs bash, python3 with venv, and network). Jarvis works without voice input. To retry run: jarvis voice-setup"
+      fi
+    fi
+  fi
 
   say "installed $version in $dest"
   say "launcher: $launcher"

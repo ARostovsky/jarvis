@@ -18,7 +18,10 @@ curl -fsSL https://github.com/ARostovsky/jarvis/releases/latest/download/install
 jarvis            # starts the server in the background, opens http://127.0.0.1:7777
 ```
 
-The installer checks the release checksum, puts the app in `~/.local/lib/jarvis/<version>/` (set `JARVIS_PREFIX` to change it), and links `~/.local/bin/jarvis`; make sure that folder is in your `PATH`. Run it again to install a newer release, then `jarvis restart`; the installer keeps the previous version for rollback (`<prefix>/current` points at the active one, `<prefix>/previous` at the one before) and removes older ones, since each has its own `node_modules`. While the server is running it removes nothing and tells you to `jarvis restart` and run it again. The prefix may not be your home folder or the Jarvis data or config folder, or inside or above them. `JARVIS_VERSION=1.2.3` pins a version and `| sh -s -- --dry-run` prints the steps and writes nothing. Read the [script](install.sh) first if you like.
+- Installs to `~/.local/lib/jarvis/<version>/` (`JARVIS_PREFIX` changes it) and links `~/.local/bin/jarvis`; keep that folder in your `PATH`.
+- Update: run the installer again, then `jarvis restart`. Rollback: `<prefix>/previous` is the version before; point `<prefix>/current` at it and restart.
+- Voice input is optional. On a terminal the installer asks; without one it skips. `--voice` / `--no-voice` or `JARVIS_INSTALL_VOICE=yes|no` answer for it. Add it later with `jarvis voice-setup`. The venv is `<prefix>/voice-venv`, kept across updates ([docs/VOICE.md](docs/VOICE.md)).
+- `JARVIS_VERSION=1.2.3` pins a version; `| sh -s -- --dry-run` prints the steps and writes nothing. Read the [script](install.sh) first if you like.
 
 **From source** instead:
 
@@ -31,13 +34,14 @@ ln -s "$PWD/bin/jarvis.mjs" ~/.local/bin/jarvis   # once; any folder in your PAT
 jarvis
 ```
 
-**Uninstall.** Follow the link to find the app folder, then remove both: `readlink ~/.local/bin/jarvis` prints `<prefix>/current/bin/jarvis.mjs`; run `jarvis stop`, then `rm ~/.local/bin/jarvis` and `rm -r <prefix>`. Your data stays: events and logs in `~/.local/share/jarvis/`, settings in `~/.config/jarvis/`. Delete those too only if you want a clean slate.
+**Uninstall.** `jarvis stop`, then `rm ~/.local/bin/jarvis` and `rm -r <prefix>` (`readlink ~/.local/bin/jarvis` shows it). Your data in `~/.local/share/jarvis/` and settings in `~/.config/jarvis/` stay.
 
 Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NEW WORKSPACE**, name it, optionally give the path to your git project, and describe a goal in the Jarvis chat.
 
-![Jarvis in the center, agents around it, Jarvis's chat on the right](docs/screenshots/hero.png)
 
 ## Features
+
+![Jarvis in the center, agents around it, Jarvis's chat on the right](docs/screenshots/hero.png)
 
 - **Live map** of Jarvis and its agents, one tab per workspace.
 - **Safe by default.** Every agent works in its own git worktree; you review and merge; nothing is lost silently.

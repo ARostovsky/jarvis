@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createSidecar, createRecorder, createMuter, withDebugDump } from '../src/voice.ts';
+import { voicePython, createSidecar, createRecorder, createMuter, withDebugDump } from '../src/voice.ts';
 
 const stub = join(import.meta.dirname, '..', 'e2e', 'fake-voice.ts');
 const mk = (idleMs = 60_000) => createSidecar(process.execPath, [stub], idleMs);
@@ -404,4 +404,20 @@ createMuter([process.execPath, ${JSON.stringify(join(import.meta.dirname, '..', 
   await new Promise((ok) => c.once('close', ok));
   assert.equal(c.signalCode, 'SIGTERM'); // the default action still ends the process
   assert.equal(readFileSync(file, 'utf8'), '0');
+});
+
+test('voicePython: env, checkout venv, shared venv of an installed copy, python3', () => {
+  const top = mkdtempSync(join(tmpdir(), 'voice-python-'));
+  const touch = (...p: string[]) => { mkdirSync(join(top, ...p.slice(0, -1)), { recursive: true }); writeFileSync(join(top, ...p), ''); };
+  const app = join(top, 'prefix', '1.0.0');
+  const own = join(app, 'voice', '.venv', 'bin', 'python'), shared = join(top, 'prefix', 'voice-venv', 'bin', 'python');
+  assert.equal(voicePython(app, {}), 'python3');
+  touch('prefix', 'voice-venv', 'bin', 'python');
+  assert.equal(voicePython(app, {}), 'python3', 'a shared venv beside a checkout is ignored: no .installed marker');
+  touch('prefix', '1.0.0', '.installed');
+  assert.equal(voicePython(app, {}), shared);
+  touch('prefix', '1.0.0', 'voice', '.venv', 'bin', 'python');
+  assert.equal(voicePython(app, {}), own, 'the app own venv beats the shared one');
+  assert.equal(voicePython(app, { JARVIS_VOICE_PYTHON: '/x/python' }), '/x/python', 'the env wins');
+  rmSync(top, { recursive: true, force: true });
 });

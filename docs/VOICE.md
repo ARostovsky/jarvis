@@ -65,7 +65,7 @@ The sidecar (`voice/server.py`) starts on the first recording, handles one job a
 ## Setup
 
 1. Linux with PipeWire and `pw-record` (package `pipewire`, or `pipewire-bin` / `pipewire-utils`). Jarvis records the default input of the sound server: the one `wpctl status` marks with `*` under Sources. A GPU with about 4 GB of free VRAM is needed for the default model; without one use `cpu`.
-2. Run `voice/setup.sh`. It creates `voice/.venv`, installs `faster-whisper`, `numpy` and the CUDA 12 libraries, and downloads `large-v3` (or `$JARVIS_VOICE_MODEL`) and `large-v3-turbo`. This is the only network step; the sidecar never downloads. `npm ci` does not touch `voice/`. To use another Python, set `JARVIS_VOICE_PYTHON` to one that has `faster-whisper`.
+2. Run `voice/setup.sh`. It creates `voice/.venv`, installs `faster-whisper`, `numpy` and the CUDA 12 libraries, and downloads `large-v3` (or `$JARVIS_VOICE_MODEL`) and `large-v3-turbo`. This is the only network step; the sidecar never downloads. `npm ci` does not touch `voice/`. In an installed copy (`install.sh`) the venv is `<prefix>/voice-venv`, outside the version folder so upgrades keep it; the installer offers this step (`--voice`/`--no-voice`, `JARVIS_INSTALL_VOICE`), and `jarvis voice-setup` runs it any time. To use another Python, set `JARVIS_VOICE_PYTHON` to one that has `faster-whisper`.
 3. Start Jarvis with `JARVIS_VOICE=1` (`cpu` forces the CPU). To have it on after every restart, put `JARVIS_VOICE=1` on a line in `$XDG_CONFIG_HOME/jarvis/env` (`~/.config/jarvis/env`): Jarvis reads that optional file of `KEY=value` lines at start. A variable in the shell wins over the file, so `JARVIS_VOICE=0` switches voice off even when the file says `1`. `JARVIS_ENV_FILE` points at another file.
 
 Preflight: `pw-record` must be in `PATH`, and `<python> -I -c "import faster_whisper"` must work (checked once). If a check fails, Jarvis starts as usual, logs one `voice disabled: ...` line to `server.log` (for example `voice disabled: pw-record not found`) and shows no mic button.
@@ -125,7 +125,7 @@ All variables are optional. They can go into the env file (see [Setup](#setup)).
 |----------|---------|--------------|
 | `JARVIS_VOICE` | unset (off) | `1` turns voice input on, `cpu` forces the CPU. `0` or unset: no route, no process, `voice: false` |
 | `JARVIS_VOICE_AUTOSEND` | `1` | `0` inserts the transcript into the input box instead of sending it. Reported to the UI as `voiceAutosend` |
-| `JARVIS_VOICE_PYTHON` | `voice/.venv/bin/python` if it exists, else `python3` | Interpreter for the preflight and the sidecar |
+| `JARVIS_VOICE_PYTHON` | `<app>/voice/.venv/bin/python`, else `<prefix>/voice-venv/bin/python` of an installed copy, else `python3` | Interpreter for the preflight and the sidecar |
 | `JARVIS_VOICE_MODEL` | `large-v3` | Sidecar model (on the CPU the default is `large-v3-turbo`) |
 | `JARVIS_VOICE_LANGS` | `en,ru` | Languages the sidecar picks from |
 | `JARVIS_VOICE_IDLE_S` | `600` | Idle seconds before the sidecar exits (invalid values fall back) |

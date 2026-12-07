@@ -18,7 +18,7 @@ let n = 0;
 const home = () => { const h = join(root, `home${++n}`); mkdirSync(h); return h; };
 const envOf = (h: string, extra: Record<string, string | undefined> = {}) => Object.fromEntries(Object.entries({
   ...process.env, HOME: h, XDG_DATA_HOME: join(h, 'data'), XDG_CONFIG_HOME: join(h, 'config'),
-  JARVIS_BASE_URL: `file://${assets}`, JARVIS_PREFIX: '', JARVIS_VERSION: '',
+  JARVIS_BASE_URL: `file://${assets}`, JARVIS_PREFIX: '', JARVIS_VERSION: '', JARVIS_INSTALL_VOICE: 'no', JARVIS_VOICE_SETUP_CMD: undefined, // voice setup needs pip and the network: only its own tests turn it on, with a stub
   npm_config_cache: npmCache, npm_config_prefer_offline: 'true', ...extra,
 }).filter(([, v]) => v !== undefined)) as Record<string, string>; // undefined removes a variable
 const install = (h: string, args: string[] = [], extra: Record<string, string | undefined> = {}, sh = '/bin/sh') =>
@@ -53,7 +53,7 @@ test('package.sh builds tarball, install.sh and a SHA256SUMS that checks out', (
   execFileSync('sha256sum', ['-c', 'SHA256SUMS'], { cwd: assets, stdio: 'pipe' });
   const list = execFileSync('tar', ['-tzf', join(assets, name)], { encoding: 'utf8' }).split('\n');
   const top = name.replace(/\.tar\.gz$/, '').replace('-v', '-');
-  for (const need of ['bin/jarvis.mjs', 'src/server.ts', 'public/index.html', 'templates/', 'plugins/', 'package-lock.json', 'VERSION'])
+  for (const need of ['voice/setup.sh', 'voice/server.py', 'voice/stt.py', 'bin/jarvis.mjs', 'src/server.ts', 'public/index.html', 'templates/', 'plugins/', 'package-lock.json', 'VERSION'])
     assert.ok(list.includes(`${top}/${need}`), `missing ${need}`);
   for (const bad of ['node_modules', '.git/', '/test/', '/e2e/', '/.github/'])
     assert.ok(!list.some((l) => l.includes(bad)), `unexpected ${bad}`);
@@ -191,6 +191,68 @@ test('a prefix with spaces or glob characters prunes only its own old version di
     assert.deepEqual(readdirSync(prefix).sort(), ['9.9.10', '9.9.9', 'current', 'previous'], `${dir}: oldest removed, two kept`);
     for (const c of canaries) assert.ok(existsSync(join(c, '.installed')), `${dir}: ${c} survives`);
   }
+});
+
+// Voice setup stub: records the venv it was asked for, and makes a venv whose python passes the import check unless `fail`.
+const voiceStub = (name: string, fail = false) => {
+  const f = join(root, name);
+  writeFileSync(f, fail ? '#!/bin/sh\necho stub-failure >&2\nexit 3\n'
+    : '#!/bin/sh\nmkdir -p "$JARVIS_VOICE_VENV/bin"\nprintf "#!/bin/sh\\nexit 0\\n" > "$JARVIS_VOICE_VENV/bin/python"\nchmod +x "$JARVIS_VOICE_VENV/bin/python"\necho ran >> "$JARVIS_VOICE_VENV/ran"\n');
+  chmodSync(f, 0o755);
+  return f;
+};
+
+test('voice setup (yes) runs on install, goes to <prefix>/voice-venv, is reused and survives the prune', { timeout: 300_000 }, () => {
+  const h = home();
+  const prefix = join(root, 'voice-prefix');
+  const env = (v: string) => ({ JARVIS_PREFIX: prefix, JARVIS_INSTALL_VOICE: 'yes', JARVIS_VOICE_SETUP_CMD: voiceStub('voice-ok'), JARVIS_BASE_URL: `file://${join(root, `assets-${v}`)}` });
+  let r = install(h, [], env('9.9.8'));
+  assert.equal(r.status, 0, out(r));
+  assert.match(out(r), /voice: ready/);
+  const venv = join(prefix, 'voice-venv');
+  assert.equal(readFileSync(join(venv, 'ran'), 'utf8'), 'ran\n');
+  // A working venv is reused: no second setup, also on a new version.
+  for (const v of ['9.9.9', '9.9.10']) {
+    r = install(h, [], env(v));
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /voice: .*already works/);
+  }
+  assert.equal(readFileSync(join(venv, 'ran'), 'utf8'), 'ran\n', 'setup ran once');
+  assert.deepEqual(readdirSync(prefix).sort(), ['9.9.10', '9.9.9', 'current', 'previous', 'voice-venv'], '9.9.8 pruned, the venv stays');
+});
+
+test('a failed voice setup does not fail the install and names the retry command', { timeout: 300_000 }, () => {
+  const h = home();
+  const prefix = join(root, 'voice-fail-prefix');
+  const r = install(h, [], { JARVIS_PREFIX: prefix, JARVIS_INSTALL_VOICE: 'yes', JARVIS_VOICE_SETUP_CMD: voiceStub('voice-bad', true) });
+  assert.equal(r.status, 0, out(r));
+  assert.match(out(r), /warning: voice setup failed.*jarvis voice-setup/);
+  assert.match(out(r), /installed .* in /);
+  assert.ok(existsSync(join(h, '.local', 'bin', 'jarvis')));
+});
+
+test('voice: no, and no terminal, skip setup; no terminal prints the later command; --voice asks nothing', () => {
+  const marker = join(root, 'voice-marker-ran');
+  const stub = join(root, 'voice-marker');
+  writeFileSync(stub, `#!/bin/sh\ntouch ${marker}\n`); chmodSync(stub, 0o755);
+  const run = (extra: Record<string, string | undefined>, args: string[] = [], detached = false) =>
+    spawnSync(detached ? 'setsid' : '/bin/sh', [...(detached ? ['-w', '/bin/sh'] : []), join(repo, 'install.sh'), ...args], { env: envOf(home(), { JARVIS_VOICE_SETUP_CMD: stub, JARVIS_PREFIX: join(root, `voice-skip-${++n}`), ...extra }), encoding: 'utf8' });
+  let r = run({ JARVIS_INSTALL_VOICE: 'no' });
+  assert.equal(r.status, 0, out(r));
+  assert.ok(!existsSync(marker) && !/voice:/.test(out(r)), 'no: silent skip');
+  // setsid: own session, so no controlling terminal: /dev/tty cannot be opened and nothing is asked.
+  r = run({ JARVIS_INSTALL_VOICE: undefined }, [], true);
+  assert.equal(r.status, 0, out(r));
+  assert.ok(!existsSync(marker));
+  assert.match(out(r), /voice: not installed \(no terminal to ask\).*jarvis voice-setup/);
+  r = run({ JARVIS_INSTALL_VOICE: undefined }, ['--no-voice'], true);
+  assert.ok(!existsSync(marker) && !/voice:/.test(out(r)), '--no-voice');
+  r = run({ JARVIS_INSTALL_VOICE: undefined }, ['--voice'], true);
+  assert.equal(r.status, 0, out(r));
+  assert.ok(existsSync(marker), '--voice runs setup without asking');
+  r = run({ JARVIS_INSTALL_VOICE: 'maybe' });
+  assert.equal(r.status, 1);
+  assert.match(out(r), /must be yes or no/);
 });
 
 test('a relative launcher link names the link, not JARVIS_PREFIX', () => {

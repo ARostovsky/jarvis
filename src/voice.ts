@@ -350,6 +350,15 @@ const probe = (python: string) => new Promise<string | undefined>((ok) =>
   execFile(python, ['-I', '-c', 'import faster_whisper'], { timeout: 30_000 }, (err, _o, stderr) =>
     ok(err ? ((err as any).code === 'ENOENT' ? `${python} not found` : (stderr.trim().split('\n').pop() || err.message.trim().split('\n')[0])) : undefined)));
 
+// Python for the sidecar: JARVIS_VOICE_PYTHON, else the checkout venv <app>/voice/.venv, else the shared venv <prefix>/voice-venv of an installed copy (<app> = <prefix>/<version>, marked by .installed; outside the version dir, so an upgrade keeps it), else python3. Keep in step with voice/setup.sh.
+export function voicePython(app: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.JARVIS_VOICE_PYTHON) return env.JARVIS_VOICE_PYTHON;
+  const own = resolve(app, 'voice', '.venv', 'bin', 'python');
+  if (existsSync(own)) return own;
+  const shared = resolve(app, '..', 'voice-venv', 'bin', 'python');
+  return existsSync(resolve(app, '.installed')) && existsSync(shared) ? shared : 'python3';
+}
+
 export type Voice = { maxS: number; start: () => Promise<string>; stop: (id: unknown) => Promise<string>; cancel: (id: unknown) => void; level: (id: unknown) => { recording: boolean; level: number } };
 
 // Returns the voice backend, or undefined (after one log line) when voice cannot work. Never throws.
@@ -366,8 +375,7 @@ export async function initVoice(): Promise<Voice | undefined> {
   if (stub?.[0]) transcribe = wrap(createSidecar(stub[0], stub.slice(1), idleMs, timeoutMs).transcribe);
   else {
     const root = resolve(import.meta.dirname, '..', 'voice');
-    const venv = resolve(root, '.venv', 'bin', 'python'); // made by voice/setup.sh
-    const python = process.env.JARVIS_VOICE_PYTHON || (existsSync(venv) ? venv : 'python3');
+    const python = voicePython(resolve(root, '..'));
     const why = await probe(python);
     if (why) {
       console.error(`voice disabled: ${why} (run voice/setup.sh, or point JARVIS_VOICE_PYTHON at a Python with faster-whisper)`);
