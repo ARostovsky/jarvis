@@ -1048,7 +1048,7 @@ test('an archived event for a workspace that is live again keeps its topic; a pe
   const s = await setup(wss, { archived: [] });
   writeFileSync(s.cfg.stateFile, JSON.stringify({ chat: CHAT, offset: 0, topics: {}, cursors: {}, pending: { bad: { tries: 1 }, worse: 5 } }));
   const b = await startBridge({ ...s.cfg, syncMs: 600_000 });
-  await until(() => !!topicOf(s.t, 'One') && s.j.lists() === 1);
+  await until(() => !!topicOf(s.t, 'One') && s.j.lists() === 1 && s.j.connects() === 1); // the reader connects after the topic exists; an `archived` event is not replayed, so one sent earlier is lost
   s.j.emit('w1', { type: 'archived' }); // archived, then restored before the sync ran: it is in the live list
   await until(() => s.j.lists() === 2);
   assert.equal(calls(s.t, 'deleteForumTopic').length, 0);
