@@ -38,9 +38,10 @@ A server restart cuts off the step agents that were running. An item at a watch 
 
 A result or a chat line that starts with `ESCALATE:` needs the user.
 
-1. Send one message: the item, the step, the reason, the last report path, the branch, and the choices: retry, skip, go to step `<name>`, or give a hint.
+1. If the note contains `repeat: pipeline_advance(`, go to step 4: it is a failed spawn, not a decision for the user. Otherwise send one message: the item, the step, the reason, the last report path, the branch, and the choices: retry, skip, go to step `<name>`, or give a hint.
 2. After the answer, call `pipeline_advance` with `resolve: "retry"`, `"skip"` or `"step:<name>"`. A hint is not part of the call: after the move, send it with `send_to_agent` to the new step agent, whose id the result names.
 3. A pause for a repeated failure or for the budget ends only when the user decides: `pipeline_start {pid, resume: true}` resumes it.
+4. After a resume that follows a pause for a failed spawn (the `ESCALATE:` note says `repeat: pipeline_advance(...)`), repeat that call exactly as written in the note.
 
 ## Stop and end
 

@@ -102,16 +102,24 @@ test('an illegal move is an error that lists the allowed moves and changes nothi
   assert.equal(before[0] < log.length, true); // only the escalation was logged
 });
 
-test('a failed spawn changes nothing', () => {
-  const { log } = setup();
-  let fail = false;
-  const p = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => { if (fail) throw new Error('no worktree'); return `x${log.length}`; }, stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice() {} });
+test('a refused spawn on advance pauses with an ESCALATE, keeps the item at its step, and the repeated call works after resume', () => {
+  const { log, notices } = setup();
+  let fail = false, n = 0;
+  const p = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => { if (fail) throw new Error('workspace cost ceiling reached: $50.00 spent, ceiling $50'); return `x${++n}`; }, stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice: (t) => { notices.push(t); } });
   p.start({ spec: write() });
-  const n = log.length;
+  const before = log.filter((e) => e.type !== 'pipeline_stopped').length;
   fail = true;
-  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'x1' }), /no worktree/);
-  assert.equal(log.length, n);
+  const out = p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'x1' });
+  assert.match(out, /^ESCALATE: could not start step b for item i1: workspace cost ceiling reached.*item i1 stays at step a; resume the pipeline, then repeat: pipeline_advance\(\{"pipeline":"demo","item":"i1","verdict":"verified","agent":"x1"\}\)$/);
+  assert.match(notices.at(-1) ?? '', /^ESCALATE: could not start step b for item i1/);
+  assert.equal(log.filter((e) => e.type !== 'pipeline_stopped').length, before); // the move itself was not logged
+  assert.equal(log.at(-1)?.type, 'pipeline_stopped');
   assert.match(p.status('demo'), /\| i1 \| a \| 1\/2 \| running/);
+  assert.match(p.status('demo'), /\[paused: could not start step b/);
+  fail = false;
+  assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'x1' }), /^ok: i1 a -> b, agent x/); // not lost, not frozen
+  assert.match(p.status('demo'), /\| i1 \| b \|/);
 });
 
 test('the spec must be a .yaml file of at most 64 KB', () => {
@@ -1152,4 +1160,22 @@ test('reuse: the agent of the last step (verify/report) serves the next item wit
   assert.equal(spawned.length, before, 'no new spawn for the step b agent');
   assert.deepEqual(sent.map((s) => [s.id, /finish "i2"/.test(s.text)]), [['ag-3', true]]);
   assert.equal(bound('i1'), 'ag-1');
+});
+
+test('a refused spawn of the first step of an intake item pauses with the exact call, the intake agent keeps its report, and the repeated call works after resume', () => {
+  const { log, notices } = setup();
+  let fail = false, n = 0;
+  const p = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => { if (fail) throw new Error('workspace cost ceiling reached'); return `s${++n}`; }, stop() {}, costOf: () => undefined, reportsDir: () => '/r', notice: (t) => { notices.push(t); } });
+  p.start({ spec: write('pipeline: src\nversion: 1\nsource: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 1\nstart: a\nsteps: {a: {prompt: x}}\n') });
+  const call = { pipeline: 'src', item: '@source', verdict: 'verified' as const, new_item: { id: 'n1', title: 'One' }, agent: 's1' };
+  fail = true;
+  const out = p.advance(call);
+  assert.match(out, /^ESCALATE: could not start the first step of the new item: workspace cost ceiling reached; resume the pipeline, then repeat: pipeline_advance\(\{"pipeline":"src","item":"@source","verdict":"verified","new_item":\{"id":"n1","title":"One"\},"agent":"s1"\}\)$/);
+  assert.equal(log.some((e) => e.type === 'pipeline_item_added'), false); // no item, no half state
+  assert.equal(log.filter((e) => e.type === 'pipeline_source').length, 1); // the intake agent is still the one that started
+  assert.match(notices.at(-1) ?? '', /^ESCALATE: could not start the first step/);
+  fail = false;
+  assert.match(p.start({ pid: 'src', resume: true }), /^resumed src/);
+  assert.match(p.advance(call), /^ok: @source/);
+  assert.equal(log.filter((e) => e.type === 'pipeline_item_added').length, 1);
 });

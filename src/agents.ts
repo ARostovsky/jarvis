@@ -834,6 +834,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     changed: () => publishPipelines(),
     // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch.
     spawn: (s) => {
+      ceilingCheck(); // before itemWorkdir() makes a worktree and branch that a refused spawn would leave behind
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
       return spawnAgent(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, (MODELS as readonly string[]).includes(s.model ?? '') ? (s.model as (typeof MODELS)[number]) : undefined, EFFORTS.includes(s.effort as EffortLevel) ? (s.effort as EffortLevel) : undefined, undefined, repo ? itemWorkdir(repo, meta.id, s.pid, s.branch) : undefined).id;
     },
