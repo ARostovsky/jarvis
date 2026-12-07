@@ -652,7 +652,14 @@ export function parseCeiling(v: string | undefined): number {
   console.warn(`JARVIS_WORKSPACE_COST_CEILING_USD=${JSON.stringify(v)} is not a number >= 0: using 50`);
   return 50;
 }
-const COST_CEILING_USD = parseCeiling(process.env.JARVIS_WORKSPACE_COST_CEILING_USD);
+export const COST_CEILING_USD = parseCeiling(process.env.JARVIS_WORKSPACE_COST_CEILING_USD); // the default of a workspace that has no ceiling of its own
+// A ceiling the user or the API gives a workspace: empty, null or undefined = none of its own (the default applies), 0 = off, else a finite number >= 0. Anything else is an error, never a silent fallback.
+export function ceilingInput(v: unknown): number | undefined {
+  if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return undefined;
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0) throw new Error('ceiling: Must be a number >= 0 (0 = no ceiling); leave empty for the default.');
+  return n;
+}
 
 export const ARBITER_PROMPT = `You are Jarvis, the coordinator (your agent id is arbiter). You do not write code yourself: you split the user's goal into tasks, spawn coding agents with spawn_agent, pass context between them with send_to_agent, and report back to the user.
 Never run shell commands, edit or create project files, or solve a task yourself, even a small one or one that only needs waiting or polling: spawn an agent or message the one that has it. Your own Bash, Edit and Write are only for the project notes, when you have them. Even when the goal says nothing about agents, delegate it.
@@ -810,10 +817,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
+  let ceilingOwn: number | undefined; // this workspace's own ceiling (event `ceiling`, rebuilt by restore()); unset = the env default
+  const ceilingNow = () => ceilingOwn ?? COST_CEILING_USD;
   const summary = () => {
     const all = [...agents.values()];
     const costUsd = removedUsd + all.reduce((sum, a) => sum + a.costUsd, 0);
-    return { ...meta, running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
+    return { ...meta, ceilingUsd: ceilingOwn ?? null, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
   };
 
   // Rebuild agents from the event log so a server restart keeps the graph, logs and SDK session ids.
@@ -876,6 +885,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'board_seen') boardSeen.set(e.agentId, e.n);
       else if (e.type === 'intercom') mail.push(e);
       else if (e.type === 'intercom_seen') mailSeen = e.n;
+      else if (e.type === 'ceiling') ceilingOwn = e.usd ?? undefined;
       else if (e.type === 'routed' && e.to === ARBITER) { // rebuild what sendToAgent tracks, so a restart cannot lift the create_workspace guard
         if (e.text === '/compact') continue; // compactAgent logs it without going through sendToAgent
         if (e.from === 'user') (fromOutside = false, created = 0);
@@ -1102,11 +1112,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
             budgetAlerted = true;
             report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
           }
-          if (COST_CEILING_USD > 0) {
-            const total = summary().costUsd, soft = COST_CEILING_USD * 0.8;
+          if (ceilingNow() > 0) {
+            const ceiling = ceilingNow(), total = summary().costUsd, soft = ceiling * 0.8;
             if (ceilingWarned === undefined) ceilingWarned = total - spent >= soft; // first result since the start: a restart does not warn again
             if (!ceilingWarned && total >= soft) {
-              const warn = `[workspace cost $${total.toFixed(2)}, ${Math.round(total / COST_CEILING_USD * 100)}% of the $${COST_CEILING_USD} ceiling]\nAt $${COST_CEILING_USD} no new agent can start; running agents are not stopped. Finish what runs and avoid new spawns, or ask the user to raise JARVIS_WORKSPACE_COST_CEILING_USD (restart needed).`;
+              const warn = `[workspace cost $${total.toFixed(2)}, ${Math.floor(total / ceiling * 100)}% of the $${ceiling} ceiling]\nAt $${ceiling} no new agent can start; running agents are not stopped. Finish what runs and avoid new spawns, or ask the user to raise the cost ceiling in the workspace settings (no restart needed).`;
               const arb = agents.get(ARBITER);
               if (arb && arb.status !== 'stopped') { ceilingWarned = true; emit('routed', { from: a.id, to: ARBITER, text: warn }); deliver(arb, warn); }
             }
@@ -1352,10 +1362,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
   }
 
+  // Sets (or with undefined clears) this workspace's own ceiling. Takes effect at the next spawn check; the 80% warning is re-armed when the total is below the new 80%.
+  function setCeiling(v: unknown) {
+    const usd = ceilingInput(v);
+    if (usd === ceilingOwn) return;
+    ceilingOwn = usd;
+    emit('ceiling', { usd: usd ?? null });
+    if (ceilingNow() > 0 && summary().costUsd < ceilingNow() * 0.8) ceilingWarned = false;
+  }
   // Refuses a new agent at the ceiling. Called first in spawnAgent and in the pipeline spawn closure, before the item worktree is made.
   function ceilingCheck() {
-    const total = summary().costUsd;
-    if (COST_CEILING_USD > 0 && total >= COST_CEILING_USD) throw new Error(`workspace cost ceiling reached: $${total.toFixed(2)} spent, ceiling $${COST_CEILING_USD}. No new agent starts; running agents go on. To raise it, set JARVIS_WORKSPACE_COST_CEILING_USD (0 = off) and restart Jarvis.`);
+    const total = summary().costUsd, ceiling = ceilingNow();
+    if (ceiling > 0 && total >= ceiling) throw new Error(`workspace cost ceiling reached: $${total.toFixed(2)} spent, ceiling $${ceiling} (${ceilingOwn === undefined ? 'default, JARVIS_WORKSPACE_COST_CEILING_USD' : 'set for this workspace'}). No new agent starts; running agents go on. To raise it, open the workspace settings: right-click the workspace tab, Cost ceiling (0 = off). No restart is needed.`);
   }
   function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir): Agent {
     const parent = agent(parentId);
@@ -1569,7 +1587,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // A new workspace for a separate task: same project (unless given), notes folder and arbiter setup. This one is not touched.
-  function createWorkspaceFor(name: string, task: string, project?: string) {
+  function createWorkspaceFor(name: string, task: string, project?: string, ceiling?: number) {
     if (fromOutside) throw new Error('create_workspace is refused while working on a message from another workspace: only the user can start new workspaces then');
     if (created >= MAX_CREATES) throw new Error(`already created ${created} workspaces since the user last wrote: ask the user before creating more`);
     if (project !== undefined && !isAbsolute(project)) throw new Error(`project must be an absolute path, got "${project}"`);
@@ -1580,7 +1598,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const same = [...workspaces.values()].find((w) => w.meta.name.toLowerCase() === name.toLowerCase());
     if (same) throw new Error(`a workspace named "${same.meta.name}" exists (${same.meta.id}): pick another name`);
     const { model, effort } = agent(ARBITER);
-    const next = addWorkspace(name, project ?? meta.project, { model, effort }, meta.notes, meta.jobSources, meta.connectionId);
+    const next = addWorkspace(name, project ?? meta.project, { model, effort }, meta.notes, meta.jobSources, meta.connectionId, ceiling);
     next.sendToAgent(ARBITER, `[task from workspace "${meta.name}" (${meta.id})]\nThis comes from the Jarvis of another workspace, not from the user.${meta.notes ? `\n${creatorNotesLine(workspaceDir(meta as { id: string; notes: string }))}` : ''}\n\n${task}`, `workspace:${meta.id}`);
     created++;
     return next.meta;
@@ -1682,8 +1700,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
           name: z.string().describe('name of the new workspace, unique among workspaces'),
           task: z.string().describe('full self-contained task for the new workspace'),
           project: z.string().optional().describe('absolute path of its project; default is this one'),
-        }, async ({ name, task, project }) => {
-          const next = createWorkspaceFor(name, task, project);
+          ceiling: z.number().min(0).optional().describe('cost ceiling in USD for the new workspace (0 = none); default: the Jarvis default'),
+        }, async ({ name, task, project, ceiling }) => {
+          const next = createWorkspaceFor(name, task, project, ceiling);
           return ok(`created workspace ${next.name} (${next.id}) and sent it the task`);
         }),
       ] : []), ...(owner === ARBITER && resolveFlag('JARVIS_VOICE', 'cpu').enabled ? [
@@ -1981,6 +2000,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     answerAsk,
     sendToAgent,
     stopAgent,
+    setCeiling,
     cleanup: () => workers().map(tidy).filter((k): k is string => !!k),
     compactAgent,
     resetArbiterNow,
@@ -2084,7 +2104,8 @@ export function projectNotes() {
   return notesByProject([...[...workspaces.values()].map((w) => ({ meta: w.meta, at: at(w.dir) })), ...listArchived().map((m) => ({ meta: m, at: at(join(ARCHIVE, m.id)) }))]);
 }
 
-export function addWorkspace(name: string, project?: string, arbiter: { model?: string; effort?: EffortLevel } = {}, notes?: string, jobSources?: string[], connectionId?: string): Workspace {
+export function addWorkspace(name: string, project?: string, arbiter: { model?: string; effort?: EffortLevel } = {}, notes?: string, jobSources?: string[], connectionId?: string, ceiling?: unknown): Workspace {
+  const own = ceilingInput(ceiling); // invalid: refused before anything is created
   if (connectionId && !hasConnection(connectionId)) throw new Error(`no connection ${connectionId}`);
   if (project && !existsSync(project)) throw new Error(`project folder does not exist: ${project}`);
   if (notes && project && normPath(notes) === normPath(project)) throw new Error('notes folder must not be the project folder');
@@ -2101,6 +2122,7 @@ export function addWorkspace(name: string, project?: string, arbiter: { model?: 
   }
   const w = createWorkspace(meta);
   if (arbiter.model || arbiter.effort) w.configure(ARBITER, arbiter);
+  if (own !== undefined) w.setCeiling(own);
   workspaces.set(meta.id, w);
   if (meta.notes) { w.markNotesTold(); refreshIndex(meta.notes, meta.id); }
   saveRegistry();
@@ -2135,6 +2157,12 @@ export async function setWorkspaceConnection(id: string, connectionId?: string) 
 export function removeConnection(id: string) {
   const used = [...workspaces.values()].filter((w) => w.meta.connectionId === id).length;
   return changingConnections(() => deleteConnection(id, used));
+}
+
+export function setWorkspaceCeiling(id: string, v: unknown) {
+  const w = workspaces.get(id);
+  if (!w) throw new Error(`no workspace ${id}`);
+  w.setCeiling(v);
 }
 
 export function renameWorkspace(id: string, name: string) {

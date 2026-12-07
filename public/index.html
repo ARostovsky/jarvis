@@ -90,6 +90,7 @@
   #panel h2 { margin: 0; font-size: 20px; letter-spacing: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #pmeta { font-size: 12px; letter-spacing: .1em; color: var(--cyan-dim); }
   #pmeta.full { color: var(--amber); }
+  #pmeta span { white-space: nowrap; } #pmeta span.warn { color: var(--amber); } #pmeta span.full { color: #ff9a9a; }
   #log { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.5; }
   #log div { margin-bottom: 8px; white-space: pre-wrap; word-break: break-word; }
   #log .note { color: var(--violet); }
@@ -194,6 +195,9 @@
   #tabs .dot { width: 7px; height: 7px; border-radius: 50%; }
   #tabs .dot.run { background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
   #tabs .dot.wait { background: var(--amber); animation: blink .8s steps(2) infinite; }
+  #tabs .hasc .tn { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; } /* with a badge the name gives way, the badge does not; without one the tab is as before */
+  #tabs .tcost { flex: none; font-size: 11px; letter-spacing: .02em; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font-variant-numeric: tabular-nums; }
+  #tabs .tcost.warn { color: var(--amber); } #tabs .tcost.full { color: #ff9a9a; background: rgba(255, 90, 90, .18); }
   #tabs .mail { font-size: 10px; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--amber); color: #000; }
   #newws { border-color: var(--cyan); width: min(480px, 92vw); overflow: visible; }
   #newws label { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 0 6px; font-size: 12px; letter-spacing: .15em; color: #5fa6c2; }
@@ -218,6 +222,15 @@
   #newws ul[hidden] { display: none; }
   #newws li { padding: 8px 12px; cursor: pointer; white-space: nowrap; border-left: 2px solid transparent; }
   #newws li.on { background: rgba(79, 216, 255, .12); border-left-color: var(--cyan); }
+  #ceilDlg { border-color: var(--cyan); width: min(480px, 92vw); }
+  #ceilDlg label { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 0 6px; font-size: 12px; letter-spacing: .15em; color: #5fa6c2; }
+  #ceilDlg .hint { letter-spacing: .04em; font-size: 12px; font-style: italic; color: var(--cyan-dim); text-transform: none; }
+  #ceilDlg input { width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 0; padding: 0 12px; background: rgba(79, 216, 255, .03); color: var(--text); font: 16px Rajdhani, sans-serif; margin: 0; transition: border-color .12s, background .12s; }
+  #ceilDlg input:hover { border-color: var(--cyan-dim); }
+  #ceilDlg input:focus { outline: none; border-color: var(--cyan); background: rgba(79, 216, 255, .07); box-shadow: 0 0 0 1px var(--cyan), 0 0 12px rgba(79, 216, 255, .25); }
+  #ceilDlg .note { margin: 10px 0 0; font-size: 14px; line-height: 1.4; color: var(--text); opacity: .85; }
+  :is(#newws, #ceilDlg) .err { margin: 6px 0 0; font-size: 13px; line-height: 1.35; color: #ff9a9a; overflow-wrap: anywhere; }
+  :is(#newws, #ceilDlg) input[aria-invalid=true], :is(#newws, #ceilDlg) input[aria-invalid=true]:focus { border-color: var(--red); box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(255, 90, 90, .25); }
   #newws li[aria-selected=true] { color: var(--cyan); }
   #newws li[aria-selected=true]::after { content: ' \2713'; font-size: 12px; }
   #archived { border-color: var(--cyan); min-width: min(480px, 94vw); }
@@ -448,7 +461,17 @@
       <div><label for="wsEffortBtn">JARVIS EFFORT</label><div class="dd"><select id="wsEffort" hidden><option>low</option><option selected>medium</option><option>high</option><option>xhigh</option><option>max</option></select><button type="button" class="ddb" id="wsEffortBtn"></button><ul hidden></ul></div></div>
     </div>
     <div><label for="wsConnBtn">CONNECTION<span class="hint">how agents reach an LLM</span></label><div class="dd"><select id="wsConn" hidden><option value="">Anthropic login (default)</option></select><button type="button" class="ddb" id="wsConnBtn"></button><ul hidden></ul></div></div>
+    <div><label for="wsCeil">COST CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="wsCeil" inputmode="decimal" autocomplete="off" aria-describedby="wsCeilErr"><p class="err" id="wsCeilErr" role="alert" hidden></p></div>
     <p style="margin-top:16px"><button value="ok">CREATE</button><button value="" formnovalidate>CANCEL</button></p>
+  </form>
+</dialog>
+<dialog id="ceilDlg">
+  <h3 style="color:var(--cyan)">COST CEILING</h3>
+  <form method="dialog" id="ceilForm">
+    <p class="note" id="ceilNote"></p>
+    <label for="ceilVal">CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="ceilVal" inputmode="decimal" autocomplete="off" aria-describedby="ceilErr">
+    <p class="err" id="ceilErr" role="alert" hidden></p>
+    <p style="margin-top:16px"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
   </form>
 </dialog>
 <dialog id="choice">
@@ -834,7 +857,7 @@ function loadLog(id) {
   }).finally(() => { a.loading = null; }));
 }
 // What model an agent really runs: what its session reported, else what was asked for, else the settings default.
-let settingsModel = null, arbiterModel = null, voice = false, voiceAutosend = true, voiceMaxS = 60;
+let ceilingDefault = 50, settingsModel = null, arbiterModel = null, voice = false, voiceAutosend = true, voiceMaxS = 60;
 const modelLabel = (ag) => ag.runtimeModel ?? ag.model ?? (ag.id === ARBITER ? arbiterModel : settingsModel) ?? '';
 // Cost of an agent plus everything it spawned, recursively.
 const subtreeCost = (id) => (agents.get(id)?.agent.costUsd ?? 0) + kidsOf(id).reduce((s, c) => s + subtreeCost(c.agent.id), 0);
@@ -848,9 +871,14 @@ function renderTitle() {
   renderVia();
   $('ptitle').title = `${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
   const ctx = a.agent.context;
-  $('pmeta').textContent = `${cfg} · $${own.toFixed(2)}${total > own + 0.0005 ? ` (Σ $${total.toFixed(2)})` : ''}${ctx ? ` · ctx ${kTok(ctx.tokens)}/${kTok(ctx.max)} (${ctxPct(a.agent)}%)` : ''}`;
+  const lead = `${cfg} · $${own.toFixed(2)}`, tail = ctx ? ` · ctx ${kTok(ctx.tokens)}/${kTok(ctx.max)} (${ctxPct(a.agent)}%)` : '';
+  if (selected === ARBITER && wsCost.ceiling > 0) { // the workspace total (what the ceiling counts) with the ceiling, coloured like the tab badge; the same number is not shown twice when Jarvis is the only spender
+    const { usd, ceiling } = wsCost, pct = Math.floor(usd / ceiling * 100);
+    $('pmeta').replaceChildren(`${lead} `, Object.assign(document.createElement('span'), { textContent: usd > own + 0.0005 ? `(Σ $${usd.toFixed(2)} / $${ceiling})` : `/ $${ceiling}`, className: pct >= 100 ? 'full' : pct >= 80 ? 'warn' : '', title: 'Workspace total of all agents / cost ceiling' }), tail);
+  } else $('pmeta').textContent = `${lead}${total > own + 0.0005 ? ` (Σ $${total.toFixed(2)})` : ''}${tail}`;
   $('pmeta').classList.toggle('full', ctxPct(a.agent) >= 80);
 }
+const wsCost = { usd: 0, ceiling: 0 }; // total and ceiling of the open workspace, from the tab poll
 const atBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 // Relative chat paths: one batched POST /local-file/resolve per 50 ms of rendering (per workspace), answers cached 30 s (misses too), so a long log is a few requests, not one per word.
 const relCache = new Map(), relWait = new Map();
@@ -1221,9 +1249,11 @@ const dropAfter = (ev, b) => ev.clientX > b.getBoundingClientRect().left + b.off
 let archivedCount = 0;
 async function refreshTabs() {
   let list, archived;
-  try { ({ workspaces: list, archived, settingsModel, arbiterModel, voice, voiceAutosend, voiceMaxS = 60 } = await (await fetch('/workspaces')).json()); } catch { return; }
+  try { ({ workspaces: list, archived, settingsModel, arbiterModel, voice, voiceAutosend, voiceMaxS = 60, ceilingDefault } = await (await fetch('/workspaces')).json()); } catch { return; }
   $('mic').hidden = !voice;
   if (Date.now() - jobSrcAt > 30000) loadJobSources(); // the server hashes every job source folder per call: not on each 2 s poll
+  const cur = list.find((w) => w.id === WS);
+  if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
   wsNames.clear(); wsJobSources.clear(); wsConn.clear();
   wsNotes.clear(); wsLive.clear();
   list.forEach((w) => (wsNames.set(w.id, w.name), w.jobSources?.length && wsJobSources.set(w.id, w.jobSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
@@ -1254,8 +1284,11 @@ async function refreshTabs() {
   $('tabs').replaceChildren(...list.map((w) => {
     const b = document.createElement('button');
     b.className = w.id === WS ? 'active' : '';
-    b.title = `${w.project ?? 'no project folder'}${w.notes ? ` · notes ${w.notes}` : ''} · spent $${(w.costUsd ?? 0).toFixed(2)} · right-click for actions`;
-    b.append(w.name);
+    b.title = `${w.name} · ${w.project ?? 'no project folder'}${w.notes ? ` · notes ${w.notes}` : ''} · $${(w.costUsd ?? 0).toFixed(2)}${w.ceiling > 0 ? ` / $${w.ceiling}` : ', no ceiling'} · right-click for actions`;
+    b.append(Object.assign(document.createElement('span'), { className: 'tn', textContent: w.name }));
+    const pct = w.ceiling > 0 ? Math.floor((w.costUsd ?? 0) / w.ceiling * 100) : 0;
+    if (pct >= 80) b.classList.add('hasc');
+    if (pct >= 80) b.append(Object.assign(document.createElement('span'), { className: `tcost ${pct >= 100 ? 'full' : 'warn'}`, textContent: `${pct}%` }));
     if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you` }));
     else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running` }));
     if (w.intercom) b.append(Object.assign(document.createElement('span'), { className: 'mail', textContent: w.intercom, title: `${w.intercom} unread message(s) from other workspaces` }));
@@ -1283,6 +1316,7 @@ async function refreshTabs() {
       ['Rename', () => renameWs(w)],
       ['Notes folder…', () => notesWs(w)],
       ['Connection…', () => connectionWs(w.id)],
+      ['Cost ceiling…', () => ceilingWs(w)],
       ...(jobSrcList.length ? [['Job sources…', () => openJobSources(w)]] : []),
       ['Stop all agents', () => stopAllWs(w.id)],
       ['Archive workspace', () => archiveWs(w), true],
@@ -1294,6 +1328,32 @@ async function refreshTabs() {
   if (shownWs !== WS) $('tabs').querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shownWs = WS;
 }
+
+// Cost ceiling: empty = the default, 0 = none, else a number >= 0. The server checks it again.
+const ceilText = (t) => { t = t.trim().replace(/^\$/, ''); if (!t) return { v: null }; const n = Number(t); return Number.isFinite(n) && n >= 0 ? { v: n } : { err: 'Must be a number >= 0 (0 = no ceiling); leave empty for the default.' }; };
+const ceilShow = (input, err, msg) => { err.textContent = msg ?? ''; err.hidden = !msg; input.setAttribute('aria-invalid', msg ? 'true' : 'false'); };
+$('wsCeil').addEventListener('input', () => ceilShow($('wsCeil'), $('wsCeilErr')));
+$('ceilVal').addEventListener('input', () => ceilShow($('ceilVal'), $('ceilErr')));
+let ceilFor = null;
+function ceilingWs(w) {
+  ceilFor = w;
+  $('ceilVal').value = w.ceilingUsd ?? '';
+  $('ceilVal').placeholder = `default (${ceilingDefault > 0 ? ceilingDefault : 'none'})`;
+  $('ceilNote').textContent = `Spent $${(w.costUsd ?? 0).toFixed(2)} of ${w.ceiling > 0 ? `$${w.ceiling}${w.ceilingUsd === null ? ' (default)' : ''}` : 'no ceiling'}. At the ceiling no new agent starts; running agents go on. Takes effect at once.`;
+  ceilShow($('ceilVal'), $('ceilErr'));
+  $('ceilDlg').showModal();
+  $('ceilVal').select();
+}
+$('ceilForm').onsubmit = async (ev) => {
+  if (ev.submitter?.value !== 'ok') return;
+  const c = ceilText($('ceilVal').value);
+  if (c.err) { ev.preventDefault(); ceilShow($('ceilVal'), $('ceilErr'), c.err); return $('ceilVal').focus(); }
+  ev.preventDefault();
+  const r = await wsPost('/workspaces/ceiling', { ws: ceilFor.id, ceiling: c.v });
+  if (!r.ok) return ceilShow($('ceilVal'), $('ceilErr'), r.text || 'The ceiling was not saved.');
+  $('ceilDlg').close();
+  refreshTabs();
+};
 
 async function renameWs(w) {
   const name = prompt('Rename workspace', w.name)?.trim();
@@ -1517,6 +1577,8 @@ async function openNewWs() {
   } catch {}
   await loadConnections(); // local and quick: the dropdown is complete before the dialog opens, so a pick cannot be reset under the user
   syncNewWs();
+  $('wsCeil').placeholder = `default (${ceilingDefault > 0 ? ceilingDefault : 'none'})`;
+  ceilShow($('wsCeil'), $('wsCeilErr'));
   $('newws').showModal();
 }
 
@@ -1534,9 +1596,11 @@ $('emptyNew').onclick = openNewWs;
 $('emptyArchive').onclick = () => $('archived').showModal();
 $('newwsForm').onsubmit = async (ev) => {
   if (ev.submitter?.value !== 'ok') return;
-  const r = await postJson('/workspaces', { name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), model: $('wsModel').value, effort: $('wsEffort').value, connectionId: $('wsConn').value });
+  const c = ceilText($('wsCeil').value);
+  if (c.err) { ev.preventDefault(); ceilShow($('wsCeil'), $('wsCeilErr'), c.err); return $('wsCeil').focus(); }
+  const r = await postJson('/workspaces', { ceiling: c.v, name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), model: $('wsModel').value, effort: $('wsEffort').value, connectionId: $('wsConn').value });
   if (!r.ok) return toast(`create failed: ${await r.text()}`);
-  $('wsName').value = $('wsProject').value = $('wsNotes').value = ''; prefilled = ''; syncNewWs();
+  $('wsName').value = $('wsProject').value = $('wsNotes').value = $('wsCeil').value = ''; prefilled = ''; syncNewWs();
   switchTo((await r.json()).id);
 };
 

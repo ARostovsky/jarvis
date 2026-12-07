@@ -60,16 +60,16 @@ for (const id of ['archived', 'job-sources', 'connections']) {
   test(`dialog ${id}: the X stays in view while a long body scrolls, and closes the dialog`, async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 });
     await page.goto('/');
-    await page.evaluate((d) => {
+    const scrolled = await page.evaluate((d) => {
       const list = document.getElementById({ archived: 'archivedList', 'job-sources': 'jobSourceList', connections: 'connList' }[d]!)!;
       list.innerHTML = Array.from({ length: 150 }, (_, i) => `<div>row ${i}</div>`).join('');
       (document.getElementById(d) as HTMLDialogElement).showModal();
+      list.scrollTop = list.scrollHeight;
+      return list.scrollTop; // in the same task as the rows: a poll of /workspaces redraws the archived list and cannot empty it in between
     }, id);
     const dlg = page.locator(`#${id}`), x = dlg.getByRole('button', { name: 'Close' });
     await expect(dlg.locator('button', { hasText: /^CLOSE$/ })).toHaveCount(0);
-    const body = dlg.locator('.dlg-list');
-    await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
-    expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(0); // only the list scrolls
+    expect(scrolled).toBeGreaterThan(0); // only the list scrolls
     expect(await dlg.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true); // not the dialog, so the header, its X and the actions stay put
     const [d, b] = [await dlg.boundingBox(), await x.boundingBox()];
     expect(b!.y).toBeGreaterThanOrEqual(d!.y); expect(b!.y + b!.height).toBeLessThanOrEqual(d!.y + 80); // still at the top
