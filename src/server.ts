@@ -10,7 +10,7 @@ import { startGuard } from './tmpguard.ts';
 import { startTelegram } from './telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, workspaces, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listJobSources, listJobSourceFiles, getJobSourceDetails, getJobSourceScreenshot, approveJobSource, rejectJobSource, setWorkspaceJobSources, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from './agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listJobSources, listJobSourceFiles, getJobSourceDetails, getJobSourceScreenshot, approveJobSource, rejectJobSource, setWorkspaceJobSources, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from './agents.ts';
 
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
@@ -46,13 +46,14 @@ const replyOf = (b: any): AskReply | undefined =>
 
 // Each returns a JSON-able value or nothing (204).
 const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
-  '/workspaces': (b) => addWorkspace(String(b.name || 'Untitled'), b.project ? String(b.project) : undefined, { model: b.model || undefined, effort: b.effort || undefined }, b.notes ? String(b.notes) : undefined, undefined, b.connectionId ? String(b.connectionId) : undefined).meta,
+  '/workspaces': (b) => addWorkspace(String(b.name || 'Untitled'), b.project ? String(b.project) : undefined, { model: b.model || undefined, effort: b.effort || undefined }, b.notes ? String(b.notes) : undefined, undefined, b.connectionId ? String(b.connectionId) : undefined, b.ceiling).meta,
   // For the Telegram bridge: is this text a request to create a workspace, and with what. The answer is only data; the bridge checks it and calls /workspaces.
   '/intent/create': (b) => createIntent(String(b.text ?? ''), askHaiku),
   '/workspaces/rename': (b) => renameWorkspace(String(b.ws), String(b.name ?? '')),
   '/workspaces/reorder': (b) => reorderWorkspaces(Array.isArray(b.ids) ? b.ids.map(String) : []),
   '/workspaces/notes': (b) => setWorkspaceNotes(String(b.ws), b.notes ? String(b.notes) : undefined),
   '/workspaces/job-sources': (b) => setWorkspaceJobSources(String(b.ws), b.jobSources),
+  '/workspaces/ceiling': (b) => setWorkspaceCeiling(String(b.ws), b.ceiling),
   '/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
   '/connections/create': (b) => createConnection(b),
   '/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
@@ -91,7 +92,7 @@ createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(PAGE));
   } else if (req.method === 'GET' && url.pathname === '/workspaces') {
-    const body = { workspaces: [...workspaces.values()].map((w) => w.summary()), archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS, arbiterModel: ARBITER_MODEL };
+    const body = { workspaces: [...workspaces.values()].map((w) => w.summary()), archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS, arbiterModel: ARBITER_MODEL, ceilingDefault: COST_CEILING_USD };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   } else if (req.method === 'GET' && url.pathname === '/connections') {
     if (!ownPage(req)) return void res.writeHead(404).end();

@@ -47,7 +47,7 @@ export async function openArchive(page: Page) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Archived workspaces…' }).click();
 }
-export const tab = (page: Page, name: string) => page.locator('#tabs button').filter({ hasText: new RegExp(`^${name}(?!\\w)`) });
+export const tab = (page: Page, name: string) => page.locator('#tabs button').filter({ has: page.locator('.tn', { hasText: new RegExp(`^${name}$`) }) });
 
 // Opens the page on workspace `name` and waits until its tab is the active one and its event log is replayed.
 export async function open(page: Page, name: string) {
