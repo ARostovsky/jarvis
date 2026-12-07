@@ -6,6 +6,7 @@ import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { statusLines } from '../src/env-flag.ts';
+import { rotateLog } from '../src/log-rotate.ts';
 import '../src/local-env.ts'; // ~/.config/jarvis/env first: PORT and XDG_DATA_HOME below may come from it
 
 const PORT = Number(process.env.PORT ?? 7777);
@@ -22,6 +23,7 @@ async function start() {
   let started = false;
   if (!(await up())) {
     mkdirSync(DATA, { recursive: true });
+    rotateLog(LOG); // only when a new server starts, not when one already runs
     const out = openSync(LOG, 'a');
     // Detached with its own log, so it outlives this terminal.
     const child = spawn(process.execPath, [join(ROOT, 'src', 'server.ts')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });

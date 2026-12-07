@@ -329,7 +329,7 @@ jarvis/
   job-sources.json               # job source approvals: {name: {sha256, approvedAt, files}}
   job-source-staging/<name>-<hash16>/  # snapshots of proposals
   job-source-old/<name>-<date>/  # versions a newer approval replaced
-  server.pid, server.log       # written by bin/jarvis.mjs
+  server.pid, server.log       # written by bin/jarvis.mjs; server.log keeps 2 old runs (.1, .2)
   workspaces/<ws-id>/
     events.jsonl               # the event log, the single source of truth
     arbiter/                   # the arbiter's empty cwd
