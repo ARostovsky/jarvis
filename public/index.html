@@ -86,9 +86,9 @@
   .xg::after { transform: rotate(-45deg); }
   #pclose { width: 32px; height: 32px; padding: 0; border-left: 0; box-shadow: inset 1px 0 var(--line); color: var(--cyan); } /* the divider is a shadow so it does not shift the centre of the box */
   #toast #toastClose { flex: none; width: 28px; height: 28px; padding: 0; }
-  #panel header { cursor: move; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
-  #panel h2 { margin: 0; font-size: 20px; letter-spacing: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #pmeta { font-size: 12px; letter-spacing: .1em; color: var(--cyan-dim); }
+  #panel header { cursor: move; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; } /* row 1: name and buttons (the buttons drop below a long name), last row: the info items */
+  #panel h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 20px; letter-spacing: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pmeta { flex: 0 0 100%; font-size: 12px; letter-spacing: .1em; color: var(--cyan-dim); }
   #pmeta.full { color: var(--amber); }
   #pmeta span { white-space: nowrap; } #pmeta span.warn { color: var(--amber); } #pmeta span.full { color: #ff9a9a; }
   #log { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.5; }
@@ -526,7 +526,7 @@
 
 <aside id="panel">
   <div id="pgrip" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripT" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripB" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripR" class="grip" title="Drag to resize · double-click to reset"></div>
-  <header title="Drag to move · double-click to reset"><div style="flex:1;min-width:0"><h2 id="ptitle"></h2><div id="pmeta"></div></div><button id="pview" title="What to show in the log">VIEW</button><button id="pcompact" title="Summarize the conversation to free context (/compact)">COMPACT</button><button id="preset" title="Fresh session from the notes and a short summary">RESET</button><button id="pstop">STOP</button><button id="pdelete" class="danger">DELETE</button><button id="pclose" class="xg" aria-label="Close">✕</button></header>
+  <header title="Drag to move · double-click to reset"><h2 id="ptitle"></h2><button id="pview" title="What to show in the log">VIEW</button><button id="pcompact" title="Summarize the conversation to free context (/compact)">COMPACT</button><button id="preset" title="Fresh session from the notes and a short summary">RESET</button><button id="pstop">STOP</button><button id="pdelete" class="danger">DELETE</button><button id="pclose" class="xg" aria-label="Close">✕</button><div id="pmeta"></div></header>
   <div id="viewMenu"></div>
   <div id="panels" hidden></div>
   <div id="log"></div>
@@ -871,11 +871,15 @@ function renderTitle() {
   renderVia();
   $('ptitle').title = `${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
   const ctx = a.agent.context;
-  const lead = `${cfg} · $${own.toFixed(2)}`, tail = ctx ? ` · ctx ${kTok(ctx.tokens)}/${kTok(ctx.max)} (${ctxPct(a.agent)}%)` : '';
+  const item = (text, cls = '', title = '') => Object.assign(document.createElement('span'), { textContent: text, className: cls, title });
+  const cost = item(`$${own.toFixed(2)}`);
   if (selected === ARBITER && wsCost.ceiling > 0) { // the workspace total (what the ceiling counts) with the ceiling, coloured like the tab badge; the same number is not shown twice when Jarvis is the only spender
     const { usd, ceiling } = wsCost, pct = Math.floor(usd / ceiling * 100);
-    $('pmeta').replaceChildren(`${lead} `, Object.assign(document.createElement('span'), { textContent: usd > own + 0.0005 ? `(Σ $${usd.toFixed(2)} / $${ceiling})` : `/ $${ceiling}`, className: pct >= 100 ? 'full' : pct >= 80 ? 'warn' : '', title: 'Workspace total of all agents / cost ceiling' }), tail);
-  } else $('pmeta').textContent = `${lead}${total > own + 0.0005 ? ` (Σ $${total.toFixed(2)})` : ''}${tail}`;
+    cost.append(' ', item(usd > own + 0.0005 ? `(Σ $${usd.toFixed(2)} / $${ceiling})` : `/ $${ceiling}`, pct >= 100 ? 'full' : pct >= 80 ? 'warn' : '', 'Workspace total of all agents / cost ceiling'));
+  } else if (total > own + 0.0005) cost.append(' ', item(`(Σ $${total.toFixed(2)})`));
+  // Items are never broken inside; a long line wraps between them, the dot stays with the item before it.
+  const parts = [modelLabel(a.agent), a.agent.effort ?? 'medium'].filter(Boolean).map((t) => item(t)).concat(cost, ctx ? item(`ctx ${kTok(ctx.tokens)}/${kTok(ctx.max)} (${ctxPct(a.agent)}%)`) : []);
+  $('pmeta').replaceChildren(...parts.flatMap((p, i) => (i ? ['\u00a0· ', p] : [p])));
   $('pmeta').classList.toggle('full', ctxPct(a.agent) >= 80);
 }
 const wsCost = { usd: 0, ceiling: 0 }; // total and ceiling of the open workspace, from the tab poll
@@ -1944,11 +1948,12 @@ svg.addEventListener('dblclick', (ev) => {
 });
 
 // Panel geometry: drag the edges to resize, the header to move; remembered across reloads, double-click resets.
+const PANEL_MIN_W = 440; // the header row of the arbiter (JARVIS, VIEW, COMPACT, RESET, close) and the input row fit on one line; a narrower window overlays the panel at the window width (CSS) instead of squeezing it
 const PANEL0 = { w: 440, x: 16, t: 56, b: 16 }; // t clears LINK and the DRAG hint
 let panelBox = { ...PANEL0, ...loadJson('jarvis.panel') };
 function setPanel(p) {
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
-  const w = clamp(p.w, 320, innerWidth - 240), t = clamp(p.t, 0, innerHeight - p.b - 200);
+  const w = clamp(p.w, PANEL_MIN_W, innerWidth - 240), t = clamp(p.t, 0, innerHeight - p.b - 200);
   panelBox = { w, t, x: clamp(p.x, 0, innerWidth - w), b: clamp(p.b, 0, innerHeight - t - 200) };
   for (const k in panelBox) document.documentElement.style.setProperty(`--panel-${k}`, `${Math.round(panelBox[k])}px`);
 }
@@ -1978,7 +1983,7 @@ function panelDrag(el, apply) {
 panelDrag($('pgrip'), (p, dx) => ({ w: p.w - dx }));
 panelDrag($('pgripT'), (p, dx, dy) => ({ t: p.t + dy }));
 panelDrag($('pgripB'), (p, dx, dy) => ({ b: p.b - dy }));
-panelDrag($('pgripR'), (p, dx) => { dx = Math.min(Math.max(dx, 320 - p.w), p.x, innerWidth - 240 - p.w); return { w: p.w + dx, x: p.x - dx }; }); // the left edge stays put
+panelDrag($('pgripR'), (p, dx) => { dx = Math.min(Math.max(dx, PANEL_MIN_W - p.w), p.x, Math.max(PANEL_MIN_W, innerWidth - 240) - p.w); return { w: p.w + dx, x: p.x - dx }; }); // the left edge stays put
 // Moving keeps the height: the vertical shift is limited by the free space above and below.
 panelDrag($('panel').querySelector('header'), (p, dx, dy) => {
   dy = Math.min(Math.max(dy, -p.t), p.b);
