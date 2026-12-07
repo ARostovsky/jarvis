@@ -2242,8 +2242,8 @@ const PANEL_KINDS = {
     rank: 15,
     summary(d) {
       const ended = d.status === 'done' || d.status === 'stopped';
-      return [ended ? (d.status === 'done' ? 'done' : 'stopped') : d.status === 'paused' && `paused${d.note ? `: ${d.note}` : ''}`, d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
-        d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`].filter(Boolean).join(' · ');
+      return [ended ? (d.status === 'done' ? 'done' : 'stopped') : d.status === 'paused' && 'paused', d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
+        d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split('; resume the pipeline')[0]].filter(Boolean).join(' · ');
     },
     collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
     render(el, d, status, act, ctx) {

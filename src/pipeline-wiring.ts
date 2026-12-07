@@ -264,13 +264,22 @@ export function createPipelines(d: PipelineDeps) {
     return '';
   }
 
+  // A step agent could not start (a cap, the workspace cost ceiling, a worktree error): the move itself is not logged (a pool release by begin() may be), so the item stays at its step. Pause with the reason, as settle() does. The move exists only in the arbiter's context, so the note carries the exact call to repeat after resume.
+  function pauseOnSpawn(st: PipelineState, was: PipelineState['status'], reason: string, call: object): string {
+    const note = `${reason}; resume the pipeline, then repeat: pipeline_advance(${JSON.stringify(Object.fromEntries(Object.entries(call).filter(([, v]) => v !== undefined)))})`;
+    commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]);
+    announce(st, was, [`ESCALATE: ${note}`]);
+    return `ESCALATE: ${note}`;
+  }
+
   // The "item" name that routes the report of the intake agent of an agent source.
   const SOURCE = '@source';
   function advanceSource(a: { pipeline: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; agent?: string }): string {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
     const r = intake(st, { agent: a.agent, verdict: a.verdict, item: a.new_item, exhausted: a.exhausted, costUsd: prev ? d.costOf(prev) : undefined }, now(), taken);
     if (!r.ok) throw new Error(r.error);
-    for (const ev of r.events) if (ev.type === 'pipeline_item_added') ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); // the first step agent starts before the item is logged: a failed spawn changes nothing
+    try { for (const ev of r.events) if (ev.type === 'pipeline_item_added') ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the first step agent starts before the item is logged: a failed spawn pauses and the move is not logged
+    catch (e) { return pauseOnSpawn(st, was, `could not start the first step of the new item: ${(e as Error).message}`, a); }
     commit(r.events);
     if (prev) stopQuiet(prev);
     const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
@@ -340,14 +349,14 @@ export function createPipelines(d: PipelineDeps) {
       }
       if (!r.ok) throw new Error(it?.state === 'in_flight' && !a.resolve ? `${r.error}. Allowed at step ${it.step}: ${allowedMoves(st, it.step)}` : r.error);
       const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
-      if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn changes nothing
+      if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn pauses and the move is not logged
         const step = st.spec.steps[r.to];
         if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref); // a watch step starts no agent: its external id is watched instead
-        else {
+        else try {
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
           ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
-        }
+        } catch (e) { return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a); }
       }
       // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry or an escalation, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
       let rotated: string | undefined;
