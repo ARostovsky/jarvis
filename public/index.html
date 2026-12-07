@@ -80,13 +80,15 @@
   #pgrip:hover, #pgrip.dragging, #pgripR:hover, #pgripR.dragging { background: linear-gradient(90deg, transparent 4px, var(--cyan) 4px, var(--cyan) 6px, transparent 6px); }
   #pgripT:hover, #pgripT.dragging, #pgripB:hover, #pgripB.dragging { background: linear-gradient(180deg, transparent 4px, var(--cyan) 4px, var(--cyan) 6px, transparent 6px); }
   #panel header button { cursor: pointer; }
+  #panel header button:not(#pclose) { border-right: 1px solid var(--line); margin-left: -1px; } /* a divider on both sides of every button; the buttons touch and overlap one border, so the hover fill runs from border to border and no border is doubled */
+  #panel header h2 { margin-right: 8px; }
   /* cross buttons: the cross is two rotated bars centred in the box, so font metrics, letter-spacing and padding cannot shift it; the glyph text stays for copy and tests */
   .xg { position: relative; font-size: 0; letter-spacing: 0; color: var(--text); }
   .xg::before, .xg::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 2px; margin: -1px 0 0 -6px; background: currentColor; transform: rotate(45deg); }
   .xg::after { transform: rotate(-45deg); }
-  #pclose { width: 32px; height: 32px; padding: 0; border-left: 0; box-shadow: inset 1px 0 var(--line); color: var(--cyan); } /* the divider is a shadow so it does not shift the centre of the box */
+  #pclose { position: absolute; top: 9px; right: 7px; width: 28px; height: 24px; padding: 0; border-left: 0; color: var(--cyan); } /* pinned to the panel's top-right corner: the cross (10px, centred in the box) is 16px from the top and from the right border, like the header's side padding; the header reserves its room */
   #toast #toastClose { flex: none; width: 28px; height: 28px; padding: 0; }
-  #panel header { cursor: move; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; } /* row 1: name and buttons (the buttons drop below a long name), last row: the info items */
+  #panel header { cursor: move; padding: 8px 52px 16px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 0; align-items: center; } /* row 1: name and buttons (the buttons drop below a long name), last row: the info items */
   #panel h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 20px; letter-spacing: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #pmeta { flex: 0 0 100%; font-size: 12px; letter-spacing: .1em; color: var(--cyan-dim); }
   #pmeta.full { color: var(--amber); }
