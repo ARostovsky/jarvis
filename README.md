@@ -13,13 +13,25 @@ Describe a goal in plain words. Jarvis splits it into tasks, hands each to its o
 Needs Linux or macOS, **Node.js 24+**, **git**, and Claude Code set up so that `claude` works in your terminal (agents reuse its login, API key or proxy).
 
 ```bash
+curl -fsSL https://github.com/ARostovsky/jarvis/releases/latest/download/install.sh | sh
+
+jarvis            # starts the server in the background, opens http://127.0.0.1:7777
+```
+
+The installer checks the release checksum, puts the app in `~/.local/lib/jarvis/<version>/` (set `JARVIS_PREFIX` to change it), and links `~/.local/bin/jarvis`; make sure that folder is in your `PATH`. Run it again to install a newer release, then `jarvis restart`; the installer keeps the previous version for rollback (`<prefix>/current` points at the active one, `<prefix>/previous` at the one before) and removes older ones, since each has its own `node_modules`. While the server is running it removes nothing and tells you to `jarvis restart` and run it again. The prefix may not be your home folder or the Jarvis data or config folder, or inside or above them. `JARVIS_VERSION=1.2.3` pins a version and `| sh -s -- --dry-run` prints the steps and writes nothing. Read the [script](install.sh) first if you like.
+
+**From source** instead:
+
+```bash
 git clone https://github.com/ARostovsky/jarvis.git
 cd jarvis
 npm install
 ln -s "$PWD/bin/jarvis.mjs" ~/.local/bin/jarvis   # once; any folder in your PATH works
 
-jarvis            # starts the server in the background, opens http://127.0.0.1:7777
+jarvis
 ```
+
+**Uninstall.** Follow the link to find the app folder, then remove both: `readlink ~/.local/bin/jarvis` prints `<prefix>/current/bin/jarvis.mjs`; run `jarvis stop`, then `rm ~/.local/bin/jarvis` and `rm -r <prefix>`. Your data stays: events and logs in `~/.local/share/jarvis/`, settings in `~/.config/jarvis/`. Delete those too only if you want a clean slate.
 
 Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NEW WORKSPACE**, name it, optionally give the path to your git project, and describe a goal in the Jarvis chat.
 
