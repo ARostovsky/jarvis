@@ -645,6 +645,12 @@ const RESET_SAVE_TIMEOUT_MS = Number(process.env.JARVIS_RESET_SAVE_TIMEOUT_MS ??
 const RESET_MARGIN_TOKENS = 50_000; // a reset session must grow this much beyond its first turn before it can be reset again
 const RESET_HARD_TOKENS = Number(process.env.JARVIS_RESET_HARD_TOKENS ?? CONTEXT_ALERT_TOKENS);
 const BUDGET_ALERT_USD = 10;
+// Hard limits of one coding-agent session (SDK maxTurns, maxBudgetUsd; the arbiter has none). Generous: they stop runaway loops only. 0 = off; not a number >= 0 = default.
+export function limitOf(v: string | undefined, dflt: number): number | undefined {
+  const n = v === undefined || v.trim() === '' ? dflt : Number(v);
+  return Number.isFinite(n) && n >= 0 ? n || undefined : dflt;
+}
+const MAX_TURNS = limitOf(process.env.JARVIS_AGENT_MAX_TURNS, 1000), MAX_BUDGET_USD = limitOf(process.env.JARVIS_AGENT_MAX_BUDGET_USD, 50);
 // Spend ceiling per workspace (all agents, `summary().costUsd`): at 80% the arbiter gets one warning, at 100% new agents (spawn_agent, pipeline spawns) are refused. Agents that exist are never stopped or limited. 0 turns it off; read at start, raising it needs a restart. A value that is not a number >= 0 falls back to 50: a typo must not switch the ceiling off.
 export function parseCeiling(v: string | undefined): number {
   if (v === undefined) return 50;
@@ -1132,7 +1138,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // Cap what lands in the parent's context; the full text stays available via read_agent.
           const brief = cap(a, text);
           const compacted = compacting.delete(a.id);
-          if (a.parentId && !compacted && !interrupted && !waitsForChildren) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}`, true);
+          const limit = m.subtype === 'error_max_turns' ? `\n[server: stopped by the turn limit, maxTurns ${MAX_TURNS}; JARVIS_AGENT_MAX_TURNS]` : m.subtype === 'error_max_budget_usd' ? `\n[server: stopped by the budget limit, maxBudgetUsd $${MAX_BUDGET_USD}, counted over the whole session so every later turn stops at once; restart the agent to reset it; JARVIS_AGENT_MAX_BUDGET_USD]` : '';
+          if (a.parentId && !compacted && !interrupted && !waitsForChildren) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${limit}`, true);
           if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           // The SDK counts what still waits in its own queue and may fold or merge sends, so no count of ours is trusted: a message stays
           // in `unsettled` until a result that leaves the SDK queue empty. The reset itself waits for a quiet second, see settleCheck.
@@ -1788,6 +1795,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? jobsToolNames(meta.notes) : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...(PLAYWRIGHT !== '0' ? ['mcp__playwright'] : [])],
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead.
       ...(team ? { disallowedTools: ['Agent', 'Task'] } : {}),
+      ...(a.id !== ARBITER ? { maxTurns: MAX_TURNS, maxBudgetUsd: MAX_BUDGET_USD } : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: prompt },
     };
   }
