@@ -18,6 +18,7 @@ import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSour
 import { createLintHint, openItemsOn, openItemsPrompt } from './openitems-wiring.ts';
 import { voiceVocab } from './voice-vocab.ts';
 import { resolveFlag } from './env-flag.ts';
+import { conflictsOf } from './conflicts.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from './pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from './pipeline-wiring.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from './jobs-wiring.ts';
@@ -1108,6 +1109,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (waitsForChildren) held.add(a.id); // stays running: a child's result starts its next turn
           else if (!interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // an interrupted turn is neither done nor failed: status is stopped, or running when a message is queued
           emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage) });
+          if (m.subtype === 'success') checkConflicts(a);
           if (a.parentId && !budgetAlerted && a.costUsd > BUDGET_ALERT_USD && !pipelines.managed(a.id)) {
             budgetAlerted = true;
             report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
@@ -1222,6 +1224,33 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before.
   function reportEnded(a: Agent) {
     if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, `[agent ${a.id} finished, status ${a.status}]\n${cap(a, a.lastText)}`, true);
+  }
+
+  // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/conflicts.ts, nothing is changed). A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
+  const checkedTip = new Map<string, string>(), toldConflicts = new Map<string, string>();
+  function checkConflicts(a: Agent) {
+    const arb = agents.get(ARBITER);
+    if (!arb || arb.status === 'stopped') return; // nobody to tell: the tip stays unchecked, so the next turn checks it
+    if (a.id === ARBITER || !a.repo || !existsSync(a.cwd)) return;
+    try {
+      const branch = branchOf(a), tip = git(a.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).trim();
+      if (checkedTip.get(a.id) === tip) return;
+      checkedTip.set(a.id, tip);
+      const live = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && x.status !== 'stopped' && hasBranch(a.repo!, branchOf(x)));
+      const names = new Map(live.map((x) => [branchOf(x), x.id]));
+      const found = conflictsOf(a.repo, branch, [...names.keys()]);
+      const now = new Set(found.map((c) => [c.a, c.b].sort().join(' ')));
+      for (const k of [...toldConflicts.keys()]) if (k.split(' ').includes(branch) && !now.has(k)) toldConflicts.delete(k); // resolved: a new conflict is news again
+      for (const c of found) {
+        const key = [c.a, c.b].sort().join(' '), sig = c.paths.join('\n');
+        if (toldConflicts.get(key) === sig) continue;
+        toldConflicts.set(key, sig);
+        const other = names.get(c.b);
+        const text = `[merge conflict ahead] Branch ${c.a} (agent ${a.id}) conflicts with ${other ? `branch ${c.b} (agent ${other})` : `${c.b}`} in: ${c.paths.slice(0, 20).join(', ')}${c.paths.length > 20 ? `, and ${c.paths.length - 20} more` : ''}.\nTrial merge only, nothing was changed or stopped. Decide: let one agent rebase onto the other's work, split the files between them, or ignore it.`;
+        emit('routed', { from: a.id, to: ARBITER, text });
+        deliver(arb, text);
+      }
+    } catch (e) { console.warn(`conflict check of ${a.id} failed: ${(e as Error).message}`); }
   }
 
   // `final`: the agent's finished report. Only that one is pipeline work for the arbiter: the context and cost alerts are plain news.
