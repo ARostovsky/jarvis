@@ -190,3 +190,29 @@ test('a message to a held lead carries the queued child result, and no result is
   expect(t.lastStatus(t.boss.id)).toBe('idle');
   expect(t.leadResults()).toBe(2);
 });
+
+test('workspace cost ceiling: one warning at 80%, new spawns refused at 100%, running agents untouched', async ({ page }) => {
+  const repo = tmp('repo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  g('init', '-q');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const id = await createWs(page, uniq('ceiling'), { project: repo });
+  const spawn = (name: string, task: string) => say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`);
+  const spawned = (name: string) => events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
+  const warnings = () => events(id).filter((e) => e.type === 'routed' && e.to === 'arbiter' && /^\[workspace cost /.test(e.text));
+  await spawn('first', 'cost 41\nsay first done'); // 82% of the default 50
+  await expect.poll(() => warnings().length).toBe(1);
+  expect(warnings()[0].text).toMatch(/^\[workspace cost \$41\.00, 82% of the \$50 ceiling\]/);
+  await spawn('second', 'cost 5\nsay second done'); // 92%: still allowed, no second warning
+  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('second')?.id)).toBe(true);
+  await spawn('third', 'sleep 15000\ncost 4\nsay third done'); // a running agent at the ceiling
+  await expect.poll(() => spawned('third')).toBeTruthy();
+  await spawn('fourth', 'cost 4\nsay fourth done'); // 100% once the third reports
+  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('fourth')?.id), { timeout: 15_000 }).toBe(true);
+  expect(warnings()).toHaveLength(1);
+  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('third').id), { timeout: 25_000 }).toBe(true);
+  await say(page, id, 'tool mcp__jarvis__spawn_agent {"name":"blocked","task":"say no"}\nresult');
+  await expect.poll(() => events(id).some((e) => e.type === 'text' && /workspace cost ceiling reached: \$54\.00 spent, ceiling \$50.*JARVIS_WORKSPACE_COST_CEILING_USD/.test(e.text))).toBe(true);
+  expect(spawned('blocked')).toBeUndefined();
+  expect(['first', 'second', 'third', 'fourth'].every((n) => existsSync(spawned(n).cwd) && !events(id).some((e) => e.type === 'status' && e.agent === spawned(n).id && e.status === 'stopped'))).toBe(true);
+});

@@ -644,6 +644,15 @@ const RESET_SAVE_TIMEOUT_MS = Number(process.env.JARVIS_RESET_SAVE_TIMEOUT_MS ??
 const RESET_MARGIN_TOKENS = 50_000; // a reset session must grow this much beyond its first turn before it can be reset again
 const RESET_HARD_TOKENS = Number(process.env.JARVIS_RESET_HARD_TOKENS ?? CONTEXT_ALERT_TOKENS);
 const BUDGET_ALERT_USD = 10;
+// Spend ceiling per workspace (all agents, `summary().costUsd`): at 80% the arbiter gets one warning, at 100% new agents (spawn_agent, pipeline spawns) are refused. Agents that exist are never stopped or limited. 0 turns it off; read at start, raising it needs a restart. A value that is not a number >= 0 falls back to 50: a typo must not switch the ceiling off.
+export function parseCeiling(v: string | undefined): number {
+  if (v === undefined) return 50;
+  const n = v.trim() === '' ? NaN : Number(v);
+  if (Number.isFinite(n) && n >= 0) return n;
+  console.warn(`JARVIS_WORKSPACE_COST_CEILING_USD=${JSON.stringify(v)} is not a number >= 0: using 50`);
+  return 50;
+}
+const COST_CEILING_USD = parseCeiling(process.env.JARVIS_WORKSPACE_COST_CEILING_USD);
 
 export const ARBITER_PROMPT = `You are Jarvis, the coordinator (your agent id is arbiter). You do not write code yourself: you split the user's goal into tasks, spawn coding agents with spawn_agent, pass context between them with send_to_agent, and report back to the user.
 Never run shell commands, edit or create project files, or solve a task yourself, even a small one or one that only needs waiting or polling: spawn an agent or message the one that has it. Your own Bash, Edit and Write are only for the project notes, when you have them. Even when the goal says nothing about agents, delegate it.
@@ -800,6 +809,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const agentLog = (id: string) => `{"pos":${history.length},"events":[${history.filter((en) => en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id)).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
+  let ceilingWarned: boolean | undefined; // the 80% warning was given
   const summary = () => {
     const all = [...agents.values()];
     const costUsd = removedUsd + all.reduce((sum, a) => sum + a.costUsd, 0);
@@ -1091,6 +1101,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
             budgetAlerted = true;
             report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
           }
+          if (COST_CEILING_USD > 0) {
+            const total = summary().costUsd, soft = COST_CEILING_USD * 0.8;
+            if (ceilingWarned === undefined) ceilingWarned = total - spent >= soft; // first result since the start: a restart does not warn again
+            if (!ceilingWarned && total >= soft) {
+              const warn = `[workspace cost $${total.toFixed(2)}, ${Math.round(total / COST_CEILING_USD * 100)}% of the $${COST_CEILING_USD} ceiling]\nAt $${COST_CEILING_USD} no new agent can start; running agents are not stopped. Finish what runs and avoid new spawns, or ask the user to raise JARVIS_WORKSPACE_COST_CEILING_USD (restart needed).`;
+              const arb = agents.get(ARBITER);
+              if (arb && arb.status !== 'stopped') { ceilingWarned = true; emit('routed', { from: a.id, to: ARBITER, text: warn }); deliver(arb, warn); }
+            }
+          }
           for (const done of bash.values()) done();
           bash.clear();
           if (a.id === ARBITER && meta.notes) {
@@ -1332,9 +1351,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
   }
 
+  // Refuses a new agent at the ceiling. Called first in spawnAgent and in the pipeline spawn closure, before the item worktree is made.
+  function ceilingCheck() {
+    const total = summary().costUsd;
+    if (COST_CEILING_USD > 0 && total >= COST_CEILING_USD) throw new Error(`workspace cost ceiling reached: $${total.toFixed(2)} spent, ceiling $${COST_CEILING_USD}. No new agent starts; running agents go on. To raise it, set JARVIS_WORKSPACE_COST_CEILING_USD (0 = off) and restart Jarvis.`);
+  }
   function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir): Agent {
     const parent = agent(parentId);
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
+    ceilingCheck();
     // Time suffix keeps ids, worktree dirs and jarvis/<id> branches unique across server restarts.
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-4)}${++seq}`;
     // Arbiter's agents default to the workspace project; sub-agents to their parent's checkout so they see its work.
