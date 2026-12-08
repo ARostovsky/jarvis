@@ -42,10 +42,11 @@ export async function createWs(page: Page, name: string, extra: object = {}): Pr
 }
 
 // A tab may also carry badges after its name (jobs, unread mail).
-// The archive dialog lives in the Settings gear menu.
-export async function openArchive(page: Page) {
+// The archive dialog lives in the Settings gear menu. Groups start collapsed; `find` searches, which opens every matching group.
+export async function openArchive(page: Page, find?: string) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Archived workspaces…' }).click();
+  if (find) await page.locator('#archSearch').fill(find);
 }
 export const tab = (page: Page, name: string) => page.locator('#tabs button').filter({ has: page.locator('.tn', { hasText: new RegExp(`^${name}$`) }) });
 

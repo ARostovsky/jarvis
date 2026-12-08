@@ -235,10 +235,22 @@
   :is(#newws, #ceilDlg) input[aria-invalid=true], :is(#newws, #ceilDlg) input[aria-invalid=true]:focus { border-color: var(--red); box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(255, 90, 90, .25); }
   #newws li[aria-selected=true] { color: var(--cyan); }
   #newws li[aria-selected=true]::after { content: ' \2713'; font-size: 12px; }
-  #archived { border-color: var(--cyan); min-width: min(480px, 94vw); }
-  #archivedList div { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-  #archivedList span { flex: 1; }
-  #archivedList small { color: var(--cyan-dim); display: block; }
+  #archived { border-color: var(--cyan); width: min(760px, 92vw); max-width: none; max-height: min(80vh, 720px); }
+  #archived.searching { height: min(80vh, 720px); } /* a query shrinks the list: keep the dialog from jumping */
+  #archived .dlg-body > p, #archSearch { flex: none; }
+  #archSearch { width: 100%; margin: 0 0 10px; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line); font: inherit; }
+  #archSearch:focus { outline: none; border-color: var(--cyan); }
+  #archivedList .agh { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--cyan); font: inherit; text-align: left; cursor: pointer; }
+  #archivedList .agh:hover { background: rgba(79, 216, 255, .08); }
+  #archivedList .agh:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px; }
+  #archivedList .agh svg { position: static; flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; cursor: inherit; pointer-events: none; }
+  #archivedList .agh[aria-expanded=true] svg { transform: rotate(90deg); }
+  #archivedList .agn, #archivedList .arn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #archivedList .agc, #archivedList .ard { flex: none; color: var(--text); opacity: .65; font-size: 12px; }
+  #archivedList .agb[hidden] { display: none; }
+  #archivedList .ari { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 4px 8px 26px; border-bottom: 1px solid var(--line); }
+  #archivedList .ari button { flex: none; }
+  #archivedList .are { padding: 16px 4px; opacity: .7; }
   #menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--cyan); min-width: 200px; display: none; box-shadow: 0 0 12px rgba(79, 216, 255, .25); }
   #menu.open { display: block; }
   #menu button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); padding: 10px 14px; }
@@ -487,6 +499,7 @@
   <div class="dlg-head"><h3 style="color:var(--cyan)">ARCHIVED WORKSPACES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
   <p style="font-size:13px;opacity:.8">Restoring brings back the graph, logs and conversations, and re-creates agent worktrees from their jarvis/&lt;id&gt; branches.</p>
+  <input id="archSearch" type="search" placeholder="Search by workspace or project" aria-label="Search archived workspaces" autocomplete="off">
   <div id="archivedList" class="dlg-list"></div>
   </div>
 </dialog>
@@ -1404,7 +1417,7 @@ function menu(ev, items) {
 $('gear').onclick = (ev) => {
   const r = ev.currentTarget.getBoundingClientRect();
   menu({ preventDefault() {}, stopPropagation() {}, clientX: r.right, clientY: r.bottom + 4 }, [
-    ['Archived workspaces…', archivedCount ? () => $('archived').showModal() : null, false, 'No archived workspaces'],
+    ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces'],
     ['Job sources…', () => openJobSources()],
     ['Connections…', openConnections],
   ]);
@@ -1467,25 +1480,69 @@ async function deleteArchivedUi(a) {
   refreshTabs();
 }
 
-let archivedSig = '';
+let archivedSig = '', archivedData = [];
+const archExpanded = new Set(); // project paths of the open groups; in memory only
+const projName = (p) => (p ? p.split('/').filter(Boolean).pop() ?? p : 'no project folder');
 function renderArchived(archived) {
   const sig = JSON.stringify(archived);
   if (sig === archivedSig) return; // the 2 s poll must not rebuild the rows: replaceChildren resets the scroll of the open list
   archivedSig = sig;
-  $('archivedList').replaceChildren(...archived.map((a) => {
-    const row = document.createElement('div');
-    const label = document.createElement('span');
-    label.append(a.name, Object.assign(document.createElement('small'), { textContent: `${a.project ?? 'no project folder'} · archived ${new Date(a.archivedAt).toLocaleString()}` }));
-    const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', style: 'border:1px solid var(--line);padding:6px 12px', onclick: async () => {
-      const r = await wsPost('/workspaces/restore', { id: a.id });
-      if (!r.ok) return toast(`restore failed: ${r.text}`);
-      $('archived').close();
-      switchTo(a.id);
-    } });
-    const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'danger', style: 'border:1px solid var(--line);padding:6px 12px', onclick: () => deleteArchivedUi(a) });
-    row.append(label, btn, del);
-    return row;
-  }));
+  archivedData = archived;
+  drawArchived();
+}
+function drawArchived() {
+  const list = $('archivedList'), q = $('archSearch').value.trim().toLowerCase(), top = list.scrollTop;
+  $('archived').classList.toggle('searching', !!q);
+  const groups = new Map();
+  for (const a of archivedData) {
+    const name = projName(a.project);
+    if (q && !a.name.toLowerCase().includes(q) && !name.toLowerCase().includes(q)) continue;
+    if (!groups.has(a.project ?? '')) groups.set(a.project ?? '', []);
+    groups.get(a.project ?? '').push(a);
+  }
+  const newest = (items) => items.reduce((m, a) => (a.archivedAt > m ? a.archivedAt : m), '');
+  const nodes = [...groups].sort((x, y) => newest(y[1]).localeCompare(newest(x[1])) || projName(x[0]).localeCompare(projName(y[0])) || x[0].localeCompare(y[0])).map(([path, items]) => {
+    const open = !!q || archExpanded.has(path), name = projName(path);
+    const head = Object.assign(document.createElement('button'), { type: 'button', className: 'agh', title: path || name });
+    head.setAttribute('aria-expanded', open);
+    if (q) head.setAttribute('aria-disabled', 'true'); // a search shows every match open, so the header does not toggle
+    head.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+    head.append(Object.assign(document.createElement('span'), { className: 'agn', textContent: name }), Object.assign(document.createElement('span'), { className: 'agc', textContent: items.length }));
+    const body = Object.assign(document.createElement('div'), { className: 'agb', hidden: !open });
+    head.onclick = () => {
+      if ($('archSearch').value.trim()) return; // a search shows every match open
+      const now = !archExpanded.has(path);
+      now ? archExpanded.add(path) : archExpanded.delete(path);
+      head.setAttribute('aria-expanded', now); body.hidden = !now;
+    };
+    body.append(...items.sort((x, y) => y.archivedAt.localeCompare(x.archivedAt)).map((a) => {
+      const row = Object.assign(document.createElement('div'), { className: 'ari' });
+      const when = new Date(a.archivedAt).toLocaleString();
+      const label = Object.assign(document.createElement('span'), { className: 'arn', textContent: a.name, title: a.name });
+      const date = Object.assign(document.createElement('span'), { className: 'ard', textContent: when, title: `archived ${when}` });
+      const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', style: 'border:1px solid var(--line);padding:6px 12px', onclick: async () => {
+        const r = await wsPost('/workspaces/restore', { id: a.id });
+        if (!r.ok) return toast(`restore failed: ${r.text}`);
+        $('archived').close();
+        switchTo(a.id);
+      } });
+      const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'danger', style: 'border:1px solid var(--line);padding:6px 12px', onclick: () => deleteArchivedUi(a) });
+      row.append(label, date, btn, del);
+      return row;
+    }));
+    const g = Object.assign(document.createElement('div'), { className: 'ag' });
+    g.append(head, body);
+    return g;
+  });
+  if (!nodes.length && q) nodes.push(Object.assign(document.createElement('div'), { className: 'are', textContent: `No archived workspace matches "${$('archSearch').value.trim()}".` }));
+  list.replaceChildren(...nodes);
+  list.scrollTop = top;
+}
+$('archSearch').oninput = drawArchived;
+function openArchived() { // a query from the last visit must not hide rows
+  $('archSearch').value = '';
+  drawArchived();
+  $('archived').showModal();
 }
 
 function switchTo(id) {
@@ -1604,7 +1661,7 @@ $('wsProject').addEventListener('input', async () => {
   hintNotes();
 });
 $('emptyNew').onclick = openNewWs;
-$('emptyArchive').onclick = () => $('archived').showModal();
+$('emptyArchive').onclick = openArchived;
 $('newwsForm').onsubmit = async (ev) => {
   if (ev.submitter?.value !== 'ok') return;
   const c = ceilText($('wsCeil').value);

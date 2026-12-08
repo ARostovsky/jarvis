@@ -48,13 +48,13 @@ test('files git ignores move with the archive, come back on restore, and are nam
   expect(readFileSync(join(DATA, 'archive', ws, 'parked-ignored', agent.id, '.env'), 'utf8')).toBe('SECRET=1');
 
   // The delete-forever dialog lists them; cancel it.
-  const row = page.locator('#archivedList div').filter({ hasText: name });
-  await openArchive(page);
+  const row = page.locator('#archivedList .ari').filter({ hasText: name });
+  await openArchive(page, name);
   await row.getByRole('button', { name: 'DELETE' }).click();
   await expect(page.locator('#choiceText')).toContainText(`files ignored by git, parked from agent workdirs:\n  ${agent.id}: .env`);
   await buttons(page).filter({ hasText: 'CANCEL' }).click();
 
-  await openArchive(page);
+  await openArchive(page, name);
   await row.getByRole('button', { name: 'RESTORE' }).click();
   await expect(tab(page, name)).toHaveClass('active');
   expect(readFileSync(join(agent.cwd, '.env'), 'utf8')).toBe('SECRET=1');

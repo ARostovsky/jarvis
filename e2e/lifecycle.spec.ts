@@ -4,7 +4,7 @@ import { test, expect, tab, uniq, createWs, openArchive } from './helpers.ts';
 test.describe.configure({ mode: 'serial' });
 
 const name = uniq('life'), renamed = uniq('ren');
-const archivedRow = (page: import('@playwright/test').Page, n: string) => page.locator('#archivedList div').filter({ hasText: n });
+const archivedRow = (page: import('@playwright/test').Page, n: string) => page.locator('#archivedList .ari').filter({ hasText: n });
 
 test('create through the dialog', async ({ page }) => {
   await page.goto('/');
@@ -48,7 +48,7 @@ test('archive moves it from the tabs to the archive', async ({ page }) => {
 
 test('restore brings it back and opens it', async ({ page }) => {
   await page.goto('/');
-  await openArchive(page);
+  await openArchive(page, renamed);
   await archivedRow(page, renamed).getByRole('button', { name: 'RESTORE' }).click();
   await expect(tab(page, renamed)).toHaveClass('active');
   await expect(archivedRow(page, renamed)).toHaveCount(0);
@@ -63,7 +63,7 @@ test('delete from the archive needs the right name', async ({ page }) => {
   await expect(archivedRow(page, renamed)).toHaveCount(1);
 
   const del = async (typed: string) => {
-    await openArchive(page);
+    await openArchive(page, renamed);
     await archivedRow(page, renamed).getByRole('button', { name: 'DELETE' }).click();
     page.once('dialog', (d) => { expect(d.message()).toContain(renamed); void d.accept(typed); });
     await page.locator('#choiceButtons button', { hasText: 'DELETE FOREVER' }).click();

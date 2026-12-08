@@ -19,8 +19,8 @@ test('archiving moves the notes folder, names the open items, and restore brings
   expect(readFileSync(join(archived, 'open-items.md'), 'utf8')).toContain('second');
   expect(readFileSync(join(notes, 'workspaces', 'index.md'), 'utf8')).not.toContain(ws);
 
-  await openArchive(page);
-  await page.locator('#archivedList div').filter({ hasText: name }).getByRole('button', { name: 'RESTORE' }).click();
+  await openArchive(page, name);
+  await page.locator('#archivedList .ari').filter({ hasText: name }).getByRole('button', { name: 'RESTORE' }).click();
   await expect(tab(page, name)).toHaveClass('active');
   expect(readFileSync(join(dir, 'open-items.md'), 'utf8')).toContain('second');
   expect(existsSync(archived)).toBe(false);
