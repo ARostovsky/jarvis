@@ -56,6 +56,23 @@ for (const id of ['jobSourceDetails']) {
   });
 }
 
+test('archived list: a /workspaces poll keeps the rows and the scroll position', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await page.goto('/');
+  await page.waitForFunction('archivedSig !== ""'); // renderArchived ran once, so its signature is set (a response only says the headers arrived)
+  await page.evaluate(() => {
+    const list = document.getElementById('archivedList')!;
+    list.innerHTML = Array.from({ length: 150 }, (_, i) => `<div>row ${i}</div>`).join('');
+    (document.getElementById('archived') as HTMLDialogElement).showModal();
+    list.scrollTop = list.scrollHeight;
+  });
+  const before = await page.evaluate(() => document.getElementById('archivedList')!.scrollTop);
+  expect(before).toBeGreaterThan(0); // a list that cannot scroll would pass trivially
+  await page.waitForResponse((r) => r.url().endsWith('/workspaces')); // the next 2 s poll
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => document.getElementById('archivedList')!.scrollTop)).toBe(before);
+});
+
 for (const id of ['archived', 'job-sources', 'connections']) {
   test(`dialog ${id}: the X stays in view while a long body scrolls, and closes the dialog`, async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 });
@@ -65,7 +82,7 @@ for (const id of ['archived', 'job-sources', 'connections']) {
       list.innerHTML = Array.from({ length: 150 }, (_, i) => `<div>row ${i}</div>`).join('');
       (document.getElementById(d) as HTMLDialogElement).showModal();
       list.scrollTop = list.scrollHeight;
-      return list.scrollTop; // in the same task as the rows: a poll of /workspaces redraws the archived list and cannot empty it in between
+      return list.scrollTop; // in the same task as the rows: the list is filled and measured in one task, so no poll can run in between
     }, id);
     const dlg = page.locator(`#${id}`), x = dlg.getByRole('button', { name: 'Close' });
     await expect(dlg.locator('button', { hasText: /^CLOSE$/ })).toHaveCount(0);
