@@ -7,6 +7,7 @@ import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
+import { DATA_DIR, isServed, fallbackRoots, shareBase, unshareBase } from './local-file.ts';
 import { atResult, resetLimit, resetSeed, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome, setProbe } from './health.ts';
 import { slugOf, idSuffix, journalKey, uniqueSuffix } from './slug.ts';
@@ -61,7 +62,7 @@ export type WorkspaceMeta = { id: string; name: string; project?: string; notes?
 export type AskReply = { answers?: Record<string, string>; annotations?: Record<string, { preview?: string; notes?: string }> };
 
 // All runtime data lives outside the repo, in the XDG data dir.
-const DATA = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'jarvis');
+const DATA = DATA_DIR;
 const WORKTREES = join(DATA, 'worktrees');
 const REGISTRY = join(DATA, 'workspaces.json');
 const ARCHIVE = join(DATA, 'archive');
@@ -660,11 +661,25 @@ export function ceilingInput(v: unknown): number | undefined {
   return n;
 }
 
+// The runtime line behind the arbiter prompt's rule on screenshots and mockups. Preferred folder: in the notes (kept after the workspace is archived or deleted; notes are committed to git, so large images add to that repo); else, or when the file policy would not serve that, the workspace data dir; else a folder jarvis-<id> in a served root outside ~/Documents and /tmp, only when that is served too. `folders` is in that order.
+export function sharedPrompt(id: string, ...folders: string[]) {
+  const links = 'the user opens its files through the links in the chat';
+  const hit = folders.find(isServed);
+  if (hit) return `\nYour workspace shared folder: ${hit}/ (served; agents create it with mkdir -p); ${links}.`;
+  const fb = fallbackRoots().map((r) => join(r, `jarvis-${id}`)).find(isServed);
+  return fb ? `\nYour workspace shared folder ${folders[0]}/ is not served. Use ${fb}/ instead (agents create it with mkdir -p); ${links}.` : `\nNo served folder exists for your workspace shared folder, so chat links cannot open screenshots or mockups: have agents save them in their worktree and tell the user the path.`;
+}
+// Registers the workspaces folders of a notes folder (and its archive) for the shared folder exemption of /local-file.
+const shareNotes = (notes: string) => { shareBase(join(notes, 'workspaces')); shareBase(join(notes, 'workspaces', '_archive')); };
+const unshareNotes = (notes: string) => { unshareBase(join(notes, 'workspaces')); unshareBase(join(notes, 'workspaces', '_archive')); };
+// Drops the shared folder exemption of a notes folder that no live or archived workspace uses any more.
+const dropUnusedNotes = (notes?: string) => { if (notes && ![...workspaces.values()].some((x) => x.meta.notes === notes) && !listArchived().some((m) => m.notes === notes)) unshareNotes(notes); };
+
 export const ARBITER_PROMPT = `You are Jarvis, the coordinator (your agent id is arbiter). You do not write code yourself: you split the user's goal into tasks, spawn coding agents with spawn_agent, pass context between them with send_to_agent, and report back to the user.
 Never run shell commands, edit or create project files, or solve a task yourself, even a small one or one that only needs waiting or polling: spawn an agent or message the one that has it. Your own Bash, Edit and Write are only for the project notes, when you have them. Even when the goal says nothing about agents, delegate it.
 Agents see only what you send them, so give self-contained instructions with paths and acceptance criteria.
 Files for the user: write each file they may open (also from agent reports) as its full absolute path in backticks, one per line; never relative paths or place descriptions.
-A file outside the served roots: have an agent copy it into ~/Documents/jarvis-shared/ (never overwrite, add a suffix) and link the copy.
+Screenshots and mockups for the user (UI screenshots, design mocks) are saved by agents into the shared folder named below, never into ~/Documents. Put that absolute path into every task that produces screenshots or mockups. A file outside the served roots: have an agent copy it there too (never overwrite, add a suffix) and link the copy; if no served folder is named below, give the user its path instead.
 When an agent finishes you get a message starting with "[agent <id> finished". Route on its VERDICT line. On verified (and the body agrees), move on. On partial, send the missing items to the same agent with send_to_agent; do not spawn a new one. Send at most 2 follow-ups for the same partial result to one agent; if it is still not verified after that, treat it as failed, get advice with the skill "jarvis-skills:counsel", then decide; escalate to the user only if the decision is theirs. On failed, read_agent only if the reason is unclear or the report is TRUNCATED, then re-plan. Every task you send needs testable acceptance criteria. A line "[server gate FAILED ... downgraded ...]" at the end of a report overrides the agent's VERDICT line: treat the report as partial or failed, never as verified. Agents already start their final report with the VERDICT line; do not ask for a report format or a VERDICT line in your task texts.
 Size the process to the task. A small or clear task (one area, a few files) goes straight to one agent. For a large or unclear goal, first spawn one planner agent that writes the task list with acceptance criteria, then spawn from that list.
 For facts several agents need (interfaces, decisions, conventions) use board_post with the recipients instead of repeating them in every send_to_agent.
@@ -708,6 +723,9 @@ export function capReport(id: string, text: string) {
 export type Workspace = ReturnType<typeof createWorkspace>;
 
 export function createWorkspace(meta: WorkspaceMeta) {
+  shareBase(join(DATA, 'workspaces'));
+  shareBase(join(DATA, 'archive')); // the data folder of an archived workspace
+  if (meta.notes) shareNotes(meta.notes);
   const dir = join(DATA, 'workspaces', meta.id);
   const LOG = join(dir, 'events.jsonl');
   // The SDK needs some cwd; the arbiter doesn't work on code, so it gets its own empty home.
@@ -1810,7 +1828,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const notes = !meta.notes ? '' : a.id === ARBITER
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
+    const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       // Each agent gets its own browser: isolated, so parallel agents don't fight over one profile dir.
@@ -2054,6 +2073,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     syncOpenItems,
     refreshOpenItems: () => openItems?.refresh(),
     // Folders chat file paths resolve against, in order: the repo, the notes folder of this workspace, the notes root, the agents' worktrees.
+    arbiterPrompt: () => (agentOptions({ id: ARBITER } as Agent).systemPrompt as { append: string }).append,
     fileBases: () => [meta.project, meta.notes && workspaceDir(meta as { id: string; notes: string }), meta.notes, ...[...agents.values()].filter((a) => a.repo).map((a) => a.cwd)].filter((x): x is string => !!x),
     proposals: () => [...proposals.values()],
     systemNote,
@@ -2246,11 +2266,14 @@ export function setWorkspaceNotes(id: string, notes?: string) {
     prepareNotes(folder);
     const created = ensureWorkspaceNotes({ ...w.meta, notes: folder }).created; // before the assignment: a refused folder must not stay in meta
     if (!w.meta.notes) w.markNotesTold(); // a re-saved folder of a workspace from before the layout keeps its pending notice
+    const old = w.meta.notes;
     w.meta.notes = folder;
+    shareNotes(folder);
+    if (old !== folder) dropUnusedNotes(old);
     for (const f of created) notesWritten(folder, w.meta.id, f);
     refreshIndex(folder, w.meta.id);
     touchRecent({ notes: folder });
-  } else delete w.meta.notes;
+  } else { const old = w.meta.notes; delete w.meta.notes; dropUnusedNotes(old); }
   w.syncOpenItems();
   saveRegistry();
 }
@@ -2426,6 +2449,7 @@ export function loadWorkspaces() {
   mkdirSync(DATA, { recursive: true });
   const metas: WorkspaceMeta[] = existsSync(REGISTRY) ? readJson(REGISTRY) : [];
   for (const m of metas) workspaces.set(m.id, createWorkspace(legacyMeta(m)));
+  for (const m of listArchived()) if (m.notes) shareNotes(m.notes); // links to <notes>/workspaces/_archive/<id>/shared/
   // Workspaces archived before archiving moved the notes folder.
   for (const m of migrateArchivedNotes(listArchived(), (id) => workspaces.has(id))) afterNotesMove(m);
 }
