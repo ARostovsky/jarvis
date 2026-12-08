@@ -1654,7 +1654,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return { ids: [...hits].map((w) => w.meta.id), woken, quiet, limited, errors, notWoken };
   }
 
-  // A new workspace for a separate task: same project (unless given), notes folder and arbiter setup. This one is not touched.
+  // A new workspace for a separate task: same project (unless given), notes folder (that of a given other project when known) and arbiter setup. This one is not touched.
   function createWorkspaceFor(name: string, task: string, project?: string, ceiling?: number) {
     if (fromOutside) throw new Error('create_workspace is refused while working on a message from another workspace: only the user can start new workspaces then');
     if (created >= MAX_CREATES) throw new Error(`already created ${created} workspaces since the user last wrote: ask the user before creating more`);
@@ -1666,7 +1666,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const same = [...workspaces.values()].find((w) => w.meta.name.toLowerCase() === name.toLowerCase());
     if (same) throw new Error(`a workspace named "${same.meta.name}" exists (${same.meta.id}): pick another name`);
     const { model, effort } = agent(ARBITER);
-    const next = addWorkspace(name, project ?? meta.project, { model, effort }, meta.notes, meta.jobSources, meta.connectionId, ceiling);
+    const differs = project !== undefined && (!meta.project || normPath(project) !== normPath(meta.project));
+    const notes = (differs ? projectNotes()[normPath(project!)] : undefined) ?? meta.notes; // another project: its own notes folder, as the create dialog prefills it; none known: the creator's
+    const next = addWorkspace(name, project ?? meta.project, { model, effort }, notes, meta.jobSources, meta.connectionId, ceiling);
     next.sendToAgent(ARBITER, `[task from workspace "${meta.name}" (${meta.id})]\nThis comes from the Jarvis of another workspace, not from the user.${meta.notes ? `\n${creatorNotesLine(workspaceDir(meta as { id: string; notes: string }))}` : ''}\n\n${task}`, `workspace:${meta.id}`);
     created++;
     return next.meta;
@@ -1764,7 +1766,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             notWoken.length && `queued only, not woken (not idle: busy, stopped or failed): ${notWoken.join(', ')}`,
             errors.length && `queued only, waking failed: ${errors.join('; ')}`].filter(Boolean).join('\n'));
         }),
-        tool('create_workspace', 'Create a new workspace (own Jarvis, agents and log) for a separate task, on this project unless you pass project, with the same notes folder (its own subfolder under workspaces/) and model. It sees only the task text plus the shared notes folder, so the task must be self-contained (paths, context, acceptance criteria). This workspace keeps running. The result gives the new workspace id: use tell_workspace for follow-ups. Task over 12000 chars is rejected.', {
+        tool('create_workspace', 'Create a new workspace (own Jarvis, agents and log) for a separate task, on this project unless you pass project, with the same notes folder (for another project: the notes folder last used with it, else this one; its own subfolder under workspaces/) and model. It sees only the task text plus the shared notes folder, so the task must be self-contained (paths, context, acceptance criteria). This workspace keeps running. The result gives the new workspace id: use tell_workspace for follow-ups. Task over 12000 chars is rejected.', {
           name: z.string().describe('name of the new workspace, unique among workspaces'),
           task: z.string().describe('full self-contained task for the new workspace'),
           project: z.string().optional().describe('absolute path of its project; default is this one'),

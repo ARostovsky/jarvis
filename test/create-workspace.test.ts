@@ -54,6 +54,17 @@ test('success: same project, notes and arbiter setup, task reaches the new arbit
   assert.equal(old.summary().running, 1); // the old workspace's agent still runs
 });
 
+test('another project gets its mapped notes folder, the same project and an unmapped one keep the creator\'s', async () => {
+  const [pa, pb, pc, na, nb] = ['pa', 'pb', 'pc', 'na', 'nb'].map((d) => join(tmp, d));
+  for (const d of [pa, pb, pc]) mkdirSync(d);
+  addWorkspace('mapped b', pb, {}, nb); // makes nb the notes folder of project pb
+  const a = addWorkspace('creator a', pa, {}, na);
+  const notesOf = async (name: string, project?: string) => { await create(a, { name, task: 't', ...(project && { project }) }); return [...workspaces.values()].find((w) => w.meta.name === name)!.meta.notes; };
+  assert.equal(await notesOf('to b', pb), resolve(nb));
+  assert.equal(await notesOf('to a', pa), resolve(na));
+  assert.equal(await notesOf('to c', pc), resolve(na));
+});
+
 test('refuses a relative project and leaves no workspace', async () => {
   const w = addWorkspace('rel');
   const count = workspaces.size;

@@ -27,7 +27,7 @@ Set the folder in the **+** (New workspace) dialog, or later in the tab's right-
 
 **Project and notes pairing.** The dialog remembers the pair. `GET /recent` lists the project and notes folders used before (newest first, existing ones only), and `projectNotes`, the notes folder of the newest live or archived workspace per project (by folder mtime). When you pick or type a project, the notes field is prefilled from it, with the hint `from previous workspace`, if the field is empty or still holds that earlier prefill. A value you typed is never overwritten; a project without history clears a prefill the dialog made itself. With `?project=` the server normalizes the typed path (resolved, symlinks followed) and answers `projectNote` (`''` for no history); the dialog asks on each edit of the project field. A pair whose notes folder is the project folder is left out. The list is read when the dialog opens and is seeded once from existing workspaces. It is stored in `recent.json` in the data dir.
 
-A workspace started by `create_workspace` gets the same project and notes folder (unless another project is given); see [USAGE.md](USAGE.md).
+A workspace started by `create_workspace` gets the same project and notes folder; for another project it gets the notes folder last used with that project (the map of the create dialog), else the creator's; see [USAGE.md](USAGE.md).
 
 ## Layout
 
