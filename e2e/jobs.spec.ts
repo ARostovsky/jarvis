@@ -146,6 +146,35 @@ test('watch_jobs pins the jobs panel above the chat, a failure gives one batched
   expect(jobsMsgs(p.ws).length).toBe(1); // no repeat for an unchanged state
 });
 
+test('rows whose ids share a long prefix: labels stay visible, the id is whole in the DOM and CSS cuts it at the end when the column is narrow', async ({ page }) => {
+  const p = await setup(page);
+  const ids = ['evalx-ijpl-73459-20261208-171906-dfab', 'evalx-ijpl-73459-20261208-171928-bcc1', 'evalx-ijpl-73459-20261208-171950-a01e', 'evalx-ijpl-73459-20261208-172011-9f3d', 'evalx-ijpl-73459-20261208-172033-c7b2'];
+  for (const id of ids) p.set(id, { state: 'running', link: `https://example.test/run/${id}` });
+  const labels = Object.fromEntries(ids.map((id, i) => [id, `Fable 5.2 k${i}`]));
+  await watch(page, p.ws, p.name, ids, labels);
+  const texts: string[] = [];
+  for (const id of ids) {
+    const r = row(page, p.name, id), a = r.locator('.l2 a');
+    await expect(r.locator('.lab')).toHaveText(labels[id]);
+    await expect(a).toHaveText(id); // no cut in JS
+    await expect(a).toHaveAttribute('title', id);
+    await expect(a).toHaveCSS('text-overflow', 'ellipsis');
+    texts.push(await r.locator('.lab').innerText());
+  }
+  expect(new Set(texts).size).toBe(ids.length);
+  const a = row(page, p.name, ids[0]).locator('.l2 a');
+  const cut = () => a.evaluate((el) => el.scrollWidth > el.clientWidth);
+  const widen = async (dx: number) => { const g = (await page.locator('#pgrip').boundingBox())!, y = g.y + g.height / 2, x = g.x + g.width / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - dx, y, { steps: 5 }); await page.mouse.up(); };
+  expect(await cut()).toBe(false); // the default 440px panel: one line per id, it fits
+  await widen(700);
+  await expect(page.locator('#panels')).toHaveCSS('display', 'flex');
+  await expect.poll(async () => (await page.locator('#panels').boundingBox())!.width).toBeGreaterThan(640); // widened: the columns layout
+  expect(await cut()).toBe(false); // the whole id shows
+  await jobsBlock(page).locator('.pn-body').evaluate((el) => el.style.setProperty('--col-id', '80px')); // as dragged by the column handle
+  expect(await cut()).toBe(true);
+  await expect(a).toHaveText(ids[0]);
+});
+
 test('a failing job source makes the rows stale with the error and keeps them', async ({ page }) => {
   const p = await setup(page);
   p.set('ok-1', { state: 'running' });

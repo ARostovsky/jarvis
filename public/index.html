@@ -328,6 +328,7 @@
   .jr .x:hover, .jr .x:focus-visible { opacity: 1; background: rgba(255, 90, 90, .16); box-shadow: inset 0 0 0 1px var(--red); }
   .jr:not(:hover):not(:focus-within) .x:not(:hover) { opacity: .35; }
   .jr .l2 a { color: var(--cyan); }
+  .jr .l2 > a, .jr .l2 > .id { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the whole id; only a narrow line or column cuts it, at the end */
   .jr .det { min-width: 0; overflow-wrap: anywhere; }
   .jr.st-failed .det, .jr .err { color: var(--red); }
   .jr .prog { display: inline-flex; align-items: center; align-self: center; gap: 6px; white-space: nowrap; overflow: hidden; } /* bar and count wrap together; in a grid column the bar takes whatever width the column has (96px when the column is as wide as its content: its width is the size the column grows and shrinks from), the count stays at the right edge */
@@ -2123,7 +2124,7 @@ function jobRow(r, o) {
   const li = h('li', `jr st-${state}${o.stale ? ' stale' : ''}${o.hot ? ' hot' : ''}${rowSeen.get(o.key)?.fresh && Date.now() - t < 1500 ? ' chg' : ''}`);
   li.dataset.key = o.key; li.draggable = true;
   li.title = [state, Date.parse(r.startedAt) ? `started ${fmtTs(Date.parse(r.startedAt))}` : ''].filter(Boolean).join(' · ');
-  const sid = r.id.length > 12 ? r.id.slice(0, 8) : r.id; // the id shows once: under the label, or as the label when there is none
+  const sid = r.id; // the id shows once: under the label, or as the label when there is none; CSS cuts it with an ellipsis at the end of a narrow column
   let idEl;
   if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', '', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
   else idEl = h('span', 'id', sid);
