@@ -46,7 +46,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 - **Live map** of Jarvis and its agents, one tab per workspace.
 - **Safe by default.** Every agent works in its own git worktree; you review and merge; nothing is lost silently.
 - **Approvals, costs, teams.** ALLOW / DENY cards only when needed; cost per agent and workspace; leads hire helpers.
-- **Notes folder, open items, pipelines, jobs panel.** Shared markdown notes, specs-driven pipelines, long jobs polled without tokens.
+- **Notes folder, open items, pipelines, jobs panel.** Shared markdown notes, specs-driven pipelines, long jobs polled without tokens. Screenshots and mockups for you land in the workspace's `shared/` folder, linked in chat.
 - **Connections.** Your Anthropic login or a company gateway such as LiteLLM, per workspace.
 - **Voice input** (optional, off by default). Push-to-talk with a local Whisper model. [Details](docs/VOICE.md)
 - **Telegram** (optional, off by default). Talk to Jarvis from your phone, a topic per workspace. [Details](docs/TELEGRAM.md)

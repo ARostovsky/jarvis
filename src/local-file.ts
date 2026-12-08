@@ -3,10 +3,12 @@
 import { realpathSync, statSync, readFileSync, openSync, fstatSync, closeSync, constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, sep, extname, isAbsolute } from 'node:path';
+import { join, sep, extname, isAbsolute, basename, dirname } from 'node:path';
 
 const home = homedir();
-export const DEFAULT_ROOTS = ['/tmp', ...['Pictures', 'Downloads', 'Documents', '.local/share/jarvis', 'IdeaProjects'].map((d) => join(home, d))];
+// Runtime data of Jarvis: the XDG data dir (the one place agents.ts takes its DATA from).
+export const DATA_DIR = join(process.env.XDG_DATA_HOME || join(home, '.local', 'share'), 'jarvis');
+export const DEFAULT_ROOTS = ['/tmp', ...['Pictures', 'Downloads', 'Documents'].map((d) => join(home, d)), DATA_DIR, join(home, 'IdeaProjects')];
 // Active types: the system viewer would run their scripts as a file:// page, so they are only shown in the browser tab (html as text, svg sandboxed), never handed to xdg-open.
 const VIEW_ONLY = new Set(['.html', '.htm', '.xhtml', '.svg']);
 export const MAX_BYTES = 20 * 1024 * 1024;
@@ -18,6 +20,40 @@ const SECRET = /secret|passw|credential|token|private|id_(rsa|dsa|ecdsa|ed25519)
 // JARVIS_FILE_ROOTS (colon-separated) replaces the default list. Read per call so tests can set it.
 const roots = () => (process.env.JARVIS_FILE_ROOTS?.split(':').filter(Boolean) ?? DEFAULT_ROOTS).flatMap((r) => { try { return [realpathSync(r)]; } catch { return []; } });
 
+const tmpReal = (() => { try { return realpathSync('/tmp'); } catch { return '/tmp'; } })();
+// Served roots a shared folder may fall back to: not ~/Documents, not /tmp (world-readable, wiped on reboot).
+export const fallbackRoots = () => { const docs = join(home, 'Documents'); return roots().filter((r) => r !== docs && !r.startsWith(docs + sep) && r !== tmpReal); };
+
+// The `workspaces` folders (data dir, notes roots) whose <id>/shared/ folders are served although the id, taken from the workspace name, may look secret (e.g. "Token refresh").
+const sharedBases = new Set<string>();
+export const shareBase = (workspacesDir: string) => void sharedBases.add(workspacesDir);
+export const unshareBase = (workspacesDir: string) => void sharedBases.delete(workspacesDir);
+
+// The segment rule below a root, for allowed() and isServed(): a dot segment or a secret-looking one denies. Only in <base>/<id>/shared/ is the id exempt from the secret check (never from the dot check).
+function blocked(real: string, root: string): boolean {
+  const parts = real.slice(root.length).split(sep);
+  let idAt = -1;
+  for (const b of sharedBases) {
+    try {
+      const rb = realpathSync(b);
+      if (!real.startsWith(rb + sep) || !rb.startsWith(root)) continue;
+      const k = rb.slice(root.length).split(sep).length;
+      if (parts[k + 1] === 'shared') idAt = k;
+    } catch {}
+  }
+  return parts.some((s, k) => s.startsWith('.') || (k !== idAt && SECRET.test(s)));
+}
+
+// True when files in a folder (that may not exist yet) would be served: it lies inside a root and no segment is denied.
+export function isServed(path: string): boolean {
+  let p = path, rest = '', full = '';
+  for (;;) {
+    try { full = join(realpathSync(p), rest); break; } catch { if (dirname(p) === p) return false; rest = join(basename(p), rest); p = dirname(p); }
+  }
+  const root = roots().find((r) => full === r || full.startsWith(r === '/' ? r : r + sep));
+  return !!root && !blocked(full, root);
+}
+
 // The one policy for serving and opening: the real path and its type, or undefined.
 function allowed(path: string): { real: string; type: string; dev: number; ino: number } | undefined {
   if (!path.startsWith('/') || path.includes('\0') || path.split('/').includes('..')) return;
@@ -28,7 +64,7 @@ function allowed(path: string): { real: string; type: string; dev: number; ino: 
     const root = roots().find((r) => real.startsWith(r === '/' ? r : r + sep));
     if (!root) return;
     // Any dot or secret-looking segment below the root denies (.git, .ssh, .env, ...); the root itself may live in a dot folder.
-    if (real.slice(root.length).split(sep).some((s) => s.startsWith('.') || SECRET.test(s))) return;
+    if (blocked(real, root)) return;
     const st = statSync(real);
     if (!st.isFile() || st.size > MAX_BYTES) return;
     const realType = TYPES[extname(real).toLowerCase()]; // a link named x.png to x.sh must not pass
