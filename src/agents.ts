@@ -1271,9 +1271,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
       const branch = branchOf(a), tip = git(a.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).trim();
       if (checkedTip.get(a.id) === tip) return;
       checkedTip.set(a.id, tip);
+      if (a.base && !hasChanges(a.cwd, a.base, wtGit(a), branch)) return; // read-only agent: a trial merge would only show drift of the base
+      const own = a.base ? new Set(git(a.repo, 'diff', '--name-only', a.base, tip).split('\n').filter(Boolean)) : undefined; // only files the agent changed
       const live = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && x.status !== 'stopped' && hasBranch(a.repo!, branchOf(x)));
       const names = new Map(live.map((x) => [branchOf(x), x.id]));
-      const found = conflictsOf(a.repo, branch, [...names.keys()]);
+      const found = conflictsOf(a.repo, branch, [...names.keys()]).map((c) => ({ ...c, paths: own ? c.paths.filter((p) => own.has(p)) : c.paths })).filter((c) => c.paths.length);
       const now = new Set(found.map((c) => [c.a, c.b].sort().join(' ')));
       for (const k of [...toldConflicts.keys()]) if (k.split(' ').includes(branch) && !now.has(k)) toldConflicts.delete(k); // resolved: a new conflict is news again
       for (const c of found) {

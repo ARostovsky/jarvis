@@ -39,3 +39,36 @@ test('Jarvis is told once when two agents commit conflicting changes, and not fo
   expect(g('log', '-1', '--format=%s', `jarvis/${agentOf('right').id}`)).toBe('g.txt'); // the tip moved, so the check ran
   expect(told()).toHaveLength(1);
 });
+
+test('a read-only agent is not told about conflicts caused by a moved base; one with its own conflicting change is', async ({ page }) => {
+  const repo = tmp('repo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'f.txt'), 'one\ntwo\nthree\n');
+  g('add', '.');
+  g('commit', '-qm', 'init');
+  const init = g('rev-parse', 'HEAD');
+  // Local main has an unpushed commit and origin/main moved on from init: the base is origin/main and any branch cut from local main is "ahead" of it.
+  writeFileSync(join(repo, 'f.txt'), 'one\nLOCAL\nthree\n');
+  g('commit', '-qam', 'local');
+  g('checkout', '-q', '--detach', init);
+  writeFileSync(join(repo, 'f.txt'), 'one\nREMOTE\nthree\n');
+  g('commit', '-qam', 'remote moves');
+  g('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  g('checkout', '-q', 'main');
+  const id = await createWs(page, uniq('conflict-ro'), { project: repo });
+  const spawn = (name: string, task: string) => say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`);
+  const told = () => events(id).filter((e) => e.type === 'routed' && e.to === 'arbiter' && String(e.text).startsWith('[merge conflict ahead]'));
+  const agentOf = (name: string) => events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
+  const done = (name: string) => events(id).some((e) => e.type === 'result' && e.agentId === agentOf(name)?.id);
+
+  expect((await spawn('reader', 'say read only')).ok()).toBe(true);
+  await expect.poll(() => done('reader')).toBe(true);
+  expect(told()).toHaveLength(0);
+
+  const edit = `bash printf 'one\\nMINE\\nthree\\n' > f.txt && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -qm mine`;
+  expect((await spawn('writer', `${edit}\nsay written`)).ok()).toBe(true);
+  await expect.poll(() => told().length).toBe(1);
+  expect(told()[0].text).toContain(`jarvis/${agentOf('writer').id}`);
+  expect(told()[0].text).not.toContain(`jarvis/${agentOf('reader').id}`);
+});
