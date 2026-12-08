@@ -1,5 +1,5 @@
 {
   "name": "jarvis-skills",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Procedures the Jarvis arbiter loads on demand instead of carrying them in its prompt."
 }
