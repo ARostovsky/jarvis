@@ -65,7 +65,6 @@ const DATA = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'
 const WORKTREES = join(DATA, 'worktrees');
 const REGISTRY = join(DATA, 'workspaces.json');
 const ARCHIVE = join(DATA, 'archive');
-const NOTES_GIT = join(DATA, 'notes-git');
 const RECENT = join(DATA, 'recent.json');
 const NOTES_OWNER = join(DATA, 'notes-owner.json');
 // Live-only events: replaying them after a restart would show stale typing or dead permission prompts.
@@ -330,22 +329,17 @@ export function workCommit(a: Agent): string {
   }
 }
 
-// Agents can write anything under notes, .git included, so the server's own git must never take hooks or config from there.
-// A folder Jarvis puts under git gets its git dir here instead (a .git file in the folder points to it, for the user's own git).
-const notesGitDir = (notes: string) => join(NOTES_GIT, createHash('sha256').update(notes).digest('hex').slice(0, 16));
+// Every notes folder is its own repo with a real .git inside it (a VCS root for the user's IDE): a parent repo, home included, never collects notes commits.
+// Agents can write that .git, so the server's git runs with hooks and fsmonitor off. shortcut: other repo config (filter drivers, include.path, gpg.program) is still read; move to a git dir outside the folder if agents must be fully untrusted.
+const NOTES_GIT_SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false'];
 
-// Git options for notes, or undefined when the only repo is one rooted in the folder itself (agents could have written it).
-function notesGit(notes: string): string[] | undefined {
-  const own = notesGitDir(notes);
-  if (existsSync(own)) return ['--git-dir', own, '--work-tree', notes];
-  if (existsSync(join(notes, '.git'))) return undefined;
-  // An enclosing repo, looked up from the parent so a .git planted in notes later is never used.
-  const up = (x: string) => git(dirname(notes), 'rev-parse', x).trim();
-  try {
-    return ['--git-dir', up('--absolute-git-dir'), '--work-tree', up('--show-toplevel')];
-  } catch {
-    return undefined;
-  }
+// Git options for notes. Runs a plain `git init` unless the folder is itself the toplevel of a repo (real paths compared).
+function notesGit(notes: string): string[] {
+  const real = realpathSync(notes);
+  let top = '';
+  try { top = realpathSync(git(notes, ...NOTES_GIT_SAFE, 'rev-parse', '--show-toplevel').trim()); } catch {} // no repo
+  if (top !== real) git(notes, 'init', '-q');
+  return NOTES_GIT_SAFE;
 }
 
 // git checks an embedded repo by running git status inside it, with that repo's own (agent-written) config, so commits leave them out.
@@ -353,16 +347,13 @@ function notesGit(notes: string): string[] | undefined {
 const embeddedRepos = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (!e.isDirectory() || e.name === '.git' ? [] : existsSync(join(dir, e.name, '.git')) ? [join(dir, e.name)] : embeddedRepos(join(dir, e.name))));
 
-// Creates the notes folder and gives it git history unless it already sits inside some repo (then that repo is used as it is).
+// Creates the notes folder and gives it its own git repo unless it has one (an enclosing repo is never used).
 // Home or a folder above it would give every agent write access to all of home and commit it: refused.
 export function prepareNotes(notes: string) {
   if (!relative(notes, homedir()).startsWith('..')) throw new Error(`notes folder must not be your home folder or contain it: ${notes}`);
   mkdirSync(notes, { recursive: true });
-  // init --separate-git-dir would move an existing .git, so a folder that has one is left alone.
-  if (existsSync(join(notes, '.git')) || notesGit(notes)) return;
   try {
-    mkdirSync(NOTES_GIT, { recursive: true });
-    git(notes, 'init', '--separate-git-dir', notesGitDir(notes));
+    notesGit(notes);
   } catch (e) {
     console.warn(`notes: git init failed in ${notes}: ${(e as Error).message}`);
   }
@@ -530,7 +521,6 @@ export function notesToolUse(notes: string, ws: string, arbiter: boolean, name: 
 export function commitNotes(notes: string, id: string, name: string) {
   try {
     const at = notesGit(notes);
-    if (!at) return void console.warn(`notes: not committing ${notes}: its git dir is inside the folder, where agents can plant hooks. To let Jarvis commit it, move the git dir out: mkdir -p ${NOTES_GIT} && git -C ${notes} init --separate-git-dir ${notesGitDir(notes)}`);
     // Also catches a stale session still writing the old name; a failure here must not block the commit.
     try { syncJournals(notes, { id, name }); } catch (e) { console.warn(`notes: cannot move journals in ${notes}: ${(e as Error).message}`); }
     const mine = [...notesOwner].filter(([f, o]) => o.ws === id && !relative(notes, f).startsWith('..')).map(([f]) => f);

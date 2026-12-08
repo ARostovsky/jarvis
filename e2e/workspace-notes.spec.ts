@@ -7,8 +7,6 @@ test.describe.configure({ mode: 'serial' });
 
 const name = uniq('notes');
 let id = '';
-const NOTES_GIT = join(DATA, 'notes-git');
-const gitDirs = () => (existsSync(NOTES_GIT) ? readdirSync(NOTES_GIT).sort() : []);
 
 // Context menu "Notes folder…" answered with `path` in the prompt.
 async function setNotes(page: import('@playwright/test').Page, path: string) {
@@ -19,18 +17,15 @@ async function setNotes(page: import('@playwright/test').Page, path: string) {
 const meta = async (page: import('@playwright/test').Page) =>
   (await (await page.request.get('/workspaces')).json()).workspaces.find((w: { id: string }) => w.id === id);
 
-test('setting a new empty folder gives it a .git file pointing outside', async ({ page }) => {
+test('setting a new empty folder gives it its own .git directory', async ({ page }) => {
   id = await createWs(page, name);
   const dir = join(tmp('notes'), 'fresh');
   await open(page, name);
   await setNotes(page, dir);
   await expect(tab(page, name)).toHaveAttribute('title', new RegExp(`notes ${dir}`));
   expect((await meta(page)).notes).toBe(dir);
-  expect(lstatSync(join(dir, '.git')).isFile()).toBe(true);
-  const m = /^gitdir: (.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'));
-  expect(m).not.toBeNull();
-  expect(dirname(m![1])).toBe(NOTES_GIT);
-  expect(existsSync(join(m![1], 'HEAD'))).toBe(true);
+  expect(lstatSync(join(dir, '.git')).isDirectory()).toBe(true);
+  expect(existsSync(join(dir, '.git', 'HEAD'))).toBe(true);
 });
 
 test('changing the folder replaces it', async ({ page }) => {
@@ -39,23 +34,22 @@ test('changing the folder replaces it', async ({ page }) => {
   await setNotes(page, dir);
   await expect(tab(page, name)).toHaveAttribute('title', new RegExp(`notes ${dir}`));
   expect((await meta(page)).notes).toBe(dir);
-  expect(lstatSync(join(dir, '.git')).isFile()).toBe(true);
+  expect(lstatSync(join(dir, '.git')).isDirectory()).toBe(true);
 });
 
 for (const [label, bad] of [['home', homedir()], ['a folder above home', dirname(homedir())]] as const) {
   test(`${label} is refused with a toast and nothing is created`, async ({ page }) => {
-    const before = { dirs: gitDirs(), notes: (await meta(page)).notes, homeGit: existsSync(join(homedir(), '.git')), aboveGit: existsSync(join(dirname(homedir()), '.git')) };
+    const before = { notes: (await meta(page)).notes, homeGit: existsSync(join(homedir(), '.git')), aboveGit: existsSync(join(dirname(homedir()), '.git')) };
     await open(page, name);
     await setNotes(page, bad);
     await expect(page.locator('#toast')).toContainText('notes failed');
     await expect(page.locator('#toast')).toContainText('must not be your home folder');
-    expect({ dirs: gitDirs(), notes: (await meta(page)).notes, homeGit: existsSync(join(homedir(), '.git')), aboveGit: existsSync(join(dirname(homedir()), '.git')) }).toEqual(before);
+    expect({ notes: (await meta(page)).notes, homeGit: existsSync(join(homedir(), '.git')), aboveGit: existsSync(join(dirname(homedir()), '.git')) }).toEqual(before);
   });
 }
 
 test('the new workspace dialog refuses home too, and creates no workspace', async ({ page }) => {
   const before = (await (await page.request.get('/workspaces')).json()).workspaces.length;
-  const dirs = gitDirs();
   await page.goto('/');
   await page.locator('#tabs button[title="New workspace"]').click();
   await page.fill('#wsName', uniq('badnotes'));
@@ -63,7 +57,6 @@ test('the new workspace dialog refuses home too, and creates no workspace', asyn
   await page.click('#newwsForm button[value=ok]');
   await expect(page.locator('#toast')).toContainText('create failed');
   expect((await (await page.request.get('/workspaces')).json()).workspaces.length).toBe(before);
-  expect(gitDirs()).toEqual(dirs);
 });
 
 test('the API refuses home with 400', async ({ page }) => {

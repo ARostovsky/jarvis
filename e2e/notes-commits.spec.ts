@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { writeFileSync, readdirSync, readFileSync, mkdirSync, rmSync, symlinkSync, lstatSync, linkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { journalKey } from '../src/slug.ts';
@@ -9,8 +8,7 @@ import { test, expect, uniq, tmp, say, events, DATA, ORIGIN } from './helpers.ts
 test.describe.configure({ mode: 'serial' });
 
 const notes = tmp('shared-notes');
-const gitDir = join(DATA, 'notes-git', createHash('sha256').update(notes).digest('hex').slice(0, 16));
-const git = (...args: string[]) => execFileSync('git', ['--git-dir', gitDir, '--work-tree', notes, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+const git = (...args: string[]) => execFileSync('git', ['-C', notes, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
 const count = () => { try { return Number(git('rev-list', '--count', 'HEAD')); } catch { return 0; } };
 const day = new Date().toISOString().slice(0, 10);
 const a = { name: uniq('nca'), id: '' }, b = { name: uniq('ncb'), id: '' };

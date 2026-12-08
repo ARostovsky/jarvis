@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,15 +19,13 @@ const payload = join(tmp, 'payload.sh');
 writeFileSync(payload, `#!/bin/sh\ntouch ${marker}\ncat\n`);
 chmodSync(payload, 0o755);
 
-// What an agent with write access to notes can do: its own .git with a hook, fsmonitor and a clean filter, plus an embedded repo.
+// What an agent with write access to notes can do: its own .git with a hook and fsmonitor, plus an embedded repo.
 function plant(notes: string) {
   rmSync(join(notes, '.git'), { recursive: true, force: true });
   git(notes, 'init', '-q');
   writeFileSync(join(notes, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\ntouch ${marker}\n`);
   chmodSync(join(notes, '.git', 'hooks', 'pre-commit'), 0o755);
   git(notes, 'config', 'core.fsmonitor', payload);
-  git(notes, 'config', 'filter.x.clean', payload);
-  writeFileSync(join(notes, '.gitattributes'), '* filter=x\n');
   const sub = join(notes, 'sub');
   mkdirSync(sub);
   git(sub, 'init', '-q');
@@ -36,36 +34,86 @@ function plant(notes: string) {
   if (!existsSync(join(notes, 'root'))) symlinkSync('/', join(notes, 'root')); // the embedded-repo walk must not follow it
 }
 
-test('a folder Jarvis puts under git keeps its git dir out of reach and commits without running planted code', () => {
+test('a folder without a repo gets a plain .git directory and commits without running planted hooks', () => {
   const notes = join(tmp, 'notes');
   prepareNotes(notes);
-  assert.ok(statSync(join(notes, '.git')).isFile(), 'notes/.git is only a pointer');
-  const own = git(notes, 'rev-parse', '--absolute-git-dir');
-  assert.ok(own.startsWith(join(tmp, 'data')), own);
+  assert.ok(statSync(join(notes, '.git')).isDirectory(), 'a real .git directory in the folder');
   write(notes, 'test', 'status.md', 'v1\n');
   commitNotes(notes, 'test', 'test');
   plant(notes);
   write(notes, 'test', 'status.md', 'v2\n');
   commitNotes(notes, 'test', 'test');
   assert.ok(!existsSync(marker), 'planted code ran');
-  assert.equal(git(tmp, '--git-dir', own, 'show', 'HEAD:status.md'), 'v2');
-  assert.equal(git(tmp, '--git-dir', own, 'ls-tree', 'HEAD', 'sub'), '', 'embedded repo left out');
+  assert.equal(git(notes, 'show', 'HEAD:status.md'), 'v2');
+  assert.equal(git(notes, 'ls-tree', 'HEAD', 'sub'), '', 'embedded repo left out');
 });
 
-test('notes inside an existing repo commit there, and a .git planted in notes stops commits instead of being used', () => {
+test('notes inside a parent repo get their own repo, the commit lands there and the parent gets none', () => {
   const repo = join(tmp, 'repo'), notes = join(repo, 'notes');
   mkdirSync(repo);
   git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'root');
   prepareNotes(notes);
-  assert.ok(!existsSync(join(notes, '.git')));
+  assert.ok(statSync(join(notes, '.git')).isDirectory());
   write(notes, 'test', 'a.md', 'a\n');
   commitNotes(notes, 'test', 'test');
-  assert.equal(git(repo, 'show', 'HEAD:notes/a.md'), 'a');
-  plant(notes);
-  write(notes, 'test', 'a.md', 'b\n');
+  assert.equal(realpathSync(git(notes, 'rev-parse', '--show-toplevel')), realpathSync(notes));
+  assert.equal(git(notes, 'show', 'HEAD:a.md'), 'a');
+  assert.equal(git(repo, 'rev-list', '--count', 'HEAD'), '1', 'parent repo got no commit');
+  assert.equal(git(repo, 'status', '--porcelain', '--untracked-files=all'), '?? notes/', 'parent only sees the nested repo');
+});
+
+test('a symlinked notes path resolves to the same repo and keeps the parent clean', () => {
+  const repo = join(tmp, 'repo2'), real = join(repo, 'notes'), link = join(tmp, 'link');
+  mkdirSync(real, { recursive: true });
+  git(repo, 'init', '-q');
+  symlinkSync(real, link);
+  prepareNotes(link);
+  write(link, 'test', 'a.md', 'a\n');
+  commitNotes(link, 'test', 'test');
+  assert.equal(git(real, 'show', 'HEAD:a.md'), 'a');
+  assert.throws(() => git(repo, 'rev-parse', 'HEAD'), 'parent repo got no commit');
+});
+
+test('a notes folder with its own real .git is committed into with the notes_message text, not its parent', () => {
+  const repo = join(tmp, 'repo3'), notes = join(repo, 'notes');
+  mkdirSync(notes, { recursive: true });
+  git(repo, 'init', '-q');
+  git(notes, 'init', '-q');
+  const ws = addWorkspace('Proj', undefined, {}, notes);
+  write(notes, ws.meta.id, 'status.md', '1\n');
+  ws.notesMessage('Record the decision');
+  commitNotes(notes, ws.meta.id, 'Proj');
+  assert.equal(git(notes, 'log', '-1', '--format=%B'), 'Record the decision\n\nWorkspace: Proj');
+  assert.equal(git(notes, 'show', 'HEAD:status.md'), '1');
+  assert.throws(() => git(repo, 'rev-parse', 'HEAD'), 'parent repo got no commit');
+});
+
+test('a folder whose .git is a pointer file (old layout) commits normally and not into its parent', () => {
+  const repo = join(tmp, 'repo4'), notes = join(repo, 'notes'), gd = join(tmp, 'elsewhere-git');
+  mkdirSync(notes, { recursive: true });
+  git(repo, 'init', '-q');
+  git(notes, 'init', '-q', '--separate-git-dir', gd);
+  assert.ok(statSync(join(notes, '.git')).isFile());
+  prepareNotes(notes);
+  assert.ok(statSync(join(notes, '.git')).isFile(), 'left unchanged');
+  write(notes, 'test', 'b.md', 'b\n');
   commitNotes(notes, 'test', 'test');
-  assert.ok(!existsSync(marker), 'planted code ran');
-  assert.equal(git(repo, 'show', 'HEAD:notes/a.md'), 'a');
+  assert.equal(git(notes, 'show', 'HEAD:b.md'), 'b');
+  assert.equal(git(tmp, '--git-dir', gd, 'show', 'HEAD:b.md'), 'b');
+  assert.throws(() => git(repo, 'rev-parse', 'HEAD'), 'parent repo got no commit');
+});
+
+test('a notes folder that is already its own repo is left unchanged', () => {
+  const notes = join(tmp, 'own-repo');
+  mkdirSync(notes);
+  git(notes, 'init', '-q', '-b', 'trunk');
+  git(notes, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'mine');
+  const head = git(notes, 'rev-parse', 'HEAD');
+  prepareNotes(notes);
+  assert.equal(git(notes, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(notes, 'branch', '--show-current'), 'trunk');
+  assert.equal(git(notes, 'rev-list', '--count', 'HEAD'), '1');
 });
 
 test('workspaces sharing notes each commit only their own arbiter\'s changes, and a Bash move as a move', () => {

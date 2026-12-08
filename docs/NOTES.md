@@ -95,7 +95,7 @@ Jarvis commits the notes folder after each arbiter turn (a sub-agent finishing t
 
 ## Sharing one folder between workspaces
 
-**Git safety.** Agents can write anything under the notes folder, `.git` included, so the server's own git never takes hooks or config from inside it (hooks, `core.fsmonitor`, filter drivers, `gpg.program` and `include.path` there would run in the server process, past the permission classifier). `notesGit()` picks the repo: Jarvis's own git dir `$DATA/notes-git/<sha256 of the path, 16 hex>` if it exists, else an enclosing repo looked up from the folder's parent (so a planted `<notes>/.git` is never used; an existing repo, possibly the project's, is used as is, with its hooks), else none. Every call passes `--git-dir` and `--work-tree` explicitly. `prepareNotes()` runs `git init --separate-git-dir <Jarvis git dir>` when no repo applies, which leaves only a `.git` file in the folder for your own git. A folder whose own `<notes>/.git` exists without a Jarvis git dir (made a repo by you, or by the first version of this feature) is not committed; `commitNotes()` logs a warning with the `git init --separate-git-dir` command that moves the history out.
+**Git.** Every notes folder is its own repo with a real `.git` directory in the folder (a VCS root in your IDE); history lives there. `notesGit()` (called by `prepareNotes()` and `commitNotes()`) compares the real path of `git rev-parse --show-toplevel` with the real path of the folder and runs a plain `git init` when they differ (no repo, or only a parent repo, home included). A parent repo is never used and never gets a notes commit. A folder that already is its own repo is left unchanged and committed into (a `.git` pointer file to a git dir elsewhere works the same way). Agents can write the `.git` directory, so the server runs git with `core.hooksPath=/dev/null`, `core.fsmonitor=false` and `commit.gpgsign=false`; other repo config an agent plants (filter drivers, `include.path`, `gpg.program`) is still read.
 
 **Attribution.** The map `notesOwner` (absolute path to workspace id of the last writer) is filled by `pump()` through `notesToolUse()`:
 
@@ -125,7 +125,7 @@ Jarvis's own context is reset automatically past a limit, or with RESET (limits 
 | `JARVIS_OPEN_ITEMS` | `1` | `0` turns off the Open items panel and its prompt text (no source, no watcher) |
 | `JARVIS_RESET_SAVE_TIMEOUT_MS` | `120000` | Longest the RESET button waits for the save-notes turn before it resets anyway |
 
-The notes folder itself has no variable; it is chosen per workspace. Server data for it lives in the data dir: `notes-git/` (Jarvis's git dirs), `notes-owner.json` (claims) and `recent.json` (recent folders).
+The notes folder itself has no variable; it is chosen per workspace. Server data for it lives in the data dir: `notes-owner.json` (claims) and `recent.json` (recent folders).
 
 ## Server endpoints
 
