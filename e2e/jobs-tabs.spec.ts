@@ -237,9 +237,13 @@ test('the "+" is inactive with a hint while no job source is left to add, and wa
   await expect(page.locator('#tip')).toBeHidden();
   await expect(add).toBeVisible();
   // the "+" box is centered on the tab labels, not hugging the bottom rule
-  const mid = async (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; });
-  expect(Math.abs((await mid(add)) - (await mid(tabs.first())))).toBeLessThanOrEqual(1);
-  expect(Math.abs((await mid(add)) - (await mid(tabs.first().locator('.jt-n'))))).toBeLessThanOrEqual(3);
+  // one evaluate: a panel re-render (a job source poll) between two would measure a detached tab as 0
+  const [toTab, toLabel] = await jobsBlock(page).evaluate((b: Element) => {
+    const mid = (s: string) => { const r = b.querySelector(s)!.getBoundingClientRect(); return r.top + r.height / 2; };
+    return [mid('.jt-add') - mid('.jt'), mid('.jt-add') - mid('.jt .jt-n')];
+  });
+  expect(Math.abs(toTab)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toLabel)).toBeLessThanOrEqual(3);
 
   // a job source shows up: the "+" turns active with the normal tip
   only = [a.name, b.name, c.name];
