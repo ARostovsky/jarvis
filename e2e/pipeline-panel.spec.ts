@@ -382,8 +382,8 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await drag(P, 0, 3000);
   const list = await P.locator('.pn-body').evaluate((e) => [e.scrollWidth, e.clientWidth]), tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns))); // the first track
   expect(list[0]).toBeLessThanOrEqual(list[1]);
-  expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - tk)).toBeLessThanOrEqual(1);
-  await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk));
+  expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - (tk - 13))).toBeLessThanOrEqual(1); // the first track also holds the row's 13px left padding
+  await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk - 13));
   await P.locator('.pn-cr').nth(0).dblclick();
   // the keyboard resizes too, Shift steps wider
   await J.locator('.pn-cr').nth(3).focus();
@@ -404,4 +404,249 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await expect(J.locator('li.jr')).toHaveCount(2);
   await expect(P.locator('li.pi')).toHaveCount(4);
   await expect(J.locator('.pn-cr:visible')).toHaveCount(9);
+});
+
+// Column order: the header row of a grid panel (Jobs and Pipelines share the code) lets a column be dragged by its label.
+const orderState = (page: Page, ws: string, id: string) => page.evaluate((k) => localStorage.getItem(k), `jarvis.colorder.${ws}.${id}`);
+const labels = (blk: ReturnType<typeof block>) => blk.locator('.ch > .chc').allTextContents();
+// A cell class per column (a column nobody fills has no label to grab: its track is 0 wide); the keys of the order are read off the cells' x positions of the first row.
+const cellOrder = (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>) => blk.locator(row).first().evaluate((r, m) => Object.entries(m).map(([k, sel]) => [k, (r.querySelector(sel as string) as HTMLElement | null)?.getBoundingClientRect().x ?? NaN] as const).filter(([, x]) => !Number.isNaN(x)).sort((a, b) => a[1] - b[1]).map(([k]) => k), cells);
+const widen = async (page: Page) => {
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+};
+// Drags a header label with the mouse until it sits over the left or right half of another label.
+const dragCol = async (page: Page, blk: ReturnType<typeof block>, from: string, to: string, side: 'left' | 'right' = 'left') => {
+  for (let tries = 0; ; tries++) { // a poll redraws the panel: when the press lands on a label that was just replaced, release and press again
+    await expect(blk.locator(`.chc[data-col="${to}"]`)).toBeVisible();
+    const [a, b] = await blk.evaluate((el, [f, t]) => [f, t].map((k) => { const r = el.querySelector(`.chc[data-col="${k}"]`)!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }), [from, to]); // both boxes in one go
+    await page.mouse.move(a.x + 12, a.y + a.height / 2);
+    await page.mouse.down(); await page.mouse.move(b.x + (side === 'left' ? 12 : b.width - 12), a.y + a.height / 2, { steps: 8 });
+    if (await blk.locator('.pn-cd').waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+    await page.mouse.up();
+    if (tries > 3) throw new Error('the drag never started');
+  }
+  return async () => { await page.mouse.up(); };
+};
+const JOB_CELLS = { name: '.lab', step: '.step', det: '.det', prog: '.prog' };
+const PIPE_CELLS = { ticket: '.ptk', status: '.pst', retry: '.prt', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' };
+
+test('dragging a header label moves the whole column in the Jobs panel: header and every row, a drop line shows while dragging, it survives a reload, resizing still works, Escape cancels, double-click restores', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  for (const id of ['o1', 'o2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['o1', 'o2']);
+  const J = jobsBlock(page);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  await widen(page);
+  await expect(J.locator('.ch > .chc').first()).toBeVisible();
+  expect(await labels(J)).toEqual(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']); // the pinned cross column has no label
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['name', 'step', 'det', 'prog']);
+  // Escape cancels a drag in progress
+  let drop = await dragCol(page, J, 'step', 'name');
+  await expect(J.locator('.pn-cd')).toBeVisible();
+  await expect(J.locator('.chc.dragging')).toHaveText('Step');
+  await page.keyboard.press('Escape'); await page.mouse.up();
+  await expect(J.locator('.pn-cd')).toHaveCount(0);
+  expect(await orderState(page, p.ws, 'jobs')).toBeNull();
+  // drag Step before Job
+  drop = await dragCol(page, J, 'step', 'name');
+  await drop();
+  await expect(J.locator('.pn-cd')).toHaveCount(0);
+  expect((await labels(J))[0]).toBe('Step');
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'det', 'prog']);
+  expect(JSON.parse((await orderState(page, p.ws, 'jobs'))!).slice(0, 3)).toEqual(['step', 'name', 'jobSource']);
+  // every row has the same x for the moved column, and the header label sits over the cells
+  const xs = await J.locator('.jr .step').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
+  expect(new Set(xs).size).toBe(1);
+  // the wide Detail column (1fr) moved to the end still fills the room
+  drop = await dragCol(page, J, 'det', 'prog', 'right'); await drop();
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'prog', 'det']);
+  const det = await J.locator('.jr .det').first().evaluate((e) => e.getBoundingClientRect().width);
+  expect(det).toBeGreaterThan(200);
+  // reload keeps the order
+  await page.reload(); await open(page, p.wsName);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'prog', 'det']);
+  // resizing still works on a moved column: the handle sits on the column's right edge and sets its width
+  const hs = J.locator('.pn-cr:visible');
+  await expect(hs).toHaveCount(9);
+  const stepCell = (await J.locator('.jr .step').first().boundingBox())!, h0 = (await hs.and(page.locator('[data-col="step"]')).boundingBox())!;
+  expect(Math.abs(h0.x + h0.width / 2 - (stepCell.x + stepCell.width))).toBeLessThanOrEqual(1); // the Step handle follows its column to the first track
+  await page.mouse.move(h0.x + h0.width / 2, h0.y + 20);
+  await page.mouse.down(); await page.mouse.move(h0.x + h0.width / 2 + 40, h0.y + 20, { steps: 5 }); await page.mouse.up();
+  const set = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  expect(Math.abs(set - Math.round(stepCell.width + 40))).toBeLessThanOrEqual(1);
+  expect(Object.keys(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), `jarvis.cols.${p.ws}.jobs`))).toEqual(['step']); // the width is stored under the column's name, not its place
+  // a click (no drag) changes nothing; double-click restores the default order
+  await J.locator('.chc[data-col="name"]').click();
+  expect(JSON.parse((await orderState(page, p.ws, 'jobs'))!).slice(0, 2)).toEqual(['step', 'name']);
+  await J.locator('.chc[data-col="name"]').dblclick();
+  expect(await orderState(page, p.ws, 'jobs')).toBeNull();
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['name', 'step', 'det', 'prog']);
+});
+
+test('dragging a header label moves the whole column in a Pipelines panel, also in rows with an escalation line; Alt+Arrow moves by keyboard; a handle follows its column', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
+  const call = caller(page, p.ws), P = block(page, 'tix');
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
+  await expect(line(page, 'tix', 't2').locator('.pneed')).toBeVisible();
+  await widen(page);
+  await expect(P.locator('.ch > .chc').first()).toBeVisible();
+  expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  // Agent to the front, Title before Status
+  let drop = await dragCol(page, P, 'who', 'ticket'); await drop();
+  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Status', 'Retry', 'Steps', 'Title', 'Time']);
+  drop = await dragCol(page, P, 'title', 'status'); await drop();
+  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Title', 'Status', 'Retry', 'Steps', 'Time']);
+  const row = P.locator('li.pi[data-item="t3"]');
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']);
+  // the escalation line spans the whole row, whatever the order
+  const t2row = line(page, 'tix', 't2'), need = (await t2row.locator('.pneed').boundingBox())!, lr = (await t2row.boundingBox())!;
+  expect(need.x).toBeLessThanOrEqual(lr.x + 14);
+  expect(need.x + need.width).toBeGreaterThan(lr.x + lr.width - 20);
+  // Title is the 1fr column wherever it is: it still takes the free room
+  const title = await row.locator('.pt').evaluate((e) => e.getBoundingClientRect().width);
+  expect(title).toBeGreaterThan(150);
+  // same order in every row
+  for (const id of ['t3', 't4']) expect(await cellOrder(P, `li.pi[data-item="${id}"]`, PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']);
+  expect(JSON.parse((await orderState(page, p.ws, 'pipeline:tix'))!).slice(0, 3)).toEqual(['who', 'ticket', 'title']);
+  expect(await orderState(page, p.ws, 'jobs')).toBeNull(); // each panel keeps its own order
+  // keyboard: Alt+ArrowRight moves Ticket one place right, focus stays on it
+  await P.locator('.chc[data-col="ticket"]').focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  expect((await labels(P)).slice(0, 3)).toEqual(['Agent / run', 'Title', 'Ticket']);
+  await expect(P.locator('.chc[data-col="ticket"]')).toBeFocused();
+  await page.reload(); await open(page, p.wsName);
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  expect((await labels(P)).slice(0, 3)).toEqual(['Agent / run', 'Title', 'Ticket']);
+  // a handle belongs to its column: the first track is the agent, its handle sits on the right edge of the agent cells
+  await expect(P.locator('li.pi[data-item="t3"] .pwho')).toBeVisible();
+  await expect(P.locator('.pn-cr[data-col="who"]')).toBeVisible();
+  await expect.poll(async () => { // the handle is placed after the layout settles and a poll redraws the rows: measure until both agree
+    const d = await P.locator('li.pi[data-item="t3"] .pwho').boundingBox(), hd = await P.locator('.pn-cr[data-col="who"]').boundingBox();
+    return d && hd ? Math.round(Math.abs(hd.x + hd.width / 2 - (d.x + d.width))) : 99;
+  }).toBeLessThanOrEqual(1);
+  // double-click on a label restores the default order
+  await P.locator('.chc[data-col="who"]').dblclick();
+  expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  expect(await orderState(page, p.ws, 'pipeline:tix')).toBeNull();
+});
+
+test('a saved column order that is junk, has unknown or repeated names, or lacks new columns is read gracefully', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  for (const id of ['e1', 'e2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['e1', 'e2']);
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
+  const J = jobsBlock(page), P = block(page, 'tix');
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  await widen(page);
+  const set = async (jobs: string, pipe: string) => { await page.evaluate(([a, b, ws]) => { localStorage.setItem(`jarvis.colorder.${ws}.jobs`, a); localStorage.setItem(`jarvis.colorder.${ws}.pipeline:tix`, b); }, [jobs, pipe, p.ws]); await page.reload(); await open(page, p.wsName); await expect(P.locator('li.pi')).toHaveCount(4); await expect(J.locator('li.jr')).toHaveCount(2); };
+  // unknown and repeated names and non-strings are ignored; columns the list lacks follow in default order; the pinned cross stays last
+  await set('["bogus","dur","x",5,null,"dur","name"]', '["title","gone","title","ticket"]');
+  expect(await labels(J)).toEqual(['Time', 'Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Cost']);
+  expect(await labels(P)).toEqual(['Title', 'Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Time']);
+  // rows still fill their cells in that order
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['title', 'ticket', 'status', 'who']);
+  // junk values read as the default order
+  for (const junk of ['{"a":1}', '"str"', '[1,', '7']) {
+    await set(junk, junk);
+    expect(await labels(J)).toEqual(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
+    expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  }
+  // an order that equals the default is not stored after a move back
+  await set('["step","name"]', '[]');
+  expect((await labels(J)).slice(0, 2)).toEqual(['Step', 'Job']);
+  const drop = await dragCol(page, J, 'step', 'det'); await drop(); // Step moves back right before Detail: back to the default order
+  expect(await orderState(page, p.ws, 'jobs')).toBeNull();
+});
+
+test('the escalation line spans the row also with the wide Title column first; the first place holds the row padding, not a column: widths keep their size and labels line up with the cells wherever a column sits; labels of empty columns are out of the tab order and Alt+Arrow steps over them', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  for (const id of ['q1', 'q2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['q1', 'q2']);
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
+  const J = jobsBlock(page), P = block(page, 'tix');
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  await caller(page, p.ws)('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
+  await widen(page);
+  // Title (1fr) to the first place: the reason line is still as wide as the row
+  const drop = await dragCol(page, P, 'title', 'ticket'); await drop();
+  expect((await labels(P))[0]).toBe('Title');
+  const t2 = line(page, 'tix', 't2'), need = (await t2.locator('.pneed').boundingBox())!, row = (await t2.boundingBox())!;
+  expect(need.x).toBeLessThanOrEqual(row.x + 14);
+  expect(need.x + need.width).toBeGreaterThan(row.x + row.width - 20);
+  expect(need.width).toBeGreaterThan(row.width * 0.9);
+  const reasonX = await t2.locator('.pneed').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; });
+  expect(Math.round(reasonX - row.x)).toBe(47); // 13px row padding + 34px indent
+  // header labels sit exactly over their cells, the first place included
+  const over = async (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>) => {
+    for (const [k, sel] of Object.entries(cells)) {
+      if (!(await blk.locator(`${row} ${sel}`).count())) continue; // a column this row has no cell in
+      const [l, c] = (await blk.evaluate((el, [k, row, sel]) => { const tx = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; }; const c = el.querySelector(`${row} ${sel}`)!; return c.textContent || c.children.length ? [tx(el.querySelector(`.chc[data-col="${k}"]`)!), tx(c)] : null; }, [k, row, sel])) ?? []; // an empty cell has no text to compare
+      if (l === undefined) continue;
+      expect(Math.abs(l - c!), `${k}: the label text starts where the cell text does`).toBeLessThanOrEqual(1);
+    }
+  };
+  await over(P, 'li.pi[data-item="t3"]', PIPE_CELLS);
+  // Jobs: Step first, Job in the middle
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  const wName = () => J.locator('.jr .lab').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const edge = (await J.locator('.pn-cr[data-col="name"]').boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 24);
+  await page.mouse.down(); await page.mouse.move(edge.x + edge.width / 2 + 40, edge.y + 24, { steps: 5 }); await page.mouse.up();
+  const w = await wName(), saved = (await colsState(page, p.ws, 'jobs')).name;
+  let d = await dragCol(page, J, 'step', 'name'); await d();
+  d = await dragCol(page, J, 'name', 'det'); await d(); // Job before Detail: Step, Source, Id, Job, Detail
+  expect((await labels(J)).slice(0, 5)).toEqual(['Step', 'Source', 'Id', 'Job', 'Detail']);
+  expect(Math.abs((await wName()) - w)).toBeLessThanOrEqual(1); // its width did not jump when it left the first place
+  expect((await colsState(page, p.ws, 'jobs')).name).toBe(saved);
+  await over(J, 'li.jr', JOB_CELLS);
+  // a width saved for the first column is its own: the cell has exactly that width, also after a reload
+  await J.locator('.pn-cr[data-col="step"]').focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  const stepSaved = (await colsState(page, p.ws, 'jobs')).step;
+  await page.reload(); await open(page, p.wsName);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  expect(await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBe(stepSaved);
+  // the drag mark belongs to its own panel: Jobs and Pipelines both have a Progress column, a redraw mid-drag marks only Jobs'
+  const prog = await dragCol(page, J, 'prog', 'name');
+  await page.evaluate('for (const q of panelMap.values()) q.sig = ""; renderPanels();');
+  await expect(J.locator('.chc.dragging')).toHaveText('Progress');
+  await expect(P.locator('.chc.dragging')).toHaveCount(0);
+  await page.keyboard.press('Escape'); await prog();
+  const first = await J.locator('.jr .step').first().boundingBox(), rowJ = (await J.locator('li.jr').first().boundingBox())!;
+  expect(first!.x - rowJ.x).toBeLessThanOrEqual(14); // the first place starts at the row's padding
+  // labels of columns with no cells: out of the tab order; Alt+Arrow skips them
+  await expect(J.locator('.chc[data-col="jobSource"]')).toHaveAttribute('tabindex', '-1');
+  await expect(J.locator('.chc[data-col="id"]')).toHaveAttribute('tabindex', '-1');
+  await expect(J.locator('.chc[data-col="step"]')).toHaveAttribute('tabindex', '0');
+  await J.locator('.chc[data-col="step"]').focus();
+  await page.keyboard.press('Alt+ArrowRight'); // Step steps over Source and Id: it lands after Job
+  expect((await labels(J)).slice(0, 5)).toEqual(['Source', 'Id', 'Job', 'Step', 'Detail']);
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['name', 'step', 'det', 'prog']);
+});
+
+test('Escape before a drag has started is left to the page, after it started it only cancels the drag', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  for (const id of ['k1', 'k2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['k1', 'k2']);
+  const J = jobsBlock(page);
+  await expect(J.locator('li.jr')).toHaveCount(2);
+  await widen(page);
+  const drop = await dragCol(page, J, 'step', 'name');
+  await page.keyboard.press('Escape'); await drop();
+  await expect(J).toBeVisible(); // the drag took the Escape
+  expect(await orderState(page, p.ws, 'jobs')).toBeNull();
+  const a = (await J.locator('.chc[data-col="step"]').boundingBox())!;
+  await page.mouse.move(a.x + 12, a.y + a.height / 2); await page.mouse.down(); // pressed, not moved: no drag yet
+  await page.keyboard.press('Escape'); await page.mouse.up();
+  await expect(J).toBeHidden(); // the page's own Escape left the agent
 });

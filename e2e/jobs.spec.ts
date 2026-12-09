@@ -170,8 +170,8 @@ test('rows whose ids share a long prefix: labels stay visible, the id is whole i
   await expect(page.locator('#panels')).toHaveCSS('display', 'flex');
   await expect.poll(async () => (await page.locator('#panels').boundingBox())!.width).toBeGreaterThan(640); // widened: the columns layout
   expect(await cut()).toBe(false); // the whole id shows
-  await jobsBlock(page).locator('.pn-body').evaluate((el) => el.style.setProperty('--col-id', '80px')); // as dragged by the column handle
-  expect(await cut()).toBe(true);
+  // as dragged by the column handle. A redraw of the panel (every poll) resets a width that is not stored, so set it and measure in one step, retried until a measurement saw it
+  await expect.poll(() => a.evaluate((el) => { el.closest<HTMLElement>('.pn-body')!.style.setProperty('--col-id', '80px'); return el.scrollWidth > el.clientWidth; })).toBe(true);
   await expect(a).toHaveText(ids[0]);
 });
 

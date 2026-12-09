@@ -290,10 +290,15 @@
   .pn.stale .pn-meta { color: var(--amber); opacity: 1; }
   .pn.stale .pn-sum { color: var(--amber); opacity: 1; }
   .pn-btn { flex: none; border: 1px solid var(--line) !important; padding: 1px 8px; font-size: 11px; letter-spacing: .1em !important; text-transform: uppercase; line-height: 16px; }
-  .pn-cr { display: none; position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; cursor: col-resize; z-index: 1; touch-action: none; outline: none; } /* a column's right edge, wide layout only: invisible at rest, the 10px strip is the hit area */
+  .pn-cr { display: none; position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; cursor: col-resize; z-index: 1; touch-action: none; outline: none; } /* under the sticky header row (z-index 2: the handles of empty columns stack in a few pixels, and over the header they would cover the labels), so a handle works on the rows only; a column's right edge, wide layout only: invisible at rest, the 10px strip is the hit area */
   @container (min-width: 640px) { .pn-cr { display: block; } .pn-cr[hidden] { display: none; } }
   .pn-cr:hover, .pn-cr:focus-visible, .pn-cr.dragging { background: linear-gradient(90deg, transparent 3px, var(--cyan) 3px, var(--cyan) 5px, transparent 5px); }
   .pn-cr.dragging { filter: drop-shadow(0 0 3px var(--cyan)); }
+  .ch { display: none; } /* column header row: first row of a grid list, wide layout only; its cells add no width (contain), so an empty column stays 0 wide */
+  @container (min-width: 640px) { .ch { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 0 4px 0 13px; position: sticky; top: 0; z-index: 2; background: var(--bg); margin-bottom: 2px; list-style: none; } }
+  .chc { grid-row: 1; contain: inline-size; text-indent: 10px; min-width: 0; /* no padding on a header cell: it would count in the column's width */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--cyan-dim); cursor: grab; user-select: none; touch-action: none; outline: none; }
+  .chc:hover, .chc:focus-visible, .chc.dragging { color: var(--cyan); } .chc.dragging { cursor: grabbing; background: rgba(79, 216, 255, .12); }
+  .pn-cd { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cyan); box-shadow: 0 0 6px var(--cyan); pointer-events: none; z-index: 3; } /* where the dragged column lands */
   .pn-wrap { position: relative; flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); transition: grid-template-rows .16s ease-out; }
   .pn:not(.collapsed) { min-height: 29px; } /* header and its border: a crowded stack squeezes panels to their header, so every header stays reachable and the stack never scrolls */
   .pn.collapsed .pn-wrap { grid-template-rows: minmax(0, 0fr); overflow: hidden; } /* 0fr alone has an auto minimum: a dragged body height would keep that space open */
@@ -351,19 +356,20 @@
   @container (max-width: 639px) { .jr .cost { flex-basis: 100%; } } /* narrow: the cost takes its own line */
   @container (min-width: 640px) { /* one line per job, columns: label, source, id, step, detail, progress, duration, cost, x */
     /* a shared grid: the list owns the tracks, each row takes them as a subgrid, so every column starts at the same x in all rows; a column nobody fills is 0 wide */
-    .pn-list:has(> .jr) { display: grid; grid-template-columns: minmax(0, calc(var(--col-name, 197px) + 23px)) minmax(0, var(--col-job-source, auto)) minmax(0, var(--col-id, auto)) minmax(0, var(--col-step, max-content)) minmax(0, var(--col-det, 1fr)) minmax(0, var(--col-prog, auto)) minmax(0, var(--col-dur, auto)) minmax(0, var(--col-cost, auto)) minmax(0, var(--col-x, auto)); }
+    .pn-list:has(> .jr) { display: grid; grid-template-columns: var(--tracks); } /* --tracks and every --g-<column> are set by colsApply: the tracks in the user's column order, each cell's grid-column */
     .jr { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; margin-bottom: 2px; }
     .jr .l1, .jr .l2 { display: contents; }
     .jr .l1 > *, .jr .l2 > * { grid-row: 1; min-width: 0; }
     .jr .lab, .jr .job-source, .jr .id, .jr .step, .jr .det { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    /* every cell of both grid panels keeps 10px of air on each side, so text never touches a column's resize line (the first column starts flush: the row's own padding is its left air); a narrow column cuts its text inside the air */
+    /* every cell of both grid panels keeps 10px of air on each side, so text never touches a column's resize line ; a narrow column cuts its text inside the air */
     .jr .l1 > *, .jr .l2 > *, .jr .err, .pi .ptk, .pi .pst, .pi .prt, .pi .prog, .pi .dur, .pi .pwho, .pi .pt, .pi .pneed, .pi .err { box-sizing: border-box; padding-inline: 10px; }
-    .jr .lab, .pi .ptk { padding-left: 0; } .jr .x { padding: 0; }
+    .jr .x { padding: 0; }
+    .jr { padding-left: 13px; } /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
     .jr .cnt { text-align: right; } /* the bar stretches with the column, the counters end at its edge; counters of one length leave no gap between bar and count */
     .pn-list:is(.pi-list, :has(> .jr)) { overflow-x: clip; } /* a column dragged to 0 still holds its 20px of air: it is cut at the list's edge instead of widening the list */
-    .jr .lab { grid-column: 1; } .jr .job-source { grid-column: 2; } .jr .l2 > .id, .jr .l2 > a { grid-column: 3; } .jr .step { grid-column: 4; }
-    .jr .det { grid-column: 5; } .jr .det.sw, .jr .err { grid-column: 5; grid-row: 2; } .jr .prog { grid-column: 6; }
-    .jr .dur { grid-column: 7; min-width: 5ch; text-align: right; } .jr .cost { grid-column: 8; } .jr .x { position: relative; top: auto; bottom: auto; align-self: stretch; margin: 2px 0; grid-column: 9; grid-row: 1 / span 2; padding-right: 0; min-width: 30px; } .jr:has(> .l1 > .x) .l1 { padding-right: 0; } /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
+    .jr .lab { grid-column: var(--g-name); } .jr .job-source { grid-column: var(--g-jobSource); } .jr .l2 > .id, .jr .l2 > a { grid-column: var(--g-id); } .jr .step { grid-column: var(--g-step); }
+    .jr .det { grid-column: var(--g-det); } .jr .det.sw, .jr .err { grid-column: var(--g-det); grid-row: 2; } .jr .prog { grid-column: var(--g-prog); }
+    .jr .dur { grid-column: var(--g-dur); min-width: 5ch; text-align: right; } .jr .cost { grid-column: var(--g-cost); } .jr .x { position: relative; top: auto; bottom: auto; align-self: stretch; margin: 2px 0; grid-column: var(--g-x); grid-row: 1 / span 2; padding-right: 0; min-width: 30px; } .jr:has(> .l1 > .x) .l1 { padding-right: 0; } /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
   }
   /* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, agent or run, then the title, dim and cut first, and the time last. Narrow, as a job: ticket, title and time, then a small line with the rest. */
   .pi .ptk { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .ptl { flex: 1 1 0; max-width: none; }
@@ -377,10 +383,10 @@
   .pd { display: block; width: 100%; text-align: left; padding: 3px 4px 3px 23px; margin: 2px 0 6px; border: 0; color: var(--cyan-dim); font: 400 13px Rajdhani, sans-serif; cursor: pointer; } .pd:hover { color: var(--text); }
   .pn-empty { padding: 6px 12px 8px 23px; color: var(--cyan-dim); font-size: 14px; }
   @container (min-width: 640px) {
-    .pn-list.pi-list { display: grid; grid-template-columns: minmax(0, var(--col-ticket, max-content)) minmax(0, var(--col-status, max-content)) minmax(0, var(--col-retry, auto)) minmax(0, var(--col-prog, auto)) minmax(0, var(--col-who, auto)) minmax(0, var(--col-title, 1fr)) minmax(0, var(--col-dur, auto)); } /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
-    .pi .ptk { grid-column: 1; max-width: var(--col-ticket, 32ch); } .pi .pst { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .prt { grid-column: 3; }
-    .pi .prog { grid-column: 4; } .pi .pwho { grid-column: 5; } .pi .pt { grid-column: 6; } .pi .dur { grid-column: 7; text-align: right; }
-    .pi .pneed, .pi .err { grid-column: 2 / -1; grid-row: 2; }
+    .pn-list.pi-list { display: grid; grid-template-columns: var(--tracks); } /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
+    .pi .ptk { grid-column: var(--g-ticket); max-width: var(--col-ticket, 32ch); } .pi .pst { grid-column: var(--g-status); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .prt { grid-column: var(--g-retry); }
+    .pi .prog { grid-column: var(--g-prog); } .pi .pwho { grid-column: var(--g-who); } .pi .pt { grid-column: var(--g-title); } .pi .dur { grid-column: var(--g-dur); text-align: right; }
+    .pi .pneed, .pi .err { grid-column: 1 / -1; grid-row: 2; padding-left: 34px; } /* the whole row whatever the column order; the text starts 47px in (13px row padding, 34px), 24px right of the first cell's text */
   }
   .ci { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; padding-bottom: 4px; margin-bottom: 2px; }
   .ci .mk { flex: none; width: 16px; text-align: center; color: var(--e); font: 400 14px 'JetBrains Mono', monospace; }
@@ -2369,6 +2375,7 @@ const PANEL_KINDS = {
       }
       host.append(ul);
       el.append(...notes, ...(tabbed ? [el.querySelector('.jt-bar'), host] : [ul]));
+      colHead(el, ctx, COLS.jobs);
     },
   },
   // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
@@ -2419,6 +2426,7 @@ const PANEL_KINDS = {
         el.append(b);
         if (open) { const dl = h('ul', 'pn-list pi-list'); dl.append(...d.finished.map(item)); if (d.finishedCount > d.finished.length) dl.append(h('li', 'pn-empty', `${d.finishedCount - d.finished.length} older not shown`)); el.append(dl); }
       }
+      colHead(el, ctx, COLS.pipeline);
     },
   },
   checklist: {
@@ -2462,7 +2470,7 @@ function gripBody(p) {
   p.grip.addEventListener('pointerdown', (ev) => {
     if (ev.button) return;
     ev.preventDefault();
-    const h0 = p.body.getBoundingClientRect().height, y0 = ev.clientY, lo = p.body.querySelector('li')?.offsetHeight ?? 32;
+    const h0 = p.body.getBoundingClientRect().height, y0 = ev.clientY, lo = p.body.querySelector('li:not(.ch)')?.offsetHeight ?? 32;
     let h = h0;
     p.grip.setPointerCapture(ev.pointerId);
     p.grip.classList.add('dragging'); p.el.classList.add('dragging');
@@ -2473,39 +2481,95 @@ function gripBody(p) {
   });
   p.grip.addEventListener('dblclick', () => { setPanelUi(id(), { h: undefined }); p.sig = ''; p.body.style.height = ''; });
 }
-// One column system for every panel with a grid: a panel kind lists its columns as [key, CSS variable of its grid track, extra px the track holds beyond the stored width], in track order. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is 0 wide, the handle then sits 6px right of the previous one so both stay reachable); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }.
+// One column system for every panel with a grid (the first track also holds the row's 13px left padding, ROW_PAD, so a width is the column's own whatever place it has): a panel kind lists its columns in default order as { key, v: CSS variable of its grid track, def: the track's default width, label: header text, pin: stays last and cannot be moved }. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is 0 wide, the handle then sits 6px right of the previous one so both stay reachable); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }, the order of the columns in `jarvis.colorder.<workspace>.<panelId>` as [key] (all by column name). Reordering: the header row (colHead) shows one label per column, dragging a label moves the whole column; colsApply writes the track list (`--tracks`) and each column's number (`--g-<key>`) on the panel body, the CSS of the cells reads them.
 const COLS = {
-  jobs: [['name', '--col-name', 23], ['jobSource', '--col-job-source'], ['id', '--col-id'], ['step', '--col-step'], ['det', '--col-det'], ['prog', '--col-prog'], ['dur', '--col-dur'], ['cost', '--col-cost'], ['x', '--col-x']],
-  pipeline: [['ticket', '--col-ticket'], ['status', '--col-status'], ['retry', '--col-retry'], ['prog', '--col-prog'], ['who', '--col-who'], ['title', '--col-title'], ['dur', '--col-dur']],
+  jobs: [{ key: 'name', v: '--col-name', def: '207px', label: 'Job' }, { key: 'jobSource', v: '--col-job-source', def: 'auto', label: 'Source' }, { key: 'id', v: '--col-id', def: 'auto', label: 'Id' }, { key: 'step', v: '--col-step', def: 'max-content', label: 'Step' }, { key: 'det', v: '--col-det', def: '1fr', label: 'Detail' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Progress' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time' }, { key: 'cost', v: '--col-cost', def: 'auto', label: 'Cost' }, { key: 'x', v: '--col-x', def: 'auto', pin: true }],
+  pipeline: [{ key: 'ticket', v: '--col-ticket', def: 'max-content', label: 'Ticket' }, { key: 'status', v: '--col-status', def: 'max-content', label: 'Status' }, { key: 'retry', v: '--col-retry', def: 'auto', label: 'Retry' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Steps' }, { key: 'who', v: '--col-who', def: 'auto', label: 'Agent / run' }, { key: 'title', v: '--col-title', def: '1fr', label: 'Title' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time' }],
 };
-const colsKey = (id) => `jarvis.cols.${WS}.${id}`;
+const ROW_PAD = 13;
+const colsKey = (id) => `jarvis.cols.${WS}.${id}`, colsOrderKey = (id) => `jarvis.colorder.${WS}.${id}`;
 const colsLoad = (id) => { const o = loadJson(colsKey(id)); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }; // junk in storage reads as no widths
 const colsOk = (w) => typeof w === 'number' && Number.isFinite(w) && w >= 0;
-function colsApply(body, cols, saved) { for (const [key, v] of cols) if (colsOk(saved[key])) body.style.setProperty(v, `${saved[key]}px`); else body.style.removeProperty(v); }
+const colsSaved = (id) => { const o = loadJson(colsOrderKey(id)); return Array.isArray(o) ? o : []; }; // junk reads as the default order
+// The column keys in track order: the saved names that are still columns (twice or unknown: ignored), then the others in default order; a pinned column stays last.
+const colsOrder = (cols, saved) => { const mv = cols.filter((c) => !c.pin).map((c) => c.key), got = [...new Set(saved)].filter((k) => mv.includes(k)); return [...got, ...mv.filter((k) => !got.includes(k)), ...cols.filter((c) => c.pin).map((c) => c.key)]; };
+const colsOrderSave = (id, ord, cols) => { try { ord.join() === colsOrder(cols, []).join() ? localStorage.removeItem(colsOrderKey(id)) : localStorage.setItem(colsOrderKey(id), JSON.stringify(ord)); } catch {} };
+function colsApply(body, cols, saved, id) {
+  const ord = colsOrder(cols, colsSaved(id)), by = (k) => cols.find((c) => c.key === k);
+  body.style.setProperty('--tracks', ord.map((k, i) => { const { v, def } = by(k), pad = i ? 0 : ROW_PAD; if (colsOk(saved[k])) body.style.setProperty(v, `${saved[k] + pad}px`); else body.style.removeProperty(v); return `minmax(0, var(${v}, ${/^\d+px$/.test(def) ? `${parseFloat(def) + pad}px` : def}))`; }).join(' '));
+  ord.forEach((k, i) => body.style.setProperty(`--g-${k}`, String(i + 1)));
+}
+// The header row of a panel's first grid list (when it has rows): one label per movable column, in track order. Press a label and move to drag its column: a line shows where it lands, release drops it, Escape cancels; Alt+Arrow moves it a place, double-click restores the default order. `ctx.rerender` redraws the panel.
+let cdrag = null; // the column being dragged ({ id: panel, key }), so a redraw mid-drag keeps its label marked
+function colHead(el, ctx, cols) {
+  const list = el.querySelector('.pn-list'), id = ctx.panelId;
+  if (!list?.querySelector(':scope > li.jr')) return;
+  const ord = colsOrder(cols, colsSaved(id)), movable = ord.filter((k) => !cols.find((c) => c.key === k).pin);
+  const put = (key, before) => { const o = ord.filter((k) => k !== key); o.splice(before ? o.indexOf(before) : o.length - (ord.length - movable.length), 0, key); colsOrderSave(id, o, cols); ctx.rerender(); }; // before: the column it goes in front of, none = last of the movable ones
+  const head = h('li', 'ch'); head.setAttribute('role', 'presentation');
+  for (const key of movable) {
+    const { label } = cols.find((c) => c.key === key), c = h('span', `chc${cdrag?.id === id && cdrag.key === key ? ' dragging' : ''}`, label);
+    c.setAttribute('role', 'button'); c.dataset.col = key; c.dataset.fk = `ch:${key}`; c.tabIndex = 0; c.style.gridColumn = `var(--g-${key})`;
+    c.title = 'Drag to move the column · Alt+←/→ moves it · double-click restores the default order'; c.setAttribute('aria-label', `Column ${label}. Drag or press Alt+Left or Alt+Right to move it`);
+    c.addEventListener('dblclick', () => { colsOrderSave(id, colsOrder(cols, []), cols); ctx.rerender(); });
+    c.addEventListener('keydown', (ev) => { // a column with no cells is 0 wide: Alt+Arrow steps over it
+      const d = ev.altKey && { ArrowLeft: -1, ArrowRight: 1 }[ev.key]; if (!d) return;
+      const vis = [...head.children].filter((x) => x.offsetWidth).map((x) => x.dataset.col), t = vis[vis.indexOf(key) + d];
+      ev.preventDefault(); // also at the ends: Alt+Arrow is browser Back/Forward
+      if (t === undefined) return;
+      const o = ord.filter((k) => k !== key); put(key, d < 0 ? t : o[o.indexOf(t) + 1]);
+    });
+    c.addEventListener('pointerdown', (ev) => {
+      if (ev.button) return;
+      const wrap = list.closest('.pn-wrap'), x0 = ev.clientX; let on = false, bar = null, to = null;
+      const cells = () => [...wrap.querySelectorAll('.ch > .chc')].filter((x) => x.offsetWidth);
+      const move = (e) => {
+        if (!on && Math.abs(e.clientX - x0) < 4) return;
+        if (!on) { on = true; cdrag = { id, key }; wrap.querySelector(`.chc[data-col="${CSS.escape(key)}"]`)?.classList.add('dragging'); bar = h('div', 'pn-cd'); wrap.append(bar); }
+        const cs = cells(), next = cs.find((x) => x.dataset.col !== key && e.clientX < x.getBoundingClientRect().left + x.offsetWidth / 2), edge = next ? next.getBoundingClientRect().left : cs.at(-1)?.getBoundingClientRect().right ?? 0;
+        to = next?.dataset.col ?? null; bar.style.left = `${Math.round(edge - wrap.getBoundingClientRect().left)}px`;
+      };
+      const end = (e, drop = e.type === 'pointerup') => {
+        removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); removeEventListener('keydown', esc, true);
+        bar?.remove(); wrap.querySelector('.chc.dragging')?.classList.remove('dragging');
+        if (!on) return;
+        cdrag = null;
+        if (drop) put(key, to); else ctx.rerender();
+      };
+      const esc = (e) => { if (e.key === 'Escape' && on) { e.stopPropagation(); end(e, false); } }; // capture phase: the page's own Escape (leave the agent) must not also fire
+      addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end); addEventListener('keydown', esc, true);
+    });
+    head.append(c);
+  }
+  list.prepend(head);
+}
 function colResize(wrap, body, id, cols) {
+  let ord = null; // the order is read from storage once per placement, not per comparison
+  const pos = (key) => (ord ??= colsOrder(cols, colsSaved(id))).indexOf(key), pad = (key) => (pos(key) ? 0 : ROW_PAD); // the track a column is on; the first track holds the row's left padding
   const grid = () => { const l = body.querySelector('.pn-list'), cs = l && getComputedStyle(l), t = cs?.gridTemplateColumns; if (!t || t === 'none') return null; const pl = parseFloat(cs.paddingLeft) + l.clientLeft; return { l, xs: t.split(' ').map(parseFloat), left: l.getBoundingClientRect().left + pl, room: l.clientWidth - pl - parseFloat(cs.paddingRight) }; }; // the resolved tracks, the x they start at, the width they may fill
   const save = (key, w) => { const { [key]: _, ...rest } = colsLoad(id); const all = w === undefined ? rest : { ...rest, [key]: w }; try { Object.keys(all).length ? localStorage.setItem(colsKey(id), JSON.stringify(all)) : localStorage.removeItem(colsKey(id)); } catch {} };
-  const hs = cols.map(([key, v, extra = 0], i) => {
-    const cr = h('div', 'pn-cr');
-    cr.tabIndex = 0; cr.setAttribute('role', 'separator'); cr.setAttribute('aria-orientation', 'vertical'); cr.setAttribute('aria-label', `Resize column ${key}`);
+  const hs = cols.map(({ key, v }) => {
+    const cr = h('div', 'pn-cr'); let i = 0;
+    cr.key = key; cr.dataset.col = key; cr.tabIndex = 0; cr.setAttribute('role', 'separator'); cr.setAttribute('aria-orientation', 'vertical'); cr.setAttribute('aria-label', `Resize column ${key}`);
     cr.place = (g = grid()) => {
+      i = pos(key); cr.i = i; const extra = pad(key);
       cr.hidden = !g || g.xs.length <= i;
       if (cr.hidden) return;
       cr.setAttribute('aria-valuemin', '0'); cr.setAttribute('aria-valuemax', String(Math.max(Math.floor(g.room - extra), 0))); cr.setAttribute('aria-valuenow', String(Math.max(Math.round(g.xs[i] - extra), 0)));
       const x = g.left + g.xs.slice(0, i + 1).reduce((a, b) => a + b, 0) - wrap.getBoundingClientRect().left;
-      const prev = hs[i - 1], stack = prev && !prev.hidden && x - prev.x0 < 1 ? prev.left + 6 : x; // a 0-wide column shares its edge with the previous one
+      const prev = hs.find((c) => c.i === i - 1), stack = prev && !prev.hidden && x - prev.x0 < 1 ? prev.left + 6 : x; // a 0-wide column shares its edge with the previous one
       cr.x0 = x; cr.left = stack; cr.style.left = `${Math.round(stack)}px`;
     };
     // Sets the width and returns the one that fits: a track is capped by the room next to the other columns (the flexible column gives way first), so the stored width is the one on screen.
     const fit = (w) => {
-      w = Math.round(Math.max(w, 0)); body.style.setProperty(v, `${w}px`);
+      const extra = pad(key); w = Math.round(Math.max(w, 0)); body.style.setProperty(v, `${w + extra}px`);
       const g = grid(); if (g) w = Math.min(w, Math.max(Math.floor(g.xs[i] - extra), 0));
-      body.style.setProperty(v, `${w}px`); placeAll(); return w;
+      body.style.setProperty(v, `${w + extra}px`); placeAll(); return w;
     };
     cr.addEventListener('pointerdown', (ev) => {
       if (ev.button || cr.hidden) return;
-      ev.preventDefault();
-      const w0 = Math.max(grid().xs[i] - extra, 0), x0 = ev.clientX;
+      ev.preventDefault(); ord = null; i = pos(key);
+      const w0 = Math.max(grid().xs[i] - pad(key), 0), x0 = ev.clientX;
       let w = w0;
       cr.setPointerCapture(ev.pointerId); cr.classList.add('dragging');
       const move = (e) => { w = fit(w0 + e.clientX - x0); };
@@ -2516,13 +2580,13 @@ function colResize(wrap, body, id, cols) {
     cr.addEventListener('keydown', (ev) => {
       const d = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
       if (!d || cr.hidden) return;
-      ev.preventDefault();
-      save(key, fit(grid().xs[i] - extra + d * (ev.shiftKey ? 32 : 8)));
+      ev.preventDefault(); ord = null; i = pos(key);
+      save(key, fit(grid().xs[i] - pad(key) + d * (ev.shiftKey ? 32 : 8)));
     });
     cr.addEventListener('dblclick', () => { save(key); body.style.removeProperty(v); placeAll(); });
     return cr;
   });
-  const placeAll = () => { const g = grid(); hs.forEach((c) => c.place(g)); };
+  const placeAll = () => { ord = null; const g = grid(); wrap.querySelectorAll('.chc').forEach((c) => { c.tabIndex = c.offsetWidth ? 0 : -1; }); [...hs].sort((a, b) => pos(a.key) - pos(b.key)).forEach((c) => c.place(g)); };
   new ResizeObserver(placeAll).observe(body);
   wrap.place = placeAll;
   return hs;
@@ -2530,7 +2594,7 @@ function colResize(wrap, body, id, cols) {
 function updateBlock(p, ui) {
   const { panelId, title, data } = p.panel, kind = kindOf(p), status = panelStatus.get(panelId);
   const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false;
-  const sig = JSON.stringify([p.panel, statusSig(status), ui, colsLoad(panelId), collapsed, replaying, jobSrcList.map((x) => [x.name, x.status])]);
+  const sig = JSON.stringify([p.panel, statusSig(status), ui, colsLoad(panelId), colsSaved(panelId), collapsed, replaying, jobSrcList.map((x) => [x.name, x.status])]);
   if (sig === p.sig) return;
   p.sig = sig;
   if (!p.el) {
@@ -2545,7 +2609,7 @@ function updateBlock(p, ui) {
   }
   if (!p.el.classList.contains('dragging') && !p.body.parentElement.querySelector('.pn-cr.dragging')) { // a re-render mid-drag must not overwrite the unsaved size
     p.body.style.height = ui.h ? `${ui.h}px` : '';
-    colsApply(p.body, COLS[p.panel.kind] ?? [], colsLoad(panelId));
+    colsApply(p.body, COLS[p.panel.kind] ?? [], colsLoad(panelId), panelId);
   }
   const fk = p.el.contains(document.activeElement) ? document.activeElement.dataset?.fk : null, top = p.body.scrollTop;
   p.el.classList.toggle('collapsed', collapsed);
