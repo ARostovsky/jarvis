@@ -409,8 +409,8 @@ test.describe('voice without pw-record', () => {
     try {
       await expect.poll(() => log, { timeout: 15_000 }).toContain('voice disabled');
       expect(log.trim().split('\n')).toEqual(['voice disabled: /nonexistent/pw-record not found (install pipewire: PipeWire\'s pw-record captures the microphone)']);
-      const body = await (await fetch(`http://127.0.0.1:${P}/workspaces`)).json();
-      expect(body.voice).toBe(false);
+      // the log line comes before listen() binds the port
+      await expect.poll(() => fetch(`http://127.0.0.1:${P}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => undefined), { timeout: 15_000 }).toBe(false);
       expect((await rpc(`http://127.0.0.1:${P}`, '/voice/start')).status).toBe(404);
     } finally { const exit = once(srv, 'exit'); srv.kill(); await exit; }
   });
