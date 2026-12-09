@@ -326,8 +326,8 @@ test('screenshots of the pipeline panels', async ({ page }) => {
   const edge = block(page, 'ultimate').locator('.pn-cr').nth(1);
   await expect(edge).toBeVisible();
   const g = (await edge.boundingBox())!;
-  await page.mouse.move(g.x + g.width / 2, g.y + 20);
-  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 20, { steps: 5 }); await page.mouse.up();
+  await page.mouse.move(g.x + g.width / 2, g.y + 32);
+  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 32, { steps: 5 }); await page.mouse.up();
   const after = (await edge.boundingBox())!, bar = (await line(page, 'ultimate', 'IDEA-379106').locator('.prog').boundingBox())!;
   expect(bar.x - (after.x + after.width / 2)).toBeGreaterThanOrEqual(8);
   await page.locator('#panels').screenshot({ path: join(dir, '2-escalated-wide-status-dragged.png') });
@@ -363,8 +363,8 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await atEdge(P, 0, '.pi .ptk'); await atEdge(P, 1, '.pi .pst'); await atEdge(P, 4, '.pi .pwho');
   const drag = async (blk: ReturnType<typeof block>, handle: number, dx: number) => {
     const g = (await blk.locator('.pn-cr').nth(handle).boundingBox())!;
-    await page.mouse.move(g.x + g.width / 2, g.y + 20);
-    await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 20, { steps: 5 }); await page.mouse.up();
+    await page.mouse.move(g.x + g.width / 2, g.y + 32);
+    await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up();
   };
   await drag(J, 1, 70); // the job source column has no cells: 0 wide
   await drag(P, 0, -20);
@@ -474,8 +474,8 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
   await expect(hs).toHaveCount(9);
   const stepCell = (await J.locator('.jr .step').first().boundingBox())!, h0 = (await hs.and(page.locator('[data-col="step"]')).boundingBox())!;
   expect(Math.abs(h0.x + h0.width / 2 - (stepCell.x + stepCell.width))).toBeLessThanOrEqual(1); // the Step handle follows its column to the first track
-  await page.mouse.move(h0.x + h0.width / 2, h0.y + 20);
-  await page.mouse.down(); await page.mouse.move(h0.x + h0.width / 2 + 40, h0.y + 20, { steps: 5 }); await page.mouse.up();
+  await page.mouse.move(h0.x + h0.width / 2, h0.y + 32);
+  await page.mouse.down(); await page.mouse.move(h0.x + h0.width / 2 + 40, h0.y + 32, { steps: 5 }); await page.mouse.up();
   const set = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
   expect(Math.abs(set - Math.round(stepCell.width + 40))).toBeLessThanOrEqual(1);
   expect(Object.keys(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), `jarvis.cols.${p.ws}.jobs`))).toEqual(['step']); // the width is stored under the column's name, not its place

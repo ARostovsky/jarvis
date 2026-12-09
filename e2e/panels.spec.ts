@@ -560,7 +560,7 @@ test('the progress column follows its drag: the bar stretches or shrinks and no 
   const handle = jobsBlock(page).locator('.pn-cr').nth(5);
   const measure = () => jobsBlock(page).locator('li.jr').evaluateAll((rows, hx) => rows.map((r) => ({ gap: Math.round(hx - r.querySelector('.cnt')!.getBoundingClientRect().right), bar: Math.round(r.querySelector('.bar')!.getBoundingClientRect().width) })), 0);
   const gaps = async () => { const h = (await handle.boundingBox())!, hx = h.x + h.width / 2; return (await measure()).map((m) => ({ ...m, gap: m.gap + Math.round(hx) })); };
-  const drag = async (dx: number) => { const g = (await handle.boundingBox())!; await page.mouse.move(g.x + g.width / 2, g.y + 20); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 20, { steps: 5 }); await page.mouse.up(); await page.mouse.move(0, 0); };
+  const drag = async (dx: number) => { const g = (await handle.boundingBox())!; await page.mouse.move(g.x + g.width / 2, g.y + 32); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up(); await page.mouse.move(0, 0); };
   const before = await gaps();
   for (const r of before) expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); // the cell's own 10px of air, nothing more
   await drag(120);
@@ -584,6 +584,6 @@ test('counters of one length leave no gap between the bar and the digits, and a 
   const gaps = () => jobsBlock(page).locator('li.jr').evaluateAll((rows) => rows.map((r) => { const rg = document.createRange(); rg.selectNodeContents(r.querySelector('.cnt')!); return Math.round(rg.getBoundingClientRect().left - r.querySelector('.bar')!.getBoundingClientRect().right); }));
   for (const g of await gaps()) expect(g).toBeLessThanOrEqual(8);
   const g = (await jobsBlock(page).locator('.pn-cr').nth(5).boundingBox())!;
-  await page.mouse.move(g.x + g.width / 2, g.y + 20); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 80, g.y + 20, { steps: 5 }); await page.mouse.up();
+  await page.mouse.move(g.x + g.width / 2, g.y + 32); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 80, g.y + 32, { steps: 5 }); await page.mouse.up();
   for (const x of await gaps()) expect(x).toBeLessThanOrEqual(8);
 });
