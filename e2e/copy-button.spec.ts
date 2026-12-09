@@ -41,3 +41,14 @@ test('Copy shows Failed when there is no clipboard', async ({ page }) => {
   await btn.click();
   await expect(btn).toHaveText('Failed');
 });
+
+test('a long code block line wraps inside the chat pane', async ({ page }) => {
+  const name = uniq('wrap');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, 'say a\n```\n' + 'x'.repeat(300) + '\n```');
+  const pre = page.locator('#log .codeblock pre');
+  await expect(pre).toHaveCount(1);
+  expect(await pre.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await page.locator('#log').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+});

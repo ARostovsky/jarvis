@@ -107,7 +107,7 @@
   #log .codeblock:hover button, #log .codeblock:focus-within button { opacity: 1; }
   @media (hover: none) { #log .codeblock button { opacity: 1; } }
   #log .codeblock [role=status] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); user-select: none; }
-  #log pre { margin: 4px 0; padding: 6px 10px; background: rgba(0, 0, 0, .3); border-left: 2px solid var(--line); overflow-x: auto; white-space: pre; }
+  #log pre { margin: 4px 0; padding: 6px 10px; background: rgba(0, 0, 0, .3); border-left: 2px solid var(--line); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   #log a { color: var(--cyan); overflow-wrap: anywhere; } #log code { color: #e8d2a8; } #log strong { color: var(--text); }
   #log .tool, #log .meta { color: #8fb8cc; } #log .user, #log .outgoing { color: var(--amber); } #log .report { color: #d9b77a; } #log .result { color: var(--cyan); }
   #log .more { cursor: pointer; text-decoration: underline; }
