@@ -141,11 +141,13 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
 
 test('a watch step: the run is in the item line, not a row; the Jobs panel counts the plain job only', async ({ page }) => {
   test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1800, height: 1000 }); // the wide grid layout
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: specFile('cnt', counter(src.name)) })).toContain('started cnt');
-  src.set('RUN-1', { state: 'running', step: 'generate_examples', detail: 'job 7 of 12', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString() });
-  expect(await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'RUN-1', agent: agentOf(ws, 'cnt-1') })).toContain('cnt-1 go -> wait');
+  const RID = 'run-k1-ab-12345-20261209-111905-8f03';
+  src.set(RID, { state: 'running', label: 'ab-12345 x Model 1', link: 'https://runs.test/r/8f03', step: 'generate_examples', detail: 'job 7 of 12', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString() });
+  expect(await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: RID, agent: agentOf(ws, 'cnt-1') })).toContain('cnt-1 go -> wait');
   src.set('plain-1', { state: 'running', label: 'Nightly build' });
   await watchJobs(page, ws, src.name, ['plain-1']);
 
@@ -158,9 +160,14 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(item.locator('.prog .cnt')).toHaveText('0/8');
   await expect(item.locator('.prog .bar i')).toHaveCount(8);
   await expect(item.locator('.dur')).toHaveText(/^0h 0[34]m$/);
+  // the duration is the last column; one measurement inside the page (the time is redrawn every second, so a box read in two steps can find it briefly absent), retried until the cell is there
+  await expect.poll(() => item.evaluate((li) => { const d = li.querySelector('.dur')?.getBoundingClientRect(); if (!d) return null; return Math.round(Math.max(...[...li.querySelectorAll('.l1 > *, .l2 > *')].map((e) => e.getBoundingClientRect().right)) - d.right); })).toBeLessThanOrEqual(1);
+  expect(await page.evaluate('[fmtDur(42000), fmtDur(0), fmtDur(185000)]')).toEqual(['0m 42s', '0m 00s', '0h 03m']); // seconds only under a minute
   await expect(item.locator('.prt')).toHaveCount(0); // the first attempt is not named
-  await expect(item.locator('.pwho')).toHaveText('RUN-1');
-  await expect(slot).toHaveAttribute('title', `${src.name}: run RUN-1 · generate_examples`); // run id and run step are in the tooltip
+  await expect(item.locator('.pwho a')).toHaveText(RID); // the whole id, not cut
+  await expect(item.locator('.pwho a')).toHaveAttribute('href', 'https://runs.test/r/8f03');
+  await expect(item.locator('.pwho .plab')).toHaveText('ab-12345 x Model 1'); // the source's own label, not the item title the watch passes
+  await expect(slot).toHaveAttribute('title', `${src.name}: run ${RID} · generate_examples`); // run id and run step are in the tooltip
   // the other item has its agent in the same cell
   await expect(line(page, 'cnt', 'cnt-2').locator('.pa')).toHaveText(agentOf(ws, 'cnt-2'));
   // the run is no row anywhere: the Jobs panel has the plain job, no tab, and counts one running job
@@ -171,13 +178,49 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'jobs')!.badge)).toMatchObject({ text: '▶1' });
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'pipeline:cnt')!.badge)).toMatchObject({ text: '▶2' });
   // the snapshot keeps the parent of the watched run
-  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === 'RUN-1')).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
+  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === RID)).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
   // a failed run shows in its item line
-  src.set('RUN-1', { state: 'failed', error: 'tests failed', step: 'generate_examples' });
+  src.set(RID, { state: 'failed', error: 'tests failed', step: 'generate_examples' });
   await expect(slot).toHaveText('Run failed');
   await expect(item.locator('.err')).toHaveText('tests failed');
   await expect(item).toHaveClass(/st-failed/);
   await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running'); // a watched run is no job of this panel
+});
+
+test('the run label beside the run id: shown from the source, hidden when empty or equal to the item title or the watch label; a short run ticks every second', async ({ page }) => {
+  test.setTimeout(90_000);
+  const src = await jobsWorkspace(page), { ws } = src;
+  const call = caller(page, ws);
+  const spec = `pipeline: lab
+version: 1
+source: {kind: list, items: [{id: T-1, title: "T-1: Fix it", link: "https://tracker.test/T-1"}, {id: T-2, title: Second}, {id: T-3, title: Third}, {id: T-4, title: Fourth}, {id: PROJ-12, title: "PROJ-12: Fix it", link: "https://tracker.test/PROJ-12"}]}
+goal: {done: 5}
+pool: 5
+start: a
+steps:
+  a:
+    agent: {name: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: w, partial: a, failed: escalate}
+  w:
+    kind: watch
+    status_source: ${src.name}
+    on: {verified: done, failed: a}
+`;
+  expect(await call('pipeline_start', { spec: specFile('lab', spec) })).toContain('started lab');
+  const runs: Record<string, object> = { 'T-1': { label: 'T-1: Fix it' }, 'T-2': {}, 'T-3': { label: 'Third' }, 'T-4': { label: 'Sun run' }, 'PROJ-12': { label: 'Fix it' } }; // the last: the panel title drops the id, the label equals what is left // the watch label of an item is its whole title
+  for (const [id, extra] of Object.entries(runs)) {
+    src.set(`run-${id}`, { state: 'running', startedAt: new Date().toISOString(), ...extra });
+    await call('pipeline_advance', { pipeline: 'lab', item: id, verdict: 'verified', ref: `run-${id}`, agent: agentOf(ws, id) });
+  }
+  await expect(line(page, 'lab', 'T-4').locator('.plab')).toHaveText('Sun run');
+  for (const id of ['T-1', 'T-2', 'T-3', 'PROJ-12']) await expect(line(page, 'lab', id).locator('.pwho')).toContainText(`run-${id}`), await expect(line(page, 'lab', id).locator('.plab')).toHaveCount(0);
+  // a run of a few seconds shows its seconds and they move without waiting for the 30 s tick
+  const dur = line(page, 'lab', 'T-4').locator('.dur');
+  await expect(dur).toHaveText(/^0m \d\ds$/);
+  const first = await dur.textContent();
+  await expect.poll(() => dur.textContent(), { timeout: 4000 }).not.toBe(first);
 });
 
 test('a pipeline without items says it is idle, and a workspace without pipelines shows the Jobs panel exactly as before', async ({ page }) => {
@@ -317,7 +360,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
     expect(Math.abs(h.x + h.width / 2 - (c.x + c.width)), cell).toBeLessThanOrEqual(1);
   };
   await atEdge(J, 0, '.jr .lab'); await atEdge(J, 3, '.jr .step');
-  await atEdge(P, 0, '.pi .ptk'); await atEdge(P, 1, '.pi .pst'); await atEdge(P, 5, '.pi .pwho');
+  await atEdge(P, 0, '.pi .ptk'); await atEdge(P, 1, '.pi .pst'); await atEdge(P, 4, '.pi .pwho');
   const drag = async (blk: ReturnType<typeof block>, handle: number, dx: number) => {
     const g = (await blk.locator('.pn-cr').nth(handle).boundingBox())!;
     await page.mouse.move(g.x + g.width / 2, g.y + 20);

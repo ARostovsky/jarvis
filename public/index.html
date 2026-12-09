@@ -365,21 +365,21 @@
     .jr .det { grid-column: 5; } .jr .det.sw, .jr .err { grid-column: 5; grid-row: 2; } .jr .prog { grid-column: 6; }
     .jr .dur { grid-column: 7; min-width: 5ch; text-align: right; } .jr .cost { grid-column: 8; } .jr .x { position: relative; top: auto; bottom: auto; align-self: stretch; margin: 2px 0; grid-column: 9; grid-row: 1 / span 2; padding-right: 0; min-width: 30px; } .jr:has(> .l1 > .x) .l1 { padding-right: 0; } /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
   }
-  /* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, time, agent or run, then the title, dim and cut first. Narrow, as a job: ticket, title and time, then a small line with the rest. */
+  /* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, agent or run, then the title, dim and cut first, and the time last. Narrow, as a job: ticket, title and time, then a small line with the rest. */
   .pi .ptk { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .ptl { flex: 1 1 0; max-width: none; }
   .pi .pt { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .6; }
   .pi .pst { min-width: 0; overflow-wrap: anywhere; } .pi.st-waiting .pst { color: var(--amber); } .pi.st-failed .pst { color: var(--red); }
   .pi .prt { flex: none; opacity: .7; }
-  .pi .pwho { flex: none; opacity: .75; } .pi a { color: var(--cyan); }
+  .pi .pwho { flex: 0 1 auto; display: flex; gap: 6px; min-width: 0; opacity: .75; } .pi .pwho > a, .pi .pwho > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .pwho .plab { opacity: .7; } .pi a { color: var(--cyan); }
   .pi .pa { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; } .pi .pa:hover { color: var(--cyan); text-decoration: underline; }
   .pi a:focus-visible, .pi .pa:focus-visible, .pd:focus-visible { outline: 1px solid var(--cyan); outline-offset: 2px; }
   .pi .pneed { margin-top: 2px; color: var(--amber); overflow-wrap: anywhere; }
   .pd { display: block; width: 100%; text-align: left; padding: 3px 4px 3px 23px; margin: 2px 0 6px; border: 0; color: var(--cyan-dim); font: 400 13px Rajdhani, sans-serif; cursor: pointer; } .pd:hover { color: var(--text); }
   .pn-empty { padding: 6px 12px 8px 23px; color: var(--cyan-dim); font-size: 14px; }
   @container (min-width: 640px) {
-    .pn-list.pi-list { display: grid; grid-template-columns: minmax(0, var(--col-ticket, max-content)) minmax(0, var(--col-status, max-content)) minmax(0, var(--col-retry, auto)) minmax(0, var(--col-prog, auto)) minmax(0, var(--col-dur, auto)) minmax(0, var(--col-who, auto)) minmax(0, var(--col-title, 1fr)); } /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
+    .pn-list.pi-list { display: grid; grid-template-columns: minmax(0, var(--col-ticket, max-content)) minmax(0, var(--col-status, max-content)) minmax(0, var(--col-retry, auto)) minmax(0, var(--col-prog, auto)) minmax(0, var(--col-who, auto)) minmax(0, var(--col-title, 1fr)) minmax(0, var(--col-dur, auto)); } /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
     .pi .ptk { grid-column: 1; max-width: var(--col-ticket, 32ch); } .pi .pst { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pi .prt { grid-column: 3; }
-    .pi .prog { grid-column: 4; } .pi .dur { grid-column: 5; } .pi .pwho { grid-column: 6; } .pi .pt { grid-column: 7; }
+    .pi .prog { grid-column: 4; } .pi .pwho { grid-column: 5; } .pi .pt { grid-column: 6; } .pi .dur { grid-column: 7; text-align: right; }
     .pi .pneed, .pi .err { grid-column: 2 / -1; grid-row: 2; }
   }
   .ci { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; padding-bottom: 4px; margin-bottom: 2px; }
@@ -2139,9 +2139,10 @@ function setPanelUi(id, patch) {
 }
 const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((k) => k != null && k !== false)); return e; };
 const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
-const fmtDur = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+const fmtDur = (ms) => { if (ms >= 0 && ms < 60000) return `0m ${String(Math.floor(ms / 1000)).padStart(2, '0')}s`; const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
 const tickDur = (s) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = fmtDur(b - a); };
-setInterval(() => document.querySelectorAll('#panels .dur').forEach(tickDur), 30000);
+let durTick = 0; // seconds show under a minute: those tick every second, the rest every 30 s
+setInterval(() => { durTick++; document.querySelectorAll('#panels .dur').forEach((s) => { if (!s.dataset.f && (durTick % 30 === 0 || s.textContent.startsWith('0m'))) tickDur(s); }); }, 1000);
 const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`; b.onclick = fn; return b; };
 
 const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);
@@ -2381,7 +2382,7 @@ const PANEL_KINDS = {
     collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
     render(el, d, status, act, ctx) {
       const short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
-      // One row in the cells of a job row: ticket (the only link besides the run id), status, retry, steps, time, agent or run, dim title. The status bar takes the colour of the matching job state.
+      // One row in the cells of a job row: ticket (the only link besides the run id), status, retry, steps, agent or run, dim title, time (last). The status bar takes the colour of the matching job state.
       const item = (i) => {
         const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
         const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : 'running';
@@ -2398,10 +2399,10 @@ const PANEL_KINDS = {
           st.title = `${i.run.source}: run ${i.run.ref}${run.step ? ` · ${run.step}` : ''}`;
           l2.append(progCell(run.progress) ?? '');
           if (Date.parse(run.startedAt)) { const t = h('span', 'dur'); t.dataset.s = run.startedAt; if (run.finishedAt) t.dataset.f = run.finishedAt; tickDur(t); l1.append(t); }
-          const sid = i.run.ref.length > 12 ? i.run.ref.slice(0, 8) : i.run.ref, ln = /^https?:\/\//i.test(run.link ?? '') ? run.link : '';
+          const sid = i.run.ref, ln = /^https?:\/\//i.test(run.link ?? '') ? run.link : '';
           const ref = ln ? Object.assign(h('a', '', sid), { href: ln, target: '_blank', rel: 'noopener noreferrer' }) : h('span', '', sid);
           ref.title = `${i.run.source}: run ${i.run.ref}`; if (ln) ref.dataset.fk = `r:${i.id}`;
-          l2.append(cell('pwho', ref));
+          const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
           if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
         } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => select(i.agent); l2.append(cell('pwho', b)); }
         li.append(l1, l2);
@@ -2475,7 +2476,7 @@ function gripBody(p) {
 // One column system for every panel with a grid: a panel kind lists its columns as [key, CSS variable of its grid track, extra px the track holds beyond the stored width], in track order. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is 0 wide, the handle then sits 6px right of the previous one so both stay reachable); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }.
 const COLS = {
   jobs: [['name', '--col-name', 23], ['jobSource', '--col-job-source'], ['id', '--col-id'], ['step', '--col-step'], ['det', '--col-det'], ['prog', '--col-prog'], ['dur', '--col-dur'], ['cost', '--col-cost'], ['x', '--col-x']],
-  pipeline: [['ticket', '--col-ticket'], ['status', '--col-status'], ['retry', '--col-retry'], ['prog', '--col-prog'], ['dur', '--col-dur'], ['who', '--col-who'], ['title', '--col-title']],
+  pipeline: [['ticket', '--col-ticket'], ['status', '--col-status'], ['retry', '--col-retry'], ['prog', '--col-prog'], ['who', '--col-who'], ['title', '--col-title'], ['dur', '--col-dur']],
 };
 const colsKey = (id) => `jarvis.cols.${WS}.${id}`;
 const colsLoad = (id) => { const o = loadJson(colsKey(id)); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }; // junk in storage reads as no widths

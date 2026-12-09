@@ -515,3 +515,17 @@ test('unwatch and clear with ids refuse the row of an id a pipeline item still w
   assert.equal(j.unwatch('z').removed, 1, 'nobody waits on it');
   assert.deepEqual(j.jobs().rows.map((r) => r.id), ['a']);
 });
+
+test('a slow label goes to srcLabel and wins over label only when no watch label is set', async () => {
+  const t = Date.parse('2026-11-25T14:00:00Z');
+  const f = fixture({ slow_fields: { label: '1s' }, pollS: 0.1 }, { now: () => t }), j = f.make();
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } }, slow: { a: { label: 'slow A' }, b: { label: 'slow B' } } });
+  await j.watch('fake', ['a']);
+  await j.watch('fake', ['b'], { b: 'given' });
+  const by = (id: string) => f.rows().find((r) => r.id === id)!;
+  assert.deepEqual([by('a').label, by('a').srcLabel], ['slow A', 'slow A']);
+  assert.deepEqual([by('b').label, by('b').srcLabel], ['given', 'slow B']);
+  await j.tick(t + 300); // a fast poll that returns no label
+  assert.deepEqual([by('a').label, by('a').srcLabel], ['slow A', 'slow A'], 'a plain row keeps both');
+  assert.deepEqual([by('b').label, by('b').srcLabel], ['given', 'slow B'], 'a watched row keeps the slow label in srcLabel');
+});

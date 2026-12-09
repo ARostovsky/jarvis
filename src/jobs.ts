@@ -22,6 +22,7 @@ export type Row = {
   progress?: { done: number; total?: number }; startedAt?: string; finishedAt?: string; link?: string;
   costUsd?: number; error?: string; stale?: string; pending?: boolean; changedAt?: string;
   asOf?: Record<string, string>; // ISO fetch time of each slow field
+  srcLabel?: string; // the label the job source itself polled, kept when watchLabel replaces `label`
   watchLabel?: string; // the label given to watch_jobs; it wins over the job source's and survives a restart with the row
   parent?: string; // the key `source:id` of the row this one is drawn under (an external id watched for a pipeline item)
   agent?: string; // a pipeline item row: the step agent working on it
@@ -275,6 +276,8 @@ export function createJobs(o: JobsOpts) {
         const next: Row = { id, source: p, state: got.state };
         if (r.parent) next.parent = r.parent;
         for (const f of ROW_FIELDS) if (got[f] !== undefined) (next as any)[f] = got[f];
+        if (got.label !== undefined) next.srcLabel = got.label;
+        else if (r.srcLabel !== undefined && m.slow.some((sf) => sf.field === 'label')) next.srcLabel = r.srcLabel; // a slow label survives the fast run, which does not return one
         // The watch label wins over the source's label.
         if (r.watchLabel) next.label = next.watchLabel = r.watchLabel;
         // Slow values and their fetch times survive a fast run.
@@ -319,7 +322,10 @@ export function createJobs(o: JobsOpts) {
     for (const [id, got] of res.rows) {
       const r = rows.get(key(p, id));
       if (!r) continue;
-      for (const f of dueFields) if (got[f.field] !== undefined) { (r as any)[f.field] = got[f.field]; (r.asOf ??= {})[f.field] = at; }
+      for (const f of dueFields) if (got[f.field] !== undefined) {
+        if (f.field === 'label') { r.srcLabel = got.label; if (r.watchLabel) continue; } // the watch label stays on top
+        (r as any)[f.field] = got[f.field]; (r.asOf ??= {})[f.field] = at;
+      }
     }
     m.slow.forEach((f, i) => { if (dueFields.includes(f)) s.nextSlow[i] = now() + (res.ok ? f.everyS * 1000 : Math.min(f.everyS * 1000, backoffMs(m.pollS, ++s.slowFailures))); });
     if (res.ok) { s.slowFailures = 0; if (s.last?.error?.startsWith('slow run: ')) s.last = { source: p, at: now(), ok: true }; }
