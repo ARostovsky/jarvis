@@ -1,6 +1,7 @@
 // Per-workspace notes layout: <notes>/workspaces/<workspace-id>/{status.md,open-items.md}. Pure helpers (no SDK, no registry), so the prompts and the file format are unit-tested.
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync, constants } from 'node:fs';
+import { lstat as lstatP, mkdir as mkdirP, rename as renameP } from 'node:fs/promises';
 import { join } from 'node:path';
 
 type Meta = { id: string; name: string; notes?: string };
@@ -96,6 +97,23 @@ export function archiveNotes(meta: Meta): { result: 'moved' | 'collision' | 'non
   mkdirSync(arch, { recursive: true });
   plainDir(arch);
   renameSync(from, to);
+  return { result: 'moved', ...counts };
+}
+
+// Async twin of archiveNotes: same checks and order, the directory work does not block the event loop.
+export async function archiveNotesAsync(meta: Meta): Promise<{ result: 'moved' | 'collision' | 'none'; open: number; parked: number }> {
+  if (!meta.notes || !/^[a-z0-9-]+$/.test(meta.id)) return { result: 'none', open: 0, parked: 0 };
+  const m = { id: meta.id, notes: meta.notes }, from = workspaceDir(m), root = join(meta.notes, 'workspaces'), arch = join(root, '_archive'), to = join(arch, meta.id);
+  if (!(await lstatP(from).catch(() => undefined))?.isDirectory()) return { result: 'none', open: 0, parked: 0 };
+  const counts = countOpenItems(m); // one small file
+  if (await lstatP(to).catch(() => undefined)) {
+    console.warn(`notes: not archiving ${from}: ${to} exists`);
+    return { result: 'collision', ...counts };
+  }
+  plainDir(root);
+  await mkdirP(arch, { recursive: true });
+  plainDir(arch);
+  await renameP(from, to);
   return { result: 'moved', ...counts };
 }
 

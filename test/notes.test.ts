@@ -223,31 +223,31 @@ test('a refused notes folder never stays in the workspace meta', () => {
   assert.equal(w.meta.notes, undefined);
 });
 
-test('archive moves the notes folder to workspaces/_archive and commits it; restore brings it back', () => {
+test('archive moves the notes folder to workspaces/_archive and commits it; restore brings it back', async () => {
   const notes = join(tmp, 'arch-notes');
   const w = addWorkspace('archnotes', undefined, {}, notes);
   const dir = join(notes, 'workspaces', w.meta.id), parked = join(notes, 'workspaces', '_archive', w.meta.id);
   const own = git(notes, 'rev-parse', '--absolute-git-dir');
-  const r = archiveWorkspace(w.meta.id);
+  const r = await archiveWorkspace(w.meta.id);
   assert.equal(r.notes.result, 'moved');
   assert.ok(existsSync(join(parked, 'status.md')) && !existsSync(dir));
   assert.ok(!readFileSync(join(notes, 'workspaces', 'index.md'), 'utf8').includes(w.meta.id));
   assert.match(git(tmp, '--git-dir', own, 'ls-tree', '-r', '--name-only', 'HEAD'), new RegExp(`workspaces/_archive/${w.meta.id}/status.md`));
   restoreWorkspace(w.meta.id);
   assert.ok(existsSync(join(dir, 'status.md')) && !existsSync(parked));
-  archiveWorkspace(w.meta.id);
+  await archiveWorkspace(w.meta.id);
   mkdirSync(dir, { recursive: true });
   restoreWorkspace(w.meta.id); // collision on restore: both stay
   assert.ok(existsSync(dir) && existsSync(parked));
-  assert.equal(archiveWorkspace(w.meta.id).notes.result, 'collision'); // target exists: nothing overwritten, archive done
+  assert.equal((await archiveWorkspace(w.meta.id)).notes.result, 'collision'); // target exists: nothing overwritten, archive done
   assert.ok(existsSync(dir) && existsSync(parked));
 });
 
-test('loadWorkspaces moves the folder of an already archived workspace once', () => {
+test('loadWorkspaces moves the folder of an already archived workspace once', async () => {
   const notes = join(tmp, 'mig-notes');
   const w = addWorkspace('migrate', undefined, {}, notes);
   const act = addWorkspace('stays', undefined, {}, notes);
-  archiveWorkspace(w.meta.id);
+  await archiveWorkspace(w.meta.id);
   const dir = join(notes, 'workspaces', w.meta.id), parked = join(notes, 'workspaces', '_archive', w.meta.id);
   renameSync(parked, dir); // what an older version left behind
   loadWorkspaces();

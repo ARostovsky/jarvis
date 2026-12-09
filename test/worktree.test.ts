@@ -76,7 +76,7 @@ loadWorkspaces();
 const wt = (id: string) => join(data, 'worktrees', id);
 const registered = (path: string) => git(repo, 'worktree', 'list', '--porcelain').split('\n').includes(`worktree ${path}`);
 
-test('a repo planted over a worktree .git is never used by spawn, delete or archive', () => {
+test('a repo planted over a worktree .git is never used by spawn, delete or archive', async () => {
   const cwd = wt('planted');
   rmSync(join(cwd, '.git'));
   git(cwd, 'init', '-q');
@@ -96,7 +96,7 @@ test('a repo planted over a worktree .git is never used by spawn, delete or arch
   assert.equal(git(repo, 'show', 'jarvis/planted:f'), 'planted');
 
   writeFileSync(join(cwd, 'f'), 'again\n');
-  assert.throws(() => archiveWorkspace('one', true), /archive aborted/);
+  await assert.rejects(() => archiveWorkspace('one', true), /archive aborted/);
   assert.ok(!existsSync(marker), 'planted code ran in archive');
   assert.equal(git(repo, 'show', 'jarvis/planted:f'), 'again');
 });
@@ -122,12 +122,12 @@ test('a nested repo the agent committed into its worktree is not looked into', (
   assert.equal(git(repo, 'show', 'jarvis/nested:f'), 'nested2');
 });
 
-test('an untouched worktree still commits its work on delete and archive, and comes back on restore', () => {
+test('an untouched worktree still commits its work on delete and archive, and comes back on restore', async () => {
   workspaces.get('two')!.deleteAgent('plain', 'commit');
   assert.ok(!existsSync(wt('plain')));
   assert.equal(git(repo, 'show', 'jarvis/plain:f'), 'plain');
 
-  archiveWorkspace('two', true);
+  await archiveWorkspace('two', true);
   assert.ok(!existsSync(wt('parked')));
   assert.equal(git(repo, 'show', 'jarvis/parked:f'), 'parked');
   restoreWorkspace('two');
@@ -136,8 +136,8 @@ test('an untouched worktree still commits its work on delete and archive, and co
   assert.ok(!existsSync(wt('parked')));
 });
 
-test('an agent branch merged and deleted after archiving does not block restore', () => {
-  archiveWorkspace('four', true);
+test('an agent branch merged and deleted after archiving does not block restore', async () => {
+  await archiveWorkspace('four', true);
   git(repo, 'branch', '-D', 'jarvis/merged');
   // A stale registration of kept's own path is dropped; a missing worktree of another path is left alone.
   git(repo, 'worktree', 'add', '-q', wt('kept'), 'jarvis/kept');
@@ -159,8 +159,8 @@ test('an agent branch merged and deleted after archiving does not block restore'
   assert.ok(registered(foreign));
 });
 
-test('a branch checked out elsewhere fails the restore loudly and keeps it in the archive', () => {
-  archiveWorkspace('five', true);
+test('a branch checked out elsewhere fails the restore loudly and keeps it in the archive', async () => {
+  await archiveWorkspace('five', true);
   const elsewhere = join(tmp, 'elsewhere');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'jarvis/busy');
   assert.throws(() => restoreWorkspace('five'), /already used by worktree/);
@@ -184,8 +184,8 @@ test('a restore that fails leaves the workspace in the archive', () => {
   assert.ok(!workspaces.has('broken'));
 });
 
-test('a restore that fails partway puts back into the archive what it had already restored', () => {
-  archiveWorkspace('six', true);
+test('a restore that fails partway puts back into the archive what it had already restored', async () => {
+  await archiveWorkspace('six', true);
   const from = join(data, 'archive', 'six');
   const elsewhere = join(tmp, 'elsewhere-b2');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'jarvis/b2');
@@ -214,14 +214,14 @@ test('a restore that fails partway puts back into the archive what it had alread
   untouched();
 });
 
-test('an aborted archive puts back the workdirs after one that cannot be put back', () => {
+test('an aborted archive puts back the workdirs after one that cannot be put back', async () => {
   // c1 leaves its branch free for a checkout elsewhere, so it cannot be put back; c3 has a replaced .git, so archiving stops there.
   git(wt('c1'), 'checkout', '-q', '-f', '--detach');
   const elsewhere = join(tmp, 'elsewhere-c1');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'jarvis/c1');
   rmSync(join(wt('c3'), '.git'));
   git(wt('c3'), 'init', '-q');
-  assert.throws(() => archiveWorkspace('seven', true), /archive aborted .*validation failed.*c1: .*already used by worktree/s);
+  await assert.rejects(() => archiveWorkspace('seven', true), /archive aborted .*validation failed.*c1: .*already used by worktree/s);
   assert.ok(workspaces.has('seven'));
   assert.ok(!existsSync(wt('c1')));
   assert.equal(readFileSync(join(wt('c2'), 'f'), 'utf8'), 'c2\n');
@@ -243,10 +243,10 @@ const hasSecrets = (dir: string, id: string) => {
   assert.equal(readFileSync(join(dir, 'scratch', 'deep', 'run.log'), 'utf8'), 'log\n');
 };
 
-test('files git ignores move with the archive and come back on restore', () => {
+test('files git ignores move with the archive and come back on restore', async () => {
   ignore();
   secrets('g1');
-  archiveWorkspace('eight', true);
+  await archiveWorkspace('eight', true);
   const parked = join(data, 'archive', 'eight', 'parked-ignored');
   assert.ok(!existsSync(wt('g1')));
   hasSecrets(join(parked, 'g1'), 'g1');
@@ -257,10 +257,10 @@ test('files git ignores move with the archive and come back on restore', () => {
   assert.ok(!existsSync(join(data, 'workspaces', 'eight', 'parked-ignored')));
 });
 
-test('a restore that fails partway parks again the ignored files it had put back', () => {
+test('a restore that fails partway parks again the ignored files it had put back', async () => {
   ignore();
   secrets('g3');
-  archiveWorkspace('nine', true);
+  await archiveWorkspace('nine', true);
   const elsewhere = join(tmp, 'elsewhere-g4');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'jarvis/g4');
   assert.throws(() => restoreWorkspace('nine'), /g4: .*already used by worktree/s);
@@ -271,14 +271,14 @@ test('a restore that fails partway parks again the ignored files it had put back
   hasSecrets(wt('g3'), 'g3');
 });
 
-test('an aborted archive puts the ignored files back into the workdirs', () => {
+test('an aborted archive puts the ignored files back into the workdirs', async () => {
   // g7 is parked and removed; g8 is parked too, but its replaced .git makes git worktree remove refuse it.
   ignore();
   secrets('g7');
   secrets('g8');
   rmSync(join(wt('g8'), '.git'));
   git(wt('g8'), 'init', '-q');
-  assert.throws(() => archiveWorkspace('eleven', true), /archive aborted.*validation failed/s);
+  await assert.rejects(() => archiveWorkspace('eleven', true), /archive aborted.*validation failed/s);
   hasSecrets(wt('g7'), 'g7');
   hasSecrets(wt('g8'), 'g8');
   assert.ok(!existsSync(join(data, 'workspaces', 'eleven', 'parked-ignored')));
@@ -302,11 +302,11 @@ test('deleting an agent asks first when files would go that no commit keeps', ()
   assert.ok(!existsSync(wt('dir-g6')));
 });
 
-test('an agent without a workdir still asks before its parked ignored files go', () => {
+test('an agent without a workdir still asks before its parked ignored files go', async () => {
   ignore();
   git(wt('g9'), 'checkout', '--', 'f');
   writeFileSync(join(wt('g9'), '.env'), 'secret\n');
-  archiveWorkspace('twelve');
+  await archiveWorkspace('twelve');
   git(repo, 'branch', '-D', 'jarvis/g9'); // merged and deleted
   restoreWorkspace('twelve');
   const w = workspaces.get('twelve')!;
@@ -328,14 +328,14 @@ function onBranch(id: string, make: (dir: string) => void) {
   git(repo, 'worktree', 'remove', dir);
 }
 
-test('status.showUntrackedFiles=no hides nothing from delete and archive', () => {
+test('status.showUntrackedFiles=no hides nothing from delete and archive', async () => {
   ignore();
   git(repo, 'config', 'status.showUntrackedFiles', 'no');
   try {
     writeFileSync(join(wt('h1'), 'new.txt'), 'untracked\n');
     writeFileSync(join(wt('h1'), '.env'), 'secret\n');
     assert.throws(() => workspaces.get('thirteen')!.deleteAgent('h1'), (e: Error) => e instanceof DirtyWorktree && e.canCommit && /\?\? new\.txt/.test(e.message) && /\n\.env$/.test(e.message));
-    archiveWorkspace('thirteen', true);
+    await archiveWorkspace('thirteen', true);
     assert.equal(git(repo, 'show', 'jarvis/h1:new.txt'), 'untracked');
     restoreWorkspace('thirteen');
     assert.equal(readFileSync(join(wt('h1'), '.env'), 'utf8'), 'secret\n');
@@ -354,13 +354,13 @@ test('the from path of a staged rename is not read as an ignored entry', () => {
   assert.throws(() => workspaces.get('fourteen')!.deleteAgent('h3'), (e: Error) => e instanceof DirtyWorktree && /renamed/.test(e.message) && !/ignored by git/.test(e.message));
 });
 
-test('an ignored file whose path the branch now has stays parked, and delete names and removes it', () => {
+test('an ignored file whose path the branch now has stays parked, and delete names and removes it', async () => {
   ignore();
   git(wt('h4'), 'checkout', '--', 'f');
   mkdirSync(join(wt('h4'), 'out'));
   writeFileSync(join(wt('h4'), 'out', 'run.log'), 'log\n');
   writeFileSync(join(wt('h4'), '.env'), 'secret\n');
-  archiveWorkspace('fifteen');
+  await archiveWorkspace('fifteen');
   onBranch('h4', (dir) => writeFileSync(join(dir, 'out'), 'now a file\n')); // out/run.log cannot go back: ENOTDIR
   restoreWorkspace('fifteen');
   const parked = join(data, 'workspaces', 'fifteen', 'parked-ignored');
@@ -374,12 +374,12 @@ test('an ignored file whose path the branch now has stays parked, and delete nam
   assert.ok(!existsSync(join(parked, 'h4')) && !existsSync(join(parked, 'h4.json')));
 });
 
-test('a parked file never lands outside the workdir', () => {
+test('a parked file never lands outside the workdir', async () => {
   ignore();
   git(wt('h5'), 'checkout', '--', 'f');
   mkdirSync(join(wt('h5'), 'cache'));
   writeFileSync(join(wt('h5'), 'cache', 'x.log'), 'log\n');
-  archiveWorkspace('sixteen');
+  await archiveWorkspace('sixteen');
   const outside = join(tmp, 'outside');
   mkdirSync(outside);
   onBranch('h5', (dir) => symlinkSync(outside, join(dir, 'cache'))); // the branch now has cache -> a dir elsewhere
@@ -396,11 +396,11 @@ test('a parked file never lands outside the workdir', () => {
   assert.ok(!existsSync('/abs'));
 });
 
-test('files parked by an archive that crashed go back when the workspace loads', () => {
+test('files parked by an archive that crashed go back when the workspace loads', async () => {
   assert.equal(readFileSync(join(wt('h6'), '.env'), 'utf8'), 'h6 secret\n');
   assert.ok(!existsSync(crashed));
   ignore();
-  archiveWorkspace('seventeen', true); // no "already parked"
+  await archiveWorkspace('seventeen', true); // no "already parked"
   assert.equal(readFileSync(join(data, 'archive', 'seventeen', 'parked-ignored', 'h6', '.env'), 'utf8'), 'h6 secret\n');
 });
 
@@ -427,12 +427,12 @@ test('deleting a step agent leaves the item worktree and its uncommitted files, 
   assert.equal(git(repo, 'branch', '--list', 'jarvis/s1'), '');
 });
 
-test('archiving with an item in flight commits its work on the item branch once, and a restore puts the worktree back on that branch', () => {
+test('archiving with an item in flight commits its work on the item branch once, and a restore puts the worktree back on that branch', async () => {
   if (!existsSync(itemCwd)) restoreWorkspace('eighteen');
   writeFileSync(join(itemCwd, 'unsaved.txt'), 'work\n');
-  assert.throws(() => archiveWorkspace('eighteen'), (e) => e instanceof DirtyWorktree); // as for any dirty worktree: the user chooses
+  await assert.rejects(() => archiveWorkspace('eighteen'), (e) => e instanceof DirtyWorktree); // as for any dirty worktree: the user chooses
   assert.ok(existsSync(itemCwd));
-  archiveWorkspace('eighteen', true);
+  await archiveWorkspace('eighteen', true);
   assert.ok(!existsSync(itemCwd));
   assert.equal(git(repo, 'show', 'hatari/it:unsaved.txt'), 'work');
   assert.equal(git(repo, 'branch', '--list', 'jarvis/s2'), ''); // no jarvis/ branch for a pipeline agent
@@ -459,8 +459,8 @@ test('an item whose folder is gone does not drop the registration of a worktree 
   git(repo, 'branch', '-D', 'hatari/theirs');
 });
 
-test('a restore does not add back the worktree of an item that ended, even when its branch is checked out elsewhere', () => {
-  archiveWorkspace('nineteen');
+test('a restore does not add back the worktree of an item that ended, even when its branch is checked out elsewhere', async () => {
+  await archiveWorkspace('nineteen');
   assert.ok(!existsSync(endedCwd));
   const elsewhere = join(tmp, 'user-checkout-ended');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'hatari/ended'); // the user works on the branch: a re-add would fail
@@ -469,8 +469,8 @@ test('a restore does not add back the worktree of an item that ended, even when 
   assert.ok(registered(elsewhere));
 });
 
-test('an item in flight whose branch is checked out elsewhere does not roll back the restore', () => {
-  archiveWorkspace('twenty');
+test('an item in flight whose branch is checked out elsewhere does not roll back the restore', async () => {
+  await archiveWorkspace('twenty');
   assert.ok(!existsSync(flightCwd));
   const elsewhere = join(tmp, 'user-checkout-flying');
   git(repo, 'worktree', 'add', '-q', elsewhere, 'hatari/flying');

@@ -109,13 +109,13 @@ test('a notes folder created at the first arbiter message gets the watcher witho
   await until(() => items(w)?.length === 1);
 });
 
-test('restore from the archive shows the panel without a panel_removed', () => {
+test('restore from the archive shows the panel without a panel_removed', async () => {
   const n = join(tmp, 'restore-notes');
   const w = addWorkspace('oi-restore', undefined, {}, n);
   writeFileSync(itemsFile(w, n), LINES.join('\n') + '\n');
   w.refreshOpenItems();
   const before = log(w.meta.id).length;
-  assert.deepEqual(archiveWorkspace(w.meta.id).notes.result, 'moved');
+  assert.deepEqual((await archiveWorkspace(w.meta.id)).notes.result, 'moved');
   restoreWorkspace(w.meta.id);
   const after = log(w.meta.id).slice(before);
   assert.ok(!after.some((e) => e.type === 'panel_removed'), 'no spurious removal');

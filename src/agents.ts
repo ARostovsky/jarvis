@@ -2,7 +2,9 @@ import { query as sdkQuery, tool, createSdkMcpServer, type SDKUserMessage, type 
 import { z } from 'zod';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { lstat as lstatP, mkdir as mkdirP, readdir as readdirP, rename as renameP, rm as rmP, unlink as unlinkP, writeFile as writeFileP } from 'node:fs/promises';
 import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -11,7 +13,7 @@ import { DATA_DIR, isServed, fallbackRoots, shareBase, unshareBase } from './loc
 import { atResult, resetLimit, resetSeed, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome, setProbe } from './health.ts';
 import { slugOf, idSuffix, journalKey, uniqueSuffix } from './slug.ts';
-import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotes, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from './notes-layout.ts';
+import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from './notes-layout.ts';
 import { createPanels, type Panel } from './panels.ts';
 import { createJobs, TERMINAL } from './jobs.ts';
 import { checkLocations, createRegistry, NAME_RE, type Locations, type Registry } from './job-sources.ts';
@@ -164,10 +166,23 @@ function spawned(e: any, repoAt: Map<string, string>): Agent {
   return a;
 }
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' });
+// Async twin of git() for the archive path: the event loop stays free while git runs.
+const execFileP = promisify(execFile);
+const gitA = async (cwd: string, ...args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })).stdout;
 // False also when the repo itself is gone.
 const hasBranch = (repo: string, branch: string) => {
   try {
     git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Async twin of hasBranch: keep in step.
+const hasBranchA = async (repo: string, branch: string) => {
+  try {
+    await gitA(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
     return true;
   } catch {
     return false;
@@ -231,6 +246,7 @@ function inbox() {
 // The branch of an agent's worktree: jarvis/<id>, or the item branch of a pipeline worktree.
 const branchOf = (a: Agent) => a.branch ?? `jarvis/${a.id}`;
 const mainBranch = (repo: string) => ['main', 'master'].find((b) => hasBranch(repo, b));
+const mainBranchA = async (repo: string) => { for (const b of ['main', 'master']) if (await hasBranchA(repo, b)) return b; };
 // Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
 type Wd = Pick<Agent, 'cwd' | 'repo'>;
 function removeCleanWorktree(a: Wd): string | undefined {
@@ -280,6 +296,51 @@ function cleanupWorktree(a: Agent): string | undefined {
   }
 }
 
+// Async twins of removeCleanWorktree and cleanupWorktree for archiving; keep them in step with the sync versions.
+async function removeCleanWorktreeA(a: Wd): Promise<string | undefined> {
+  const at = await wtGitA(a);
+  const nm = join(a.cwd, 'node_modules');
+  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
+  const dirty = (await wtChangesA(a, at)).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
+  const ignored = (await wtIgnoredA(a)).filter((p) => !isNm(p));
+  if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
+  if (!(await gitA(a.cwd, ...at, 'ls-files', '--', 'node_modules')).trim()) {
+    const st = await lstatP(nm).catch(() => undefined);
+    if (st?.isSymbolicLink()) await unlinkP(nm); // the link only, never its target
+    else if (st) await rmP(nm, { recursive: true });
+  }
+  await gitA(a.repo!, 'worktree', 'remove', a.cwd);
+}
+async function cleanupWorktreeA(a: Agent): Promise<string | undefined> {
+  if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return;
+  const branch = `jarvis/${a.id}`;
+  try {
+    if (!(await hasBranchA(a.repo, branch))) return;
+    const main = await mainBranchA(a.repo);
+    if (!main) return `${branch} kept: no main branch in ${a.repo}`;
+    let ancestor = true;
+    try {
+      await gitA(a.repo, 'merge-base', '--is-ancestor', branch, main);
+    } catch {
+      ancestor = false;
+    }
+    if (!ancestor && (await gitA(a.repo, 'cherry', main, branch)).split('\n').some((l) => l.startsWith('+')))
+      return `${branch} kept: it has commits that are not on ${main}`;
+    if (await exists(a.cwd)) {
+      const kept = await removeCleanWorktreeA(a);
+      if (kept) return kept;
+    }
+    try {
+      await gitA(a.repo, 'branch', '-d', branch);
+    } catch {
+      await gitA(a.repo, 'branch', '-D', branch);
+    }
+  } catch (e) {
+    return `${branch} kept: ${(e as Error).message.trim()}`;
+  }
+}
+const exists = (p: string) => lstatP(p).then(() => true, () => false);
+
 // Git options for an agent's worktree. The agent can replace the .git file in its cwd with its own repo, whose hooks and config would then run here,
 // so the git dir comes from the repo the server chose: <its common git dir>/worktrees/<name>, named by git worktree add after the worktree folder.
 function wtGit(a: Wd): string[] {
@@ -287,13 +348,23 @@ function wtGit(a: Wd): string[] {
   return ['--git-dir', join(common, 'worktrees', basename(a.cwd)), '--work-tree', a.cwd];
 }
 
+// Async twin of wtGit: keep in step.
+async function wtGitA(a: Wd): Promise<string[]> {
+  const common = (await gitA(a.repo!, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trim();
+  return ['--git-dir', join(common, 'worktrees', basename(a.cwd)), '--work-tree', a.cwd];
+}
+
 // git status and git add -A run git inside a tracked nested repo (a submodule) with that repo's own config, which the agent can write too.
 // So status skips submodule work trees and add leaves gitlinks out; git worktree remove then refuses a worktree with submodules, so nothing is lost.
 // --untracked-files=normal: status.showUntrackedFiles=no in a config would hide untracked files, which git worktree remove deletes too.
 const wtChanges = (a: Wd, at = wtGit(a)) => git(a.cwd, ...at, ...STATUS_ARGS).trim();
+const wtChangesA = async (a: Wd, at?: string[]) => (await gitA(a.cwd, ...(at ?? await wtGitA(a)), ...STATUS_ARGS)).trim();
 // What git ignores (.env, node_modules): status leaves it out, a commit too, and git worktree remove deletes it without asking. An ignored dir is one entry.
-function wtIgnored(a: Wd) {
-  const fields = git(a.cwd, ...wtGit(a), 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=dirty').split('\0');
+const IGNORED_ARGS = ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=dirty'];
+const wtIgnored = (a: Wd) => ignoredPaths(git(a.cwd, ...wtGit(a), ...IGNORED_ARGS));
+const wtIgnoredA = async (a: Wd) => ignoredPaths(await gitA(a.cwd, ...await wtGitA(a), ...IGNORED_ARGS));
+function ignoredPaths(raw: string) {
+  const fields = raw.split('\0');
   const paths: string[] = [];
   for (let i = 0; i < fields.length; i++) {
     const l = fields[i];
@@ -306,6 +377,16 @@ function wtIgnored(a: Wd) {
 const head = (lines: string[], n = 10) => lines.slice(0, n).join('\n') + (lines.length > n ? '\n…' : '');
 const addAll = (g: (...args: string[]) => string) =>
   g('add', '-A', '--', '.', ...g('ls-files', '-s', '-z').split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
+
+// Async twin of addAll and commitWork: keep in step.
+const addAllA = async (g: (...args: string[]) => Promise<string>) =>
+  g('add', '-A', '--', '.', ...(await g('ls-files', '-s', '-z')).split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
+async function commitWorkA(a: Agent, message: string) {
+  const at = await wtGitA(a);
+  const g = (...args: string[]) => gitA(a.cwd, ...at, ...args);
+  await addAllA(g);
+  await g('commit', '-m', message);
+}
 
 function commitWork(a: Agent, message: string) {
   const at = wtGit(a);
@@ -343,10 +424,23 @@ function notesGit(notes: string): string[] {
   return NOTES_GIT_SAFE;
 }
 
+// Async twin of notesGit: keep in step.
+async function notesGitA(notes: string): Promise<string[]> {
+  const real = realpathSync(notes);
+  let top = '';
+  try { top = realpathSync((await gitA(notes, ...NOTES_GIT_SAFE, 'rev-parse', '--show-toplevel')).trim()); } catch {} // no repo
+  if (top !== real) await gitA(notes, 'init', '-q');
+  return NOTES_GIT_SAFE;
+}
+
 // git checks an embedded repo by running git status inside it, with that repo's own (agent-written) config, so commits leave them out.
 // A hand walk: readdirSync's recursive mode follows symlinks, and a link to / would stall the server.
 const embeddedRepos = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (!e.isDirectory() || e.name === '.git' ? [] : existsSync(join(dir, e.name, '.git')) ? [join(dir, e.name)] : embeddedRepos(join(dir, e.name))));
+
+// Async twin of embeddedRepos: keep in step.
+const embeddedReposA = async (dir: string): Promise<string[]> =>
+  (await Promise.all((await readdirP(dir, { withFileTypes: true })).map(async (e) => (!e.isDirectory() || e.name === '.git' ? [] : (await exists(join(dir, e.name, '.git'))) ? [join(dir, e.name)] : embeddedReposA(join(dir, e.name)))))).flat();
 
 // Creates the notes folder and gives it its own git repo unless it has one (an enclosing repo is never used).
 // Home or a folder above it would give every agent write access to all of home and commit it: refused.
@@ -517,7 +611,7 @@ export function notesToolUse(notes: string, ws: string, arbiter: boolean, name: 
 }
 
 // Commits only the files this workspace's arbiter changed, so other workspaces' changes and whatever else is staged in a shared repo stay out.
-// Never throws: files stay attributed and go in the next commit. Commits of all workspaces run in this one process through the synchronous execFileSync, so they never overlap: no locks needed.
+// Never throws: files stay attributed and go in the next commit. Sync commits run whole in one tick, so they never overlap each other; they can overlap an async one (commitNotesAsync, archive), then git's index.lock makes one of them warn and its files go in the next commit (the async one retries once).
 // shortcut: attribution is per file: two workspaces editing one shared file before either commits put both edits in the last writer's commit, and changes made by the user (or by a sub-agent indirectly) are not committed except the workspace's own journal; claims of a workspace that is never asked to commit again stay in notes-owner.json.
 export function commitNotes(notes: string, id: string, name: string) {
   try {
@@ -540,6 +634,46 @@ export function commitNotes(notes: string, id: string, name: string) {
     }
     notesMessages.delete(id); // also when nothing was committed: a stale message must not name a later turn
     for (const f of mine) notesOwner.delete(f);
+    if (mine.length) saveNotesOwner();
+  } catch (e) {
+    console.warn(`notes: commit failed in ${notes}: ${(e as Error).message}`);
+  }
+}
+
+// Async twin of commitNotes for archiving, so the event loop stays free while git runs. Async commits queue behind each other (the sync one never overlaps another sync commit, as one tick runs it whole).
+// Keep in step with commitNotes. A sync commitNotes that runs while an async one waits on git can hit git's index.lock: the async one retries once, the sync one warns and its files go in the next commit.
+let notesCommitQueue: Promise<unknown> = Promise.resolve();
+export function commitNotesAsync(notes: string, id: string, name: string): Promise<void> {
+  const run = notesCommitQueue.then(() => commitNotesNow(notes, id, name));
+  notesCommitQueue = run.catch(() => {});
+  return run;
+}
+async function commitNotesNow(notes: string, id: string, name: string) {
+  try {
+    const at = await notesGitA(notes);
+    try { syncJournals(notes, { id, name }); } catch (e) { console.warn(`notes: cannot move journals in ${notes}: ${(e as Error).message}`); }
+    const mine = [...notesOwner].filter(([f, o]) => o.ws === id && !relative(notes, f).startsWith('..')).map(([f]) => f);
+    const spec = ['--', ...mine.map((f) => `:(literal)${f}`), `:(glob)journal/????-??-??-*${idSuffix(id)}.md`, `:(glob)workspaces/${id}/**`, `:(glob)workspaces/_archive/${id}/**`, ...(await embeddedReposA(notes)).map((d) => `:(exclude)${d}`)];
+    const paths = (await gitA(notes, ...at, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', ...spec)).split('\0').filter(Boolean).map((l) => l.slice(3));
+    const top = (await gitA(notes, ...at, 'rev-parse', '--show-toplevel')).trim();
+    const changed: string[] = [];
+    for (const p of paths) if (!(await lstatP(join(top, p)).catch(() => undefined))?.isSymbolicLink()) changed.push(`:(top,literal)${p}`);
+    if (changed.length) {
+      const has = async (k: string) => { try { return !!(await gitA(notes, ...at, 'config', k)).trim(); } catch { return false; } };
+      const env = (await has('user.name')) && (await has('user.email')) ? process.env : { ...process.env, GIT_AUTHOR_NAME: 'Jarvis', GIT_AUTHOR_EMAIL: 'jarvis@localhost', GIT_COMMITTER_NAME: 'Jarvis', GIT_COMMITTER_EMAIL: 'jarvis@localhost' };
+      const g = async (...args: string[]) => (await execFileP('git', ['-C', notes, ...at, ...args], { encoding: 'utf8', env })).stdout.trim();
+      const commit = async () => {
+        await g('add', '-A', '--', ...changed);
+        await g('commit', '-m', notesMessages.get(id) || fallbackSubject(paths), '-m', `Workspace: ${oneLine(name) || id}`, '--', ...changed);
+      };
+      try { await commit(); } catch (e) {
+        if (!/index\.lock/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 300));
+        await commit();
+      }
+    }
+    notesMessages.delete(id);
+    for (const f of mine) if (notesOwner.get(f)?.ws === id) notesOwner.delete(f); // a claim another workspace took over while git ran stays
     if (mine.length) saveNotesOwner();
   } catch (e) {
     console.warn(`notes: commit failed in ${notes}: ${(e as Error).message}`);
@@ -810,7 +944,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (status === 'stopped' || status === 'error') pipelines.sweep(); // a parked agent that was stopped leaves its pool
   }
 
+  // While this workspace is being archived nothing may start a turn, spawn an agent or change it (see archiveWorkspace).
+  const noArchive = () => { if (archiving.has(meta.id)) throw new ArchiveInProgress(meta.id); };
   function answerAsk(reqId: string, allow: boolean, reply?: AskReply) {
+    noArchive();
     pendingAsks.get(reqId)?.resolve(allow, reply);
     pendingAsks.delete(reqId);
   }
@@ -1450,6 +1587,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (ceiling > 0 && total >= ceiling) throw new Error(`workspace cost ceiling reached: $${total.toFixed(2)} spent, ceiling $${ceiling} (${ceilingOwn === undefined ? 'default, JARVIS_WORKSPACE_COST_CEILING_USD' : 'set for this workspace'}). No new agent starts; running agents go on. To raise it, open the workspace settings: right-click the workspace tab, Cost ceiling (0 = off). No restart is needed.`);
   }
   function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir): Agent {
+    noArchive();
     const parent = agent(parentId);
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
     ceilingCheck();
@@ -1476,6 +1614,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // A worktree with uncommitted changes needs an explicit choice: commit them to the branch, or discard them.
   // Files that would go without a commit (ignored by git, parked ignored files, a plain workdir) need that choice too.
   function deleteAgent(id: string, dirty?: 'commit' | 'discard') {
+    noArchive();
     const a = agents.get(id);
     if (!a || id === ARBITER) throw new Error(`cannot delete ${id}`);
     if (children(id).length) throw new Error(`${id} has sub-agents, delete them first`);
@@ -1529,6 +1668,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   function sendToAgent(id: string, text: string, from = ARBITER) {
+    noArchive(); // systemNote, the reset seed and the other system senders catch this and keep their note queued
     if (id === ARBITER && from === 'user') {
       (fromOutside = false, created = 0);
       for (const k of pairChains.keys()) if (k.split('|').includes(meta.id)) pairChains.delete(k); // the user spoke: this workspace's chains start over
@@ -1555,6 +1695,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Sent straight to the session: deliver() would put board notes in front of the slash command.
   function compactAgent(id: string) {
+    noArchive();
     const a = agent(id);
     if (working(a)) throw new Error(`${id} is busy, compact it when it is idle`);
     needWorkdir(a);
@@ -1565,6 +1706,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // The RESET button. A live session saves its notes first, as the automatic reset does; after a restart there is no session to ask.
   function resetArbiterNow() {
+    noArchive();
     const a = agent(ARBITER);
     if (working(a)) throw new Error('the arbiter is busy, reset it when it is idle');
     if (!a.sessionId) throw new Error('the arbiter has no session to reset');
@@ -1588,6 +1730,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const had = existsSync(a.cwd);
     const kept = cleanupWorktree(a);
     if (!kept && had && !existsSync(a.cwd)) cleaned.add(a.id);
+    if (kept) console.warn(`cleanup ${a.id}: ${kept}`);
+    return kept;
+  }
+
+  // Async twin of tidy: keep in step.
+  async function tidyA(a: Agent) {
+    if (parkedIgnored(a.id).length) return;
+    const had = await exists(a.cwd);
+    const kept = await cleanupWorktreeA(a);
+    if (!kept && had && !(await exists(a.cwd))) cleaned.add(a.id);
     if (kept) console.warn(`cleanup ${a.id}: ${kept}`);
     return kept;
   }
@@ -1896,6 +2048,20 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
   }
 
+  // Async twin of park: keep in step.
+  async function parkA(a: Agent) {
+    const paths = await wtIgnoredA(a);
+    if (!paths.length) return;
+    await mkdirP(join(IGNORED, a.id), { recursive: true });
+    listParked(a.id, [...new Set([...parkedIgnored(a.id), ...paths])]);
+    for (const p of paths) {
+      const to = join(IGNORED, a.id, p);
+      if (found(to)) throw new Error(`${a.id}: ${p} is already parked, from an earlier archive`); // a rename would replace it
+      await mkdirP(dirname(to), { recursive: true });
+      await renameP(join(a.cwd, p), to);
+    }
+  }
+
   // Puts parked ignored files back. One whose path the checkout now has, or that would land outside the workdir, stays parked, with a warning.
   function unpark(a: Agent) {
     const paths = parkedIgnored(a.id);
@@ -1919,18 +2085,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   const busy = () => [...agents.values()].filter(working).map((a) => a.id);
 
-  const dirty = () =>
-    workers()
-      .filter((a) => a.repo && existsSync(a.cwd))
-      .map((a) => ({ id: a.id, changes: wtChanges(a) }))
-      .filter((d) => d.changes);
-
   // Leaves nothing behind that isn't recoverable: dirty worktrees are committed to their own branch first,
   // clean ones are removed (the jarvis/<id> branch keeps everything), plain workdirs and files git ignores move into the archive.
-  function detach(commit: boolean) {
-    const d = dirty();
+  async function detach(commit: boolean) {
+    const d = (await Promise.all(workers().filter((a) => a.repo && existsSync(a.cwd)).map(async (a) => ({ id: a.id, changes: await wtChangesA(a) })))).filter((x) => x.changes);
     if (d.length && !commit) throw new DirtyWorktree(d.map((x) => `${x.id}:\n${head(x.changes.split('\n'), 5)}`).join('\n\n'));
-    for (const x of d) commitWork(agents.get(x.id)!, `jarvis: save uncommitted work of ${x.id} before archiving workspace`);
+    for (const x of d) await commitWorkA(agents.get(x.id)!, `jarvis: save uncommitted work of ${x.id} before archiving workspace`);
+    const still = busy(); // a turn may have started while the awaits above ran
+    if (still.length) throw new Error(`agents are still working or waiting for you: ${still.join(', ')}. Stop them first.`);
     closed = true;
     jobs.stop();
     openItems?.stop();
@@ -1939,11 +2101,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
     try {
       for (const a of workers()) {
         if (a.repo && existsSync(a.cwd)) {
-          park(a); // if it or the remove fails, reattach() below puts the files back into the folder that is still there
-          git(a.repo, 'worktree', 'remove', a.cwd);
+          await parkA(a); // if it or the remove fails, reattach() below puts the files back into the folder that is still there
+          await gitA(a.repo, 'worktree', 'remove', a.cwd);
         } else if (ownPlainDir(a) && existsSync(a.cwd)) {
-          mkdirSync(PARKED, { recursive: true });
-          renameSync(a.cwd, join(PARKED, a.id));
+          await mkdirP(PARKED, { recursive: true });
+          await renameP(a.cwd, join(PARKED, a.id));
         }
       }
     } catch (e) {
@@ -1953,7 +2115,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
-        reattach();
+        reattach(); // sync on purpose: only on a failed archive, shared with restore
       } catch (r) {
         throw new Error(`archive aborted (${(e as Error).message.trim()}), and ${(r as Error).message}`);
       }
@@ -2083,6 +2245,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     stopAgent,
     setCeiling,
     cleanup: () => workers().map(tidy).filter((k): k is string => !!k),
+    cleanupAsync: async () => { const kept: string[] = []; for (const a of workers()) { const k = await tidyA(a); if (k) kept.push(k); } return kept; },
     compactAgent,
     resetArbiterNow,
     deleteAgent,
@@ -2249,6 +2412,7 @@ export function setWorkspaceCeiling(id: string, v: unknown) {
 export function renameWorkspace(id: string, name: string) {
   const w = workspaces.get(id);
   if (!w) throw new Error(`no workspace ${id}`);
+  if (archiving.has(id)) throw new ArchiveInProgress(id);
   if (!name.trim()) throw new Error('name is empty');
   const was = journalKey(w.meta);
   w.meta.name = name.trim();
@@ -2261,6 +2425,7 @@ export function renameWorkspace(id: string, name: string) {
 export function setWorkspaceNotes(id: string, notes?: string) {
   const w = workspaces.get(id);
   if (!w) throw new Error(`no workspace ${id}`);
+  if (archiving.has(id)) throw new ArchiveInProgress(id);
   if (notes?.trim()) {
     const folder = resolve(notes.trim());
     prepareNotes(folder);
@@ -2337,20 +2502,38 @@ export function setWorkspaceJobSources(id: string, list?: unknown) {
 }
 
 // Archiving never deletes: see detach(). The folder moves to archive/<id> and can be restored.
-export function archiveWorkspace(id: string, commit = false) {
+const archiving = new Set<string>();
+export async function archiveWorkspace(id: string, commit = false) {
+  if (archiving.has(id)) throw new ArchiveInProgress(id);
   const w = workspaces.get(id);
   if (!w) throw new Error(`no workspace ${id}`);
   const busy = w.busy();
   if (busy.length) throw new Error(`agents are still working or waiting for you: ${busy.join(', ')}. Stop them first.`);
-  w.detach(commit);
-  const kept = w.cleanup(); // never throws; the archive's parked-ignored lists are still in place here
-  mkdirSync(ARCHIVE, { recursive: true });
-  writeFileSync(join(w.dir, 'meta.json'), JSON.stringify({ ...w.meta, archivedAt: new Date().toISOString() }, null, 2));
-  renameSync(w.dir, join(ARCHIVE, id));
-  workspaces.delete(id);
-  saveRegistry();
-  w.bus.emit('event', { type: 'archived', at: Date.now() }); // live streams only, never logged (the folder has moved): the Telegram bridge removes the topic at once
-  return { kept, notes: moveNotesToArchive(w.meta) };
+  archiving.add(id);
+  const t0 = Date.now();
+  console.log(`archive ${id}: start`);
+  try {
+    await w.detach(commit);
+    const kept = await w.cleanupAsync(); // never throws; the archive's parked-ignored lists are still in place here
+    await mkdirP(ARCHIVE, { recursive: true });
+    await writeFileP(join(w.dir, 'meta.json'), JSON.stringify({ ...w.meta, archivedAt: new Date().toISOString() }, null, 2));
+    await renameP(w.dir, join(ARCHIVE, id));
+    workspaces.delete(id);
+    saveRegistry();
+    w.bus.emit('event', { type: 'archived', at: Date.now() }); // live streams only, never logged (the folder has moved): the Telegram bridge removes the topic at once
+    const notes = await moveNotesToArchive(w.meta);
+    console.log(`archive ${id}: done in ${Date.now() - t0} ms`);
+    return { kept, notes };
+  } catch (e) {
+    console.log(`archive ${id}: failed after ${Date.now() - t0} ms: ${(e as Error).message.split('\n')[0]}`);
+    throw e;
+  } finally {
+    archiving.delete(id);
+  }
+}
+export class ArchiveInProgress extends Error {
+  status = 409;
+  constructor(id: string) { super(`archive in progress: ${id}`); }
 }
 
 // Open and parked items that archiving would leave in workspaces/_archive/<id>/ (shown before the archive is confirmed).
@@ -2361,15 +2544,20 @@ export function archivePreview(id: string) {
 }
 
 // After the archive is done: the notes folder moves, the index is regenerated and the move is committed. Never throws: the archive itself must stay done.
-function moveNotesToArchive(meta: WorkspaceMeta) {
+async function moveNotesToArchive(meta: WorkspaceMeta) {
   try {
-    const r = archiveNotes(meta);
-    if (r.result === 'moved') afterNotesMove(meta);
+    const r = await archiveNotesAsync(meta);
+    if (r.result === 'moved') await afterNotesMoveAsync(meta);
     return r;
   } catch (e) {
     console.warn(`notes: cannot move the notes folder of ${meta.id}: ${(e as Error).message}`);
     return { result: 'error' as const, open: 0, parked: 0, error: (e as Error).message };
   }
+}
+
+async function afterNotesMoveAsync(meta: WorkspaceMeta) {
+  try { refreshIndex(meta.notes!, meta.id); } catch (e) { console.warn(`notes: cannot refresh the index of ${meta.id}: ${(e as Error).message}`); }
+  await commitNotesAsync(meta.notes!, meta.id, meta.name);
 }
 
 function afterNotesMove(meta: WorkspaceMeta) {
@@ -2411,12 +2599,14 @@ export function archivedInfo(id: string) {
 
 // Permanent. The caller must repeat the workspace name. Agent branches in your repos are left alone.
 export function deleteArchived(id: string, confirmName: string) {
+  if (archiving.has(id)) throw new ArchiveInProgress(id); // its notes move is still pending
   const info = archivedInfo(id);
   if (confirmName !== info.name) throw new Error('the name does not match, nothing deleted');
   rmSync(join(ARCHIVE, id), { recursive: true });
 }
 
 export function restoreWorkspace(id: string) {
+  if (archiving.has(id)) throw new ArchiveInProgress(id); // the notes move of the archive is still pending
   const from = join(ARCHIVE, id);
   if (!existsSync(join(from, 'meta.json')) || workspaces.has(id)) throw new Error(`cannot restore ${id}`);
   const { archivedAt, ...meta } = legacyMeta(readJson(join(from, 'meta.json')));

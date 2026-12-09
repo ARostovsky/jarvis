@@ -1375,7 +1375,7 @@ async function refreshTabs() {
       ['Cost ceiling…', () => ceilingWs(w)],
       ...(jobSrcList.length ? [['Job sources…', () => openJobSources(w)]] : []),
       ['Stop all agents', () => stopAllWs(w.id)],
-      ['Archive workspace', () => archiveWs(w), true],
+      [archiving.has(w.id) ? 'Archiving…' : 'Archive workspace', archiving.has(w.id) ? null : () => archiveWs(w), true, archiving.has(w.id) ? 'an archive of this workspace is running' : undefined],
     ]);
     return b;
   }), Object.assign(document.createElement('button'), { textContent: '+', title: 'New workspace', onclick: openNewWs }));
@@ -1472,27 +1472,50 @@ async function wsPost(path, data) {
   return { ok: r.ok, status: r.status, text: r.ok ? '' : await r.text(), json: r.ok ? await r.json().catch(() => null) : null };
 }
 
+const archiving = new Set(); // workspace ids with an archive in flight: a second click must not start another
 async function archiveWs(w) {
-  const pv = (await wsPost('/workspaces/archive/preview', { ws: w.id })).json;
-  const left = pv && (pv.open || pv.parked) ? ` Its ${pv.open} open and ${pv.parked} parked items stay in its notes folder under workspaces/_archive/ (restore to bring them back).` : '';
-  const v = await choose(`ARCHIVE "${w.name}"?`, '',
-    'Agents are stopped and the workspace moves to the archive. Branches already merged into main (or empty) and their clean worktrees are removed; committed work stays on the other jarvis/<id> branches, plain workdirs, files ignored by git (.env, node_modules) and logs move with it, and you can restore it any time.' + left,
-    [{ value: 'archive', label: 'ARCHIVE' }]);
-  if (!v) return;
-  let r = await wsPost('/workspaces/archive', { ws: w.id });
-  if (r.status === 409) {
-    const c = await choose('UNCOMMITTED CHANGES', r.text, "Commit them to each agent's own branch, then archive? To throw changes away instead, delete those agents one by one first.",
-      [{ value: 'commit', label: 'COMMIT ALL & ARCHIVE' }]);
-    if (!c) return;
-    r = await wsPost('/workspaces/archive', { ws: w.id, commit: true });
+  if (archiving.has(w.id)) return; // the menu item is disabled too; note() would hide the "Archiving…" status after 2.5 s
+  archiving.add(w.id);
+  const status = $('note');
+  try {
+    const pr = await wsPost('/workspaces/archive/preview', { ws: w.id }).catch((e) => ({ ok: false, text: e.message }));
+    if (!pr.ok && /^no workspace/.test(pr.text)) return; // already archived elsewhere: the finally refreshes the tabs
+    if (!pr.ok) return toast(`archive preview failed: ${pr.text || pr.status}`);
+    const pv = pr.json;
+    const left = pv && (pv.open || pv.parked) ? ` Its ${pv.open} open and ${pv.parked} parked items stay in its notes folder under workspaces/_archive/ (restore to bring them back).` : '';
+    const v = await choose(`ARCHIVE "${w.name}"?`, '',
+      'Agents are stopped and the workspace moves to the archive. Branches already merged into main (or empty) and their clean worktrees are removed; committed work stays on the other jarvis/<id> branches, plain workdirs, files ignored by git (.env, node_modules) and logs move with it, and you can restore it any time.' + left,
+      [{ value: 'archive', label: 'ARCHIVE' }]);
+    if (!v) return;
+    // Stays up until the archive ends (note() would hide it after 2.5 s).
+    clearTimeout(noteTimer); // a note() timer must not hide it early
+    status.textContent = `Archiving ${w.name}…`;
+    status.classList.add('show');
+    const send = (data) => wsPost('/workspaces/archive', data).catch((e) => ({ ok: false, status: 0, text: e.message }));
+    const busy = (r) => r.status === 409 && /^archive in progress/.test(r.text);
+    let r = await send({ ws: w.id });
+    if (r.status === 409 && !busy(r)) {
+      status.classList.remove('show');
+      const c = await choose('UNCOMMITTED CHANGES', r.text, "Commit them to each agent's own branch, then archive? To throw changes away instead, delete those agents one by one first.",
+        [{ value: 'commit', label: 'COMMIT ALL & ARCHIVE' }]);
+      if (!c) return;
+      clearTimeout(noteTimer);
+      status.textContent = `Archiving ${w.name}…`;
+      status.classList.add('show');
+      r = await send({ ws: w.id, commit: true });
+    }
+    if (!r.ok && /^no workspace/.test(r.text)) return; // already archived: nothing to report
+    if (!r.ok) return toast(`archive failed: ${r.text || r.status}`);
+    dropDrafts(w.id);
+    if (WS === w.id) WS = null;
+    const n = r.json?.notes;
+    if (n?.result === 'collision' || n?.result === 'error') toast(`archived, but the notes folder of ${w.id} was not moved: ${n.error ?? 'workspaces/_archive/' + w.id + ' already exists'}`);
+    if (r.json?.kept?.length) toast(`kept, not safe to remove:\n${r.json.kept.join('\n')}`);
+  } finally {
+    archiving.delete(w.id);
+    if (!archiving.size && status.textContent.startsWith('Archiving ')) status.classList.remove('show'); // not a later note()
+    refreshTabs();
   }
-  if (!r.ok) return toast(`archive failed: ${r.text}`);
-  dropDrafts(w.id);
-  WS = null;
-  refreshTabs();
-  const n = r.json?.notes;
-  if (n?.result === 'collision' || n?.result === 'error') toast(`archived, but the notes folder of ${w.id} was not moved: ${n.error ?? 'workspaces/_archive/' + w.id + ' already exists'}`);
-  if (r.json?.kept?.length) toast(`kept, not safe to remove:\n${r.json.kept.join('\n')}`);
 }
 
 async function deleteArchivedUi(a) {

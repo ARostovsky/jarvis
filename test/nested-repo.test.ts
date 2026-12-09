@@ -51,8 +51,8 @@ writeFileSync(join(data, 'workspaces', 'old', 'events.jsonl'), [oldLead, spawned
 loadWorkspaces();
 
 // Archive, restore, then delete the lead before the child.
-function roundTrip(ws: string, leadId: string, childId: string) {
-  archiveWorkspace(ws);
+async function roundTrip(ws: string, leadId: string, childId: string) {
+  await archiveWorkspace(ws);
   assert.ok(!existsSync(wt(leadId)) && !existsSync(wt(childId)));
   assert.deepEqual(archivedInfo(ws).branches, [`${repo}: jarvis/${leadId}`, `${repo}: jarvis/${childId}`]);
   restoreWorkspace(ws);
@@ -83,7 +83,7 @@ async function spawnVia(ws: string, from: string, repo: string) {
 test('a child spawned with the lead worktree as repo starts from the lead branch and survives archive, restore and delete', async () => {
   const child = await spawnVia('fresh', 'arbiter', wt('lead'));
   assert.equal(child.repo, repo);
-  roundTrip('fresh', 'lead', child.id);
+  await roundTrip('fresh', 'lead', child.id);
 });
 
 test('a lead that passes its own worktree as repo gives the child its uncommitted work', async () => {
@@ -100,6 +100,6 @@ test('a project that is a linked worktree stays the repo, and a child in it gets
   assert.equal(readFileSync(join(child.cwd, 'f'), 'utf8'), 'uncommitted\n');
 });
 
-test('an old log whose child repo is the lead worktree still archives, restores and deletes', () => {
-  roundTrip('old', 'old-lead', 'old-child');
+test('an old log whose child repo is the lead worktree still archives, restores and deletes', async () => {
+  await roundTrip('old', 'old-lead', 'old-child');
 });
