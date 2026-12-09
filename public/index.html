@@ -302,7 +302,7 @@
   .pn-wrap { position: relative; flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); transition: grid-template-rows .16s ease-out; }
   .pn:not(.collapsed) { min-height: 29px; } /* header and its border: a crowded stack squeezes panels to their header, so every header stays reachable and the stack never scrolls */
   .pn.collapsed .pn-wrap { grid-template-rows: minmax(0, 0fr); overflow: hidden; } /* 0fr alone has an auto minimum: a dragged body height would keep that space open */
-  .pn-body { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: auto; } /* the wheel scrolls this body only; max-height keeps a dragged height inside a squeezed panel */
+  .pn-body { min-height: 0; max-height: 100%; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: auto; } /* the gutter is always reserved, so a scrollbar appearing when the panel is dragged below its content does not shrink the width and shift the columns; the wheel scrolls this body only; max-height keeps a dragged height inside a squeezed panel */
   .pn.collapsed .pn-body { visibility: hidden; overflow: hidden; transition: visibility 0s .16s; } /* a folded body must not stay in the tab order */
   .pn-note { padding: 4px 12px; font-size: 13px; color: var(--amber); overflow-wrap: anywhere; }
   .pn-note button { border: 1px solid var(--line) !important; margin-left: 8px; padding: 0 8px; font-size: 11px; letter-spacing: .1em !important; }

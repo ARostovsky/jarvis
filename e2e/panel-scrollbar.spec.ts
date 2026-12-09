@@ -1,0 +1,74 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, tmp, uniq, say, events, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from './helpers.ts';
+
+// Playwright hides scrollbars by default, which hid this jitter from every test: run with classic scrollbars (and no overlay ones) like a real browser.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar,FluentOverlayScrollbar,FluentScrollbar'] } });
+test.afterEach(({ page }) => archivePolling(page));
+
+const TIX = `pipeline: tix
+version: 1
+source: {kind: list, items: [{id: t1, title: One}, {id: t2, title: Two}, {id: t3, title: Three}, {id: t4, title: Four}]}
+goal: {done: 4}
+pool: 4
+start: a
+steps:
+  a:
+    agent: {name: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, partial: a, failed: escalate}
+`;
+
+// Right edges of everything placed by column: the time cells, the Pipelines title cells, the column handles and (Jobs) the close buttons.
+const xs = (page: Page, panel: string) => page.evaluate((sel) => {
+  const q = (s: string) => [...document.querySelectorAll(`${sel} ${s}`)].filter((e) => (e as HTMLElement).offsetWidth > 0).map((e) => Math.round(e.getBoundingClientRect().right * 10) / 10);
+  return { dur: q('.dur'), title: q('.pi .pt'), handles: q('.pn-cr'), close: q('.jr .x') };
+}, `#panels section.pn[data-panel="${panel}"]`);
+
+async function crossesContentHeight(page: Page, panel: string) {
+  const P = page.locator(`#panels section.pn[data-panel="${panel}"]`);
+  const body = P.locator('.pn-body');
+  const overflows = () => body.evaluate((b) => b.scrollHeight > b.clientHeight);
+  expect(await overflows()).toBe(false);
+  const before = await xs(page, panel);
+  expect(before.dur.length + before.title.length).toBeGreaterThan(0);
+  expect(before.handles.length).toBeGreaterThan(0);
+  const g = (await P.locator('.pn-grip').boundingBox())!, x = g.x + g.width / 2, y = g.y + g.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x, y - 50, { steps: 5 }); await page.mouse.up();
+  await expect.poll(overflows).toBe(true);
+  // the scrollbar is a real, classic one here: it takes width from the body
+  expect(await body.evaluate((b) => (b as HTMLElement).offsetWidth - b.clientWidth)).toBeGreaterThan(0);
+  expect(await xs(page, panel)).toEqual(before);
+}
+
+test('a scrollbar appearing in the Jobs panel when it is dragged below its content does not move the columns, handles or close buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  const ids = ['s1', 's2', 's3', 's4'];
+  for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, startedAt: new Date(Date.now() - 600_000).toISOString() });
+  await watchJobs(page, p.ws, p.name, ids);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(4);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(jobsBlock(page).locator('.pn-cr:visible').first()).toBeVisible();
+  await crossesContentHeight(page, 'jobs');
+});
+
+test('a scrollbar appearing in a Pipelines panel when it is dragged below its content does not move the columns or handles', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  const spec = join(tmp('pipescroll'), 'tix.yaml'); writeFileSync(spec, TIX);
+  const mark = uniq('mk');
+  await say(page, p.ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec })}`, 'result', `say ${mark}`);
+  await expect.poll(() => events(p.ws).some((e) => e.type === 'text' && e.text === mark)).toBe(true);
+  const P = page.locator('#panels section.pn[data-panel="pipeline:tix"]');
+  await expect(P.locator('li.pi')).toHaveCount(4);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(P.locator('.pn-cr:visible').first()).toBeVisible();
+  await crossesContentHeight(page, 'pipeline:tix');
+});
