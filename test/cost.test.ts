@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-cost-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
-const { createWorkspace } = await import('../src/agents.ts');
+const { createWorkspace } = await import('../src/agents/agents.ts');
 
 test('removed agents and late removed_cost events count in the summary after restore', () => {
   const dir = join(tmp, 'data', 'jarvis', 'workspaces', 'w-1');

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-empty-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
-const { workspaces, addWorkspace, archiveWorkspace, loadWorkspaces, listArchived } = await import('../src/agents.ts');
+const { workspaces, addWorkspace, archiveWorkspace, loadWorkspaces, listArchived } = await import('../src/agents/agents.ts');
 
 test('loadWorkspaces with an empty registry creates none', () => {
   loadWorkspaces();

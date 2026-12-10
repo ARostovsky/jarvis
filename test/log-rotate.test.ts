@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { rotateLog } from '../src/log-rotate.ts';
+import { rotateLog } from '../src/server/log-rotate.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'jarvis-rotate-'));
 const read = (p: string) => readFileSync(p, 'utf8');

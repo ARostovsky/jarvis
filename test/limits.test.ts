@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-limits-test-')); // importing agents.ts must not touch the real data dir
-const { limitOf } = await import('../src/agents.ts');
+const { limitOf } = await import('../src/agents/agents.ts');
 
 test('limitOf: default, 0 = off, junk = default', () => {
   assert.equal(limitOf(undefined, 7), 7);

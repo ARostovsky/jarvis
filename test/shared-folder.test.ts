@@ -9,8 +9,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-shared-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when the modules load
 const notes = join(tmp, 'notes');
 process.env.JARVIS_FILE_ROOTS = `${join(tmp, 'data')}:${notes}`;
-const { createWorkspace, sharedPrompt, setWorkspaceNotes, workspaces, loadWorkspaces } = await import('../src/agents.ts');
-const { localFile, DEFAULT_ROOTS, isServed } = await import('../src/local-file.ts');
+const { createWorkspace, sharedPrompt, setWorkspaceNotes, workspaces, loadWorkspaces } = await import('../src/agents/agents.ts');
+const { localFile, DEFAULT_ROOTS, isServed } = await import('../src/server/local-file.ts');
 const file = (p: string) => (mkdirSync(join(p, '..'), { recursive: true }), writeFileSync(p, 'x'), p);
 
 test('default roots follow XDG_DATA_HOME', () => assert.ok(DEFAULT_ROOTS.includes(join(tmp, 'data', 'jarvis'))));

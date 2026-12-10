@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { timed, logLine } from './perf.ts';
+import { timed, logLine } from '../server/perf.ts';
 import { join } from 'node:path';
-import { readPlain } from './notes-layout.ts';
+import { readPlain } from '../notes/notes-layout.ts';
 
 export type Verdict = 'verified' | 'partial' | 'failed' | 'none';
 

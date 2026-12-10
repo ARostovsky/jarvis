@@ -9,7 +9,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-create-ws-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
-const { addWorkspace, workspaces, ARBITER } = await import('../src/agents.ts');
+const { addWorkspace, workspaces, ARBITER } = await import('../src/agents/agents.ts');
 
 const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };

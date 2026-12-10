@@ -11,8 +11,8 @@ process.env.JARVIS_JOB_SOURCES_DIR = join(tmp, 'job-sources');
 process.env.JARVIS_JOBS_MIN_POLL_S = '1';
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
-const { addWorkspace, createWorkspace, ARBITER, approveJobSource, rejectJobSource, listJobSources, listJobSourceFiles, setWorkspaceJobSources } = await import('../src/agents.ts');
-const { jobsPrompt, jobsToolNames, JOBS_RULES, REPO_ROOT, jobsMessage } = await import('../src/jobs-wiring.ts');
+const { addWorkspace, createWorkspace, ARBITER, approveJobSource, rejectJobSource, listJobSources, listJobSourceFiles, setWorkspaceJobSources } = await import('../src/agents/agents.ts');
+const { jobsPrompt, jobsToolNames, JOBS_RULES, REPO_ROOT, jobsMessage } = await import('../src/jobs/jobs-wiring.ts');
 
 const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };

@@ -6,8 +6,8 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { startTelegram } from '../src/telegram-autostart.ts';
-import { lock } from '../src/telegram-bridge.ts';
+import { startTelegram } from '../src/telegram/telegram-autostart.ts';
+import { lock } from '../src/telegram/telegram-bridge.ts';
 
 const TOKEN = '123456:FAKE-token_for-tests';
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-tg-autostart-'));

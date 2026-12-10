@@ -33,7 +33,7 @@ test('the status dot follows the Claude API and Claude Code components, grey whe
     components: [{ name: 'claude.ai', status: 'operational' }, { name: 'Claude API (api.anthropic.com)', status: api }, { name: 'Claude Code', status: code }],
     incidents: incidents.map((name) => ({ name })),
   });
-  server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: tmp('health'), JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_STATUS_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}/`, JARVIS_STATUS_POLL_MS: '200', JARVIS_HEALTH_PROBE: '0', JARVIS_HEALTH_SLOW_MS: '1500' }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: tmp('health'), JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_STATUS_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}/`, JARVIS_STATUS_POLL_MS: '200', JARVIS_HEALTH_PROBE: '0', JARVIS_HEALTH_SLOW_MS: '1500' }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 
   await page.goto('/');

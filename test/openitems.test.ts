@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildData, createOpenItems, lineKey } from '../src/openitems.ts';
+import { buildData, createOpenItems, lineKey } from '../src/notes/openitems.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

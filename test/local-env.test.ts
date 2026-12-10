@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadLocalEnv } from '../src/local-env.ts';
+import { loadLocalEnv } from '../src/server/local-env.ts';
 
 const file = join(mkdtempSync(join(tmpdir(), 'local-env-')), 'env');
 

@@ -1,7 +1,7 @@
 // Early conflict check between branches of live agents, no SDK. `git merge-tree --write-tree` trial-merges two commits without touching any branch, worktree, index or file; it only writes unreferenced objects into the object store, which `git gc` prunes. Nothing here resolves, pauses or changes anything: the caller tells the arbiter.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { timed, logLine, allow } from './perf.ts';
+import { timed, logLine, allow } from '../server/perf.ts';
 
 export type Conflict = { a: string; b: string; paths: string[] };
 

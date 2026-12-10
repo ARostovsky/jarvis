@@ -1,5 +1,5 @@
 // Automatic arbiter context reset: when to act and what the fresh session is told. Pure, so the logic is unit-tested without a session.
-import { CLOSE_EVIDENCE, openItemsSeed } from './openitems-wiring.ts';
+import { CLOSE_EVIDENCE, openItemsSeed } from '../notes/openitems-wiring.ts';
 
 // A configured bound lowered to 60% of the model window once that is known; the plain bound until then. 0 stays 0 (off).
 export const resetLimit = (bound: number, max?: number) => (bound > 0 ? (max ? Math.min(bound, 0.6 * max) : bound) : 0);

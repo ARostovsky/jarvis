@@ -5,7 +5,7 @@ import { spawn, execFile, execFileSync, type ChildProcess } from 'node:child_pro
 import { resolve, delimiter, join } from 'node:path';
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolveFlag } from './env-flag.ts';
+import { resolveFlag } from '../server/env-flag.ts';
 import { randomUUID } from 'node:crypto';
 
 type Job = { pcm: Buffer; ok: (text: string) => void; fail: (e: Error) => void };
@@ -374,7 +374,7 @@ export async function initVoice(): Promise<Voice | undefined> {
   let transcribe: (pcm: Buffer) => Promise<string>;
   if (stub?.[0]) transcribe = wrap(createSidecar(stub[0], stub.slice(1), idleMs, timeoutMs).transcribe);
   else {
-    const root = resolve(import.meta.dirname, '..', 'voice');
+    const root = resolve(import.meta.dirname, '..', '..', 'voice');
     const python = voicePython(resolve(root, '..'));
     const why = await probe(python);
     if (why) {

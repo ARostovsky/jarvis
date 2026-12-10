@@ -12,7 +12,7 @@ const data = tmp('resume');
 let server: ChildProcess | undefined;
 
 async function start() {
-  server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 }
 async function stop() {

@@ -13,8 +13,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-keepalive-test-'));
 Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_PLAYWRIGHT: '0', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_PROVIDERS_DIR: join(tmp, 'providers') });
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
 delete process.env.JARVIS_VOICE;
-const { addWorkspace } = await import('../src/agents.ts');
-await import('../src/server.ts'); // listens on PORT at import
+const { addWorkspace } = await import('../src/agents/agents.ts');
+await import('../src/server/server.ts'); // listens on PORT at import
 // server.ts listens at import and exports no handle to close, so the test file ends its own process.
 after(() => { setTimeout(() => process.exit(0), 100); });
 const until = async (f: () => boolean) => { for (let i = 0; i < 250 && !f(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(f(), 'condition not reached'); };

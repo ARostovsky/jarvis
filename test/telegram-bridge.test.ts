@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, mkdtempSync, symlinkSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../src/telegram-bridge.ts';
+import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../src/telegram/telegram-bridge.ts';
 
 const TOKEN = '123456:FAKE-token_for-tests';
 const USER = 111, CHAT = -100222;
@@ -415,7 +415,7 @@ test('a chat id that was migrated to a supergroup stops the start with a clear m
 test('real server with the fake SDK: the arbiter text of a workspace arrives in its topic; a Telegram message reaches the arbiter', async () => {
   const probe = createServer(); const port = await listen(probe); probe.close();
   const data = mkdtempSync(join(tmp, 'data-'));
-  const server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_PLAYWRIGHT: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_PROVIDERS_DIR: join(data, 'providers') }, stdio: 'ignore' });
+  const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_PLAYWRIGHT: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_PROVIDERS_DIR: join(data, 'providers') }, stdio: 'ignore' });
   extras.push(() => server.kill());
   const origin = `http://127.0.0.1:${port}`;
   const post = (p: string, b: object) => fetch(origin + p, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(b) });

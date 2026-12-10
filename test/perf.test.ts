@@ -1,7 +1,7 @@
 // Slow-call logging helpers: threshold, rate limit, pass-through of results and errors, event-loop lag line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allow, timed, startLagMonitor } from '../src/perf.ts';
+import { allow, timed, startLagMonitor } from '../src/server/perf.ts';
 
 const capture = async (fn: () => Promise<unknown>) => {
   const lines: string[] = [], warn = console.warn;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-reorder-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
-const { reorderWorkspaces, workspaces, addWorkspace } = await import('../src/agents.ts');
+const { reorderWorkspaces, workspaces, addWorkspace } = await import('../src/agents/agents.ts');
 
 test('sets the order, ignores unknown ids, keeps unlisted ones last, persists', () => {
   const [a, b, c] = ['a', 'b', 'c'].map((n) => addWorkspace(n).meta.id);

@@ -4,7 +4,7 @@ import { mkdtempSync, statSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore } from '../src/connections.ts';
+import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore } from '../src/agents/connections.ts';
 
 const KEY = 'sk-secret-1234567890abcd';
 function home() { const d = mkdtempSync(join(tmpdir(), 'jarvis-conn-test-')); process.env.XDG_CONFIG_HOME = d; return d; }

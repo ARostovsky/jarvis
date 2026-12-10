@@ -35,7 +35,7 @@ touch $D/done.$n; exit $rc
 async function setup(page: Page, gated?: { bin: string }) {
   const data = tmp('turnend'), port = MAIN_PORT + 1400, url = `http://127.0.0.1:${port}`, repo = tmp('turnrepo'), serverLog = join(data, 'server.log');
   // A gate that always fails: a report that carries no gate line is one that bypassed it.
-  const server: ChildProcess = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_TELEGRAM: '0', JARVIS_SLOW_EXEC_MS: '0', JARVIS_VERIFY_GATE: JSON.stringify({ [repo]: 'exit 1' }), PATH: `${gated?.bin ?? slowGit()}${delimiter}${process.env.PATH}` }, stdio: ['ignore', 'ignore', openSync(serverLog, 'w')] });
+  const server: ChildProcess = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_TELEGRAM: '0', JARVIS_SLOW_EXEC_MS: '0', JARVIS_VERIFY_GATE: JSON.stringify({ [repo]: 'exit 1' }), PATH: `${gated?.bin ?? slowGit()}${delimiter}${process.env.PATH}` }, stdio: ['ignore', 'ignore', openSync(serverLog, 'w')] });
   await expect.poll(() => fetch(`${url}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   const stop = async () => { if (server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   const headers = { origin: url };

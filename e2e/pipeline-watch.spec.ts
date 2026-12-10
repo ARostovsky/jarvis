@@ -265,7 +265,7 @@ test.describe('restart', () => {
   const data = tmp('pipe-watch-restart'), sources = tmp('pipe-watch-sources');
   let server: ChildProcess | undefined;
   const start = async () => {
-    server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_JOB_SOURCES_DIR: sources, JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
+    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_JOB_SOURCES_DIR: sources, JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };

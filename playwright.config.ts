@@ -47,7 +47,7 @@ const server = (i: number) => {
   const port = BASE + STRIDE * i;
   return {
     // The data dir is wiped on every run; never the real ~/.local/share/jarvis.
-    command: `node -e "for (const d of [process.env.XDG_DATA_HOME, process.env.JARVIS_JOB_SOURCES_DIR, process.env.XDG_CONFIG_HOME]) fs.rmSync(d,{recursive:true,force:true})" && node src/server.ts`,
+    command: `node -e "for (const d of [process.env.XDG_DATA_HOME, process.env.JARVIS_JOB_SOURCES_DIR, process.env.XDG_CONFIG_HOME]) fs.rmSync(d,{recursive:true,force:true})" && node src/server/server.ts`,
     url: `http://127.0.0.1:${port}/workspaces`,
     // Nothing listens on port 1: the status poll fails fast and no spec touches the network.
     // Agent sessions run on a scripted fake of the SDK: no API calls, no cost.

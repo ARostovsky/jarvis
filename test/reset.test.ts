@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atResult, resetLimit, resetSeed } from '../src/reset.ts';
+import { atResult, resetLimit, resetSeed } from '../src/agents/reset.ts';
 
 test('limit is min(cap, 60% of the window), 200k window until known, 0 disables', () => {
   assert.equal(resetLimit(200_000), 200_000); // window unknown: the plain bound

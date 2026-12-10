@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { voiceVocab, MAX_WORD, MAX_FILE } from '../src/voice-vocab.ts';
+import { voiceVocab, MAX_WORD, MAX_FILE } from '../src/voice/voice-vocab.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'jarvis-vocab-'));
 

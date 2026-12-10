@@ -1,6 +1,6 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
 import { join } from 'node:path';
-import { REPO_ROOT } from './jobs-wiring.ts';
+import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
 import { advance, allowedMoves, capHit, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';

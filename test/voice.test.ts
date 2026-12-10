@@ -4,7 +4,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { voicePython, createSidecar, createRecorder, createMuter, withDebugDump } from '../src/voice.ts';
+import { voicePython, createSidecar, createRecorder, createMuter, withDebugDump } from '../src/voice/voice.ts';
 
 const stub = join(import.meta.dirname, '..', 'e2e', 'fake-voice.ts');
 const mk = (idleMs = 60_000) => createSidecar(process.execPath, [stub], idleMs);
@@ -102,7 +102,7 @@ test('JARVIS_VOICE unset: voice is off and the /voice routes are 404', async () 
   const { spawn } = await import('node:child_process');
   const { JARVIS_VOICE: _, ...base } = process.env;
   const env = { ...base, JARVIS_ENV_FILE: '/dev/null', PORT: String(port), XDG_DATA_HOME: data, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE_CMD: `${process.execPath} ${stub}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${capture}` }; // the stubs must not switch voice on by itself
-  const srv = spawn(process.execPath, [join(import.meta.dirname, '..', 'src', 'server.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const srv = spawn(process.execPath, [join(import.meta.dirname, '..', 'src', 'server', 'server.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await new Promise((ok) => srv.stdout.on('data', (d) => /jarvis UI/.test(String(d)) && ok(0)));
     const out = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' }).stdout;
@@ -394,7 +394,7 @@ test('mute: restoreAll (exit and signal hooks) unmutes whatever is active', asyn
 test('mute: SIGTERM unmutes before the process dies', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jv-mute-'));
   const file = join(dir, 'sink');
-  const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice.ts'))};
+  const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice', 'voice.ts'))};
 createMuter([process.execPath, ${JSON.stringify(join(import.meta.dirname, '..', 'e2e', 'fake-mute.ts'))}, ${JSON.stringify(file)}], ${JSON.stringify(join(dir, 'm'))}).engage(); console.log('ready'); setInterval(() => {}, 1e6);`;
   const script = join(dir, 'child.ts'); writeFileSync(script, src);
   const c = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'inherit'] });

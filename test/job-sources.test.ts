@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, renameSync, readFileSync, existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { jobSourceDetails, jobSourceScreenshot } from '../src/job-source-admin.ts';
-import { hashFolder, validateManifest, checkLocations, loadJobSource, createRegistry, jobSourcesDir, legacyJobSourcesDir, idOk, limits, type Locations } from '../src/job-sources.ts';
+import { jobSourceDetails, jobSourceScreenshot } from '../src/jobs/job-source-admin.ts';
+import { hashFolder, validateManifest, checkLocations, loadJobSource, createRegistry, jobSourcesDir, legacyJobSourcesDir, idOk, limits, type Locations } from '../src/jobs/job-sources.ts';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-jobsrc-')));
 const manifest = (o: object = {}) => ({ schema: 1, name: 'demo', description: 'd', command: ['node', 's.mjs'], ...o });
@@ -256,7 +256,7 @@ test('loadJobSource reads manifest and hash; folder name must match', () => {
 });
 
 test('jobSourceDetails: masks env values, shows approval state and both hashes, rejects unknown and traversal names', async () => {
-  const { jobSourceDetails } = await import('../src/job-source-admin.ts');
+  const { jobSourceDetails } = await import('../src/jobs/job-source-admin.ts');
   const r = setupLocs(), g = reg(r);
   const s = g.stage(folder(join(r, 'ok'), 'demo', { args: ['{ids}', '--x'], env: { pass: ['HOME'], set: { TOKEN: 'sekret' } } }));
   g.approve('demo', s.sha256);
@@ -382,7 +382,7 @@ test('screenshot endpoint data: serves only the validated file, 404 otherwise', 
 });
 
 test('jobSourceDetails: a malformed env.set masks the whole env', async () => {
-  const { jobSourceDetails } = await import('../src/job-source-admin.ts');
+  const { jobSourceDetails } = await import('../src/jobs/job-source-admin.ts');
   const r = tmp(), reg = createRegistry({ data: join(r, 'data'), dir: join(r, 'jobsrc'), locations: () => locs(r) });
   const d = folder(join(r, 'jobsrc'), 'demo', { env: { set: 'TOKEN=abc' } });
   const t = jobSourceDetails(reg, 'demo').manifestText ?? '';
@@ -390,7 +390,7 @@ test('jobSourceDetails: a malformed env.set masks the whole env', async () => {
 });
 
 test('jobSourceScreenshot: a symlink swapped in after validation is rejected', async () => {
-  const { jobSourceScreenshot } = await import('../src/job-source-admin.ts');
+  const { jobSourceScreenshot } = await import('../src/jobs/job-source-admin.ts');
   const r = tmp(), reg = createRegistry({ data: join(r, 'data'), dir: join(r, 'jobsrc'), locations: () => locs(r) });
   const d = folder(join(r, 'jobsrc'), 'demo', { screenshot: 'screenshot.png' });
   writeFileSync(join(d, 'screenshot.png'), PNG);

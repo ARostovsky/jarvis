@@ -3,8 +3,8 @@
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { localEnvFile, loadLocalEnv } from './local-env.ts';
-import { dataDir } from './tmpguard.ts';
+import { localEnvFile, loadLocalEnv } from '../server/local-env.ts';
+import { dataDir } from '../server/tmpguard.ts';
 import { LOCK_EXIT } from './telegram-autostart.ts';
 
 export type Cfg = {

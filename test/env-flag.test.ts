@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { flagLine, pickFlag } from '../src/env-flag.ts';
+import { flagLine, pickFlag } from '../src/server/env-flag.ts';
 
 test('pickFlag: shell, then env file, then off; garbage warns and falls through', () => {
   const table: { shell?: string; file?: string; want: [boolean, string, string?]; warns: string[] }[] = [
@@ -39,7 +39,7 @@ test('pickFlag: shell, then env file, then off; garbage warns and falls through'
 test('real env file and shell: shell 0 beats file 1, garbage shell falls back to the file, for both flags', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'env-flag-')), 'env');
   writeFileSync(file, 'JARVIS_VOICE=1\nJARVIS_TELEGRAM=1\n');
-  const src = "import './src/local-env.ts'; import { resolveFlag } from './src/env-flag.ts'; const a = resolveFlag('JARVIS_VOICE', 'cpu'), b = resolveFlag('JARVIS_TELEGRAM'); console.log(`${a.enabled} ${a.source} ${a.mode ?? ''}|${b.enabled} ${b.source}`);";
+  const src = "import './src/server/local-env.ts'; import { resolveFlag } from './src/server/env-flag.ts'; const a = resolveFlag('JARVIS_VOICE', 'cpu'), b = resolveFlag('JARVIS_TELEGRAM'); console.log(`${a.enabled} ${a.source} ${a.mode ?? ''}|${b.enabled} ${b.source}`);";
   const run = (env: Record<string, string>) => {
     const { JARVIS_VOICE: _v, JARVIS_TELEGRAM: _t, ...base } = process.env;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8', cwd: join(import.meta.dirname, '..'), env: { ...base, JARVIS_ENV_FILE: file, ...env } });
@@ -64,7 +64,7 @@ test('flagLine formats the status lines of jarvis start', () => {
 test('statusLines uses the resolver: file, shell and the warning of a bad shell value', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'env-flag-')), 'env');
   writeFileSync(file, 'JARVIS_VOICE=1\n');
-  const src = "import './src/local-env.ts'; import { statusLines } from './src/env-flag.ts'; console.log(statusLines().join('|'));";
+  const src = "import './src/server/local-env.ts'; import { statusLines } from './src/server/env-flag.ts'; console.log(statusLines().join('|'));";
   const { JARVIS_VOICE: _v, JARVIS_TELEGRAM: _t, ...base } = process.env;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8', cwd: join(import.meta.dirname, '..'), env: { ...base, JARVIS_ENV_FILE: file, JARVIS_TELEGRAM: 'maybe' } });
   assert.equal(r.stdout.trim(), 'voice input: enabled (env file)|telegram bridge: disabled (default)');

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveRelative } from '../src/local-file.ts';
+import { resolveRelative } from '../src/server/local-file.ts';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-rel-')));
 const out = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-rel-out-')));

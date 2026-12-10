@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createIntent, parseIntent } from '../src/create-intent.ts';
+import { createIntent, parseIntent } from '../src/server/create-intent.ts';
 
 test('parseIntent keeps only a well-formed create answer', () => {
   assert.deepEqual(parseIntent('{"create":true,"name":"Blog","project":"/home/u/blog","notes":"/home/u/n"}'), { name: 'Blog', project: '/home/u/blog', notes: '/home/u/n' });

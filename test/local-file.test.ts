@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { localFile } from '../src/local-file.ts';
+import { localFile } from '../src/server/local-file.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-lf-'));
 const out = mkdtempSync(join(tmpdir(), 'jarvis-lf-out-'));

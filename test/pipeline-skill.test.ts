@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parse, specFields } from '../src/pipeline.ts';
+import { parse, specFields } from '../src/pipeline/pipeline.ts';
 
 const SKILL = readFileSync(new URL('../templates/pipelines/SKILL.md', import.meta.url), 'utf8');
 

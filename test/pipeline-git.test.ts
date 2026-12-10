@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { branchTaken, collect, hasBranch, integrationBranch, prepareIntegration } from '../src/pipeline-git.ts';
+import { branchTaken, collect, hasBranch, integrationBranch, prepareIntegration } from '../src/pipeline/pipeline-git.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'jarvis-pipegit-test-'));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../src/pipeline-wiring.ts';
-import { hashOf } from '../src/pipeline-catalog.ts';
-import { parse, refClash, type PipelineEvent } from '../src/pipeline.ts';
+import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../src/pipeline/pipeline-wiring.ts';
+import { hashOf } from '../src/pipeline/pipeline-catalog.ts';
+import { parse, refClash, type PipelineEvent } from '../src/pipeline/pipeline.ts';
 
 const SPEC = `pipeline: demo
 version: 1
@@ -275,7 +275,7 @@ test('annotation: an item the user must answer has no bound agent to report', ()
 const DOMAIN = /\b(runs?|jobs?|benchmarks?|bench)\b/i;
 
 test('the arbiter prompt for pipelines is short, names the skill and has no run, job or benchmark words', async () => {
-  const { pipelinePrompt, PIPELINE_RULES } = await import('../src/pipeline-wiring.ts');
+  const { pipelinePrompt, PIPELINE_RULES } = await import('../src/pipeline/pipeline-wiring.ts');
   assert.equal(pipelinePrompt(), `\n${PIPELINE_RULES}`);
   assert.ok((PIPELINE_RULES.match(/[.;:] |\.$/g) ?? []).length <= 12);
   assert.ok(PIPELINE_RULES.split(/(?<=\.) /).length <= 6, 'at most 6 sentences');
@@ -858,7 +858,7 @@ test('chat: a reload that pauses the pipeline on a failed spawn, or ends it beca
 });
 
 test('the arbiter rule forbids text after pipeline_advance and a plain result ends with the quiet line', async () => {
-  const { PIPELINE_RULES, QUIET } = await import('../src/pipeline-wiring.ts');
+  const { PIPELINE_RULES, QUIET } = await import('../src/pipeline/pipeline-wiring.ts');
   assert.match(PIPELINE_RULES, /After a pipeline_advance call write NO text to the user/);
   const { p } = setup();
   p.start({ spec: write() });
@@ -866,7 +866,7 @@ test('the arbiter rule forbids text after pipeline_advance and a plain result en
 });
 
 test('agent source: a plain intake result ends with the quiet line', async () => {
-  const { QUIET } = await import('../src/pipeline-wiring.ts');
+  const { QUIET } = await import('../src/pipeline/pipeline-wiring.ts');
   const { p, spawned } = setup();
   p.start({ spec: write(INTAKE) });
   const out = p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
@@ -1003,7 +1003,7 @@ steps:
 });
 
 test('reuse: the arbiter rule says parked agents belong to the server', async () => {
-  const { PIPELINE_RULES } = await import('../src/pipeline-wiring.ts');
+  const { PIPELINE_RULES } = await import('../src/pipeline/pipeline-wiring.ts');
   assert.match(PIPELINE_RULES, /never send_to_agent to an agent that waits in a pipeline pool/);
 });
 

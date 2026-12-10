@@ -5,9 +5,9 @@ import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync 
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { statusLines } from '../src/env-flag.ts';
-import { rotateLog } from '../src/log-rotate.ts';
-import '../src/local-env.ts'; // ~/.config/jarvis/env first: PORT and XDG_DATA_HOME below may come from it
+import { statusLines } from '../src/server/env-flag.ts';
+import { rotateLog } from '../src/server/log-rotate.ts';
+import '../src/server/local-env.ts'; // ~/.config/jarvis/env first: PORT and XDG_DATA_HOME below may come from it
 
 const PORT = Number(process.env.PORT ?? 7777);
 const URL = `http://127.0.0.1:${PORT}`;
@@ -26,7 +26,7 @@ async function start() {
     rotateLog(LOG); // only when a new server starts, not when one already runs
     const out = openSync(LOG, 'a');
     // Detached with its own log, so it outlives this terminal.
-    const child = spawn(process.execPath, [join(ROOT, 'src', 'server.ts')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
+    const child = spawn(process.execPath, [join(ROOT, 'src', 'server', 'server.ts')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
     child.unref();
     writeFileSync(PID, String(child.pid));
     for (let i = 0; i < 50 && !(await up()); i++) await sleep(200);
@@ -58,7 +58,7 @@ else if (cmd === 'job-source-check') {
   // Validates a job-source folder and runs it as the server would; needs no server. Exit 1 on any failure.
   const [folder, ...ids] = process.argv.slice(3);
   if (!folder) { console.error('usage: jarvis job-source-check <folder> <id> [<id> ...]'); process.exit(2); }
-  const { jobSourceCheck } = await import(join(ROOT, 'src', 'jobs.ts'));
+  const { jobSourceCheck } = await import(join(ROOT, 'src', 'jobs', 'jobs.ts'));
   const { ok, text } = await jobSourceCheck(folder, ids);
   console.log(text);
   process.exit(ok ? 0 : 1);
@@ -67,7 +67,7 @@ else if (cmd === 'job-source-check') {
   const args = process.argv.slice(3), at = args.indexOf('--notes'), notes = at < 0 ? undefined : args[at + 1];
   const rest = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
   if (rest.length !== 1 || (at >= 0 && !notes)) { console.error('usage: jarvis pipeline-check <file|name> [--notes <dir>]'); process.exit(2); }
-  const { pipelineCheck, SPEC_NAME } = await import(join(ROOT, 'src', 'pipeline-catalog.ts'));
+  const { pipelineCheck, SPEC_NAME } = await import(join(ROOT, 'src', 'pipeline', 'pipeline-catalog.ts'));
   const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
   console.log(text);
   process.exit(ok ? 0 : 1);

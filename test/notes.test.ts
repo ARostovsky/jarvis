@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-notes-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'; // no user hooks or signing; commitNotes supplies the identity
-const { prepareNotes, commitNotes, notesWritten, notesBash, notesToolUse, addWorkspace, setWorkspaceNotes, archiveWorkspace, restoreWorkspace, loadWorkspaces } = await import('../src/agents.ts');
+const { prepareNotes, commitNotes, notesWritten, notesBash, notesToolUse, addWorkspace, setWorkspaceNotes, archiveWorkspace, restoreWorkspace, loadWorkspaces } = await import('../src/agents/agents.ts');
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
 // What the arbiter's Write tool call does.
@@ -203,7 +203,7 @@ test('claims survive a restart', async () => {
   prepareNotes(notes);
   const own = git(notes, 'rev-parse', '--absolute-git-dir');
   write(notes, 'a', 'kept.md', 'k\n');
-  const again = await import(`../src/agents.ts?${'restart'}`) as typeof import('../src/agents.ts'); // a second module instance reads the claims file like a new server
+  const again = await import(`../src/agents/agents.ts?${'restart'}`) as typeof import('../src/agents/agents.ts'); // a second module instance reads the claims file like a new server
   again.commitNotes(notes, 'a', 'A');
   assert.equal(git(tmp, '--git-dir', own, 'show', 'HEAD:kept.md'), 'k');
 });

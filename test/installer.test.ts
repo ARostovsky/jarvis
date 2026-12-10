@@ -53,7 +53,7 @@ test('package.sh builds tarball, install.sh and a SHA256SUMS that checks out', (
   execFileSync('sha256sum', ['-c', 'SHA256SUMS'], { cwd: assets, stdio: 'pipe' });
   const list = execFileSync('tar', ['-tzf', join(assets, name)], { encoding: 'utf8' }).split('\n');
   const top = name.replace(/\.tar\.gz$/, '').replace('-v', '-');
-  for (const need of ['voice/setup.sh', 'voice/server.py', 'voice/stt.py', 'bin/jarvis.mjs', 'src/server.ts', 'public/index.html', 'templates/', 'plugins/', 'package-lock.json', 'VERSION'])
+  for (const need of ['voice/setup.sh', 'voice/server.py', 'voice/stt.py', 'bin/jarvis.mjs', 'src/server/server.ts', 'public/index.html', 'templates/', 'plugins/', 'package-lock.json', 'VERSION'])
     assert.ok(list.includes(`${top}/${need}`), `missing ${need}`);
   for (const bad of ['node_modules', '.git/', '/test/', '/e2e/', '/.github/'])
     assert.ok(!list.some((l) => l.includes(bad)), `unexpected ${bad}`);

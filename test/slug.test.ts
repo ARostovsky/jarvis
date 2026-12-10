@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { uniqueSuffix, journalKey } from '../src/slug.ts';
+import { uniqueSuffix, journalKey } from '../src/server/slug.ts';
 
 test('uniqueSuffix is the clock suffix unless taken, then another one', () => {
   const now = 1_700_000_000_000, free = uniqueSuffix(new Set(), now);

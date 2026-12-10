@@ -7,8 +7,8 @@ import { join, resolve } from 'node:path';
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-probe-test-'));
 process.env.JARVIS_STATUS_URL = 'http://127.0.0.1:1/';
 process.env.JARVIS_FAKE_SDK = resolve('test/fake-throw-sdk.ts');
-await import('../src/agents.ts'); // registers the probe
-const { maybeProbe, resetOutcome, health } = await import('../src/health.ts');
+await import('../src/agents/agents.ts'); // registers the probe
+const { maybeProbe, resetOutcome, health } = await import('../src/server/health.ts');
 
 const probe = async (code: string, thrown: string) => {
   resetOutcome();
@@ -18,7 +18,7 @@ const probe = async (code: string, thrown: string) => {
   health.on('change', client);
   await maybeProbe();
   health.off('change', client);
-  return (await import('../src/health.ts')).current;
+  return (await import('../src/server/health.ts')).current;
 };
 
 test('a probe whose query yields authentication_failed and then throws unclassifiable text turns the dot red', async () => {

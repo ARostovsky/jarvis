@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 process.env.JARVIS_STATUS_URL = 'http://127.0.0.1:1/'; // the module polls on import
 process.env.JARVIS_HEALTH_PROBE_TIMEOUT_MS = '100';
-const H = await import('../src/health.ts');
+const H = await import('../src/server/health.ts');
 const { derive, classify, combine, localLevel, recordOutcome, maybeProbe, setProbe, resetOutcome, health } = H;
 
 test('error types: auth, network and 5xx are red, rate limit yellow, the rest ignored', () => {

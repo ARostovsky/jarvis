@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseVerdict, gateFor, gateFromNotes, runGate, gateNote, hasChanges } from '../src/verdict.ts';
+import { parseVerdict, gateFor, gateFromNotes, runGate, gateNote, hasChanges } from '../src/agents/verdict.ts';
 
 test('parseVerdict reads only the first non-empty line, none otherwise', () => {
   for (const v of ['verified', 'partial', 'failed']) assert.equal(parseVerdict(`VERDICT: ${v}\nnotes`), v);
@@ -73,7 +73,7 @@ test('runGate settles when the shell exits even if a grandchild left the group a
 test('a SIGTERM to the server kills running gates', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'gate-'));
   const pidFile = join(cwd, 'g.pid');
-  const srv = spawn('node', ['-e', `import(${JSON.stringify(new URL('../src/verdict.ts', import.meta.url).href)}).then((m) => m.runGate('echo $$ > ${pidFile}; sleep 60', ${JSON.stringify(cwd)}))`], { stdio: 'ignore' });
+  const srv = spawn('node', ['-e', `import(${JSON.stringify(new URL('../src/agents/verdict.ts', import.meta.url).href)}).then((m) => m.runGate('echo $$ > ${pidFile}; sleep 60', ${JSON.stringify(cwd)}))`], { stdio: 'ignore' });
   for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => setTimeout(r, 100));
   const pid = Number(readFileSync(pidFile, 'utf8'));

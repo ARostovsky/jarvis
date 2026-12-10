@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-recent-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
-const { touchRecent, recentFolders, addWorkspace, notesByProject, normPath } = await import('../src/agents.ts');
+const { touchRecent, recentFolders, addWorkspace, notesByProject, normPath } = await import('../src/agents/agents.ts');
 const dir = (n: string) => (mkdirSync(join(tmp, n)), join(tmp, n));
 const [a, b, c, n1] = ['a', 'b', 'c', 'n1'].map(dir);
 

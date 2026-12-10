@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_ITEMS_FORMAT, archiveNotes, countOpenItems, migrateArchivedNotes, arbiterNotesPrompt, ensureWorkspaceNotes, lintOpenItems, migrationNotice, parseOpenItems, restoreArchivedNotes, saveTurnText, workspaceDir, writeIndex } from '../src/notes-layout.ts';
-import { resetSeed } from '../src/reset.ts';
+import { OPEN_ITEMS_FORMAT, archiveNotes, countOpenItems, migrateArchivedNotes, arbiterNotesPrompt, ensureWorkspaceNotes, lintOpenItems, migrationNotice, parseOpenItems, restoreArchivedNotes, saveTurnText, workspaceDir, writeIndex } from '../src/notes/notes-layout.ts';
+import { resetSeed } from '../src/agents/reset.ts';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'jarvis-layout-'));
 const meta = (notes?: string) => ({ id: 'my-ws-ab12', name: 'My WS', ...(notes ? { notes } : {}) });

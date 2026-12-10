@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { baseRef, conflictPaths, conflictsOf } from '../src/conflicts.ts';
+import { baseRef, conflictPaths, conflictsOf } from '../src/agents/conflicts.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'jarvis-conflicts-test-'));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };

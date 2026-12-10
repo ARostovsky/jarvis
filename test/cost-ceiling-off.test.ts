@@ -10,7 +10,7 @@ process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
 process.env.JARVIS_WORKSPACE_COST_CEILING_USD = '0';
-const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents.ts');
+const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents/agents.ts');
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
 

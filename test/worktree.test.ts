@@ -10,7 +10,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-worktree-test-'));
 const data = join(tmp, 'data', 'jarvis');
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'; // no user hooks or signing
-const { itemDir, itemWorkdir, loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo, workCommit, DirtyWorktree } = await import('../src/agents.ts');
+const { itemDir, itemWorkdir, loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo, workCommit, DirtyWorktree } = await import('../src/agents/agents.ts');
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
 const marker = join(tmp, 'fired');
@@ -55,7 +55,7 @@ mkdirSync(join(data, 'workspaces', 'eighteen'), { recursive: true });
 writeFileSync(join(data, 'workspaces.json'), JSON.stringify([...Object.keys(seeded), 'eighteen'].map((id) => ({ id, name: id }))));
 writeFileSync(join(data, 'workspaces', 'eighteen', 'events.jsonl'), ['s1', 's2', 's3'].map((id) => JSON.stringify({ type: 'spawned', agent: { id, name: id, task: '', cwd: itemCwd, repo, branch: 'hatari/it', sharedWorkdir: true, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } })).join('\n') + '\n');
 // Workspaces nineteen (its item is done) and twenty (its item is in flight): a pipeline item and its worktree, with the events a pipeline writes.
-const { apply, advance, parse, refill } = await import('../src/pipeline.ts');
+const { apply, advance, parse, refill } = await import('../src/pipeline/pipeline.ts');
 function itemWorkspace(ws: string, topic: string, finish: boolean) {
   const cwd = join(data, 'worktrees', `item-${ws}`);
   git(repo, 'worktree', 'add', '-q', '-b', `hatari/${topic}`, cwd);

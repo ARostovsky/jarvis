@@ -9,10 +9,10 @@ const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-oi-wiring-test-')));
 process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
-const { archiveWorkspace, restoreWorkspace, addWorkspace, setWorkspaceNotes, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents.ts');
-const { openItemsPrompt, OPEN_ITEMS_RULES, openItemsSeed, createLintHint } = await import('../src/openitems-wiring.ts');
-const { resetSeed } = await import('../src/reset.ts');
-const { workspaceDir } = await import('../src/notes-layout.ts');
+const { archiveWorkspace, restoreWorkspace, addWorkspace, setWorkspaceNotes, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents/agents.ts');
+const { openItemsPrompt, OPEN_ITEMS_RULES, openItemsSeed, createLintHint } = await import('../src/notes/openitems-wiring.ts');
+const { resetSeed } = await import('../src/agents/reset.ts');
+const { workspaceDir } = await import('../src/notes/notes-layout.ts');
 
 const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, existsSync, rmSync, symlinkSync, utimesSync, lutimesSync, chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { startGuard, sweepTests, sweepClaude, removeAgentTmp, lowOn, crossing, slugOfCwd, warnText, isOwnName, ownSlugs, claudeRoots } from '../src/tmpguard.ts';
+import { startGuard, sweepTests, sweepClaude, removeAgentTmp, lowOn, crossing, slugOfCwd, warnText, isOwnName, ownSlugs, claudeRoots } from '../src/server/tmpguard.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'jarvis-tmp-guard-test-'));
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));

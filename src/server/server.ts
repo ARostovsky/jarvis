@@ -5,13 +5,13 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
-import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from './connections.ts';
+import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
-import { startTelegram } from './telegram-autostart.ts';
+import { startTelegram } from '../telegram/telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listJobSources, listJobSourceFiles, getJobSourceDetails, getJobSourceScreenshot, approveJobSource, rejectJobSource, setWorkspaceJobSources, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from './agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listJobSources, listJobSourceFiles, getJobSourceDetails, getJobSourceScreenshot, approveJobSource, rejectJobSource, setWorkspaceJobSources, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
@@ -24,7 +24,7 @@ function ownPage(req: IncomingMessage): boolean {
 }
 // Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /voice routes and `voice` in /workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
 let voice: { maxS: number } | undefined;
-const PAGE = resolve(import.meta.dirname, '..', 'public', 'index.html');
+const PAGE = resolve(import.meta.dirname, '..', '..', 'public', 'index.html');
 
 async function body(req: IncomingMessage): Promise<any> {
   let s = '';
@@ -193,7 +193,7 @@ startLagMonitor();
 loadWorkspaces();
 startGuard(() => workspaces.values());
 if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {
-  import('./voice.ts').then((m) => m.initVoice()).then((v) => {
+  import('../voice/voice.ts').then((m) => m.initVoice()).then((v) => {
     if (!v) return;
     // Same Origin and content-type checks as every POST (the commands table), level included: it renews the lease. One recording at a time; start returns an id that the other calls must pass.
     Object.assign(commands, {

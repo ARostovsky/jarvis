@@ -9,7 +9,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-pipeline-notice-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
-const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents.ts');
+const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../src/agents/agents.ts');
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
 
@@ -49,8 +49,8 @@ test('a pipeline chat line is logged as a notice', async () => {
 });
 
 test('the model and effort names of a pipeline spec are the ones an agent can have', async () => {
-  const { MODELS, EFFORTS } = await import('../src/agents.ts');
-  const { parse } = await import('../src/pipeline.ts');
+  const { MODELS, EFFORTS } = await import('../src/agents/agents.ts');
+  const { parse } = await import('../src/pipeline/pipeline.ts');
   const step = (a: string) => `pipeline: p\nversion: 1\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: x, agent: ${a}}}\n`;
   for (const m of MODELS) assert.ok(parse(step(`{name: n, model: ${m}}`)), m);
   for (const e of EFFORTS) assert.ok(parse(step(`{name: n, effort: ${e}}`)), e);

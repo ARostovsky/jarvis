@@ -15,7 +15,7 @@ const rpc = (base: string, path: string, body: object = {}, origin = base, type 
   fetch(`${base}${path}`, { method: 'POST', headers: { ...(origin ? { origin } : {}), 'content-type': type }, body: JSON.stringify(body) });
 const startId = async (base: string) => { const r = await rpc(base, '/voice/start'); expect(r.status).toBe(200); return (await r.json()).id as string; };
 const levelOf = async (base: string, id: string) => (await (await rpc(base, '/voice/level', { id })).json()) as { recording: boolean; level: number };
-const start = (port: number, extra: object) => spawn(process.execPath, ['src/server.ts'], {
+const start = (port: number, extra: object) => spawn(process.execPath, ['src/server/server.ts'], {
   env: { ...process.env, PORT: String(port), XDG_DATA_HOME: tmp('voice'), JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, 'fake-voice.ts')}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, 'fake-capture.ts')}`, ...extra },
   stdio: 'ignore',
 });
@@ -403,7 +403,7 @@ test.describe('voice whose capture command fails', () => {
 test.describe('voice without pw-record', () => {
   test('voice stays off and the log has one clear line', async () => {
     const P = MAIN_PORT + 1003;
-    const srv = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: tmp('nopw'), JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, 'fake-voice.ts')}`, JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: tmp('nopw'), JARVIS_FAKE_SDK: join(import.meta.dirname, 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, 'fake-voice.ts')}`, JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record' }, stdio: ['ignore', 'ignore', 'pipe'] });
     let log = '';
     srv.stderr!.on('data', (d) => { log += d; });
     try {

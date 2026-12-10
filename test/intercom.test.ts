@@ -9,7 +9,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jarvis-intercom-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 process.env.JARVIS_PLAYWRIGHT = '0';
-const { addWorkspace, loadWorkspaces, workspaces, URGENT_WAKE_MAX, URGENT_WAKE_WINDOW_MS, URGENT_PAIR_CHAIN_MAX, wakeClock, ARBITER } = await import('../src/agents.ts');
+const { addWorkspace, loadWorkspaces, workspaces, URGENT_WAKE_MAX, URGENT_WAKE_WINDOW_MS, URGENT_PAIR_CHAIN_MAX, wakeClock, ARBITER } = await import('../src/agents/agents.ts');
 
 const idle = async (...ws: ReturnType<typeof addWorkspace>[]) => { for (let i = 0; i < 200 && ws.some((w) => w.summary().running); i++) await new Promise((r) => setTimeout(r, 50)); };
 

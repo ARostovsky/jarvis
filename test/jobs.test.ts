@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJobs, type JobsOpts, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../src/jobs.ts';
-import { createRegistry, validateManifest, hashFolder } from '../src/job-sources.ts';
-import { createPanels } from '../src/panels.ts';
+import { createJobs, type JobsOpts, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../src/jobs/jobs.ts';
+import { createRegistry, validateManifest, hashFolder } from '../src/jobs/job-sources.ts';
+import { createPanels } from '../src/panels/panels.ts';
 
 process.env.JARVIS_JOBS_MIN_POLL_S = '0.1';
 before(() => { process.env.ANTHROPIC_API_KEY = 'sk-secret'; process.env.OTHER_SECRET = 'x'; process.env.PASSME = 'yes'; });
@@ -377,7 +377,7 @@ test('job-source-check validates, runs fast and slow, and reports rows, warnings
 });
 
 test('no LLM or agent: the module imports no SDK, agents or claude', () => {
-  const src = readFileSync(new URL('../src/jobs.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/job-sources.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/jobs/jobs.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/jobs/job-sources.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /agent-sdk|from '\.\/agents|spawn\('claude/);
 });
 

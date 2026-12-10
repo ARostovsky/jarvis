@@ -4,9 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPipelines } from '../src/pipeline-wiring.ts';
-import { listSpecs, NO_NOTES, pipelineCheck, resolveSpec } from '../src/pipeline-catalog.ts';
-import type { PipelineEvent } from '../src/pipeline.ts';
+import { createPipelines } from '../src/pipeline/pipeline-wiring.ts';
+import { listSpecs, NO_NOTES, pipelineCheck, resolveSpec } from '../src/pipeline/pipeline-catalog.ts';
+import type { PipelineEvent } from '../src/pipeline/pipeline.ts';
 
 const SPEC = `pipeline: demo
 version: 1

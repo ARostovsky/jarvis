@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-prompts-test-')); // read when agents.ts loads
-const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../src/agents.ts');
-const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../src/notes-layout.ts');
+const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../src/agents/agents.ts');
+const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../src/notes/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
   for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Never run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
@@ -16,7 +16,7 @@ test('arbiter prompt: verify claims, read truncated reports, check evidence befo
 });
 
 test('voice dictionary words: the voice_vocab tool description carries the rule, not the prompt', () => {
-  assert.ok(readFileSync(join(import.meta.dirname, '..', 'src', 'agents.ts'), 'utf8').includes('Write each word exactly as the user spelled it.'));
+  assert.ok(readFileSync(join(import.meta.dirname, '..', 'src', 'agents', 'agents.ts'), 'utf8').includes('Write each word exactly as the user spelled it.'));
   assert.ok(!ARBITER_PROMPT.includes('voice_vocab'));
 });
 
@@ -28,7 +28,7 @@ test('capReport marks a cut report loudly and leaves a short one alone', () => {
 
 // BOARD_PROMPT is not exported: check the source text. The notes paragraph and the save turn are pure builders.
 test('notes paragraph, save turn and agent report prompt carry the verification wording', () => {
-  const src = readFileSync(new URL('../src/agents.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/agents/agents.ts', import.meta.url), 'utf8');
   for (const s of [
     'Do not re-run a check whose result is already in your brief or this turn, unless the brief asks you to verify it or you changed code since.',
     'Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md',
@@ -111,8 +111,8 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const dir = SKILLS_PLUGIN.path;
   assert.ok(existsSync(join(dir, '.claude-plugin', 'plugin.json')));
   assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'jarvis-skills');
-  const { offerRules } = await import('../src/jobs-wiring.ts');
-  const { pipelinePrompt } = await import('../src/pipeline-wiring.ts');
+  const { offerRules } = await import('../src/jobs/jobs-wiring.ts');
+  const { pipelinePrompt } = await import('../src/pipeline/pipeline-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), pipelinePrompt('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
   assert.ok(names.has('pipeline') && names.size >= 6, [...names].join(','));
@@ -120,7 +120,7 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
 });
 
 test('the arbiter prompt gives the path of the pipeline-authoring skill, which exists', async () => {
-  const { pipelinePrompt } = await import('../src/pipeline-wiring.ts');
+  const { pipelinePrompt } = await import('../src/pipeline/pipeline-wiring.ts');
   const path = join(import.meta.dirname, '..', 'templates', 'pipelines', 'SKILL.md');
   assert.ok(pipelinePrompt('/n').includes(`Read and follow ${path}.`), path);
   assert.ok(!pipelinePrompt().includes('SKILL.md'), 'no notes folder: nowhere to write a spec');

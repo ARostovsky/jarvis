@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-claude-test-'));
-const { claudeBinary } = await import('../src/agents.ts');
+const { claudeBinary } = await import('../src/agents/agents.ts');
 
 const script = (dir: string, version: string, mode = 0o755) => {
   mkdirSync(dir, { recursive: true });

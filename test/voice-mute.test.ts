@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createMuter } from '../src/voice.ts';
+import { createMuter } from '../src/voice/voice.ts';
 
 const fake = join(import.meta.dirname, '..', 'e2e', 'fake-wpctl.ts');
 const setup = () => {
@@ -78,7 +78,7 @@ test('a sink the user muted first is never unmuted, by one muter or by several',
 
 test('two real processes share the mute: it ends with the last one', async () => {
   const t = setup();
-  const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice.ts'))};
+  const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice', 'voice.ts'))};
 const m = createMuter(${JSON.stringify(t.cmd)}, ${JSON.stringify(t.marker)}); m.engage(); console.log('ready');
 process.stdin.on('data', () => { m.restore(); process.exit(0); });`;
   const start = () => { const c = spawn(process.execPath, ['-e', src, '--input-type=module'], { stdio: ['pipe', 'pipe', 'inherit'] }); return new Promise<typeof c>((ok) => c.stdout.once('data', () => ok(c))); };
@@ -249,7 +249,7 @@ test('concurrent holders in separate processes: never a stuck mute, never an ear
   for (let round = 0; round < 3; round++) {
     const t = setup();
     const go = join(t.dir, 'go');
-    const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice.ts'))};
+    const src = `import { createMuter } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice', 'voice.ts'))};
 import { existsSync } from 'node:fs';
 const m = createMuter(${JSON.stringify(t.cmd)}, ${JSON.stringify(t.marker)});
 console.log('ready');
@@ -304,7 +304,7 @@ test('JARVIS_VOICE_MUTE_OUTPUT=0 never mutes but still releases a stuck mute at 
   const xdg = join(t.dir, 'xdg'); spawnSync('mkdir', ['-p', join(xdg, 'jarvis')]);
   writeFileSync(join(xdg, 'jarvis', 'voice-muted'), JSON.stringify({ sink: '1', name: 'sink1', holders: [{ id: 'x', pid: deadPid(), start: '1' }] }));
   const e2e = join(import.meta.dirname, '..', 'e2e');
-  const src = `import { initVoice } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice.ts'))}; const v = await initVoice(); console.log(v ? 'on' : 'off'); process.exit(0);`;
+  const src = `import { initVoice } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'voice', 'voice.ts'))}; const v = await initVoice(); console.log(v ? 'on' : 'off'); process.exit(0);`;
   const r = spawnSync(process.execPath, ['-e', src, '--input-type=module'], { encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: xdg, JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(e2e, 'fake-voice.ts')}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(e2e, 'fake-capture.ts')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_MUTE_CMD: t.cmd.join(' ') } });
   assert.equal(r.stdout.trim(), 'on', r.stderr);
   assert.deepEqual(t.muted(), []);

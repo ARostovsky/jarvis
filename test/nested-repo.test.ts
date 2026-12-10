@@ -12,7 +12,7 @@ process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'; // no user hooks or signing
 process.env.JARVIS_FAKE_SDK = join(import.meta.dirname, '..', 'e2e', 'fake-sdk.ts');
 process.env.JARVIS_PLUGINS = '';
-const { loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo } = await import('../src/agents.ts');
+const { loadWorkspaces, workspaces, archiveWorkspace, restoreWorkspace, archivedInfo } = await import('../src/agents/agents.ts');
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
 const repo = join(tmp, 'repo');

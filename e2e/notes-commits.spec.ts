@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync, readdirSync, readFileSync, mkdirSync, rmSync, symlinkSync, lstatSync, linkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { journalKey } from '../src/slug.ts';
+import { journalKey } from '../src/server/slug.ts';
 import { test, expect, uniq, tmp, say, events, DATA, ORIGIN } from './helpers.ts';
 
 // Two workspaces share one notes folder; each turn of an arbiter should end in one commit with only its own files.
