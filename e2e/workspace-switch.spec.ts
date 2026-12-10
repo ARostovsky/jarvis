@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tab, tmp, uniq, post, DATA } from './helpers.ts';
+import { test, expect, createWs, open, tab, tmp, uniq, post, say, DATA } from './helpers.ts';
 
 // A workspace of 6 leads with 14 sub-agents each (90 agents), idle for an hour. Restore resets a running agent to idle, so every lead is folded: Jarvis shows its 6 leads.
 async function bigWorkspace(page: any, name: string) {
@@ -192,4 +192,40 @@ test('an open agent that the new snapshot does not have closes the panel after a
   await page.evaluate(() => (0, eval)('connect')());
   await expect(page.locator('#panel')).not.toHaveClass(/open/);
   expect(await page.evaluate(() => (0, eval)('selected'))).toBe(null);
+});
+
+test('a switch opens the chat at once with a placeholder, drops the old workspace, and shows the new log at ready', async ({ page }) => {
+  const a = uniq('sa'), b = uniq('sb'), old = uniq('OLDTEXT'), fresh = uniq('NEWTEXT');
+  const wa = await createWs(page, a), wb = await createWs(page, b);
+  await say(page, wa, `say ${old}`);
+  await say(page, wb, `say ${fresh}`);
+  await open(page, a);
+  await expect(page.locator('#log')).toContainText(old);
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route((u) => u.pathname === '/events' && u.searchParams.get('ws') === wb, async (route) => { await held; await route.continue(); }); // a busy server: the snapshot is late
+  await tab(page, b).click();
+  await expect(page.locator('#panel')).toHaveClass(/open/);
+  await expect(page.locator('#log')).toContainText('loading…');
+  await expect(page.locator('#log')).not.toContainText(old);
+  expect(await page.evaluate('selected')).toBe('arbiter');
+  release();
+  await expect(page.locator('#log')).toContainText(fresh);
+  await expect(page.locator('#log')).not.toContainText('loading…');
+  await expect(page.locator('#log')).not.toContainText(old);
+  await expect(page.locator('#panel')).toHaveClass(/open/);
+});
+
+test('after a switch the header and the core show the real model, effort and status of the new workspace', async ({ page }) => {
+  const a = uniq('ha'), b = uniq('hb');
+  await createWs(page, a);
+  const wb = await createWs(page, b);
+  expect((await post(page, '/config', { ws: wb, id: 'arbiter', effort: 'high' })).ok()).toBe(true);
+  await say(page, wb, 'sleep 15000'); // a turn that keeps Jarvis running
+  await open(page, a);
+  await expect(page.locator('#pmeta')).not.toContainText('high');
+  await tab(page, b).click();
+  await expect(page.locator('#log')).not.toContainText('loading…');
+  await expect(page.locator('#pmeta')).toContainText('high');
+  await expect(page.locator('#core')).toHaveClass(/running/);
 });

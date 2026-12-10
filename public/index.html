@@ -1216,7 +1216,7 @@ const handlers = {
     saveOverride();
     layout();
     if (!selected) select(ARBITER);
-    else if (agents.has(selected)) { showLog(selected); $('log').scrollTop = $('log').scrollHeight; } // after a reconnect: the entries are new
+    else if (agents.has(selected)) { renderTitle(); syncStop(); showLog(selected); $('log').scrollTop = $('log').scrollHeight; } // after a reconnect: the entries are new
     else $('pclose').onclick(); // the open agent was removed while the link was down
   },
   delta: (e) => {
@@ -1613,7 +1613,16 @@ function switchTo(id) {
   try { localStorage.setItem('jarvis.ws', id); } catch {}
   userView = false;
   connect();
+  openLoading();
   refreshTabs();
+}
+const dropAgents = () => { agents.forEach((a, id) => { if (id !== ARBITER) { a.g.remove(); a.link.remove(); } }); agents.clear(); };
+// The chat opens at once on a switch, with a placeholder: the snapshot may take seconds when the server is busy, and `ready` shows the real log. The old workspace's agents are dropped here, the snapshot replaces the placeholder (onopen clears it).
+function openLoading() {
+  dropAgents();
+  agents.set(ARBITER, { agent: { id: ARBITER, name: 'Jarvis', status: 'idle', task: '', cwd: '' }, g: $('core'), log: [{ cls: 'meta', text: 'loading…' }], loaded: true });
+  replaying = true;
+  select(ARBITER);
 }
 
 // New workspace dialog: themed dropdowns. Folder fields are editable comboboxes over the recent lists, model and effort are
@@ -1743,17 +1752,16 @@ new EventSource('/health').onmessage = (m) => {
 function connect() {
   es?.close();
   panelMap.clear(); panelStatus.clear(); rowSeen.clear(); hotRows.clear(); $('panels').replaceChildren(); $('asks').replaceChildren(); // the old workspace's blocks must not show until the new snapshot arrives
-  es = new EventSource(`/events?ws=${encodeURIComponent(WS)}`);
+  const mine = es = new EventSource(`/events?ws=${encodeURIComponent(WS)}`);
   es.onopen = () => {
     $('conn').textContent = 'LINK ONLINE';
     // Snapshot is replayed on every connect, so start clean.
-    agents.forEach((a, id) => { if (id !== ARBITER) { a.g.remove(); a.link.remove(); } });
-    agents.clear();
+    dropAgents();
     $('asks').replaceChildren();
     panelMap.clear(); panelStatus.clear(); rowSeen.clear(); hotRows.clear(); $('panels').replaceChildren();
     replaying = true;
   };
-  es.onmessage = (m) => { const e = JSON.parse(m.data); curPos = e.pos ?? 0; handlers[e.type]?.(e); };
+  es.onmessage = (m) => { if (es !== mine) return; const e = JSON.parse(m.data); curPos = e.pos ?? 0; handlers[e.type]?.(e); };
   es.onerror = () => { $('conn').textContent = 'LINK LOST · RETRYING'; };
 }
 
