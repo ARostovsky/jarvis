@@ -884,9 +884,9 @@ function logLines(e, statusOf) {
       return [[e.from, 'note', `✎ board #${e.n} → ${e.to.map(who).join(', ')}: ${e.text}`], ...to.map((id) => [id, 'note', `✎ board #${e.n} from ${who(e.from)}: ${e.text}`])];
     }
     case 'intercom': return [[ARBITER, 'note', `✉ from ${e.fromName}: ${e.text}`]];
-    case 'result': { // the server sets status error just before an error result, whose text says why (error: <subtype>)
+    case 'result': { // an error result's text says why (error: <subtype>). The status error may come after the result (the server sets it once the git work of the turn end is done), so `failed` decides; logs from before `failed` existed hold the status error before the result
       const st = statusOf(e.agentId);
-      return [[e.agentId, 'result', st === 'error' ? `■ ${e.text}` : st === 'stopped' ? '■ stopped' : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
+      return [[e.agentId, 'result', st === 'stopped' ? '■ stopped' : st === 'error' || e.failed ? `■ ${e.text}` : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
     }
     case 'compacted': return [[e.agentId, 'result', e.trigger === 'reset' ? `⇣ context reset at ${kTok(e.pre)}` : `⇣ ${e.trigger === 'auto' ? 'auto-' : ''}compacted ${kTok(e.pre)}${e.post ? ` → ${kTok(e.post)}` : ''}`]];
   }

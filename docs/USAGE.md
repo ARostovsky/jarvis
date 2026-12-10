@@ -168,6 +168,9 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_VERIFY_GATE_TIMEOUT_S` | `600` | Time limit of a gate command |
 | `JARVIS_JOB_SOURCES_DIR` | `$XDG_CONFIG_HOME/jarvis/job-sources` (`~/.config/...`) | Folder with job sources, one subfolder each |
 | `JARVIS_JOBS_MIN_POLL_S` | unset | Tests only: lowers the minimum poll, slow-field interval and `timeoutS` (normally 15 s, 15 min and 5 s) to this many seconds |
+| `JARVIS_SLOW_EXEC_MS` | `500` | A git call or turn-end step slower than this many ms is logged to `server.log` as `slow ...` |
+| `JARVIS_SLOW_REQUEST_MS` | `500` | An HTTP request slower than this many ms is logged as `slow request ...` |
+| `JARVIS_LAG_MS` | `250` | An event-loop stall longer than this many ms is logged as `event loop lag ...` |
 | `JARVIS_TELEGRAM` | unset (off) | `1` starts the Telegram bridge with Jarvis; off by default. Other values and the env file: [TELEGRAM.md](TELEGRAM.md#start-with-jarvis) |
 | `JARVIS_VOICE`, `JARVIS_VOICE_*` | unset (off) | Voice input (`1`, or `cpu` for CPU mode; off by default) and its tuning. All variables are in [VOICE.md](VOICE.md#configuration) |
 

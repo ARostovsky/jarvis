@@ -22,6 +22,7 @@ import { createLintHint, openItemsOn, openItemsPrompt } from './openitems-wiring
 import { voiceVocab } from './voice-vocab.ts';
 import { resolveFlag } from './env-flag.ts';
 import { conflictsOf } from './conflicts.ts';
+import { timed, logLine, logSlow } from './perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from './pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from './pipeline-wiring.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from './jobs-wiring.ts';
@@ -642,14 +643,19 @@ export function commitNotes(notes: string, id: string, name: string) {
 
 // Async twin of commitNotes for archiving, so the event loop stays free while git runs. Async commits queue behind each other (the sync one never overlaps another sync commit, as one tick runs it whole).
 // Keep in step with commitNotes. A sync commitNotes that runs while an async one waits on git can hit git's index.lock: the async one retries once, the sync one warns and its files go in the next commit.
-let notesCommitQueue: Promise<unknown> = Promise.resolve();
+const notesCommitQueues = new Map<string, Promise<unknown>>(); // per notes folder: a slow commit in one workspace's folder must not stall another's turn end
 export function commitNotesAsync(notes: string, id: string, name: string): Promise<void> {
-  const run = notesCommitQueue.then(() => commitNotesNow(notes, id, name));
-  notesCommitQueue = run.catch(() => {});
+  let key = resolve(notes); // one queue per folder, whatever the spelling (trailing slash, symlink)
+  try { key = realpathSync(key); } catch { /* not there yet: the resolved path stands */ }
+  const run = (notesCommitQueues.get(key) ?? Promise.resolve()).then(() => commitNotesNow(notes, id, name));
+  const tail = run.catch(() => {}).then(() => { if (notesCommitQueues.get(key) === tail) notesCommitQueues.delete(key); });
+  notesCommitQueues.set(key, tail);
   return run;
 }
 async function commitNotesNow(notes: string, id: string, name: string) {
   try {
+    const message = notesMessages.get(id); // taken before the git awaits: a turn that ends meanwhile sets the message of the next commit
+    notesMessages.delete(id); // also when nothing is committed: a stale message must not name a later turn
     const at = await notesGitA(notes);
     try { syncJournals(notes, { id, name }); } catch (e) { console.warn(`notes: cannot move journals in ${notes}: ${(e as Error).message}`); }
     const mine = [...notesOwner].filter(([f, o]) => o.ws === id && !relative(notes, f).startsWith('..')).map(([f]) => f);
@@ -664,7 +670,7 @@ async function commitNotesNow(notes: string, id: string, name: string) {
       const g = async (...args: string[]) => (await execFileP('git', ['-C', notes, ...at, ...args], { encoding: 'utf8', env })).stdout.trim();
       const commit = async () => {
         await g('add', '-A', '--', ...changed);
-        await g('commit', '-m', notesMessages.get(id) || fallbackSubject(paths), '-m', `Workspace: ${oneLine(name) || id}`, '--', ...changed);
+        await g('commit', '-m', message || fallbackSubject(paths), '-m', `Workspace: ${oneLine(name) || id}`, '--', ...changed);
       };
       try { await commit(); } catch (e) {
         if (!/index\.lock/.test((e as Error).message)) throw e;
@@ -672,7 +678,6 @@ async function commitNotesNow(notes: string, id: string, name: string) {
         await commit();
       }
     }
-    notesMessages.delete(id);
     for (const f of mine) if (notesOwner.get(f)?.ws === id) notesOwner.delete(f); // a claim another workspace took over while git ran stays
     if (mine.length) saveNotesOwner();
   } catch (e) {
@@ -929,6 +934,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // In memory only: after a restart the deferred report is lost (statuses reset to idle).
   // A verified agent whose repo has a gate stays `running` until the gate ends, so parents wait for it and a restart notes it like any lost turn. The marker lets stop, delete, a new turn and the session end drop the stale report.
   const gating = new Map<string, { kill: () => void }>();
+  const turnEnding = new Map<string, Session>(); // agents in the async git work at the end of a turn: like a running gate, no turn is left to interrupt; keyed by id but marked with the session, so an old pump never clears the mark of a newer one
   const cancelGate = (id: string) => { const g = gating.get(id); if (g) (gating.delete(id), g.kill()); };
   const held = new Set<string>(); // parents whose turn ended while sub-agents still work: kept running, report to their parent deferred
   const pending = new Map<string, string[]>(); // child results waiting for the last sibling, delivered to the held parent in one message
@@ -1125,6 +1131,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         clearTimeout(s.timer);
         s.timer = undefined; // a message during the interrupt window keeps the session: its turn runs after the interrupted one
         if (gating.has(a.id)) emit('text', { agentId: a.id, text: 'gate cancelled: new turn' });
+        if (turnEnding.get(a.id) === s) turnEnding.delete(a.id); // a new turn is real again: a stop must interrupt it
         cancelGate(a.id); // a new turn supersedes the report of the gated one
         setStatus(a, 'running');
         held.delete(a.id);
@@ -1271,11 +1278,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           let gate = verdict === 'verified' && sends && !m.queued_turn_count ? // another turn is queued: this report is not the last word
              resolveGate(a.repo, meta.notes, projectRepo()) : undefined;
           let skipped = false; // a read-only agent changed nothing: the gate has nothing to check; a failing check (wtGit throws when the repo is gone) runs the gate
-          if (gate && a.repo && a.base && (() => { try { return !hasChanges(a.cwd, a.base, wtGit(a), branchOf(a)); } catch { return false; } })()) { gate = undefined; skipped = true; emit('text', { agentId: a.id, text: 'gate skipped: no changes' }); }
           if (waitsForChildren) held.add(a.id); // stays running: a child's result starts its next turn
-          else if (!gate && !interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // an interrupted turn is neither done nor failed: status is stopped, or running when a message is queued
-          emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage), verdict });
-          if (m.subtype === 'success') checkConflicts(a);
+          emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage), verdict, failed: !interrupted && m.subtype !== 'success' });
           if (a.parentId && !budgetAlerted && a.costUsd > BUDGET_ALERT_USD && !pipelines.managed(a.id)) {
             budgetAlerted = true;
             report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
@@ -1291,28 +1295,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }
           for (const done of bash.values()) done();
           bash.clear();
-          if (a.id === ARBITER && meta.notes) {
-            refreshIndex(meta.notes, meta.id);
-            commitNotes(meta.notes, meta.id, meta.name);
-          }
-          // Cap what lands in the parent's context; the full text stays available via read_agent.
-          const brief = cap(a, text);
-          const limit = m.subtype === 'error_max_turns' ? `\n[server: stopped by the turn limit, maxTurns ${MAX_TURNS}; JARVIS_AGENT_MAX_TURNS]` : m.subtype === 'error_max_budget_usd' ? `\n[server: stopped by the budget limit, maxBudgetUsd $${MAX_BUDGET_USD}, counted over the whole session so every later turn stops at once; restart the agent to reset it; JARVIS_AGENT_MAX_BUDGET_USD]` : '';
-          const finish = (note: string) => {
-            if (sends) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}`, true);
-            if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
-          };
-          if (gate) { // the agent stays running until the gate ends
-            const run = runGate(gate, a.cwd), g = { kill: run.kill };
-            gating.set(a.id, g);
-            emit('text', { agentId: a.id, text: `gate running: ${gate}` });
-            run.then((r) => {
-              if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
-              gating.delete(a.id);
-              setStatus(a, 'idle');
-              finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
-            });
-          } else finish(verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`);
+          // Session bookkeeping runs now, before the async git work: a message pushed meanwhile (the RESET button) belongs to the next turn.
           // The SDK counts what still waits in its own queue and may fold or merge sends, so no count of ours is trusted: a message stays
           // in `unsettled` until a result that leaves the SDK queue empty. The reset itself waits for a quiet second, see settleCheck.
           // A push after the last message of this turn may have missed it, so it stays (and is carried by a reset as not yet handled).
@@ -1334,6 +1317,41 @@ export function createWorkspace(meta: WorkspaceMeta) {
             emit('context', { agentId: a.id, ...a.context, categories: Object.fromEntries((u.categories ?? []).map((c) => [c.id ?? c.name, { tokens: c.tokens, kind: c.kind }])) }); // categories: scripts/token-report.ts
           }, () => {}); // only an indicator: a failed measurement is not worth an error
           if (interrupted && a.status === 'stopped') kill(a.id, s); // the interrupted turn is accounted: end the session
+          // The git work below is async and the agent stays running meanwhile, so its parent keeps waiting and reports stay bundled. A stop or delete that comes meanwhile owns the status; a new message starts a turn that owns it.
+          if (current() && !sends && !waitsForChildren && !interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // no report is pending (Jarvis, a compacted agent): idle at once, as before
+          const status0 = a.status, push0 = s.pushSeq;
+          if (current()) turnEnding.set(a.id, s); // a killed session's buffered result must not mark the newer session
+          try {
+            if (gate && a.repo && a.base && await (async () => { try { return !(await hasChanges(a.cwd, a.base!, await wtGitA(a), branchOf(a), meta.id)); } catch (e) { logLine(`gate check of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); return false; } })()) { gate = undefined; skipped = true; }
+            if (m.subtype === 'success') await checkConflicts(a);
+            if (a.id === ARBITER && meta.notes) {
+              refreshIndex(meta.notes, meta.id);
+              await timed('commitNotes', meta.id, () => commitNotesAsync(meta.notes!, meta.id, meta.name));
+            }
+          } finally { if (turnEnding.get(a.id) === s) turnEnding.delete(a.id); }
+          const gone = !current() || !agents.has(a.id) || a.status !== status0, // current(): a stop and a message meanwhile started a newer session
+             pushed = s.pushSeq !== push0;
+          if (gone || pushed) gate = undefined;
+          else if (skipped) emit('text', { agentId: a.id, text: 'gate skipped: no changes' });
+          if (sends && !gate && !gone && !pushed) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // after the git work, so the parent keeps waiting for this child until its report goes out. An interrupted turn is neither done nor failed: its status is stopped, or running when a message is queued
+          // Cap what lands in the parent's context; the full text stays available via read_agent.
+          const brief = cap(a, text);
+          const limit = m.subtype === 'error_max_turns' ? `\n[server: stopped by the turn limit, maxTurns ${MAX_TURNS}; JARVIS_AGENT_MAX_TURNS]` : m.subtype === 'error_max_budget_usd' ? `\n[server: stopped by the budget limit, maxBudgetUsd $${MAX_BUDGET_USD}, counted over the whole session so every later turn stops at once; restart the agent to reset it; JARVIS_AGENT_MAX_BUDGET_USD]` : '';
+          const finish = (note: string) => {
+            if (sends) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}`, true);
+            if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
+          };
+          if (gate) { // the agent stays running until the gate ends
+            const run = runGate(gate, a.cwd), g = { kill: run.kill };
+            gating.set(a.id, g);
+            emit('text', { agentId: a.id, text: `gate running: ${gate}` });
+            run.then((r) => {
+              if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
+              gating.delete(a.id);
+              setStatus(a, 'idle');
+              finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
+            });
+          } else if (!gone && !pushed) finish(verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`);
         }
       }
       if (current()) setStatus(a, 'stopped');
@@ -1408,19 +1426,22 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/conflicts.ts, nothing is changed). A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
   const checkedTip = new Map<string, string>(), toldConflicts = new Map<string, string>();
-  function checkConflicts(a: Agent) {
+  async function checkConflicts(a: Agent) {
     const arb = agents.get(ARBITER);
     if (!arb || arb.status === 'stopped') return; // nobody to tell: the tip stays unchecked, so the next turn checks it
     if (a.id === ARBITER || !a.repo || !existsSync(a.cwd)) return;
+    const t0 = Date.now();
     try {
-      const branch = branchOf(a), tip = git(a.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).trim();
+      const branch = branchOf(a), tip = (await gitA(a.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)).trim();
       if (checkedTip.get(a.id) === tip) return;
       checkedTip.set(a.id, tip);
-      if (a.base && !hasChanges(a.cwd, a.base, wtGit(a), branch)) return; // read-only agent: a trial merge would only show drift of the base
-      const own = a.base ? new Set(git(a.repo, 'diff', '--name-only', a.base, tip).split('\n').filter(Boolean)) : undefined; // only files the agent changed
-      const live = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && x.status !== 'stopped' && hasBranch(a.repo!, branchOf(x)));
+      if (a.base && !(await hasChanges(a.cwd, a.base, await wtGitA(a), branch, meta.id))) return; // read-only agent: a trial merge would only show drift of the base
+      const own = a.base ? new Set((await gitA(a.repo, 'diff', '--name-only', a.base, tip)).split('\n').filter(Boolean)) : undefined; // only files the agent changed
+      const candidates = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && x.status !== 'stopped');
+      const live: Agent[] = [];
+      for (const x of candidates) if (await hasBranchA(a.repo, branchOf(x))) live.push(x);
       const names = new Map(live.map((x) => [branchOf(x), x.id]));
-      const found = conflictsOf(a.repo, branch, [...names.keys()]).map((c) => ({ ...c, paths: own ? c.paths.filter((p) => own.has(p)) : c.paths })).filter((c) => c.paths.length);
+      const found = (await conflictsOf(a.repo, branch, [...names.keys()], undefined, meta.id)).map((c) => ({ ...c, paths: own ? c.paths.filter((p) => own.has(p)) : c.paths })).filter((c) => c.paths.length);
       const now = new Set(found.map((c) => [c.a, c.b].sort().join(' ')));
       for (const k of [...toldConflicts.keys()]) if (k.split(' ').includes(branch) && !now.has(k)) toldConflicts.delete(k); // resolved: a new conflict is news again
       for (const c of found) {
@@ -1429,10 +1450,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
         toldConflicts.set(key, sig);
         const other = names.get(c.b);
         const text = `[merge conflict ahead] Branch ${c.a} (agent ${a.id}) conflicts with ${other ? `branch ${c.b} (agent ${other})` : `${c.b}`} in: ${c.paths.slice(0, 20).join(', ')}${c.paths.length > 20 ? `, and ${c.paths.length - 20} more` : ''}.\nTrial merge only, nothing was changed or stopped. Decide: let one agent rebase onto the other's work, split the files between them, or ignore it.`;
+        const to = agents.get(ARBITER); // the awaits above gave a stop, delete or archive time to happen: deliver() would start a session
+        if (closed || !to || to.status === 'stopped') return;
         emit('routed', { from: a.id, to: ARBITER, text });
-        deliver(arb, text);
+        deliver(to, text);
       }
     } catch (e) { console.warn(`conflict check of ${a.id} failed: ${(e as Error).message}`); }
+    finally { logSlow('checkConflicts', `${meta.id}/${a.id}`, Date.now() - t0, true); }
   }
 
   // `final`: the agent's finished report. Only that one is pipeline work for the arbiter: the context and cost alerts are plain news.
@@ -1746,7 +1770,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   function stopAgent(id: string) {
     const a = agent(id);
-    const gated = gating.has(id); // its turn is over: nothing to interrupt
+    const s = sessions.get(id);
+    const gated = gating.has(id) || (!!s && turnEnding.get(id) === s); // its turn is over: nothing to interrupt
     cancelGate(id);
     const wasWorking = working(a) && !held.has(id); // a held parent has no turn to interrupt
     held.delete(id);
@@ -1754,7 +1779,6 @@ export function createWorkspace(meta: WorkspaceMeta) {
     setStatus(a, 'stopped');
     if (wasWorking) reportEnded(a); // its turn ends without a report of its own
     releaseParent(a);
-    const s = sessions.get(id);
     let asked = false;
     // Its permission prompts die with the session.
     for (const [reqId, p] of pendingAsks) if ((p.event as { agentId: string }).agentId === id) { asked = true; pendingAsks.delete(reqId); emit('answered', { reqId }); }

@@ -32,35 +32,35 @@ function fixture() {
 }
 const snapshot = (repo: string) => [git(repo, 'for-each-ref'), git(repo, 'status', '--porcelain'), git(repo, 'worktree', 'list')].join('\n');
 
-test('branches that touch different files do not conflict', () => {
+test('branches that touch different files do not conflict', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'ONE\ntwo\nthree\n');
   commit('jarvis/b', 'g', 'changed\n');
   const before = snapshot(repo);
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', ['jarvis/a', 'jarvis/b']), []);
+  assert.deepEqual(await conflictsOf(repo, 'jarvis/a', ['jarvis/a', 'jarvis/b']), []);
   assert.equal(snapshot(repo), before); // nothing changed
 });
 
-test('two branches that change the same lines conflict, with the path', () => {
+test('two branches that change the same lines conflict, with the path', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   commit('jarvis/b', 'f', 'one\nB\nthree\n');
   commit('jarvis/c', 'g', 'other\n');
   const before = snapshot(repo);
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', ['jarvis/b', 'jarvis/c']), [{ a: 'jarvis/a', b: 'jarvis/b', paths: ['f'] }]);
+  assert.deepEqual(await conflictsOf(repo, 'jarvis/a', ['jarvis/b', 'jarvis/c']), [{ a: 'jarvis/a', b: 'jarvis/b', paths: ['f'] }]);
   assert.equal(snapshot(repo), before);
 });
 
-test('a branch that conflicts with a moved main is reported against main', () => {
+test('a branch that conflicts with a moved main is reported against main', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   writeFileSync(join(repo, 'f'), 'one\nMAIN\nthree\n');
   git(repo, 'commit', '-qam', 'main moves');
-  assert.equal(baseRef(repo), 'refs/heads/main');
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', []), [{ a: 'jarvis/a', b: 'refs/heads/main', paths: ['f'] }]);
+  assert.equal(await baseRef(repo), 'refs/heads/main');
+  assert.deepEqual(await conflictsOf(repo, 'jarvis/a', []), [{ a: 'jarvis/a', b: 'refs/heads/main', paths: ['f'] }]);
 });
 
-test('origin/main is the base when there is one', () => {
+test('origin/main is the base when there is one', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   const tip = git(repo, 'rev-parse', 'main');
@@ -69,33 +69,33 @@ test('origin/main is the base when there is one', () => {
   writeFileSync(join(repo, 'f'), 'one\nREMOTE\nthree\n');
   git(repo, 'commit', '-qam', 'remote moves');
   git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'moved'));
-  assert.equal(baseRef(repo), 'refs/remotes/origin/main');
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', []).map((c) => c.b), ['refs/remotes/origin/main']);
+  assert.equal(await baseRef(repo), 'refs/remotes/origin/main');
+  assert.deepEqual(await (await conflictsOf(repo, 'jarvis/a', [])).map((c) => c.b), ['refs/remotes/origin/main']);
 });
 
-test('a branch without commits of its own is never checked, nor used as a partner', () => {
+test('a branch without commits of its own is never checked, nor used as a partner', async () => {
   const { repo, commit } = fixture();
   git(repo, 'branch', 'jarvis/empty');
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   writeFileSync(join(repo, 'f'), 'one\nMAIN\nthree\n');
   git(repo, 'commit', '-qam', 'main moves');
-  assert.deepEqual(conflictsOf(repo, 'jarvis/empty', ['jarvis/a']), []);
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', ['jarvis/empty']).map((c) => c.b), ['refs/heads/main']);
+  assert.deepEqual(await conflictsOf(repo, 'jarvis/empty', ['jarvis/a']), []);
+  assert.deepEqual(await (await conflictsOf(repo, 'jarvis/a', ['jarvis/empty'])).map((c) => c.b), ['refs/heads/main']);
 });
 
-test('local main is the base when it already contains origin/main', () => {
+test('local main is the base when it already contains origin/main', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'main'));
   writeFileSync(join(repo, 'f'), 'one\nMAIN\nthree\n');
   git(repo, 'commit', '-qam', 'unpushed merge');
-  assert.equal(baseRef(repo), 'refs/heads/main');
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', []).map((c) => c.b), ['refs/heads/main']);
+  assert.equal(await baseRef(repo), 'refs/heads/main');
+  assert.deepEqual(await (await conflictsOf(repo, 'jarvis/a', [])).map((c) => c.b), ['refs/heads/main']);
 });
 
-test('a ref git cannot merge is no conflict', () => {
+test('a ref git cannot merge is no conflict', async () => {
   const { repo, commit } = fixture();
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
-  assert.deepEqual(conflictPaths(repo, 'jarvis/a', 'jarvis/missing'), []); // git exits 1 here too, with no tree id
-  assert.deepEqual(conflictsOf(repo, 'jarvis/a', ['jarvis/missing']), []);
+  assert.deepEqual(await conflictPaths(repo, 'jarvis/a', 'jarvis/missing'), []); // git exits 1 here too, with no tree id
+  assert.deepEqual(await conflictsOf(repo, 'jarvis/a', ['jarvis/missing']), []);
 });

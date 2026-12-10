@@ -1,46 +1,53 @@
 // Early conflict check between branches of live agents, no SDK. `git merge-tree --write-tree` trial-merges two commits without touching any branch, worktree, index or file; it only writes unreferenced objects into the object store, which `git gc` prunes. Nothing here resolves, pauses or changes anything: the caller tells the arbiter.
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { timed, logLine, allow } from './perf.ts';
 
 export type Conflict = { a: string; b: string; paths: string[] };
 
-// These calls block the server: one check (all pairs of one branch) gets BUDGET_MS in total, the pairs left after it are skipped.
+// The git calls are async, so the event loop stays free; one check (all pairs of one branch) still gets BUDGET_MS in total, the pairs left after it are skipped.
 const BUDGET_MS = 10_000;
-let deadline = 0;
-const run = (repo: string, ...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe', timeout: Math.max(1, (deadline || Date.now() + BUDGET_MS) - Date.now()) });
-const ok = (repo: string, ...args: string[]) => { try { run(repo, ...args); return true; } catch { return false; } };
+const execFileP = promisify(execFile);
+// ctx: what the caller wants in the slow-call log (a workspace id); deadline: absolute ms of the check's budget.
+type Run = { ctx?: string; deadline: number };
+const run = (r: Run, repo: string, ...args: string[]) => timed(`git ${args[0]}`, r.ctx, async () => (await execFileP('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: Math.max(1, r.deadline - Date.now()) })).stdout);
+const ok = async (r: Run, repo: string, ...args: string[]) => { try { await run(r, repo, ...args); return true; } catch { return false; } };
 let oldGitTold = false;
 
 // What agent branches are checked against: main.
-export function baseRef(repo: string): string | undefined {
-  const find = (refs: string[]) => refs.find((r) => ok(repo, 'rev-parse', '--verify', '--quiet', r));
-  const remote = find(['refs/remotes/origin/main', 'refs/remotes/origin/master']), local = find(['refs/heads/main', 'refs/heads/master']);
-  return remote && local && ok(repo, 'merge-base', '--is-ancestor', remote, local) ? local : remote ?? local;
+export async function baseRef(repo: string, r: Run = { deadline: Date.now() + BUDGET_MS }): Promise<string | undefined> {
+  const find = async (refs: string[]) => { for (const x of refs) if (await ok(r, repo, 'rev-parse', '--verify', '--quiet', x)) return x; };
+  const remote = await find(['refs/remotes/origin/main', 'refs/remotes/origin/master']), local = await find(['refs/heads/main', 'refs/heads/master']);
+  return remote && local && (await ok(r, repo, 'merge-base', '--is-ancestor', remote, local)) ? local : remote ?? local;
 }
 
 // Paths that conflict when `a` and `b` are merged, [] for a clean merge. A failure of git (unrelated histories, a missing ref, a timeout) counts as no conflict: the check is advice, never a gate. A ref git cannot merge exits 1 too, with no output, so no paths.
-export function conflictPaths(repo: string, a: string, b: string): string[] {
+export async function conflictPaths(repo: string, a: string, b: string, r: Run = { deadline: Date.now() + BUDGET_MS }): Promise<string[]> {
   try {
-    run(repo, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b);
+    await run(r, repo, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b);
     return [];
   } catch (e) {
-    const err = e as { status?: number; stdout?: string };
-    if (err.status === 129 && !oldGitTold) { oldGitTold = true; console.warn('conflict check is off: git merge-tree --write-tree needs git 2.38 or newer'); }
-    if (err.status !== 1) return [];
+    const err = e as { code?: number | string; stdout?: string }; // async execFile: the exit status is `code`
+    if (err.code === 129 && !oldGitTold) { oldGitTold = true; console.warn('conflict check is off: git merge-tree --write-tree needs git 2.38 or newer'); }
+    if (err.code !== 1) {
+      if (err.code !== 129 && allow('merge-tree failed', 10_000)) logLine(`conflict check${r.ctx ? ` ${r.ctx}` : ''}: git merge-tree failed (${err.code ?? 'no exit code'}), counted as no conflict`);
+      return [];
+    }
     return [...new Set((err.stdout ?? '').split('\0').slice(1).filter(Boolean))]; // first field is the tree id
   }
 }
 
 // Conflicts of `branch` with the base and with each of `others`. Only branches with commits of their own are checked: a branch with none cannot conflict with anything. `base` conflicts are named with b = base.
-export function conflictsOf(repo: string, branch: string, others: string[], base?: string): Conflict[] {
-  deadline = Date.now() + BUDGET_MS;
-  try { return check(repo, branch, others, base ?? baseRef(repo)); } finally { deadline = 0; }
+export async function conflictsOf(repo: string, branch: string, others: string[], base?: string, ctx?: string): Promise<Conflict[]> {
+  const r: Run = { ctx, deadline: Date.now() + BUDGET_MS };
+  return check(r, repo, branch, others, base ?? await baseRef(repo, r));
 }
-function check(repo: string, branch: string, others: string[], base: string | undefined): Conflict[] {
-  const ahead = (ref: string) => { try { return Number(run(repo, 'rev-list', '--count', ref, ...(base ? [`^${base}`] : [])).trim()) > 0; } catch { return false; } };
-  if (!ahead(branch)) return [];
+async function check(r: Run, repo: string, branch: string, others: string[], base: string | undefined): Promise<Conflict[]> {
+  const ahead = async (ref: string) => { try { return Number((await run(r, repo, 'rev-list', '--count', ref, ...(base ? [`^${base}`] : []))).trim()) > 0; } catch { return false; } };
+  if (!(await ahead(branch))) return [];
   const out: Conflict[] = [];
   const add = (b: string, paths: string[]) => paths.length && out.push({ a: branch, b, paths });
-  if (base) add(base, conflictPaths(repo, branch, base));
-  for (const o of new Set(others)) if (o !== branch && Date.now() < deadline && ahead(o)) add(o, conflictPaths(repo, branch, o));
+  if (base) add(base, await conflictPaths(repo, branch, base, r));
+  for (const o of new Set(others)) if (o !== branch && Date.now() < r.deadline && await ahead(o)) add(o, await conflictPaths(repo, branch, o, r));
   return out;
 }

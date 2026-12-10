@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from './connections.ts';
+import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
 import { startTelegram } from './telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
@@ -43,6 +44,11 @@ const strings = (v: unknown, keys?: string[]): Record<string, string> =>
   Object.fromEntries(Object.entries(obj(v)).filter(([k, x]) => x != null && (!keys || keys.includes(k))).map(([k, x]) => [k, String(x)]));
 const replyOf = (b: any): AskReply | undefined =>
   b.answers ? { answers: strings(b.answers), annotations: Object.fromEntries(Object.entries(obj(b.annotations)).map(([q, x]) => [q, strings(x, ['preview', 'notes'])])) } : undefined;
+
+// Own line (not logSlow's): it also tells the size, which is what makes a snapshot slow. bytes counts characters, close enough.
+function logSnapshot(ws: string, events: number, bytes: number, took: number) {
+  if (took >= slowRequestMs()) logLine(`slow snapshot ${ws} ${events} events ${bytes} bytes ${Math.round(took)}ms`);
+}
 
 // Each returns a JSON-able value or nothing (204).
 const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
@@ -89,6 +95,11 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
   // DNS rebinding: a foreign site resolved to 127.0.0.1 sends its own name as Host, and could otherwise read /workspaces and /events.
   if (!ORIGINS.has(`http://${req.headers.host}`)) return void res.writeHead(403).end();
+  // Slow-request log: method, path (no query, no body) and status; the long-lived streams are not requests in this sense.
+  if (url.pathname !== '/events' && url.pathname !== '/health') {
+    const t0 = performance.now();
+    res.on('close', () => logSlow(`request ${req.method} ${url.pathname} ${res.statusCode}`, undefined, performance.now() - t0, res.writableFinished, slowRequestMs()));
+  }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(PAGE));
   } else if (req.method === 'GET' && url.pathname === '/workspaces') {
@@ -149,7 +160,10 @@ createServer(async (req, res) => {
     if (!w) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     const send = (e: object) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-    for (const line of w.snapshot()) res.write(`data: ${line}\n\n`);
+    const t0 = performance.now(), lines = w.snapshot();
+    let bytes = 0;
+    for (const line of lines) { bytes += line.length; res.write(`data: ${line}\n\n`); }
+    logSnapshot(url.searchParams.get('ws')!, lines.length, bytes, performance.now() - t0);
     send({ type: 'ready' }); // end of replay: UI animates only events after this
     w.bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 30_000); // clients such as the Telegram bridge (fetch) drop a stream that is silent for 300 s
@@ -175,6 +189,7 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, '127.0.0.1', () => console.log(`jarvis UI: http://127.0.0.1:${PORT}`));
 
+startLagMonitor();
 loadWorkspaces();
 startGuard(() => workspaces.values());
 if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {

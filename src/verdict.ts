@@ -1,4 +1,6 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { timed, logLine } from './perf.ts';
 import { join } from 'node:path';
 import { readPlain } from './notes-layout.ts';
 
@@ -34,15 +36,18 @@ export const resolveGate = (repo: string | undefined, notes: string | undefined,
 // git status args shared with wtChanges in agents.ts: --untracked-files=normal (a config cannot hide untracked files), --ignore-submodules=dirty (a submodule's own config, which the agent can write, never runs here).
 export const STATUS_ARGS = ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty'];
 
+const execFileP = promisify(execFile);
+
 // False only when git proves the worktree is as it started: `status --porcelain` is empty (ignored files do not count), and HEAD and the branch tip are both still `base` (a commit moved off the branch by a detach or a switch does not hide it). No base, or any git error (a deleted branch too): true, so the gate runs. `at` = extra git options (see wtGit in agents.ts).
-export function hasChanges(cwd: string, base: string | undefined, at: string[] = [], branch?: string): boolean {
+export async function hasChanges(cwd: string, base: string | undefined, at: string[] = [], branch?: string, ctx?: string): Promise<boolean> {
   if (!base) return true;
   try {
-    const git = (...a: string[]) => execFileSync('git', ['-C', cwd, ...at, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
-    if (git(...STATUS_ARGS)) return true;
-    const tips = git('rev-parse', 'HEAD', ...(branch ? [`refs/heads/${branch}`] : [])).split('\n'); // not a commit count: a reset to an older commit leaves 0 commits beyond base
+    const git = (...a: string[]) => timed(`git ${a[0]}`, ctx, async () => (await execFileP('git', ['-C', cwd, ...at, ...a], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })).stdout.trim());
+    if (await git(...STATUS_ARGS)) return true;
+    const tips = (await git('rev-parse', 'HEAD', ...(branch ? [`refs/heads/${branch}`] : []))).split('\n'); // not a commit count: a reset to an older commit leaves 0 commits beyond base
     return tips.some((t) => t !== base);
-  } catch {
+  } catch (e) {
+    logLine(`hasChanges failed${ctx ? ` ${ctx}` : ''}: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); // treated as changed: the gate runs
     return true;
   }
 }

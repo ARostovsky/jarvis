@@ -31,7 +31,9 @@ When an agent that has a parent reports `VERDICT: verified`, its repo has a gate
 
 An agent that changed nothing runs no gate: its worktree has no uncommitted or untracked file (`git status --porcelain` is empty) and HEAD and its branch are still on the commit it was created from (`base` in the `spawned` event; a reset to another commit counts as a change). Files that git ignores (`.env`, generated config) are not changes, and neither are files hidden with `git update-index --skip-worktree` or `--assume-unchanged`, and dirty submodules are left out of the status. Read-only agents (planners, reviewers, advisors) are the usual case. The report then ends with `[server: parsed VERDICT verified]` and `[server gate skipped: no changes in worktree]`, the log says `gate skipped: no changes`, and the verdict stays as it is. An agent without a git worktree, one without a recorded `base` (old logs, a pipeline item worktree) and a failed check all run the gate as before.
 
-A verified report with another turn already queued runs no gate: the parent gets `[server: parsed VERDICT verified]` without a gate line, and the report of the next turn is gated.
+A verified report with another turn already queued before the result runs no gate: the parent gets `[server: parsed VERDICT verified]` without a gate line, and the report of the next turn is gated.
+
+A message that arrives during the git work at the end of a turn (changes check, conflict check) is different: no gate runs for the finished turn, and its report is dropped. The next turn reports. A stop there ends the session at once, as during a gate.
 
 The gate is dropped, its process group killed and no report sent when the agent is stopped, deleted or archived, gets a new message (the log says `gate cancelled: new turn`) or the session ends. The same happens when the server stops (SIGTERM, SIGINT, SIGHUP or exit); after a restart the agent is treated as a lost turn. The log shows `gate running: <cmd>` while it runs. A gate that is not a verified report of a finished turn (/compact, interrupted turn, lead still waiting for children) does not run.
 
