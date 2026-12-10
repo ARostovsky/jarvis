@@ -6,7 +6,7 @@ set -euo pipefail
 cd -P "$(dirname "$0")"
 VENV="${JARVIS_VOICE_VENV:-}"
 if [ -z "$VENV" ]; then
-  if [ -f ../.installed ]; then VENV="$(cd -P .. && dirname "$(pwd)")/voice-venv"; else VENV="$(pwd)/.venv"; fi  # keep in step with voiceVenvPython in src/voice.ts
+  if [ -f ../.installed ]; then VENV="$(cd -P .. && dirname "$(pwd)")/voice-venv"; else VENV="$(pwd)/.venv"; fi  # keep in step with voiceVenvPython in src/voice/voice.ts
 fi
 [ $# -gt 0 ] || set -- "${JARVIS_VOICE_MODEL:-large-v3}" large-v3-turbo
 PY="${JARVIS_VOICE_PYTHON_BASE:-python3}"

@@ -1,4 +1,4 @@
-// Output mute ownership (createMuter in src/voice.ts) against e2e/fake-wpctl.ts: several sinks, a default that moves, holders in one or several processes that share one marker file. Never touches real audio.
+// Output mute ownership (createMuter in src/voice/voice.ts) against e2e/fake-wpctl.ts: several sinks, a default that moves, holders in one or several processes that share one marker file. Never touches real audio.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

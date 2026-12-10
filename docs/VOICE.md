@@ -56,7 +56,7 @@ Hold, talk, let go. Jarvis does the rest.
 3. On release the UI posts `/voice/stop`. The server ends the capture and writes the audio to the sidecar as one frame. The sidecar cuts the silence (Silero VAD), runs Whisper and filters likely hallucinations. The server returns `{text}`.
 4. The UI sends the text to the agent that was selected at press time (`POST /send`), or inserts it into the input box (`JARVIS_VOICE_AUTOSEND=0`).
 
-Voice is off unless `JARVIS_VOICE` is `1` or `cpu` (`0` or unset: off; any other value is reported in the log and ignored, and the next source decides (shell, then env file, then off)). Then `src/voice.ts` is not even loaded, there are no `/voice` routes and no process. The server calls `listen` first and runs the preflight afterwards, so a slow preflight never delays the start; the mic button appears a moment later (reload the page if it is missing right after a start).
+Voice is off unless `JARVIS_VOICE` is `1` or `cpu` (`0` or unset: off; any other value is reported in the log and ignored, and the next source decides (shell, then env file, then off)). Then `src/voice/voice.ts` is not even loaded, there are no `/voice` routes and no process. The server calls `listen` first and runs the preflight afterwards, so a slow preflight never delays the start; the mic button appears a moment later (reload the page if it is missing right after a start).
 
 `jarvis start` and `jarvis restart` print one status line when they start the server, for example `voice input: enabled (env file)`, `voice input: enabled, cpu mode (shell)` or `voice input: disabled (default)`; a value that is not `1`, `0` or `cpu` is reported there too and ignored. A server that is already running is not touched and prints no such line.
 
@@ -111,7 +111,7 @@ Whisper gets a prompt that biases it toward English names and developer terms, w
 
 Whisper keeps only the last 223 prompt tokens (`PROMPT_TOKENS`, estimated by `est_tokens`), so the vocabulary file words are cut from their end to fit.
 
-**By chat.** With voice on, the arbiter has the tool `voice_vocab` (`add`, `remove`, `list`). Tell Jarvis "add the word X to the voice dictionary". It writes the word as you spelled it. `src/voice-vocab.ts` skips a word that is empty, starts with `#`, contains a newline, is over 80 characters, is already there (case-insensitive) or would push the file over 8 KiB; `remove` matches case-insensitively; writes go through a temp file and rename. When the words probably exceed the prompt it returns a warning (a fixed estimate of about 150 tokens, not the exact budget). The tool and a line of the arbiter prompt exist only when `JARVIS_VOICE` is on.
+**By chat.** With voice on, the arbiter has the tool `voice_vocab` (`add`, `remove`, `list`). Tell Jarvis "add the word X to the voice dictionary". It writes the word as you spelled it. `src/voice/voice-vocab.ts` skips a word that is empty, starts with `#`, contains a newline, is over 80 characters, is already there (case-insensitive) or would push the file over 8 KiB; `remove` matches case-insensitively; writes go through a temp file and rename. When the words probably exceed the prompt it returns a warning (a fixed estimate of about 150 tokens, not the exact budget). The tool and a line of the arbiter prompt exist only when `JARVIS_VOICE` is on.
 
 **Echo filter.** `echoes_prompt` in `voice/stt.py` drops a result that equals or nearly equals the prompt, starts like it, or repeats a run of 2 or more of its terms (a prompt under 4 words only when repeated whole). Other filters: segments with a high `no_speech` probability, a low log-probability or a high compression ratio; known subtitle-credit hallucinations ("thanks for watching" and Russian equivalents); and short phrases that are also real speech ("thank you", "спасибо") when they are the whole clip and Whisper doubts them or the voiced part is short. Speech shorter than 0.25 s counts as no speech.
 
@@ -168,10 +168,10 @@ Every `/voice` POST has the same Host, Origin and content-type checks as other P
 
 | Path | What it is |
 |------|------------|
-| `src/voice.ts` | Backend, imported by `server.ts` only when `JARVIS_VOICE` is on: `createRecorder` (capture, one recording, ids, cap, lease), `createMuter` (output mute), `createSidecar` (lazy spawn, one job at a time, idle kill, per-job timeout), `withDebugDump`, `initVoice` (preflight and wiring). The capture child also dies when Jarvis exits (`exit` hook, plus `setpriv --pdeathsig TERM` when `/usr/bin/setpriv` exists, which covers SIGKILL) |
-| `src/voice-vocab.ts` | The vocabulary file and its `voice_vocab` rules (pure Node) |
-| `src/server.ts` | Loads `voice.ts`, adds the `/voice` routes and the `voice*` fields of `GET /workspaces` |
-| `src/agents.ts` | The `voice_vocab` MCP tool and the arbiter prompt line, both only with voice on |
+| `src/voice/voice.ts` | Backend, imported by `server.ts` only when `JARVIS_VOICE` is on: `createRecorder` (capture, one recording, ids, cap, lease), `createMuter` (output mute), `createSidecar` (lazy spawn, one job at a time, idle kill, per-job timeout), `withDebugDump`, `initVoice` (preflight and wiring). The capture child also dies when Jarvis exits (`exit` hook, plus `setpriv --pdeathsig TERM` when `/usr/bin/setpriv` exists, which covers SIGKILL) |
+| `src/voice/voice-vocab.ts` | The vocabulary file and its `voice_vocab` rules (pure Node) |
+| `src/server/server.ts` | Loads `voice.ts`, adds the `/voice` routes and the `voice*` fields of `GET /workspaces` |
+| `src/agents/agents.ts` | The `voice_vocab` MCP tool and the arbiter prompt line, both only with voice on |
 | `public/index.html` | The voice block: `#mic`, `#recbar`, push-to-talk, cancel rules (`MIC_TAP_MS` 400 ms, `MIC_AWAY_PX` 60, tracked with pointer capture and `pointermove`, never `pointerleave`), meter, autosend and draft handling |
 | `voice/server.py` | The sidecar loop and protocol |
 | `voice/stt.py` | Model loading (GPU wait, CPU fallback), VAD trim, prompt and vocabulary, language choice, hallucination filters |

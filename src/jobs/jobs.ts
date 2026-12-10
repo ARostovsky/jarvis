@@ -5,7 +5,7 @@ import { existsSync, lstatSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { idOk, limits, loadJobSource, type Locations, type Manifest, type Registry } from './job-sources.ts';
 
-// Panel API (contract 1), declared structurally so this module does not depend on src/panels.ts.
+// Panel API (contract 1), declared structurally so this module does not depend on src/panels/panels.ts.
 export type Panel = { panelId: string; kind: string; title: string; data: unknown; badge?: { text: string; level: 'active' | 'ok' | 'warn' | 'error' } };
 export type PanelStatus = { panelId: string; at: number; ok: boolean; error?: string; detail?: unknown };
 export type PanelsApi = {

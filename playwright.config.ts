@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 
-// One root for everything a run creates in the temp dir (data dirs, job sources, spec folders): workers and servers inherit TMPDIR, and the runner removes the root when it exits, pass or fail. A killed run leaves one dir that the server sweep (src/tmpguard.ts) removes after a day.
+// One root for everything a run creates in the temp dir (data dirs, job sources, spec folders): workers and servers inherit TMPDIR, and the runner removes the root when it exits, pass or fail. A killed run leaves one dir that the server sweep (src/server/tmpguard.ts) removes after a day.
 if (!process.env.JARVIS_TMP_ROOT) {
   process.env.JARVIS_TMP_ROOT = mkdtempSync(join(tmpdir(), 'jarvis-tmp-e2e-'));
   const root = process.env.JARVIS_TMP_ROOT;

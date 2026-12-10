@@ -1,4 +1,4 @@
-// Optional: start the Telegram bridge (src/telegram-bridge.ts) as a child of the server. Never throws and never stops Jarvis: a bridge that cannot start costs one log line.
+// Optional: start the Telegram bridge (src/telegram/telegram-bridge.ts) as a child of the server. Never throws and never stops Jarvis: a bridge that cannot start costs one log line.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';

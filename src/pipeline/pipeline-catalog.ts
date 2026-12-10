@@ -1,4 +1,4 @@
-// The pipeline catalog: spec files in <notes>/pipelines/<name>.yaml, found by name or by absolute path. File access only; parsing and validation stay in src/pipeline.ts, so `pipeline_start`, `pipeline_list` and `jarvis pipeline-check` all use the same parse().
+// The pipeline catalog: spec files in <notes>/pipelines/<name>.yaml, found by name or by absolute path. File access only; parsing and validation stay in src/pipeline/pipeline.ts, so `pipeline_start`, `pipeline_list` and `jarvis pipeline-check` all use the same parse().
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';

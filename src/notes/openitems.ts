@@ -4,7 +4,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, wa
 import { basename, dirname, join } from 'node:path';
 import { parseOpenItems, workspaceDir, type OpenItem } from './notes-layout.ts';
 
-// Structural copies of the panels seam types (src/panels.ts owns the real ones).
+// Structural copies of the panels seam types (src/panels/panels.ts owns the real ones).
 type Panel = { panelId: string; kind: string; title: string; data: unknown };
 type PanelStatus = { panelId: string; at: number; ok: boolean; error?: string; detail?: unknown };
 export type PanelsApi = {

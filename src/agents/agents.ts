@@ -897,7 +897,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     bus.emit('event', { ...event, pos: history.length }); // `pos`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
   }
 
-  // Panels seam (src/panels.ts): `panelsLast` is filled by restore() from the log.
+  // Panels seam (src/panels/panels.ts): `panelsLast` is filled by restore() from the log.
   const panelsLast = new Map<string, Panel>();
   const panels = createPanels(emit, panelsLast);
   const proposals = new Map<string, any>(); // job_source_proposed events not decided yet, key name:hash; rebuilt by restore()
@@ -992,7 +992,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const restartCut = new Set<string>(); // agents that were running when the server went down: no report will come from them
   let lastReset: { unhandled: string[]; handled: { text: string; reply: string }[] } | undefined; // the message lists logged with the latest reset
   let resetUnseeded = false; // the log ends with a reset whose new session never started: the seed was not delivered
-  // Pipelines (src/pipeline-wiring.ts): state is rebuilt by restore() from the pipeline_* events.
+  // Pipelines (src/pipeline/pipeline-wiring.ts): state is rebuilt by restore() from the pipeline_* events.
   // The git project of the workspace, when it is a repo: item worktrees, the integration branch and the collect step work there. Without one, workdir item steps run as any agent does.
   const projectRepo = () => (meta.project && existsSync(join(meta.project, '.git')) ? resolve(meta.project) : undefined);
   // One panel per pipeline, never logged: restore() rebuilds the state from the pipeline events and this publishes it. A panel of a pipeline that left the list goes.
@@ -1424,7 +1424,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, `[agent ${a.id} finished, status ${a.status}]\n${cap(a, a.lastText)}`, true);
   }
 
-  // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/conflicts.ts, nothing is changed). A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
+  // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/agents/conflicts.ts, nothing is changed). A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
   const checkedTip = new Map<string, string>(), toldConflicts = new Map<string, string>();
   async function checkConflicts(a: Agent) {
     const arb = agents.get(ARBITER);
@@ -2281,7 +2281,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     tellWorkspace,
     noteJournalMoved: (key: string) => void (journalNote = [journalNote, `[workspace renamed] Your old journal files in ${meta.notes} were renamed to journal/YYYY-MM-DD-${key}.md; do not add to them. New entries go to ${workspaceDir(meta as { id: string; notes: string })}/journal/YYYY-MM-DD.md.`].filter(Boolean).join('\n\n')),
     markNotesTold: () => { try { mkdirSync(dir, { recursive: true }); writeFileSync(toldFile, ''); } catch {} },
-    // For the temp-volume guard (src/tmpguard.ts): a chat warning from the system, and the cwds of the agents that run.
+    // For the temp-volume guard (src/server/tmpguard.ts): a chat warning from the system, and the cwds of the agents that run.
     notice: (text: string) => emit('text', { agentId: ARBITER, text }),
     liveCwds: () => [...agents.values()].filter((x) => x.status !== 'stopped').map((x) => x.cwd),
     emitJobSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`${d.name}:${d.hash}`), emit('job_source_decided', d)),
