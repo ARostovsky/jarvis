@@ -122,7 +122,7 @@ const rename = async (request: import('@playwright/test').APIRequestContext, w: 
 // The files of the last commit with their status, renames shown as a delete and an add.
 const changes = () => git('show', '--no-renames', '--name-status', '--format=', 'HEAD').split('\n').filter(keep).sort();
 
-// Only a sanity check: the real guard is the uniqueSuffix unit test (test/slug.test.ts), as a clash needs two workspaces created 36^4 ms apart.
+// Only a sanity check: the real guard is the uniqueSuffix unit test (test/server/slug.test.ts), as a clash needs two workspaces created 36^4 ms apart.
 test('workspaces never share an id suffix', async ({ request }) => {
   const w = [await fresh(request, 'ncs'), await fresh(request, 'ncs')];
   expect(w[0].id.slice(-4)).not.toBe(w[1].id.slice(-4));

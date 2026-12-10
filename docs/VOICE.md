@@ -178,8 +178,8 @@ Every `/voice` POST has the same Host, Origin and content-type checks as other P
 | `voice/setup.sh`, `voice/pyproject.toml` | Environment and model download; the dependency list for reference |
 | `voice/test_voice.py` | Python tests of the sidecar (`pytest`) |
 | `voice/voice-vocab.example.txt` | Example vocabulary file |
-| `test/voice.test.ts`, `test/voice-mute.test.ts`, `test/voice-vocab.test.ts` | Unit tests of the recorder, sidecar, mute and vocabulary |
-| `e2e/voice.spec.ts` | UI test against a server of its own (port `MAIN_PORT + 1000`) |
+| `test/voice/voice.test.ts`, `test/voice/voice-mute.test.ts`, `test/voice/voice-vocab.test.ts` | Unit tests of the recorder, sidecar, mute and vocabulary |
+| `e2e/voice/voice.spec.ts` | UI test against a server of its own (port `MAIN_PORT + 1000`) |
 | `e2e/fake-voice.ts`, `e2e/fake-capture.ts`, `e2e/fake-mute.ts`, `e2e/fake-wpctl.ts` | Stand-ins for the sidecar (reply depends on the frame size), `pw-record` (modes `tone`, `odd`, `silent`, `exit`) and `wpctl` |
 
 ## Privacy

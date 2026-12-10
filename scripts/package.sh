@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the release assets into <outdir>: jarvis-v<version>.tar.gz, install.sh and SHA256SUMS.
-# Used by the release workflow and by test/installer.test.ts, so the tested file is the published file.
+# Used by the release workflow and by test/server/installer.test.ts, so the tested file is the published file.
 # usage: scripts/package.sh <outdir> [version]
 # The optional version only renames the tarball and sets its VERSION file (tests use it to fake a second release).
 set -eu

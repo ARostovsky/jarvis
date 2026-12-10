@@ -143,14 +143,14 @@ The notes folder itself has no variable; it is chosen per workspace. Server data
 
 | Path | What it is |
 |------|------------|
-| `src/notes/notes-layout.ts` | Pure, no SDK: `workspaceDir()`, `ensureWorkspaceNotes()`, `archiveNotes()`, `restoreArchivedNotes()`, `migrateArchivedNotes()`, `countOpenItems()`, `parseOpenItems()`, `OPEN_ITEMS_FORMAT`, `writeIndex()`, `NOTES_SIZE_CAPS`, and the builders of the arbiter notes paragraph, the save-turn text and the migration notice. Tested in `test/notes-layout.test.ts` and `test/prompts.test.ts` |
+| `src/notes/notes-layout.ts` | Pure, no SDK: `workspaceDir()`, `ensureWorkspaceNotes()`, `archiveNotes()`, `restoreArchivedNotes()`, `migrateArchivedNotes()`, `countOpenItems()`, `parseOpenItems()`, `OPEN_ITEMS_FORMAT`, `writeIndex()`, `NOTES_SIZE_CAPS`, and the builders of the arbiter notes paragraph, the save-turn text and the migration notice. Tested in `test/notes/notes-layout.test.ts` and `test/agents/prompts.test.ts` |
 | `src/agents/agents.ts` | `prepareNotes()`, `notesGit()`, `commitNotes()`, `syncJournals()`, attribution (`notesOwner`), `notes_message` tool, `agentOptions()` (`additionalDirectories` and prompt), `ensureOwnNotes()`, archive and restore calls |
 | `src/server/slug.ts` | `journalKey()` and the id suffixes for legacy journals |
 | `src/notes/openitems.ts`, `src/notes/openitems-wiring.ts` | The `open-items` panel source (reads the file through `parseOpenItems()`, watches it, read-only) and its wiring: the `JARVIS_OPEN_ITEMS` switch, `OPEN_ITEMS_RULES`, the reset-seed lines (`openItemsSeed()`) |
 | `src/server/server.ts` | The endpoints above |
 | `public/index.html` | New workspace dialog (`#wsNotes`, prefill and hint), tab menu `Notes folder…`, archive confirmation and toasts, RESET confirmation, the panel renderer |
 | `templates/job-source/` | Job source building needs a notes folder: the arbiter records its answer in `job-sources.md` there (see [JOB-SOURCES.md](JOB-SOURCES.md)) |
-| `e2e/open-items.spec.ts` | UI test of the panel |
+| `e2e/notes/open-items.spec.ts` | UI test of the panel |
 
 ## Known limits
 
