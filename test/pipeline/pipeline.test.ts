@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -1064,4 +1064,262 @@ test('items by id: a line re-added after the cursor passed is started once; star
   assert.deepEqual(refill(p.st, 6000).events, [], 'nothing left to start');
   assert.deepEqual([p.st.counts.skipped, p.st.counts.done], [1, 1]);
   assert.equal(panelCounts(p.st).queued, 0);
+});
+
+// ---- Serial step ----
+const list = (n: number, extra = '') => `source: {kind: list, items: [${Array.from({ length: n }, (_, i) => `{id: i${i + 1}, title: T${i + 1}}`).join(', ')}]}\ngoal: {done: all}\npool: ${n}${extra}`;
+// a: serial; b: a plain agent step after it. `a` options and `b` options are appended inside each step.
+const serialSteps = (a = 'max_attempts: 1\n    on: {verified: b}', b = 'on: {verified: done}') => `start: a\nsteps:\n  a:\n    agent: {name: w, serial: true, reuse: true}\n    workdir: none\n    prompt: do a\n    ${a}\n  b:\n    prompt: do b\n    ${b}\n`;
+const ag = (id: string) => `ag-${id}`;
+// Gives every planned head an agent, as the server does after a move.
+function dispatchAll(p: ReturnType<typeof drive>) { const plan = dispatchPlan(p.st); p.emit(plan.map((x) => ({ type: 'pipeline_dispatched' as const, pid: 't', item: x.item, step: x.step, agent: ag(x.item), at: 9000 }))); return plan; }
+const ids = (l: { item: { id: string } }[]) => l.map((i) => i.item.id);
+
+test('serial: a boolean only, on a step agent and not on source.agent; specFields lists it', () => {
+  const withSerial = (v: string) => spec(list(2), serialSteps().replace('serial: true', `serial: ${v}`));
+  assert.equal(parse(withSerial('true')).steps.a.agent?.serial, true);
+  assert.equal(parse(withSerial('false')).steps.a.agent?.serial, false);
+  for (const v of ['1', '"yes"']) assert.match(errs(withSerial(v)), /steps\.a\.agent\.serial: /);
+  assert.match(errs(spec('source: {kind: agent, agent: {name: i, serial: true}, prompt: p}\ngoal: {done: all}\npool: 1')), /source\.agent: Unrecognized key: "serial"/);
+  assert.ok(specFields().includes('steps.<step>.agent.serial'));
+  assert.ok(!specFields().includes('source.agent.serial'));
+});
+
+test('serial: an agent-less add or move into a serial step queues without counting a spawn; entered grows', () => {
+  const p = drive(spec(list(3), serialSteps()));
+  assert.equal(p.st.spawned, 0);
+  assert.deepEqual(Object.values(p.st.items).map((i) => [queued(p.st, i), i.entered]), [[true, 1], [true, 2], [true, 3]]);
+  const x = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, serial: true}, prompt: q, on: {verified: done}}\n'));
+  assert.equal(x.st.spawned, 2, 'the plain start step counts its entries');
+  x.move({ item: 'i1', verdict: 'verified' });
+  const i1 = x.st.items.i1;
+  assert.ok(queued(x.st, i1) && x.st.spawned === 2 && i1.entered === 3, 'the move into the serial step is queued and counted nowhere');
+});
+
+test('serial: an agent-less entry into a non-serial step still counts a spawn and is not queued', () => {
+  const p = drive(spec());
+  assert.equal(p.st.spawned, 2);
+  assert.ok(Object.values(p.st.items).every((i) => !queued(p.st, i)));
+  p.move({ item: 'i1', verdict: 'verified' });
+  assert.equal(p.st.spawned, 3, 'item 1 entered b');
+});
+
+test('serial: entered is kept by a move inside the step, renewed when the item comes back, never set by escalate, done or skip', () => {
+  const p = drive(spec(list(3), serialSteps('max_attempts: 3\n    on: {verified: b, partial: a}', 'on: {verified: done, failed: a}')));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'partial', agent: ag('i1'), nextAgent: 'new' });
+  assert.deepEqual([p.st.items.i1.entered, p.st.items.i1.attempts.a], [1, 2], 'a same-step verdict move keeps the place');
+  p.move({ item: 'i1', verdict: 'verified', agent: 'new' });
+  assert.equal(p.st.items.i1.entered, 4, 'b is a new entry');
+  p.move({ item: 'i1', verdict: 'failed' }); // back to a
+  assert.equal(p.st.items.i1.entered, 5);
+  assert.deepEqual(ids(queueOf(p.st, 'a')), ['i2', 'i3', 'i1'], 're-entry goes behind the items that waited');
+  dispatchAll(p);
+  p.move({ item: 'i2', verdict: 'failed', agent: ag('i2') }); // no transition: escalate
+  p.move({ item: 'i2', resolve: 'skip' });
+  assert.deepEqual([p.st.items.i2.state, p.st.items.i2.entered], ['skipped', 2], 'skip assigns none');
+  const n = p.st.entries;
+  dispatchAll(p);
+  p.move({ item: 'i3', verdict: 'verified', agent: ag('i3') }); p.move({ item: 'i3', verdict: 'verified' });
+  assert.equal(p.st.entries, n + 1, 'a → b assigns one, b → done none');
+});
+
+test('serial: pipeline_dispatched binds and counts; a parked agent is taken out of its pool without a count; a replay on a bound item is ignored', () => {
+  const p = drive(spec(list(2), serialSteps()));
+  p.emit([{ type: 'pipeline_dispatched', pid: 't', item: 'i1', step: 'a', agent: 'x1', at: 1 }]);
+  assert.deepEqual([p.st.items.i1.agent, p.st.spawned, p.st.items.i1.attempts.a, p.st.items.i1.history.length, p.st.items.i1.entered], ['x1', 1, 1, 0, 1]);
+  p.emit([{ type: 'pipeline_dispatched', pid: 't', item: 'i1', step: 'a', agent: 'x2', at: 2 }]);
+  assert.deepEqual([p.st.items.i1.agent, p.st.spawned], ['x1', 1], 'ignored: the item is bound');
+  p.emit([{ type: 'pipeline_dispatched', pid: 't', item: 'i2', step: 'b', agent: 'x3', at: 3 }]);
+  assert.equal(p.st.items.i2.agent, undefined, 'ignored: the item is not at that step');
+  p.st.parked = { a: ['pk'] };
+  p.emit([{ type: 'pipeline_dispatched', pid: 't', item: 'i2', step: 'a', agent: 'pk', at: 4 }]);
+  assert.deepEqual([p.st.items.i2.agent, p.st.spawned, p.st.parked.a], ['pk', 1, []]);
+});
+
+test('serial: reduce(log) equals the incremental state including entries and entered', () => {
+  const p = drive(spec(list(4), serialSteps('max_attempts: 2\n    on: {verified: b, partial: a}')));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'partial', agent: ag('i1'), nextAgent: 'n1' });
+  p.move({ item: 'i1', verdict: 'verified', agent: 'n1' });
+  dispatchAll(p);
+  p.move({ item: 'i2', verdict: 'failed', agent: ag('i2') });
+  p.move({ item: 'i2', resolve: 'retry' });
+  dispatchAll(p);
+  assert.deepEqual(reduce(JSON.parse(JSON.stringify(p.events))), p.st);
+  assert.ok(p.st.entries >= 5 && p.events.some((e) => e.type === 'pipeline_dispatched'));
+});
+
+test('serial: dispatchPlan names the oldest of five queued items; a bound head, or a paused pipeline, plans nothing', () => {
+  const p = drive(spec(list(5), serialSteps()));
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i1', step: 'a' }]);
+  assert.equal(occupied(p.st, 'a'), false);
+  dispatchAll(p);
+  assert.deepEqual(dispatchPlan(p.st), []);
+  assert.equal(occupied(p.st, 'a'), true);
+  const q = drive(spec(list(5), serialSteps()));
+  q.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', note: 'n', at: 1 }]);
+  assert.deepEqual(dispatchPlan(q.st), []);
+});
+
+// i1 escalated at a (max_attempts 1, partial has no target), i2..i4 queued
+function blocked() {
+  const p = drive(spec(list(4), serialSteps()));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'partial', agent: ag('i1') });
+  return p;
+}
+
+test('serial: an item escalated at the step blocks it, queued items behind it wait', () => {
+  const p = blocked();
+  assert.equal(p.st.items.i1.state, 'escalated');
+  assert.deepEqual(dispatchPlan(p.st), []);
+  assert.equal(blocker(p.st, 'a')?.item.id, 'i1');
+  assert.equal(blocker(p.st, 'b'), undefined);
+});
+
+test('serial: a holdDone escalation at the step and a cap escalation on the move out of it block it', () => {
+  const hold = drive(spec(list(3), serialSteps('max_attempts: 1\n    on: {verified: done}')));
+  dispatchAll(hold);
+  const r = hold.move({ item: 'i1', verdict: 'verified', agent: ag('i1'), holdDone: 'conflict' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.equal(blocker(hold.st, 'a')?.item.id, 'i1');
+  assert.deepEqual(dispatchPlan(hold.st), []);
+  const cap = drive(spec(list(3), serialSteps()));
+  dispatchAll(cap);
+  cap.st.spawned = 1000;
+  const c = cap.move({ item: 'i1', verdict: 'verified', agent: ag('i1') });
+  assert.ok(c.ok && c.to === 'escalate' && /spawn cap/.test(String((c.events[0] as { note?: string }).note)));
+  assert.equal(blocker(cap.st, 'a')?.item.id, 'i1');
+  assert.equal(cap.st.status, 'paused');
+});
+
+test('serial: skip or a move out of the step takes the head out of the queue and plans the next item', () => {
+  const p = blocked();
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
+  const q = blocked();
+  q.move({ item: 'i1', resolve: 'step:b', nextAgent: 'n' });
+  assert.deepEqual(dispatchPlan(q.st), [{ item: 'i2', step: 'a' }]);
+  assert.equal(q.st.items.i1.step, 'b');
+});
+
+test('serial: resolve retry puts the item before the later ones; a retrying bound item plans nothing', () => {
+  const p = blocked();
+  const r = p.move({ item: 'i1', resolve: 'retry', nextAgent: 'ignored' });
+  assert.ok(r.ok && (r.events[0] as { agent?: string }).agent === undefined, 'no agent in the event of a resolve into a serial step');
+  assert.deepEqual([p.st.items.i1.entered, p.st.items.i1.attempts.a, queued(p.st, p.st.items.i1)], [1, 1, true]);
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i1', step: 'a' }]);
+  const q = drive(spec(list(3), serialSteps('max_attempts: 2\n    on: {verified: b, partial: a}')));
+  dispatchAll(q);
+  q.move({ item: 'i1', verdict: 'partial', agent: ag('i1'), nextAgent: 'fresh' });
+  assert.deepEqual([q.st.items.i1.agent, q.st.items.i1.attempts.a, dispatchPlan(q.st)], ['fresh', 2, []]);
+});
+
+test('serial: an item waiting at, or escalated at, a watch step after the serial step does not block it', () => {
+  const p = drive(spec(list(3), serialSteps('max_attempts: 1\n    on: {verified: w}', 'on: {verified: done}') + '  w:\n    kind: watch\n    status_source: ci\n    on: {verified: done}\n'));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'verified', agent: ag('i1') });
+  assert.equal(p.st.items.i1.step, 'w');
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }], 'waiting at the watch step');
+  p.move({ item: 'i1', verdict: 'failed' });
+  assert.equal(p.st.items.i1.state, 'escalated');
+  assert.equal(blocker(p.st, 'a'), undefined);
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }], 'escalated at the watch step');
+});
+
+test('serial: a verdict or retry on a queued item is refused', () => {
+  const p = drive(spec(list(2), serialSteps()));
+  const v = advance(p.st, { item: 'i2', verdict: 'verified' }, 1), r = advance(p.st, { item: 'i2', retry: true }, 1);
+  for (const x of [v, r]) assert.ok(!x.ok && /item i2 is queued at step a: no agent has worked on it yet/.test(x.error));
+});
+
+test('serial: a move from another step into a serial step queues without the spawn cap', () => {
+  const p = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, serial: true}, prompt: q, on: {verified: done}}\n'));
+  p.st.spawned = 1000;
+  const r = p.move({ item: 'i1', verdict: 'verified' });
+  assert.ok(r.ok && r.to === 'a' && r.escalations.length === 0 && p.st.status === 'running');
+  assert.ok(queued(p.st, p.st.items.i1));
+});
+
+test('serial: a verdict move back to the same serial step checks the cap; without a cap it takes an attempt and keeps its place', () => {
+  const text = spec(list(3), serialSteps('max_attempts: 2\n    on: {verified: b, failed: a}'));
+  const p = drive(text);
+  dispatchAll(p);
+  const r = p.move({ item: 'i1', verdict: 'failed', agent: ag('i1'), nextAgent: 'f' });
+  assert.ok(r.ok && r.to === 'a' && r.attempt === 2);
+  assert.equal(p.st.items.i1.entered, 1);
+  const c = drive(text);
+  dispatchAll(c);
+  c.st.spawned = 1000;
+  const h = c.move({ item: 'i1', verdict: 'failed', agent: ag('i1'), nextAgent: 'f' });
+  assert.ok(h.ok && h.to === 'escalate' && /spawn cap/.test(String((h.events[0] as { note?: string }).note)) && c.st.status === 'paused');
+});
+
+test('serial: attempts used up at the step escalate and block it; skip unblocks', () => {
+  const p = drive(spec(list(3), serialSteps('max_attempts: 2\n    on: {verified: b, partial: a}')));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'partial', agent: ag('i1'), nextAgent: 'f' });
+  const r = p.move({ item: 'i1', verdict: 'partial', agent: 'f' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.equal(blocker(p.st, 'a')?.item.id, 'i1');
+  assert.deepEqual(dispatchPlan(p.st), []);
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
+});
+
+test('serial: resolve retry needs no cap check; the item keeps its entered', () => {
+  const p = blocked();
+  p.st.spawned = 1000;
+  const r = advance(p.st, { item: 'i1', resolve: 'retry' }, 1);
+  assert.ok(r.ok && r.to === 'a' && (r.events[0] as { agent?: string }).agent === undefined);
+});
+
+test('serial: an escalated item holds its slot, so a goal of 3 with a pool of 3 does not deadlock', () => {
+  const p = drive(spec(list(10).replace('goal: {done: all}', 'goal: {done: 3}').replace('pool: 10', 'pool: 3'), serialSteps()));
+  dispatchAll(p);
+  p.move({ item: 'i1', verdict: 'partial', agent: ag('i1') });
+  assert.deepEqual(refill(p.st, 9).events, [], 'a new item would only wait behind the blocked head');
+  assert.ok(advance(p.st, { item: 'i1', resolve: 'retry' }, 10).ok);
+});
+
+test('serial: an item escalated at a plain step still frees its slot for refill', () => {
+  const p = drive(spec(list(4).replace('pool: 4', 'pool: 2')));
+  const r = p.move({ item: 'i1', verdict: 'failed' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.ok(p.st.items.i3, 'item 3 took the slot');
+});
+
+test('plain refill stops at the spawn cap within one call; a parked agent per item needs no cap room', () => {
+  const fresh = () => reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(spec(list(5).replace('goal: {done: all}', 'goal: {done: 5}'), STEPS)), at: 1 }]);
+  const st = fresh();
+  st.spawned = spawnLimit(st) - 2;
+  assert.deepEqual(refill(st, 2).events.map((e) => e.type), ['pipeline_item_added', 'pipeline_item_added', 'pipeline_stopped'], 'two items fit under the cap, then it pauses');
+  const full = fresh();
+  full.spawned = spawnLimit(full);
+  assert.equal(refill(full, 2, undefined, () => true).events.filter((e) => e.type === 'pipeline_item_added').length, 5);
+});
+
+test('serial panel and status: in line, blocked by, ended, and no retry count for queued items', () => {
+  const p = blocked();
+  const view = () => panelViews([p.st])[0].data;
+  const i2 = view().items.find((i) => i.id === 'i2')!;
+  assert.deepEqual([i2.step, i2.queued, i2.blockedBy, i2.state, i2.agent], ['In line for a (blocked by i1)', true, 'i1', 'running', undefined]);
+  assert.match(renderStatus(p.st), /\| i2 \| a \| 1\/1 \| in line \(blocked by i1\) \|/);
+  p.move({ item: 'i1', resolve: 'skip' });
+  const open = view().items.find((i) => i.id === 'i2')!;
+  assert.deepEqual([open.step, open.queued, 'blockedBy' in open], ['In line for a', true, false]);
+  assert.match(renderStatus(p.st), /\| i2 \| a \| 1\/1 \| in line \|/);
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 99 }]);
+  const end = view().items.find((i) => i.id === 'i2')!;
+  assert.deepEqual([end.step, end.state, 'queued' in end], ['a', 'stopped', false]);
+  const r = drive(spec(list(3), serialSteps('max_attempts: 2\n    on: {verified: b}', 'on: {verified: done, failed: a}')));
+  dispatchAll(r);
+  r.move({ item: 'i1', verdict: 'verified', agent: ag('i1') });
+  r.move({ item: 'i1', verdict: 'failed' }); // back in line at a, attempt 2
+  assert.equal(r.st.items.i1.attempts.a, 2);
+  assert.ok(queued(r.st, r.st.items.i1));
+  assert.equal(panelViews([r.st])[0].data.retrying, 0);
+  assert.match(renderStatus(r.st), /retrying 0/);
+  assert.match(seedLine(r.st), /0 retrying/);
 });

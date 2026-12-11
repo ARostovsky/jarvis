@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, capHit, apply, externalVerdict, intake, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -158,7 +158,7 @@ export function createPipelines(d: PipelineDeps) {
     const used = new Set<string>(), r = refill(st, now(), taken, (step, item) => reusable(st, step, item, used));
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
-        try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) {
+        if (!isSerial(st, st.spec.start)) try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) { // a serial start step queues the item: dispatch gives it an agent
           // Nothing would start the item later: pause with the error as the note, so it shows in the chat and resume tries again.
           const note = `could not start item ${ev.item.id}: ${(e as Error).message}`;
           commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
@@ -178,7 +178,19 @@ export function createPipelines(d: PipelineDeps) {
         notes.push(`ESCALATE: ${note}`);
       }
     }
+    dispatch(st, notes);
     return notes;
+  }
+  // Gives the head of each serial step's queue an agent, when the step is free and not blocked. A paused pipeline holds its queue (dispatchPlan is empty). A cap or a failed start pauses, and the resume dispatches again.
+  function dispatch(st: PipelineState, notes: string[]) {
+    const pause = (note: string) => { commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); notes.push(`ESCALATE: ${note}`); };
+    for (const { item, step } of dispatchPlan(st)) {
+      const it = itemOf(st, item)!, hit = capHit(st, reusable(st, step, item) ? 0 : 1);
+      if (hit) return pause(hit);
+      let agent: string;
+      try { agent = begin(st, item, task(st, it.item, it.branch, step, it), step); } catch (e) { return pause(`could not start step ${step} for item ${item}: ${(e as Error).message}`); }
+      commit([{ type: 'pipeline_dispatched', pid: st.pid, item, step, agent, at: now() }]);
+    }
   }
   const stopQuiet = (id: string) => { try { d.stop(id); } catch {} }; // already stopped or deleted
   // The spend of the step agents still in flight, known now: logged with the stop that ends them, so it is not lost.
@@ -226,6 +238,10 @@ export function createPipelines(d: PipelineDeps) {
     const gone = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && !Object.hasOwn(spec.steps, it.step));
     if (gone) throw new Error(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
     const kind = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && spec.steps[it.step].kind !== st.spec.steps[it.step].kind);
+    for (const [step, old] of Object.entries(st.spec.steps)) {
+      const n = Object.values(st.items).filter((it) => it.step === step && queued(st, it)).length;
+      if (old.agent?.serial && !spec.steps[step]?.agent?.serial && n) throw new Error(`cannot reload: step ${step} has ${n} queued items and the file removes serial`);
+    }
     if (kind) throw new Error(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
     const was = st.status, old = st.spec;
     commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specHash: hash, at: now() }]);
@@ -278,7 +294,7 @@ export function createPipelines(d: PipelineDeps) {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
     const r = intake(st, { agent: a.agent, verdict: a.verdict, item: a.new_item, exhausted: a.exhausted, costUsd: prev ? d.costOf(prev) : undefined }, now(), taken);
     if (!r.ok) throw new Error(r.error);
-    try { for (const ev of r.events) if (ev.type === 'pipeline_item_added') ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the first step agent starts before the item is logged: a failed spawn pauses and the move is not logged
+    try { for (const ev of r.events) if (ev.type === 'pipeline_item_added' && !isSerial(st, st.spec.start)) ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the first step agent starts before the item is logged: a failed spawn pauses and the move is not logged
     catch (e) { return pauseOnSpawn(st, was, `could not start the first step of the new item: ${(e as Error).message}`, a); }
     commit(r.events);
     if (prev) stopQuiet(prev);
@@ -339,6 +355,13 @@ export function createPipelines(d: PipelineDeps) {
       if (a.item === SOURCE) return advanceSource(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
       sweep();
+      if (a.retry && it && queued(st, it) && (st.status === 'running' || st.status === 'paused')) { // an item in line has no agent to run again: hand the head one, or say why not
+        if (a.verdict || a.resolve) throw new Error('retry runs the step again: pass no verdict'); // a queued item has no agent to run again; a verdict or resolve is another call
+        if (a.agent) throw new Error(`item ${a.item} is queued at step ${it.step} and has no agent: call retry without agent`);
+        const notes = settle(st.pid), cur = itemOf(st, a.item)!, by = blocker(st, it.step);
+        announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
+        return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}${by ? ` (blocked by ${by.item.id})` : ''}`, ...notes].join('\n');
+      }
       const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead.
@@ -347,12 +370,12 @@ export function createPipelines(d: PipelineDeps) {
         const c = d.collect(st.pid, it.branch, st.spec.base);
         if (!c.ok) r = advance(st, { ...move, holdDone: c.error }, now()); else collectNote = c.note;
       }
-      if (!r.ok) throw new Error(it?.state === 'in_flight' && !a.resolve ? `${r.error}. Allowed at step ${it.step}: ${allowedMoves(st, it.step)}` : r.error);
+      if (!r.ok) throw new Error(it?.state === 'in_flight' && !a.resolve && !queued(st, it) ? `${r.error}. Allowed at step ${it.step}: ${allowedMoves(st, it.step)}` : r.error);
       const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
       if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn pauses and the move is not logged
         const step = st.spec.steps[r.to];
         if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref); // a watch step starts no agent: its external id is watched instead
-        else try {
+        else if (!(step.agent?.serial && (a.resolve || r.to !== it.step))) try { // entering a serial step queues the item: dispatch gives it an agent
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
           ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
@@ -369,8 +392,13 @@ export function createPipelines(d: PipelineDeps) {
       if (prev && !ev.parked) stopQuiet(prev);
       if (it && (r.to === 'done' || r.to === 'skip')) releaseItem(st, a.item);
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
-      const out = [a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...r.escalations, ...r.notices];
+      const line = a.resolve && isSerial(st, r.to); // a resolve into a serial step: the line is built once dispatch has run
+      const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...r.escalations, ...r.notices];
       const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
+      if (line) {
+        const agent = itemOf(st, a.item)?.agent;
+        out[0] = agent ? `ok: ${a.item} ${ev.from} -> ${r.to}, agent ${agent}` : `${a.item} is queued at ${r.to}${queueOf(st, r.to)[0]?.item.id === a.item ? ' (head of the queue)' : ''}${st.status === 'paused' ? '; it gets an agent on resume' : ''}`;
+      }
       out.push(...settled);
       if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
       const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices];
@@ -402,6 +430,7 @@ export function createPipelines(d: PipelineDeps) {
       for (const st of states.values()) {
         if (st.status === 'done' || st.status === 'stopped') continue;
         if (st.intake && interrupted(st.intake)) out.push(`[pipeline ${st.pid}] source: intake agent ${st.intake} interrupted by a restart; call pipeline_advance(${JSON.stringify(st.pid)},"${SOURCE}", verdict: "partial", agent: ${JSON.stringify(st.intake)}) to fetch again.`);
+        for (const { item, step } of dispatchPlan(st)) out.push(`[pipeline ${st.pid}] step ${step}: ${Object.values(st.items).filter((i) => i.step === step && queued(st, i)).length} items queued and no agent working; call pipeline_advance(pipeline: ${JSON.stringify(st.pid)}, item: ${JSON.stringify(item)}, retry: true).`);
         for (const it of Object.values(st.items)) if (waiting(st, it) && it.ref) { // a final status that came while nobody was told (a restart in between) would wait forever
           const source = st.spec.steps[it.step].status_source!, status = external?.(source, it.ref);
           if (status && externalVerdict(status)) out.push(externalLine({ source, id: it.ref, to: status }));

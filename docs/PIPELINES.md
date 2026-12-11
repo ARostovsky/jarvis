@@ -13,6 +13,7 @@ This page is the reference. `templates/pipelines/SKILL.md` repeats the schema fo
 - [Check a spec](#check-a-spec)
 - [Branches and worktrees](#branches-and-worktrees)
 - [Agent reuse](#agent-reuse)
+- [Serial step and queue](#serial-step-and-queue)
 - [Watch steps](#watch-steps)
 - [Escalation, caps and budget](#escalation-caps-and-budget)
 - [What you see](#what-you-see)
@@ -66,6 +67,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `steps.<step>.kind` | `agent` | `agent` or `watch`. |
 | `steps.<step>.agent` | optional | `name`, `model`, `effort` as for the intake agent. Default name: the step name. |
 | `steps.<step>.agent.reuse` | optional | `true` or `{items, tokens, usd}`: the agent waits for the next item of this step instead of stopping. Defaults: `items` 5, `tokens` 80000, `usd` no limit. See [Agent reuse](#agent-reuse). |
+| `steps.<step>.agent.serial` | optional | `true`: the step works its items one at a time, first in first out, with at most one agent at work. See [Serial step and queue](#serial-step-and-queue). A non-boolean value is an error. |
 | `steps.<step>.prompt` | `agent` step, required | At most 8000 chars. |
 | `steps.<step>.workdir` | `item` | `item`: the worktree of the item on its branch. `none`: an empty folder. |
 | `steps.<step>.status_source` | `watch` step, required | Name of a job source. A `watch` step has no `prompt` or `agent`. An `agent` step has no `status_source`. |
@@ -165,6 +167,34 @@ steps:
 
 Do not use `reuse` on a review step: a reviewer that kept the context of earlier items loses its fresh eyes.
 
+## Serial step and queue
+
+A step with `agent.serial: true` is a queue. Its items are worked one at a time, in the order they entered the step, and at most one agent is at work on the step. Use it for work that must not run in parallel, such as a step that writes to one shared place.
+
+```yaml
+steps:
+  publish:
+    agent: {name: publisher, serial: true, reuse: true}
+    workdir: none
+    max_attempts: 1
+    prompt: say what to publish for {{item.id}}
+    on: {verified: done}
+```
+
+- **Order.** An item that enters a serial step gets no agent yet: it waits in line. Each entry into a step takes the next number of a counter, and the item with the lowest number goes first. A move inside the step (a retry verdict, `resolve: retry`, `retry: true`) keeps the place. An item that leaves the step and comes back goes behind the items that waited.
+- **Dispatch.** After every move, resume, reload and start, the server gives the head of the line an agent when the step has no agent at work and nothing blocks it. A parked agent of the step takes the item when one fits (see [Agent reuse](#agent-reuse)); otherwise a new agent starts. The log records it as `pipeline_dispatched`. Dispatch uses no attempt.
+- **Blocking.** An escalated item that is still at the step blocks it, whatever the cause: the step's own failure, a collect failure after its verified, a cap hit on a move out of or back into the step, or an exhausted next step. The items behind it wait, with the panel label `In line for <step> (blocked by <id>)`. An item at a watch step or at any later step blocks nothing. Resolve the item and the next one starts in the same call: `skip` or `step:<other>` frees the place; `retry` or `step:<this step>` puts the item back at the head of the line, and it gets an agent in the same call.
+- **Recommended configuration.** `serial: true` with `max_attempts: 1`, `workdir: none` and `reuse`, and `on.partial` and `on.failed` unset or `escalate`. A failed item then stops the queue at once, instead of running again behind the same problem, and the next item waits for your answer. Reuse across items needs `workdir: none`.
+- **More attempts.** With `max_attempts` above 1 a verdict back to the same step starts a fresh agent for the failed item at the head of the line. The old agent stops and is not parked, and the other items stay in line. The fresh agent has no memory of the failure: `{{last_report}}` and `{{history}}` give it the failed attempt's context, and give the same context to the agent that starts after you resolve an escalated item.
+- **Pool.** `pool` counts the items in flight at all steps, not the agents at work, so the queue is shorter when items sit at other steps. An escalated item at a serial step still holds its slot, so no new item is added behind a blocked line, and a numeric `goal` cannot deadlock on it.
+- **Paused.** A paused pipeline (by you, a cap, a failed start or the budget) holds its queue: nothing is dispatched and the original pause note stays. `resume` dispatches. If a cap is hit or the start fails at dispatch, the pipeline pauses with that note and one `ESCALATE:` line.
+- **`retry: true` on an item in line** hands the head of the line an agent, or answers `<id> is queued at <step> (blocked by <id>)`. It uses no attempt. A verdict on an item in line is refused: no agent has worked on it.
+- **Restart.** The queue and the block are rebuilt from the events. The server starts nothing at boot. A running queue with no agent gets one note: `step S: N items queued and no agent working; call pipeline_advance(pipeline: "P", item: "<head>", retry: true)`. A blocked or paused queue gets none.
+- **Reload.** A reload that removes `serial` from a step with items in line is refused (`cannot reload: step S has N queued items and the file removes serial`). Adding `serial` keeps the items that work; new entries queue and nothing is dispatched while the step has an agent at work.
+- **Panel and status.** The panel row of an item in line reads `In line for <step>` in amber with no agent, and the status table says `in line` or `in line (blocked by <id>)`. Such an item does not count as retrying.
+
+![Pipeline ultimate with a serial step: the first item is in work with its agent, the two items behind it are in line (amber)](screenshots/pipeline-queue.png)
+
 ## Watch steps
 
 A `watch` step makes an item wait on an external status, for example a CI run or a benchmark. It starts no agent.
@@ -180,7 +210,7 @@ A `watch` step makes an item wait on an external status, for example a CI run or
 
 An item escalates when its target is `escalate`, when no `on` entry matches the verdict, when attempts are used up and `on_exhausted` is `escalate`, when its collect failed, or when a cap stops it. Jarvis posts one `ESCALATE:` line about that item in the chat at once (item, step, reason), with no table. The item waits.
 
-You answer in chat. Jarvis calls `pipeline_advance` with `resolve`: `retry` (the same step), `skip`, or `step:<name>`. The attempts reset. A retry or step needs a free pool slot, and the goal must not be covered already.
+You answer in chat. Jarvis calls `pipeline_advance` with `resolve`: `retry` (the same step), `skip`, or `step:<name>`. The attempts reset. A retry or step needs a free pool slot, and the goal must not be covered already. An item escalated at a serial step blocks that step's queue until you resolve it; a resolve into a serial step starts no extra agent, and the result names the agent or says the item is first in line.
 
 | Rule | Default | Effect |
 |---|---|---|
@@ -198,7 +228,7 @@ The budget counts the spend of the step agents and of intake agents when they en
 
 - **Chat.** The server posts only lines that need you, with no arbiter turn: one `ESCALATE:` line per escalated item (item, step, reason); one `budget: $X of $Y spent (80%)` line, once; one `ESCALATE: budget ... pipeline paused` line, and one line for any other pause the server starts (a cap, a failed spawn); and when the pipeline ends, `pipeline <id> finished: N done, N skipped, N escalated` followed by each escalated item with its reason. Plain moves, and a pause, resume, stop or reload you ask for, post nothing. The pipeline panel updates on every change; `pipeline_status` gives the table.
 - **Pipeline panels.** Each pipeline is a collapsible section of its own, like `Jobs` and `Open items`, titled `Pipeline <name>`. There is no Pipelines tab and no group row. The header summary counts items only, for example `2 in progress · 1 needs you · 1 done · 1 skipped · 1 queued · 5 total` (a part with 0 is left out; `queued` and `total` need a `list` source, and `queued` is 0 once the pipeline ended and never more than a numeric goal can still start; a numeric goal that differs from the total adds `goal N`). It shows no spend. The finished items fold into one line, `2 finished (1 done, 1 skipped)`, or `N done` when none was skipped. A section is open by default; with several pipelines they are all folded until you open them. A finished or stopped pipeline folds itself.
-- **One line per item.** An item in flight or escalated (at most 50 per pipeline) is one row drawn like a row of the Jobs panel, with a coloured bar on its left (cyan running, amber needs you, red when the run it waits on failed) and separate cells: the ticket id (the link to the tracker when the item has an http(s) `link`), the status, which names only the step (`launch`) or, at a watch step, the job source it waits on (`zenml-runs`), as the bar already shows the state; `needs you` for an escalated item and `Run failed` when the run failed, `retry 2/3` from the second attempt on, the run's progress bar and step count (`0/8`), then the agent's id with no label (`launch-3p1n6`, a button that opens it) or the whole run id (a link to the run when the job source gives one, cut with `…` only when the room is short; the run step is in the status tooltip) with the label the job source gave the run beside it (left out when it is empty or repeats the item's title), then the title, dim, which is cut with `…` first, and last the run's elapsed time (`0m 42s` under a minute, `0h 03m` after; the Jobs panel shows its times the same way). The status is never a link. An item without a ticket (no link, and a title that does not start with its id) shows its title in the ticket's place. A title that starts with the id shows the id once. A narrow section (the default 440 px) takes two lines per item, as a job does: ticket, title and time, then the small line with the status, retry, progress and agent or run. An item whose agent a server restart cut off says `Interrupted by a restart`.
+- **One line per item.** An item in flight or escalated (at most 50 per pipeline) is one row drawn like a row of the Jobs panel, with a coloured bar on its left (cyan running, amber needs you or is in line, red when the run it waits on failed) and separate cells: the ticket id (the link to the tracker when the item has an http(s) `link`), the status, which names only the step (`launch`) or, at a watch step, the job source it waits on (`zenml-runs`), as the bar already shows the state; `needs you` for an escalated item and `Run failed` when the run failed, `retry 2/3` from the second attempt on, the run's progress bar and step count (`0/8`), then the agent's id with no label (`launch-3p1n6`, a button that opens it) or the whole run id (a link to the run when the job source gives one, cut with `…` only when the room is short; the run step is in the status tooltip) with the label the job source gave the run beside it (left out when it is empty or repeats the item's title), then the title, dim, which is cut with `…` first, and last the run's elapsed time (`0m 42s` under a minute, `0h 03m` after; the Jobs panel shows its times the same way). The status is never a link. An item without a ticket (no link, and a title that does not start with its id) shows its title in the ticket's place. A title that starts with the id shows the id once. A narrow section (the default 440 px) takes two lines per item, as a job does: ticket, title and time, then the small line with the status, retry, progress and agent or run. An item whose agent a server restart cut off says `Interrupted by a restart`.
 - **Resize the columns.** In a wide section the right edge of every column takes the same drag handle as the Jobs columns: drag to set the width, double-click to reset. The width is kept per panel in the browser.
 - **Reorder the columns.** In a wide section a header row names the columns. Drag a name to another place (a line shows where it lands) and the whole column moves, in every row; Alt+Left or Alt+Right on a focused name moves it one place; double-click a name to restore the default order (double-click only, there is no key). The order is kept per panel in the browser, the Jobs panel has the same header and moves. A column no item fills is 0 wide (unless a width was saved for it), has no name to grab and is skipped by Alt+Arrow. The reason line of an item that needs you spans the whole row, whatever the order. A width is the column's own, it does not change when the column moves to or from the first place.
 - **Hide columns.** The ⋮ button at the right end of the header opens a list with one checkbox per column, in the current order: untick a column to hide it in the header and every row (its track goes away, the others share the room). Ticket is always shown (`always`); a column no item fills is marked `empty`; the button shows how many are hidden. Esc, a click outside or Tab out closes the list (Esc puts the focus back on the button); arrow keys move between the boxes. `Reset columns` restores the default order, widths and shown columns of the panel. The choice is kept per panel in the browser; the narrow layout ignores it and shows every column. The Jobs panel has the same button (Job is always shown). Hiding the column that took the free room (Title here, Detail in Jobs) leaves the free room at the right end: columns no row fills stay 0 wide.
@@ -220,81 +250,7 @@ The same section in a narrow panel:
 
 - The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
 - A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
-- A watch step whose external status turned final during the restart gets its suggestion line again.
-- The no-progress notice may repeat once.
-- After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`. The arbiter reads the full table before it acts.
-
-## Settings
-
-| Variable | Default | Effect |
-|---|---|---|
-| `JARVIS_PIPELINES` | `1` | `0` turns pipelines off: no pipeline tools and no prompt text for the arbiter. |
-| `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout in milliseconds of each git call of the collect and branch steps. |
-
-## Write your own pipeline
-
-This example is a reading list: each paper is summarized, then fact-checked, and a failed check goes back to the summary.
-
-1. **Name the item.** One paper: an id (`p1`) and a title.
-2. **Choose the source.** The papers are known, so `source.kind: list`. For a long list use `file`. For a tracker use `agent`.
-3. **Set the goal and the pool.** `goal: {done: all}`, `pool: 2`.
-4. **Pick the steps.** `summarize` writes a file, `check` reads it against the paper.
-5. **Say what each verdict means in the prompt.** `verified`: done. `partial`: try again. `failed`: the work is wrong.
-6. **Route failures.** `check` sends `failed` back to `summarize`. `summarize` sends `failed` to `escalate`.
-7. **Bound the loops.** `summarize` allows 3 attempts, `check` the default 2, so the loop ends. An item that runs out escalates. `pipeline-check` warns when every step of a failed-loop allows more than 2.
-8. **Choose `workdir`.** These steps need no repository, so `workdir: none`.
-9. **Check it.** Run `jarvis pipeline-check <notes>/pipelines/papers.yaml`. Fix every error. Read each warning.
-10. **Start it.** Ask Jarvis "start pipeline `papers`". Or let a builder agent do steps 1 to 9 with `templates/pipelines/SKILL.md`: it writes and checks, and you start.
-
-```yaml
-# Reference: docs/PIPELINES.md
-pipeline: papers
-version: 1
-description: Summarize each paper and fact-check the summary
-source:
-  kind: list
-  items:
-    - {id: p1, title: First paper, link: "https://example.com/p1"}
-    - {id: p2, title: Second paper, link: "https://example.com/p2"}
-    - {id: p3, title: Third paper, link: "https://example.com/p3"}
-goal: {done: all}
-pool: 2
-start: summarize
-steps:
-  summarize:
-    agent: {name: summarizer, model: sonnet, effort: low}
-    workdir: none
-    prompt: |
-      Summarize {{item.title}} ({{item.link}}) in {{reports_dir}}/{{item.slug}}.md. Attempt {{attempt}}/{{max}}.
-      Problems found by the last check: {{last_report}}.
-      Report `REPORT: <path>`. VERDICT verified when the summary is written.
-    on: {verified: check, partial: summarize, failed: escalate}
-    max_attempts: 3
-  check:
-    agent: {name: checker, model: opus, effort: medium}
-    workdir: none
-    prompt: |
-      Check {{last_report}} against {{item.link}}. Change nothing. Problems to {{reports_dir}}/{{item.slug}}-check.md, then `REPORT: <path>`.
-      VERDICT verified when every claim holds, failed when one does not.
-    on: {verified: done, partial: check, failed: summarize}
-```
-
-## Known limits
-
-- `jarvis pipeline-check` does not read job source approvals. It warns about each `watch` step, and `pipeline_start` does the real check.
-- The budget counts only step agents and intake agents. The arbiter's own spend is not in it.
-- The collect step needs a git identity (`user.name`, `user.email`) in the project repo. Without it the item escalates; set them and answer with `retry`.
-- The spec is a snapshot. An edit of the file changes nothing until `reload`.
-- Jarvis does not parse the report lines (`REF`, `REPORT`, `SIGNATURE`, `ITEM`): the arbiter copies them, and the server checks only the `ref` of a watch step.
-
-The same section in a narrow panel:
-
-![The same panels 440 px wide: each item takes two lines like a job: ticket, title and time, then the status line](screenshots/pipeline-panel-narrow.png)
-
-## Restart and reset
-
-- The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
-- A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
+- A serial step keeps its queue and its block. A running queue with no agent gets one note with `retry: true` for the head item; see [Serial step and queue](#serial-step-and-queue).
 - A watch step whose external status turned final during the restart gets its suggestion line again.
 - The no-progress notice may repeat once.
 - After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`. The arbiter reads the full table before it acts.
