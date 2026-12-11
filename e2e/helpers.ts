@@ -116,7 +116,7 @@ export async function jobsWorkspace(page: Page, manifest: object = {}, extra: ob
   return { ...p, ws, wsName: name };
 }
 
-// For specs about column layout that expect every pipeline column on screen: a pipeline panel nobody has touched hides its empty columns, so the page reads a missing hidden-columns key of a pipeline panel as an explicit "none hidden". Call before the page loads. `__rawGet` is the real getItem, for asserting on storage.
+// For specs about column layout that expect every pipeline column on screen: a pipeline panel nobody has touched hides its empty columns, so the page reads a missing hidden-columns key of a pipeline panel as an explicit "none hidden" (`in localStorage` still says untouched). Call before the page loads. `__rawGet` is the real getItem, for asserting on storage.
 export const showAllColumns = (page: Page) => page.addInitScript(() => {
   const get = Storage.prototype.getItem; (window as any).__rawGet = get;
   Storage.prototype.getItem = function (k: string) { const v = get.call(this, k); return v === null && /^jarvis\.colhidden\..*\.pipeline:/.test(k) ? '[]' : v; };

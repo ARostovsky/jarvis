@@ -675,3 +675,67 @@ test('a new pipeline panel starts with its empty columns unchecked; a column the
   await page.reload(); await open(page, name);
   await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Agent / run', 'Title']); // the choice stays, Steps and Time stay unchecked
 });
+
+// A wide, untouched pipeline panel of the TIX spec: its header labels and the columns popover.
+async function untouched(page: Page) {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const name = uniq('pipedef'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  const b = block(page, 'tix');
+  await expect(b.locator('li.pi')).not.toHaveCount(0);
+  return { name, ws, call, b, heads: () => b.locator('.ch > .chc').allTextContents() };
+}
+
+test('on an untouched pipeline panel an empty column shows by itself once an item has a value in it', async ({ page }) => {
+  const { ws, call, b, heads } = await untouched(page);
+  await expect.poll(heads).not.toContain('Retry');
+  await call('pipeline_advance', { pipeline: 'tix', item: 't3', verdict: 'partial', agent: agentOf(ws, 't3') }); // a retry: the Retry cell gets text
+  await expect.poll(heads).toContain('Retry'); // data arrived: no saved choice, the default follows it
+  expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.colhidden.${ws}.pipeline:tix`)).toBeNull();
+  await expect(b.locator('.ch .cb')).toHaveAttribute('aria-label', /^Columns/);
+});
+
+test('Reset after a touch restores the default: the empty columns are hidden again', async ({ page }) => {
+  const { ws, b, heads } = await untouched(page);
+  const before = await heads();
+  await b.locator('.ch .cb').click();
+  const pop = page.locator('.cpop');
+  await pop.locator('label', { hasText: 'Retry' }).locator('input').check();
+  await expect.poll(heads).toContain('Retry');
+  await pop.locator('label', { hasText: 'Steps' }).locator('input').check();
+  await pop.locator('label', { hasText: 'Agent / run' }).locator('input').uncheck();
+  await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'false');
+  await pop.locator('.rs').click();
+  expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.colhidden.${ws}.pipeline:tix`)).toBeNull();
+  await expect.poll(heads).toEqual(before);
+  await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('ticking every empty column of an untouched pipeline panel keeps Reset enabled', async ({ page }) => {
+  const { b, heads } = await untouched(page);
+  await b.locator('.ch .cb').click();
+  const pop = page.locator('.cpop');
+  await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'true');
+  for (const l of ['Retry', 'Steps', 'Time']) await pop.locator('label', { hasText: l }).locator('input').check();
+  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'false'); // the saved list may be [] but it is a choice
+});
+
+test('the Jobs panel keeps every column by default', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  p.set('d1', { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
+  await watchJobs(page, p.ws, p.name, ['d1']);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
+  const pg = (await page.locator('#pgrip').boundingBox())!;
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(jobsBlock(page).locator('.ch > .chc')).toHaveText(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
+  await jobsBlock(page).locator('.ch .cb').click();
+  await expect(page.locator('.cpop input:not(:disabled)')).toHaveCount(7);
+  for (const c of await page.locator('.cpop input:not(:disabled)').all()) await expect(c).toBeChecked();
+  await expect(jobsBlock(page).locator('.ch .cb')).toHaveAttribute('aria-label', 'Columns');
+});
