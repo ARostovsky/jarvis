@@ -1323,3 +1323,15 @@ test('serial panel and status: in line, blocked by, ended, and no retry count fo
   assert.match(renderStatus(r.st), /retrying 0/);
   assert.match(seedLine(r.st), /0 retrying/);
 });
+
+test('system_prompt: kept byte-for-byte, placeholders are errors at line:col, other {{ text and a spec without it are accepted, specFields lists it', () => {
+  const withSp = (v: string, from = 'prompt: do a') => spec(undefined, STEPS.replace(from, `${from}\n    system_prompt: ${v}`));
+  const text = 'Be terse.\n  Keep  the spacing: `x`.';
+  assert.equal(parse(withSp(JSON.stringify(text))).steps.a.system_prompt, text);
+  assert.equal(parse(spec()).steps.a.system_prompt, undefined);
+  assert.equal(parse(withSp('"run ${{ secrets.X }}"')).steps.a.system_prompt, 'run ${{ secrets.X }}');
+  for (const v of ['{{item.id}}', '{{max}}', '{{foo}}']) assert.match(errs(withSp(`"hello ${v}"`)), /steps\.a\.system_prompt: is static: put variable data into prompt/);
+  assert.match((() => { try { parse(withSp('"{{max}}"'), '/n/p.yaml'); } catch (e) { return (e as PipelineSpecError).errors[0]; } return ''; })(), /^\/n\/p\.yaml:\d+:\d+: steps\.a\.system_prompt: is static: put variable data into prompt$/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'kind: watch\n    status_source: ci\n    system_prompt: x'))), /a watch step has no prompt, system_prompt or agent/);
+  assert.ok(specFields().includes('steps.<step>.system_prompt'));
+});

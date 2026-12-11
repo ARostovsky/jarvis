@@ -1429,3 +1429,101 @@ test('serial: after a restart a running queue with no agent gets one retry line;
   b.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
   assert.deepEqual(replay(b).restartNotes(() => false), [], 'blocked');
 });
+
+// ---- Step system prompt ----
+const SP_TEXT = 'You review one item.\nBe terse.';
+const SP = (head = REUSE()) => head.replace('    prompt: "work {{item.id}} {{last_report}}"', `    prompt: "work {{item.id}} {{last_report}}"\n    system_prompt: ${JSON.stringify(SP_TEXT)}`);
+// Like reuseSetup, but the agent info carries the stepPrompt the spawn had (as the server does).
+function spSetup(spec: string, over: Partial<PipelineDeps> = {}) {
+  const mine: (StepSpawn & { id: string })[] = [], forced: Record<string, string | undefined> = {};
+  let n = 0;
+  const s = reuseSetup(spec, {
+    spawn: (x) => { const id = `ag-${++n}`; mine.push({ ...x, id }); return id; },
+    agentInfo: (id) => { const m = mine.find((y) => y.id === id); return m && { idle: true, tokens: 1000, costUsd: 0, model: m.model, cwd: '/empty', stepPrompt: id in forced ? forced[id] : m.stepPrompt }; },
+    ...over,
+  });
+  const reload = (text: string) => { writeFileSync((s.log.find((e) => e.type === 'pipeline_started') as { file?: string }).file!, text); return s.p.start({ pid: 'demo', reload: true }); };
+  return { ...s, mine, forced, reload };
+}
+
+test('system_prompt: a spawn carries the text as written and the task is the rendered prompt only', () => {
+  const s = spSetup(SP());
+  assert.deepEqual(s.mine.filter((x) => x.name === 'wa').map((x) => [x.stepPrompt, x.task]), [[SP_TEXT, 'work "i1" '], [SP_TEXT, 'work "i2" ']]);
+  assert.ok(s.mine.every((x) => !x.task.includes('terse')));
+});
+
+test('system_prompt: a parked agent gets the lead line and the rendered prompt, no system prompt text', () => {
+  const s = spSetup(SP());
+  through(s.p, 'i1');
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+  assert.doesNotMatch(s.sent[0].text, /terse|review one item/);
+  assert.equal(s.mine.filter((x) => x.name === 'wa').length, 2, 'no new step a agent');
+});
+
+test('system_prompt: without reuse every spawn carries it; a rotation replacement carries it', () => {
+  const plain = spSetup(SP(REUSE().replace(', reuse: true', '')));
+  through(plain.p, 'i1');
+  assert.ok(plain.mine.filter((x) => x.name === 'wa').length >= 3 && plain.mine.filter((x) => x.name === 'wa').every((x) => x.stepPrompt === SP_TEXT));
+  const rot = spSetup(SP(REUSE('{items: 1}')));
+  through(rot.p, 'i1');
+  const as = rot.mine.filter((x) => x.name === 'wa');
+  assert.ok(as.length === 3 && as.every((x) => x.stepPrompt === SP_TEXT), 'replacement agents carry the text');
+  assert.ok(rot.released().some((e) => e.reason === 'rotated'));
+});
+
+test('system_prompt: a step without it has no stepPrompt and messages are as before', () => {
+  const s = spSetup(REUSE());
+  assert.ok(s.mine.every((x) => !('stepPrompt' in x)));
+  through(s.p, 'i1');
+  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+});
+
+test('system_prompt: fit is strict both ways, in reusable() and begin()', () => {
+  const withText = spSetup(REUSE()); // spec without the text, agent set up with some
+  withText.forced['ag-1'] = 'other text';
+  through(withText.p, 'i1');
+  assert.notEqual(withText.bound('i3'), 'ag-1', 'agent with text, step without: not reused');
+  assert.equal(withText.sent.length, 0);
+  const without = spSetup(SP()); // spec with the text, agent without
+  without.forced['ag-1'] = undefined;
+  through(without.p, 'i1');
+  assert.notEqual(without.bound('i3'), 'ag-1', 'agent without text, step with: not reused');
+  assert.equal(without.sent.length, 0);
+  assert.equal(without.mine.find((x) => x.task.startsWith('work "i3"'))?.stepPrompt, SP_TEXT);
+});
+
+test('system_prompt: a reload that changes it releases parked agents and the next item spawns with the new text; a prompt-only reload keeps them', () => {
+  const s = spSetup(SP());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // ag-1 parks
+  s.reload(SP().replace('work {{item.id}}', 'job {{item.id}}'));
+  assert.deepEqual(s.released(), [], 'prompt only: parked agent stays');
+  s.reload(SP().replace('Be terse.', 'Be loud.'));
+  assert.deepEqual(s.released().map((e) => [e.agent, e.reason]), [['ag-1', 'reload']]);
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.equal(s.sent.length, 0);
+  assert.equal(s.mine.find((x) => x.task.startsWith('work "i3"'))?.stepPrompt, 'You review one item.\nBe loud.');
+});
+
+test('system_prompt: a working agent that ends after a reload changed the step is released (reload) instead of parked; same for model; rotation keeps its reason', () => {
+  const s = spSetup(SP());
+  s.reload(SP().replace('Be terse.', 'Be loud.'));
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(s.released().map((e) => [e.agent, e.reason]), [['ag-1', 'reload']]);
+  assert.ok(s.stopped.includes('ag-1'));
+  assert.notEqual(s.moves()[0].parked, true);
+  const m = spSetup(SP());
+  m.reload(SP().replace('model: haiku', 'model: opus'));
+  m.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(m.released().map((e) => [e.agent, e.reason]), [['ag-1', 'reload']]);
+  const r = spSetup(SP(REUSE('{items: 1}')));
+  r.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(r.released().map((e) => [e.agent, e.reason]), [['ag-1', 'rotated']], 'a limit still says rotated');
+  const e = spSetup(SP());
+  e.reload(SP().replace('model: haiku', 'model: haiku, effort: low'));
+  e.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(e.released().map((x) => [x.agent, x.reason]), [['ag-1', 'reload']], 'effort change');
+  const ok = spSetup(SP());
+  ok.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual([ok.released().length, ok.moves()[0].parked], [0, true], 'unchanged step: parks');
+});

@@ -44,6 +44,7 @@ export type Agent = {
   status: Status;
   lastText: string;
   costUsd: number;
+  stepPrompt?: string; // pipeline step agent: the step's static system_prompt, appended to its system prompt
   ctxTokens?: number; // size of the last top-level call (in memory only): a reusable pipeline agent is rotated out by it
   parentId?: string; // undefined only for the arbiter
   lead?: boolean; // the arbiter opted in: this agent has spawn_agent and may coordinate sub-agents
@@ -1008,7 +1009,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     spawn: (s) => {
       ceilingCheck(); // before itemWorkdir() makes a worktree and branch that a refused spawn would leave behind
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
-      return spawnAgent(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, (MODELS as readonly string[]).includes(s.model ?? '') ? (s.model as (typeof MODELS)[number]) : undefined, EFFORTS.includes(s.effort as EffortLevel) ? (s.effort as EffortLevel) : undefined, undefined, repo ? itemWorkdir(repo, meta.id, s.pid, s.branch) : undefined).id;
+      return spawnAgent(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, (MODELS as readonly string[]).includes(s.model ?? '') ? (s.model as (typeof MODELS)[number]) : undefined, EFFORTS.includes(s.effort as EffortLevel) ? (s.effort as EffortLevel) : undefined, undefined, repo ? itemWorkdir(repo, meta.id, s.pid, s.branch) : undefined, { stepPrompt: s.stepPrompt }).id;
     },
     prepare: (pid, base) => { const r = projectRepo(); if (r) return prepareIntegration(r, pid, base); },
     branchTaken: (b) => { const r = projectRepo(); return !!r && branchTaken(r, b); },
@@ -1016,7 +1017,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     finish: (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdir(r, meta.id, pid, branch) : undefined; },
     stop: (id) => stopAgent(id),
     // Agent reuse: a parked agent must be idle (and not cut off by a restart) to take the next item.
-    agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, cwd: a.cwd } : undefined; },
+    agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, stepPrompt: a.stepPrompt, cwd: a.cwd } : undefined; },
     send: (id, text) => sendToAgent(id, text),
     checkSource: (source) => { jobs.check(source); },
     // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
@@ -1610,7 +1611,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const total = summary().costUsd, ceiling = ceilingNow();
     if (ceiling > 0 && total >= ceiling) throw new Error(`workspace cost ceiling reached: $${total.toFixed(2)} spent, ceiling $${ceiling} (${ceilingOwn === undefined ? 'default, JARVIS_WORKSPACE_COST_CEILING_USD' : 'set for this workspace'}). No new agent starts; running agents go on. To raise it, open the workspace settings: right-click the workspace tab, Cost ceiling (0 = off). No restart is needed.`);
   }
-  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir): Agent {
+  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, model = DEFAULT_AGENT_MODEL, effort?: EffortLevel, lead?: boolean, workdir?: ItemWorkdir, opts: { stepPrompt?: string } = {}): Agent {
     noArchive();
     const parent = agent(parentId);
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
@@ -1626,7 +1627,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const from = parent.repo && (at === parent.repo || at === parent.cwd) ? workCommit(parent) : undefined;
     const wd: Partial<Agent> & { cwd: string } = workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : makeWorkdir(id, base, from, owner?.repo); // workdir: an existing item worktree, none is made
     if (parentId !== ARBITER) ({ model, effort } = clampSpawn(parent, model, effort));
-    const a: Agent = { id, name, task, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId, model, effort, lead: !!lead };
+    const a: Agent = { id, name, task, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId, model, effort, lead: !!lead, ...(opts.stepPrompt && { stepPrompt: opts.stepPrompt }) };
     agents.set(id, a);
     emit('spawned', { agent: a });
     emit('routed', { from: parentId, to: id, text: task });
@@ -2015,7 +2016,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead.
       ...(team ? { disallowedTools: ['Agent', 'Task'] } : {}),
       ...(a.id !== ARBITER ? { maxTurns: MAX_TURNS, maxBudgetUsd: MAX_BUDGET_USD } : {}),
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: prompt },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: a.stepPrompt ? `${prompt}\n\n${a.stepPrompt}` : prompt },
     };
   }
 

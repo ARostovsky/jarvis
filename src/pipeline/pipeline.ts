@@ -25,6 +25,7 @@ const stepSchema = z.strictObject({
   kind: z.enum(['agent', 'watch']).default('agent'),
   agent: stepAgentSchema.optional(),
   prompt: z.string().max(MAX_PROMPT).optional(),
+  system_prompt: z.string().max(MAX_PROMPT).optional(), // static text appended to the system prompt of the step agent; per-item data goes into `prompt`
   workdir: z.enum(['item', 'none']).default('item'),
   status_source: z.string().min(1).max(60).optional(),
   on: z.strictObject({ verified: target.optional(), partial: target.optional(), failed: target.optional() }).default({}),
@@ -137,9 +138,10 @@ export function parse(text: string, file?: string): Spec {
     if (st.kind === 'agent') {
       if (!st.prompt) bad(['steps', n, 'prompt'], 'an agent step needs a prompt');
       if (st.status_source) bad(['steps', n, 'status_source'], 'only a watch step has one');
+      if (st.system_prompt && /\{\{([a-z_.]+)\}\}/.test(st.system_prompt)) bad(['steps', n, 'system_prompt'], 'is static: put variable data into prompt'); // other `{{` text, such as ${{ secrets.X }}, is plain text
     } else {
       if (!st.status_source) bad(['steps', n, 'status_source'], 'a watch step needs a status_source');
-      if (st.prompt || st.agent) bad(['steps', n], 'a watch step has no prompt or agent');
+      if (st.prompt || st.system_prompt || st.agent) bad(['steps', n], 'a watch step has no prompt, system_prompt or agent');
     }
     for (const [v, t] of Object.entries(st.on)) if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
     if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished); use escalate, skip or a step');
