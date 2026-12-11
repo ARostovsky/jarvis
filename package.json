@@ -1,6 +1,6 @@
 {
   "name": "jarvis",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "One AI arbiter that spawns, steers and watches a team of Claude Code agents, with a live web map.",
   "scripts": {
     "check": "tsc",
