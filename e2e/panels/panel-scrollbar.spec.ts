@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, tmp, uniq, say, events, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, tmp, uniq, say, events, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 
 // Playwright hides scrollbars by default, which hid this jitter from every test: run with classic scrollbars (and no overlay ones) like a real browser.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar,FluentOverlayScrollbar,FluentScrollbar'] } });
@@ -58,6 +58,7 @@ test('a scrollbar appearing in the Jobs panel when it is dragged below its conte
 });
 
 test('a scrollbar appearing in a Pipelines panel when it is dragged below its content does not move the columns or handles', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   const spec = join(tmp('pipescroll'), 'tix.yaml'); writeFileSync(spec, TIX);

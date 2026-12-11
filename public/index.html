@@ -2557,8 +2557,10 @@ const colsOrder = (cols, saved) => { const mv = cols.filter((c) => !c.pin).map((
 const colsOrderSave = (id, ord, cols) => { try { ord.join() === colsOrder(cols, []).join() ? localStorage.removeItem(colsOrderKey(id)) : localStorage.setItem(colsOrderKey(id), JSON.stringify(ord)); } catch {} };
 // Hidden columns: the names a user hid with the columns button, per panel in `jarvis.colhidden.<workspace>.<panelId>` as [key]. Unknown names, pinned and essential columns are ignored (a column never hides the row's identity or its cross), junk reads as nothing hidden.
 const colsHidKey = (id) => `jarvis.colhidden.${WS}.${id}`;
-const colsHidden = (cols, id) => { const o = loadJson(colsHidKey(id)); return new Set(Array.isArray(o) ? o.filter((k) => cols.some((c) => c.key === k && !c.pin && !c.essential)) : []); };
-const colsHiddenSave = (id, set) => { try { set.size ? localStorage.setItem(colsHidKey(id), JSON.stringify([...set])) : localStorage.removeItem(colsHidKey(id)); } catch {} };
+const colsDef = new Map(); // panel id -> the empty columns of a pipeline panel nobody has touched yet (set by updateBlock): hidden until the user makes a choice
+const colsTouched = (id) => { try { return localStorage.getItem(colsHidKey(id)) !== null; } catch { return false; } }; // the user has toggled a column: the saved list (even []) is his choice and replaces the default
+const colsHidden = (cols, id) => { const o = colsTouched(id) ? loadJson(colsHidKey(id)) : [...(colsDef.get(id) ?? [])]; return new Set(Array.isArray(o) ? o.filter((k) => cols.some((c) => c.key === k && !c.pin && !c.essential)) : []); };
+const colsHiddenSave = (id, set) => { try { localStorage.setItem(colsHidKey(id), JSON.stringify([...set])); } catch {} };
 const colsShown = (cols, id) => { const hid = colsHidden(cols, id); return colsOrder(cols, colsSaved(id)).filter((k) => !hid.has(k)); }; // the keys that have a track, in order
 // The hiding CSS comes from the same `cell` selectors the popover uses to find an empty column; wide layout only, the narrow layout shows every column.
 document.head.append(Object.assign(document.createElement('style'), { textContent: `@container (min-width: 640px) { ${Object.values(COLS).flat().filter((c) => c.cell).map((c) => `.pn-body[data-hide~="${c.key}"] :is(${c.cell}) { display: none; }`).join(' ')} }` }));
@@ -2622,7 +2624,8 @@ function colHead(el, ctx, cols) {
 // The columns button (last child of the header row, absolute: no track, a fixed slot) and its popover: one checkbox per column in the current order, applied at once; the essential column is checked and disabled; Reset restores order, widths and hidden columns of the panel. One popover for all panels (a child of body), `cpop` = { id, cols, ctx, btn } of the panel it serves.
 const cpop = { el: null, id: null, cols: null, ctx: null, btn: null, sig: '' };
 const colsEmpty = (body, c) => !c.cell || ![...body.querySelectorAll(c.cell)].some((e) => e.textContent.trim() || e.children.length);
-const colsChanged = (cols, id) => !!(colsHidden(cols, id).size || colsSaved(id).length || Object.keys(colsLoad(id)).length);
+// shortcut: Reset counts only a saved hiding as a change, not a saved empty list that shows columns the default would hide; upgrade when that case needs the button.
+const colsChanged = (cols, id) => !!((colsTouched(id) && colsHidden(cols, id).size) || colsSaved(id).length || Object.keys(colsLoad(id)).length);
 function colsButton(id, cols, ctx, n) {
   const b = h('button', `cb${n ? ' has' : ''}`, h('i'), Object.assign(h('b', '', n > 9 ? '9+' : String(n)), { hidden: !n }));
   b.type = 'button'; b.dataset.fk = 'cb'; b.title = 'Show or hide columns'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', 'cpop'); b.setAttribute('aria-expanded', String(cpop.id === id)); b.setAttribute('aria-label', n ? `Columns, ${n} hidden` : 'Columns');
@@ -2765,6 +2768,10 @@ function updateBlock(p, ui) {
   p.head.replaceChildren(tog, ...(kind.buttons?.(data, status, act, ctx) ?? []));
   p.body.replaceChildren();
   kind.render(p.body, data, status, act, ctx);
+  if (p.panel.kind === 'pipeline') { // a new pipeline view starts with its empty columns unchecked; an explicit choice (even all checked) keeps the saved list
+    const cs = COLS.pipeline, def = colsTouched(panelId) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.body, c)).map((c) => c.key);
+    if (def.join() !== [...(colsDef.get(panelId) ?? [])].join()) { colsDef.set(panelId, new Set(def)); ctx.rerender(); } // shortcut: one redraw; the cells stay in the DOM when hidden, so the second pass finds the same set
+  }
   p.body.style.setProperty('--cnt', `${Math.max(0, ...[...p.body.querySelectorAll('.cnt')].map((c) => c.textContent.length))}ch`); // every counter is as wide as the longest one in the panel: the bars end at one x
   p.body.scrollTop = top;
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();

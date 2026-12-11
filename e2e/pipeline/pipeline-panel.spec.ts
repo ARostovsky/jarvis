@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 
 // Every pipeline is a panel of its own beside Jobs: a header summary, one line per item in flight (escalated first), the finished ones folded into one line. A run an item waits on is shown in the item's line, never as a job.
 const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
@@ -55,6 +55,7 @@ steps:
 test.afterEach(({ page }) => archivePolling(page));
 
 test('a pipeline panel: its own section with a summary, one line per item, the escalated one first with what it needs, finished ones folded into one line; no Jobs panel and no tab', async ({ page }) => {
+  await showAllColumns(page);
   const name = uniq('pipepanel'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
@@ -341,6 +342,7 @@ test('screenshots of the pipeline panels', async ({ page }) => {
 });
 
 test('every column has a handle on its right edge, also an empty one; widths are per panel, survive a reload and bad storage is ignored', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['n1', 'n2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
@@ -488,6 +490,7 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
 });
 
 test('dragging a header label moves the whole column in a Pipelines panel, also in rows with an escalation line; Alt+Arrow moves by keyboard; a handle follows its column', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
@@ -538,6 +541,7 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
 });
 
 test('a saved column order that is junk, has unknown or repeated names, or lacks new columns is read gracefully', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['e1', 'e2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
@@ -649,4 +653,25 @@ test('Escape before a drag has started is left to the page, after it started it 
   await page.mouse.move(a.x + 12, a.y + a.height / 2); await page.mouse.down(); // pressed, not moved: no drag yet
   await page.keyboard.press('Escape'); await page.mouse.up();
   await expect(J).toBeHidden(); // the page's own Escape left the agent
+});
+
+test('a new pipeline panel starts with its empty columns unchecked; a column the user toggles keeps that choice, the others stay as they were', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const name = uniq('pipedef'), ws = await createWs(page, name);
+  await open(page, name);
+  expect(await caller(page, ws)('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
+  const pg = (await page.locator('#pgrip').boundingBox())!; // widen the panel: the columns button is wide layout only
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  const b = block(page, 'tix'), heads = () => b.locator('.ch > .chc').allTextContents();
+  await expect(b.locator('li.pi')).not.toHaveCount(0);
+  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Agent / run', 'Title']); // Retry, Steps and Time have no value in any item yet
+  const key = `jarvis.colhidden.${ws}.pipeline:tix`;
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull(); // the default is not a saved choice
+  await b.locator('.ch .cb').click();
+  const pop = page.locator('.cpop');
+  await expect(pop.locator('label', { hasText: 'Retry' }).locator('input')).not.toBeChecked();
+  await pop.locator('label', { hasText: 'Retry' }).locator('input').check();
+  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Agent / run', 'Title']);
+  await page.reload(); await open(page, name);
+  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Agent / run', 'Title']); // the choice stays, Steps and Time stay unchecked
 });

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 
 // The columns button and popover of the Jobs and Pipelines panels: one shared implementation, so each check runs on both panels.
 const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
@@ -26,10 +26,11 @@ const agentOf = (ws: string, item: string) => ([...events(ws)].reverse().find((e
 const block = (page: Page, pid: string) => page.locator(`#panels section.pn[data-panel="${pid}"]`);
 const popover = (page: Page) => page.locator('.cpop');
 const hiddenKey = (ws: string, id: string) => `jarvis.colhidden.${ws}.${id}`;
-const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
+const store = (page: Page, key: string) => page.evaluate((k) => ((window as any).__rawGet as typeof Storage.prototype.getItem).call(localStorage, k), key);
 const labels = (blk: ReturnType<typeof block>) => blk.locator('.ch > .chc').allTextContents();
 // A panel with two jobs (one failed with an error line) and a pipeline of three items (one escalated), wide.
 async function setup(page: Page) {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   p.set('e1', { state: 'failed', step: 'collect_coverage', detail: 'some detail', error: 'it broke badly', progress: { done: 1, total: 4 } });
