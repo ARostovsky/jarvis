@@ -18,7 +18,8 @@ const agentSchema = z.strictObject({ name: z.string().min(1).max(60), model: z.e
 // `reuse` on a step agent: after its step the agent waits for the next item of the same step instead of stopping, until a limit is hit (items served, context tokens, optional spend).
 export const REUSE_ITEMS = 5, REUSE_TOKENS = 80_000;
 const reuseSchema = z.union([z.literal(true), z.strictObject({ items: z.number().int().min(1).max(100).optional(), tokens: z.number().int().min(1000).optional(), usd: z.number().min(0).optional() })]);
-const stepAgentSchema = agentSchema.extend({ reuse: reuseSchema.optional() });
+// `serial`: the step works its items one at a time, first in first out, with at most one agent; a problem on an item blocks the queue until the user resolves it.
+const stepAgentSchema = agentSchema.extend({ reuse: reuseSchema.optional(), serial: z.boolean().optional() });
 const target = z.string().min(1).max(40);
 const stepSchema = z.strictObject({
   kind: z.enum(['agent', 'watch']).default('agent'),
@@ -155,11 +156,12 @@ export type PipelineEvent =
   | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
   | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; parked?: true; at: number } // parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge)
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
+  | { type: 'pipeline_dispatched'; pid: string; item: string; step: string; agent: string; at: number } // a queued item at a serial step got its agent: no attempt, no history, its place in the queue is kept
   | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
   | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
 
 export type ItemState = {
-  item: Item; branch: string; seq: number; step: string; state: 'in_flight' | 'done' | 'skipped' | 'escalated';
+  item: Item; branch: string; seq: number; entered: number; /* its place in a step's queue: the value of PipelineState.entries when it entered the step */ step: string; state: 'in_flight' | 'done' | 'skipped' | 'escalated';
   attempts: Record<string, number>; agent?: string; ref?: string; lastReport?: string; reason?: string;
   history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
 };
@@ -168,7 +170,8 @@ export type PipelineState = {
   counts: { done: number; skipped: number; escalated: number; inFlight: number; n: number };
   spendUsd: number;
   progressAt: number; // when the pipeline started or an item last reached done
-  spawned: number; // step agents started so far: one per item added and per step entered
+  spawned: number; // step agents started so far: one per item added and per step entered (a serial step counts at dispatch)
+  entries: number; // counter of step entries (item added, move into another step): ItemState.entered
   signatures: Record<string, string[]>; // signature -> item ids
   finished: string[]; // ids of done and skipped items, oldest first
   items: Record<string, ItemState>;
@@ -222,13 +225,30 @@ export function parkLimit(st: PipelineState, step: string, agent: string, used: 
 export const unbooked = (st: PipelineState, agent: string, total: number | undefined) => (total === undefined ? undefined : Math.max(0, total - (own(st.charged, agent) ?? 0)));
 const charge = (st: PipelineState, agent: string | undefined, usd: number | undefined) => { if (agent && usd) setOwn(st.charged, agent, (own(st.charged, agent) ?? 0) + usd); };
 
+// ---- Serial steps ----
+export const isSerial = (st: PipelineState, step: string) => !!own(st.spec.steps, step)?.agent?.serial;
+// An item in line at a serial step: in flight and no agent yet. Never "no agent" alone: items of other steps may have none.
+export const queued = (st: PipelineState, it: ItemState) => it.state === 'in_flight' && !it.agent && isSerial(st, it.step);
+// The items at step `s` that are in flight or escalated, oldest entry first.
+export const queueOf = (st: PipelineState, s: string) => Object.values(st.items).filter((i) => i.step === s && (i.state === 'in_flight' || i.state === 'escalated')).sort((a, b) => a.entered - b.entered);
+// An agent works at `s`. Parked agents do not count.
+export const occupied = (st: PipelineState, s: string) => Object.values(st.items).some((i) => i.step === s && i.state === 'in_flight' && !!i.agent);
+// The escalated item that blocks serial step `s`, whatever the cause: only items at `s` itself, never at a later step.
+export const blocker = (st: PipelineState, s: string) => queueOf(st, s).find((i) => i.state === 'escalated');
+// The item to hand an agent to, per serial step: the head of the line, when the step is free and not blocked.
+export function dispatchPlan(st: PipelineState): { item: string; step: string }[] {
+  if (st.status !== 'running') return [];
+  return Object.keys(st.spec.steps).filter((s) => isSerial(st, s) && !blocker(st, s) && !occupied(st, s)).flatMap((step) => { const head = queueOf(st, step).find((i) => queued(st, i)); return head ? [{ item: head.item.id, step }] : []; });
+}
+const retrying = (st: PipelineState, i: ItemState) => i.state === 'in_flight' && !queued(st, i) && (own(i.attempts, i.step) ?? 1) >= 2;
+
 // A signature that names no failure (empty, `none`, `none:none`, `n/a`) is no signature: it must never count as a repeat. Normalised at the one place that reads it.
 export const sigOf = (s: string | undefined) => { const t = s?.trim(); return t && !t.split(/[:\s]+/).every((w) => !w || /^(none|null|nil|n\/a|na|-)$/i.test(w)) ? t : undefined; };
 
 // Applies one event to a state in place. A started event makes a fresh state.
 export function apply(st: PipelineState | undefined, ev: PipelineEvent): PipelineState {
   if (ev.type === 'pipeline_started') {
-    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, signatures: {}, finished: [], items: {}, parked: {}, served: {}, charged: {} };
+    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, entries: 0, signatures: {}, finished: [], items: {}, parked: {}, served: {}, charged: {} };
     s.sourceExhausted = exhaustedAfter(s);
     return s;
   }
@@ -237,9 +257,14 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
   if (ev.type === 'pipeline_reloaded') { st.spec = ev.spec; st.specHash = ev.specHash; }
   else if (ev.type === 'pipeline_item_added') {
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
-    setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
+    setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, entered: ++st.entries, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
     c.inFlight++;
-    if (!(ev.agent && bindAgent(st, ev.agent, ev.item.id, st.spec.start))) st.spawned++;
+    if (ev.agent ? !bindAgent(st, ev.agent, ev.item.id, st.spec.start) : !isSerial(st, st.spec.start)) st.spawned++; // an item queued at a serial step has no agent yet: dispatch counts it
+  } else if (ev.type === 'pipeline_dispatched') {
+    const it = itemOf(st, ev.item);
+    if (!it || it.state !== 'in_flight' || it.step !== ev.step || it.agent) return st;
+    it.agent = ev.agent;
+    if (!bindAgent(st, ev.agent, ev.item, ev.step)) st.spawned++;
   } else if (ev.type === 'pipeline_moved') {
     const it = itemOf(st, ev.item);
     if (!it) return st;
@@ -260,7 +285,11 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
       it.state = ev.to === 'done' ? 'done' : 'skipped'; c.inFlight--; c[ev.to === 'done' ? 'done' : 'skipped']++; st.finished.push(ev.item);
     } else if (ev.to === 'escalate') {
       it.state = 'escalated'; it.reason = ev.note; c.inFlight--; c.escalated++;
-    } else { it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1; if (st.spec.steps[ev.to]?.kind === 'agent' && !(ev.agent && bindAgent(st, ev.agent, ev.item, ev.to))) st.spawned++; }
+    } else {
+      if (ev.to !== ev.from) it.entered = ++st.entries; // a move inside the step keeps the place in line
+      it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1;
+      if (st.spec.steps[ev.to]?.kind === 'agent' && (ev.agent ? !bindAgent(st, ev.agent, ev.item, ev.to) : !isSerial(st, ev.to))) st.spawned++;
+    }
     if (ev.parked && prev) setOwn(st.parked, ev.from, [...(own(st.parked, ev.from) ?? []), prev]);
   } else if (ev.type === 'pipeline_agent_released') {
     st.spendUsd += ev.costUsd ?? 0;
@@ -367,11 +396,13 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
     if (t !== 'skip' && st.counts.inFlight >= st.spec.pool) return bad(`pool is full (${st.counts.inFlight} of ${st.spec.pool}): resolve with retry or step:<name> after an item finishes, or skip the item`);
     const goal = st.spec.goal.done; // refill keeps done + in flight within the goal: a resolve must too, or the goal ends the pipeline with an agent still running
     if (t !== 'skip' && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
-    if (t !== 'skip' && isAgentStep(st, t)) { const hit = capHit(st); if (hit) return bad(hit); }
-    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: m.nextAgent };
+    const lineUp = t !== 'skip' && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
+    if (t !== 'skip' && isAgentStep(st, t) && !lineUp) { const hit = capHit(st); if (hit) return bad(hit); }
+    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: lineUp ? undefined : m.nextAgent };
   } else {
     if (it.state !== 'in_flight') return bad(`item ${m.item} is ${it.state}: no move allowed${it.state === 'escalated' ? ' except resolve' : ''}`);
     if (!m.retry && (!m.verdict || !VERDICTS.includes(m.verdict))) return bad(`verdict must be one of ${VERDICTS.join(', ')}`);
+    if (queued(st, it)) return bad(`item ${m.item} is queued at step ${it.step}: no agent has worked on it yet`);
     if (it.agent && !m.agent) return bad(`agent is required: item ${m.item} is bound to agent ${it.agent}, pass it with the call`);
     if (it.agent && m.agent !== it.agent) return bad(`agent ${m.agent} is not bound to item ${m.item} (bound: ${it.agent})`);
     if (m.retry) {
@@ -390,9 +421,10 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
       let { to, note } = enter(st, it.attempts, t ?? 'escalate');
       if (to === 'done' && m.holdDone) (to = 'escalate', note = m.holdDone);
       
-      if (isAgentStep(st, to)) { const hit = capHit(st, m.reusable?.(to) && to !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? hit : undefined); } // an already paused pipeline keeps its own pause note
+      const lineUp = isSerial(st, to) && to !== it.step; // entering another serial step: it queues, its agent comes at dispatch
+      if (isAgentStep(st, to) && !lineUp) { const hit = capHit(st, m.reusable?.(to) && to !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? hit : undefined); } // an already paused pipeline keeps its own pause note
       const attempt = isStep(st, to) ? (own(it.attempts, to) ?? 0) + 1 : own(it.attempts, it.step) ?? 1;
-      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd,
+      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) && !lineUp ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd,
         note: to === 'escalate' ? note ?? `step ${it.step} verdict ${verdict}: no transition` : undefined };
     }
   }
@@ -488,14 +520,16 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
   if (st.status !== 'running') return { events, intake: false };
   const s = structuredClone(st), goal = s.spec.goal.done;
   const stop = (reason: 'goal' | 'exhausted') => { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason, at }; events.push(ev); apply(s, ev); };
-  const room = () => s.counts.inFlight < s.spec.pool && (goal === 'all' || s.counts.done + s.counts.inFlight < goal) && s.counts.escalated < s.spec.escalate.open_escalations;
+  // An item escalated at a serial step still holds its slot: it blocks the queue, so a new item behind it would only wait.
+  const held = () => Object.values(s.items).filter((i) => i.state === 'escalated' && isSerial(s, i.step)).length;
+  const room = () => s.counts.inFlight + held() < s.spec.pool && (goal === 'all' || s.counts.done + s.counts.inFlight + held() < goal) && s.counts.escalated < s.spec.escalate.open_escalations;
   for (;;) {
     if (goal !== 'all' && s.counts.done >= goal) { stop('goal'); break; }
     if (s.sourceExhausted && s.counts.inFlight === 0 && s.counts.escalated === 0) { stop(goal === 'all' || s.counts.done >= goal ? 'goal' : 'exhausted'); break; }
     if (s.sourceExhausted || !room() || s.intake) break; // an intake agent at work already holds the next fetch
     const src = s.spec.source, n = s.counts.n + 1;
     const item: Item | undefined = src.kind === 'list' ? nextListItem(s) : src.kind === 'counter' ? { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) } : undefined;
-    const reuse = !!item && !!reusable?.(s.spec.start, item.id), hit = capHit(s, reuse ? 0 : 1); // a parked agent takes the item: no new agent starts
+    const serial = isSerial(s, s.spec.start), reuse = !serial && !!item && !!reusable?.(s.spec.start, item.id), hit = capHit(s, reuse || serial ? 0 : 1); // a parked agent takes the item, or a serial start step queues it: no new agent starts now
     if (hit) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: hit, at }; events.push(ev); apply(s, ev); break; }
     if (!item) return { events, intake: true };
     const r = addItem(s, item, at, other);
@@ -517,7 +551,7 @@ const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.te
 
 export type PanelItem = {
   id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; attempt?: number; max?: number;
-  link?: string; agent?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
+  link?: string; agent?: string; queued?: true; blockedBy?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
 };
 export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
@@ -542,12 +576,14 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const line = (i: ItemState): PanelItem => {
       const fin = i.state === 'done' || i.state === 'skipped', step = own(st.spec.steps, i.step), watch = step?.kind === 'watch';
       const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent);
+      const wait = !ended && queued(st, i), by = wait ? blocker(st, i.step)?.item.id : undefined;
       const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, rest = title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: show the id once, as the ticket
       return {
         id, title: led ? rest.replace(/^[\s:\u2013\u2014-]+/, '') : title, ...((led || httpLink(i.item.link)) && { ticket: id }),
         state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
-        step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : i.step,
-        ...(!fin && n > 1 && { attempt: n, max: stepMax(st, i.step) }), // only a retry carries it
+        step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}${by ? ` (blocked by ${by})` : ''}` : i.step,
+        ...(!fin && !wait && n > 1 && { attempt: n, max: stepMax(st, i.step) }), // only a retry carries it
+        ...(wait && { queued: true as const, ...(by && { blockedBy: by }) }),
         ...(httpLink(i.item.link) && { link: i.item.link }),
         ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
         ...(i.state === 'in_flight' && !ended && watch && i.ref !== undefined && step.status_source && { run: { source: step.status_source, ref: i.ref } }),
@@ -557,9 +593,9 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     };
     const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE).map(line);
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
-    const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+    const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retrying, escalated: open, items, finished, finishedCount: st.finished.length };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });
@@ -572,15 +608,16 @@ const cell = (t: string) => t.replace(/[\r\n]+/g, ' ').replaceAll('|', '\\|');
 export function renderStatus(st: PipelineState): string {
   const c = st.counts, limit = st.spec.budget_usd;
   const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
-  const retrying = all.filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
+  const retries = all.filter((i) => retrying(st, i)).length;
   const mark = st.status === 'running' ? '' : ` [${st.status}${st.pauseNote ? `: ${st.pauseNote}` : ''}]`;
-  const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retrying}, escalated ${c.escalated}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
+  const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retries}, escalated ${c.escalated}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
   const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated'), shown = active.slice(0, MAX_ROWS);
   const fin = st.finished.slice(st.finished.length - Math.min(FINISHED_ROWS, MAX_ROWS - shown.length)).reverse().map((id) => st.items[id]);
   const link = (i: ItemState) => (i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
   const row = (i: ItemState) => {
     const max = stepMax(st, i.step), n = own(i.attempts, i.step) ?? 1;
-    const state = i.state === 'in_flight' ? (n >= 2 ? 'retrying' : 'running') : i.state === 'done' || i.state === 'skipped' ? i.state : 'escalated';
+    const by = queued(st, i) ? blocker(st, i.step)?.item.id : undefined;
+    const state = i.state === 'in_flight' ? (queued(st, i) ? `in line${by ? ` (blocked by ${cell(by)})` : ''}` : n >= 2 ? 'retrying' : 'running') : i.state === 'done' || i.state === 'skipped' ? i.state : 'escalated';
     const attempt = i.state === 'done' || i.state === 'skipped' ? String(n) : `${n}/${max}`;
     return `| ${cell(i.item.id)} | ${i.state === 'done' ? 'done' : i.state === 'skipped' ? 'skipped' : cell(i.step)} | ${attempt} | ${state} | ${link(i)} |`;
   };
@@ -593,8 +630,8 @@ export function renderStatus(st: PipelineState): string {
 // One line for the arbiter's reset seed: counts and where to look, for a pipeline that still works. '' for a finished one.
 export function seedLine(st: PipelineState): string {
   if (st.status === 'done' || st.status === 'stopped') return '';
-  const c = st.counts, retrying = Object.values(st.items).filter((i) => i.state === 'in_flight' && (own(i.attempts, i.step) ?? 1) >= 2).length;
-  return `Pipeline ${st.pid} (${st.status}): ${c.done} of ${st.spec.goal.done} done, ${c.inFlight} in progress, ${retrying} retrying, ${c.escalated} escalated. Call pipeline_status("${st.pid}") before acting; report lines marked [pipeline] need pipeline_advance.`;
+  const c = st.counts, retries = Object.values(st.items).filter((i) => retrying(st, i)).length;
+  return `Pipeline ${st.pid} (${st.status}): ${c.done} of ${st.spec.goal.done} done, ${c.inFlight} in progress, ${retries} retrying, ${c.escalated} escalated. Call pipeline_status("${st.pid}") before acting; report lines marked [pipeline] need pipeline_advance.`;
 }
 
 export const STALL_MS = 6 * 3600_000;

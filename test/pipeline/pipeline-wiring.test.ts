@@ -52,7 +52,7 @@ function setup(extra: Partial<PipelineDeps> = {}) {
   });
   // Like the arbiter, a call passes the agent bound to the item (the [pipeline] line says so) unless the test gives one itself.
   const named = (c: ReturnType<typeof createPipelines>) => ({ ...c, advance: (a: Parameters<typeof c.advance>[0]) => c.advance('agent' in a ? a : { agent: boundAgent(a.item), ...a }) });
-  const boundAgent = (item: string) => ([...log].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item) || (e.type === 'pipeline_item_added' && e.item.id === item)) as { agent?: string } | undefined)?.agent;
+  const boundAgent = (item: string) => ([...log].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item) || (e.type === 'pipeline_dispatched' && e.item === item) || (e.type === 'pipeline_item_added' && e.item.id === item)) as { agent?: string } | undefined)?.agent;
   return { p: named(make()), make: () => named(make()), log, spawned, stopped, notices, clock, costs };
 }
 const fails = (f: () => unknown, re: RegExp) => assert.throws(f, re);
@@ -1178,4 +1178,254 @@ test('a refused spawn of the first step of an intake item pauses with the exact 
   assert.match(p.start({ pid: 'src', resume: true }), /^resumed src/);
   assert.match(p.advance(call), /^ok: @source/);
   assert.equal(log.filter((e) => e.type === 'pipeline_item_added').length, 1);
+});
+
+// ---- Serial step ----
+const SERIAL = (n = 4, a = 'max_attempts: 1\n    on: {verified: b}', reuse = 'true', tail = '', head = '') => `pipeline: demo
+version: 1
+source: {kind: list, items: [${Array.from({ length: n }, (_, i) => `{id: i${i + 1}, title: T${i + 1}}`).join(', ')}]}
+goal: {done: ${head || 'all'}}
+pool: ${n}
+start: a
+steps:
+  a:
+    agent: {name: wa, model: haiku, ${reuse === 'none' ? '' : `reuse: ${reuse}, `}serial: true}
+    workdir: none
+    prompt: "work {{item.id}} attempt {{attempt}}/{{max}} {{last_report}}"
+    ${a}
+  b:
+    agent: {name: wb}
+    workdir: none
+    prompt: finish {{item.id}}
+    on: {verified: done}
+${tail}`;
+const stops = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_stopped');
+const dispatches = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_dispatched') as Extract<PipelineEvent, { type: 'pipeline_dispatched' }>[];
+const lines = (p: { status(pid?: string): string }) => (p.status('demo').match(/in line/g) ?? []).length;
+
+test('serial: pool 4 with reuse starts one agent and queues three items', () => {
+  const s = reuseSetup(SERIAL());
+  assert.equal(s.spawned.length, 1);
+  assert.equal(s.spawned[0].task, 'work "i1" attempt 1/1 ');
+  assert.equal(lines(s.p), 3);
+  assert.deepEqual(dispatches(s.log).map((e) => [e.item, e.agent]), [['i1', 'ag-1']]);
+});
+
+test('serial: verified parks the agent and the next item goes to it by send, in order, with no spawn', () => {
+  const s = reuseSetup(SERIAL());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(s.spawned.map((x) => x.id), ['ag-1', 'ag-2'], 'only the step b agent started');
+  assert.deepEqual(s.sent.map((m) => m.id), ['ag-1']);
+  assert.match(s.sent[0].text, /work "i2" attempt 1\/1 $/);
+  s.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  assert.match(s.sent[1].text, /work "i3"/);
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i2', 'i3']);
+});
+
+test('serial: the reuse items limit releases the agent and the next item gets one replacement spawn', () => {
+  const s = reuseSetup(SERIAL(4, 'max_attempts: 1\n    on: {verified: b}', '{items: 2}'));
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  s.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  assert.deepEqual(s.released().map((e) => [e.agent, e.reason]), [['ag-1', 'rotated']]);
+  assert.ok(s.stopped.includes('ag-1'));
+  const next = s.spawned.filter((x) => x.task.startsWith('work "i3"'));
+  assert.equal(next.length, 1);
+  assert.equal(dispatches(s.log).at(-1)?.agent, next[0].id);
+});
+
+const RETRY = SERIAL(4, 'max_attempts: 2\n    on: {verified: b, partial: a}');
+
+test('serial: partial back to the same step starts one fresh agent, the old one stops, the queue waits; verified dispatches the next', () => {
+  const s = reuseSetup(RETRY);
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', report: '/r' });
+  assert.equal(s.spawned.length, 2);
+  assert.equal(s.spawned[1].task, 'work "i1" attempt 2/2 /r');
+  assert.ok(s.stopped.includes('ag-1'));
+  assert.equal(s.moves()[0].parked, undefined, 'the failed agent is not parked');
+  assert.deepEqual(s.sent, []);
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1'], 'items 2 to 4 got nothing');
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i2']);
+  assert.equal(s.sent.length, 1, 'i2 goes to the parked agent');
+});
+
+test('serial: a same-step retry whose spawn fails pauses with the call, keeps item 1 on the old agent and dispatches nothing', () => {
+  let fail = false, n = 0;
+  const s = reuseSetup(RETRY, { spawn: () => { if (fail) throw new Error('boom'); return `ag-${++n}`; } });
+  fail = true;
+  const out = s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', agent: 'ag-1' });
+  assert.match(out, /^ESCALATE: could not start step a for item i1: boom; item i1 stays at step a; resume the pipeline, then repeat: pipeline_advance\(/);
+  assert.equal(s.moves().length, 0, 'the move is not logged');
+  assert.equal(dispatches(s.log).length, 1);
+  fail = false;
+  s.p.start({ pid: 'demo', resume: true });
+  assert.equal(dispatches(s.log).length, 1, 'i1 is still bound: nothing dispatched on resume');
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', agent: 'ag-1' }), /^ok: i1 a -> a, agent ag-2/);
+});
+
+test('serial: an escalation stops the agent and starts nothing across several settle calls', () => {
+  const s = reuseSetup(SERIAL());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  assert.ok(s.stopped.includes('ag-1'));
+  for (let i = 0; i < 3; i++) { s.p.stop('demo', true); s.p.start({ pid: 'demo', resume: true }); }
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i2', retry: true, agent: undefined }), /^i2 is queued at a \(blocked by i1\)/);
+  assert.deepEqual([s.spawned.length, s.sent.length, dispatches(s.log).length], [1, 0, 1]);
+});
+
+test('serial: resolve skip dispatches the next item in the same call; resolve retry names the agent for item 1 and keeps the rest in line', () => {
+  const s = reuseSetup(SERIAL());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }), /^ok: i1 a -> skip\n/);
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i2']);
+  const r = reuseSetup(SERIAL());
+  r.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  assert.match(r.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /^ok: i1 a -> a, agent ag-2/);
+  assert.equal(r.spawned[1].task, 'work "i1" attempt 1/1 ');
+  assert.equal(lines(r.p), 3);
+});
+
+test('serial: retry on a queued item is refused with an agent; without one it answers blocked by or hands over an agent; a repeat changes nothing', () => {
+  const s = reuseSetup(SERIAL());
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i2', retry: true, agent: 'ag-1' }), /item i2 is queued at step a and has no agent: call retry without agent/);
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i2', retry: true, verdict: 'verified', agent: undefined }), /^Error: retry runs the step again: pass no verdict$/);
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i2', retry: true, resolve: 'skip', agent: undefined }), /retry runs the step again: pass no verdict/);
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', agent: undefined }), /^Error: item i2 is queued at step a: no agent has worked on it yet$/); // no Allowed suffix for a queued item
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  const before = s.log.length, a = s.p.advance({ pipeline: 'demo', item: 'i3', retry: true, agent: undefined });
+  assert.match(a, /^i3 is queued at a \(blocked by i1\)/);
+  assert.equal(s.p.advance({ pipeline: 'demo', item: 'i3', retry: true, agent: undefined }), a);
+  assert.equal(s.log.length, before);
+});
+
+test('serial: a failed dispatch pauses with the note, one ESCALATE; resume dispatches', () => {
+  let fail = true, n = 0;
+  const s = reuseSetup(SERIAL(2), { spawn: () => { if (fail) throw new Error('boom'); return `ag-${++n}`; } });
+  assert.match(s.p.status('demo'), /\[paused: could not start step a for item i1: boom\]/);
+  assert.equal(stops(s.log).length, 1);
+  assert.match(s.notices.at(-1) ?? '', /^ESCALATE: could not start step a for item i1: boom$/);
+  fail = false;
+  assert.match(s.p.start({ pid: 'demo', resume: true }), /^resumed demo\n?$/);
+  assert.deepEqual(dispatches(s.log).map((e) => [e.item, e.agent]), [['i1', 'ag-1']]);
+});
+
+test('serial: a spawn cap at dispatch pauses with the cap note and one ESCALATE line', () => {
+  const s = reuseSetup(SERIAL(10, 'max_attempts: 1\n    on: {partial: a}\n    on_exhausted: skip', 'none', '', '1').replace('pool: 10', 'pool: 1'));
+  let out = '';
+  for (let i = 1; i <= 8; i++) out = s.p.advance({ pipeline: 'demo', item: `i${i}`, verdict: 'partial' });
+  assert.equal(out.split('\n').filter((l) => l.startsWith('ESCALATE:')).length, 1);
+  assert.match(out, /ESCALATE: spawn cap reached: 8 step agents started, limit 8/);
+  assert.equal(stops(s.log).length, 1);
+  assert.equal(s.spawned.length, 8);
+});
+
+test('serial: a paused pipeline holds its queue: no second pause, the first note stays, nothing is dispatched; resume dispatches', () => {
+  let fail = false, n = 0;
+  const s = reuseSetup(SERIAL(), { spawn: () => { if (fail) throw new Error('boom'); return `ag-${++n}`; } });
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i1 at b, i2 dispatched
+  s.p.stop('demo', true); // user pause
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  s.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  assert.equal(stops(s.log).length, 1, 'no second pause');
+  assert.equal(dispatches(s.log).length, 2, 'no dispatch while paused');
+  s.p.start({ pid: 'demo', resume: true });
+  assert.equal(dispatches(s.log).length, 3);
+  fail = true; // a failed spawn pauses with its note; the queue then waits
+  s.p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified' });
+  const note = s.p.status('demo').match(/\[paused: (.*?)\]/)?.[1], count = stops(s.log).length;
+  assert.match(note ?? '', /could not start step b for item i3/);
+  fail = false;
+  s.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  assert.equal(stops(s.log).length, count);
+  assert.equal(s.p.status('demo').match(/\[paused: (.*?)\]/)?.[1], note);
+  assert.equal(dispatches(s.log).length, 3);
+  s.p.start({ pid: 'demo', resume: true });
+  assert.equal(dispatches(s.log).length, 3, 'i3 is still at its step with its agent: nothing to dispatch');
+  s.p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified' });
+  assert.equal(dispatches(s.log).length, 4);
+});
+
+test('serial: resolve retry while paused says the item is queued at the head and gets an agent on resume', () => {
+  const s = reuseSetup(SERIAL());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  s.p.stop('demo', true);
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /^i1 is queued at a \(head of the queue\); it gets an agent on resume/);
+  s.p.start({ pid: 'demo', resume: true });
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i1']);
+});
+
+const WATCH_OPTS = { checkSource: () => {}, watch: () => {} };
+test('serial: a watch step before the serial step queues and a confirmation dispatches; an item waiting at a watch step after it holds nothing', () => {
+  const head = 'pipeline: demo\nversion: 1\nsource: {kind: list, items: [{id: i1, title: A}, {id: i2, title: B}]}\ngoal: {done: all}\npool: 2\n';
+  const s = setup(WATCH_OPTS);
+  s.p.start({ spec: write(`${head}start: x\nsteps:\n  x: {agent: {name: wx}, workdir: none, prompt: p, on: {verified: w}}\n  w: {kind: watch, status_source: ci, on: {verified: a}}\n  a: {agent: {name: wa, serial: true}, workdir: none, prompt: "work {{item.id}}", on: {verified: done}}\n`) });
+  for (const [item, ref] of [['i1', 'r1'], ['i2', 'r2']]) { s.p.advance({ pipeline: 'demo', item, verdict: 'verified', ref }); s.p.advance({ pipeline: 'demo', item, verdict: 'verified', ref }); }
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1'], 'i1 confirmed first and works; i2 is in line');
+  assert.match(s.p.status('demo'), /\| i2 \| a \| 1\/2 \| in line \|/);
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i2']);
+  const t = setup(WATCH_OPTS);
+  t.p.start({ spec: write(`${head}start: a\nsteps:\n  a: {agent: {name: wa, serial: true}, workdir: none, prompt: "work {{item.id}}", on: {verified: w}}\n  w: {kind: watch, status_source: ci, on: {verified: done}}\n`) });
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'r1' });
+  assert.deepEqual(dispatches(t.log).map((e) => e.item), ['i1', 'i2'], 'i1 waits at the watch step; i2 got its agent at once');
+});
+
+test('serial: reload that removes serial is refused while items are queued and accepted without queued items; adding it keeps running items', () => {
+  const s = reuseSetup(SERIAL());
+  const f = s.p.status('demo') && (s.log.find((e) => e.type === 'pipeline_started') as { file?: string }).file!;
+  writeFileSync(f, SERIAL().replace('serial: true', 'reload: x').replace(', reload: x', ''));
+  fails(() => s.p.start({ pid: 'demo', reload: true }), /cannot reload: step a has 3 queued items and the file removes serial/);
+  const one = reuseSetup(SERIAL(1));
+  const g = (one.log.find((e) => e.type === 'pipeline_started') as { file?: string }).file!;
+  writeFileSync(g, SERIAL(1).replace(', serial: true', ''));
+  assert.match(one.p.start({ pid: 'demo', reload: true }), /^reloaded demo/);
+  const plain = reuseSetup(SERIAL(3).replace(', serial: true', ''));
+  const h = (plain.log.find((e) => e.type === 'pipeline_started') as { file?: string }).file!;
+  writeFileSync(h, SERIAL(3));
+  assert.match(plain.p.start({ pid: 'demo', reload: true }), /^reloaded demo/);
+  assert.deepEqual([plain.spawned.length, dispatches(plain.log).length], [3, 0], 'running items stay; nothing is queued or dispatched for them');
+});
+
+const replay = (s: ReturnType<typeof reuseSetup>, keep: (e: PipelineEvent) => boolean = () => true) => {
+  const p = s.make();
+  for (const e of (JSON.parse(JSON.stringify(s.log)) as PipelineEvent[]).filter(keep)) p.restore(e);
+  return p;
+};
+
+test('serial: after a restart the queue and the block are rebuilt from the log and nothing is dispatched', () => {
+  const s = reuseSetup(SERIAL());
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  const p = replay(s), n = s.log.length;
+  assert.deepEqual(p.restartNotes(() => false), []);
+  p.stop('demo', true); p.start({ pid: 'demo', resume: true });
+  assert.deepEqual([s.spawned.length, dispatches(s.log).length], [1, 1]);
+  assert.match(p.status('demo'), /\| i2 \| a \| 1\/1 \| in line \(blocked by i1\) \|/);
+  assert.ok(s.log.slice(n).every((e) => e.type === 'pipeline_stopped'));
+});
+
+test('serial: after a restart an interrupted agent keeps its note and its retry lets the queue go on after the item', () => {
+  const s = reuseSetup(SERIAL());
+  const p = replay(s);
+  assert.deepEqual(p.restartNotes((id) => id === 'ag-1'), ['[pipeline demo] "i1" step a: agent ag-1 interrupted by a restart; call pipeline_advance("demo","i1", retry: true, agent: "ag-1").']);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', retry: true, agent: 'ag-1' }), /^ok: i1 step a runs again, agent ag-2/);
+  assert.equal(dispatches(s.log).length, 1);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-2' });
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i2']);
+});
+
+test('serial: after a restart a running queue with no agent gets one retry line; the call dispatches; blocked or paused gets none', () => {
+  const s = reuseSetup(SERIAL());
+  const p = replay(s, (e) => e.type !== 'pipeline_dispatched');
+  const line = '[pipeline demo] step a: 4 items queued and no agent working; call pipeline_advance(pipeline: "demo", item: "i1", retry: true).';
+  assert.deepEqual(p.restartNotes(() => false), [line]);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', retry: true, agent: undefined }), /^ok: i1 got agent ag-\d+/);
+  assert.deepEqual(p.restartNotes(() => false), []);
+  const n = s.log.length;
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', retry: true, agent: undefined }), /agent is required/);
+  assert.equal(s.log.length, n, 'a repeat changes nothing');
+  const paused = replay(s, (e) => e.type !== 'pipeline_dispatched');
+  paused.stop('demo', true);
+  assert.deepEqual(paused.restartNotes(() => false), []);
+  const b = reuseSetup(SERIAL());
+  b.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial' });
+  assert.deepEqual(replay(b).restartNotes(() => false), [], 'blocked');
 });

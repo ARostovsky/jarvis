@@ -32,19 +32,19 @@ A pipeline passes items through steps without the user. The server spawns each s
 
 ## After a restart
 
-A server restart cuts off the step agents that were running. An item at a watch step has no agent to cut off: if its external status became final during the restart, you get the same suggested-verdict line. For each item you get one line, `[pipeline <id>] <item> step <step>: agent <agent> interrupted by a restart; call pipeline_advance(...)`. In the same turn call `pipeline_advance` with the pipeline, the item, the agent and `retry: true`, and no verdict. The server starts the step again with a new agent and does not use an attempt. A line `[pipeline <id>] source: intake agent <agent> interrupted by a restart` is answered with `pipeline_advance(<id>, "@source", verdict: "partial", agent: <agent>)`, which fetches again.
+A server restart cuts off the step agents that were running. An item at a watch step has no agent to cut off: if its external status became final during the restart, you get the same suggested-verdict line. For each item you get one line, `[pipeline <id>] <item> step <step>: agent <agent> interrupted by a restart; call pipeline_advance(...)`. In the same turn call `pipeline_advance` with the pipeline, the item, the agent and `retry: true`, and no verdict. The server starts the step again with a new agent and does not use an attempt. A line `[pipeline <id>] source: intake agent <agent> interrupted by a restart` is answered with `pipeline_advance(<id>, "@source", verdict: "partial", agent: <agent>)`, which fetches again. A line `[pipeline <id>] step <step>: N items queued and no agent working; call pipeline_advance(...)` is about a serial step whose queue has no agent: make that call (the item, `retry: true`, no `agent`); the server gives the head of the line an agent. A blocked or paused queue gets no such line.
 
 ## Escalation
 
 A result or a chat line that starts with `ESCALATE:` needs the user.
 
 1. If the note contains `repeat: pipeline_advance(`, go to step 4: it is a failed spawn, not a decision for the user. Otherwise send one message: the item, the step, the reason, the last report path, the branch, and the choices: retry, skip, go to step `<name>`, or give a hint.
-2. After the answer, call `pipeline_advance` with `resolve: "retry"`, `"skip"` or `"step:<name>"`. A hint is not part of the call: after the move, send it with `send_to_agent` to the new step agent, whose id the result names.
+2. After the answer, call `pipeline_advance` with `resolve: "retry"`, `"skip"` or `"step:<name>"`. A hint is not part of the call: after the move, send it with `send_to_agent` to the new step agent, whose id the result names. An item escalated at a serial step blocks the queue behind it until it is resolved. A resolve into a serial step starts no extra agent: the result names the agent the item got, or says the item is queued at the head of the line (it gets an agent on resume when the pipeline is paused). Send a hint only once an agent is named.
 3. A pause for a repeated failure or for the budget ends only when the user decides: `pipeline_start {pid, resume: true}` resumes it.
 4. After a resume that follows a pause for a failed spawn (the `ESCALATE:` note says `repeat: pipeline_advance(...)`), repeat that call exactly as written in the note.
 
 ## Stop and end
 
-- `pipeline_stop {pid}` stops the pipeline and its step agents. `pipeline_stop {pid, pause: true}` only stops new items.
+- `pipeline_stop {pid}` stops the pipeline and its step agents. `pipeline_stop {pid, pause: true}` only stops new items and holds the queue of a serial step (no item gets an agent until resume).
 - When a result says `pipeline <id> finished`, write the final summary: counts, report paths, open escalations, and the branches left for the user.
 - Never use `git merge`, never create a merge commit, never push and never delete a pipeline branch.

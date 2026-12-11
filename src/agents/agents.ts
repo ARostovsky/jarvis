@@ -1919,11 +1919,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ref: z.string().optional(),
       signature: z.string().optional().describe('short failure class, if the agent named one'),
       agent: z.string().optional().describe('id of the agent that reported; required while the item has an agent'),
-      retry: z.boolean().optional().describe('runs the step of an item in progress again with a new agent and no verdict, without using an attempt: for an agent a server restart cut off'),
+      retry: z.boolean().optional().describe('runs the step of an item in progress again with a new agent and no verdict, without using an attempt: for an agent a server restart cut off. For an item in line at a serial step (no agent yet; pass no agent) it hands the head of the queue its agent, or says why it waits'),
       resolve: z.string().regex(/^(retry|skip|step:[a-z0-9_-]+)$/).optional(),
     }, async (a) => ok(pipelines.advance({ ...a, resolve: a.resolve as 'retry' | 'skip' | `step:${string}` | undefined }))),
     tool('pipeline_status', 'The status table of a pipeline, or of all pipelines of this workspace without pid.', { pid: z.string().optional() }, async ({ pid }) => ok(pipelines.status(pid))),
-    tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items.', { pid: z.string(), pause: z.boolean().optional() }, async ({ pid, pause }) => ok(pipelines.stop(pid, pause))),
+    tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items (and hold the queue of a serial step: no item gets an agent until resume).', { pid: z.string(), pause: z.boolean().optional() }, async ({ pid, pause }) => ok(pipelines.stop(pid, pause))),
   ];
 
   // The arbiter manages every agent; a lead agent only manages its own sub-agents; everyone gets the board.
