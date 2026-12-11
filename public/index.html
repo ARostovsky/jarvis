@@ -91,6 +91,7 @@
   #toast #toastClose { flex: none; width: 28px; height: 28px; padding: 0; }
   #panel header { cursor: move; padding: 8px 52px 16px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 0; align-items: center; } /* row 1: name and buttons (the buttons drop below a long name), last row: the info items */
   #panel h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 20px; letter-spacing: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stepprompt { font-size: 12px; color: var(--cyan-dim); padding: 4px 12px; } #stepprompt pre { white-space: pre-wrap; margin: 4px 0 0; max-height: 160px; overflow: auto; }
   #pmeta { flex: 0 0 100%; font-size: 12px; letter-spacing: .1em; color: var(--cyan-dim); }
   #pmeta.full { color: var(--amber); }
   #pmeta span { white-space: nowrap; } #pmeta span.warn { color: var(--amber); } #pmeta span.full { color: #ff9a9a; }
@@ -581,6 +582,7 @@
   <header title="Drag to move · double-click to reset"><h2 id="ptitle"></h2><button id="pview" title="What to show in the log">VIEW</button><button id="pcompact" title="Summarize the conversation to free context (/compact)">COMPACT</button><button id="preset" title="Fresh session from the notes and a short summary">RESET</button><button id="pstop">STOP</button><button id="pdelete" class="danger">DELETE</button><button id="pclose" class="xg" aria-label="Close">✕</button><div id="pmeta"></div></header>
   <div id="viewMenu"></div>
   <div id="panels" hidden></div>
+  <details id="stepprompt" hidden><summary>Step system prompt</summary><pre></pre></details>
   <div id="log"></div>
   <form id="direct"><textarea id="dinput" rows="1" placeholder="Message…" autocomplete="off"></textarea><button id="send">SEND</button><div id="recbar" aria-live="polite"></div><button type="button" id="mic" hidden title="Hold to talk (or hold Ctrl+Space / Alt+V), release to send, a tap, Esc or dragging away cancels" aria-label="Hold to talk">MIC<i id="micLvl"></i></button></form>
 </aside>
@@ -920,6 +922,9 @@ function renderTitle() {
   const cfg = [modelLabel(a.agent), a.agent.effort ?? 'medium'].filter(Boolean).join(' · ');
   const own = a.agent.costUsd ?? 0, total = subtreeCost(selected);
   $('ptitle').textContent = name;
+  const sp = $('stepprompt'); // a pipeline step agent's static system prompt, shown collapsed
+  sp.hidden = !a.agent.stepPrompt;
+  sp.querySelector('pre').textContent = a.agent.stepPrompt ?? '';
   renderVia();
   $('ptitle').title = `${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
   const ctx = a.agent.context;

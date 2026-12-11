@@ -85,6 +85,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `steps.<step>.agent.reuse.usd` | optional: spend of one agent at which it is replaced; no limit by default |
 | `steps.<step>.agent.serial` | optional boolean, default false. `true`: the step works its items one at a time, in the order they entered it, with at most one agent at work on the step. An item that waits has no agent yet; a problem on an item blocks the queue until the user resolves it |
 | `steps.<step>.prompt` | `agent` step, required, at most 8000 chars |
+| `steps.<step>.system_prompt` | `agent` step, optional, at most 8000 chars: static text appended to the system prompt of the step agent. Put stable rules here and only the per-item data in `prompt`. No `{{name}}` placeholder: it is a spec error, use `prompt` for variable data. A watch step has none. A parked agent serves only a step with the same text; a reload that changes it releases parked agents |
 | `steps.<step>.workdir` | `item` (default): the worktree of the item on its branch; `none`: an empty folder |
 | `steps.<step>.status_source` | `watch` step, required: the name of a status source that is approved and enabled for the workspace that starts the pipeline. A `watch` step has no `prompt` or `agent`; an `agent` step has no `status_source` |
 | `steps.<step>.on` | optional map from a verdict to a target |

@@ -18,14 +18,14 @@ export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline,
 // The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
 export const pipelinePrompt = (notes?: string, root = REPO_ROOT) => (pipelinesOn() ? `\n${PIPELINE_RULES}${notes ? ` ${writeRules(root)}` : ''}` : '');
 
-export type StepSpawn = { name: string; task: string; model?: string; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
+export type StepSpawn = { name: string; task: string; stepPrompt?: string /* the step's system_prompt as written */; model?: string; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
 export type PipelineDeps = {
   emit(type: string, data: object): void; // persists one event
   changed?(): void; // the state changed: the pipeline panels show it
   spawn(s: StepSpawn): string; // starts a step agent owned by the arbiter, returns its id
   stop(agentId: string): void;
   // Agent reuse, both optional (without them a step agent is always new): the state of a step agent, and a message to an idle one.
-  agentInfo?(agentId: string): { idle: boolean; tokens: number; costUsd: number; model?: string; effort?: string; cwd: string } | undefined; // undefined: the agent is gone or stopped
+  agentInfo?(agentId: string): { idle: boolean; tokens: number; costUsd: number; model?: string; effort?: string; stepPrompt?: string; cwd: string } | undefined; // undefined: the agent is gone or stopped
   send?(agentId: string, text: string): void;
   // Git on the project repo, all optional (a workspace without a git project has none; steps then run as before).
   prepare?(pid: string, base: string): string | void; // before a start: creates hatari/<pid>-fixes from base, throws when base is no branch; returns a warning when the branch already had commits of its own
@@ -99,7 +99,7 @@ export function createPipelines(d: PipelineDeps) {
       last_report: it?.lastReport ?? '', ref: it?.ref ?? '', history: (it?.history ?? []).map((h) => `${h.step}:${h.verdict}`).join(', ') || 'none',
     };
     const prompt = (s.prompt ?? '').replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
-    return { name: s.agent?.name ?? step, task: prompt, model: s.agent?.model, effort: s.agent?.effort, workdir: s.workdir, pid: st.pid, branch };
+    return { name: s.agent?.name ?? step, task: prompt, ...(s.system_prompt && { stepPrompt: s.system_prompt }), model: s.agent?.model, effort: s.agent?.effort, workdir: s.workdir, pid: st.pid, branch };
   }
 
   // Names the pipeline cannot see itself: integration branches, branches of other pipelines and branches git already has.
@@ -115,11 +115,15 @@ export function createPipelines(d: PipelineDeps) {
     return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), model: src.agent?.model, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
   }
 
-  const fits = (i: NonNullable<ReturnType<NonNullable<PipelineDeps['agentInfo']>>>, sp: { model?: string; effort?: string }) => !!d.send && i.idle && (!sp.model || i.model === sp.model) && (!sp.effort || i.effort === sp.effort);
+  type Info = NonNullable<ReturnType<NonNullable<PipelineDeps['agentInfo']>>>;
+  type Want = { model?: string; effort?: string; stepPrompt?: string };
+  // The agent was set up for what the step asks now: same model, effort and step system prompt (strict: an agent with the text does not serve a step without it, nor the reverse).
+  const matches = (i: Info, sp: Want) => (!sp.model || i.model === sp.model) && (!sp.effort || i.effort === sp.effort) && (i.stepPrompt ?? '') === (sp.stepPrompt ?? '');
+  const fits = (i: Info, sp: Want) => !!d.send && i.idle && matches(i, sp);
   // True when an idle parked agent that fits could take the item at the step: no new agent would start.
   // `used` holds the agents promised to an earlier item of the same refill: one parked agent serves one item.
   const reusable = (st: PipelineState, step: string, item: string, used?: Set<string>) => {
-    const a = st.spec.steps[step]?.agent, id = pick(st, step, item).find((x) => { const i = d.agentInfo?.(x); return !used?.has(x) && !!i && fits(i, a ?? {}); });
+    const s = st.spec.steps[step], a = { ...s?.agent, stepPrompt: s?.system_prompt }, id = pick(st, step, item).find((x) => { const i = d.agentInfo?.(x); return !used?.has(x) && !!i && fits(i, a); });
     if (id) used?.add(id);
     return !!id;
   };
@@ -246,7 +250,7 @@ export function createPipelines(d: PipelineDeps) {
     const was = st.status, old = st.spec;
     commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specHash: hash, at: now() }]);
     // Agents parked for a step whose reuse, agent or workdir changed or went: they were set up for the old spec.
-    const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.model, s?.agent?.effort, s?.workdir]) : '');
+    const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.model, s?.agent?.effort, s?.workdir, s?.system_prompt]) : '');
     release(st, Object.entries(st.parked).filter(([step, l]) => l.length && key(spec.steps[step]) !== key(old.steps[step])).flatMap(([, l]) => l), 'reload');
     const notes = settle(st.pid);
     announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
@@ -382,13 +386,14 @@ export function createPipelines(d: PipelineDeps) {
         } catch (e) { return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a); }
       }
       // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry or an escalation, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
-      let rotated: string | undefined;
+      let rotated: string | undefined, gone: 'rotated' | 'reload' = 'rotated';
       if (prev && it && !a.retry && !a.resolve && reuseOf(st.spec.steps[it.step])) {
         const i = d.agentInfo?.(prev), ends = (r.to === 'done' || r.to === 'skip') && st.spec.steps[it.step].workdir === 'item';
-        if (i?.idle && !ends && r.to !== it.step && r.to !== 'escalate') { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; }
+        const cur = st.spec.steps[it.step]; // a reload may have changed what the step asks of its agent: such an agent is not parked
+        if (i?.idle && !ends && r.to !== it.step && r.to !== 'escalate') { if (!matches(i, { ...cur.agent, stepPrompt: cur.system_prompt })) (rotated = 'the step changed', gone = 'reload'); else { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; } }
       }
       commit(r.events);
-      if (prev && rotated) commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: prev, reason: 'rotated', at: now() }]);
+      if (prev && rotated) commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: prev, reason: gone, at: now() }]);
       if (prev && !ev.parked) stopQuiet(prev);
       if (it && (r.to === 'done' || r.to === 'skip')) releaseItem(st, a.item);
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
