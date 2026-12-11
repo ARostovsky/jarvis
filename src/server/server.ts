@@ -24,7 +24,9 @@ function ownPage(req: IncomingMessage): boolean {
 }
 // Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /voice routes and `voice` in /workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
 let voice: { maxS: number } | undefined;
-const PAGE = resolve(import.meta.dirname, '..', '..', 'public', 'index.html');
+const PUBLIC = resolve(import.meta.dirname, '..', '..', 'public');
+const ASSETS: Record<string, string> = { '/': 'index.html', '/app.css': 'app.css', '/app.js': 'app.js' };
+const ASSET_TYPES: Record<string, string> = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 
 async function body(req: IncomingMessage): Promise<any> {
   let s = '';
@@ -100,8 +102,9 @@ createServer(async (req, res) => {
     const t0 = performance.now();
     res.on('close', () => logSlow(`request ${req.method} ${url.pathname} ${res.statusCode}`, undefined, performance.now() - t0, res.writableFinished, slowRequestMs()));
   }
-  if (req.method === 'GET' && url.pathname === '/') {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(PAGE));
+  if (req.method === 'GET' && ASSETS[url.pathname]) {
+    const file = ASSETS[url.pathname];
+    res.writeHead(200, { 'content-type': `${ASSET_TYPES[file.split('.')[1]]}; charset=utf-8`, 'cache-control': 'no-cache' }).end(readFileSync(resolve(PUBLIC, file)));
   } else if (req.method === 'GET' && url.pathname === '/workspaces') {
     const body = { workspaces: [...workspaces.values()].map((w) => w.summary()), archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS, arbiterModel: ARBITER_MODEL, ceilingDefault: COST_CEILING_USD };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));

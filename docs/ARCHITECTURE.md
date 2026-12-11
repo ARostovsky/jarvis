@@ -71,7 +71,7 @@ flowchart LR
 | `plugins/jarvis-skills/` | The arbiter's local plugin (`.claude-plugin/plugin.json`, `skills/<name>/SKILL.md`): `counsel`, `gitops`, `notes`, `job-source-offer`, `workspace-intercom`. Loaded by the arbiter only, with the `Skill` tool; the prompts keep a one-line trigger per skill. |
 | `templates/job-source/` | `SKILL.md` for the agent that builds a job source (contract, steps, pitfalls), a skeleton program, `manifest.example.json` and `examples/` (runnable `http-up`, `json-file`, `github-prs`; `job-source-check` commands in `examples/README.md`). Offered to the arbiter only with a notes folder (see Panels, jobs and open items). |
 | `src/voice/voice.ts`, `src/voice/voice-vocab.ts`, `voice/` | Optional voice input: server-side capture, the mute, the Python sidecar and the vocabulary file. Imported only when `JARVIS_VOICE` is on. Everything is in [VOICE.md](VOICE.md). |
-| `public/index.html` | The whole UI: HTML, CSS and plain JS in one file. No framework, no build. |
+| `public/index.html`, `public/app.css`, `public/app.js` | The whole UI: markup, CSS and plain JS, served as-is by `server.ts` (`/`, `/app.css`, `/app.js`). No framework, no build. |
 | `bin/jarvis.mjs` | CLI launcher: `jarvis [start\|stop\|restart\|status\|logs]`. Runs the server detached and opens the browser. `jarvis job-source-check <folder> <id>...` validates a job source and runs it as the server would; it needs no server and exits 1 on any failure. `jarvis pipeline-check <file|name> [--notes <dir>]` validates a pipeline spec with the parser of `pipeline_start`; it needs no server and exits 0 valid, 1 invalid or unreadable, 2 usage. |
 | `e2e/` | Playwright specs in feature subfolders (`server/`, `agents/`, `jobs/`, `pipeline/`, `notes/`, `panels/`, `voice/`), and at the root the shared `helpers.ts`, `fake-job-source/` (the deterministic job source of the jobs specs), `fake-sdk.ts` (the scripted stand-in for the SDK) and the voice stand-ins (see [VOICE.md](VOICE.md#files)) (see [Running and checking](#running-and-checking)). |
 | `test/` | Unit tests (`npm test`) in the same feature subfolders as `src/` (`server/`, `agents/`, `jobs/`, `pipeline/`, `notes/`, `panels/`, `voice/`, `telegram/`); `token-report.test.ts` and `fake-throw-sdk.ts` stay at the root. |
@@ -452,7 +452,7 @@ curl -X POST http://127.0.0.1:7777/say \
 
 ## Web UI
 
-`public/index.html` is one file: CSS in `<style>`, markup, then one `<script>`. Main parts of the script, in order:
+The UI is three static files in `public/`: `index.html` (markup), `app.css` and `app.js` (one classic script). Code references to `public/index.html` elsewhere in this document mean `public/app.js` (script) or `public/app.css` (styles). Main parts of the script, in order:
 
 - Graph state: the `agents` map (`id -> {agent, g, link, act, live}`), `layout()`, `fit()`, `place()`, positions in `localStorage` (`jarvis.positions.<ws>`). `layout()` does nothing while `replaying` (the snapshot after a connect or workspace switch); `ready` lays out once; `select` builds only the last 300 log lines (`LOG_TAIL`, the rest after a click on "earlier lines"), and the log of an agent other than Jarvis is loaded by `loadLog` on first select; nodes created during the replay start folded, so the tree shows only its final state.
 - `addAgent`, `removeAgent`, `setStatus`, `pulse` (animation along a link), `log`, `renderTitle`, `select` (side panel), `showAsk` (ALLOW/DENY card), `showQuestions` (option picker for `AskUserQuestion`).
