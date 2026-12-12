@@ -215,7 +215,7 @@ test('a tag can be dragged within its side and onto the other side; the place is
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
-  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); await l.waitFor(); const r = (await l.boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>; await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); return { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 }; }; // the orbit is rebuilt and the circles settle after a drop: wait for a plate that exists and stands still
   const core = (await page.locator('#core').boundingBox())!, cx = core.x + core.width / 2;
   const drag = async (id: string, to: { x: number; y: number }) => {
     const from = await centre(id);
@@ -247,7 +247,7 @@ test('a drop on its own place changes nothing, Escape cancels a drag, and a rele
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
-  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); await l.waitFor(); const r = (await l.boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>; await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); return { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 }; }; // the orbit is rebuilt and the circles settle after a drop: wait for a plate that exists and stands still
   const order = async () => (await list(page, ws)).map((p: any) => [p.id, p.side]);
   const before = await order();
   const reorders: string[] = [];
