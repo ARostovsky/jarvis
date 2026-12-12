@@ -89,7 +89,7 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/pins/add': (b) => addPin(pinScope(b.ws), b),
   '/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
   '/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
-  '/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : []),
+  '/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : [], b.sides && typeof b.sides === 'object' ? b.sides : {}),
   '/workspaces/archive': (b) => archiveWorkspace(String(b.ws), b.commit === true),
   '/workspaces/archive/preview': (b) => archivePreview(String(b.ws)),
   '/workspaces/restore': (b) => restoreWorkspace(String(b.id)),

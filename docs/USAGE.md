@@ -53,13 +53,13 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ![Three pins on the orbit around Jarvis; the Status pin has just been sent](screenshots/pins.png)
 
-Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin and a last **+ PIN** tag. It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
+Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin; tags are dimmed until you point at them. It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
 
 - Click a tag to send its text to Jarvis at once. The tag flashes and a beam runs to the circle. Your draft in the chat input and the selected agent stay as they are, and a busy Jarvis queues the message like any other.
-- **+ PIN** opens a dialog: the text (sent as written, line breaks included, up to 4000 characters) and an optional label (up to 40 characters) that is shown on the tag instead of the first line of the text. Hover a tag for the full text.
-- Right-click a tag for **Edit…**, **Move up**, **Move down** and **Delete**.
-- Pins are per project: every workspace on the same project folder shows the same list (up to 12 pins; the dialog refuses a 13th with a message), another project has its own, and a new project starts empty. A workspace without a project uses one global list. Switching workspace swaps the tags. The lists live in `$XDG_CONFIG_HOME/jarvis/pins.json`.
-- Tags avoid the other circles, links and the chat panel where they can; with many pins they use both sides of the circle.
+- Hover the tags of a side (or tab into them) to light them up; the **+ PIN** tag shows only then, below the last tag (not at all once the list holds 12 pins); a new pin joins the side the tag was on. It opens a dialog: the text (sent as written, line breaks included, up to 4000 characters) and an optional label (up to 40 characters) that is shown on the tag instead of the first line of the text. Hover a tag for the full text.
+- Drag a tag to move it: up or down within its side, or across to the other side of the circle. The place is saved with the pin. Agents, the chat panel and the window do not shift them. The rows of a side re-centre on the circle when you add or delete a pin there, and the tags grow with the zoom only when the map is zoomed far out (they keep a readable size).
+- Right-click a tag for **Edit…**, **Move up**, **Move down**, **Move to the other side** and **Delete**.
+- Pins are per project: every workspace on the same project folder shows the same list (up to 12 pins; at the limit the **+ PIN** tag is gone), another project has its own, and a new project starts empty. A workspace without a project uses one global list. Switching workspace swaps the tags. The lists live in `$XDG_CONFIG_HOME/jarvis/pins.json`.
 
 ### Big teams
 

@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-export type Pin = { id: string; label: string; text: string };
+export type Side = 'left' | 'right';
+export type Pin = { id: string; label: string; text: string; side: Side }; // which side of the circle the tag is on
 export const MAX_PINS = 12, MAX_TEXT = 4000, MAX_LABEL = 40; // MAX_PINS per list
 type State = { pins: Pin[]; projects: Record<string, Pin[]> };
 
@@ -22,7 +23,7 @@ function clean(list: unknown): Pin[] {
   for (const p of Array.isArray(list) ? list : []) {
     if (!p || typeof p.id !== 'string' || seen.has(p.id) || typeof p.text !== 'string' || !p.text.trim() || p.text.trim().length > MAX_TEXT) continue;
     seen.add(p.id);
-    out.push({ id: p.id, label: str(p.label).slice(0, MAX_LABEL), text: p.text.trim() });
+    out.push({ id: p.id, label: str(p.label).slice(0, MAX_LABEL), text: p.text.trim(), side: p.side === 'left' ? 'left' : 'right' }); // no or any other side value: right
   }
   return out.slice(0, MAX_PINS);
 }
@@ -71,12 +72,12 @@ function mutate<T>(key: string | undefined, fn: (raw: any[]) => { list: any[]; o
 const checkText = (v: unknown) => { const t = str(v); if (!t) fail('text is empty'); if (t.length > MAX_TEXT) fail(`text is over ${MAX_TEXT} characters`); return t; };
 const checkLabel = (v: unknown) => { const l = str(v); if (l.length > MAX_LABEL) fail(`label is over ${MAX_LABEL} characters`); return l; };
 
-export const listPins = (key?: string) => ({ pins: readPins(key) });
+export const listPins = (key?: string) => ({ pins: readPins(key), max: MAX_PINS });
 
-export function addPin(key: string | undefined, i: { text?: unknown; label?: unknown }): Pin {
+export function addPin(key: string | undefined, i: { text?: unknown; label?: unknown; side?: unknown }): Pin {
   return mutate(key, (raw) => {
     if (clean(raw).length >= MAX_PINS) fail(`a list holds at most ${MAX_PINS} pins: delete one first`);
-    const p: Pin = { id: `pin-${randomBytes(4).toString('hex')}`, label: checkLabel(i.label), text: checkText(i.text) };
+    const p: Pin = { id: `pin-${randomBytes(4).toString('hex')}`, label: checkLabel(i.label), text: checkText(i.text), side: i.side === 'left' ? 'left' : 'right' };
     return { list: [...raw, p], out: p };
   });
 }
@@ -105,11 +106,12 @@ export function deletePin(key: string | undefined, id: string) {
   });
 }
 
-// Unknown ids are ignored, pins not listed keep their order after the listed ones (as for workspaces).
-export function reorderPins(key: string | undefined, ids: string[]) {
+// Unknown ids are ignored, pins not listed keep their order after the listed ones (as for workspaces). `sides` ({id: 'left' | 'right'}) also sets the side of those pins; other values are ignored.
+export function reorderPins(key: string | undefined, ids: string[], sides: Record<string, unknown> = {}) {
   mutate(key, (raw) => {
     const first: any[] = [];
     for (const id of ids) { const n = at(raw, id); if (n >= 0) first.push(...raw.splice(n, 1)); }
+    for (const e of first) if (sides[e.id] === 'left' || sides[e.id] === 'right') e.side = sides[e.id];
     return { list: [...first, ...raw], out: undefined };
   });
 }

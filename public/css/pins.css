@@ -8,6 +8,7 @@
 }
 #orbit .sat {
   cursor: pointer;
+  touch-action: none;
 }
 #orbit .sat:focus {
   outline: none;
@@ -150,4 +151,15 @@
   margin: 6px 0 0;
   font-size: 13px;
   color: var(--red-soft);
+}
+#orbit .sat.dragging {
+  opacity: .8;
+  cursor: grabbing;
+  pointer-events: none;
+}
+#orbit .drop {
+  stroke: var(--cyan);
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
 }
