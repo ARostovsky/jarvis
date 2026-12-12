@@ -28,6 +28,7 @@ export type Row = {
   agent?: string; // a pipeline item row: the step agent working on it
   fields?: Fields; // free key/value cells the job source printed (shown as pipeline columns)
   check?: string; // a pipeline check row: the check's name. Polled for good, never notifies; `parent` is its item
+  every?: number; // a check row: seconds between its polls, at least the job source's pollS
 };
 export type Fields = Record<string, string | number | boolean>;
 export type Change = { id: string; source: string; label?: string; from: State; to: State; detail?: string; step?: string; error?: string; link?: string };
@@ -208,6 +209,7 @@ export function createJobs(o: JobsOpts) {
   const on = () => process.env.JARVIS_JOBS !== '0';
   const rows = new Map<string, Row>();        // key job source\0id
   const st = new Map<string, PState>();
+  const nextCheck = new Map<string, number>(); // rkey of a check row -> when it is polled next (not persisted)
   const key = (p: string, id: string) => `${p}\0${id}`;
   // A check row (a periodic check of a pipeline item) is its own row per item and check, so one id can be a check of several items and also a plain watched row.
   const rkey = (r: Row) => (r.check ? `${r.source}\0${r.id}\0${r.parent}\0${r.check}` : key(r.source, r.id));
@@ -241,7 +243,7 @@ export function createJobs(o: JobsOpts) {
     const json = JSON.stringify(list);
     if (json === lastJson) return;
     lastJson = json;
-    o.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: list }, badge: badge() }, { rows: [...rows.values()] }); // pipeline rows are not logged: load() rebuilds them from the pipeline events
+    o.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: list }, badge: badge() }, { rows: list.filter((r) => !r.check) }); // check rows are not logged: load() drops them and the pipelines rebuild them from their events
   }
   function status() {
     const detail = [...st.entries()].filter(([p]) => [...rows.values()].some((r) => r.source === p)).map(([, s]) => s.last).filter(Boolean) as JobSourceStatus[];
@@ -263,12 +265,12 @@ export function createJobs(o: JobsOpts) {
   }
 
   // One round for a source: fast run, then the slow run when due. Appends state changes to `changes`.
-  async function pollOne(p: string, changes: Change[]) {
-    await pollOnce(p, changes);
+  async function pollOne(p: string, changes: Change[], force?: boolean) {
+    await pollOnce(p, changes, force);
     // A watch() during the poll asked for a poll that sees its new rows.
     for (const s = state(p); s.repoll && !s.busy;) { s.repoll = false; await pollOnce(p, changes); }
   }
-  async function pollOnce(p: string, changes: Change[]) {
+  async function pollOnce(p: string, changes: Change[], force?: boolean) {
     const s = state(p);
     if (s.busy) return;
     s.busy = true;
@@ -287,16 +289,21 @@ export function createJobs(o: JobsOpts) {
         if (/files changed/.test(msg) && !s.changedNoticed) { s.changedNoticed = true; o.onNotice?.({ kind: 'changed', source: p, text: `job source ${p}: files changed since approval; its jobs are stale until the user approves again` }); }
         return;
       }
-      const m = loaded.manifest, ids = pollIds(p), targets = [...rows.values()].filter((r) => polled(r, p));
-      if (!ids.length) { s.nextFast = now() + m.pollS * 1000; return; }
+      // A check row is polled at most every max(pollS, its every): its job source runs for it only then (a refresh polls it now).
+      const m = loaded.manifest, t0 = now(), gap = (r: Row) => Math.max(m.pollS, r.every ?? 0) * 1000;
+      const wake = (t: number) => Math.min(t + m.pollS * 1000, ...[...rows.values()].filter((r) => polled(r, p)).map((r) => (r.check ? nextCheck.get(rkey(r)) ?? t : t + m.pollS * 1000)));
+      const targets = [...rows.values()].filter((r) => polled(r, p) && (!r.check || force || (nextCheck.get(rkey(r)) ?? 0) <= t0));
+      const ids = [...new Set(targets.map((r) => r.id))];
+      if (!ids.length) { s.nextFast = wake(t0); return; }
       const fast = await runJobSource(loaded.folder, m, ids, 'fast');
       const t = now(), at = new Date(t).toISOString();
+      for (const r of targets) if (r.check) nextCheck.set(rkey(r), t + gap(r)); // whether or not the run answered for it
       for (const r of targets) {
         const id = r.id, got = fast.rows.get(id);
         if (rows.get(rkey(r)) !== r || !got) continue;
         const next: Row = { id, source: p, state: got.state };
         if (r.parent) next.parent = r.parent;
-        if (r.check) next.check = r.check;
+        if (r.check) { next.check = r.check; if (r.every) next.every = r.every; }
         for (const f of ROW_FIELDS) if (got[f] !== undefined) (next as any)[f] = got[f];
         if (got.label !== undefined) next.srcLabel = got.label;
         else if (r.srcLabel !== undefined && m.slow.some((sf) => sf.field === 'label')) next.srcLabel = r.srcLabel; // a slow label survives the fast run, which does not return one
@@ -315,7 +322,7 @@ export function createJobs(o: JobsOpts) {
         }
         rows.set(rkey(r), next);
       }
-      if (fast.ok) { s.failures = 0; s.nextFast = t + m.pollS * 1000; s.down = undefined; s.downNoticed = false; }
+      if (fast.ok) { s.failures = 0; s.nextFast = wake(t); s.down = undefined; s.downNoticed = false; }
       else {
         s.failures++; s.nextFast = t + backoffMs(m.pollS, s.failures - 1);
         s.down ??= t;
@@ -356,10 +363,10 @@ export function createJobs(o: JobsOpts) {
     }
   }
 
-  async function round(ps: string[]) {
+  async function round(ps: string[], force?: boolean) {
     if (!on()) return;
     const changes: Change[] = [];
-    await Promise.all(ps.map((p) => pollOne(p, changes).catch((e) => {
+    await Promise.all(ps.map((p) => pollOne(p, changes, force).catch((e) => {
       const s = state(p), error = (e as Error).message;
       s.last = { source: p, at: now(), ok: false, error };
       s.nextFast = now() + backoffMs(60, s.failures++);
@@ -450,14 +457,14 @@ export function createJobs(o: JobsOpts) {
     return fresh.length;
   }
   // A periodic check of a pipeline item: a display-only row under `parent`, polled for good. The same id may be a check of several items. Throws a one-line Error when the job source or the id is refused or maxIds would be exceeded. Polls nothing.
-  function enlistCheck(source: string, id: string, parent: string, name: string) {
+  function enlistCheck(source: string, id: string, parent: string, name: string, everyS?: number) {
     const m = check(source).manifest;
     if (!idOk(m, id)) throw new Error(`id not accepted by job source ${source}: ${JSON.stringify(String(id).slice(0, 60))}`);
     const k = `${source}\0${id}\0${parent}\0${name}`;
     if (rows.has(k)) return false;
     const ids = pollIds(source);
     if (!ids.includes(id) && ids.length + 1 > m.maxIds) throw new Error(`job source ${source} allows at most ${m.maxIds} ids per workspace`);
-    rows.set(k, { id, source, state: 'unknown', pending: true, parent, check: name });
+    rows.set(k, { id, source, state: 'unknown', pending: true, parent, check: name, ...(everyS && { every: everyS }) });
     const s = state(source); s.nextSlow = []; s.nextFast = 0; if (s.busy) s.repoll = true;
     publish();
     started = true;
@@ -466,7 +473,7 @@ export function createJobs(o: JobsOpts) {
   // Drops the check rows of an item (or one check of it). Returns how many went.
   function unwatchParent(parent: string, check?: string) {
     const gone = [...rows].filter(([, r]) => r.check && r.parent === parent && (!check || r.check === check));
-    for (const [k] of gone) rows.delete(k);
+    for (const [k, r] of gone) { rows.delete(k); nextCheck.delete(`${r.source}\0${r.id}\0${r.parent}\0${r.check}`); }
     if (gone.length) publish();
     return gone.length;
   }
@@ -477,10 +484,12 @@ export function createJobs(o: JobsOpts) {
     await poll(source);
     return { added, rows: [...rows.values()].filter((r) => r.source === source && ids.includes(r.id)) };
   }
-  const refresh = async () => { await round(sources()); return { rows: rows.size }; };
+  const refresh = async () => { await round(sources(), true); return { rows: rows.size }; };
 
   return {
     watch, enlist, enlistCheck, unwatchParent, poll, check, clear, unwatch, refresh, tick, load,
+    // True when a poll has a row to run for (a finished row needs none; a check row always does).
+    hasWork: () => pollable().length > 0,
     // Publishes the panel again after the pipelines changed their rows.
     republish() { if (on()) publish(); },
     start() { started = true; if (on()) { for (const p of pollable()) state(p).nextFast = 0; void round(pollable()).catch(() => {}).finally(arm); } },

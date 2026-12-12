@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -1355,4 +1355,80 @@ test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a
   assert.equal(p.st.spec.pool, 1, 'the pool set in the panel wins over the reloaded file');
   assert.match(renderStatus(p.st), /pool 1 \(set in UI, file says 3\)/);
   assert.deepEqual(reduce(p.events).spec.pool, 1);
+});
+
+// ---- checks ----
+const CHECKS = `checks:
+  pods:
+    source: varvara-runs-eu-pods
+    id: "{{ref}}"
+    every: 90s
+    steps: [b]
+    columns:
+      - {key: running, label: Running, field: fields.running}
+      - {key: state, label: Cluster, field: state}
+`;
+
+test('checks: a valid block parses with its columns; a spec without checks is unchanged', () => {
+  const s = parse(spec() + CHECKS);
+  assert.equal(s.checks!.pods.source, 'varvara-runs-eu-pods');
+  assert.deepEqual(s.checks!.pods.columns.map((c) => c.field), ['fields.running', 'state']);
+  assert.equal(parse(spec()).checks, undefined);
+  assert.equal(everyS('90s'), 90); assert.equal(everyS('5m'), 300); assert.equal(everyS('1h'), 3600); assert.ok(Number.isNaN(everyS('10s'))); assert.ok(Number.isNaN(everyS('61m')));
+  assert.equal(checkId('{{item.id}}-{{pid}}-{{ref}}-{{item.slug}}', { item: { id: 'A:b', title: 'Some Title' }, pid: 'p', ref: 'r1' }), 'A:b-p-r1-some-title');
+  assert.equal(checkId('a-{{ref}}', { item: { id: 'x', title: 'x' }, pid: 'p' }), '');
+});
+
+test('checks: errors carry file:line:col and the key path', () => {
+  const bad = (check: string) => errs(spec() + `checks:\n  k:\n    source: s\n    id: x\n    columns: [{key: a, label: A, field: state}]\n`.replace(/(    source: s\n    id: x\n    columns: .*\n)/, check));
+  assert.match(bad('    source: s\n    id: "{{nope}}"\n    columns: [{key: a, label: A, field: state}]\n'), /^\d+:\d+: checks\.k\.id: unknown placeholder \{\{nope\}\}/);
+  assert.match(bad('    source: s\n    id: x\n    command: ls\n    columns: [{key: a, label: A, field: state}]\n'), /checks\.k: Unrecognized key: "command"/);
+  assert.match(bad('    source: s\n    id: x\n    every: 5s\n    columns: [{key: a, label: A, field: state}]\n'), /checks\.k\.every: must be from 15s to 1h/);
+  assert.match(bad('    source: s\n    id: x\n    every: soon\n    columns: [{key: a, label: A, field: state}]\n'), /checks\.k\.every: must be like/);
+  assert.match(bad('    source: s\n    id: x\n    steps: [zz]\n    columns: [{key: a, label: A, field: state}]\n'), /checks\.k\.steps: unknown step "zz"/);
+  assert.match(bad('    source: s\n    id: x\n    columns: [{key: a, label: A, field: state}, {key: a, label: B, field: detail}]\n'), /checks\.k\.columns\.1\.key: duplicate column key "a"/);
+  assert.match(bad('    source: s\n    id: x\n    columns: [{key: a, label: A, field: nested.x}]\n'), /checks\.k\.columns\.0\.field: must be state/);
+  assert.match(bad('    source: s\n    id: x\n    columns: [{key: a, label: A, field: fields.Bad}]\n'), /columns\.0\.field/);
+  assert.match(bad('    source: s\n    id: x\n    columns: []\n'), /checks\.k\.columns/);
+  assert.match(bad(`    source: s\n    id: x\n    columns: [${Array.from({ length: 9 }, (_, i) => `{key: c${i}, label: C, field: state}`).join(', ')}]\n`), /checks\.k\.columns/);
+  assert.match(errs(spec() + 'checks:\n  Bad_Name: {source: s, id: x, columns: [{key: a, label: A, field: state}]}\n'), /checks\.Bad_Name: must match \[a-z0-9-\]/);
+  const six = Array.from({ length: 6 }, (_, i) => `  c${i}: {source: s, id: x, columns: [{key: a, label: A, field: state}]}`).join('\n');
+  assert.match(errs(spec() + `checks:\n${six}\n`), /checks: at most 5 checks, got 6/);
+});
+
+test('checks: specFields lists the check keys', () => {
+  const f = specFields();
+  for (const k of ['checks', 'checks.<check>.source', 'checks.<check>.id', 'checks.<check>.every', 'checks.<check>.steps', 'checks.<check>.columns', 'checks.<check>.columns[].key', 'checks.<check>.columns[].label', 'checks.<check>.columns[].field']) assert.ok(f.includes(k), k);
+});
+
+test('panelViews checks: columns in spec order and per-item checks only for items in a covered step; none for finished or ended pipelines; none without checks', () => {
+  const text = spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2') + `checks:
+  pods:
+    source: pods-src
+    id: "{{ref}}-{{item.id}}"
+    steps: [b]
+    columns:
+      - {key: ready, label: Ready, field: fields.ready}
+      - {key: state, label: Pods, field: state}
+  other:
+    source: o-src
+    id: "{{item.id}}"
+    columns: [{key: x, label: X, field: detail}]
+`;
+  const p = drive(text), by = (id: string) => panelViews([p.st])[0].data.items.find((i) => i.id === id)!;
+  assert.deepEqual(panelViews([p.st])[0].data.columns, [{ key: 'ready', label: 'Ready', check: 'pods', field: 'fields.ready' }, { key: 'state', label: 'Pods', check: 'pods', field: 'state' }, { key: 'x', label: 'X', check: 'other', field: 'detail' }]);
+  assert.deepEqual(by('i1').checks, [{ name: 'other', source: 'o-src', ref: 'i1' }], 'step a: only the check without steps');
+  assert.equal(panelViews([p.st])[0].data.items.find((i) => i.id === 'i1')!.checks!.length, 1, 'no ref yet: the {{ref}} check has no id');
+  p.move({ item: 'i1', verdict: 'verified', ref: 'R9' });
+  assert.deepEqual(by('i1').checks, [{ name: 'pods', source: 'pods-src', ref: 'R9-i1' }, { name: 'other', source: 'o-src', ref: 'i1' }]);
+  p.move({ item: 'i1', verdict: 'verified' }); // done
+  const v = panelViews([p.st])[0].data;
+  assert.equal(v.finished[0].checks, undefined);
+  assert.ok(!v.items.some((i) => i.id === 'i1'));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 99 }]);
+  const end = panelViews([p.st])[0].data;
+  assert.equal(end.columns, undefined);
+  assert.ok(end.items.every((i) => i.checks === undefined));
+  const plain = panelViews([drive(spec()).st])[0].data;
+  assert.ok(!('columns' in plain) && plain.items.every((i) => !('checks' in i)));
 });

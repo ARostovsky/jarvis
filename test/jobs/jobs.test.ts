@@ -42,11 +42,11 @@ function fixture(manifest: object = {}, o: { allowed?: string[]; now?: () => num
   const registry = createRegistry({ data: join(r, 'data'), dir: join(r, 'jobsrc'), locations: () => ({ data: join(r, 'data'), notes: [join(r, 'notes')], projects: [] }) });
   const approve = () => registry.approve('fake', hashFolder(dir).sha256);
   approve();
-  const panelCalls: Panel[] = [], removed: string[] = [], statuses: PanelStatus[] = [];
+  const panelCalls: Panel[] = [], removed: string[] = [], statuses: PanelStatus[] = [], logged: unknown[] = [];
   let last: Panel | undefined;
   const handlers = new Map<string, (a: string, x: any) => unknown>();
   const panels = {
-    setPanel: (p: Panel) => { panelCalls.push(p); last = p; },
+    setPanel: (p: Panel, logData?: unknown) => { panelCalls.push(p); logged.push(logData); last = p; },
     removePanel: (id: string) => { removed.push(id); last = undefined; },
     setPanelStatus: (s: PanelStatus) => { statuses.push(s); },
     onPanelAction: (id: string, h: (a: string, x: any) => unknown) => { handlers.set(id, h); },
@@ -56,7 +56,7 @@ function fixture(manifest: object = {}, o: { allowed?: string[]; now?: () => num
   const make = (extra: Partial<JobsOpts> = {}) => createJobs({ panels, registry, timers: false, now: o.now, allowed: o.allowed ? () => o.allowed! : undefined, onChanges: (c) => changes.push(c), onNotice: (n) => notices.push(n.kind), ...extra });
   const calls = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const rows = (): Row[] => ((last?.data as { rows: Row[] } | undefined)?.rows ?? []);
-  return { r, dir, ctl, registry, approve, panelCalls, removed, statuses, handlers, changes, notices, make, calls, rows, panels, logFile, last: () => last };
+  return { r, dir, ctl, registry, approve, panelCalls, logged, removed, statuses, handlers, changes, notices, make, calls, rows, panels, logFile, last: () => last };
 }
 
 test('backoff is 1x, 2x, 4x of pollS, at most 5 minutes', () => {
@@ -622,4 +622,47 @@ test('check rows count against maxIds once per id, refuse a bad id and a disable
   assert.throws(() => j.enlistCheck('fake', 'B1', 'p/4', 'k'), /id not accepted/);
   assert.throws(() => j.enlistCheck('nope', 'a', 'p/4', 'k'), /not (approved|enabled)|unknown|no job source/i);
   assert.equal(j.jobs().rows.length, 3);
+});
+
+test('check rows are shown in the panel but not written to the event log, which load() would discard anyway', async () => {
+  const f = fixture(), j = f.make();
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  j.enlistCheck('fake', 'a', 'p/1', 'k');
+  await j.watch('fake', ['b']);
+  assert.deepEqual(f.rows().map((r) => r.id).sort(), ['a', 'b']);
+  assert.deepEqual((f.logged.at(-1) as { rows: Row[] }).rows.map((r) => r.id), ['b']);
+});
+
+test('check rows: a check row is polled at most every max(pollS, every); a refresh polls it now; a plain row keeps its own pace', async () => {
+  let t = Date.parse('2030-01-01T00:00:00Z');
+  const f = fixture({ pollS: 1 }, { now: () => t }), j = f.make();
+  f.ctl({ rows: { a: { state: 'running' }, w: { state: 'running' } } });
+  const asked = () => f.calls().map((c) => c.argv.filter((x: string) => x === 'a' || x === 'w').join(''));
+  j.enlistCheck('fake', 'a', 'p/1', 'k', 30);
+  await j.tick(t);
+  assert.deepEqual(asked(), ['a']);
+  t += 5000; await j.tick(t);
+  assert.deepEqual(asked(), ['a'], 'a check-only source is not run before its every');
+  t += 26000; await j.tick(t);
+  assert.deepEqual(asked(), ['a', 'a'], 'due after 30 s');
+  await j.refresh();
+  assert.equal(asked().length, 3, 'refresh polls it at once');
+  await j.watch('fake', ['w']);
+  t += 2000; await j.tick(t);
+  assert.equal(asked().at(-1), 'w', 'the plain row is polled every pollS, the check row waits');
+  t += 40000; await j.tick(t);
+  assert.equal(asked().at(-1), 'aw', 'both again once the check is due');
+  assert.equal(f.rows().find((r) => r.check)!.every, 30, 'every is kept on the row');
+});
+
+test('hasWork: true for a check row even when it is final, false for finished plain rows and an empty list', async () => {
+  const f = fixture(), j = f.make();
+  assert.equal(j.hasWork(), false);
+  f.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' } } });
+  await j.watch('fake', ['a']);
+  assert.equal(j.hasWork(), false, 'a finished plain row needs no poll');
+  j.enlistCheck('fake', 'b', 'p/1', 'k');
+  await j.poll('fake');
+  assert.equal(f.rows().find((r) => r.check)!.state, 'done');
+  assert.equal(j.hasWork(), true);
 });
