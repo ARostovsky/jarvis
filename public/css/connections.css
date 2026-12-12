@@ -1,3 +1,6 @@
+#connections {
+  width: min(640px, 94vw);
+}
 #connections .sub {
   margin: -4px 0 10px;
   font-size: 13px;
@@ -9,16 +12,12 @@
   align-items: center;
   gap: 8px 12px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--rule);
 }
 #connList .cn {
   flex: 1 1 260px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-#connList small {
-  display: block;
-  opacity: .7;
 }
 #connList .ract {
   display: flex;
@@ -41,7 +40,7 @@
   padding: 4px 10px;
   font-size: 13px;
   letter-spacing: .08em;
-  border: 1px solid var(--line);
+  border: var(--rule);
 }
 #connForm {
   margin: 12px 0 0;
@@ -53,14 +52,14 @@
   margin: 12px 0 4px;
   font-size: 12px;
   letter-spacing: .15em;
-  color: #5fa6c2;
+  color: var(--label);
 }
 #connForm input {
   width: 100%;
   height: 36px;
-  border: 1px solid var(--line);
+  border: var(--rule);
   padding: 0 10px;
-  background: rgba(79, 216, 255, .03);
+  background: var(--cyan-a03);
   font-size: 15px;
 }
 #connForm input:focus {
@@ -68,7 +67,7 @@
   box-shadow: 0 0 0 1px var(--cyan);
 }
 #connForm input::placeholder {
-  color: #3d6e84;
+  color: var(--placeholder);
 }
 #connForm .models {
   display: grid;
@@ -79,12 +78,6 @@
   font-size: 12px;
   opacity: .65;
   margin: 4px 0 0;
-}
-#connResult div.bad {
-  color: var(--red);
-}
-#connResult div.good {
-  color: var(--cyan);
 }
 #connResult div {
   margin-top: 2px;
@@ -104,27 +97,11 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-#connResult.bad {
+#connResult.bad,
+#connResult div.bad {
   color: var(--red);
 }
-#connResult.good {
+#connResult.good,
+#connResult div.good {
   color: var(--cyan);
-}
-#via {
-  font-size: 12px;
-  letter-spacing: .12em;
-  color: var(--cyan-dim);
-  cursor: pointer;
-  max-width: 40vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#via:hover {
-  color: var(--cyan);
-}
-#jobSourceDetails {
-  border-color: var(--cyan);
-  min-width: 480px;
-  max-width: min(720px, 94vw);
 }

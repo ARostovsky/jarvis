@@ -4,7 +4,6 @@
   position: relative;
   padding: 3px 4px 3px 23px;
   margin-bottom: 6px;
-  line-height: 1.35;
   font: 400 14px/1.35 var(--font-ui);
 }
 .jr::before,
@@ -246,7 +245,6 @@
   .pi .pt,
   .pi .pneed,
   .pi .err {
-    box-sizing: border-box;
     padding-inline: 10px;
   }
   .jr .x {

@@ -6,7 +6,7 @@
   max-height: max(150px, calc(100% - 380px));
   min-height: 0;
   overflow: hidden;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--rule);
   container-type: inline-size;
 }
 #panels[hidden] {
@@ -46,7 +46,7 @@
 }
 /* a folded block is its header row and never shrinks under the cap */
 .pn + .pn {
-  border-top: 1px solid var(--line);
+  border-top: var(--rule);
 }
 .pn.stale {
   box-shadow: inset 0 1px 0 var(--amber);
@@ -67,7 +67,7 @@
 }
 #panels button:focus-visible,
 #panels a:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: var(--focus);
   outline-offset: -1px;
 }
 .pn-tog {
@@ -91,7 +91,7 @@
   background: currentColor;
   clip-path: polygon(0 20%, 100% 20%, 50% 80%);
   transform: rotate(-90deg);
-  transition: transform .16s ease-out;
+  transition: transform var(--t-med) ease-out;
 }
 /* one drawn triangle for both states: points down, folded turns it to point right; centred on the title line */
 .pn:not(.collapsed) .pn-tog .chev {
@@ -131,20 +131,20 @@
   opacity: .75;
   white-space: nowrap;
 }
-.pn.stale .pn-meta {
-  color: var(--amber);
-  opacity: 1;
-}
+.pn.stale .pn-meta,
 .pn.stale .pn-sum {
   color: var(--amber);
   opacity: 1;
 }
-.pn-btn {
-  flex: none;
-  border: 1px solid var(--line) !important;
-  padding: 1px 8px;
+.pn-btn,
+.pn-note button {
+  border: var(--rule) !important;
   font-size: 11px;
   letter-spacing: .1em !important;
+}
+.pn-btn {
+  flex: none;
+  padding: 1px 8px;
   text-transform: uppercase;
   line-height: 16px;
 }
@@ -201,7 +201,7 @@
 .pn.collapsed .pn-body {
   visibility: hidden;
   overflow: hidden;
-  transition: visibility 0s .16s;
+  transition: visibility 0s var(--t-med);
 }
 /* a folded body must not stay in the tab order */
 .pn-note {
@@ -211,9 +211,11 @@
   overflow-wrap: anywhere;
 }
 .pn-note button {
-  border: 1px solid var(--line) !important;
   margin-left: 8px;
   padding: 0 8px;
-  font-size: 11px;
-  letter-spacing: .1em !important;
+}
+.pn-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 12px 6px;
 }

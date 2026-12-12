@@ -3,7 +3,7 @@
   gap: 2px;
   align-items: flex-end;
   padding: 4px 12px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--rule);
   position: sticky;
   top: 0;
   z-index: 2;
@@ -56,23 +56,6 @@
   color: var(--cyan-dim);
   opacity: .7;
 }
-#tip {
-  position: fixed;
-  z-index: 11;
-  width: 230px;
-  padding: 8px 10px;
-  background: var(--panel);
-  border: 1px solid var(--cyan);
-  box-shadow: 0 0 12px var(--line);
-  color: var(--text);
-  font: 400 13px/1.35 var(--font-ui);
-  letter-spacing: .02em;
-  pointer-events: none;
-}
-#tip[hidden] {
-  display: none;
-}
-/* fixed: a panel body would clip it */
 .jt-add.chg {
   color: var(--amber);
 }
@@ -107,10 +90,10 @@
 .jt.on {
   color: var(--text);
   border-bottom-color: var(--cyan);
-  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .14));
+  background: linear-gradient(180deg, transparent, var(--cyan-a14));
 }
 .jt:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: var(--focus);
   outline-offset: -2px;
 }
 .jt .jt-f {
@@ -140,9 +123,4 @@
   content: ' ●';
   font-size: 8px;
   vertical-align: 2px;
-}
-.pn-list {
-  list-style: none;
-  margin: 0;
-  padding: 4px 12px 6px;
 }

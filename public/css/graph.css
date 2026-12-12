@@ -6,7 +6,8 @@ body.panel-open svg {
   transition: none;
   cursor: grabbing;
 }
-.node.speaking .ring {
+.node.speaking .ring,
+.node.selected .ring {
   stroke-width: 3.5;
 }
 #log .live {
@@ -15,7 +16,7 @@ body.panel-open svg {
 }
 #log .live::after {
   content: '▍';
-  animation: blink .8s steps(2) infinite;
+  animation: var(--blink);
 }
 .sublink {
   stroke-width: .8;
@@ -56,7 +57,6 @@ body.panel-open svg {
   animation: spin 12s linear infinite;
 }
 .node.selected .ring {
-  stroke-width: 3.5;
   fill: rgba(8, 52, 80, .95);
 }
 .node.selected text:not(.sub):not(.act) {
@@ -171,7 +171,7 @@ body.panel-open svg {
   --c: var(--amber);
 }
 .waiting .ring {
-  animation: blink .8s steps(2) infinite;
+  animation: var(--blink);
 }
 .error {
   --c: var(--red);

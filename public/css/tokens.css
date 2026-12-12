@@ -1,24 +1,57 @@
 :root {
+  /* geometry of the side panel, set by the drag grips */
   --panel-w: 440px;
   --panel-x: 16px;
   --panel-t: 56px;
   --panel-b: 16px;
+
+  /* palette */
   --bg: #03080f;
   --cyan: #4fd8ff;
   --cyan-dim: #1b5f7a;
   --amber: #ffb547;
   --violet: #c58bff;
   --red: #ff5a5a;
+  --red-soft: #ff9a9a;
+  --rec: #ff4d4d;
+  --ok: #4be38a;
+  --crit: #a01818;
   --gray: #4a5a66;
+  --away: #888;
   --muted: #8fb8cc;
   --text: #cfefff;
+  --code: #e8d2a8;
+  --label: #5fa6c2;
+  --placeholder: #3d6e84;
   --font-ui: Rajdhani, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
+
+  /* translucent cyan, black and record red: fills, hovers, scrims */
+  --cyan-a03: rgba(79, 216, 255, .03);
+  --cyan-a07: rgba(79, 216, 255, .07);
+  --cyan-a08: rgba(79, 216, 255, .08);
+  --cyan-a10: rgba(79, 216, 255, .1);
+  --cyan-a12: rgba(79, 216, 255, .12);
+  --cyan-a14: rgba(79, 216, 255, .14);
+  --cyan-a22: rgba(79, 216, 255, .22);
+  --cyan-a42: rgba(79, 216, 255, .42);
+  --black-a60: rgba(0, 0, 0, .6);
+  --rec-a12: rgba(255, 77, 77, .12);
+
+  /* surfaces and rules */
   --panel: rgba(6, 20, 32, .88);
-  --line: rgba(79, 216, 255, .25);
   --panel-solid: #061420;
+  --pop-bg: #06141f;
+  --line: rgba(79, 216, 255, .25);
+  --rule: 1px solid var(--line);
+  --focus: 1px solid var(--cyan);
   --ch-bg: #091c29;
   --ch-fg: #5e9ab3;
   --ch-rule: rgba(79, 216, 255, .16);
-  --ch-tick: rgba(79, 216, 255, .22);
+  --ch-tick: var(--cyan-a22);
+
+  /* motion */
+  --t-fast: .12s;
+  --t-med: .16s;
+  --blink: blink .8s steps(2) infinite;
 }

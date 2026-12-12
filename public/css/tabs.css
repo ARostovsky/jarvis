@@ -1,17 +1,8 @@
 #gear svg {
-  position: static;
   width: 20px;
   height: 20px;
   cursor: inherit;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
   stroke-linejoin: round;
-  pointer-events: none;
-}
-#gear:hover {
-  background: rgba(79, 216, 255, .22);
 }
 #gear.pending::after {
   content: '';
@@ -22,7 +13,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--amber);
-  animation: blink .8s steps(2) infinite;
+  animation: var(--blink);
 }
 #tabs::-webkit-scrollbar {
   display: none;
@@ -46,12 +37,12 @@
 #tabs button:hover {
   color: var(--text);
   border-bottom-color: var(--cyan-dim);
-  background: rgba(79, 216, 255, .1);
+  background: var(--cyan-a10);
 }
 #tabs button.active {
   color: var(--text);
   border-bottom-color: var(--cyan);
-  background: linear-gradient(180deg, rgba(79, 216, 255, .04), rgba(79, 216, 255, .22));
+  background: linear-gradient(180deg, rgba(79, 216, 255, .04), var(--cyan-a22));
 }
 #tabs button.drop-before {
   box-shadow: inset 3px 0 0 var(--cyan);
@@ -71,7 +62,7 @@
 }
 #tabs .dot.wait {
   background: var(--amber);
-  animation: blink .8s steps(2) infinite;
+  animation: var(--blink);
 }
 #tabs .hasc .tn {
   max-width: 24ch;
@@ -92,7 +83,7 @@
   color: var(--amber);
 }
 #tabs .tcost.full {
-  color: #ff9a9a;
+  color: var(--red-soft);
   background: rgba(255, 90, 90, .18);
 }
 #tabs .mail {

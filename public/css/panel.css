@@ -5,7 +5,7 @@
   bottom: var(--panel-b);
   width: min(var(--panel-w), calc(100vw - 32px));
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: var(--rule);
   display: none;
   flex-direction: column;
   backdrop-filter: blur(6px);
@@ -59,7 +59,7 @@
   cursor: pointer;
 }
 #panel header button:not(#pclose) {
-  border-right: 1px solid var(--line);
+  border-right: var(--rule);
   margin-left: -1px;
 }
 /* a divider on both sides of every button; the buttons touch and overlap one border, so the hover fill runs from border to border and no border is doubled */
@@ -99,16 +99,10 @@
   color: var(--cyan);
 }
 /* pinned to the panel's top-right corner: the cross (10px, centred in the box) is 16px from the top and from the right border, like the header's side padding; the header reserves its room */
-#toast #toastClose {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-}
 #panel header {
   cursor: move;
   padding: 8px 52px 16px 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--rule);
   display: flex;
   flex-wrap: wrap;
   gap: 6px 0;
@@ -152,7 +146,7 @@
   color: var(--amber);
 }
 #pmeta span.full {
-  color: #ff9a9a;
+  color: var(--red-soft);
 }
 #log {
   flex: 1;
@@ -178,7 +172,7 @@
 }
 #log th,
 #log td {
-  border: 1px solid var(--line);
+  border: var(--rule);
   padding: 2px 8px;
   text-align: left;
   vertical-align: top;
@@ -200,7 +194,7 @@
   right: 6px;
   padding: 2px 8px;
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: var(--rule);
   font-size: 11px;
   letter-spacing: .08em;
   opacity: 0;
@@ -208,10 +202,10 @@
 }
 #log .codeblock button:hover,
 #log .codeblock button:focus-visible {
-  background: linear-gradient(rgba(79, 216, 255, .12), rgba(79, 216, 255, .12)), var(--bg);
+  background: linear-gradient(var(--cyan-a12), var(--cyan-a12)), var(--bg);
 }
 #log .codeblock button:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: var(--focus);
 }
 #log .codeblock:hover button,
 #log .codeblock:focus-within button {
@@ -222,7 +216,7 @@
     opacity: 1;
   }
 }
-#log .codeblock [role=status] {
+#log .codeblock [role="status"] {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -244,7 +238,7 @@
   overflow-wrap: anywhere;
 }
 #log code {
-  color: #e8d2a8;
+  color: var(--code);
 }
 #log strong {
   color: var(--text);

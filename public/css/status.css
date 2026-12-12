@@ -1,17 +1,20 @@
-#toast {
+#toast,
+#note {
   position: fixed;
-  top: 48px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--panel);
+  display: none;
+  z-index: 5;
+}
+#toast {
+  top: 48px;
   border: 1px solid var(--red);
   color: #ffd0d0;
   padding: 10px 16px;
   font-size: 14px;
   max-width: 60vw;
-  display: none;
   user-select: text;
-  z-index: 5;
 }
 #toast.show {
   display: flex;
@@ -19,17 +22,11 @@
   align-items: flex-start;
 }
 #note {
-  position: fixed;
   bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--line);
+  border: var(--rule);
   padding: 6px 12px;
   font-size: 13px;
-  display: none;
   pointer-events: none;
-  z-index: 5;
 }
 #note.show {
   display: block;
@@ -41,8 +38,14 @@
   overflow: auto;
 }
 #toast button {
-  border: 1px solid var(--line);
+  border: var(--rule);
   padding: 0 8px;
+}
+#toast #toastClose {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
 }
 #hint {
   position: fixed;
@@ -79,8 +82,8 @@
   background: var(--gray);
 }
 #health.ok {
-  background: #4be38a;
-  box-shadow: 0 0 6px #4be38a;
+  background: var(--ok);
+  box-shadow: 0 0 6px var(--ok);
 }
 #health.minor {
   background: var(--amber);
@@ -91,26 +94,38 @@
   box-shadow: 0 0 6px var(--red);
 }
 #health.critical {
-  background: #a01818;
-  box-shadow: 0 0 6px #a01818;
+  background: var(--crit);
+  box-shadow: 0 0 6px var(--crit);
 }
 #gear {
   position: fixed;
   top: 8px;
   right: 16px;
   z-index: 3;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  line-height: 0;
-  color: var(--cyan);
-  border: 1px solid var(--cyan);
-  background: rgba(79, 216, 255, .08);
 }
 #conn {
   font-size: 12px;
   letter-spacing: .2em;
   color: var(--cyan-dim);
+}
+#status {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#via {
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: var(--cyan-dim);
+  cursor: pointer;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#via:hover {
+  color: var(--cyan);
 }

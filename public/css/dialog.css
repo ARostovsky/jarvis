@@ -5,8 +5,16 @@ dialog {
   padding: 20px 24px;
   max-width: 640px;
 }
+#archived,
+#job-sources,
+#connections,
+#jobSourceDetails,
+#newws,
+#ceilDlg {
+  border-color: var(--cyan);
+}
 dialog::backdrop {
-  background: rgba(0, 0, 0, .6);
+  background: var(--black-a60);
 }
 dialog h3 {
   margin: 0 0 8px;
@@ -15,12 +23,12 @@ dialog h3 {
 }
 dialog pre {
   font-size: 12px;
-  color: #e8d2a8;
+  color: var(--code);
   max-height: 200px;
   overflow: auto;
 }
 dialog button {
-  border: 1px solid var(--line);
+  border: var(--rule);
   padding: 8px 14px 8px calc(14px + .15em);
   margin-right: 6px;
 }
@@ -38,7 +46,7 @@ dialog.dlg[open] {
   justify-content: space-between;
   gap: 12px;
   padding: 20px 24px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--rule);
 }
 .dlg-body {
   flex: 1;
@@ -61,9 +69,9 @@ dialog.dlg[open] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* square icon buttons: the gear (Settings) and the dialogs' close cross */
+#gear,
 dialog button.dlg-x {
-  flex: none;
-  margin: 0;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -72,29 +80,37 @@ dialog button.dlg-x {
   line-height: 0;
   color: var(--cyan);
   border: 1px solid var(--cyan);
-  background: rgba(79, 216, 255, .08);
+  background: var(--cyan-a08);
 }
+dialog button.dlg-x {
+  flex: none;
+  margin: 0;
+}
+#gear svg,
 dialog button.dlg-x svg {
   position: static;
-  width: 18px;
-  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   pointer-events: none;
 }
+dialog button.dlg-x svg {
+  width: 18px;
+  height: 18px;
+}
 .dlg-x:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: var(--focus);
   outline-offset: 2px;
 }
+#gear:hover,
 .dlg-x:hover {
-  background: rgba(79, 216, 255, .22);
+  background: var(--cyan-a22);
 }
 .dlg-x:active {
-  background: rgba(79, 216, 255, .42);
+  background: var(--cyan-a42);
 }
-dialog form[method=dialog]:not(#newwsForm) {
+dialog form[method="dialog"]:not(#newwsForm) {
   margin-top: 14px;
 }
 /* air between the list or text above and the CLOSE / footer buttons */

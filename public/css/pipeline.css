@@ -1,10 +1,16 @@
 /* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, agent or run, then the title, dim and cut first, and the time last. Narrow, as a job: ticket, title and time, then a small line with the rest. */
-.pi .ptk {
-  flex: none;
-  max-width: 60%;
+.pi .ptk,
+.pi .pt,
+.pi .pwho > a,
+.pi .pwho > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pi .ptk {
+  flex: none;
+  max-width: 60%;
 }
 .pi .ptl {
   flex: 1 1 0;
@@ -12,10 +18,6 @@
 }
 .pi .pt {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   opacity: .6;
 }
 .pi .pst {
@@ -39,13 +41,6 @@
   min-width: 0;
   opacity: .75;
 }
-.pi .pwho > a,
-.pi .pwho > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .pi .pwho .plab {
   opacity: .7;
 }
@@ -67,7 +62,7 @@
 .pi a:focus-visible,
 .pi .pa:focus-visible,
 .pd:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: var(--focus);
   outline-offset: 2px;
 }
 .pi .pneed {
@@ -175,7 +170,7 @@
   opacity: .6;
 }
 .jr.new {
-  animation: pnin .12s ease-out;
+  animation: pnin var(--t-fast) ease-out;
 }
 .jr.chg::before {
   animation: pnpulse .6s ease-out;
