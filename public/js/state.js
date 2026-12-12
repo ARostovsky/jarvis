@@ -17,3 +17,20 @@ export function setServerInfo(b) { ({ settingsModel, arbiterModel, voice, voiceA
 export const setSelected = (v) => (selected = v);
 export const setConnList = (v) => (connList = v);
 export const HOME = { x: -600, y: -400, w: 1200, h: 800 };
+
+// ---- shared mutable state: the open workspace, its event stream, replay flag, panel data, job source list ----
+export let WS = (() => { try { return localStorage.getItem('jarvis.ws'); } catch { return null; } })();
+export let es = null;
+export const setWS = (v) => (WS = v);
+export const setEs = (v) => (es = v);
+export let replaying = true, curPos = 0; // curPos: the log position of the live event being handled
+export const setReplaying = (v) => (replaying = v);
+export const setCurPos = (v) => (curPos = v);
+export const panelMap = new Map(), panelStatus = new Map(); // panelId -> { panel, status, el, ... } / latest panel_status
+export const rowSeen = new Map(), hotRows = new Set(); // job row key -> { state, t, fresh, turned } (last state change); `key@changeTime` of rows that failed live under a manual order
+export let jobSrcList = [], jobSrcAt = 0; // approved, changed and pending job sources from /job-sources, and when they were fetched
+export const wsCost = { usd: 0, ceiling: 0 };
+export const kidsOf = (id) => [...agents.values()].filter((a) => (a.agent.parentId ?? ARBITER) === id && a.agent.id !== ARBITER);
+export const parentOf = (id) => (id === ARBITER ? null : agents.get(id)?.agent.parentId ?? ARBITER);
+export const setJobSrcList = (v) => (jobSrcList = v);
+export const setJobSrcAt = (v) => (jobSrcAt = v);

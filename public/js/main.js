@@ -1,19 +1,4 @@
-import { $ } from './util/dom.js';
-import { WS, es, refreshTabs, setWS } from './tabs.js';
-import { agents, selected, setSelected, wsLive } from './state.js';
-import { archivedSig } from './archived.js';
-import { connect } from './api.js';
-import { fmtDur, loadJobSources, panelMap } from './panels/jobrows.js';
-import { fmtTs } from './log.js';
-import { handlers, replaying } from './events.js';
-import { held } from './voice.js';
-import { loadConnections } from './connections.js';
-import { openJobSources } from './jobsources.js';
-import { panelBox, setPanel } from './panelgeom.js';
-import { renderMd } from './markdown.js';
-import { renderPanels } from './panels/body.js';
-import { select, setDraft } from './select.js';
-import { toast } from './util/toast.js';
+// Entry point: loads every module for its side effects (listeners, startup calls live in the module they belong to).
 import './state.js';
 import './util/dom.js';
 import './util/toast.js';
@@ -46,16 +31,10 @@ import './panels/body.js';
 import './panels/columns.js';
 import './jobsources.js';
 import './connections.js';
-
-// Vertical wheel scrolls the tab strip sideways.
-$('tabs').addEventListener('wheel', (ev) => { if (!ev.deltaY) return; ev.preventDefault(); $('tabs').scrollLeft += ev.deltaY; }, { passive: false });
-addEventListener('pagehide', () => setDraft());
-loadConnections();
-refreshTabs();
-setInterval(refreshTabs, 2000);
-
-// Test hooks: the e2e specs read and drive the app through these globals. Nothing in the app itself uses them.
-const hooks = { wsLive, panelMap, renderPanels, connect, handlers, agents, select, fmtTs, renderMd, toast, loadConnections, openJobSources, loadJobSources, setPanel, fmtDur };
-for (const [k, v] of Object.entries(hooks)) window[k] = v;
-const live = { selected: [() => selected, setSelected], WS: [() => WS, setWS], es: [() => es], replaying: [() => replaying], archivedSig: [() => archivedSig], panelBox: [() => panelBox], held: [() => held] };
-for (const [k, [get, set]] of Object.entries(live)) Object.defineProperty(window, k, { get, set, configurable: true });
+import './ui.js';
+import './title.js';
+import './drafts.js';
+import './stream.js';
+import './foldops.js';
+import './mapinput.js';
+import './testhooks.js';

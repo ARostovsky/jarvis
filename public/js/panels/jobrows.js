@@ -1,27 +1,10 @@
-import { $, loadJson, saveJson } from '../util/dom.js';
-import { WS } from '../tabs.js';
-import { fmtTs } from '../log.js';
-import { renderJobSources } from '../jobsources.js';
-import { replaying } from '../events.js';
-import { schedulePanels } from './body.js';
+import { jobSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
+import { $, h, loadJson, saveJson } from '../util/dom.js';
+import { fmtTs } from '../util/time.js';
 
 // ---- panels: live blocks pinned at the top of the arbiter chat. A kind is one PANEL_KINDS entry; the server seam knows nothing of kinds. ----
 // Kind: { rank, summary(data, status) -> string, render(el, data, status, act, ctx), buttons?, collapsed?, stale? }. act(action, args) posts /panels/action. All text goes through textContent.
-export const panelMap = new Map(), panelStatus = new Map(); // panelId -> { panel, status, el, ... } / latest panel_status
-export const rowSeen = new Map(), hotRows = new Set(); // job row key -> { state, t, fresh, turned } (last state change); `key@changeTime` of rows that failed live under a manual order
 export let pdrag = null; // job row being dragged: re-rendering mid-drag would drop it
-export let jobSrcList = [], jobSrcAt = 0; // approved, changed and pending job sources from /job-sources, and when they were fetched
-let jobSrcTimer = 0;
-export const jobSrcSoon = () => { jobSrcTimer ||= setTimeout(() => { jobSrcTimer = 0; loadJobSources(); }, Math.max(0, 2000 - (Date.now() - jobSrcAt))); }; // a row the server cannot poll means a job source changed or lost approval: no event says so, look now
-export async function loadJobSources() {
-  jobSrcAt = Date.now();
-  try {
-    const r = await fetch('/job-sources'); if (!r.ok) return;
-    const j = await r.json(); jobSrcList = (Array.isArray(j) ? j : j.jobSources ?? []).filter((p) => p?.name);
-  } catch { return; }
-  if ($('job-sources').open) renderJobSources();
-  schedulePanels();
-}
 export const panelUiKey = () => `jarvis.panels.${WS}`; // { [panelId]: { collapsed?, hidden?, order? } }, a browser preference like folded agents
 export function setPanelUi(id, patch) {
   const all = loadJson(panelUiKey()), v = { ...all[id], ...patch };
@@ -29,7 +12,6 @@ export function setPanelUi(id, patch) {
   all[id] = v;
   saveJson(panelUiKey(), all);
 }
-export const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((k) => k != null && k !== false)); return e; };
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
 export const fmtDur = (ms) => { if (ms >= 0 && ms < 60000) return `0m ${String(Math.floor(ms / 1000)).padStart(2, '0')}s`; const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
 export const tickDur = (s) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = fmtDur(b - a); };

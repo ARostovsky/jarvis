@@ -1,7 +1,7 @@
-import { $ } from './util/dom.js';
-import { ceilingDefault } from './state.js';
-import { refreshTabs } from './tabs.js';
 import { wsPost } from './api.js';
+import { ceilingDefault } from './state.js';
+import { ui } from './ui.js';
+import { $ } from './util/dom.js';
 
 // Cost ceiling: empty = the default, 0 = none, else a number >= 0. The server checks it again.
 export const ceilText = (t) => { t = t.trim().replace(/^\$/, ''); if (!t) return { v: null }; const n = Number(t); return Number.isFinite(n) && n >= 0 ? { v: n } : { err: 'Must be a number >= 0 (0 = no ceiling); leave empty for the default.' }; };
@@ -26,5 +26,5 @@ $('ceilForm').onsubmit = async (ev) => {
   const r = await wsPost('/workspaces/ceiling', { ws: ceilFor.id, ceiling: c.v });
   if (!r.ok) return ceilShow($('ceilVal'), $('ceilErr'), r.text || 'The ceiling was not saved.');
   $('ceilDlg').close();
-  refreshTabs();
+  ui.refreshTabs();
 };

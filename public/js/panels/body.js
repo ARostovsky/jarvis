@@ -1,11 +1,11 @@
-import { $, loadJson } from '../util/dom.js';
-import { ARBITER, selected } from '../state.js';
-import { COLS, colsApply, colsDef, colsEmpty, colsLoad, colsSaved, colsTouched, cpop, cpopSync, colsHidden, colResize } from './columns.js';
-import { PANEL_KINDS } from './kinds.js';
-import { fmtTs } from '../log.js';
-import { h, jobSrcList, panelMap, panelStatus, panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { post } from '../api.js';
-import { replaying } from '../events.js';
+import { colResize, COLS, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopSync } from './columns.js';
+import { panelUiKey, pdrag, setPanelUi } from './jobrows.js';
+import { PANEL_KINDS } from './kinds.js';
+import { ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
+import { $, h, loadJson } from '../util/dom.js';
+import { fmtTs } from '../util/time.js';
+import { ui } from '../ui.js';
 
 const UNKNOWN_KIND = { rank: 90, summary: () => '', render: (el) => el.append(h('div', 'pn-note', 'This Jarvis version cannot show this panel')) };
 const kindOf = (p) => PANEL_KINDS[p.panel.kind] ?? UNKNOWN_KIND;
@@ -92,3 +92,4 @@ export function renderPanels() {
 }
 let panelTimer = 0; // replay delivers many events at once: render after the burst
 export const schedulePanels = () => { panelTimer ||= setTimeout(() => { panelTimer = 0; renderPanels(); }, 0); };
+Object.assign(ui, { schedulePanels });

@@ -1,12 +1,14 @@
-import { $, saveJson } from './util/dom.js';
-import { ARBITER, agents, nameOf, selected, setSelected, wsLive, wsNotes } from './state.js';
-import { WS } from './tabs.js';
-import { anyHidden, hideIdle, idleShown, showAll, toggleJarvis } from './fold.js';
-import { draftKey, drafts, markSelected, select, setDraft } from './select.js';
-import { menu } from './menu.js';
 import { post } from './api.js';
-import { setUnlocked } from './voice.js';
+import { draftKey, drafts, setDraft, setUnlocked } from './drafts.js';
+import { anyHidden, idleShown } from './fold.js';
+import { hideIdle, showAll, toggleJarvis } from './foldops.js';
+import { menu } from './menu.js';
+import { markSelected, select } from './select.js';
+import { agents, ARBITER, nameOf, selected, setSelected, WS, wsLive, wsNotes } from './state.js';
+import { $, saveJson } from './util/dom.js';
 import { stopAllWs } from './wsops.js';
+import { choose } from './util/choose.js';
+import { ui } from './ui.js';
 
 let sending = false; // a second Enter while /send is in flight would send the text twice
 $('direct').onsubmit = async (ev) => {
@@ -33,19 +35,6 @@ $('pcompact').onclick = () => selected && post('/compact', { id: selected });
 $('preset').onclick = () => selected === ARBITER && confirm(wsNotes.has(WS)
   ? (wsLive.has(WS) ? 'Save state to notes, then reset the arbiter?' : 'The arbiter has no live session, so it cannot save to the notes first. Reset anyway?')
   : 'No notes folder. Only a short summary survives (agents, last message, pending messages). Decisions from the chat are lost. Use Compact to keep detail. Reset anyway?') && post('/reset', {});
-// Modal with a list of choices; resolves to the chosen value, or '' on cancel.
-export function choose(title, text, question, choices) {
-  $('choiceTitle').textContent = title;
-  $('choiceText').textContent = text;
-  $('choiceText').hidden = !text;
-  $('choiceQuestion').textContent = question;
-  $('choiceButtons').replaceChildren(...[...choices, { value: '', label: 'CANCEL' }].map((c) =>
-    Object.assign(document.createElement('button'), { value: c.value, textContent: c.label, className: c.danger ? 'danger' : '' })));
-  $('choice').returnValue = '';
-  $('choice').showModal();
-  return new Promise((r) => { $('choice').onclose = () => r($('choice').returnValue); });
-}
-
 // canCommit comes from the server: only uncommitted changes can be committed; ignored files and plain workdirs can only be discarded.
 export async function askDirty(id, text, canCommit) {
   const discard = { value: 'discard', label: 'DISCARD & DELETE', danger: true };
@@ -84,3 +73,4 @@ document.onkeydown = (e) => {
   // With the panel closed, Enter or / brings back the arbiter chat.
   else if ((e.key === 'Enter' || e.key === '/') && WS && !selected && !e.target.closest('input, textarea, dialog') && !(e.key === 'Enter' && e.target.closest('button'))) { e.preventDefault(); select(ARBITER); }
 };
+Object.assign(ui, { askDirty });

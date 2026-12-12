@@ -1,8 +1,7 @@
-import { $, loadJson, saveJson } from './util/dom.js';
-import { ARBITER, agents, selected } from './state.js';
-import { WS } from './tabs.js';
-import { h, panelMap, panelUiKey, setPanelUi } from './panels/jobrows.js';
 import { renderPanels } from './panels/body.js';
+import { panelUiKey, setPanelUi } from './panels/jobrows.js';
+import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
+import { $, h, loadJson, saveJson } from './util/dom.js';
 
 // Log filters, per agent. An agent without its own setting inherits from its parent, up to the arbiter.
 const VIEW = [
@@ -18,7 +17,6 @@ const VIEW_DEFAULT = 'jarvis.view.default'; // global, all workspaces; below eve
 const viewKey = () => `jarvis.view.${WS}`;
 const viewAll = () => loadJson(viewKey());
 const saveView = (v) => saveJson(viewKey(), v);
-export const parentOf = (id) => (id === ARBITER ? null : agents.get(id)?.agent.parentId ?? ARBITER);
 function shown(id, k, all = viewAll()) {
   for (let cur = id; cur; cur = parentOf(cur)) if (all[cur]?.[k] !== undefined) return all[cur][k];
   return loadJson(VIEW_DEFAULT)[k] ?? VIEW.find((v) => v[0] === k)[2];

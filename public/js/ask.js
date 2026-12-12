@@ -1,5 +1,5 @@
-import { $ } from './util/dom.js';
 import { post } from './api.js';
+import { $ } from './util/dom.js';
 
 export function showAsk(e) {
   if (document.querySelector(`[data-req="${CSS.escape(e.reqId)}"]`)) return;

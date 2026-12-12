@@ -1,9 +1,8 @@
-import { $ } from './util/dom.js';
-import { WS, refreshTabs } from './tabs.js';
-import { choose } from './sidebar.js';
-import { connList, setConnList, wsConn, wsNames } from './state.js';
-import { h } from './panels/jobrows.js';
 import { postJson, wsPost } from './api.js';
+import { connList, setConnList, WS, wsConn, wsNames } from './state.js';
+import { ui } from './ui.js';
+import { choose } from './util/choose.js';
+import { $, h } from './util/dom.js';
 import { toast } from './util/toast.js';
 
 // ---- connections: how agents reach an LLM (gateway or Anthropic login) ----
@@ -56,7 +55,7 @@ async function connCall(path, data, reload = true) {
   if (r instanceof Error) { cfFail(`${path.slice(1)} failed: ${r.message}`); return null; }
   const text = await r.text();
   if (!r.ok) { cfFail(text || `failed (${r.status})`); return null; }
-  if (reload) { await loadConnections(); refreshTabs(); }
+  if (reload) { await loadConnections(); ui.refreshTabs(); }
   return text ? JSON.parse(text) : {};
 }
 const cfBody = () => ({ name: $('cfName').value, baseUrl: $('cfUrl').value, apiKey: $('cfKey').value, modelHaiku: $('cfHaiku').value, modelSonnet: $('cfSonnet').value, modelOpus: $('cfOpus').value });
@@ -111,5 +110,6 @@ export async function connectionWs(id) {
   if (await choose('RESTART SESSIONS?', '', 'All agents of this workspace stop and start new sessions without their earlier conversation. Files and worktrees stay.', [{ value: 'ok', label: 'CHANGE AND RESTART', danger: true }]) !== 'ok') return;
   const r = await wsPost('/workspaces/connection', { ws: id, connectionId: pick === '__default' ? '' : pick });
   if (!r.ok) toast(`connection failed: ${r.text}`);
-  refreshTabs();
+  ui.refreshTabs();
 }
+loadConnections();

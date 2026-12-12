@@ -1,11 +1,8 @@
-import { renderMd } from './markdown.js';
+import { atBottom, renderMd } from './markdown.js';
+import { agents, ARBITER, curPos, parentOf, replaying, selected, who, WS } from './state.js';
+import { kTok } from './title.js';
 import { $, short } from './util/dom.js';
-import { ARBITER, agents, selected, who } from './state.js';
-import { WS } from './tabs.js';
-import { atBottom } from './markdown.js';
-import { curPos, replaying } from './events.js';
-import { kTok } from './nodes.js';
-import { parentOf } from './views.js';
+import { fmtTs } from './util/time.js';
 
 // `cost` is shown as a separate part of the line so the cost filter can hide just that.
 function log(id, cls, text, cost, at) {
@@ -54,12 +51,6 @@ function loadLog(id) {
     a.pos = pos;
     a.loaded = true;
   }).finally(() => { a.loading = null; }));
-}
-// HH:MM local time, with the date when `at` is not from today. Shown by CSS from data-ts (View > Timestamps), so the text content stays as is.
-const tsTime = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false }), tsDate = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }); // built once: toLocale*String builds a formatter per call
-export function fmtTs(at, now = Date.now()) {
-  const d = new Date(at), t = tsTime.format(d);
-  return d.toDateString() === new Date(now).toDateString() ? t : `${tsDate.format(d)} ${t}`;
 }
 function logLine(cls, text, cost, at) {
   const d = document.createElement('div');

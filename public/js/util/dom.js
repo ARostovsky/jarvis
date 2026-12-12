@@ -11,3 +11,4 @@ export const arr = (x) => (Array.isArray(x) ? x : []); // a hand-edited or corru
 export const loadJson = (key) => { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } };
 export const saveJson = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} };
 export const short = (s, n) => (s = String(s ?? '').replace(/\s+/g, ' ')).length > n ? s.slice(0, n) + '…' : s;
+export const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((k) => k != null && k !== false)); return e; };

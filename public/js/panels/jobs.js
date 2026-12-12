@@ -1,11 +1,9 @@
-import { $, arr } from '../util/dom.js';
-import { COLS, colHead } from './columns.js';
-import { JOB_END, h, hm, hotRows, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, jobSrcLabel, jobSrcList, jobStale, loadJobSources, pdrag, pnBtn, rowSeen, setPdrag } from './jobrows.js';
-import { WS } from '../tabs.js';
+import { loadJobSources, openJobSources } from '../jobsources.js';
 import { menu } from '../menu.js';
-import { openJobSources } from '../jobsources.js';
-import { replaying } from '../events.js';
-import { wsJobSources } from '../state.js';
+import { colHead, COLS } from './columns.js';
+import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, jobSrcLabel, jobStale, pdrag, pnBtn, setPdrag } from './jobrows.js';
+import { hotRows, jobSrcList, replaying, rowSeen, WS, wsJobSources } from '../state.js';
+import { $, arr, h } from '../util/dom.js';
 
 export const jobs = {
   rank: 10,

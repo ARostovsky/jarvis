@@ -1,9 +1,8 @@
-import { $, saveJson } from './util/dom.js';
-import { ARBITER, nameOf, selected, voiceAutosend, voiceMaxS } from './state.js';
-import { WS } from './tabs.js';
-import { draftKey, drafts, select, setDraft } from './select.js';
-import { parentOf } from './views.js';
 import { post } from './api.js';
+import { draftKey, drafts, setDraft, unlocked } from './drafts.js';
+import { select } from './select.js';
+import { ARBITER, nameOf, parentOf, selected, voiceAutosend, voiceMaxS, WS } from './state.js';
+import { $, saveJson } from './util/dom.js';
 import { toast } from './util/toast.js';
 
 // ---- voice input: the server records the default microphone (pw-record) between POST /voice/start and /voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
@@ -88,7 +87,7 @@ function micInsert(key, text) {
   t.oninput(); setDraft(); t.focus();
 }
 // Push-to-talk: `held` is the input that started the recording ({codes} for keys, {ptr} for the pointer); its release stops it.
-export let held = null, pressAt = 0, unlocked = null; // unlocked: `ws/id` of the agent whose guard the double-click lifted (select() clears it)
+export let held = null, pressAt = 0;
 const guarded = (to) => to.id !== ARBITER && unlocked !== `${to.ws}/${to.id}`; // same rule as the readOnly input: only Jarvis takes user messages without the double-click
 function micPress(h) {
   if (rec || held || !WS) return;
@@ -132,4 +131,3 @@ addEventListener('keydown', (e) => {
   }
 }, true);
 addEventListener('keyup', (e) => { if (held?.codes?.includes(e.code) || (held?.mod && !e[held.mod])) micRelease(); }, true);
-export const setUnlocked = (v) => (unlocked = v);

@@ -1,6 +1,6 @@
-import { WS } from './tabs.js';
-import { note, toast } from './util/toast.js';
 import { postJson } from './api.js';
+import { WS } from './state.js';
+import { note, toast } from './util/toast.js';
 
  // total and ceiling of the open workspace, from the tab poll
 export const atBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;

@@ -1,4 +1,4 @@
-import { h } from './jobrows.js';
+import { h } from '../util/dom.js';
 
 export const checklist = {
   rank: 20,

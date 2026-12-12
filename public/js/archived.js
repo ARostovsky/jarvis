@@ -1,8 +1,8 @@
-import { $ } from './util/dom.js';
-import { deleteArchivedUi } from './wsops.js';
-import { switchTo } from './tabs.js';
-import { toast } from './util/toast.js';
 import { wsPost } from './api.js';
+import { ui } from './ui.js';
+import { $ } from './util/dom.js';
+import { toast } from './util/toast.js';
+import { deleteArchivedUi } from './wsops.js';
 
 export let archivedSig = '', archivedData = [];
 const archExpanded = new Set(); // project paths of the open groups; in memory only
@@ -48,7 +48,7 @@ function drawArchived() {
         const r = await wsPost('/workspaces/restore', { id: a.id });
         if (!r.ok) return toast(`restore failed: ${r.text}`);
         $('archived').close();
-        switchTo(a.id);
+        ui.switchTo(a.id);
       } });
       const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'danger', style: 'border:1px solid var(--line);padding:6px 12px', onclick: () => deleteArchivedUi(a) });
       row.append(label, date, btn, del);

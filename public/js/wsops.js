@@ -1,9 +1,10 @@
-import { $ } from './util/dom.js';
-import { WS, refreshTabs, setWS } from './tabs.js';
-import { choose } from './sidebar.js';
-import { dropDrafts } from './select.js';
-import { noteTimer, toast } from './util/toast.js';
 import { postJson, wsPost } from './api.js';
+import { dropDrafts } from './drafts.js';
+import { setWS, WS } from './state.js';
+import { ui } from './ui.js';
+import { choose } from './util/choose.js';
+import { $ } from './util/dom.js';
+import { noteTimer, toast } from './util/toast.js';
 
 export async function renameWs(w) {
   const name = prompt('Rename workspace', w.name)?.trim();
@@ -11,7 +12,7 @@ export async function renameWs(w) {
     const r = await wsPost('/workspaces/rename', { ws: w.id, name });
     if (!r.ok) toast(`rename failed: ${r.text}`);
   }
-  refreshTabs();
+  ui.refreshTabs();
 }
 
 export async function notesWs(w) {
@@ -20,13 +21,13 @@ export async function notesWs(w) {
     const r = await wsPost('/workspaces/notes', { ws: w.id, notes: notes.trim() });
     if (!r.ok) toast(`notes failed: ${r.text}`);
   }
-  refreshTabs();
+  ui.refreshTabs();
 }
 
 export async function stopAllWs(id) {
   const r = await wsPost('/stopall', { ws: id });
   if (!r.ok) toast(`stop failed: ${r.text}`);
-  refreshTabs();
+  ui.refreshTabs();
 } // an open menu takes the Esc: it does not also close the agent panel
 
 
@@ -72,7 +73,7 @@ export async function archiveWs(w) {
   } finally {
     archiving.delete(w.id);
     if (!archiving.size && status.textContent.startsWith('Archiving ')) status.classList.remove('show'); // not a later note()
-    refreshTabs();
+    ui.refreshTabs();
   }
 }
 
@@ -94,5 +95,5 @@ export async function deleteArchivedUi(a) {
   const d = await wsPost('/workspaces/archived/delete', { id: a.id, name });
   if (!d.ok) return toast(`delete failed: ${d.text}`);
   dropDrafts(a.id);
-  refreshTabs();
+  ui.refreshTabs();
 }

@@ -1,4 +1,4 @@
-import { $, saveJson, loadJson } from './util/dom.js';
+import { $, loadJson, saveJson } from './util/dom.js';
 
 // Panel geometry: drag the edges to resize, the header to move; remembered across reloads, double-click resets.
 const PANEL_MIN_W = 440; // the header row of the arbiter (JARVIS, VIEW, COMPACT, RESET, close) and the input row fit on one line; a narrower window overlays the panel at the window width (CSS) instead of squeezing it

@@ -1,7 +1,8 @@
-import { COLS, colHead } from './columns.js';
-import { JOB_STATES, h, panelMap, progCell, tickDur, watchedRun } from './jobrows.js';
-import { agents } from '../state.js';
-import { select } from '../select.js';
+import { colHead, COLS } from './columns.js';
+import { JOB_STATES, progCell, tickDur, watchedRun } from './jobrows.js';
+import { agents, panelMap } from '../state.js';
+import { ui } from '../ui.js';
+import { h } from '../util/dom.js';
 
 // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
 export const pipeline = {
@@ -36,7 +37,7 @@ export const pipeline = {
         ref.title = `${i.run.source}: run ${i.run.ref}`; if (ln) ref.dataset.fk = `r:${i.id}`;
         const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
         if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
-      } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => select(i.agent); l2.append(cell('pwho', b)); }
+      } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
       li.append(l1, l2);
       if (i.reason) li.append(h('div', 'pneed', i.reason));
       return li;

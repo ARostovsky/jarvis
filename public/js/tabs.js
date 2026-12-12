@@ -1,22 +1,21 @@
-import { $ } from './util/dom.js';
-import { ARBITER, agents, setServerInfo, voice, wsConn, wsJobSources, wsLive, wsNames, wsNotes } from './state.js';
-import { archiveWs, archiving, notesWs, renameWs, stopAllWs } from './wsops.js';
+import { wsPost } from './api.js';
+import { openArchived, renderArchived } from './archived.js';
 import { ceilingWs } from './ceiling.js';
+import { connectionWs, openConnections, renderVia } from './connections.js';
+import { loadJobSources, openJobSources, pendingProps, renderJobSources } from './jobsources.js';
 import { closeMenu, menu } from './menu.js';
-import { connect, wsPost } from './api.js';
-import { connectionWs, renderVia } from './connections.js';
-import { jobSrcAt, jobSrcList, loadJobSources } from './panels/jobrows.js';
-import { openJobSources, pendingProps, renderJobSources } from './jobsources.js';
 import { openNewWs } from './newws.js';
-import { renderArchived } from './archived.js';
-import { renderTitle, wsCost } from './nodes.js';
 import { select } from './select.js';
-import { setReplaying } from './events.js';
-import { setUserView } from './graph.js';
+import { agents, ARBITER, es, jobSrcAt, jobSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsJobSources, wsLive, wsNames, wsNotes } from './state.js';
+import { connect } from './stream.js';
+import { renderTitle } from './title.js';
+import { $ } from './util/dom.js';
+import { setUserView } from './viewport.js';
+import { archiveWs, archiving, notesWs, renameWs, stopAllWs } from './wsops.js';
+import { dropAgents } from './nodes.js';
+import { ui } from './ui.js';
 
 // ---- workspaces (tabs) ----
-export let WS = (() => { try { return localStorage.getItem('jarvis.ws'); } catch { return null; } })();
-export let es = null;
 
 let tabsSig = '';
 let shownWs = null;
@@ -39,10 +38,10 @@ export async function refreshTabs() {
   renderArchived(archived);
   if (!list.length) { // zero workspaces is valid: show the empty screen, no event stream
     if (WS) $('pclose').onclick();
-    WS = null;
+    setWS(null);
     renderVia();
     es?.close();
-    es = null;
+    setEs(null);
   } else {
     if (!list.some((w) => w.id === WS)) return switchTo(list[0].id);
     if (!es) connect();
@@ -109,7 +108,7 @@ export async function refreshTabs() {
 export function switchTo(id) {
   $('tip').hidden = true; closeMenu();
   $('pclose').onclick(); // saves the open draft under the old workspace
-  WS = id;
+  setWS(id);
   $('dinput').value = '';
   $('dinput').oninput();
   try { localStorage.setItem('jarvis.ws', id); } catch {}
@@ -118,7 +117,6 @@ export function switchTo(id) {
   openLoading();
   refreshTabs();
 }
-export const dropAgents = () => { agents.forEach((a, id) => { if (id !== ARBITER) { a.g.remove(); a.link.remove(); } }); agents.clear(); };
 // The chat opens at once on a switch, with a placeholder: the snapshot may take seconds when the server is busy, and `ready` shows the real log. The old workspace's agents are dropped here, the snapshot replaces the placeholder (onopen clears it).
 function openLoading() {
   dropAgents();
@@ -126,5 +124,19 @@ function openLoading() {
   setReplaying(true);
   select(ARBITER);
 }
-export const setWS = (v) => (WS = v);
-export const setEs = (v) => (es = v);
+
+// The settings menu behind the gear: the dialogs that are not about one workspace.
+$('gear').onclick = (ev) => {
+  const r = ev.currentTarget.getBoundingClientRect();
+  menu({ preventDefault() {}, stopPropagation() {}, clientX: r.right, clientY: r.bottom + 4 }, [
+    ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces'],
+    ['Job sources…', () => openJobSources()],
+    ['Connections…', openConnections],
+  ]);
+};
+Object.assign(ui, { refreshTabs, switchTo });
+
+// Vertical wheel scrolls the tab strip sideways.
+$('tabs').addEventListener('wheel', (ev) => { if (!ev.deltaY) return; ev.preventDefault(); $('tabs').scrollLeft += ev.deltaY; }, { passive: false });
+refreshTabs();
+setInterval(refreshTabs, 2000);

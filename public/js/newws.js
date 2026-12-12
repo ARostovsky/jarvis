@@ -1,10 +1,10 @@
-import { $ } from './util/dom.js';
-import { ceilShow, ceilText } from './ceiling.js';
-import { ceilingDefault } from './state.js';
-import { loadConnections } from './connections.js';
-import { openArchived } from './archived.js';
 import { postJson } from './api.js';
-import { switchTo } from './tabs.js';
+import { openArchived } from './archived.js';
+import { ceilShow, ceilText } from './ceiling.js';
+import { loadConnections } from './connections.js';
+import { ceilingDefault } from './state.js';
+import { ui } from './ui.js';
+import { $ } from './util/dom.js';
 import { toast } from './util/toast.js';
 
 // New workspace dialog: themed dropdowns. Folder fields are editable comboboxes over the recent lists, model and effort are
@@ -119,5 +119,5 @@ $('newwsForm').onsubmit = async (ev) => {
   const r = await postJson('/workspaces', { ceiling: c.v, name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), model: $('wsModel').value, effort: $('wsEffort').value, connectionId: $('wsConn').value });
   if (!r.ok) return toast(`create failed: ${await r.text()}`);
   $('wsName').value = $('wsProject').value = $('wsNotes').value = $('wsCeil').value = ''; prefilled = ''; syncNewWs();
-  switchTo((await r.json()).id);
+  ui.switchTo((await r.json()).id);
 };

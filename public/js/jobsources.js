@@ -1,7 +1,7 @@
-import { $ } from './util/dom.js';
-import { h, jobSrcList, loadJobSources } from './panels/jobrows.js';
 import { post } from './api.js';
-import { refreshTabs } from './tabs.js';
+import { jobSrcAt, jobSrcList, setJobSrcAt, setJobSrcList } from './state.js';
+import { ui } from './ui.js';
+import { $, h } from './util/dom.js';
 import { toast } from './util/toast.js';
 
 // ---- job sources: approval card, job sources dialog, per-workspace choice ----
@@ -65,7 +65,7 @@ export function renderJobSources() {
         const show = h('button', '', 'FILES'); show.type = 'button';
         const load = async () => { const ok = await loadJobSourceFiles(p.name, p.hash, view); b.disabled = !ok; if (ok) jobSrcSeen.set(p.hash, true); };
         show.onclick = load; b.disabled = true; b.title = 'Approve is enabled once the files are shown'; load(); // the files load by themselves: a disabled button with no visible reason looked like a dead click
-        b.onclick = async () => { if (await post('/job-sources/approve', { name: p.name, hash: p.hash })) { await loadJobSources(); refreshTabs(); } };
+        b.onclick = async () => { if (await post('/job-sources/approve', { name: p.name, hash: p.hash })) { await loadJobSources(); ui.refreshTabs(); } };
         row.append(show, b, view);
       }
     }
@@ -77,7 +77,7 @@ export function renderJobSources() {
     ev.preventDefault();
     const on = boxes.filter((c) => c.checked && !c.disabled).map((c) => c.dataset.name);
     if (!on.length) return toast('Pick at least one job source');
-    if (await post('/workspaces/job-sources', { ws: w.id, jobSources: on.length === boxes.filter((c) => !c.disabled).length ? [] : on })) { $('job-sources').close(); refreshTabs(); }
+    if (await post('/workspaces/job-sources', { ws: w.id, jobSources: on.length === boxes.filter((c) => !c.disabled).length ? [] : on })) { $('job-sources').close(); ui.refreshTabs(); }
   };
 }
 
@@ -105,3 +105,16 @@ async function showJobSourceDetails(name) {
   } catch (e) { $('pdBody').replaceChildren(h('p', 'bad', `Cannot load: ${e.message}`)); }
 }
 export function openJobSources(w = null) { if (!$('job-sources').open) jobSrcSel.clear(); jobSrcFor = w; renderJobSources(); if (!$('job-sources').open) $('job-sources').showModal(); loadJobSources(); }
+
+// ---- the job source list: fetched from /job-sources, shared through state.js ----
+let jobSrcTimer = 0;
+export const jobSrcSoon = () => { jobSrcTimer ||= setTimeout(() => { jobSrcTimer = 0; loadJobSources(); }, Math.max(0, 2000 - (Date.now() - jobSrcAt))); }; // a row the server cannot poll means a job source changed or lost approval: no event says so, look now
+export async function loadJobSources() {
+  setJobSrcAt(Date.now());
+  try {
+    const r = await fetch('/job-sources'); if (!r.ok) return;
+    const j = await r.json(); setJobSrcList((Array.isArray(j) ? j : j.jobSources ?? []).filter((p) => p?.name));
+  } catch { return; }
+  if ($('job-sources').open) renderJobSources();
+  ui.schedulePanels();
+}

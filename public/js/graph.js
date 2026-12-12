@@ -1,13 +1,10 @@
-import { $ } from './util/dom.js';
-import { ARBITER, R, agents, pos, selected } from './state.js';
-import { applyVB, vb } from './viewport.js';
 import { busyTree, hiddenByHand, isFolded } from './fold.js';
-import { parentOf } from './views.js';
-import { replaying } from './events.js';
+import { agents, ARBITER, kidsOf, parentOf, pos, R, replaying, selected } from './state.js';
+import { $ } from './util/dom.js';
+import { applyVB, screenAspect, userView, vb } from './viewport.js';
 
  // Jarvis has no p: it sits at the origin
 
-export const kidsOf = (id) => [...agents.values()].filter((a) => (a.agent.parentId ?? ARBITER) === id && a.agent.id !== ARBITER);
 
 // Jarvis's agents sit on an inner ring, sub-agents on an outer ring inside their lead's own sector, so fans never cross.
 // Both rings grow until every node is GAP from its neighbours; the x axis is stretched to the window's shape.
@@ -59,8 +56,6 @@ export function layout() {
   fit();
 }
 
-// Until the user pans or zooms, keep every node in view.
-export let userView = false;
 function fit() {
   if (userView) return;
   // Fit the actual content (core with its label, nodes with theirs) plus a margin, not a fixed home box.
@@ -82,8 +77,6 @@ function fit() {
   Object.assign(vb, { x: (x0 + x1 - w) / 2, y: (y0 + y1 - h) / 2, w, h });
   applyVB();
 }
-export const screenAspect = () => { const r = $('view').getBoundingClientRect(); return r.width / r.height || 1.5; };
-
 function place(a) {
   a.g.style.transform = `translate(${a.p.x}px, ${a.p.y}px)`;
   const parentId = a.agent.parentId ?? ARBITER, o = pos(parentId);
@@ -94,4 +87,3 @@ function place(a) {
   a.link.setAttribute('x2', a.p.x);
   a.link.setAttribute('y2', a.p.y);
 }
-export const setUserView = (v) => (userView = v);

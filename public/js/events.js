@@ -1,16 +1,17 @@
-import { $, short } from './util/dom.js';
-import { ARBITER, agents, selected } from './state.js';
-import { addAgent, pulse, removeAgent, renderTitle, setStatus, syncStop } from './nodes.js';
+import { showAsk } from './ask.js';
+import { autoFold, override, saveOverride } from './fold.js';
+import { layout } from './graph.js';
+import { jobSrcSoon, showProposal } from './jobsources.js';
 import { appendLog, logEvent, showLog } from './log.js';
 import { atBottom } from './markdown.js';
-import { autoFold, override, saveOverride } from './fold.js';
-import { cpop, cpopClose } from './panels/columns.js';
-import { jobRows, jobSrcList, jobSrcSoon, panelMap, panelStatus } from './panels/jobrows.js';
-import { layout } from './graph.js';
+import { addAgent, pulse, removeAgent, setStatus } from './nodes.js';
 import { schedulePanels } from './panels/body.js';
+import { cpop, cpopClose } from './panels/columns.js';
+import { jobRows } from './panels/jobrows.js';
 import { select } from './select.js';
-import { showAsk } from './ask.js';
-import { showProposal } from './jobsources.js';
+import { agents, ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected, setReplaying } from './state.js';
+import { renderTitle, syncStop } from './title.js';
+import { $, short } from './util/dom.js';
 
 function speak(a) {
   a.g.classList.add('speaking');
@@ -23,10 +24,9 @@ function endLive(id) {
   if (selected === id) $('log').querySelector('.live')?.remove();
 }
 
-export let replaying = true, curPos = 0; // curPos: the log position of the live event being handled
 export const handlers = {
   ready: () => {
-    replaying = false;
+    setReplaying(false);
     // The replay's transitions skipped the override cleanup, so drop the overrides that now agree with auto.
     const o = override();
     for (const id in o) if (id !== ARBITER && o[id] === autoFold(id)) delete o[id];
@@ -120,5 +120,3 @@ Object.assign(handlers, {
 });
 const ready = handlers.ready;
 handlers.ready = (e) => { ready(e); schedulePanels(); };
-export const setReplaying = (v) => (replaying = v);
-export const setCurPos = (v) => (curPos = v);

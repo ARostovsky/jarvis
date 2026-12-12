@@ -1,11 +1,11 @@
-import { $, el, loadJson, saveJson } from './util/dom.js';
-import { ARBITER, agents, nameOf, selected, setSelected } from './state.js';
-import { WS } from './tabs.js';
-import { applyView, parentOf } from './views.js';
-import { renderPanels } from './panels/body.js';
-import { renderTitle, syncStop } from './nodes.js';
-import { setUnlocked } from './voice.js';
+import { draftKey, drafts, setDraft, setUnlocked } from './drafts.js';
 import { showLog } from './log.js';
+import { renderPanels } from './panels/body.js';
+import { agents, ARBITER, nameOf, parentOf, selected, setSelected } from './state.js';
+import { renderTitle, syncStop } from './title.js';
+import { $, el } from './util/dom.js';
+import { applyView } from './views.js';
+import { ui } from './ui.js';
 
 // Reticle and lineage for the selected node. Re-inserting #lock restarts its lock-on animation.
 const lock = el('g', { id: 'lock' });
@@ -28,11 +28,6 @@ export function markSelected(id) {
     if (p !== a) p.g.classList.add('kin');
   }
 }
-
-export const drafts = loadJson('jarvis.drafts'); // unsent #dinput text per `${workspace}/${agent}`
-export const draftKey = () => WS && selected && `${WS}/${selected}`;
-export function setDraft(text = $('dinput').value) { const k = draftKey(); if (!k) return; if (text) drafts[k] = text; else delete drafts[k]; saveJson('jarvis.drafts', drafts); }
-export function dropDrafts(ws) { for (const k in drafts) if (k.startsWith(`${ws}/`)) delete drafts[k]; saveJson('jarvis.drafts', drafts); }
 
 export function select(id) {
   setDraft();
@@ -57,3 +52,4 @@ export function select(id) {
   $('dinput').placeholder = lead ? `Works for ${lead} · double-click to write anyway` : `Message ${nameOf(id)}…  (Enter to send, Shift+Enter for new line)`;
   $('dinput').focus();
 }
+Object.assign(ui, { select });
