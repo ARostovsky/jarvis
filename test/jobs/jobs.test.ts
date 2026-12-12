@@ -529,3 +529,97 @@ test('a slow label goes to srcLabel and wins over label only when no watch label
   assert.deepEqual([by('a').label, by('a').srcLabel], ['slow A', 'slow A'], 'a plain row keeps both');
   assert.deepEqual([by('b').label, by('b').srcLabel], ['given', 'slow B'], 'a watched row keeps the slow label in srcLabel');
 });
+
+test('row fields: valid ones pass, bad keys, values, nesting and surplus are dropped with a warning', () => {
+  const m = validateManifest({ schema: 1, name: 'fake', description: 'd', command: ['x'], slow_fields: { cost: '15m' } }).manifest;
+  const out = (rows: object[]) => JSON.stringify({ schema: 1, rows });
+  const tooMany = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, i]));
+  const p = parseOutput(out([
+    { id: 'a', state: 'running', fields: { ready: 3, name: 'web', up: true, Bad: 1, 'a-b': 1, nested: { x: 1 }, long: 'x'.repeat(201), nan: null, list: [1], ctl: 'a\u0007b' } },
+    { id: 'b', state: 'running', fields: tooMany },
+    { id: 'c', state: 'running', fields: 'str' },
+    { id: 'd', state: 'running' },
+  ]), ['a', 'b', 'c', 'd'], 'fast', m);
+  assert.ok(p.ok);
+  if (!p.ok) return;
+  assert.deepEqual(p.rows.get('a')!.fields, { ready: 3, name: 'web', up: true, ctl: 'a b' });
+  assert.equal(Object.keys(p.rows.get('b')!.fields!).length, 20);
+  assert.equal(p.rows.get('c')!.fields, undefined);
+  assert.equal('fields' in p.rows.get('d')!, false);
+  assert.ok(p.warnings.some((w) => /more than 20 fields/.test(w)) && p.warnings.some((w) => /key "Bad"/.test(w)) && p.warnings.some((w) => /longer than 200/.test(w)) && p.warnings.some((w) => /fields\.nested dropped/.test(w)));
+  const nan = parseOutput('{"schema":1,"rows":[{"id":"a","state":"done","fields":{"n":1e999}}]}', ['a'], 'fast', m);
+  assert.ok(nan.ok && nan.rows.get('a')!.fields === undefined, 'a non-finite number is dropped');
+  const slow = parseOutput(out([{ id: 'a', costUsd: 1, fields: { ready: 1 } }]), ['a'], 'slow', m, ['costUsd']);
+  assert.ok(slow.ok && slow.rows.get('a')!.fields === undefined && slow.rows.get('a')!.costUsd === 1, 'a slow run drops fields');
+  assert.ok(slow.ok && slow.warnings.some((w) => /"fields" is not part of this slow run/.test(w)));
+});
+
+test('fields reach the row and the panel, and job-source-check prints them', async () => {
+  const f = fixture(), j = f.make();
+  f.ctl({ rows: { a: { state: 'running', fields: { ready: 2, tag: 'v1' } } } });
+  await j.watch('fake', ['a']);
+  assert.deepEqual(f.rows()[0].fields, { ready: 2, tag: 'v1' });
+  f.ctl({ rows: { a: { state: 'running' } } });
+  await j.refresh();
+  assert.equal(f.rows()[0].fields, undefined, 'a poll without fields clears them');
+  const rep = await jobSourceCheck(f.dir, ['a']);
+  assert.ok(rep.ok);
+  f.ctl({ rows: { a: { state: 'running', fields: { ready: 5 } } } });
+  assert.match((await jobSourceCheck(f.dir, ['a'])).text, /"fields":\{"ready":5\}/);
+});
+
+test('check rows: polled after a final state, no change, no badge, not restored, display-only', async () => {
+  const f = fixture(), j = f.make({ always: () => true });
+  f.ctl({ rows: { a: { state: 'running', fields: { ready: 1 } } } });
+  assert.equal(j.enlistCheck('fake', 'a', '@pipelines:p/1', 'k8s'), true);
+  assert.equal(j.enlistCheck('fake', 'a', '@pipelines:p/1', 'k8s'), false, 'the same check is one row');
+  await j.poll('fake');
+  assert.equal(f.rows()[0].state, 'running');
+  assert.deepEqual(f.rows()[0].fields, { ready: 1 });
+  assert.equal(f.rows()[0].check, 'k8s');
+  assert.equal(f.rows()[0].parent, '@pipelines:p/1');
+  f.ctl({ rows: { a: { state: 'failed', error: 'down' } } });
+  await j.refresh();
+  assert.equal(f.rows()[0].state, 'failed');
+  f.ctl({ rows: { a: { state: 'running', fields: { ready: 3 } } } });
+  const n = f.calls().length;
+  await j.refresh();
+  assert.ok(f.calls().length > n, 'a failed check row is polled again');
+  assert.equal(f.rows()[0].state, 'running');
+  assert.deepEqual(f.rows()[0].fields, { ready: 3 });
+  assert.deepEqual(f.changes, [], 'no [jobs] change for a check row, even with always()');
+  assert.equal(f.last()!.badge, undefined, 'no badge from a check row');
+  const j2 = f.make();
+  assert.equal(j2.jobs().rows.length, 0, 'check rows are not restored from the panel');
+  assert.equal(f.rows().length, 1);
+});
+
+test('check rows: clear and unwatch leave them, unwatchParent drops only that parent, one id can be a check of two parents', async () => {
+  const f = fixture(), j = f.make();
+  f.ctl({ rows: { a: { state: 'done' } } });
+  j.enlistCheck('fake', 'a', '@pipelines:p/1', 'k8s');
+  j.enlistCheck('fake', 'a', '@pipelines:p/2', 'k8s');
+  j.enlistCheck('fake', 'a', '@pipelines:p/2', 'other');
+  await j.poll('fake');
+  assert.equal(f.rows().length, 3);
+  assert.ok(f.rows().every((r) => r.state === 'done'), 'one run feeds every row of the id');
+  assert.equal(f.calls().at(-1).argv.filter((x: string) => x === 'a').length, 1, 'the id is asked once');
+  assert.equal(j.clear({ keepCurrent: true }).removed, 0);
+  assert.equal(j.unwatch('a').removed, 0);
+  assert.equal(j.unwatchParent('@pipelines:p/2', 'other'), 1);
+  assert.equal(j.unwatchParent('@pipelines:p/2'), 1);
+  assert.deepEqual(j.jobs().rows.map((r) => r.parent), ['@pipelines:p/1']);
+  assert.equal(j.unwatchParent('@pipelines:p/1'), 1);
+  assert.equal(j.jobs().rows.length, 0);
+});
+
+test('check rows count against maxIds once per id, refuse a bad id and a disabled source', async () => {
+  const f = fixture({ maxIds: 2, idPattern: '^[a-z]+$' }), j = f.make();
+  j.enlistCheck('fake', 'a', 'p/1', 'k');
+  j.enlistCheck('fake', 'a', 'p/2', 'k'); // same id: no new slot
+  j.enlistCheck('fake', 'b', 'p/3', 'k');
+  assert.throws(() => j.enlistCheck('fake', 'c', 'p/4', 'k'), /allows at most 2 ids/);
+  assert.throws(() => j.enlistCheck('fake', 'B1', 'p/4', 'k'), /id not accepted/);
+  assert.throws(() => j.enlistCheck('nope', 'a', 'p/4', 'k'), /not (approved|enabled)|unknown|no job source/i);
+  assert.equal(j.jobs().rows.length, 3);
+});
