@@ -17,6 +17,7 @@ This page is the reference. `templates/pipelines/SKILL.md` repeats the schema fo
 - [Watch steps](#watch-steps)
 - [Escalation, caps and budget](#escalation-caps-and-budget)
 - [What you see](#what-you-see)
+- [Controls in the panel](#controls-in-the-panel)
 - [Restart and reset](#restart-and-reset)
 - [Settings](#settings)
 - [Write your own pipeline](#write-your-own-pipeline)
@@ -55,7 +56,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `source.title` | `counter`, optional | Title of each item. `{{n}}` is its number. Default `<pid> {{n}}`. The item id is `<pid>-<n>`, where `<pid>` is the id of the pipeline: a second start of `cnt` is `cnt-2` and its items are `cnt-2-1`, `cnt-2-2`. |
 | `goal` | required | Holds `done`. |
 | `goal.done` | required | A number of at least 1, or `all` (the source ends and no item is in progress). A `counter` source needs a number. |
-| `pool` | required | Items in flight, 1 to 20. |
+| `pool` | required | Items in flight, 1 to 20. The pool stepper in the panel overrides it for a running pipeline; see [Controls in the panel](#controls-in-the-panel). |
 | `branch` | `hatari/{{item.slug}}` | Work branch of each item. Must start with `hatari/`, contain `{{item.slug}}` and use only a-z 0-9 / _ . - besides it. |
 | `base` | `main` | The branch the work starts from and the collect step excludes. |
 | `reports_dir` | optional | Absolute path (a-z A-Z 0-9 _ . / -, no `..`) for step reports. Default: a folder Jarvis makes for the pipeline. |
@@ -105,7 +106,7 @@ Ask Jarvis "start pipeline `<name>`". Jarvis calls `pipeline_start`. Only the ar
 | Tool | Arguments | What it does and refuses |
 |---|---|---|
 | `pipeline_start` | `spec` (name or absolute `.yaml` path) | Reads the file, checks it, copies it as a snapshot, creates the integration branch, starts the pool. The result is a progress line. Refuses an invalid spec, a missing `base` branch and a `watch` step whose job source is not usable (see [Watch steps](#watch-steps)). A second start of the same name gets the id `<name>-2`. Warns when another workspace with the same notes folder already runs a pipeline of that name. |
-| `pipeline_start` | `pid`, `resume: true` | Resumes a paused pipeline. Refuses one that is not paused. |
+| `pipeline_start` | `pid`, `resume: true` | Resumes a paused pipeline. Refuses one that is not paused. The Resume button of the panel does the same without the arbiter. |
 | `pipeline_start` | `pid`, `reload: true` | Replaces the snapshot with the file as it is now. Later edits of the file change nothing until a reload. Refused when the pipeline name changed, the pipeline is done or stopped, an item sits in a step the file no longer has, or a step that holds items changes between `agent` and `watch`. |
 | `pipeline_list` | none | Lists the specs of the notes folder: name, valid or its first error, steps, source, goal, pool, description and where each runs. Starts nothing. |
 | `pipeline_advance` | `pipeline`, `item`, `verdict`, `agent`, optional `report`, `ref`, `signature` | Moves an item after its agent reported. `agent` is required while the item has an agent. Refuses a verdict the step does not know, a finished item and a full pool. The error lists the moves the step allows. |
@@ -113,7 +114,7 @@ Ask Jarvis "start pipeline `<name>`". Jarvis calls `pipeline_start`. Only the ar
 | `pipeline_advance` | `retry: true`, `agent` | Runs the step again with a new agent and uses no attempt. For an agent cut off by a restart. |
 | `pipeline_advance` | `item: "@source"`, `verdict`, `new_item` or `exhausted: true`, `agent` | Routes the report of the intake agent of an `agent` source. `verified` with `new_item` adds the item. `verified` with `exhausted` says no items are left. `partial` drops the fetch and another starts. `failed` pauses the pipeline. A repeated item id is refused. |
 | `pipeline_status` | optional `pid` | The status table of one pipeline or of all pipelines of the workspace (the only place the table appears in the chat). Adds a line when the spec file changed since start. |
-| `pipeline_stop` | `pid`, optional `pause: true` | Stops the pipeline and its step agents. With `pause`, only no new item starts. |
+| `pipeline_stop` | `pid`, optional `pause: true` | Stops the pipeline and its step agents. With `pause`, only no new item starts; the Pause button of the panel does the same without the arbiter. |
 
 When an agent bound to an item reports, the server adds a `[pipeline <id>]` line to the report with the exact `pipeline_advance` call. The arbiter makes that call in the same turn and does not ask you. A report whose agent ended with an error or a stop gets the note to use verdict `failed`.
 
@@ -228,7 +229,7 @@ The budget counts the spend of the step agents and of intake agents when they en
 ## What you see
 
 - **Chat.** The server posts only lines that need you, with no arbiter turn: one `ESCALATE:` line per escalated item (item, step, reason); one `budget: $X of $Y spent (80%)` line, once; one `ESCALATE: budget ... pipeline paused` line, and one line for any other pause the server starts (a cap, a failed spawn); and when the pipeline ends, `pipeline <id> finished: N done, N skipped, N escalated` followed by each escalated item with its reason. Plain moves, and a pause, resume, stop or reload you ask for, post nothing. The pipeline panel updates on every change; `pipeline_status` gives the table.
-- **Pipeline panels.** Each pipeline is a collapsible section of its own, like `Jobs` and `Open items`, titled `Pipeline <name>`. There is no Pipelines tab and no group row. The header summary counts items only, for example `2 in progress · 1 needs you · 1 done · 1 skipped · 1 queued · 5 total` (a part with 0 is left out; `queued` and `total` need a `list` source, and `queued` is 0 once the pipeline ended and never more than a numeric goal can still start; a numeric goal that differs from the total adds `goal N`). It shows no spend. The finished items fold into one line, `2 finished (1 done, 1 skipped)`, or `N done` when none was skipped. A section is open by default; with several pipelines they are all folded until you open them. A finished or stopped pipeline folds itself.
+- **Pipeline panels.** Each pipeline is a collapsible section of its own, like `Jobs` and `Open items`, titled `Pipeline <name>`. There is no Pipelines tab and no group row. The header summary starts with `paused` for a paused pipeline and the `pool N` of an unfinished one (`pool N (draining)` while more items run than the pool allows), then counts items, for example `pool 4 · 2 in progress · 1 needs you · 1 done · 1 skipped · 1 queued · 5 total` (a part with 0 is left out; `queued` and `total` need a `list` source, and `queued` is 0 once the pipeline ended and never more than a numeric goal can still start; a numeric goal that differs from the total adds `goal N`). It shows no spend. The finished items fold into one line, `2 finished (1 done, 1 skipped)`, or `N done` when none was skipped. A section is open by default; with several pipelines they are all folded until you open them. A finished or stopped pipeline folds itself.
 - **One line per item.** An item in flight or escalated (at most 50 per pipeline) is one row drawn like a row of the Jobs panel, with a coloured bar on its left (cyan running, amber needs you or is in line, red when the run it waits on failed) and separate cells: the ticket id (the link to the tracker when the item has an http(s) `link`), the status, which names only the step (`launch`) or, at a watch step, the job source it waits on (`zenml-runs`), as the bar already shows the state; `needs you` for an escalated item and `Run failed` when the run failed, `retry 2/3` from the second attempt on, the run's progress bar and step count (`0/8`), then the agent's id with no label (`launch-3p1n6`, a button that opens it) or the whole run id (a link to the run when the job source gives one, cut with `…` only when the room is short; the run step is in the status tooltip) with the label the job source gave the run beside it (left out when it is empty or repeats the item's title), then the title, dim, which is cut with `…` first, and last the run's elapsed time (`0m 42s` under a minute, `0h 03m` after; the Jobs panel shows its times the same way). The status is never a link. An item without a ticket (no link, and a title that does not start with its id) shows its title in the ticket's place. A title that starts with the id shows the id once. A narrow section (the default 440 px) takes two lines per item, as a job does: ticket, title and time, then the small line with the status, retry, progress and agent or run. An item whose agent a server restart cut off says `Interrupted by a restart`.
 - **Resize the columns.** In a wide section the right edge of every column takes the same drag handle as the Jobs columns: drag to set the width, double-click to reset. The width is kept per panel in the browser.
 - **Reorder the columns.** In a wide section a header row names the columns. Drag a name to another place (a line shows where it lands) and the whole column moves, in every row; Alt+Left or Alt+Right on a focused name moves it one place; double-click a name to restore the default order (double-click only, there is no key). The order is kept per panel in the browser, the Jobs panel has the same header and moves. A column no item fills is 0 wide (unless a width was saved for it), has no name to grab and is skipped by Alt+Arrow. The reason line of an item that needs you spans the whole row, whatever the order. A width is the column's own, it does not change when the column moves to or from the first place.
@@ -247,9 +248,21 @@ The same section in a narrow panel:
 
 ![The same panels 440 px wide: each item takes two lines like a job: ticket, title and time, then the status line](screenshots/pipeline-panel-narrow.png)
 
+## Controls in the panel
+
+![A paused pipeline: amber rule on the head, amber paused, Resume and the pool stepper](screenshots/pipeline-controls.png)
+
+The head of the panel of a running or paused pipeline has two controls. Neither one wakes the arbiter or writes to the chat: the panel shows the result.
+
+- **Pause and Resume.** One button. `Pause` means no new item starts and a serial queue is held; the agents at work keep working. A paused pipeline shows an amber rule on the head and an amber `paused` in the summary, with the reason under the head when the server paused it (a cap, a failed start, the budget). `Resume` starts items again. After a budget pause the pipeline goes on without a limit: the budget is checked only when spend crosses it, so it stops again only when you raise the budget and the spend crosses the new value. A cap or a failed start that is still the case pauses it again at once, with the new reason. A folded panel shows the reason in the summary and in the tooltip of the head. The button stays when the panel is folded.
+- **Pool stepper.** `pool [-] 4 [+]` sets the pool from 1 to 20 while the panel is open. A click changes the shown number at once (dimmed until it is applied) and sends nothing; one request goes out 800 ms after the last click with the final value, and none when that is the value the pipeline already has. A bigger pool starts items at once while the pipeline runs. A smaller pool stops nothing: running agents finish their item, nothing new starts until fewer items than the pool are in flight, and parked agents above the new pool are used up or rotated out. While more items run than the pool allows, the summary says `pool 2 (draining)`. The summary shows `pool N` before the counts, also when the panel is folded.
+- **The pool is yours until the pipeline ends.** The value is stored as a `pipeline_pool` event, so it survives a restart. The spec file is not changed. A `reload` of the file keeps the pool from the stepper, and `pipeline_status` says `pool 2 (set in UI, file says 4)`.
+- **A refused click.** A click on a stale panel (the pipeline ended or was paused by the arbiter a moment ago) shows the server's text in a toast, such as `Could not pause: 409 pipeline demo is paused, not running`. The controls are disabled while a request runs. An ended pipeline has no controls.
+- **No Stop button.** Stopping ends the step agents: ask Jarvis (`pipeline_stop`).
+
 ## Restart and reset
 
-- The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend and status.
+- The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend, status and the pool set in the panel.
 - A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry runs the step again and uses no attempt. An intake agent is restarted the same way with verdict `partial`.
 - A serial step keeps its queue and its block. A running queue with no agent gets one note with `retry: true` for the head item; see [Serial step and queue](#serial-step-and-queue).
 - A watch step whose external status turned final during the restart gets its suggestion line again.
