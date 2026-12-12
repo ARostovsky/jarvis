@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -256,6 +256,15 @@ export function createPipelines(d: PipelineDeps) {
     announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
     return [`reloaded ${st.pid} from ${st.file}`, ...notes].join('\n');
   }
+  // Paused to running again, then refill and dispatch. Shared by pipeline_start {resume} and the panel. Returns the lines for the arbiter. A cap or a failed start that still holds pauses again at once (an ESCALATE line). A budget pause does not: budgetCheck() fires only when spend crosses the limit, so after resume the pipeline runs on until a raised budget is crossed.
+  function resume(st: PipelineState): string[] {
+    if (st.status !== 'paused') throw Object.assign(new Error(`pipeline ${st.pid} is ${st.status}, not paused`), { status: 409 });
+    commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'resumed', at: now() }]);
+    watchStall();
+    const notes = settle(st.pid);
+    announce(st, 'paused', notes.filter((l) => l.startsWith('ESCALATE:')));
+    return [`resumed ${st.pid}`, ...notes];
+  }
   // A line under the status when the spec file differs from the snapshot.
   function drift(st: PipelineState): string {
     if (!st.file || !st.specHash || st.status === 'done' || st.status === 'stopped') return ''; // an ended pipeline never reloads: skip the file read
@@ -321,12 +330,7 @@ export function createPipelines(d: PipelineDeps) {
         if (!a.pid) throw new Error(`${a.resume ? 'resume' : 'reload'} needs the pipeline id (pid)`);
         const st = get(a.pid);
         if (a.reload) return reload(st);
-        if (st.status !== 'paused') throw new Error(`pipeline ${st.pid} is ${st.status}, not paused`);
-        commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'resumed', at: now() }]);
-        watchStall();
-        const notes = settle(st.pid);
-        announce(st, 'paused', notes.filter((l) => l.startsWith('ESCALATE:')));
-        return [`resumed ${st.pid}`, ...notes].join('\n');
+        return resume(st).join('\n');
       }
       if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume or reload with pid');
       const { file, hash, spec } = load(a.spec);
@@ -470,6 +474,30 @@ export function createPipelines(d: PipelineDeps) {
     status(pid?: string): string {
       if (pid) return renderStatus(get(pid)) + drift(get(pid));
       return states.size ? [...states.values()].map((st) => renderStatus(st) + drift(st)).join('\n\n') : 'no pipelines in this workspace';
+    },
+
+    // The panel's controls: the same moves as pipeline_stop {pause} and pipeline_start {resume}, plus the pool size. Errors carry the HTTP status.
+    pause(pid: string): string {
+      const st = get(pid);
+      if (st.status !== 'running') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}, not running`), { status: 409 });
+      commit([{ type: 'pipeline_stopped', pid, reason: 'paused', at: now() }]);
+      return `paused ${pid}`;
+    },
+    resume(pid: string): { status: PipelineState['status']; note?: string } {
+      const st = get(pid);
+      resume(st);
+      return { status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }) };
+    },
+    // Sets the pool size as an override of the spec file. Running agents are never stopped: a smaller pool only starts nothing new until the items in flight fall below it. A bigger pool starts items at once.
+    setPool(pid: string, n: unknown): { pool: number } {
+      const st = get(pid);
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_POOL) throw Object.assign(new Error(`pool must be a whole number from 1 to ${MAX_POOL}`), { status: 400 });
+      if (st.status === 'done' || st.status === 'stopped') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}`), { status: 409 });
+      if (n === st.spec.pool) return { pool: n };
+      const was = st.status;
+      commit([{ type: 'pipeline_pool', pid, pool: n, at: now() }]);
+      if (was === 'running') announce(st, was, settle(pid).filter((l) => l.startsWith('ESCALATE:')));
+      return { pool: n };
     },
 
     stop(pid: string, pause?: boolean): string {

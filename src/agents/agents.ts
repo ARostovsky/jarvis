@@ -997,8 +997,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The git project of the workspace, when it is a repo: item worktrees, the integration branch and the collect step work there. Without one, workdir item steps run as any agent does.
   const projectRepo = () => (meta.project && existsSync(join(meta.project, '.git')) ? resolve(meta.project) : undefined);
   // One panel per pipeline, never logged: restore() rebuilds the state from the pipeline events and this publishes it. A panel of a pipeline that left the list goes.
+  const pipelinePanels = new Set<string>(); // panel ids that already have an action handler
   const publishPipelines = () => {
     const views = pipelines.views((id) => restartCut.has(id) && agents.get(id)?.status === 'idle'), keep = new Set(views.map((v) => v.panelId));
+    for (const v of views) if (!pipelinePanels.has(v.panelId)) { // the panel's buttons: no turn for the arbiter, the panel update shows the result
+      pipelinePanels.add(v.panelId);
+      panels.onPanelAction(v.panelId, (action: string, args: any) => {
+        const pid = v.panelId.slice('pipeline:'.length);
+        if (action === 'pause') return pipelines.pause(pid);
+        if (action === 'resume') return pipelines.resume(pid);
+        if (action === 'pool') return pipelines.setPool(pid, args?.pool);
+        throw Object.assign(new Error(`unknown pipeline action "${action}"`), { status: 400 });
+      });
+    }
     for (const v of views) panels.setPanel({ panelId: v.panelId, kind: 'pipeline', title: v.title, data: v.data, ...(v.badge && { badge: v.badge }) }, null);
     for (const p of panels.panels()) if (p.panelId.startsWith('pipeline:') && !keep.has(p.panelId)) panels.removePanel(p.panelId);
   };

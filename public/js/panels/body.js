@@ -15,7 +15,7 @@ const statusSig = (s) => s && [s.ok, s.error, s.at && fmtTs(s.at), s.detail?.map
 function sumParts(sum) {
   return sum.split(' · ').flatMap((t, i) => {
     const m = /^(\d+)( running| failed| open)(.*)$/.exec(t), n = m?.[2].trim();
-    return [i ? ' · ' : null, !m ? t : n === 'failed' ? h('span', 'sc-failed', t) : [h('span', `sc-${n}`, m[1]), m[2] + m[3]]].flat();
+    return [i ? ' · ' : null, t === 'paused' ? h('span', 'sc-open', t) : !m ? t : n === 'failed' ? h('span', 'sc-failed', t) : [h('span', `sc-${n}`, m[1]), m[2] + m[3]]].flat();
   });
 }
 // Drag the bottom edge to set the body height (one row .. 60% of the window); double-click returns to content height. Kept per panel with the other panel prefs.
@@ -58,12 +58,13 @@ function updateBlock(p, ui) {
   }
   const fk = p.el.contains(document.activeElement) ? document.activeElement.dataset?.fk : null, top = p.body.scrollTop;
   p.el.classList.toggle('collapsed', collapsed);
+  if (p.panel.kind === 'pipeline') p.el.dataset.status = data.status; // CSS hook: the paused look
   p.el.classList.toggle('stale', !!kind.stale?.(data, status));
   p.body.setAttribute('aria-label', title);
   const act = (action, args) => post('/panels/action', { panelId, action, ...args });
   const ctx = { panelId, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => { p.sig = ''; renderPanels(); } };
   const sum = kind.summary(data, status), meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', h('i', 'chev'), h('span', 'pn-title', title), sum && h('span', 'pn-sep', '·'), h('span', 'pn-sum', ...sumParts(sum)), !collapsed && meta && h('span', 'pn-meta', meta));
-  tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = sum;
+  tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = kind.tip?.(data, sum) ?? sum;
   tog.setAttribute('aria-expanded', String(!collapsed)); tog.setAttribute('aria-controls', p.body.id);
   tog.onclick = () => { setPanelUi(panelId, { collapsed: !collapsed }); ctx.rerender(); };
   p.head.replaceChildren(tog, ...(kind.buttons?.(data, status, act, ctx) ?? []));

@@ -1527,3 +1527,71 @@ test('system_prompt: a working agent that ends after a reload changed the step i
   ok.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
   assert.deepEqual([ok.released().length, ok.moves()[0].parked], [0, true], 'unchanged step: parks');
 });
+
+test('panel controls: pause and resume are refused in the wrong state with 409, say nothing in chat and survive restore()', () => {
+  const { p, make, log, notices } = setup();
+  p.start({ spec: write() });
+  assert.throws(() => p.resume('demo'), { status: 409, message: /not paused/ });
+  p.pause('demo');
+  assert.throws(() => p.pause('demo'), { status: 409, message: /paused, not running/ });
+  assert.equal(p.resume('demo').status, 'running');
+  p.pause('demo');
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.equal(again.resume('demo').status, 'running');
+  p.stop('demo');
+  assert.throws(() => p.pause('demo'), { status: 409 });
+  assert.deepEqual(notices, []);
+});
+
+test('panel controls: resume that cannot start an item pauses again at once and returns the note', () => {
+  let fail = false, n = 0;
+  const { p } = setup({ spawn: () => { if (fail) throw new Error('no worktree'); return `z${++n}`; } });
+  p.start({ spec: write() });
+  p.pause('demo');
+  p.setPool('demo', 3);
+  fail = true;
+  const r = p.resume('demo');
+  assert.equal(r.status, 'paused');
+  assert.match(r.note ?? '', /could not start item i3: no worktree/);
+  fail = false;
+  assert.equal(p.resume('demo').status, 'running');
+});
+
+test('panel controls: setPool validates, grows at once while running, waits while paused, shrinks without stopping an agent and survives restore()', () => {
+  const { p, make, log, spawned, stopped } = setup();
+  p.start({ spec: write() });
+  assert.equal(spawned.length, 2);
+  for (const bad of [0, 21, 2.5, NaN, '3', null, undefined]) assert.throws(() => p.setPool('demo', bad), { status: 400 }, String(bad));
+  assert.throws(() => p.setPool('nope', 3), /no pipeline/);
+  assert.deepEqual(p.setPool('demo', 2), { pool: 2 });
+  assert.equal(log.filter((e) => e.type === 'pipeline_pool').length, 0, 'the same value logs nothing');
+  p.setPool('demo', 3);
+  assert.equal(spawned.length, 3, 'a bigger pool starts the missing item now');
+  p.setPool('demo', 1);
+  assert.equal(spawned.length, 3);
+  assert.deepEqual(stopped, [], 'a smaller pool stops no agent');
+  p.pause('demo');
+  p.setPool('demo', 3);
+  assert.equal(spawned.length, 3, 'a paused pipeline starts nothing');
+  p.resume('demo');
+  p.pause('demo');
+  p.setPool('demo', 2);
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.match(again.status('demo'), /\[paused\]/);
+  assert.equal(again.views()[0].data.pool, 2);
+  p.stop('demo');
+  assert.throws(() => p.setPool('demo', 4), { status: 409 });
+});
+
+test('panel controls: a file reload keeps the pool set in the panel and status shows both values', () => {
+  const { p } = setup();
+  const f = write();
+  p.start({ spec: f });
+  p.setPool('demo', 1);
+  writeFileSync(f, SPEC.replace('pool: 2', 'pool: 3\n# changed'));
+  p.start({ pid: 'demo', reload: true });
+  assert.equal(p.views()[0].data.pool, 1);
+  assert.match(p.status('demo'), /pool 1 \(set in UI, file says 3\)/);
+});

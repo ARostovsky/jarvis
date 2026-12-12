@@ -826,7 +826,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 20, goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -1334,4 +1334,25 @@ test('system_prompt: kept byte-for-byte, placeholders are errors at line:col, ot
   assert.match((() => { try { parse(withSp('"{{max}}"'), '/n/p.yaml'); } catch (e) { return (e as PipelineSpecError).errors[0]; } return ''; })(), /^\/n\/p\.yaml:\d+:\d+: steps\.a\.system_prompt: is static: put variable data into prompt$/);
   assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'kind: watch\n    status_source: ci\n    system_prompt: x'))), /a watch step has no prompt, system_prompt or agent/);
   assert.ok(specFields().includes('steps.<step>.system_prompt'));
+});
+
+test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a reload keeps it and status names the file value', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}\ngoal: {done: all}\npool: 2'));
+  assert.equal(p.st.counts.inFlight, 2);
+  assert.equal(panelViews([p.st])[0].data.pool, 2);
+  assert.equal(panelViews([p.st])[0].data.poolMax, 20);
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 4, at: 2000 }]);
+  assert.equal(p.st.spec.pool, 4);
+  const grown = refill(p.st, 2001).events;
+  assert.deepEqual(grown.map((e) => e.type), ['pipeline_item_added', 'pipeline_item_added']);
+  p.emit(grown);
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 1, at: 2002 }]);
+  assert.deepEqual(refill(p.st, 2003).events, [], 'a shrink starts nothing and stops nothing');
+  assert.equal(p.st.counts.inFlight, 4);
+  assert.match(renderStatus(p.st), /pool 1 \(set in UI, file says 2\)/);
+  const file = parse(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}\ngoal: {done: all}\npool: 3'));
+  p.emit([{ type: 'pipeline_reloaded', pid: 't', spec: file, specHash: 'h', at: 2004 }]);
+  assert.equal(p.st.spec.pool, 1, 'the pool set in the panel wins over the reloaded file');
+  assert.match(renderStatus(p.st), /pool 1 \(set in UI, file says 3\)/);
+  assert.deepEqual(reduce(p.events).spec.pool, 1);
 });

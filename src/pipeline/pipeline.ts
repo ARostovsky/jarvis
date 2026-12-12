@@ -160,6 +160,7 @@ export type PipelineEvent =
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
   | { type: 'pipeline_dispatched'; pid: string; item: string; step: string; agent: string; at: number } // a queued item at a serial step got its agent: no attempt, no history, its place in the queue is kept
   | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
+  | { type: 'pipeline_pool'; pid: string; pool: number; at: number } // the user set the pool size in the panel: it overrides the spec file's value until the pipeline ends
   | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
 
 export type ItemState = {
@@ -168,7 +169,7 @@ export type ItemState = {
   history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
 };
 export type PipelineState = {
-  pid: string; spec: Spec; file?: string; specHash?: string; /* the spec file and the hash of its text when the snapshot was taken */ status: 'running' | 'paused' | 'done' | 'stopped'; pauseNote?: string; sourceExhausted: boolean; intake?: string; /* the intake agent of an agent source while it works */
+  pid: string; spec: Spec; file?: string; specHash?: string; /* the spec file and the hash of its text when the snapshot was taken */ status: 'running' | 'paused' | 'done' | 'stopped'; pauseNote?: string; poolSet?: number; /* pool set in the panel; a reload keeps it */ poolFile?: number; /* the file's pool while poolSet differs */ sourceExhausted: boolean; intake?: string; /* the intake agent of an agent source while it works */
   counts: { done: number; skipped: number; escalated: number; inFlight: number; n: number };
   spendUsd: number;
   progressAt: number; // when the pipeline started or an item last reached done
@@ -256,7 +257,14 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
   }
   if (!st) throw new Error(`${ev.type} before pipeline_started`);
   const c = st.counts;
-  if (ev.type === 'pipeline_reloaded') { st.spec = ev.spec; st.specHash = ev.specHash; }
+  if (ev.type === 'pipeline_reloaded') {
+    st.spec = st.poolSet === undefined ? ev.spec : { ...ev.spec, pool: st.poolSet }; // the pool set in the panel wins over the file
+    if (st.poolSet !== undefined) st.poolFile = ev.spec.pool;
+    st.specHash = ev.specHash;
+  } else if (ev.type === 'pipeline_pool') {
+    st.poolFile ??= st.spec.pool;
+    st.spec = { ...st.spec, pool: ev.pool }; st.poolSet = ev.pool;
+  }
   else if (ev.type === 'pipeline_item_added') {
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
     setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, entered: ++st.entries, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
@@ -556,7 +564,7 @@ export type PanelItem = {
   link?: string; agent?: string; queued?: true; blockedBy?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
 };
 export type PipelinePanel = {
-  pid: string; status: PipelineState['status']; note?: string; goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
+  pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
 };
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
@@ -597,7 +605,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
     const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });
@@ -611,8 +619,9 @@ export function renderStatus(st: PipelineState): string {
   const c = st.counts, limit = st.spec.budget_usd;
   const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
   const retries = all.filter((i) => retrying(st, i)).length;
+  const pool = st.poolSet !== undefined && st.poolFile !== undefined && st.poolFile !== st.poolSet ? `, pool ${st.spec.pool} (set in UI, file says ${st.poolFile})` : '';
   const mark = st.status === 'running' ? '' : ` [${st.status}${st.pauseNote ? `: ${st.pauseNote}` : ''}]`;
-  const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retries}, escalated ${c.escalated}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
+  const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retries}, escalated ${c.escalated}${pool}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
   const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated'), shown = active.slice(0, MAX_ROWS);
   const fin = st.finished.slice(st.finished.length - Math.min(FINISHED_ROWS, MAX_ROWS - shown.length)).reverse().map((id) => st.items[id]);
   const link = (i: ItemState) => (i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
