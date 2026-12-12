@@ -1564,8 +1564,12 @@ test('panel controls: setPool validates, grows at once while running, waits whil
   const { p, make, log, spawned, stopped } = setup();
   p.start({ spec: write() });
   assert.equal(spawned.length, 2);
-  for (const bad of [0, 21, 2.5, NaN, '3', null, undefined]) assert.throws(() => p.setPool('demo', bad), { status: 400 }, String(bad));
+  for (const bad of [0, 51, 2.5, NaN, '3', null, undefined]) assert.throws(() => p.setPool('demo', bad), { status: 400 }, String(bad));
   assert.throws(() => p.setPool('nope', 3), /no pipeline/);
+  process.env.JARVIS_PIPELINE_MAX_POOL = '3';
+  try {
+    assert.throws(() => p.setPool('demo', 4), { status: 400 });
+  } finally { delete process.env.JARVIS_PIPELINE_MAX_POOL; }
   assert.deepEqual(p.setPool('demo', 2), { pool: 2 });
   assert.equal(log.filter((e) => e.type === 'pipeline_pool').length, 0, 'the same value logs nothing');
   p.setPool('demo', 3);

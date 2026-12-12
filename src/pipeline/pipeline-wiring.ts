@@ -5,7 +5,7 @@ import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -576,7 +576,7 @@ export function createPipelines(d: PipelineDeps) {
     // Sets the pool size as an override of the spec file. Running agents are never stopped: a smaller pool only starts nothing new until the items in flight fall below it. A bigger pool starts items at once.
     setPool(pid: string, n: unknown): { pool: number } {
       const st = get(pid);
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_POOL) throw Object.assign(new Error(`pool must be a whole number from 1 to ${MAX_POOL}`), { status: 400 });
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > maxPool()) throw Object.assign(new Error(`pool must be a whole number from 1 to ${maxPool()}`), { status: 400 });
       if (st.status === 'done' || st.status === 'stopped') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}`), { status: 409 });
       if (n === st.spec.pool) return { pool: n };
       if (n > st.spec.pool && d.checks) for (const [name, c] of Object.entries(st.spec.checks ?? {})) { // more items at once need more ids of the status source

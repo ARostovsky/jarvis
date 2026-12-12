@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -106,7 +106,24 @@ test('validation: caps (steps, prompt, pool, description) and list source shape'
   const many = 'start: s0\nsteps:\n' + Array.from({ length: 31 }, (_, i) => `  s${i}: {prompt: p, on: {verified: done}}`).join('\n') + '\n';
   assert.match(errs(spec(undefined, many)), /at most 30 steps/);
   assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', `prompt: "${'x'.repeat(8001)}"`))), /steps\.a\.prompt/);
-  assert.match(errs(spec().replace('pool: 2', 'pool: 21')), /pool/);
+  assert.match(errs(spec().replace('pool: 2', 'pool: 51')), /pool must be at most 50/);
+  process.env.JARVIS_PIPELINE_MAX_POOL = '7';
+  try {
+    assert.match(errs(spec().replace('pool: 2', 'pool: 8')), /pool must be at most 7/);
+    assert.equal(parse(spec().replace('pool: 2', 'pool: 7')).pool, 7);
+    assert.equal(maxPool(), 7);
+  } finally { delete process.env.JARVIS_PIPELINE_MAX_POOL; }
+  assert.equal(maxPool(), 50);
+  const warn = console.warn, warned: string[] = [];
+  console.warn = (m: string) => { warned.push(m); };
+  try {
+    for (const bad of ['abc', '0', '2.5', '-1', '']) {
+      process.env.JARVIS_PIPELINE_MAX_POOL = bad;
+      assert.equal(maxPool(), 50, JSON.stringify(bad));
+      assert.equal(maxPool(), 50, JSON.stringify(bad));
+    }
+  } finally { console.warn = warn; delete process.env.JARVIS_PIPELINE_MAX_POOL; }
+  assert.equal(warned.length, 4, 'one warning per distinct bad value, none for an empty one');
   assert.match(errs(spec().replace('pool: 2', 'pool: 0')), /pool/);
   assert.match(errs(spec().replace('version: 1', `version: 1\ndescription: ${'d'.repeat(201)}`)), /description/);
   assert.match(errs(spec('source: {kind: list}\ngoal: {done: all}\npool: 1')), /exactly one of items or file/);
@@ -826,7 +843,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 20, goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -1340,7 +1357,7 @@ test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}\ngoal: {done: all}\npool: 2'));
   assert.equal(p.st.counts.inFlight, 2);
   assert.equal(panelViews([p.st])[0].data.pool, 2);
-  assert.equal(panelViews([p.st])[0].data.poolMax, 20);
+  assert.equal(panelViews([p.st])[0].data.poolMax, 50);
   p.emit([{ type: 'pipeline_pool', pid: 't', pool: 4, at: 2000 }]);
   assert.equal(p.st.spec.pool, 4);
   const grown = refill(p.st, 2001).events;

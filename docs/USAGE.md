@@ -174,6 +174,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_OPEN_ITEMS` | `1` | `0` turns off the Open items panel and its prompt text |
 | `JARVIS_PIPELINES` | `1` | `0` turns off pipelines: no pipeline tools or prompt text for Jarvis ([PIPELINES.md](PIPELINES.md#settings)) |
 | `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout of each git call of a pipeline's collect and branch steps |
+| `JARVIS_PIPELINE_MAX_POOL` | `50` | Largest pool of a pipeline (spec `pool`, panel stepper, `pool` action): a whole number >= 1, read at each validation; an invalid value warns and uses 50 |
 | `JARVIS_AGENT_MAX_TURNS` | `1000` | Turn limit of each coding-agent session; `0` = none ([HARNESS.md](HARNESS.md#session-limits)) |
 | `JARVIS_AGENT_MAX_BUDGET_USD` | `50` | Spend limit of each coding-agent session, counted over the whole session; `0` = none |
 | `JARVIS_VERIFY_GATE` | unset | JSON object from repo path to a shell command that runs when an agent reports `VERDICT: verified` ([HARNESS.md](HARNESS.md#gate)); overrides `<notes>/gate` |

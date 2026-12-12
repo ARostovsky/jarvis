@@ -58,7 +58,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `source.title` | `counter`, optional | Title of each item. `{{n}}` is its number. Default `<pid> {{n}}`. The item id is `<pid>-<n>`, where `<pid>` is the id of the pipeline: a second start of `cnt` is `cnt-2` and its items are `cnt-2-1`, `cnt-2-2`. |
 | `goal` | required | Holds `done`. |
 | `goal.done` | required | A number of at least 1, or `all` (the source ends and no item is in progress). A `counter` source needs a number. |
-| `pool` | required | Items in flight, 1 to 20. The pool stepper in the panel overrides it for a running pipeline; see [Controls in the panel](#controls-in-the-panel). |
+| `pool` | required | Items in flight, 1 to 50 (`JARVIS_PIPELINE_MAX_POOL`). The pool stepper in the panel overrides it for a running pipeline; see [Controls in the panel](#controls-in-the-panel). |
 | `branch` | `hatari/{{item.slug}}` | Work branch of each item. Must start with `hatari/`, contain `{{item.slug}}` and use only a-z 0-9 / _ . - besides it. |
 | `base` | `main` | The branch the work starts from and the collect step excludes. |
 | `reports_dir` | optional | Absolute path (a-z A-Z 0-9 _ . / -, no `..`) for step reports. Default: a folder Jarvis makes for the pipeline. |
@@ -309,7 +309,7 @@ The same section in a narrow panel:
 The head of the panel of a running or paused pipeline has two controls. Neither one wakes the arbiter or writes to the chat: the panel shows the result.
 
 - **Pause and Resume.** One button. `Pause` means no new item starts and a serial queue is held; the agents at work keep working. A paused pipeline shows an amber rule on the head and an amber `paused` in the summary, with the reason under the head when the server paused it (a cap, a failed start, the budget). `Resume` starts items again. After a budget pause the pipeline goes on without a limit: the budget is checked only when spend crosses it, so it stops again only when you raise the budget and the spend crosses the new value. A cap or a failed start that is still the case pauses it again at once, with the new reason. A folded panel shows the reason in the summary and in the tooltip of the head. The button stays when the panel is folded.
-- **Pool stepper.** `pool [-] 4 [+]` sets the pool from 1 to 20 while the panel is open. A click changes the shown number at once (dimmed until it is applied) and sends nothing; one request goes out 800 ms after the last click with the final value, and none when that is the value the pipeline already has. A bigger pool starts items at once while the pipeline runs. A smaller pool stops nothing: running agents finish their item, nothing new starts until fewer items than the pool are in flight, and parked agents above the new pool are used up or rotated out. While more items run than the pool allows, the summary says `pool 2 (draining)`. The summary shows `pool N` before the counts, also when the panel is folded.
+- **Pool stepper.** `pool [-] 4 [+]` sets the pool from 1 to the maximum (50 unless `JARVIS_PIPELINE_MAX_POOL` says otherwise) while the panel is open. A click changes the shown number at once (dimmed until it is applied) and sends nothing; one request goes out 800 ms after the last click with the final value, and none when that is the value the pipeline already has. A bigger pool starts items at once while the pipeline runs. A smaller pool stops nothing: running agents finish their item, nothing new starts until fewer items than the pool are in flight, and parked agents above the new pool are used up or rotated out. While more items run than the pool allows, the summary says `pool 2 (draining)`. The summary shows `pool N` before the counts, also when the panel is folded.
 - **The pool is yours until the pipeline ends.** The value is stored as a `pipeline_pool` event, so it survives a restart. The spec file is not changed. A `reload` of the file keeps the pool from the stepper, and `pipeline_status` says `pool 2 (set in UI, file says 4)`.
 - **A refused click.** A click on a stale panel (the pipeline ended or was paused by the arbiter a moment ago) shows the server's text in a toast, such as `Could not pause: 409 pipeline demo is paused, not running`. The controls are disabled while a request runs. An ended pipeline has no controls.
 - **No Stop button.** Stopping ends the step agents: ask Jarvis (`pipeline_stop`).
@@ -328,6 +328,7 @@ The head of the panel of a running or paused pipeline has two controls. Neither 
 | Variable | Default | Effect |
 |---|---|---|
 | `JARVIS_PIPELINES` | `1` | `0` turns pipelines off: no pipeline tools and no prompt text for the arbiter. |
+| `JARVIS_PIPELINE_MAX_POOL` | `50` | Largest pool of a pipeline (spec `pool`, panel stepper, `pool` action): a whole number >= 1, read at each validation; an invalid value warns once and uses 50. Lowering it does not shrink the pool of a pipeline that already runs |
 | `JARVIS_GIT_TIMEOUT_MS` | `120000` | Timeout in milliseconds of each git call of the collect and branch steps. |
 
 ## Write your own pipeline

@@ -64,7 +64,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `source.title` | `counter` source, optional: the title of each item, `{{n}}` is its number; the item id is `<pipeline>-<n>` |
 | `goal` | required |
 | `goal.done` | required: a number >= 1, or `all` (the source ends and the pool is empty). `all` needs a source that ends: not a `counter` |
-| `pool` | required, items in flight, 1 to 20 |
+| `pool` | required, items in flight, 1 to 50 (`JARVIS_PIPELINE_MAX_POOL`) |
 | `branch` | optional, default `hatari/{{item.slug}}`: the work branch of each item. Must start with `hatari/`, contain `{{item.slug}}`, and use only a-z 0-9 / _ . - besides it |
 | `base` | optional, default `main`: the branch that new work starts from |
 | `reports_dir` | optional absolute path (a-z A-Z 0-9 _ . / -, no `..`) for the reports of the step agents |

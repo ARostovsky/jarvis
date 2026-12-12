@@ -31,7 +31,7 @@ test('panel actions: pause, resume and pool change the panel data, refuse a bad 
   await open(page, name);
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: specFile('ctl', SPEC(2)) })).toContain('started ctl');
-  expect(await data(page, ws)).toMatchObject({ status: 'running', pool: 2, poolMax: 20 });
+  expect(await data(page, ws)).toMatchObject({ status: 'running', pool: 2, poolMax: 50 });
   const texts = arbiterTexts(ws), log = events(ws).length;
   expect((await act(page, ws, 'pause')).status()).toBe(200);
   expect((await data(page, ws)).status).toBe('paused');
@@ -39,7 +39,7 @@ test('panel actions: pause, resume and pool change the panel data, refuse a bad 
   expect((await act(page, ws, 'pool', { pool: 3 })).status()).toBe(200);
   expect((await data(page, ws)).pool).toBe(3);
   expect(events(ws).filter((e) => e.type === 'pipeline_item_added')).toHaveLength(2); // paused: the bigger pool starts nothing
-  for (const bad of [0, 21, 2.5, '3', null]) expect((await act(page, ws, 'pool', { pool: bad })).status(), String(bad)).toBe(400);
+  for (const bad of [0, 51, 2.5, '3', null]) expect((await act(page, ws, 'pool', { pool: bad })).status(), String(bad)).toBe(400);
   expect((await act(page, ws, 'bogus')).status()).toBe(400);
   expect((await act(page, ws, 'resume')).status()).toBe(200);
   expect((await data(page, ws)).status).toBe('running');
@@ -52,7 +52,7 @@ test('panel actions: pause, resume and pool change the panel data, refuse a bad 
   expect((await act(page, ws, 'pool', { pool: 2 })).status()).toBe(409);
 });
 
-test('the controls: Pause holds the line, Resume continues, the stepper grows and shrinks the pool and stops at 1 and 20', async ({ page }) => {
+test('the controls: Pause holds the line, Resume continues, the stepper grows and shrinks the pool and stops at 1 and 50', async ({ page }) => {
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
@@ -111,14 +111,14 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await applied();
   expect(poolEvents()).toEqual([3, 6, 1]);
   // the maximum
-  await act(page, ws, 'pool', { pool: 20 });
+  await act(page, ws, 'pool', { pool: 50 });
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
-  await expect(b.getByRole('button', { name: 'Pool: increase' })).toHaveAttribute('title', 'At the maximum (20)');
+  await expect(b.getByRole('button', { name: 'Pool: increase' })).toHaveAttribute('title', 'At the maximum (50)');
   // folded: Pause stays, the stepper goes, the summary keeps the pool
   await b.locator('.pn-tog').click();
   await expect(b.locator('.pn-step')).toHaveCount(0);
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeVisible();
-  await expect(sum).toContainText('pool 20');
+  await expect(sum).toContainText('pool 50');
   await b.locator('.pn-tog').click();
   // ended: no controls, no pool in the summary
   await call('pipeline_stop', { pid: 'ctl' });

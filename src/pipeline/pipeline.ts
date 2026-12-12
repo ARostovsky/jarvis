@@ -3,7 +3,17 @@ import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { FormatVersionError, formats, readVersion } from '../formats.ts';
 
-export const MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_POOL = 20, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5;
+// Largest pool a spec or the panel may set: JARVIS_PIPELINE_MAX_POOL (positive whole number, default 50). Read at each call, so a change applies to the next validation.
+const warnedPool = new Set<string>();
+export function maxPool(): number {
+  const v = process.env.JARVIS_PIPELINE_MAX_POOL;
+  if (v === undefined || v.trim() === '') return 50;
+  const n = Number(v);
+  if (Number.isInteger(n) && n >= 1) return n;
+  if (!warnedPool.has(v)) { warnedPool.add(v); console.warn(`JARVIS_PIPELINE_MAX_POOL=${JSON.stringify(v)} is not a whole number >= 1: using 50`); }
+  return 50;
+}
+export const MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5;
 const TERMINALS = ['done', 'skip', 'escalate'] as const;
 const DEFAULT_MAX_ATTEMPTS = 2;
 
@@ -67,7 +77,7 @@ const specSchema = z.strictObject({
   description: z.string().max(200).optional(),
   source: sourceSchema,
   goal: z.strictObject({ done: z.union([z.number().int().min(1), z.literal('all')]) }),
-  pool: z.number().int().min(1).max(MAX_POOL),
+  pool: z.number().int().min(1).superRefine((n, ctx) => { if (n > maxPool()) ctx.addIssue({ code: 'custom', message: `pool must be at most ${maxPool()}` }); }),
   branch: z.string().min(1).max(200).default('hatari/{{item.slug}}'),
   base: baseName.default('main'),
   reports_dir: absPath.optional(),
@@ -607,7 +617,7 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
 export const PIPELINE_SOURCE = '@pipelines';
 export const itemKey = (pid: string, item: string) => `${PIPELINE_SOURCE}:${pid}/${item}`;
 export const panelId = (pid: string) => `pipeline:${pid}`;
-const PANEL_ACTIVE = 50, PANEL_FINISHED = 10, PANEL_ENDED = 5; // items shown per pipeline: in flight or escalated, and the last finished ones; and how many ended pipelines keep their panel (the last ones started)
+const PANEL_ACTIVE = () => Math.max(50, maxPool()), PANEL_FINISHED = 10, PANEL_ENDED = 5; // items shown per pipeline: in flight or escalated, and the last finished ones; and how many ended pipelines keep their panel (the last ones started)
 const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.test(l) && /^https?:\/\/\S/i.test(l) ? l : undefined);
 
 export type PanelItem = {
@@ -662,11 +672,11 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
         ...(checks.length && { checks }),
       };
     };
-    const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE).map(line);
+    const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE()).map(line);
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
     const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(st.startedVersion < formats().spec.current && { specVersion: { started: st.startedVersion, current: formats().spec.current } }), ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: maxPool(), goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(st.startedVersion < formats().spec.current && { specVersion: { started: st.startedVersion, current: formats().spec.current } }), ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });
