@@ -6,7 +6,12 @@
   stroke-dasharray: 2 5;
   opacity: .9;
 }
+#orbit .orb-arc.hint {
+  opacity: .4; /* no pins yet: a faint mark of where to point */
+}
 #orbit .sat {
+  opacity: .4; /* dimmed at rest on purpose: the label is about 2.7:1 against the background, below WCAG AA (4.5:1); the zone lights it up */
+  transition: opacity .15s;
   cursor: pointer;
   touch-action: none;
 }
@@ -17,6 +22,10 @@
   fill: var(--bg);
   stroke: var(--cyan);
   stroke-width: 1.5;
+}
+#orbit .dot,
+#orbit .lead {
+  opacity: .6; /* lines and dots sit below the labels at rest */
 }
 #orbit .lead {
   stroke: var(--cyan-dim);
@@ -48,13 +57,27 @@
 #orbit .zone-bg {
   fill: transparent;
 }
-#orbit .add {
+#orbit .sat.add {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-fast);
 }
-#orbit .zone:hover .add,
-#orbit .zone:focus-within .add {
+#orbit .col:hover .sat,
+#orbit .col:focus-within .sat,
+#orbit .col:hover .dot,
+#orbit .col:focus-within .dot,
+#orbit .col:hover .lead,
+#orbit .col:focus-within .lead {
+  opacity: 1;
+}
+#orbit .col:hover .sat:hover .lbl {
+  fill: var(--text);
+}
+#orbit .col:hover .sat:hover .plate {
+  filter: url(#glow);
+}
+#orbit .col:hover .add,
+#orbit .col:focus-within .add {
   opacity: 1;
   pointer-events: auto;
 }
@@ -86,12 +109,20 @@
   filter: url(#glow);
   animation: flow .6s linear infinite reverse;
 }
-#orbit .sat[aria-busy="true"] {
-  opacity: .5;
+#orbit .sat[aria-busy="true"],
+#orbit .col:hover .sat[aria-busy="true"] {
+  opacity: .25; /* below the rest level (.4) and the lit level (1), and pulsing, so it shows in both states */
   cursor: wait;
+  animation: busy .8s ease-in-out infinite alternate;
+}
+@keyframes busy {
+  to {
+    opacity: .1;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  #orbit .beam {
+  #orbit .beam,
+  #orbit .sat[aria-busy="true"] {
     animation: none;
   }
 }

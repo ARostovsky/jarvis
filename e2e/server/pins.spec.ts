@@ -7,7 +7,7 @@ import { test, expect, createWs, open, post, events, say, uniq, addFakeAgent, ty
 
 const arbiter = (page: Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
 const tag = (page: Page, text: string) => page.locator('#orbit .sat:not(.add)').filter({ hasText: text.toUpperCase() });
-const addTag = async (page: Page) => { await page.locator('#orbit .zone-bg').first().hover({ position: { x: 2, y: 2 } }); return page.locator('#orbit .sat.add'); }; // the "+ PIN" tag shows only while the pointer is in the pins zone
+const addTag = async (page: Page) => { await page.locator('#orbit .col:has(.add) .zone-bg').first().hover({ position: { x: 2, y: 2 } }); return page.locator('#orbit .sat.add'); }; // the "+ PIN" tag shows only while the pointer is in the pins zone
 const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string }[]> => (await (await page.request.get(`/pins?ws=${ws}`)).json()).pins;
 const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/pins/add', { ws, text, label })).json()).id as string;
 const sentTo = (ws: string, to: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'user' && e.to === to).map((e) => e.text);
@@ -25,6 +25,7 @@ async function openArbiter(page: Page, project = projectDir()) {
 test('add through the dialog, click sends the text, a multi-line pin arrives intact, the draft stays', async ({ page }) => {
   const { ws } = await openArbiter(page);
   const word = uniq('w'), multi = `echo\n${word} one\n${word} two`;
+  await expect(page.locator('#orbit .orb-arc.hint')).toHaveCount(1); // no pins yet: a faint arc marks the zone, + PIN is not shown
   await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '0'); // hidden at rest
   await addTag(page);
   await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '1'); // shown while the pointer is in the zone
@@ -164,6 +165,12 @@ test('tags keep their places when agents come and go, and after a reload; the ri
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
+  await page.mouse.move(2, 2);
+  const first = page.locator('#orbit .sat:not(.add)').first();
+  await expect(first).toHaveCSS('opacity', '0.4'); // dimmed at rest ...
+  await first.hover();
+  await expect(first).toHaveCSS('opacity', '1'); // ... lit while the pointer is in its zone
+  await page.mouse.move(2, 2);
   const base = await slots(page), rel = await around(page);
   const x = (id: string) => base[id][0];
   expect(ids.slice(0, 4).every((id) => x(id) > 0) && ids.slice(4).every((id) => x(id) < 0)).toBe(true);
