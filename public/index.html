@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="/css/pipeline.css">
 <link rel="stylesheet" href="/css/jobsources.css">
 <link rel="stylesheet" href="/css/connections.css">
+<link rel="stylesheet" href="/css/pins.css">
 </head>
 <body>
 <div id="grid"></div>
@@ -82,6 +83,15 @@
     <p class="note" id="ceilNote"></p>
     <label for="ceilVal">CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="ceilVal" inputmode="decimal" autocomplete="off" aria-describedby="ceilErr">
     <p class="err" id="ceilErr" role="alert" hidden></p>
+    <p class="dlg-actions"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
+  </form>
+</dialog>
+<dialog id="pinDlg">
+  <h3 class="dlg-title" id="pinTitle">NEW PIN</h3>
+  <form method="dialog" id="pinForm">
+    <label for="pinText">TEXT<span class="hint">sent as written, line breaks included</span></label><textarea id="pinText" rows="4" maxlength="4000" aria-describedby="pinErr"></textarea>
+    <label for="pinLabel">LABEL<span class="hint">optional, shown on the tag instead of the text</span></label><input id="pinLabel" maxlength="40" autocomplete="off">
+    <p class="err" id="pinErr" role="alert" hidden></p>
     <p class="dlg-actions"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
   </form>
 </dialog>

@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
+import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -36,9 +37,11 @@ function asset(pathname: string): { file: string; type: string; etag: string } |
   return { file, type: ASSET_TYPES[extname(file)], etag: `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"` };
 }
 
-async function body(req: IncomingMessage): Promise<any> {
-  let s = '';
-  for await (const chunk of req) s += chunk;
+const MAX_PINS_BODY = 1_000_000; // characters; only /pins/* is capped, /send and /say carry pasted text of any size
+async function body(req: IncomingMessage, max = Infinity): Promise<any> {
+  let s = '', big = false;
+  for await (const chunk of req) { if (!big) s += chunk; if (s.length > max) { big = true; s = ''; } } // an oversized body is read and dropped, not kept, so the client still gets the 413
+  if (big) throw Object.assign(new Error('request body too large'), { status: 413 });
   try { return JSON.parse(s || '{}'); } catch { throw new Error('invalid JSON'); } // the parser's own message quotes part of the body, which is never logged
 }
 
@@ -46,6 +49,13 @@ function ws(id: unknown): Workspace {
   const w = workspaces.get(String(id));
   if (!w) throw new Error(`no workspace ${id}`);
   return w;
+}
+
+// The pins list of a workspace: that of its project (key = normalized project path), the global one without a project. An unknown workspace is a 404.
+function pinScope(id: unknown): string | undefined {
+  const w = workspaces.get(String(id));
+  if (!w) throw Object.assign(new Error(`no workspace ${id}`), { status: 404 });
+  return w.meta.project ? normPath(w.meta.project) : undefined;
 }
 
 // AskUserQuestion reply from the UI: keep only the known string fields.
@@ -76,6 +86,10 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/connections/delete': (b) => removeConnection(String(b.id)),
   '/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
   '/connections/test': (b) => testConnection(b),
+  '/pins/add': (b) => addPin(pinScope(b.ws), b),
+  '/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
+  '/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
+  '/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : []),
   '/workspaces/archive': (b) => archiveWorkspace(String(b.ws), b.commit === true),
   '/workspaces/archive/preview': (b) => archivePreview(String(b.ws)),
   '/workspaces/restore': (b) => restoreWorkspace(String(b.id)),
@@ -122,6 +136,10 @@ createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/connections') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listConnections()));
+  } else if (req.method === 'GET' && url.pathname === '/pins') {
+    if (!ownPage(req)) return void res.writeHead(404).end();
+    try { const body = JSON.stringify(listPins(pinScope(url.searchParams.get('ws')))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(body); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/panels') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
@@ -189,7 +207,7 @@ createServer(async (req, res) => {
       return;
     }
     try {
-      const out = await commands[url.pathname](await body(req));
+      const out = await commands[url.pathname](await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
       if (out === undefined) res.writeHead(204).end();
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) {
