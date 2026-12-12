@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["public/js/**", "public/css/**"] },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        // positional callback signatures (buttons(data, status, act, ctx), (p, dx, dy) => ...) keep unused slots
+        "noUnusedFunctionParameters": "off",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUndeclaredVariables": "error",
+        "noUnknownProperty": "error"
+      },
+      "suspicious": {
+        "noDuplicateProperties": "error",
+        "noDuplicateSelectors": "error",
+        // terse style: arrow callbacks that assign, `a ? b : c` returns in forEach, comma sequences
+        "noAssignInExpressions": "off",
+        "useIterableCallbackReturn": "off"
+      },
+      "complexity": {
+        "noCommaOperator": "off",
+        // false positive on ISO date strings (archived.js); the other hit is a plain clamp
+        "useMathMinMax": "off",
+        // !important is deliberate: it beats inline styles and the reduced-motion override
+        "noImportantStyles": "off"
+      },
+      "style": {
+        // the cascade order of the sheets is deliberate; reordering to satisfy the rule risks visual changes
+        "noDescendingSpecificity": "off",
+        "useTemplate": "off"
+      }
+    }
+  }
+}

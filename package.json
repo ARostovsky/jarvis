@@ -3,7 +3,9 @@
   "version": "1.0.3",
   "description": "One AI arbiter that spawns, steers and watches a team of Claude Code agents, with a live web map.",
   "scripts": {
-    "check": "tsc",
+    "check": "tsc && npm run check:ui && npm run lint",
+    "check:ui": "tsc -p tsconfig.ui.json",
+    "lint": "biome lint public",
     "test": "r=$(mktemp -d \"${TMPDIR:-/tmp}/jarvis-tmp-test-XXXXXX\"); mkdir $r/job-sources; trap 'rm -rf $r' EXIT INT TERM; TMPDIR=$r JARVIS_TMPGUARD=0 JARVIS_ENV_FILE=/dev/null JARVIS_JOB_SOURCES_DIR=$r/job-sources XDG_CONFIG_HOME=$r/config JARVIS_STATUS_URL=http://127.0.0.1:1/ node --test 'test/**/*.test.ts'",
     "start": "node src/server/server.ts",
     "e2e": "playwright test",
@@ -27,6 +29,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "^1.64.1",
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"

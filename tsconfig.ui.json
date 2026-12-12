@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "allowJs": true, "checkJs": true, "noEmit": true, "strict": false,
+    "target": "es2023", "module": "es2022", "moduleResolution": "bundler",
+    "lib": ["dom", "dom.iterable", "es2023"], "skipLibCheck": true, "types": []
+  },
+  "include": ["public/js", "ui-dom.d.ts"]
+}
