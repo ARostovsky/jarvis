@@ -1,56 +1,12 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { setup, block, popover, hiddenKey, setHidden, TIX } from './columns-support.ts';
+import { caller, agentOf } from '../pipeline/panel-support.ts';
 
 // The columns button and popover of the Jobs and Pipelines panels: one shared implementation, so each check runs on both panels.
-const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
-const caller = (page: Page, ws: string) => async (name: string, input: object) => {
-  const mark = uniq('mk');
-  await say(page, ws, tool(name, input), 'result', `say ${mark}`);
-  await expect.poll(() => events(ws).some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text === mark)).toBe(true);
-};
-const TIX = `pipeline: tix
-version: 1
-source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}]}
-goal: {done: 3}
-pool: 3
-start: a
-steps:
-  a:
-    agent: {name: coder}
-    workdir: none
-    prompt: say working on {{item.id}}
-    on: {verified: done, partial: a, failed: escalate}
-`;
-const agentOf = (ws: string, item: string) => ([...events(ws)].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item && e.agent) || (e.type === 'pipeline_item_added' && e.item.id === item))?.agent) as string;
-const block = (page: Page, pid: string) => page.locator(`#panels section.pn[data-panel="${pid}"]`);
-const popover = (page: Page) => page.locator('.cpop');
-const hiddenKey = (ws: string, id: string) => `jarvis.colhidden.${ws}.${id}`;
 const store = (page: Page, key: string) => page.evaluate((k) => ((window as any).__rawGet as typeof Storage.prototype.getItem).call(localStorage, k), key);
 const labels = (blk: ReturnType<typeof block>) => blk.locator('.ch > .chc').allTextContents();
-// A panel with two jobs (one failed with an error line) and a pipeline of three items (one escalated), wide.
-async function setup(page: Page) {
-  await showAllColumns(page);
-  await page.setViewportSize({ width: 1800, height: 1000 });
-  const p = await jobsWorkspace(page);
-  p.set('e1', { state: 'failed', step: 'collect_coverage', detail: 'some detail', error: 'it broke badly', progress: { done: 1, total: 4 } });
-  p.set('e2', { state: 'running', step: 'collect_coverage', detail: 'other detail', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['e1', 'e2']);
-  const call = caller(page, p.ws);
-  const f = join(tmp('panelcols'), 'tix.yaml'); writeFileSync(f, TIX);
-  await call('pipeline_start', { spec: f });
-  const J = jobsBlock(page), P = block(page, 'pipeline:tix');
-  await expect(P.locator('li.pi')).toHaveCount(3);
-  await expect(J.locator('li.jr')).toHaveCount(2);
-  await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
-  await expect(P.locator('.pneed')).toHaveCount(1);
-  const pg = (await page.locator('#pgrip').boundingBox())!;
-  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
-  await expect(J.locator('.ch .cb')).toBeVisible();
-  await expect(P.locator('.ch .cb')).toBeVisible();
-  const reload = async () => { await page.reload(); await open(page, p.wsName); await expect(P.locator('li.pi')).toHaveCount(3); await expect(J.locator('li.jr')).toHaveCount(2); };
-  return { ...p, J, P, call, reload };
-}
 // Everything layout-related of a panel in one evaluate: tracks, header labels and the x/width of the cells of the first row, the button.
 const geometry = (blk: ReturnType<typeof block>) => blk.evaluate((el) => {
   const r = (e: Element | null) => { const b = e?.getBoundingClientRect(); return b ? [Math.round(b.x * 10) / 10, Math.round(b.y * 10) / 10, Math.round(b.width * 10) / 10, Math.round(b.height * 10) / 10] : null; };
@@ -134,7 +90,6 @@ for (const P of PANELS) {
   });
 }
 
-const setHidden = (page: Page, ws: string, id: string, raw: string) => page.evaluate(([k, v]) => localStorage.setItem(k, v), [hiddenKey(ws, id), raw]);
 // how far a spanning line (the reason of an escalated item, the error of a job) is from the left and right edge of its row
 const spans = (blk: ReturnType<typeof block>, row: string, line: string) => blk.evaluate((el, [r, q]) => { const li = el.querySelector(r)!, a = li.getBoundingClientRect(), n = li.querySelector(q)!.getBoundingClientRect(); return { left: Math.round(n.left - a.left), right: Math.round(a.right - n.right) }; }, [row, line]);
 
@@ -227,22 +182,6 @@ for (const P of PANELS) {
     expect(narrow).toEqual({ ch: 'none', cb: null, cell: true });
   });
 }
-
-// Screenshots for a human to look at: set PANEL_SHOTS to a folder.
-test('screenshots of the columns button and popover', async ({ page }) => {
-  test.skip(!process.env.PANEL_SHOTS, 'set PANEL_SHOTS=<folder> to take them');
-  const dir = process.env.PANEL_SHOTS!; mkdirSync(dir, { recursive: true });
-  const s = await setup(page);
-  await setHidden(page, s.ws, 'jobs', '["jobSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
-  await s.reload();
-  await expect(s.J.locator('.ch .cb b')).toHaveText('3');
-  await s.J.screenshot({ path: join(dir, 'hide-cols-jobs.png') });
-  await s.P.screenshot({ path: join(dir, 'hide-cols-pipelines.png') });
-  await s.J.locator('.ch .cb').click();
-  await expect(popover(page)).toBeVisible();
-  const b = (await s.J.boundingBox())!, pb = (await popover(page).boundingBox())!;
-  await page.screenshot({ path: join(dir, 'hide-cols-popover.png'), clip: { x: Math.max(0, pb.x - 700), y: b.y, width: 800 + Math.min(0, pb.x - 700) + 700 > 0 ? Math.min(1100, 1800 - Math.max(0, pb.x - 700)) : 800, height: Math.max(pb.y + pb.height - b.y + 40, 260) } });
-});
 
 const ALL: Record<string, Record<string, string>> = {
   jobs: { name: '.lab', jobSource: '.job-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.det:not(.sw)', prog: '.prog', dur: '.dur', cost: '.cost' },

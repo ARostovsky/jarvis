@@ -1,0 +1,75 @@
+// Screenshots of the Jobs and Pipelines panels for a human to look at (and the docs images). Not part of `npm run e2e`.
+// Usage: SHOTS_DIR=<folder> npm run shots:panels   (starts its own fake-SDK server, see scripts/panel-shots.config.ts; E2E_PORT picks the port)
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, jobsBlock, jobsWorkspace, watchJobs, archivePolling } from '../e2e/helpers.ts';
+import { setup, setHidden, popover } from '../e2e/panels/columns-support.ts';
+import { caller, specFile, agentOf, block, line, TIX } from '../e2e/pipeline/panel-support.ts';
+
+const dir = process.env.SHOTS_DIR;
+test.skip(!dir, 'usage: SHOTS_DIR=<folder> npm run shots:panels');
+test.afterEach(({ page }) => archivePolling(page));
+
+// The columns button and the popover: Jobs with three columns hidden, Pipelines with two, the popover open.
+test('columns button and popover', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  const s = await setup(page);
+  await setHidden(page, s.ws, 'jobs', '["jobSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
+  await s.reload();
+  await expect(s.J.locator('.ch .cb b')).toHaveText('3');
+  await s.J.screenshot({ path: join(dir!, 'hide-cols-jobs.png') });
+  await s.P.screenshot({ path: join(dir!, 'hide-cols-pipelines.png') });
+  await s.J.locator('.ch .cb').click();
+  await expect(popover(page)).toBeVisible();
+  const b = (await s.J.boundingBox())!, pb = (await popover(page).boundingBox())!;
+  await page.screenshot({ path: join(dir!, 'hide-cols-popover.png'), clip: { x: Math.max(0, pb.x - 700), y: b.y, width: 800 + Math.min(0, pb.x - 700) + 700 > 0 ? Math.min(1100, 1800 - Math.max(0, pb.x - 700)) : 800, height: Math.max(pb.y + pb.height - b.y + 40, 260) } });
+});
+
+// Wide and narrow of: one pipeline with items running; the same with an escalated item and a waiting run (the docs images); two pipelines.
+test('pipeline panels', async ({ page }) => {
+  test.setTimeout(120_000);
+  mkdirSync(dir!, { recursive: true });
+  const src = await jobsWorkspace(page, {}, {}, 'zenml-runs'), { ws } = src;
+  const call = caller(page, ws);
+  const ultimate = `pipeline: ultimate\nversion: 1\nsource: {kind: list, items: [{id: IDEA-379106, title: "Spring 7: prepare the migration of the build to the new framework", link: "https://tracker.test/IDEA-379106"}, {id: IJPL-67480, title: "Kubernetes: show and choose the active namespace from the editor", link: "https://tracker.test/IJPL-67480"}, {id: IJPL-71002, title: "Gradle: keep the daemon alive between two sync runs", link: "https://tracker.test/IJPL-71002"}, {id: IDEA-380221, title: "Refactoring: rename a record component in the call hierarchy", link: "https://tracker.test/IDEA-380221"}]}\ngoal: {done: all}\npool: 4\nstart: launch\nsteps:\n  launch:\n    agent: {name: launch}\n    workdir: none\n    prompt: say launching {{item.id}}\n    on: {verified: wait, partial: launch, failed: escalate}\n  wait:\n    kind: watch\n    status_source: ${src.name}\n    max_attempts: 3\n    on: {verified: done, failed: launch}\n`;
+  const shoot = async (file: string, width: number) => {
+    await page.setViewportSize({ width: 2200, height: 1400 });
+    // set the width on every try: a late resize event clamps the panel and resets --panel-w
+    await expect.poll(async () => { await page.evaluate((w) => document.documentElement.style.setProperty('--panel-w', `${w}px`), width); return Math.abs((await page.locator('#panels').boundingBox())!.width - width); }).toBeLessThan(30);
+    await page.locator('#panels').screenshot({ path: join(dir!, file) });
+  };
+  // plain jobs in the Jobs panel above, to compare the rows
+  src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://zenml.test/runs/nightly' });
+  src.set('lint-88', { state: 'waiting', label: 'Lint and format', step: 'queue', startedAt: new Date(Date.now() - 300_000).toISOString() });
+  await watchJobs(page, ws, src.name, ['nightly-4127', 'lint-88']);
+  // 1: one pipeline, four items running
+  await call('pipeline_start', { spec: specFile('ultimate', ultimate) });
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
+  await shoot('1-running-wide.png', 1800);
+  await shoot('1-running-narrow.png', 440);
+  // 2: one item waits on a run, one is escalated, two keep running
+  src.set('8c574c9e-4f3a', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString(), link: 'https://zenml.test/runs/8c574c9e' });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IDEA-379106', verdict: 'verified', ref: '8c574c9e-4f3a', agent: agentOf(ws, 'IDEA-379106') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-67480', verdict: 'failed', agent: agentOf(ws, 'IJPL-67480') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-71002', verdict: 'partial', agent: agentOf(ws, 'IJPL-71002') });
+  await expect(line(page, 'ultimate', 'IJPL-71002').locator('.prt')).toHaveText('retry 2/2');
+  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('zenml-runs');
+  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.cnt')).toHaveText('0/8');
+  await shoot('2-escalated-wide.png', 1800);
+  await shoot('2-escalated-narrow.png', 440);
+  // the status column dragged wider, the mouse on its resize line (back to the wide layout, where the handles are)
+  await shoot('2-escalated-wide.png', 1800);
+  const edge = block(page, 'ultimate').locator('.pn-cr').nth(1);
+  await expect(edge).toBeVisible();
+  const g = (await edge.boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + 32);
+  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 32, { steps: 5 }); await page.mouse.up();
+  await page.locator('#panels').screenshot({ path: join(dir!, '2-escalated-wide-status-dragged.png') });
+  await edge.dblclick();
+  // 3: two pipelines, both open
+  await call('pipeline_start', { spec: specFile('tix', TIX) });
+  await expect(block(page, 'tix')).toBeVisible();
+  for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
+  await shoot('3-two-wide.png', 1800);
+  await shoot('3-two-narrow.png', 440);
+});

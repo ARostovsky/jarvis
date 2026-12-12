@@ -1,38 +1,12 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { specFile, caller, agentOf, block, line, TIX } from './panel-support.ts';
 
 // Every pipeline is a panel of its own beside Jobs: a header summary, one line per item in flight (escalated first), the finished ones folded into one line. A run an item waits on is shown in the item's line, never as a job.
-const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
-const specFile = (name: string, text: string) => { const f = join(tmp('pipepanel'), `${name}.yaml`); writeFileSync(f, text); return f; };
-// Runs one tool through the fake SDK as the arbiter and returns its result text (a marker line ends the script).
-const caller = (page: Page, ws: string) => async (name: string, input: object) => {
-  const mark = uniq('mk');
-  await say(page, ws, tool(name, input), 'result', `say ${mark}`);
-  const texts = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
-  await expect.poll(() => texts().includes(mark)).toBe(true);
-  return texts()[texts().indexOf(mark) - 1];
-};
-const agentOf = (ws: string, item: string) => ([...events(ws)].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item && e.agent) || (e.type === 'pipeline_item_added' && e.item.id === item))?.agent) as string;
-const block = (page: Page, pid: string) => page.locator(`#panels section.pn[data-panel="pipeline:${pid}"]`);
-const line = (page: Page, pid: string, item: string) => block(page, pid).locator(`li.pi[data-item="${item}"]`);
 const colsState = (page: Page, ws: string, id: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.cols.${ws}.${id}`);
 const sum = (page: Page, pid: string) => block(page, pid).locator('.pn-sum');
 
-// A ticket-style pipeline: a list source and agent steps only.
-const TIX = `pipeline: tix
-version: 1
-source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}, {id: t4, title: Update docs}]}
-goal: {done: 4}
-pool: 4
-start: a
-steps:
-  a:
-    agent: {name: coder}
-    workdir: none
-    prompt: say working on {{item.id}}
-    on: {verified: done, partial: a, failed: escalate}
-`;
 const counter = (source: string) => `pipeline: cnt
 version: 1
 source: {kind: counter, title: "Build {{n}}"}
@@ -224,6 +198,26 @@ steps:
   await expect.poll(() => dur.textContent(), { timeout: 4000 }).not.toBe(first);
 });
 
+test('the status column dragged wider, the mouse on its resize line: the progress bar of a watched run keeps clear of the line', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const src = await jobsWorkspace(page), { ws } = src;
+  const call = caller(page, ws);
+  await call('pipeline_start', { spec: specFile('cnt', counter(src.name).replace('on: {verified: wait, failed: escalate}', 'on: {verified: wait, partial: go, failed: escalate}')) });
+  src.set('r1', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString() });
+  await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'r1', agent: agentOf(ws, 'cnt-1') });
+  await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-2', verdict: 'partial', agent: agentOf(ws, 'cnt-2') });
+  await expect(line(page, 'cnt', 'cnt-2').locator('.prt')).toHaveText('retry 2/2');
+  await expect(line(page, 'cnt', 'cnt-1').locator('.prog .cnt')).toHaveText('0/8');
+  const edge = block(page, 'cnt').locator('.pn-cr').nth(1);
+  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1400px')); return edge.isVisible(); }).toBe(true); // a late resize may reset the width: set it on every try
+  const g = (await edge.boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + 32);
+  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 32, { steps: 5 }); await page.mouse.up();
+  const after = (await edge.boundingBox())!, bar = (await line(page, 'cnt', 'cnt-1').locator('.prog').boundingBox())!;
+  expect(bar.x - (after.x + after.width / 2)).toBeGreaterThanOrEqual(8);
+});
+
 test('a pipeline without items says it is idle, and a workspace without pipelines shows the Jobs panel exactly as before', async ({ page }) => {
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
@@ -286,59 +280,6 @@ test('an ended pipeline: its items show as stopped without agent, it folds itsel
   await expect(page.locator('#panels section.pn[data-kind="pipeline"]')).toHaveCount(5);
   await expect(block(page, 'tix')).toHaveCount(0); // the first one made room
   await expect(block(page, 'tix-6')).toHaveCount(1);
-});
-
-// Screenshots for a human to look at: set PANEL_SHOTS to a folder. Wide and narrow of: one pipeline with items running; the same with an escalated item and a waiting run (the docs images); two pipelines.
-test('screenshots of the pipeline panels', async ({ page }) => {
-  test.skip(!process.env.PANEL_SHOTS, 'set PANEL_SHOTS=<folder> to take them');
-  test.setTimeout(120_000);
-  const dir = process.env.PANEL_SHOTS!;
-  mkdirSync(dir, { recursive: true });
-  const src = await jobsWorkspace(page, {}, {}, 'zenml-runs'), { ws } = src;
-  const call = caller(page, ws);
-  const ultimate = `pipeline: ultimate\nversion: 1\nsource: {kind: list, items: [{id: IDEA-379106, title: "Spring 7: prepare the migration of the build to the new framework", link: "https://tracker.test/IDEA-379106"}, {id: IJPL-67480, title: "Kubernetes: show and choose the active namespace from the editor", link: "https://tracker.test/IJPL-67480"}, {id: IJPL-71002, title: "Gradle: keep the daemon alive between two sync runs", link: "https://tracker.test/IJPL-71002"}, {id: IDEA-380221, title: "Refactoring: rename a record component in the call hierarchy", link: "https://tracker.test/IDEA-380221"}]}\ngoal: {done: all}\npool: 4\nstart: launch\nsteps:\n  launch:\n    agent: {name: launch}\n    workdir: none\n    prompt: say launching {{item.id}}\n    on: {verified: wait, partial: launch, failed: escalate}\n  wait:\n    kind: watch\n    status_source: ${src.name}\n    max_attempts: 3\n    on: {verified: done, failed: launch}\n`;
-  const shoot = async (file: string, width: number) => {
-    await page.setViewportSize({ width: 2200, height: 1400 });
-    // set the width on every try: a late resize event clamps the panel and resets --panel-w
-    await expect.poll(async () => { await page.evaluate((w) => document.documentElement.style.setProperty('--panel-w', `${w}px`), width); return Math.abs((await page.locator('#panels').boundingBox())!.width - width); }).toBeLessThan(30);
-    await page.locator('#panels').screenshot({ path: join(dir, file) });
-  };
-  // plain jobs in the Jobs panel above, to compare the rows
-  src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://zenml.test/runs/nightly' });
-  src.set('lint-88', { state: 'waiting', label: 'Lint and format', step: 'queue', startedAt: new Date(Date.now() - 300_000).toISOString() });
-  await watchJobs(page, ws, src.name, ['nightly-4127', 'lint-88']);
-  // 1: one pipeline, four items running (the first shot is this state)
-  await call('pipeline_start', { spec: specFile('ultimate', ultimate) });
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
-  await shoot('1-running-wide.png', 1800);
-  await shoot('1-running-narrow.png', 440);
-  // 2: one item waits on a run, one is escalated, two keep running
-  src.set('8c574c9e-4f3a', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString(), link: 'https://zenml.test/runs/8c574c9e' });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IDEA-379106', verdict: 'verified', ref: '8c574c9e-4f3a', agent: agentOf(ws, 'IDEA-379106') });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-67480', verdict: 'failed', agent: agentOf(ws, 'IJPL-67480') });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-71002', verdict: 'partial', agent: agentOf(ws, 'IJPL-71002') });
-  await expect(line(page, 'ultimate', 'IJPL-71002').locator('.prt')).toHaveText('retry 2/2');
-  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('zenml-runs');
-  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.cnt')).toHaveText('0/8');
-  await shoot('2-escalated-wide.png', 1800);
-  await shoot('2-escalated-narrow.png', 440);
-  // the status column dragged wider, the mouse on its resize line: the progress bar keeps clear of the line
-  await shoot('2-escalated-wide.png', 1800);
-  const edge = block(page, 'ultimate').locator('.pn-cr').nth(1);
-  await expect(edge).toBeVisible();
-  const g = (await edge.boundingBox())!;
-  await page.mouse.move(g.x + g.width / 2, g.y + 32);
-  await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 120, g.y + 32, { steps: 5 }); await page.mouse.up();
-  const after = (await edge.boundingBox())!, bar = (await line(page, 'ultimate', 'IDEA-379106').locator('.prog').boundingBox())!;
-  expect(bar.x - (after.x + after.width / 2)).toBeGreaterThanOrEqual(8);
-  await page.locator('#panels').screenshot({ path: join(dir, '2-escalated-wide-status-dragged.png') });
-  await edge.dblclick();
-  // 3: two pipelines, both open
-  await call('pipeline_start', { spec: specFile('tix', TIX) });
-  await expect(block(page, 'tix')).toBeVisible();
-  for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
-  await shoot('3-two-wide.png', 1800);
-  await shoot('3-two-narrow.png', 440);
 });
 
 test('every column has a handle on its right edge, also an empty one; widths are per panel, survive a reload and bad storage is ignored', async ({ page }) => {
