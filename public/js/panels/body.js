@@ -1,5 +1,5 @@
 import { post } from '../api.js';
-import { colResize, COLS, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopSync } from './columns.js';
+import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopSync } from './columns.js';
 import { panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
 import { ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
@@ -37,8 +37,8 @@ function gripBody(p) {
 }
 function updateBlock(p, ui) {
   const { panelId, title, data } = p.panel, kind = kindOf(p), status = panelStatus.get(panelId);
-  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false;
-  const sig = JSON.stringify([p.panel, statusSig(status), ui, colsLoad(panelId), colsSaved(panelId), [...colsHidden(COLS[p.panel.kind] ?? [], panelId)], collapsed, replaying, jobSrcList.map((x) => [x.name, x.status])]);
+  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data);
+  const sig = JSON.stringify([p.panel, statusSig(status), ui, colsLoad(panelId), colsSaved(panelId), [...colsHidden(cols, panelId)], collapsed, replaying, jobSrcList.map((x) => [x.name, x.status]), kind.deps?.(data)]);
   if (sig === p.sig) return;
   p.sig = sig;
   if (!p.el) {
@@ -47,14 +47,19 @@ function updateBlock(p, ui) {
     p.body.setAttribute('role', 'region');
     p.grip = h('div', 'pn-grip'); p.grip.title = 'Drag to resize · double-click to reset';
     const wrap = h('div', 'pn-wrap', p.body);
-    if (COLS[p.panel.kind]) wrap.append(...colResize(wrap, p.body, panelId, COLS[p.panel.kind]));
     p.el.append(p.head, wrap, p.grip);
     gripBody(p);
     p.body.addEventListener('scroll', () => p.body.classList.toggle('scrolled', p.body.scrollTop > 0), { passive: true }); // a soft shadow under the sticky column header
   }
+  const ck = cols.map((c) => c.key).join(' '); // the resize handles follow the columns (they change with the pipeline spec)
+  if (p.colKeys !== ck && !p.body.parentElement.querySelector('.pn-cr.dragging')) {
+    const wrap = p.body.parentElement; wrap.stop?.(); wrap.querySelectorAll('.pn-cr').forEach((e) => e.remove());
+    if (cols.length) wrap.append(...colResize(wrap, p.body, panelId, cols));
+    p.colKeys = ck;
+  }
   if (!p.el.classList.contains('dragging') && !p.body.parentElement.querySelector('.pn-cr.dragging')) { // a re-render mid-drag must not overwrite the unsaved size
     p.body.style.height = ui.h ? `${ui.h}px` : '';
-    colsApply(p.body, COLS[p.panel.kind] ?? [], colsLoad(panelId), panelId);
+    colsApply(p.body, cols, colsLoad(panelId), panelId);
   }
   const fk = p.el.contains(document.activeElement) ? document.activeElement.dataset?.fk : null, top = p.body.scrollTop;
   p.el.classList.toggle('collapsed', collapsed);
@@ -71,7 +76,7 @@ function updateBlock(p, ui) {
   p.body.replaceChildren();
   kind.render(p.body, data, status, act, ctx);
   if (p.panel.kind === 'pipeline') { // a new pipeline view starts with its empty columns unchecked; an explicit choice (even all checked) keeps the saved list
-    const cs = COLS.pipeline, def = colsTouched(panelId) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.body, c)).map((c) => c.key);
+    const cs = cols, def = colsTouched(panelId) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.body, c)).map((c) => c.key);
     if (def.join() !== [...(colsDef.get(panelId) ?? [])].join()) { colsDef.set(panelId, new Set(def)); ctx.rerender(); } // shortcut: one redraw; the cells stay in the DOM when hidden, so the second pass finds the same set
   }
   p.body.style.setProperty('--cnt', `${Math.max(0, ...[...p.body.querySelectorAll('.cnt')].map((c) => c.textContent.length))}ch`); // every counter is as wide as the longest one in the panel: the bars end at one x

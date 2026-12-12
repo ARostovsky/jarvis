@@ -6,6 +6,14 @@ export const COLS = {
   jobs: [{ key: 'name', v: '--col-name', def: '207px', label: 'Job', essential: true, cell: '.jr .lab' }, { key: 'jobSource', v: '--col-job-source', def: 'auto', label: 'Source', cell: '.jr .job-source' }, { key: 'id', v: '--col-id', def: 'auto', label: 'Id', cell: '.jr .l2 > .id, .jr .l2 > a' }, { key: 'step', v: '--col-step', def: 'max-content', label: 'Step', cell: '.jr .step' }, { key: 'det', v: '--col-det', def: '1fr', label: 'Detail', cell: '.jr .det:not(.sw)' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Progress', cell: '.jr .prog' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time', cell: '.jr .dur' }, { key: 'cost', v: '--col-cost', def: 'auto', label: 'Cost', cell: '.jr .cost' }, { key: 'x', v: '--col-x', def: 'auto', pin: true }],
   pipeline: [{ key: 'ticket', v: '--col-ticket', def: 'max-content', label: 'Ticket', essential: true, cell: '.pi .ptk' }, { key: 'status', v: '--col-status', def: 'max-content', label: 'Status', cell: '.pi .pst' }, { key: 'retry', v: '--col-retry', def: 'auto', label: 'Retry', cell: '.pi .prt' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Steps', cell: '.pi .prog' }, { key: 'who', v: '--col-who', def: 'auto', label: 'Agent / run', cell: '.pi .pwho' }, { key: 'title', v: '--col-title', def: '1fr', label: 'Title', cell: '.pi .pt' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time', cell: '.pi .dur' }],
 };
+// The columns of one panel: the pipeline panel adds one column per entry of the spec's `checks` (data.columns, from the server) before its title; each is { key: `c-<check>-<key>`, v, def: 'auto', label, cell: its cells (data-ck) }. A column removed from the spec simply is not in the list: its saved width, place and hidden name are ignored.
+export function colsFor(kind, d) {
+  const base = COLS[kind] ?? [];
+  if (kind !== 'pipeline' || !Array.isArray(d?.columns) || !d.columns.length) return base;
+  const dyn = d.columns.filter((c) => c && /^[a-z0-9-]+$/.test(c.check) && /^[a-z][a-z0-9_]*$/.test(c.key)).map((c) => { const key = `c-${c.check}-${c.key}`; hideRule(key); return { key, v: `--col-${key}`, def: 'auto', label: String(c.label), cell: `.pi [data-ck="${key}"]`, check: c.check, field: c.field }; });
+  const at = base.findIndex((c) => c.key === 'title');
+  return [...base.slice(0, at), ...dyn, ...base.slice(at)];
+}
 const ROW_PAD = 13;
 const colsKey = (id) => `jarvis.cols.${WS}.${id}`, colsOrderKey = (id) => `jarvis.colorder.${WS}.${id}`;
 export const colsLoad = (id) => { const o = loadJson(colsKey(id)); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }; // junk in storage reads as no widths
@@ -23,6 +31,10 @@ const colsHiddenSave = (id, set) => { try { localStorage.setItem(colsHidKey(id),
 const colsShown = (cols, id) => { const hid = colsHidden(cols, id); return colsOrder(cols, colsSaved(id)).filter((k) => !hid.has(k)); }; // the keys that have a track, in order
 // The hiding CSS comes from the same `cell` selectors the popover uses to find an empty column; wide layout only, the narrow layout shows every column.
 document.head.append(Object.assign(document.createElement('style'), { textContent: `@container (min-width: 640px) { ${Object.values(COLS).flat().filter((c) => c.cell).map((c) => `.pn-body[data-hide~="${c.key}"] :is(${c.cell}) { display: none; }`).join(' ')} }` }));
+// The same rule for a dynamic column, added once when its key first shows up (the keys are not known when the page loads).
+const hideSheet = Object.assign(document.createElement('style'), { textContent: '' }), hideDone = new Set();
+document.head.append(hideSheet);
+function hideRule(key) { if (hideDone.has(key)) return; hideDone.add(key); hideSheet.textContent += `@container (min-width: 640px) { .pn-body[data-hide~="${key}"] [data-ck="${key}"] { display: none; } }\n`; }
 // Where an extra 1fr track goes (index in the visible order) when no visible column is flexible (the 1fr column hidden, or given a width by the user): the freed width then stays in it, so an empty `auto` column keeps 0 width. It sits before a pinned column, else last; -1 when a column is flexible.
 const colsFill = (cols, ord, id) => { const by = (k) => cols.find((c) => c.key === k), saved = colsLoad(id); if (ord.some((k) => by(k).def === '1fr' && !colsOk(saved[k]))) return -1; const i = ord.findIndex((k) => by(k).pin); return i < 0 ? ord.length : i; };
 const colsTrackOf = (cols, ord, key, id) => { const i = ord.indexOf(key), f = colsFill(cols, ord, id); return i >= 0 && f >= 0 && i >= f ? i + 1 : i; }; // the track index of a column (-1: hidden)
@@ -33,7 +45,7 @@ export function colsApply(body, cols, saved, id) {
   const tracks = ord.map((k, i) => { const { v, def } = by(k), pad = i ? 0 : ROW_PAD; if (colsOk(saved[k])) body.style.setProperty(v, `${saved[k] + pad}px`); else body.style.removeProperty(v); return `minmax(0, var(${v}, ${/^\d+px$/.test(def) ? `${parseFloat(def) + pad}px` : def}))`; }), fill = colsFill(cols, ord, id);
   if (fill >= 0) tracks.splice(fill, 0, 'minmax(0, 1fr)');
   body.style.setProperty('--tracks', tracks.join(' '));
-  ord.forEach((k) => body.style.setProperty(`--g-${k}`, String(colsTrackOf(cols, ord, k, id) + 1)));
+  ord.forEach((k) => { body.style.setProperty(`--g-${k}`, String(colsTrackOf(cols, ord, k, id) + 1)); if (colsOk(saved[k])) body.style.setProperty(`--ckmin-${k}`, '0px'); else body.style.removeProperty(`--ckmin-${k}`); }); // a width the user chose frees a check column from its label-wide minimum
 }
 // The header row of a panel's first grid list (when it has rows): one label per movable column, in track order. Press a label and move to drag its column: a line shows where it lands, release drops it, Escape cancels; Alt+Arrow moves it a place, double-click restores the default order. `ctx.rerender` redraws the panel.
 let cdrag = null; // the column being dragged ({ id: panel, key }), so a redraw mid-drag keeps its label marked
@@ -163,7 +175,7 @@ export function colResize(wrap, body, id, cols) {
     };
     // Sets the width and returns the one that fits: a track is capped by the room next to the other columns (the flexible column gives way first), so the stored width is the one on screen.
     const fit = (w) => {
-      const extra = pad(key); w = Math.round(Math.max(w, 0)); body.style.setProperty(v, `${w + extra}px`);
+      const extra = pad(key); w = Math.round(Math.max(w, 0)); body.style.setProperty(v, `${w + extra}px`); body.style.setProperty(`--ckmin-${key}`, '0px'); // like colsApply: a width the user sets frees a check column from its label-wide minimum, live too
       const g = grid(); if (g) w = Math.min(w, Math.max(Math.floor(g.xs[i] - extra), 0));
       body.style.setProperty(v, `${w + extra}px`); placeAll(); return w;
     };
@@ -184,11 +196,11 @@ export function colResize(wrap, body, id, cols) {
       ev.preventDefault(); ord = null; i = pos(key);
       save(key, fit(grid().xs[i] - pad(key) + d * (ev.shiftKey ? 32 : 8)));
     });
-    cr.addEventListener('dblclick', () => { save(key); body.style.removeProperty(v); placeAll(); });
+    cr.addEventListener('dblclick', () => { save(key); body.style.removeProperty(v); body.style.removeProperty(`--ckmin-${key}`); placeAll(); });
     return cr;
   });
   const placeAll = () => { ord = null; const g = grid(); const labels = [...wrap.querySelectorAll('.chc')]; labels.forEach((c) => { c.tabIndex = c.offsetWidth ? 0 : -1; c.classList.remove('first'); }); labels.find((c) => c.offsetWidth)?.classList.add('first'); if (cpop.btn && wrap.contains(cpop.btn) && !cpop.btn.offsetParent) cpopClose(false); [...hs].sort((a, b) => pos(a.key) - pos(b.key)).forEach((c) => c.place(g)); };
-  new ResizeObserver(placeAll).observe(body);
-  wrap.place = placeAll;
+  const ro = new ResizeObserver(placeAll); ro.observe(body);
+  wrap.place = placeAll; wrap.stop = () => ro.disconnect(); // the columns of a pipeline panel can change: the handles are built again
   return hs;
 }

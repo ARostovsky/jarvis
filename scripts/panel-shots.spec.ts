@@ -2,7 +2,7 @@
 // Usage: SHOTS_DIR=<folder> npm run shots:panels   (starts its own fake-SDK server, see scripts/panel-shots.config.ts; E2E_PORT picks the port)
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, post, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../e2e/helpers.ts';
+import { test, expect, createWs, open, post, fakeJobSource, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../e2e/helpers.ts';
 import { setup, setHidden, popover } from '../e2e/panels/columns-support.ts';
 import { caller, specFile, agentOf, block, line, TIX } from '../e2e/pipeline/panel-support.ts';
 
@@ -79,6 +79,24 @@ test('pipeline panels', async ({ page }) => {
   for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
   await shoot('3-two-wide.png', 1800);
   await shoot('3-two-narrow.png', 440);
+});
+
+// A pipeline with two checks (docs image pipeline-checks.png): generic cluster and rollout sources, the columns beside the items.
+test('pipeline checks', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  const a = await jobsWorkspace(page), b = fakeJobSource(); await b.approve(page);
+  const items = [['api-1', 'Roll out the API service'], ['web-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
+  a.set('api-1', { state: 'running', fields: { ready: '3/3', namespace: 'prod-eu' } });
+  a.set('web-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });
+  b.set('api-1', { state: 'done', progress: { done: 4, total: 4 } });
+  b.set('web-2', { state: 'running', progress: { done: 1, total: 4 } });
+  const yaml = `pipeline: deploys\nversion: 1\nsource: {kind: list, items: [${items.map(([id, title]) => `{id: ${id}, title: ${title}}`).join(', ')}]}\ngoal: {done: all}\npool: 3\nstart: deploy\nsteps:\n  deploy:\n    agent: {name: deployer}\n    workdir: none\n    prompt: say deploying {{item.id}}\n    on: {verified: done, failed: escalate}\nchecks:\n  pods:\n    source: ${a.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: ready, label: Pods ready, field: fields.ready}\n      - {key: ns, label: Namespace, field: fields.namespace}\n  rollout:\n    source: ${b.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: state, label: Rollout, field: state}\n      - {key: prog, label: Waves, field: progress}\n`;
+  await caller(page, a.ws)('pipeline_start', { spec: specFile('deploys', yaml) });
+  await expect(line(page, 'deploys', 'web-2').locator('[data-ck="c-pods-ready"]')).toHaveText('1/4');
+  await expect(line(page, 'deploys', 'web-2').locator('[data-ck="c-rollout-prog"]')).toHaveText('1/4');
+  await expect(line(page, 'deploys', 'jobs-3').locator('[data-ck="c-pods-ready"]')).toHaveText('—');
+  await shootPanels(page, 'pipeline-checks.png', 1100);
+  await shootPanels(page, 'pipeline-checks-narrow.png', 440);
 });
 
 // A serial step with two items in line (docs image pipeline-queue.png), and the pipeline controls in each state: running, paused, pool at the minimum and the maximum, a refused request.

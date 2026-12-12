@@ -15,6 +15,7 @@ This page is the reference. `templates/pipelines/SKILL.md` repeats the schema fo
 - [Agent reuse](#agent-reuse)
 - [Serial step and queue](#serial-step-and-queue)
 - [Watch steps](#watch-steps)
+- [Checks](#checks)
 - [Escalation, caps and budget](#escalation-caps-and-budget)
 - [What you see](#what-you-see)
 - [Controls in the panel](#controls-in-the-panel)
@@ -76,6 +77,15 @@ A spec is one YAML file. Every key not in this table is an error.
 | `steps.<step>.on` | optional | Map from a verdict (`verified`, `partial`, `failed`) to a target. A missing verdict escalates. |
 | `steps.<step>.max_attempts` | 2 | 1 to 20: how many times an item may enter this step. |
 | `steps.<step>.on_exhausted` | `escalate` | Where the item goes when the attempts are used up: `escalate`, `skip` or a step. Not `done`. |
+| `checks` | optional | Map of check name to check, at most 5. A name is `[a-z0-9-]`, 1 to 40 chars. See [Checks](#checks). |
+| `checks.<check>.source` | required | Name of a job source that is approved and enabled for the workspace that starts the pipeline. Only a name, never a command line. |
+| `checks.<check>.id` | required | The id the job source is asked for. Placeholders: `{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}`. The result must pass the `idPattern` of the job source. |
+| `checks.<check>.every` | optional | `15s` to `1h`, at least the poll interval of the job source. The check's rows are polled at most this often: the interval of a row is the larger of the job source's `pollS` and this value (without `every`, `pollS`). |
+| `checks.<check>.steps` | all steps | The check is active while an item is in one of these steps. |
+| `checks.<check>.columns` | required | 1 to 8 columns of the pipeline panel. |
+| `checks.<check>.columns[].key` | required | `[a-z][a-z0-9_]`, at most 24 chars, unique in the check. |
+| `checks.<check>.columns[].label` | required | Column header, at most 24 chars. |
+| `checks.<check>.columns[].field` | required | `state`, `detail`, `step`, `progress`, `costUsd` or `fields.<key>`. |
 
 Prompt placeholders, filled from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (these four are quoted, because item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{last_report}}`, `{{ref}}` and `{{history}}`. An unknown placeholder stays as written.
 
@@ -208,6 +218,36 @@ A `watch` step makes an item wait on an external status, for example a CI run or
 
 `pipeline_start` refuses a spec whose `status_source` is not approved and enabled for the workspace that starts it. Approval is the same as for any job source: see [JOB-SOURCES.md](JOB-SOURCES.md#approval). Give the `failed` verdict a step that looks at the cause, and bound the loop with `max_attempts`. The first step cannot be a `watch` step.
 
+## Checks
+
+A check shows live values of a job source next to each item, as columns of the pipeline panel. Use it for what you would otherwise look up by hand: the pods of a deployment, the state of a deploy, a queue length. A check only displays. It never moves an item and never tells the arbiter.
+
+```yaml
+checks:
+  pods:
+    source: k8s-pods          # an approved job source
+    id: "{{item.id}}"         # what the job source is asked for, one id per item
+    steps: [deploy, verify]   # optional, default: every step
+    columns:
+      - {key: ready, label: Pods ready, field: fields.ready}
+      - {key: state, label: Cluster, field: state}
+  deploy:
+    source: deploy-status
+    id: "{{ref}}"             # the external id of the item; the check starts once the item has one
+    columns:
+      - {key: prog, label: Rollout, field: progress}
+```
+
+- **One row per item and check.** While an item is in a step the check covers (an escalated item keeps its checks), Jarvis polls the job source for the rendered id every `every` seconds, or with the job source's own interval without `every`. The same id can be a check of several items. The check goes on polling when the state is final, because a state may change back.
+- **Columns.** Each column of each check is a column of the panel, in the order of the spec, placed before the Title. Any number of checks and columns up to the limits works. Labels and keys are yours. Hide, drag, resize and Reset work as for the other columns. A column no item has a cell in yet is hidden until it has one, as for the fixed columns.
+- **Cells.** A cell shows the field of the item's check row as text. `progress` reads `3/7`, `costUsd` reads `$0.50`, `state` takes the colour of the state. A long value is cut and the full text is the tooltip. There is a dash when the job source has not answered yet, the row is stale, or the field is absent; the tooltip says why. A failed poll shows its error in the tooltip. In a narrow panel, which has no header row, each cell starts with its label.
+- **Where the values come from.** The job source prints them in `fields`, a flat object of text, numbers and true/false; see [JOB-SOURCES.md](JOB-SOURCES.md#output). The standard fields (`state`, `detail`, `step`, `progress`, `costUsd`) need no `fields`.
+- **Not in the Jobs panel.** Check rows are part of the pipeline, like the run a watch step waits on: the Jobs panel does not list or count them, and they never reach the arbiter.
+- **Limits.** At most 5 checks and 8 columns per check. The `maxIds` of the job source counts the ids of all items and checks of the pipeline: `pipeline_start` refuses a spec that would exceed it and names the job source. With `{id}` args (one call per id) a poll runs one process per item and check, and at most 4 job source processes run at once across all workspaces: many checks on such a job source can keep every slot busy and delay the other job sources. Prefer `{ids}`, and set a long `every` (a check row is not polled again before it passes). A manual refresh in the Jobs panel polls every row at once. The start of a pipeline also refuses a pool that is too large for the job source's `maxIds`, and so does raising the pool in the panel (409). `pipeline_start` also refuses a check whose job source is not approved, disabled, changed, or whose id does not pass `idPattern`; the error names the check. Rows are rebuilt after a restart.
+- **Secrets.** `fields` are written to the event log like the rest of the job source output: never print secrets.
+
+![Pipeline deploys with two checks: the Pods ready, Cluster and Rollout columns beside the item lines, one cell with a dash](screenshots/pipeline-checks.png)
+
 ## Escalation, caps and budget
 
 An item escalates when its target is `escalate`, when no `on` entry matches the verdict, when attempts are used up and `on_exhausted` is `escalate`, when its collect failed, or when a cap stops it. Jarvis posts one `ESCALATE:` line about that item in the chat at once (item, step, reason), with no table. The item waits.
@@ -234,6 +274,7 @@ The budget counts the spend of the step agents and of intake agents when they en
 - **Resize the columns.** In a wide section the right edge of every column takes the same drag handle as the Jobs columns: drag to set the width, double-click to reset. The width is kept per panel in the browser.
 - **Reorder the columns.** In a wide section a header row names the columns. Drag a name to another place (a line shows where it lands) and the whole column moves, in every row; Alt+Left or Alt+Right on a focused name moves it one place; double-click a name to restore the default order (double-click only, there is no key). The order is kept per panel in the browser, the Jobs panel has the same header and moves. A column no item fills is 0 wide (unless a width was saved for it), has no name to grab and is skipped by Alt+Arrow. The reason line of an item that needs you spans the whole row, whatever the order. A width is the column's own, it does not change when the column moves to or from the first place.
 - **Hide columns.** The ⋮ button at the right end of the header opens a list with one checkbox per column, in the current order: untick a column to hide it in the header and every row (its track goes away, the others share the room). Ticket is always shown (`always`); a column no item fills is marked `empty`; the button shows how many are hidden. Esc, a click outside or Tab out closes the list (Esc puts the focus back on the button); arrow keys move between the boxes. `Reset columns` restores the default order, widths and shown columns of the panel. The choice is kept per panel in the browser; the narrow layout ignores it and shows every column. The Jobs panel has the same button (Job is always shown). Hiding the column that took the free room (Title here, Detail in Jobs) leaves the free room at the right end: columns no row fills stay 0 wide.
+- **Check columns.** A pipeline with `checks` has one more column per check column, each with its label in the header. See [Checks](#checks).
 - **A run an item waits on.** It is shown in the item's row, not as a row of the Jobs panel: the Jobs panel hides runs that pipelines wait on and does not count them.
 - **Needs you.** An escalated item has an amber bar on its left, `needs you` as its status and the reason on a second line in amber. Escalated items are sorted first, and the tab of the workspace shows `◐N`.
 - **Finished items.** They fold into one line, `N done`, or `N finished (a done, b skipped)` when an item was skipped. A click lists the last 10, with their tracker links.
