@@ -9,7 +9,7 @@ import type { Locator } from '@playwright/test';
 const arbiter = (page: Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
 const tag = (page: Page, text: string) => page.locator('#orbit .sat:not(.add)').filter({ hasText: text.toUpperCase() });
 const addTag = async (page: Page) => { await page.locator('#orbit .col:has(.add) .zone-bg').first().hover({ position: { x: 2, y: 2 } }); return page.locator('#orbit .sat.add'); }; // the "+ PIN" tag shows only while the pointer is in the pins zone
-const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string }[]> => (await (await page.request.get(`/pins?ws=${ws}`)).json()).pins;
+const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string; side?: string }[]> => (await (await page.request.get(`/pins?ws=${ws}`)).json()).pins;
 const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/pins/add', { ws, text, label })).json()).id as string;
 const sentTo = (ws: string, to: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'user' && e.to === to).map((e) => e.text);
 const projectDir = () => mkdtempSync(join(tmpdir(), 'jarvis-pin-project-'));
@@ -437,4 +437,46 @@ test('panning the map does not place the tags again, zooming does', async ({ pag
   await page.mouse.move(spot.x, spot.y);
   await page.mouse.wheel(0, 300);
   await expect.poll(kept).toBe(false); // a zoom places them again
+});
+
+test('the side of a tag stays lit while its context menu is open, also through a rebuild, and dims on every way the menu closes', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const word = uniq('w');
+  const a = await add(page, ws, 'say a', `ra${word}`), b = await add(page, ws, 'say b', `lb${word}`);
+  expect((await post(page, '/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true);
+  await page.reload();
+  await arbiter(page);
+  const ta = tag(page, `ra${word}`), tb = tag(page, `lb${word}`);
+  const lit = async (t: Locator, opacity: string) => { await settled(t); await expect(t).toHaveCSS('opacity', opacity); };
+  await expect(ta).toHaveCount(1);
+  await page.mouse.move(2, 2);
+  await lit(ta, '0.4');
+  await ta.click({ button: 'right' });
+  await expect(page.locator('#menu.open')).toHaveCount(1);
+  await page.locator('#menu').hover(); // the pointer leaves the side for the menu
+  await lit(ta, '1'); // the side stays lit ...
+  await lit(tb, '0.4'); // ... and only that side
+  await add(page, ws, 'say c', `rc${word}`);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // reloads the pins: the orbit is rebuilt with the menu open
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
+  await expect(page.locator('#menu.open')).toHaveCount(1);
+  await lit(ta, '1'); // the rebuilt side is lit too
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#menu.open')).toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur()); // Escape gives the focus back to the tag (keyboard focus lights its side by design): only the menu's own highlight is under test
+  await page.mouse.move(2, 2);
+  await lit(ta, '0.4'); // Escape: not stuck
+  await ta.click({ button: 'right' });
+  await tb.click({ button: 'right' }); // the menu of another pin replaces it
+  await page.locator('#menu').hover();
+  await lit(tb, '1');
+  await lit(ta, '0.4');
+  await page.mouse.click(2, 2); // a click outside closes it
+  await expect(page.locator('#menu.open')).toHaveCount(0);
+  await lit(tb, '0.4');
+  await tb.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to the right side' }).click(); // an item closes it
+  await expect.poll(async () => (await list(page, ws)).find((p) => p.id === b)?.side).toBe('right');
+  await page.mouse.move(2, 2);
+  await lit(tb, '0.4');
 });

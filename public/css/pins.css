@@ -64,10 +64,13 @@
 }
 #orbit .col:hover .sat,
 #orbit .col:has(:focus-visible) .sat,
+#orbit .col.ctx-open .sat,
 #orbit .col:hover .dot,
 #orbit .col:has(:focus-visible) .dot,
+#orbit .col.ctx-open .dot,
 #orbit .col:hover .lead,
-#orbit .col:has(:focus-visible) .lead {
+#orbit .col:has(:focus-visible) .lead,
+#orbit .col.ctx-open .lead {
   opacity: 1;
 }
 #orbit .col:hover .sat:hover .lbl {

@@ -21,6 +21,8 @@ let pinsWs = null; // the workspace `pins` belongs to
 let quiet = false; // set by a drop or a move: the next change of the orbit's size is the user's own and does not refit the view
 let maxPins = 12; // the server's limit, sent with the list
 let loadSeq = 0; // numbers the loads: only the newest response is used
+let menuPin = null; // id of the pin whose right-click menu is open: its side stays lit while the pointer is on the menu
+const markMenu = () => document.querySelectorAll('#orbit .col').forEach((c) => c.classList.toggle('ctx-open', !!menuPin && !!c.querySelector(`[data-pin="${menuPin}"]`)));
 
 const s = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent?.appendChild(e); return e; };
 // A failed fetch is a result like a refused request, so each caller shows it and keeps its state.
@@ -85,7 +87,8 @@ const tagMenu = (ev, p) => { // p may be an older copy of the pin (tags are not 
     ['Move down', i >= 0 && i < peers.length - 1 ? keep(() => move(cur, 1)) : null, false, 'Already last'],
     [`Move to the ${sideOf(cur) < 0 ? 'right' : 'left'} side`, keep(() => moveSide(cur)), false],
     ['Delete', () => remove(cur), true],
-  ]);
+  ], () => { menuPin = null; markMenu(); });
+  menuPin = p.id; markMenu(); // after menu(): it runs the close callback of a menu it replaces
 };
 
 // ---- dialog ----
@@ -258,6 +261,7 @@ function render() {
   const bb = g.getBBox(), box = { x0: bb.x, y0: bb.y, x1: bb.x + bb.width, y1: bb.y + bb.height };
   if (!orbit.box || Object.keys(box).some((n) => Math.abs(box[n] - orbit.box[n]) > 8)) { orbit.box = box; if (!quiet) orbit.refit(); }
   quiet = false; // consumed by the first render after a drop, whether or not the box changed
+  markMenu(); // a rebuild while the menu is open keeps its side lit
   if (focused) g.querySelector(`[data-pin="${focused}"]`)?.focus({ preventScroll: true });
 }
 
