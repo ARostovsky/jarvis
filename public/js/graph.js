@@ -1,7 +1,7 @@
 import { busyTree, hiddenByHand, isFolded } from './fold.js';
 import { agents, ARBITER, kidsOf, parentOf, pos, R, replaying, selected } from './state.js';
 import { $ } from './util/dom.js';
-import { applyVB, screenAspect, userView, vb } from './viewport.js';
+import { applyVB, orbit, screenAspect, userView, vb } from './viewport.js';
 
  // Jarvis has no p: it sits at the origin
 
@@ -56,6 +56,7 @@ export function layout() {
   fit();
 }
 
+orbit.refit = () => fit();
 function fit() {
   if (userView) return;
   // Fit the actual content (core with its label, nodes with theirs) plus a margin, not a fixed home box.
@@ -65,16 +66,25 @@ function fit() {
     x0 = Math.min(x0, a.p.x - 110); x1 = Math.max(x1, a.p.x + 110);
     y0 = Math.min(y0, a.p.y - 70); y1 = Math.max(y1, a.p.y + 100);
   });
-  const pad = 40;
-  x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
-  // Never zoom in so far that a lone core fills the screen.
-  const minH = 560;
-  if (y1 - y0 < minH) { const c = (y0 + y1) / 2; y0 = c - minH / 2; y1 = c + minH / 2; }
-  // Grow the short side so the viewBox matches the window: no letterboxing.
-  let w = x1 - x0, h = y1 - y0;
-  const asp = screenAspect();
-  if (w / h < asp) w = h * asp; else h = w / asp;
-  Object.assign(vb, { x: (x0 + x1 - w) / 2, y: (y0 + y1 - h) / 2, w, h });
+  // The orbit box is in the orbit's own units; its tags are drawn at scale `k = max(1, 0.95 * view width / pixels)` (see pins.js), so the box and the view depend on each other.
+  // Solved by a few rounds; when the orbit cannot fit at a readable size (a very narrow window) the view is fitted with the tags at their nominal size and the user zooms out by hand.
+  const px = $('view').getBoundingClientRect().width || 1, asp = screenAspect();
+  const view = (k) => {
+    let a0 = x0, b0 = y0, a1 = x1, b1 = y1;
+    if (orbit.box) { a0 = Math.min(a0, orbit.box.x0 * k); b0 = Math.min(b0, orbit.box.y0 * k); a1 = Math.max(a1, orbit.box.x1 * k); b1 = Math.max(b1, orbit.box.y1 * k); }
+    const pad = Math.max(40, 0.05 * Math.max(a1 - a0, b1 - b0));
+    a0 -= pad; b0 -= pad; a1 += pad; b1 += pad;
+    // Never zoom in so far that a lone core fills the screen.
+    const minH = 560;
+    if (b1 - b0 < minH) { const c = (b0 + b1) / 2; b0 = c - minH / 2; b1 = c + minH / 2; }
+    // Grow the short side so the viewBox matches the window: no letterboxing.
+    let w = a1 - a0, h = b1 - b0;
+    if (w / h < asp) w = h * asp; else h = w / asp;
+    return { x: (a0 + a1 - w) / 2, y: (b0 + b1 - h) / 2, w, h };
+  };
+  let k = 1, v = view(1), settled = false;
+  for (let i = 0; i < 8 && !settled; i++) { const nk = Math.max(1, 0.95 * v.w / px); settled = Math.abs(nk - k) < 0.01; k = nk; if (!settled) v = view(k); }
+  Object.assign(vb, settled ? v : view(1));
   applyVB();
 }
 function place(a) {

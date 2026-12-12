@@ -4,7 +4,7 @@ import { agents, ARBITER, nameOf, WS } from './state.js';
 import { $, short } from './util/dom.js';
 import { choose } from './util/choose.js';
 import { toast } from './util/toast.js';
-import { vb } from './viewport.js';
+import { orbit, vb } from './viewport.js';
 
 // Pins: the saved messages of the open workspace's project (server: /pins?ws=, one list per project, the global list for a workspace without one), drawn as tags on a dotted orbit around the Jarvis circle; a click always sends to Jarvis, whatever is selected.
 // The orbit is an SVG group in #world, so it pans and zooms with the map; below a minimum screen size it scales up so the tags stay readable.
@@ -18,6 +18,7 @@ let want = null; // {id, until}: the tag that had the keyboard focus before the 
 const busy = new Set(); // pin ids with a /send in flight
 let lastSig = '', queued = false;
 let pinsWs = null; // the workspace `pins` belongs to
+let refits = 0; // consecutive auto-fits caused by the orbit changing size: bounded, so a placement that depends on the view cannot make the view chase it
 let loadSeq = 0; // numbers the loads: only the newest response is used
 
 const s = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent?.appendChild(e); return e; };
@@ -34,6 +35,7 @@ export async function loadPins() {
   if (n !== loadSeq) return;
   pinsWs = ws;
   pins = list;
+  refits = 0;
   schedule();
 }
 
@@ -147,7 +149,7 @@ function render() {
   if (WS !== pinsWs) { pins = []; pinsWs = WS; loadPins(); } // another workspace may have another project: its own list
   let g = $('orbit');
   const id = ARBITER, c = { x: 0, y: 0 };
-  if (document.body.classList.contains('empty') || !agents.get(id)) return void g?.remove();
+  if (document.body.classList.contains('empty') || !agents.get(id)) { orbit.box = null; return void g?.remove(); }
   const upp = vb.w / (svg.getBoundingClientRect().width || 1), k0 = Math.max(1, upp * MIN_SCALE); // world units per pixel; below the minimum screen size the tags grow
   // Not the pan: the orbit lives in the world and moves with the map, and tags placed once must not change sides while the map is dragged.
   const screen = chrome(), sig = JSON.stringify([k0.toFixed(2), Math.round(vb.w), svg.clientWidth, svg.clientHeight, pins, flash, [...busy], [...agents].map(([i, x]) => [i, x.hidden, x.p?.x | 0, x.p?.y | 0]), screen]);
@@ -218,6 +220,9 @@ function render() {
     sat.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
     if (!isAdd) sat.addEventListener('contextmenu', (ev) => tagMenu(ev, p));
   });
+  const bb = g.getBBox(), box = { x0: bb.x * best.k, y0: bb.y * best.k, x1: (bb.x + bb.width) * best.k, y1: (bb.y + bb.height) * best.k };
+  const moved = !orbit.box || Object.keys(box).some((n) => Math.abs(box[n] - orbit.box[n]) > 8);
+  if (moved) { orbit.box = box; if (refits++ < 3) orbit.refit(); }
   if (focused) g.querySelector(`[data-pin="${focused}"]`)?.focus({ preventScroll: true });
 }
 
@@ -230,7 +235,7 @@ new MutationObserver(schedule).observe($('asks'), { childList: true });
 new MutationObserver(schedule).observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
 new MutationObserver(() => { if ($('panel').classList.contains('open')) loadPins(); schedule(); }).observe($('panel'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(schedule).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-const ro = new ResizeObserver(schedule);
+const ro = new ResizeObserver(() => { refits = 0; schedule(); });
 for (const e of [svg, $('panel'), $('hint'), $('status'), $('tabs'), $('asks')]) ro.observe(e);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPins(); });
 loadPins();

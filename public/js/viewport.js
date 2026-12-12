@@ -9,6 +9,8 @@ export const applyVB = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w
 export let userView = false;
 export const screenAspect = () => { const r = $('view').getBoundingClientRect(); return r.width / r.height || 1.5; };
 
+// The pins orbit reports its bounds (its own units, before its readable-size scale) here so the auto-fit keeps it in view; `refit` is set by the graph.
+export const orbit = { box: null, refit: () => {} };
 export const setUserView = (v) => (userView = v);
 
 // Positions of dragged nodes survive page reloads.
