@@ -37,7 +37,7 @@ export async function archiveWs(w) {
   archiving.add(w.id);
   const status = $('note');
   try {
-    const pr = await wsPost('/workspaces/archive/preview', { ws: w.id }).catch((e) => ({ ok: false, text: e.message }));
+    const pr = await wsPost('/workspaces/archive/preview', { ws: w.id }).catch((e) => /** @type {any} */ ({ ok: false, text: e.message }));
     if (!pr.ok && /^no workspace/.test(pr.text)) return; // already archived elsewhere: the finally refreshes the tabs
     if (!pr.ok) return toast(`archive preview failed: ${pr.text || pr.status}`);
     const pv = pr.json;
@@ -50,7 +50,7 @@ export async function archiveWs(w) {
     clearTimeout(noteTimer); // a note() timer must not hide it early
     status.textContent = `Archiving ${w.name}…`;
     status.classList.add('show');
-    const send = (data) => wsPost('/workspaces/archive', data).catch((e) => ({ ok: false, status: 0, text: e.message }));
+    const send = (data) => wsPost('/workspaces/archive', data).catch((e) => /** @type {any} */ ({ ok: false, status: 0, text: e.message }));
     const busy = (r) => r.status === 409 && /^archive in progress/.test(r.text);
     let r = await send({ ws: w.id });
     if (r.status === 409 && !busy(r)) {

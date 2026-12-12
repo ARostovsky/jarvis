@@ -119,4 +119,4 @@ Object.assign(handlers, {
   job_source_decided: (e) => { document.querySelector(`[data-job-source="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); jobSrcSoon(); },
 });
 const ready = handlers.ready;
-handlers.ready = (e) => { ready(e); schedulePanels(); };
+handlers.ready = () => { ready(); schedulePanels(); };

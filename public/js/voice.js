@@ -7,6 +7,7 @@ import { toast } from './util/toast.js';
 
 // ---- voice input: the server records the default microphone (pw-record) between POST /voice/start and /voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
 // The button is hidden unless the server reports voice.
+/** @type {any} */
 let rec = null; // {starting: true, cancelled?} while /voice/start is in flight, then {id, key, to, timer, poll, busy}
 const MIC_TAP_MS = 400, MIC_AWAY_PX = 60; // a release sooner than MIC_TAP_MS after the press is a tap (cancel); a pointer further than MIC_AWAY_PX from the button is in the cancel state
 function micIdle() { $('mic').className = ''; $('mic').style.removeProperty('--lvl'); $('direct').classList.remove('vbar'); }
@@ -22,7 +23,7 @@ function micPaint() {
 }
 const micCall = async (path, body = {}) => { // the server answers 409 to a second start, 500 when pw-record is missing or silent
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error((await r.text()) || r.status);
+  if (!r.ok) throw new Error((await r.text()) || String(r.status));
   return r;
 };
 const micDrop = (r) => { clearTimeout(r.timer); clearTimeout(r.poll); clearInterval(r.clock); };
@@ -34,12 +35,12 @@ function micCancel() {
 }
 async function micStart() {
   if (!WS || !selected || rec) return;
-  const key = draftKey(), to = { ws: WS, id: selected }, me = rec = { starting: true }; // set before the await: a second start or Esc while the recorder opens sees it
+  const key = draftKey(), to = { ws: WS, id: selected }, me = /** @type {any} */ (rec = { starting: true }); // set before the await: a second start or Esc while the recorder opens sees it
   let id;
   try { ({ id } = await (await micCall('/voice/start')).json()); }
   catch (e) { rec = null; return me.cancelled || toast(`Microphone unavailable: ${e.message}`); }
   if (me.cancelled) { rec = null; return void micCall('/voice/cancel', { id }).catch(() => {}); } // released or cancelled while it started
-  const r = rec = { id, key, to, busy: false, t0: Date.now(), clock: setInterval(() => micPaint(), 250), timer: setTimeout(() => { held = null; micFinish(); }, voiceMaxS * 1000) };
+  const r = /** @type {any} */ (rec = { id, key, to, busy: false, t0: Date.now(), clock: setInterval(() => micPaint(), 250), timer: setTimeout(() => { held = null; micFinish(); }, voiceMaxS * 1000) });
   let fails = 0;
   const tick = async () => { // the meter, and the keep-alive: the server drops a recording nobody polls. One request at a time.
     let j;

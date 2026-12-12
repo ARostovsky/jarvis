@@ -8,7 +8,7 @@ export const checklist = {
   },
   collapsed: (data) => !(Array.isArray(data?.items) ? data.items : []).some((i) => i.kind !== 'done'),
   render(el, data) {
-    const it = (Array.isArray(data?.items) ? data.items : []).map((i, n) => [i, n]).sort(([a, x], [b, y]) => ((a.kind === 'done') - (b.kind === 'done')) || (!!b.you && a.kind !== 'done') - (!!a.you && b.kind !== 'done') || x - y).map(([i]) => i);
+    const it = (Array.isArray(data?.items) ? data.items : []).map((i, n) => [i, n]).sort(([a, x], [b, y]) => (Number(a.kind === 'done') - Number(b.kind === 'done')) || Number(!!b.you && a.kind !== 'done') - Number(!!a.you && b.kind !== 'done') || x - y).map(([i]) => i);
     const ul = h('ul', 'pn-list');
     ul.setAttribute('aria-label', 'Open items');
     const MARK = { done: ['✓', 'done'], parked: ['~', 'parked'] };

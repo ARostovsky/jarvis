@@ -28,7 +28,7 @@ function drawArchived() {
   const nodes = [...groups].sort((x, y) => newest(y[1]).localeCompare(newest(x[1])) || projName(x[0]).localeCompare(projName(y[0])) || x[0].localeCompare(y[0])).map(([path, items]) => {
     const open = !!q || archExpanded.has(path), name = projName(path);
     const head = Object.assign(document.createElement('button'), { type: 'button', className: 'agh', title: path || name });
-    head.setAttribute('aria-expanded', open);
+    head.setAttribute('aria-expanded', String(open));
     if (q) head.setAttribute('aria-disabled', 'true'); // a search shows every match open, so the header does not toggle
     head.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
     head.append(Object.assign(document.createElement('span'), { className: 'agn', textContent: name }), Object.assign(document.createElement('span'), { className: 'agc', textContent: items.length }));
@@ -37,7 +37,7 @@ function drawArchived() {
       if ($('archSearch').value.trim()) return; // a search shows every match open
       const now = !archExpanded.has(path);
       now ? archExpanded.add(path) : archExpanded.delete(path);
-      head.setAttribute('aria-expanded', now); body.hidden = !now;
+      head.setAttribute('aria-expanded', String(now)); body.hidden = !now;
     };
     body.append(...items.sort((x, y) => y.archivedAt.localeCompare(x.archivedAt)).map((a) => {
       const row = Object.assign(document.createElement('div'), { className: 'ari' });

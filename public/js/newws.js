@@ -16,7 +16,7 @@ const shortPath = (p, max = 34) => { // keep head and tail, ellipsis in the midd
   while (segs.length > n && (head + '/…/' + segs[segs.length - 1] + '/' + tail).length <= max) tail = segs.pop() + '/' + tail;
   return segs.length > n ? head + '/…/' + tail : head + '/…/' + tail;
 };
-function dropdown(root, { items, pick, current, editable }) { // items(): [{value, label?}]; pick(value); current(): selected value
+function dropdown(root, { items, pick, current, editable = false }) { // items(): [{value, label?}]; pick(value); current(): selected value
   const ul = root.querySelector('ul'), ctl = root.querySelector(editable ? 'input' : '.ddb');
   let shown = [], act = -1;
   ctl.setAttribute('role', 'combobox'); ctl.setAttribute('aria-haspopup', 'listbox'); ctl.setAttribute('aria-expanded', 'false'); ul.setAttribute('role', 'listbox');

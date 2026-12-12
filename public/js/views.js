@@ -4,6 +4,7 @@ import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
 
 // Log filters, per agent. An agent without its own setting inherits from its parent, up to the arbiter.
+/** @type {[string, string, boolean][]} */
 const VIEW = [
   ['user', 'Inputs (your messages, tasks from the parent)', true],
   ['report', 'Reports from sub-agents', false],
@@ -17,6 +18,7 @@ const VIEW_DEFAULT = 'jarvis.view.default'; // global, all workspaces; below eve
 const viewKey = () => `jarvis.view.${WS}`;
 const viewAll = () => loadJson(viewKey());
 const saveView = (v) => saveJson(viewKey(), v);
+/** @returns {any} */
 function shown(id, k, all = viewAll()) {
   for (let cur = id; cur; cur = parentOf(cur)) if (all[cur]?.[k] !== undefined) return all[cur][k];
   return loadJson(VIEW_DEFAULT)[k] ?? VIEW.find((v) => v[0] === k)[2];
