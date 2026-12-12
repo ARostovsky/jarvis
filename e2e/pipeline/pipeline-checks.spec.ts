@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, fakeJobSource, jobRows, jobsWorkspace, archivePolling, open, tmp, uniq, panelsOf, type Page } from '../helpers.ts';
+import type { Locator } from '@playwright/test';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
 // Checks: a periodic look at an approved status source for every item in some steps, shown as columns of the pipeline panel (no hover); the rows live in the jobs panel data under the item and never show there.
@@ -30,10 +31,17 @@ checks:
 const POD = 'c-k8s-pods', STATE = 'c-k8s-state';
 const cell = (l: ReturnType<typeof line>, key: string) => l.locator(`[data-ck="${key}"]`);
 
+// A box that exists and held still over two reads: the panel redraws after a drag or a state update, and a read in between sees a detached element (null) or a half-laid-out one.
+const box = async (loc: Locator) => {
+  let prev = '', b: Awaited<ReturnType<Locator['boundingBox']>> = null;
+  await expect.poll(async () => { b = await loc.boundingBox(); const cur = JSON.stringify(b), ok = b !== null && cur === prev; prev = cur; return ok; }).toBe(true);
+  return b!;
+};
+
 // The side panel starts narrow (the narrow layout has no header row): drag its grip wide, as the columns specs do.
 const wide = async (page: Page) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
-  const pg = (await page.locator('#pgrip').boundingBox())!;
+  const pg = await box(page.locator('#pgrip'));
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
 };
 
@@ -137,7 +145,7 @@ checks:
   const l = line(page, 'multi', 'c1'), c = (k: string) => cell(l, `c-${k}`);
   await expect(c('deploy-img')).toHaveText(long);
   await expect(c('deploy-img')).toHaveAttribute('title', new RegExp(long));
-  expect((await c('deploy-img').evaluate((e) => e.scrollWidth > e.clientWidth))).toBe(true); // cut, not widening the row
+  await expect.poll(() => c('deploy-img').evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true); // cut, not widening the row
   await expect(c('deploy-prog')).toHaveText('2/5');
   await expect(c('deploy-cost')).toHaveText('$0.50');
   await expect(c('deploy-det')).toHaveText('rolling out');
@@ -163,7 +171,7 @@ const aligned = async (page: Page, pid: string, expected: number) => {
 };
 // How far the widest cell of a column sticks out past its header (a column narrower than its label must not overlap the next one).
 const overhang = async (page: Page, pid: string, key: string) => {
-  const head = (await block(page, pid).locator(`.ch > .chc[data-col="${key}"]`).boundingBox())!.width;
+  const head = (await box(block(page, pid).locator(`.ch > .chc[data-col="${key}"]`))).width;
   const w = await block(page, pid).locator(`li.pi [data-ck="${key}"]`).evaluateAll((e) => e.map((x) => x.getBoundingClientRect().width));
   return w.length ? Math.max(...w) - head : 999;
 };
@@ -177,7 +185,7 @@ test('check cells stay under their headers after a column is dragged and for an 
   await expect(cell(line(page, 'chk', 'c3'), STATE)).toHaveText('running');
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
   // drag Cluster before Pods
-  const pods = (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())!, st = (await b.locator(`.chc[data-col="${STATE}"]`).boundingBox())!;
+  const pods = await box(b.locator(`.chc[data-col="${POD}"]`)), st = await box(b.locator(`.chc[data-col="${STATE}"]`));
   await page.mouse.move(st.x + st.width / 2, st.y + st.height / 2); await page.mouse.down();
   await page.mouse.move(pods.x + 2, st.y + st.height / 2, { steps: 8 }); await page.mouse.up();
   await expect.poll(() => b.locator('.ch > .chc[data-col^="c-"]').evaluateAll((e) => e.map((x) => (x as HTMLElement).dataset.col))).toEqual([STATE, POD]);
@@ -189,13 +197,13 @@ test('check cells stay under their headers after a column is dragged and for an 
   await expect(cell(line(page, 'chk', 'c2'), POD)).toHaveText('c2/3');
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
   // a width the user chose may be narrower than the label: dragged live (no reload), then restored from storage
-  const label = (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())!.width;
-  const handle = (await b.locator(`.pn-cr[data-col="${POD}"]`).boundingBox())!;
+  const label = (await box(b.locator(`.chc[data-col="${POD}"]`))).width;
+  const handle = await box(b.locator(`.pn-cr[data-col="${POD}"]`));
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2); await page.mouse.down();
   await page.mouse.move(handle.x - (label - 30), handle.y + handle.height / 2, { steps: 8 }); // leaves about 30 px, narrower than the label
   await expect.poll(() => overhang(page, 'chk', POD)).toBeLessThanOrEqual(1); // while the button is still down: no redraw has run yet
   await page.mouse.up();
-  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())!.width).toBeLessThan(Math.min(label, 45));
+  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())?.width ?? 999).toBeLessThan(Math.min(label, 45));
   await expect.poll(() => overhang(page, 'chk', POD)).toBeLessThanOrEqual(1);
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`jarvis.cols.${ws}.pipeline:chk`, JSON.stringify({ [POD]: 30 })]);
