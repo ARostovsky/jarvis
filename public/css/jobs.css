@@ -213,6 +213,7 @@
     grid-template-columns: subgrid;
     align-items: baseline;
     margin-bottom: 2px;
+    padding-left: 13px;
   }
   .jr .l1,
   .jr .l2 {
@@ -249,9 +250,14 @@
   }
   .jr .x {
     padding: 0;
-  }
-  .jr {
-    padding-left: 13px;
+    position: relative;
+    top: auto;
+    bottom: auto;
+    align-self: stretch;
+    margin: 2px 0;
+    grid-column: var(--g-x);
+    grid-row: 1 / span 2;
+    min-width: 30px;
   }
   /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
   .jr .cnt {
@@ -293,17 +299,6 @@
   }
   .jr .cost {
     grid-column: var(--g-cost);
-  }
-  .jr .x {
-    position: relative;
-    top: auto;
-    bottom: auto;
-    align-self: stretch;
-    margin: 2px 0;
-    grid-column: var(--g-x);
-    grid-row: 1 / span 2;
-    padding-right: 0;
-    min-width: 30px;
   }
   .jr:has(> .l1 > .x) .l1 {
     padding-right: 0;

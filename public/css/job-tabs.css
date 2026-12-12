@@ -15,13 +15,11 @@
   min-width: 0;
   overflow: auto hidden;
   scrollbar-width: none;
+  margin-bottom: -1px;
 }
 /* no vertical overflow: the tabs' -1px margin made `overflow-x: auto` show a tiny vertical scrollbar; the wheel scrolls it sideways */
 .jt-tabs::-webkit-scrollbar {
   display: none;
-}
-.jt-tabs {
-  margin-bottom: -1px;
 }
 .jt-tabs .jt {
   margin-bottom: 0;

@@ -9,9 +9,12 @@
 #direct button {
   flex: none;
 }
+/* SEND and MIC are framed buttons, not table cells: SEND is the primary (lit cyan fill), MIC the secondary (outline only); the recording strip keeps the same frame. */
 #direct button,
 #recbar {
   height: 49px;
+  border: var(--rule);
+  transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
 }
 #recbar {
   flex: 0 1 auto;
@@ -93,6 +96,7 @@ input,
 }
 #mic.rec {
   color: var(--rec);
+  background: var(--rec-a12);
 }
 #mic.rec i {
   display: block;
@@ -109,6 +113,7 @@ input,
 #recbar.wait {
   color: var(--cyan);
   background: transparent;
+  border-color: var(--cyan-dim);
 }
 #recbar.away {
   color: #aaa;
@@ -136,12 +141,6 @@ input,
 /* the typed draft stays readable while recording */
 #direct.vbar #send {
   display: none;
-}
-/* SEND and MIC are framed buttons, not table cells: SEND is the primary (lit cyan fill), MIC the secondary (outline only); the recording strip keeps the same frame. */
-#direct button,
-#recbar {
-  border: var(--rule);
-  transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
 }
 #send,
 #mic {
@@ -195,15 +194,9 @@ input,
 #recbar {
   border-color: var(--rec);
 }
-#mic.rec {
-  background: var(--rec-a12);
-}
 #mic.away,
 #recbar.away {
   border-color: var(--away);
-}
-#recbar.wait {
-  border-color: var(--cyan-dim);
 }
 #dinput {
   resize: none;
