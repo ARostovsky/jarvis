@@ -37,4 +37,5 @@ import './drafts.js';
 import './stream.js';
 import './foldops.js';
 import './mapinput.js';
+import './pins.js';
 import './testhooks.js';

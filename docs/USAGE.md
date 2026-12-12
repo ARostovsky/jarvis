@@ -4,7 +4,7 @@ The details behind the [README](../README.md): what the screen shows, controls, 
 
 ## Contents
 
-- [What you see](#what-you-see): map, log, approvals, controls, big teams, voice input (short), connections, status dot, notes folder, panels and jobs, open items
+- [What you see](#what-you-see): map, log, approvals, controls, pins, big teams, voice input (short), connections, status dot, notes folder, panels and jobs, open items
 - [Safety](#safety)
 - [Costs](#costs)
 - [Settings](#settings)
@@ -48,6 +48,18 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 - Right-click an agent, Jarvis or a tab: model, effort, stop, delete, hide, rename, archive.
 
 ![Right-click menu on the frontend agent: Open log, Model, Effort, Hide, Stop, Delete agent](screenshots/menu.png)
+
+### Pins
+
+![Three pins on the orbit around Jarvis; the Status pin has just been sent](screenshots/pins.png)
+
+Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin and a last **+ PIN** tag. It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
+
+- Click a tag to send its text to Jarvis at once. The tag flashes and a beam runs to the circle. Your draft in the chat input and the selected agent stay as they are, and a busy Jarvis queues the message like any other.
+- **+ PIN** opens a dialog: the text (sent as written, line breaks included, up to 4000 characters) and an optional label (up to 40 characters) that is shown on the tag instead of the first line of the text. Hover a tag for the full text.
+- Right-click a tag for **Edit…**, **Move up**, **Move down** and **Delete**.
+- Pins are per project: every workspace on the same project folder shows the same list (up to 12 pins; the dialog refuses a 13th with a message), another project has its own, and a new project starts empty. A workspace without a project uses one global list. Switching workspace swaps the tags. The lists live in `$XDG_CONFIG_HOME/jarvis/pins.json`.
+- Tags avoid the other circles, links and the chat panel where they can; with many pins they use both sides of the circle.
 
 ### Big teams
 
