@@ -44,6 +44,19 @@
 #orbit .sat:hover .dot {
   fill: var(--cyan);
 }
+#orbit .zone-bg {
+  fill: transparent;
+}
+#orbit .add {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast);
+}
+#orbit .zone:hover .add,
+#orbit .zone:focus-within .add {
+  opacity: 1;
+  pointer-events: auto;
+}
 #orbit .add .plate {
   stroke-dasharray: 3 3;
   fill-opacity: .5;

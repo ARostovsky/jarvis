@@ -7,6 +7,7 @@ import { test, expect, createWs, open, post, events, say, uniq, addFakeAgent, ty
 
 const arbiter = (page: Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
 const tag = (page: Page, text: string) => page.locator('#orbit .sat:not(.add)').filter({ hasText: text.toUpperCase() });
+const addTag = async (page: Page) => { await page.locator('#orbit .zone-bg').first().hover({ position: { x: 2, y: 2 } }); return page.locator('#orbit .sat.add'); }; // the "+ PIN" tag shows only while the pointer is in the pins zone
 const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string }[]> => (await (await page.request.get(`/pins?ws=${ws}`)).json()).pins;
 const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/pins/add', { ws, text, label })).json()).id as string;
 const sentTo = (ws: string, to: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'user' && e.to === to).map((e) => e.text);
@@ -24,9 +25,16 @@ async function openArbiter(page: Page, project = projectDir()) {
 test('add through the dialog, click sends the text, a multi-line pin arrives intact, the draft stays', async ({ page }) => {
   const { ws } = await openArbiter(page);
   const word = uniq('w'), multi = `echo\n${word} one\n${word} two`;
-  await expect(page.locator('#orbit .sat.add')).toBeVisible();
+  await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '0'); // hidden at rest
+  await addTag(page);
+  await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '1'); // shown while the pointer is in the zone
+  await page.mouse.move(2, 2);
+  await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '0');
+  await page.locator('#orbit .sat.add').focus(); // keyboard focus shows it too
+  await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '1');
+  await page.locator('#orbit .sat.add').blur();
   for (const [text, label] of [[`say ${word}`, word], [multi, '']]) {
-    await page.locator('#orbit .sat.add').click();
+    await (await addTag(page)).click();
     await page.fill('#pinText', text);
     await page.fill('#pinLabel', label);
     await page.locator('#pinForm button[value=ok]').click();
@@ -196,7 +204,7 @@ test('a list holds 12 pins: the 13th is refused with a message in the dialog and
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
-  await page.locator('#orbit .sat.add').click();
+  await (await addTag(page)).click();
   await page.fill('#pinText', 'one too many');
   await page.locator('#pinForm button[value=ok]').click();
   await expect(page.locator('#pinErr')).toContainText('at most 12 pins');
@@ -240,7 +248,7 @@ test('pins are per project: another project has its own, workspaces of one proje
   await expect(tag(page, `mine${word}`)).toBeVisible();
   await expect(tag(page, `other${word}`)).toHaveCount(0);
   // added in the one workspace, shown in the other of the same project after a reload
-  await page.locator('#orbit .sat.add').click();
+  await (await addTag(page)).click();
   await page.fill('#pinText', 'say shared');
   await page.fill('#pinLabel', `shared${word}`);
   await page.locator('#pinForm button[value=ok]').click();
