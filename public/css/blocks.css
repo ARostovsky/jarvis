@@ -170,6 +170,16 @@
   border: var(--rule);
   font-size: 11px;
 }
+.pn-ver {
+  flex: none;
+  padding: 0 6px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  border: var(--rule);
+  color: var(--amber);
+  font-size: 11px;
+}
 .pn-step-l {
   display: flex;
   align-items: center;

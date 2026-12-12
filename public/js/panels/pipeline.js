@@ -25,7 +25,9 @@ export const pipeline = {
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
   // Pause or Resume, and the pool stepper (expanded only). Each request goes through the panel action; errors show as a toast.
   buttons(d, status, act, ctx) {
-    if (ended(d)) return [];
+    // A run that started with an older spec format version gets a chip, also once ended; none for a current one.
+    const sv = d.specVersion, chip = sv ? [Object.assign(h('span', 'pn-ver', `spec v${sv.started}`), { title: `started with spec version ${sv.started}; current is ${sv.current}; see docs/FORMAT-CHANGES.md` })] : [];
+    if (ended(d)) return chip;
     const lock = busy.has(d.pid), paused = d.status === 'paused';
     // The panel entry may be replaced by an update while the request runs: draw the current one, not the one this render belongs to.
     const redraw = () => { const p = panelMap.get(ctx.panelId); if (p) p.sig = ''; ui.schedulePanels(); };
@@ -39,7 +41,7 @@ export const pipeline = {
     };
     const verb = paused ? 'Resume' : 'Pause', main = pnBtn(verb, () => run(verb.toLowerCase(), {}, verb.toLowerCase()), `${verb} pipeline ${d.pid}`);
     main.dataset.fk = 'b:toggle'; main.disabled = lock; main.classList.toggle('pri', paused);
-    if (ctx.collapsed) return [main];
+    if (ctx.collapsed) return [...chip, main];
     // Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale.
     const pend = pending.get(d.pid);
     if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
@@ -67,7 +69,7 @@ export const pipeline = {
     const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', 'pn-step', h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
     box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
     if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
-    return [main, box];
+    return [...chip, main, box];
   },
   render(el, d, status, act, ctx) {
     if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));

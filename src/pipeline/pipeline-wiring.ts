@@ -1,7 +1,8 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
 import { join } from 'node:path';
 import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
-import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
+import { formats } from '../formats.ts';
+import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
 import { advance, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
@@ -287,7 +288,7 @@ export function createPipelines(d: PipelineDeps) {
   function reload(st: PipelineState): string {
     if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${st.pid} is ${st.status}: start it again instead`);
     if (!st.file) throw new Error(`pipeline ${st.pid} has no spec file to reload`);
-    const { spec, hash } = load(st.file);
+    const loaded = load(st.file), { spec, hash } = loaded;
     if (hash === st.specHash) return `${st.pid}: the file has not changed since start; nothing to reload`;
     checkSources(spec); checkChecks(spec);
     if (spec.pipeline !== st.spec.pipeline) throw new Error(`the file now names the pipeline ${JSON.stringify(spec.pipeline)}, not ${JSON.stringify(st.spec.pipeline)}: start it as a new pipeline`);
@@ -300,13 +301,13 @@ export function createPipelines(d: PipelineDeps) {
     }
     if (kind) throw new Error(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
     const was = st.status, old = st.spec;
-    commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specHash: hash, at: now() }]);
+    commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specVersion: spec.version, specHash: hash, at: now() }]);
     // Agents parked for a step whose reuse, agent or workdir changed or went: they were set up for the old spec.
     const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.model, s?.agent?.effort, s?.workdir, s?.system_prompt]) : '');
     release(st, Object.entries(st.parked).filter(([step, l]) => l.length && key(spec.steps[step]) !== key(old.steps[step])).flatMap(([, l]) => l), 'reload');
     const notes = settle(st.pid);
     announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
-    return [`reloaded ${st.pid} from ${st.file}`, ...notes].join('\n');
+    return [`reloaded ${st.pid} from ${st.file}`, ...versionWarn(loaded.spec, loaded.text), ...notes].join('\n');
   }
   // Paused to running again, then refill and dispatch. Shared by pipeline_start {resume} and the panel. Returns the lines for the arbiter. A cap or a failed start that still holds pauses again at once (an ESCALATE line). A budget pause does not: budgetCheck() fires only when spend crosses the limit, so after resume the pipeline runs on until a raised budget is crossed.
   function resume(st: PipelineState): string[] {
@@ -385,14 +386,15 @@ export function createPipelines(d: PipelineDeps) {
         return resume(st).join('\n');
       }
       if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume or reload with pid');
-      const { file, hash, spec } = load(a.spec);
+      const loaded = load(a.spec), { file, hash, spec } = loaded;
       checkSources(spec); checkChecks(spec);
       let pid = spec.pipeline;
       for (let n = 2; states.has(pid); n++) pid = `${spec.pipeline}-${n}`;
       const taken = d.prepare?.(pid, spec.base) || undefined; // before the start is logged: no base branch, no pipeline
-      commit([{ type: 'pipeline_started', pid, name: spec.pipeline, spec, specHash: hash, file, at: now() }]);
+      commit([{ type: 'pipeline_started', pid, name: spec.pipeline, spec, specVersion: spec.version, specHash: hash, file, at: now() }]);
       const warn = (d.elsewhere?.(spec.pipeline) ?? []).map((w) => `warning: workspace ${JSON.stringify(w)} already works on a pipeline named ${JSON.stringify(spec.pipeline)} with the same notes folder; both may use the same spec and branch names`);
       if (taken) warn.unshift(taken);
+      warn.push(...versionWarn(loaded.spec, loaded.text));
       const notes = settle(pid);
       announce(get(pid), 'running', [...(taken ? [taken] : []), ...notes.filter((l) => l.startsWith('ESCALATE:'))]);
       return [`started ${pid}`, ...warn, ...notes, renderStatus(get(pid)).split('\n')[0]].join('\n');
@@ -407,7 +409,7 @@ export function createPipelines(d: PipelineDeps) {
       return [...specs.map((s) => {
         if (s.error) return `${s.name}: invalid: ${s.error}`;
         const here = run.filter((st) => st.file === s.file).map((st) => st.pid);
-        return `${s.name}: valid, ${s.steps} steps, source ${s.source}, goal ${s.goal}, pool ${s.pool}${here.length ? `, running here: ${here.join(', ')}` : ''}${s.description ? ` | ${s.description}` : ''}`;
+        return `${s.name}: valid, ${s.steps} steps, source ${s.source}, goal ${s.goal}, pool ${s.pool}${s.outdated ? `, outdated (spec version ${s.version}, current ${formats().spec.current})` : ''}${here.length ? `, running here: ${here.join(', ')}` : ''}${s.description ? ` | ${s.description}` : ''}`;
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 

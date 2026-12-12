@@ -1614,7 +1614,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (d.manifest.name !== name) throw new Error(`name "${name}" differs from the manifest name "${d.manifest.name}"`);
       d.warnings.push(...checkLocations(reg.folderOf(name), d.manifest, jobSourceLocations()));
     });
-    const ev = { name, hash: l.sha256, manifest: l.manifest, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, from: meta.id };
+    const ev = { name, hash: l.sha256, manifest: l.manifest, manifestVersion: l.manifest.schema, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, from: meta.id };
     proposals.set(`${name}:${l.sha256}`, { type: 'job_source_proposed', ...ev });
     emit('job_source_proposed', ev);
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
@@ -1897,7 +1897,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const jobsTools = () => [
     tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids.', {}, async () => {
       const ok_ = jobSourceList(registry()).filter((p) => p.status === 'approved' && (!meta.jobSources || meta.jobSources.includes(p.name)));
-      return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status }) => ({ name, description, idPattern, needs, pollS, status })) : 'no approved job source is enabled for this workspace');
+      return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }) })) : 'no approved job source is enabled for this workspace');
     }),
     tool('watch_jobs', 'Put jobs on the jobs panel and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[jobs]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed job source and for ids its idPattern does not accept.', {
       source: z.string().describe('job source name from list_job_sources'),

@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { FormatVersionError, formats, readVersion, versionNotice } from '../formats.ts';
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 // The default id rule. A manifest can only narrow it: both patterns must match.
@@ -17,7 +18,7 @@ export const SLOW_FIELD_NAMES: Record<string, string> = { cost: 'costUsd', costU
 
 export type SlowField = { key: string; field: string; everyS: number };
 export type Manifest = {
-  schema: 1; name: string; kind: 'jobs'; description: string;
+  schema: number; /* manifest format version, see src/formats.ts */ name: string; kind: 'jobs'; description: string;
   command: string[]; args: string[]; mode: 'id' | 'ids'; cwd: string | null;
   pollS: number; timeoutS: number; slow: SlowField[];
   idPattern: string; maxIds: number;
@@ -29,7 +30,7 @@ export type Manifest = {
 export type Locations = { data: string; notes: string[]; projects: string[] };
 export type FileInfo = { path: string; size: number; sha256: string };
 export type Loaded = { folder: string; manifest: Manifest; sha256: string; files: FileInfo[]; warnings: string[] };
-export type Approval = { sha256: string; approvedAt: string; files: FileInfo[] };
+export type Approval = { sha256: string; approvedAt: string; files: FileInfo[]; manifestVersion?: number }; // manifestVersion: the manifest format version at approval; absent in an older record = 1
 export type JobSourceInfo = { name: string; state: 'approved' | 'unapproved' | 'changed' | 'invalid'; folder: string; manifest?: Manifest; sha256?: string; error?: string; warnings?: string[] };
 
 // The folder where job sources are installed. JARVIS_PROVIDERS_DIR is the name of the variable before the rename.
@@ -75,7 +76,9 @@ function slowSeconds(v: unknown, key: string): number {
 export function validateManifest(raw: unknown, folderName?: string): { manifest: Manifest; warnings: string[] } {
   if (!isObj(raw)) throw new Error('manifest: not a JSON object');
   const L = limits(), warnings: string[] = [];
-  if (raw.schema !== 1) throw new Error(`manifest: schema must be 1 (got ${JSON.stringify(raw.schema)})`);
+  let version: number, missing: boolean;
+  try { ({ version, missing } = readVersion(formats().manifest, raw.schema)); } catch (e) { if (e instanceof FormatVersionError) throw new Error(`manifest: ${e.message}`); throw e; }
+  warnings.push(...versionNotice(formats().manifest, version, missing).map((l, i) => (i ? l : `manifest: ${l}`)));
   const name = raw.name;
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('manifest: name must match ^[a-z0-9][a-z0-9-]{0,39}$');
   if (folderName !== undefined && name !== folderName) throw new Error(`manifest: name "${name}" must equal the folder name "${folderName}"`);
@@ -138,7 +141,7 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
   if (!NOTIFY.includes(notify as never)) throw new Error(`manifest: notify must be one of ${NOTIFY.join(', ')}`);
   const known = new Set(['schema', 'name', 'kind', 'description', 'command', 'args', 'cwd', 'pollS', 'timeoutS', 'slow_fields', 'idPattern', 'maxIds', 'env', 'needs', 'notify', 'screenshot']);
   for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(`manifest: unknown field "${k}" ignored`);
-  const manifest: Manifest = { schema: 1, name, kind: 'jobs', description: description.trim(), command, args, mode: withIds.length ? 'ids' : 'id', cwd, pollS, timeoutS, slow, idPattern, maxIds, env: { pass, set }, needs, notify: notify as Manifest['notify'] };
+  const manifest: Manifest = { schema: version, name, kind: 'jobs', description: description.trim(), command, args, mode: withIds.length ? 'ids' : 'id', cwd, pollS, timeoutS, slow, idPattern, maxIds, env: { pass, set }, needs, notify: notify as Manifest['notify'] };
   // An invalid screenshot never invalidates the job source: it is dropped with a warning.
   if (raw.screenshot !== undefined) {
     const s = screenshotRel(raw.screenshot);
@@ -424,7 +427,7 @@ export function createRegistry(o: RegistryOpts) {
       rmSync(staged, { recursive: true, force: true });
     }
     mkdirSync(o.data, { recursive: true });
-    const rec: Approval = { sha256: hash, approvedAt: new Date().toISOString(), files: l.files };
+    const rec: Approval = { sha256: hash, approvedAt: new Date().toISOString(), files: l.files, manifestVersion: l.manifest.schema };
     writeJson(file, { ...approvals(), [name]: rec });
     step('recorded');
     return rec;

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { formats } from '../formats.ts';
 import { idOk, limits, loadJobSource, type Locations, type Manifest, type Registry } from './job-sources.ts';
 
 // Panel API (contract 1), declared structurally so this module does not depend on src/panels/panels.ts.
@@ -32,7 +33,7 @@ export type Row = {
 };
 export type Fields = Record<string, string | number | boolean>;
 export type Change = { id: string; source: string; label?: string; from: State; to: State; detail?: string; step?: string; error?: string; link?: string };
-export type JobSourceStatus = { source: string; at: number; ok: boolean; error?: string; errorKind?: string };
+export type JobSourceStatus = { source: string; at: number; ok: boolean; error?: string; errorKind?: string; outdated?: string };
 
 const MAX_ROWS = 200, MAX_OUT = 2 * 1024 * 1024;
 const BASE_ENV = ['PATH', 'HOME', 'USER', 'LANG', 'TZ', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'SSL_CERT_FILE', 'HTTPS_PROXY', 'NO_PROXY'];
@@ -193,7 +194,7 @@ export async function runJobSource(folder: string, m: Manifest, ids: string[], m
 export const backoffMs = (pollS: number, failures: number) => Math.min(pollS * 1000 * [1, 2, 4][Math.min(failures, 2)], Math.max(300_000, pollS * 1000));
 
 type Entry = { source: string; label?: string };
-type PState = { nextFast: number; failures: number; nextSlow: number[]; slowFailures: number; busy: boolean; repoll?: boolean; down?: number; downNoticed?: boolean; changedNoticed?: boolean; last?: JobSourceStatus; slowLast?: JobSourceStatus };
+type PState = { nextFast: number; failures: number; nextSlow: number[]; slowFailures: number; busy: boolean; repoll?: boolean; down?: number; downNoticed?: boolean; changedNoticed?: boolean; outdated?: string; last?: JobSourceStatus; slowLast?: JobSourceStatus };
 
 export type JobsOpts = {
   panels: PanelsApi; registry: Registry;
@@ -246,7 +247,7 @@ export function createJobs(o: JobsOpts) {
     o.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: list }, badge: badge() }, { rows: list.filter((r) => !r.check) }); // check rows are not logged: load() drops them and the pipelines rebuild them from their events
   }
   function status() {
-    const detail = [...st.entries()].filter(([p]) => [...rows.values()].some((r) => r.source === p)).map(([, s]) => s.last).filter(Boolean) as JobSourceStatus[];
+    const detail = [...st.entries()].filter(([p]) => [...rows.values()].some((r) => r.source === p)).map(([, s]) => s.last && (s.outdated ? { ...s.last, outdated: s.outdated } : s.last)).filter(Boolean) as JobSourceStatus[]; // an outdated manifest is a panel note, never an arbiter turn
     const bad = detail.find((d) => !d.ok);
     o.panels.setPanelStatus({ panelId: 'jobs', at: now(), ok: !bad, error: bad?.error, detail });
   }
@@ -290,10 +291,12 @@ export function createJobs(o: JobsOpts) {
         return;
       }
       // A check row is polled at most every max(pollS, its every): its job source runs for it only then (a refresh polls it now).
-      const m = loaded.manifest, t0 = now(), gap = (r: Row) => Math.max(m.pollS, r.every ?? 0) * 1000;
+      const m = loaded.manifest, t0 = now();
+      s.outdated = m.schema < formats().manifest.current ? `manifest is format version ${m.schema}, Jarvis writes ${formats().manifest.current}: the job source still runs; migrate it by hand (docs/FORMAT-CHANGES.md), it is not rewritten` : undefined;
+      const gap = (r: Row) => Math.max(m.pollS, r.every ?? 0) * 1000;
       const wake = (t: number) => Math.min(t + m.pollS * 1000, ...[...rows.values()].filter((r) => polled(r, p)).map((r) => (r.check ? nextCheck.get(rkey(r)) ?? t : t + m.pollS * 1000)));
       const targets = [...rows.values()].filter((r) => polled(r, p) && (!r.check || force || (nextCheck.get(rkey(r)) ?? 0) <= t0));
-      const ids = [...new Set(targets.map((r) => r.id))];
+      const ids = [...new Set(targets.map((r) => r.id))], all = pollIds(p); // slow fields run once per source, so they get every polled id, not only the check rows due now
       if (!ids.length) { s.nextFast = wake(t0); return; }
       const fast = await runJobSource(loaded.folder, m, ids, 'fast');
       const t = now(), at = new Date(t).toISOString();
@@ -333,11 +336,11 @@ export function createJobs(o: JobsOpts) {
       const first = [...fast.failed.values()][0];
       s.last = { source: p, at: t, ok: fast.ok, error: first?.error, errorKind: first?.errorKind };
 
-      if (fast.ok || fast.rows.size) await slowRun(p, loaded, ids);
+      if (fast.ok || fast.rows.size) await slowRun(p, loaded, all);
     } finally { s.busy = false; }
   }
 
-  // `ids` were taken before the fast run, so rows that just finished still get their slow values.
+  // `ids` (all polled rows) were taken before the fast run, so rows that just finished still get their slow values.
   async function slowRun(p: string, loaded: ReturnType<typeof loadJobSource>, ids: string[]) {
     const m = loaded.manifest, s = state(p);
     if (!m.slow.length) return;
@@ -509,7 +512,7 @@ export async function jobSourceCheck(folder: string, ids: string[], loc?: Locati
   let l;
   try { l = loadJobSource(folder, { loc }); } catch (e) { return { ok: false, text: `FAIL ${(e as Error).message}` }; }
   const m = l.manifest;
-  out.push(`job source ${m.name} (${m.description})`, `folder ${l.folder}`, `hash ${l.sha256}`, `files ${l.files.map((f) => `${f.path} ${f.size}B`).join(', ')}`);
+  out.push(`job source ${m.name} (${m.description})`, `format version ${m.schema} (current ${formats().manifest.current})`, `folder ${l.folder}`, `hash ${l.sha256}`, `files ${l.files.map((f) => `${f.path} ${f.size}B`).join(', ')}`);
   const warnings = [...l.warnings];
   const badIds = ids.filter((i) => !idOk(m, i));
   if (!ids.length) { ok = false; out.push('FAIL give at least one id'); }

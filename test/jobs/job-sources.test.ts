@@ -64,7 +64,7 @@ test('manifest validation', () => {
   fail(() => v({ args: ['x{ids}'] }), /whole/);
   fail(() => v({ kind: 'checklist' }), /kind/);
   assert.equal(v({ kind: 'jobs' }).manifest.kind, 'jobs');
-  fail(() => v({ schema: 2 }), /schema/);
+  fail(() => v({ schema: 2 }), /version 2, this Jarvis knows up to 1/);
   fail(() => v({ command: ['claude', '-p'] }), /claude/);
   fail(() => v({ command: ['/usr/bin/claude-code'] }), /claude/);
   fail(() => v({ command: ['uv', 'run', 'claude'] }), /claude/);
@@ -424,4 +424,38 @@ test('job sources: the legacy status-providers folder is read next to job-source
     process.env.JARVIS_JOB_SOURCES_DIR = join(home, 'elsewhere');
     assert.equal(legacyJobSourcesDir(), undefined);
   } finally { process.env = saved; rmSync(home, { recursive: true, force: true }); }
+});
+
+// ---- format version ----
+import { withFormats, TABLE2 } from '../formats-env.ts';
+import { jobSourceList } from '../../src/jobs/job-source-admin.ts';
+test('manifest version: missing schema reads as 1, a bad value or a newer one is refused with that error alone', () => {
+  const { schema: _, ...bare } = manifest();
+  assert.equal(validateManifest(bare).manifest.schema, 1);
+  assert.deepEqual(validateManifest(manifest()).warnings, []);
+  fail(() => validateManifest(manifest({ schema: '1' })), /^Error: manifest: schema must be a positive integer \(got "1"\)/);
+  fail(() => validateManifest(manifest({ schema: 0 })), /positive integer/);
+  fail(() => validateManifest(manifest({ schema: 2, command: 'junk' })), /^Error: manifest: job source manifest is version 2, this Jarvis knows up to 1: update Jarvis/);
+});
+
+test('manifest version: an older readable one warns with the changes, an unsupported one is refused, the record and the list carry the version', () => {
+  withFormats(TABLE2, () => {
+    const v = validateManifest(manifest());
+    assert.equal(v.manifest.schema, 1);
+    assert.match(v.warnings.join('\n'), /^manifest: job source manifest is version 1, Jarvis writes 2\. Changes since:\n {2}schema 2: step prompts moved/);
+    assert.deepEqual(validateManifest(manifest({ schema: 2 })).warnings, []);
+    const r = setupLocs(), g = reg(r), s = g.stage(folder(join(r, 'ok'))), rec = g.approve('demo', s.sha256);
+    assert.equal(rec.manifestVersion, 1);
+    assert.equal(JSON.parse(readFileSync(join(r, 'data', 'job-sources.json'), 'utf8')).demo.manifestVersion, 1);
+    const [row] = jobSourceList(g);
+    assert.deepEqual([row.manifestVersion, row.outdated], [1, true]);
+  });
+  withFormats({ manifest: { current: 2, supported: [2], changes: TABLE2.manifest.changes } }, () => {
+    fail(() => validateManifest(manifest()), /^Error: manifest: Jarvis no longer reads job source manifest version 1; it writes 2\. Changes since:\n {2}schema 2: step prompts moved/);
+  });
+  const r = setupLocs(), g = reg(r), s = g.stage(folder(join(r, 'ok'))), rec = g.approve('demo', s.sha256);
+  assert.equal(rec.manifestVersion, 1);
+  assert.equal(jobSourceList(g)[0].outdated, undefined);
+  writeFileSync(join(r, 'data', 'job-sources.json'), JSON.stringify({ demo: { ...rec, manifestVersion: undefined } })); // an old record without the field
+  assert.equal(g.approvals().demo.manifestVersion ?? 1, 1);
 });

@@ -1738,3 +1738,28 @@ test('checks: a check with every reaches enlist as seconds, and a changed every 
   p.start({ pid: 'demo', reload: true });
   assert.deepEqual(seen.slice(2), [3600, 3600]);
 });
+
+// ---- format version ----
+import { withFormats, TABLE2 } from '../formats-env.ts';
+test('start and reload: an older spec starts with the changes as a warning, a newer one is refused, the started-with version survives reload and restore', () => {
+  withFormats(TABLE2, () => {
+    const { p, log, make } = setup();
+    const f = write(SPEC); // version: 1 under a current of 2
+    const out = p.start({ spec: f });
+    assert.match(out, /^started demo\nwarning: pipeline spec is version 1, Jarvis writes 2\. Changes since:\n {2}version 2: step prompts moved/);
+    assert.equal((log.find((e) => e.type === 'pipeline_started') as { specVersion?: number }).specVersion, 1);
+    assert.match(p.status('demo'), /\[spec v1, outdated\]/);
+    writeFileSync(f, SPEC.replace('version: 1', 'version: 2').replace('pool: 2', 'pool: 3'));
+    assert.match(p.start({ pid: 'demo', reload: true }), /^reloaded demo from [^\n]*$/);
+    assert.equal((log.filter((e) => e.type === 'pipeline_reloaded').at(-1) as { specVersion?: number }).specVersion, 2);
+    assert.match(p.status('demo'), /\[spec v1, outdated\]/); // started with 1, still shown after the reload
+    const again = make(); // a restart: fold the log
+    for (const e of log) again.restore(e);
+    assert.match(again.status('demo'), /\[spec v1, outdated\]/);
+    writeFileSync(f, SPEC.replace('version: 1', 'version: 3').replace('pool: 2', 'pool: 4'));
+    fails(() => p.start({ pid: 'demo', reload: true }), /version: pipeline spec is version 3, this Jarvis knows up to 2/);
+    assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 1); // the refused reload logged nothing
+  });
+  const { p } = setup();
+  fails(() => p.start({ spec: write(SPEC.replace('version: 1', 'version: 2')) }), /this Jarvis knows up to 1/);
+});

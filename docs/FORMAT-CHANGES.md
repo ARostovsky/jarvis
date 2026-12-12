@@ -1,0 +1,22 @@
+# Format changes
+
+Two files you write carry a format version: a pipeline spec (`version`) and a job source `manifest.json` (`schema`). This file lists every breaking change of those formats and how to migrate by hand.
+
+## Policy
+
+- The version is a positive integer, one counter per format. It is not a semver and not the version of your pipeline or job source.
+- A missing field reads as 1.
+- Jarvis bumps a version only for a breaking change: a field removed or renamed, a required field added, or a field that means something else. Adding an optional field is not a bump (the `checks` key of a spec and the `fields` member of job source output stayed in version 1).
+- Jarvis never rewrites your file and has no automatic migration. When a file is older than Jarvis writes, `jarvis pipeline-check` and `jarvis job-source-check` print what changed since your version; a pipeline or job source start prints the same as a warning. You migrate by hand, then set the new version in the file.
+- A file older than the versions Jarvis still reads is refused with the changes since it. A file newer than Jarvis knows is refused: update Jarvis, or write the file in the version it knows.
+- A pipeline run keeps the spec version it started with (event log `pipeline_started`), shown as a `spec vN` chip in its panel when that is older than the current one. A job source approval records the manifest version it was approved with.
+- Entries below carry the text Jarvis prints (summary and migration steps). A test compares them with `src/formats.ts`.
+
+## Current versions
+
+| Format | Field | Version |
+|---|---|---|
+| Pipeline spec | `version` | 1 |
+| Job source manifest | `schema` | 1 |
+
+No entries yet: everything is version 1. The first breaking change adds a section here, newest first, titled `## Spec N (from N-1)` or `## Manifest N (from N-1)`: the one-line summary, then one `- [ ] step` line per migration step (the same words as the `migrate` list in `src/formats.ts`), and last the line "Set `version: N`" (`schema: N` for a manifest) once done. Before and after snippets belong here only.

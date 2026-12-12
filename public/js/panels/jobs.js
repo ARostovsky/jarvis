@@ -34,6 +34,7 @@ export const jobs = {
       notes.push(h('div', 'pn-note', `${name} stale since ${hm(d.at)}${d.error ? `: ${d.error}.` : '.'}${needs.length && ['auth', 'network'].includes(d.errorKind) ? ` Needs: ${needs.join(', ')}.` : ''}`));
     }
     for (const [name, why] of st.marked) notes.push(h('div', 'pn-note', `${name}: ${why}`));
+    for (const d of Array.isArray(status?.detail) ? status.detail : []) if (d?.outdated) notes.push(h('div', 'pn-note', `${d.source}: ${d.outdated}`));
     if (st.all) notes.push(h('div', 'pn-note', `Check failed${status.error ? `: ${status.error}` : ''}`));
     for (const name of st.changed) { const n = h('div', 'pn-note', `${name} files changed.`); n.append(pnBtn('Approve again', () => openJobSources())); notes.push(n); }
     if (!status && !replaying && rows.length) notes.push(h('div', 'pn-note', 'Not checked since restart'));
