@@ -65,6 +65,34 @@
   outline: var(--focus);
   outline-offset: 2px;
 }
+.pi .pck {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* narrow layout has no header row: each cell names itself */
+.pi .pck::before {
+  content: attr(data-label) ": ";
+  color: var(--cyan-dim);
+}
+@container (min-width: 640px) {
+  .pi .pck::before {
+    content: none;
+  }
+}
+.pi .pck.ck-failed {
+  color: var(--red);
+}
+.pi .pck.ck-waiting,
+.pi .pck.ck-queued {
+  color: var(--amber);
+}
+.pi .pck.ck-done,
+.pi .pck.ck-stopped,
+.pi .pck.ck-unknown {
+  color: var(--muted); /* not the label's cyan-dim: in the narrow layout "Rollout: done" must read as a label and a value */
+}
 .pi .pneed {
   margin-top: 2px;
   color: var(--amber);

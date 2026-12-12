@@ -33,6 +33,7 @@ A job source is a folder with `manifest.json` and a small program. Jarvis runs t
 | row `startedAt`, `finishedAt` | ISO 8601 UTC or null. Never print a duration: the UI computes it |
 | row `link` | http(s) URL only, else dropped |
 | row `costUsd` | finite number >= 0, or null. Slow field by convention |
+| row `fields` | optional flat object for pipeline check columns: at most 20 keys `[a-z][a-z0-9_]{0,23}`, values string (max 200), finite number or boolean; bad ones are dropped with a warning. Print what a person wants to see beside an item (e.g. `"ready": "3/3"`). Not a slow field |
 
 Rules: unknown fields are ignored. At most 200 rows. Output is shown as text and written to the event log: no secrets in it. In a fast run, fields named in `slow_fields` are dropped with a warning. In a slow run (`--fields`), only `id` and the asked fields are kept: `state` is dropped silently, any other field (also `error`) with a warning.
 

@@ -1,11 +1,12 @@
-import { colHead, COLS } from './columns.js';
-import { JOB_STATES, pnBtn, progCell, tickDur, watchedRun } from './jobrows.js';
+import { colHead, colsFor } from './columns.js';
+import { checkRow, JOB_STATES, pnBtn, progCell, tickDur, watchedRun } from './jobrows.js';
 import { wsPost } from '../api.js';
 import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
 import { toast } from '../util/toast.js';
 
+const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @pipelines:<pid>/<item>
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
 const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
@@ -19,6 +20,7 @@ export const pipeline = {
     return [ended(d) ? d.status : d.status === 'paused' && 'paused', pool, d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
       d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split(/[;:]/)[0]].filter(Boolean).join(' · '); // the reason last: a narrow head cuts it first
   },
+  deps: (d) => (d.columns?.length ? [...d.items, ...d.finished].flatMap((i) => (i.checks ?? []).map((c) => { const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name); return r && [r.state, r.stale, r.error, r.fields, r.progress, r.costUsd, r.detail, r.step]; })) : undefined), // the cells read the check rows of the jobs panel: a change in what they show redraws this panel (not asOf or changedAt, which move every poll)
   tip: (d, sum) => (d.status === 'paused' && d.note ? `${sum}\n${d.note}` : sum), // the whole reason, also for a folded panel
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
   // Pause or Resume, and the pool stepper (expanded only). Each request goes through the panel action; errors show as a toast.
@@ -69,8 +71,20 @@ export const pipeline = {
   },
   render(el, d, status, act, ctx) {
     if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));
-    const short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
+    const cols = colsFor('pipeline', d).filter((c) => c.check), short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
     // One row in the cells of a job row: ticket (the only link besides the run id), status, retry, steps, agent or run, dim title, time (last). The status bar takes the colour of the matching job state.
+    // The cell of one check column: the field of the item's check row as text. No row yet, a stale row or a missing field shows a dash, the title says why.
+    const checkCell = (i, col) => {
+      if (!i.checks?.some((c) => c.name === col.check)) return null; // the check is not active at this step: no cell
+      const row = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, col.check), f = col.field, pr = row?.progress;
+      const v = !row || row.stale ? undefined : f.startsWith('fields.') ? row.fields?.[f.slice(7)] : f === 'progress' ? (Number.isFinite(pr?.done) ? (Number.isFinite(pr.total) ? `${pr.done}/${pr.total}` : String(pr.done)) : undefined) : f === 'costUsd' ? (Number.isFinite(row.costUsd) ? `$${row.costUsd.toFixed(2)}` : undefined) : row[f];
+      const td = h('span', `pck${f === 'state' && JOB_STATES.has(v) ? ` ck-${v}` : ''}`, v === undefined || v === '' ? '—' : String(v)); // text only: the script's text is never markup
+      td.dataset.ck = col.key; td.dataset.label = col.label;
+      td.style.minWidth = `var(--ckmin-${col.key}, calc(${col.label.length}ch + 20px))`; // an unsized column is as wide as its label (the header cuts a label wider than the values); colsApply zeroes this once the user sizes the column
+      td.style.gridColumn = `var(--g-${col.key})`; // the cell sits under its header: same track whatever the order, hidden columns and missing cells
+      td.title = !row ? `${col.label}: no result yet` : row.stale ? `${col.label}: ${row.stale}` : row.error ? `${col.label}: ${row.error}` : v === undefined ? `${col.label}: no value` : `${col.label}: ${v}`;
+      return td;
+    };
     const item = (i) => {
       const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
       const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, amber (the header's `queued` counts list items not added yet)
@@ -93,6 +107,7 @@ export const pipeline = {
         const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
         if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
       } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
+      for (const col of cols) l2.append(checkCell(i, col) ?? '');
       li.append(l1, l2);
       if (i.reason) li.append(h('div', 'pneed', i.reason));
       return li;
@@ -107,6 +122,6 @@ export const pipeline = {
       el.append(b);
       if (open) { const dl = h('ul', 'pn-list pi-list'); dl.append(...d.finished.map(item)); if (d.finishedCount > d.finished.length) dl.append(h('li', 'pn-empty', `${d.finishedCount - d.finished.length} older not shown`)); el.append(dl); }
     }
-    colHead(el, ctx, COLS.pipeline);
+    colHead(el, ctx, colsFor('pipeline', d));
   },
 };
