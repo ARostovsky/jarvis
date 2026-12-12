@@ -211,7 +211,9 @@ test('job sources dialog: Approve again of a changed job source works with one c
   await page.evaluate(() => (window as any).openJobSources());
   const row = page.locator('#jobSourceList > div', { hasText: p.name });
   await expect(row.getByRole('button', { name: 'APPROVE AGAIN' })).toBeEnabled(); // no FILES click first
-  appendFileSync(join(p.dir, 'fake.ts'), '\n// edited again\n'); // the hash on the button is now stale: the server refuses
+  // the first approve carries a hash that matches nothing: the server refuses. Editing the files instead raced with the list refresh, which could swap in a button with the new hash
+  let sent = 0;
+  await page.route('**/job-sources/approve', (r) => r.continue(sent++ ? undefined : { postData: JSON.stringify({ ...r.request().postDataJSON(), hash: 'stale' }) }));
   await row.getByRole('button', { name: 'APPROVE AGAIN' }).click();
   await expect(page.locator('#toast')).toContainText('job-sources/approve failed');
   await page.evaluate(() => (window as any).loadJobSources());
