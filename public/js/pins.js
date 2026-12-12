@@ -226,17 +226,19 @@ function render() {
     s('path', { class: 'orb-arc', d: `M${P(a0)} A${R0} ${R0} 0 0 ${side > 0 ? 1 : 0} ${P(a1)}` }, g);
   }
   const name = nameOf(id);
-  // The "+ PIN" tag is not part of the layout: it sits one row below its column and shows only while the pointer or the keyboard focus is in the zone (a transparent rect over the columns and that row), so nothing moves when it appears.
-  const zone = s('g', { class: 'zone' }, g), aside = addT?.side;
+  // One zone (`g.col`) per side: a transparent rect over its column, its tags and, on the side of `addT`, the "+ PIN" tag one row below the column (none at the limit). The tags are dimmed at rest and light up while the pointer or the keyboard focus is in the zone; "+ PIN" shows only then. Nothing moves when it does (opacity only). Without pins a faint dotted arc marks the zone on the right.
+  const cols = new Map();
+  if (!pins.length) s('path', { class: 'orb-arc hint', d: `M${arcX(1, -45)} -45 A${R0} ${R0} 0 0 1 ${arcX(1, 45)} 45` }, g);
   for (const side of [1, -1]) {
-    const ts = addT && side === aside ? [...tags.filter((t) => t.side === side), addT] : tags.filter((t) => t.side === side);
+    const ts = addT && side === addT.side ? [...tags.filter((t) => t.side === side), addT] : tags.filter((t) => t.side === side);
     if (!ts.length) continue;
-    const xs = ts.flatMap((t) => [t.x, t.x + side * (16 + (t.it ? widths[pins.indexOf(t.it)] : addW))]), ys = ts.map((t) => t.y);
-    s('rect', { class: 'zone-bg', x: Math.min(...xs) - 12, y: Math.min(...ys) - 18, width: Math.max(...xs) - Math.min(...xs) + 24, height: Math.max(...ys) - Math.min(...ys) + 36 }, zone);
+    const col = s('g', { class: 'col' }, g), xs = ts.flatMap((t) => [t.x, t.x + side * (16 + (t.it ? widths[pins.indexOf(t.it)] : addW))]), ys = [...ts.map((t) => t.y), ...(pins.length ? [] : [-45, 45])];
+    s('rect', { class: 'zone-bg', x: Math.min(...xs) - 12, y: Math.min(...ys) - 18, width: Math.max(...xs) - Math.min(...xs) + 24, height: Math.max(...ys) - Math.min(...ys) + 36 }, col);
+    cols.set(side, col);
   }
   [...tags, ...(addT ? [addT] : [])].forEach((t) => {
     const p = t.it, isAdd = !p, i = isAdd ? -1 : pins.indexOf(p), w = isAdd ? addW : widths[i], sent = !!p && flash === p.id;
-    const sat = s('g', { class: 'sat' + (isAdd ? ' add' : '') + (sent ? ' sent' : ''), role: 'button', tabindex: '0', 'data-pin': isAdd ? 'add' : p.id, 'aria-label': isAdd ? 'New pin' : `Send pin ${texts[i]} to ${name}`, ...(p && busy.has(p.id) ? { 'aria-busy': 'true' } : {}) }, isAdd ? zone : g);
+    const sat = s('g', { class: 'sat' + (isAdd ? ' add' : '') + (sent ? ' sent' : ''), role: 'button', tabindex: '0', 'data-pin': isAdd ? 'add' : p.id, 'aria-label': isAdd ? 'New pin' : `Send pin ${texts[i]} to ${name}`, ...(p && busy.has(p.id) ? { 'aria-busy': 'true' } : {}) }, cols.get(t.side));
     s('title', {}, sat).textContent = isAdd ? 'New pin' : `${p.text}\n\nClick: send to ${name} · drag: move · right-click: edit, move, delete`;
     if (sent) s('line', { class: 'beam', x1: t.x, y1: t.y, x2: 0, y2: 0 }, sat);
     s('circle', { class: 'dot', cx: t.x, cy: t.y, r: 4 }, sat);

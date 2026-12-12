@@ -53,7 +53,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ![Three pins on the orbit around Jarvis; the Status pin has just been sent](screenshots/pins.png)
 
-Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin; tags are dimmed until you point at them. It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
+Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin; tags are dimmed until you point at them (the pointer in the area of one side lights up that side, the tag under it a bit more). It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
 
 - Click a tag to send its text to Jarvis at once. The tag flashes and a beam runs to the circle. Your draft in the chat input and the selected agent stay as they are, and a busy Jarvis queues the message like any other.
 - Hover the tags of a side (or tab into them) to light them up; the **+ PIN** tag shows only then, below the last tag (not at all once the list holds 12 pins); a new pin joins the side the tag was on. It opens a dialog: the text (sent as written, line breaks included, up to 4000 characters) and an optional label (up to 40 characters) that is shown on the tag instead of the first line of the text. Hover a tag for the full text.
