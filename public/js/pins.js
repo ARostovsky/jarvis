@@ -136,6 +136,12 @@ function place(items, plan, shift, R0) {
   return cols.flatMap((c) => c.mine.map((it, k) => ({ it, side: c.side, y: c.ys[k], x: c.side * Math.sqrt(Math.max(R0 * R0 - c.ys[k] ** 2, (0.42 * R0) ** 2)), R: R0 })));
 }
 
+// Where the "+ PIN" tag sits: one row below the column of the last tag (on the same arc), or at the middle of the right side without tags.
+function addSlot(tags, R) {
+  const side = tags.length ? tags[tags.length - 1].side : 1, ys = tags.filter((t) => t.side === side).map((t) => t.y), y = ys.length ? Math.max(...ys) + PITCH : 0;
+  return { it: null, side, y, R, x: side * Math.sqrt(Math.max(R * R - y * y, (.42 * R) ** 2)) };
+}
+
 function render() {
   queued = false;
   if (WS !== pinsWs) { pins = []; pinsWs = WS; loadPins(); } // another workspace may have another project: its own list
@@ -151,23 +157,23 @@ function render() {
   const focused = document.activeElement?.closest?.('#orbit .sat')?.dataset.pin ?? (want && want.until > Date.now() && (document.activeElement === document.body || !document.activeElement?.isConnected) ? want.id : null);
   g.replaceChildren();
   // measure each label once; the plate is the text plus the cut corner
-  const items = [...pins, null];
+  const items = pins;
   const probe = s('text', { class: 'lbl' }, g);
   const wOf = (t) => { probe.textContent = t; return probe.getComputedTextLength() + 22; };
-  const texts = items.map((p) => (p ? labelOf(p).toUpperCase() : '+ PIN'));
-  const widths = texts.map(wOf);
+  const texts = items.map((p) => labelOf(p).toUpperCase());
+  const widths = texts.map(wOf), addW = wOf('+ PIN');
   probe.remove();
   const R0 = 150, obs = obstacles(screen);
   const links = [];
   agents.forEach((n) => { if (n.link && !n.hidden && n.p) links.push({ x1: +n.link.getAttribute('x1'), y1: +n.link.getAttribute('y1'), x2: +n.link.getAttribute('x2'), y2: +n.link.getAttribute('y2') }); });
-  const plans = items.length <= MAX_ONE_SIDE ? [[1], [-1]] : [[1, -1], [1], [-1]];
+  const plans = items.length < MAX_ONE_SIDE ? [[1], [-1]] : [[1, -1], [1], [-1]];
   let best = null;
   // `fit` shrinks the whole orbit when no placement at full size stays in view (a narrow window with the chat open and many pins); the full size wins whenever it fits.
   for (const fit of [1, .85, .72]) for (const grow of [1, 1.25, 1.5]) for (const plan of plans) for (let shift = -150; shift <= 150; shift += 25) {
     const k = k0 * fit, tags = place(items, plan, shift, R0 * grow);
     let score = Math.abs(shift) / 300 + (grow - 1) * 2 + (plan[0] < 0 ? 0.01 : 0) + (1 - fit) * 12;
-    for (const t of tags) {
-      const w = widths[items.indexOf(t.it)], x0 = t.side > 0 ? t.x : t.x - 16 - w, x1 = t.side > 0 ? t.x + 16 + w : t.x;
+    for (const t of [...tags, addSlot(tags, R0 * grow)]) {
+      const w = t.it ? widths[items.indexOf(t.it)] : addW, x0 = t.side > 0 ? t.x : t.x - 16 - w, x1 = t.side > 0 ? t.x + 16 + w : t.x;
       const r = { x0: c.x + x0 * k, y0: c.y + (t.y - 12) * k, x1: c.x + x1 * k, y1: c.y + (t.y + 12) * k };
       for (const o of obs) if (r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0) score += o.w;
       for (const l of links) if (segHits(l, r)) score += 2;
@@ -186,16 +192,24 @@ function render() {
     s('path', { class: 'orb-arc', d: `M${P(a0)} A${R} ${R} 0 0 ${side > 0 ? 1 : 0} ${P(a1)}` }, g);
   }
   const name = nameOf(id);
-  best.tags.forEach((t) => {
-    const i = items.indexOf(t.it), p = t.it, w = widths[i], isAdd = !p, sent = !!p && flash === p.id;
-    const sat = s('g', { class: 'sat' + (isAdd ? ' add' : '') + (sent ? ' sent' : ''), role: 'button', tabindex: '0', 'data-pin': isAdd ? 'add' : p.id, 'aria-label': isAdd ? 'New pin' : `Send pin ${texts[i]} to ${name}`, ...(p && busy.has(p.id) ? { 'aria-busy': 'true' } : {}) }, g);
+  // The "+ PIN" tag is not part of the layout: it sits one row below the column and shows only while the pointer or the keyboard focus is in the zone (a transparent rect over the columns and that row), so nothing moves when it appears.
+  const zone = s('g', { class: 'zone' }, g), addT = addSlot(best.tags, best.tags[0]?.R ?? R0), aside = addT.side, col = best.tags.filter((t) => t.side === aside);
+  for (const side of [1, -1]) {
+    const ts = side === aside ? [...col, addT] : best.tags.filter((t) => t.side === side);
+    if (!ts.length) continue;
+    const xs = ts.flatMap((t) => { const w = t.it ? widths[items.indexOf(t.it)] : addW; return [t.x, t.x + side * (16 + w)]; }), ys = ts.map((t) => t.y);
+    s('rect', { class: 'zone-bg', x: Math.min(...xs) - 12, y: Math.min(...ys) - 18, width: Math.max(...xs) - Math.min(...xs) + 24, height: Math.max(...ys) - Math.min(...ys) + 36 }, zone);
+  }
+  [...best.tags, addT].forEach((t) => {
+    const p = t.it, isAdd = !p, i = isAdd ? -1 : items.indexOf(p), w = isAdd ? addW : widths[i], sent = !!p && flash === p.id;
+    const sat = s('g', { class: 'sat' + (isAdd ? ' add' : '') + (sent ? ' sent' : ''), role: 'button', tabindex: '0', 'data-pin': isAdd ? 'add' : p.id, 'aria-label': isAdd ? 'New pin' : `Send pin ${texts[i]} to ${name}`, ...(p && busy.has(p.id) ? { 'aria-busy': 'true' } : {}) }, isAdd ? zone : g);
     s('title', {}, sat).textContent = isAdd ? 'New pin' : `${p.text}\n\nClick: send to ${name} · right-click: edit, move, delete`;
     if (sent) s('line', { class: 'beam', x1: t.x, y1: t.y, x2: 0, y2: 0 }, sat);
     s('circle', { class: 'dot', cx: t.x, cy: t.y, r: 4 }, sat);
     s('line', { class: 'lead', x1: t.x + t.side * 6, y1: t.y, x2: t.x + t.side * 16, y2: t.y }, sat);
     const rx = t.side > 0 ? t.x + 16 : t.x - 16 - w;
     s('path', { class: 'plate', d: `M${rx} ${t.y - 12}h${w - 7}l7 7v17h-${w}z` }, sat);
-    s('text', { class: 'lbl', x: rx + 11, y: t.y + 4.5 }, sat).textContent = texts[i];
+    s('text', { class: 'lbl', x: rx + 11, y: t.y + 4.5 }, sat).textContent = isAdd ? '+ PIN' : texts[i];
     // the map pans on a press and resets on a double click: a tag must take both
     sat.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); closeMenu(); });
     sat.addEventListener('dblclick', (ev) => ev.stopPropagation());
