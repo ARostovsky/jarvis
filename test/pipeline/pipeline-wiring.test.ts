@@ -919,7 +919,9 @@ test('reuse: the agent that ended its step is parked, the next item takes it wit
   assert.deepEqual(spawned.map((s) => s.id), ['ag-1', 'ag-2', 'ag-3'], 'no spawn for the reused agent');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].id, 'ag-1');
-  assert.match(sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+  assert.doesNotMatch(sent[0].text, /Work only in/);
+  assert.match(sent[0].text, /do not read or change its files/);
+  assert.match(sent[0].text, /^New item\. The previous item is closed.*Use \/empty as the working directory for repository changes; paths and scripts named in the task or system prompt stay allowed, including the places they write their output\.\n\nwork "i3" $/s);
 });
 
 test('reuse: cost of a reused agent is booked as the part not booked before', () => {
@@ -1456,7 +1458,7 @@ test('system_prompt: a parked agent gets the lead line and the rendered prompt, 
   const s = spSetup(SP());
   through(s.p, 'i1');
   assert.equal(s.sent.length, 1);
-  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Use \/empty as the working directory for repository changes; paths and scripts named in the task or system prompt stay allowed, including the places they write their output\.\n\nwork "i3" $/s);
   assert.doesNotMatch(s.sent[0].text, /terse|review one item/);
   assert.equal(s.mine.filter((x) => x.name === 'wa').length, 2, 'no new step a agent');
 });
@@ -1476,7 +1478,7 @@ test('system_prompt: a step without it has no stepPrompt and messages are as bef
   const s = spSetup(REUSE());
   assert.ok(s.mine.every((x) => !('stepPrompt' in x)));
   through(s.p, 'i1');
-  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Work only in \/empty\.\n\nwork "i3" $/s);
+  assert.match(s.sent[0].text, /^New item\. The previous item is closed.*Use \/empty as the working directory for repository changes; paths and scripts named in the task or system prompt stay allowed, including the places they write their output\.\n\nwork "i3" $/s);
 });
 
 test('system_prompt: fit is strict both ways, in reusable() and begin()', () => {
