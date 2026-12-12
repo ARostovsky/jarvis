@@ -80,6 +80,7 @@ flowchart LR
 | `src/telegram/telegram-autostart.ts` | `startTelegram`, which `server.ts` calls to run the bridge as a child process. |
 | `docs/` | This file, `USAGE.md` (the usage guide), `JOB-SOURCES.md` (the job source contract), `VOICE.md` (voice input), `NOTES.md` (notes folder), `TELEGRAM.md` (Telegram bridge) and the README screenshots. `.github/workflows/wiki.yml` publishes `README.md` and `docs/` to the GitHub wiki (generated pages, edit them here). |
 | `tsconfig.json` | Type check only (`noEmit`). Node runs `.ts` directly. |
+| `tsconfig.ui.json`, `ui-dom.d.ts`, `biome.jsonc` | UI checks, both part of `npm run check`. `npm run check:ui` runs tsc with `checkJs` (not strict) over `public/js`; `ui-dom.d.ts` loosens `Element`/`EventTarget` so event targets and `querySelector` results need no casts. `npm run lint` runs Biome (lint only, no formatter) over `public/js` and `public/css`: unused or undeclared names (a missing import fails), duplicate CSS properties and selectors, unknown CSS properties. Rules that fight the code style are off in `biome.jsonc`, each with a reason. |
 
 Inside `src/agents/agents.ts`, top to bottom:
 
@@ -97,7 +98,7 @@ Inside `src/agents/agents.ts`, top to bottom:
 ```bash
 npm install
 npm start          # server in the foreground on http://127.0.0.1:7777
-npm run check      # tsc type check
+npm run check      # tsc, then check:ui (tsc over public/js) and lint (Biome over public/js and public/css)
 npm test           # node:test, unit tests in test/ (no SDK, no network)
 npm run e2e        # Playwright browser tests in e2e/, in parallel; every worker has its own server on port 7798 + 10 * worker index (override the base: `E2E_PORT=7810 npm run e2e`, so parallel runs and worktrees do not clash) with a throwaway data dir each. Workers: 2 when `CI` is set, else half the CPUs (max 8); `E2E_WORKERS=n` overrides (1-10; a larger `--workers` than the servers started fails with an error, so set `E2E_WORKERS` instead)
 ```

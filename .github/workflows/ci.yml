@@ -23,7 +23,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
+      # The three steps of `npm run check`, split so a failure names its cause.
+      - name: Type check (server, scripts, tests)
+        run: npx tsc
+      - name: Type check (UI)
+        run: npm run check:ui
+      - name: Lint (UI)
+        run: npm run lint
       - run: npm test
 
   e2e:
