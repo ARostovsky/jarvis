@@ -7,7 +7,7 @@ Before changing anything, read `docs/ARCHITECTURE.md`: code map, event model, HT
 - E2e specs run in parallel (`fullyParallel`) and the specs on one worker share its server: assert only on your own temp folders and workspaces, never on global lists. Extra servers a spec starts use `MAIN_PORT + n` (MAIN_PORT is the worker's port; offsets 1000-2000 are taken, see `playwright.config.ts`).
 - Voice input is off by default; e2e and unit tests run it with `JARVIS_VOICE=1 JARVIS_VOICE_CMD="node e2e/fake-voice.ts"`, never real Python or models. Capture is stubbed too: `JARVIS_VOICE_CAPTURE_CMD="node e2e/fake-capture.ts"` stands in for `pw-record` (tests only), so no PipeWire or microphone is needed.
 - Tests never use the real API or `~/.local/share/jarvis`. CI (`.github/workflows/ci.yml`) runs check, test and e2e.
-- Node 24 runs `.ts` directly: erasable TypeScript only, no build step. The UI is `public/index.html` plus `public/app.css` and `public/app.js`.
+- Node 24 runs `.ts` directly: erasable TypeScript only, no build step. The UI is `public/index.html` (markup), `public/css/*.css` (one `<link>` each) and native ES modules under `public/js/` (entry `js/main.js`); the server serves them as they are.
 - Keep the invariants: never lose user work, event log is the source of truth, loopback only with the Origin check.
 - Tests put temp dirs under one root (`npm test` and `playwright.config.ts` set `TMPDIR`, removed on exit): create them with `os.tmpdir()`, never a fixed `/tmp` path.
 - Update `README.md` (users) and `docs/ARCHITECTURE.md` (developers) when behavior changes.

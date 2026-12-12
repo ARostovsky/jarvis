@@ -1,0 +1,208 @@
+/* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, agent or run, then the title, dim and cut first, and the time last. Narrow, as a job: ticket, title and time, then a small line with the rest. */
+.pi .ptk {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi .ptl {
+  flex: 1 1 0;
+  max-width: none;
+}
+.pi .pt {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: .6;
+}
+.pi .pst {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pi.st-waiting .pst {
+  color: var(--amber);
+}
+.pi.st-failed .pst {
+  color: var(--red);
+}
+.pi .prt {
+  flex: none;
+  opacity: .7;
+}
+.pi .pwho {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  opacity: .75;
+}
+.pi .pwho > a,
+.pi .pwho > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi .pwho .plab {
+  opacity: .7;
+}
+.pi a {
+  color: var(--cyan);
+}
+.pi .pa {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pi .pa:hover {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+.pi a:focus-visible,
+.pi .pa:focus-visible,
+.pd:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: 2px;
+}
+.pi .pneed {
+  margin-top: 2px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+.pd {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 3px 4px 3px 23px;
+  margin: 2px 0 6px;
+  border: 0;
+  color: var(--cyan-dim);
+  font: 400 13px var(--font-ui);
+  cursor: pointer;
+}
+.pd:hover {
+  color: var(--text);
+}
+.pn-empty {
+  padding: 6px 12px 8px 23px;
+  color: var(--cyan-dim);
+  font-size: 14px;
+}
+@container (min-width: 640px) {
+  .pn-list.pi-list {
+    display: grid;
+    grid-template-columns: var(--tracks);
+  }
+  /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
+  .pi .ptk {
+    grid-column: var(--g-ticket);
+    max-width: var(--col-ticket, 32ch);
+  }
+  .pi .pst {
+    grid-column: var(--g-status);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pi .prt {
+    grid-column: var(--g-retry);
+  }
+  .pi .prog {
+    grid-column: var(--g-prog);
+  }
+  .pi .pwho {
+    grid-column: var(--g-who);
+  }
+  .pi .pt {
+    grid-column: var(--g-title);
+  }
+  .pi .dur {
+    grid-column: var(--g-dur);
+    text-align: right;
+  }
+  .pi .pneed,
+  .pi .err {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-left: 34px;
+  }
+  /* the whole row whatever the column order; the text starts 47px in (13px row padding, 34px), 24px right of the first cell's text */
+}
+.ci {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+}
+.ci .mk {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  color: var(--e);
+  font: 400 14px var(--font-mono);
+}
+.ci .you {
+  flex: none;
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  font: 600 11px/16px var(--font-ui);
+  letter-spacing: .06em;
+  padding: 0 6px;
+}
+.ci .txt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ci .why {
+  flex: none;
+  font: 400 11px var(--font-mono);
+  opacity: .6;
+}
+.ci.st-done .txt,
+.ci.st-done .mk {
+  text-decoration: line-through;
+  opacity: .55;
+}
+.ci.st-parked > * {
+  opacity: .6;
+}
+.jr.new {
+  animation: pnin .12s ease-out;
+}
+.jr.chg::before {
+  animation: pnpulse .6s ease-out;
+}
+.jr.st-waiting.chg::before {
+  animation: blink .8s 1;
+}
+@keyframes pnin {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pnhot {
+  50% {
+    box-shadow: 0 0 3px var(--red);
+  }
+}
+@keyframes pnpulse {
+  40% {
+    box-shadow: 0 0 12px 2px var(--e);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #panels,
+  #panels *,
+  #panels *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

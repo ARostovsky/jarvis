@@ -1,0 +1,314 @@
+.jr,
+.ci {
+  --e: var(--gray);
+  position: relative;
+  padding: 3px 4px 3px 23px;
+  margin-bottom: 6px;
+  line-height: 1.35;
+  font: 400 14px/1.35 var(--font-ui);
+}
+.jr::before,
+.ci::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  background: var(--e);
+}
+.jr.st-running {
+  --e: var(--cyan);
+}
+.jr.st-running::before,
+.jr.st-failed::before {
+  box-shadow: 0 0 6px var(--e);
+}
+.jr.st-queued,
+.jr.st-waiting,
+.ci.st-open,
+.ci.st-parked {
+  --e: var(--amber);
+}
+.jr.st-done,
+.ci.st-done {
+  --e: var(--cyan-dim);
+}
+.jr.st-failed {
+  --e: var(--red);
+}
+.jr.st-unknown::before {
+  background: repeating-linear-gradient(180deg, var(--e) 0 4px, transparent 4px 7px);
+}
+.jr.st-done > * {
+  opacity: .7;
+}
+.jr.st-stopped > *,
+.jr.st-unknown > * {
+  opacity: .6;
+}
+.jr.stale > * {
+  opacity: .55;
+}
+.jr.hot::before {
+  width: 5px;
+  box-shadow: 0 0 10px 1px var(--red);
+  animation: pnhot 1.6s ease-in-out infinite;
+}
+/* failed under a manual order: the edge pulses until the row is dragged or its state changes (static and bright under reduced motion) */
+.jr .dgrip {
+  position: absolute;
+  left: 1px;
+  top: 2px;
+  bottom: 2px;
+  width: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 0;
+  cursor: grab;
+  opacity: .35;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: -2px;
+  user-select: none;
+}
+.jr:hover .dgrip,
+.jr:focus-within .dgrip {
+  opacity: .9;
+}
+.jr .l1,
+.jr .l2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.jr .l2 {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+  font: 400 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.jr .lab {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jr .job-source {
+  flex: none;
+  font: 400 11px var(--font-mono);
+  opacity: .6;
+}
+.jr .dur {
+  flex: none;
+  font: 400 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  opacity: .85;
+}
+.jr .x {
+  flex: none;
+  position: absolute;
+  right: 0;
+  top: 2px;
+  bottom: 2px;
+  min-width: 30px;
+  margin: 0;
+  padding: 0;
+  opacity: .5;
+  border-left: 0;
+}
+/* the plate spans the row like the status bar (same 2px inset) */
+.jr:has(> .l1 > .x) .l1,
+.jr:has(> .l1 > .x) .l2 {
+  padding-right: 34px;
+}
+/* narrow: the plate is pinned to the row's right edge, full height */
+.jr .x:hover,
+.jr .x:focus-visible {
+  opacity: 1;
+  background: rgba(255, 90, 90, .16);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.jr:not(:hover):not(:focus-within) .x:not(:hover) {
+  opacity: .35;
+}
+.jr .l2 a {
+  color: var(--cyan);
+}
+.jr .l2 > a,
+.jr .l2 > .id {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the whole id; only a narrow line or column cuts it, at the end */
+.jr .det {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jr.st-failed .det,
+.jr .err {
+  color: var(--red);
+}
+.jr .prog {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* bar and count wrap together; in a grid column the bar takes whatever width the column has (96px when the column is as wide as its content: its width is the size the column grows and shrinks from), the count stays at the right edge */
+.jr .bar {
+  display: inline-flex;
+  gap: 2px;
+  width: 96px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jr .bar i {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 3px;
+  background: var(--line);
+}
+.jr .bar i.on {
+  background: var(--e);
+}
+/* one width for any total: segments stretch to fit */
+.jr .cnt {
+  flex: none;
+  min-width: var(--cnt, 0ch);
+}
+/* as wide as the longest counter of the panel (set by updateBlock), so the counters start at the same x in every row */
+.jr .cost .asof {
+  opacity: .6;
+}
+.jr.drop-before {
+  box-shadow: inset 0 2px 0 var(--cyan);
+}
+.jr.drop-after {
+  box-shadow: inset 0 -2px 0 var(--cyan);
+}
+@container (max-width: 639px) {
+  .jr .cost {
+    flex-basis: 100%;
+  }
+}
+/* narrow: the cost takes its own line */
+@container (min-width: 640px) {
+  /* one line per job, columns: label, source, id, step, detail, progress, duration, cost, x */
+  /* a shared grid: the list owns the tracks, each row takes them as a subgrid, so every column starts at the same x in all rows; a column nobody fills is 0 wide */
+  .pn-list:has(> .jr) {
+    display: grid;
+    grid-template-columns: var(--tracks);
+  }
+  /* --tracks and every --g-<column> are set by colsApply: the tracks in the user's column order, each cell's grid-column */
+  .jr {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+    margin-bottom: 2px;
+  }
+  .jr .l1,
+  .jr .l2 {
+    display: contents;
+  }
+  .jr .l1 > *,
+  .jr .l2 > * {
+    grid-row: 1;
+    min-width: 0;
+  }
+  .jr .lab,
+  .jr .job-source,
+  .jr .id,
+  .jr .step,
+  .jr .det {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* every cell of both grid panels keeps 10px of air on each side, so text never touches a column's resize line ; a narrow column cuts its text inside the air */
+  .jr .l1 > *,
+  .jr .l2 > *,
+  .jr .err,
+  .pi .ptk,
+  .pi .pst,
+  .pi .prt,
+  .pi .prog,
+  .pi .dur,
+  .pi .pwho,
+  .pi .pt,
+  .pi .pneed,
+  .pi .err {
+    box-sizing: border-box;
+    padding-inline: 10px;
+  }
+  .jr .x {
+    padding: 0;
+  }
+  .jr {
+    padding-left: 13px;
+  }
+  /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
+  .jr .cnt {
+    text-align: right;
+  }
+  /* the bar stretches with the column, the counters end at its edge; counters of one length leave no gap between bar and count */
+  .pn-list:is(.pi-list, :has(> .jr)) {
+    overflow-x: clip;
+  }
+  /* a column dragged to 0 still holds its 20px of air: it is cut at the list's edge instead of widening the list */
+  .jr .lab {
+    grid-column: var(--g-name);
+  }
+  .jr .job-source {
+    grid-column: var(--g-jobSource);
+  }
+  .jr .l2 > .id,
+  .jr .l2 > a {
+    grid-column: var(--g-id);
+  }
+  .jr .step {
+    grid-column: var(--g-step);
+  }
+  .jr .det {
+    grid-column: var(--g-det);
+  }
+  .jr .det.sw,
+  .jr .err {
+    grid-column: var(--g-det);
+    grid-row: 2;
+  }
+  .jr .prog {
+    grid-column: var(--g-prog);
+  }
+  .jr .dur {
+    grid-column: var(--g-dur);
+    min-width: 5ch;
+    text-align: right;
+  }
+  .jr .cost {
+    grid-column: var(--g-cost);
+  }
+  .jr .x {
+    position: relative;
+    top: auto;
+    bottom: auto;
+    align-self: stretch;
+    margin: 2px 0;
+    grid-column: var(--g-x);
+    grid-row: 1 / span 2;
+    padding-right: 0;
+    min-width: 30px;
+  }
+  .jr:has(> .l1 > .x) .l1 {
+    padding-right: 0;
+  }
+  /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
+}

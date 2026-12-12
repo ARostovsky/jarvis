@@ -71,7 +71,7 @@ flowchart LR
 | `plugins/jarvis-skills/` | The arbiter's local plugin (`.claude-plugin/plugin.json`, `skills/<name>/SKILL.md`): `counsel`, `gitops`, `notes`, `job-source-offer`, `workspace-intercom`. Loaded by the arbiter only, with the `Skill` tool; the prompts keep a one-line trigger per skill. |
 | `templates/job-source/` | `SKILL.md` for the agent that builds a job source (contract, steps, pitfalls), a skeleton program, `manifest.example.json` and `examples/` (runnable `http-up`, `json-file`, `github-prs`; `job-source-check` commands in `examples/README.md`). Offered to the arbiter only with a notes folder (see Panels, jobs and open items). |
 | `src/voice/voice.ts`, `src/voice/voice-vocab.ts`, `voice/` | Optional voice input: server-side capture, the mute, the Python sidecar and the vocabulary file. Imported only when `JARVIS_VOICE` is on. Everything is in [VOICE.md](VOICE.md). |
-| `public/index.html`, `public/app.css`, `public/app.js` | The whole UI: markup, CSS and plain JS, served as-is by `server.ts` (`/`, `/app.css`, `/app.js`). No framework, no build. |
+| `public/index.html`, `public/css/`, `public/js/` | The whole UI: markup, one stylesheet per concern and native ES modules (entry `js/main.js`), served as they are by `server.ts` (`/`, `/css/*.css`, `/js/**/*.js`; ETag, `no-cache`, `nosniff`; anything else 404). No framework, no bundler, no build. |
 | `bin/jarvis.mjs` | CLI launcher: `jarvis [start\|stop\|restart\|status\|logs]`. Runs the server detached and opens the browser. `jarvis job-source-check <folder> <id>...` validates a job source and runs it as the server would; it needs no server and exits 1 on any failure. `jarvis pipeline-check <file|name> [--notes <dir>]` validates a pipeline spec with the parser of `pipeline_start`; it needs no server and exits 0 valid, 1 invalid or unreadable, 2 usage. |
 | `e2e/` | Playwright specs in feature subfolders (`server/`, `agents/`, `jobs/`, `pipeline/`, `notes/`, `panels/`, `voice/`), and at the root the shared `helpers.ts`, `fake-job-source/` (the deterministic job source of the jobs specs), `fake-sdk.ts` (the scripted stand-in for the SDK) and the voice stand-ins (see [VOICE.md](VOICE.md#files)) (see [Running and checking](#running-and-checking)). |
 | `test/` | Unit tests (`npm test`) in the same feature subfolders as `src/` (`server/`, `agents/`, `jobs/`, `pipeline/`, `notes/`, `panels/`, `voice/`, `telegram/`); `token-report.test.ts` and `fake-throw-sdk.ts` stay at the root. |
@@ -452,7 +452,14 @@ curl -X POST http://127.0.0.1:7777/say \
 
 ## Web UI
 
-The UI is three static files in `public/`: `index.html` (markup), `app.css` and `app.js` (one classic script). Code references to `public/index.html` elsewhere in this document mean `public/app.js` (script) or `public/app.css` (styles). Main parts of the script, in order:
+The UI is `public/index.html` (markup only), `public/css/` and `public/js/`. Code references to `public/index.html` elsewhere in this document mean the `public/js/` modules (and `public/css/` for styles): find a name with `grep -rn name public/js`.
+
+- `css/`: `tokens.css` (`:root` variables: colors, fonts, panel geometry), `base.css`, then one file per component (`graph`, `panel`, `composer`, `dialog`, `status`, `tabs`, `workspace-dialogs`, `archived`, `menu`, `empty`, `blocks`, `columns`, `job-tabs`, `jobs`, `pipeline`, `jobsources`, `connections`). `index.html` links each file in cascade order; there is no `@import` and no `@layer`.
+- `js/`: `main.js` (boot, test hooks), `state.js` (shared maps and flags; a `let` that other modules assign has a `setX` setter, imports are read-only), `api.js` (POST helpers, the event stream, the health stream), `util/` (`dom.js`, `toast.js`), `graph.js`, `fold.js`, `nodes.js`, `viewport.js`, `log.js`, `markdown.js`, `select.js`, `ask.js`, `events.js` (the `handlers` table), `tabs.js`, `ceiling.js`, `wsops.js`, `menu.js`, `archived.js`, `newws.js`, `sidebar.js`, `voice.js`, `panelgeom.js`, `views.js`, `jobsources.js`, `connections.js`, and `panels/` (`kinds.js` registry, one file per kind: `jobs.js`, `pipeline.js`, `checklist.js`; `jobrows.js`, `body.js`, `columns.js` shared).
+- Imports form cycles (a feature calls another one from its handlers), so a module may not use an imported value while it loads, only inside functions; start-up work that needs several modules sits at the end of `main.js`.
+- `main.js` also puts a few names on `window` (`handlers`, `agents`, `selected`, `WS`, `select`, `setPanel`, ...) for the e2e specs, which read and drive the app with `page.evaluate`. The app does not use them; add a name there when a spec needs it.
+
+Main parts of the script, in order:
 
 - Graph state: the `agents` map (`id -> {agent, g, link, act, live}`), `layout()`, `fit()`, `place()`, positions in `localStorage` (`jarvis.positions.<ws>`). `layout()` does nothing while `replaying` (the snapshot after a connect or workspace switch); `ready` lays out once; `select` builds only the last 300 log lines (`LOG_TAIL`, the rest after a click on "earlier lines"), and the log of an agent other than Jarvis is loaded by `loadLog` on first select; nodes created during the replay start folded, so the tree shows only its final state.
 - `addAgent`, `removeAgent`, `setStatus`, `pulse` (animation along a link), `log`, `renderTitle`, `select` (side panel), `showAsk` (ALLOW/DENY card), `showQuestions` (option picker for `AskUserQuestion`).
@@ -546,7 +553,7 @@ In `jarvisTools()` in `src/agents/agents.ts`, add a `tool(name, description, zod
 
 1. `emit('my_event', {...})` in `src/agents/agents.ts`.
 2. If it should not survive a restart, add it to `TRANSIENT`. Otherwise handle it in `restore()` when it changes `Agent` state.
-3. Add `handlers.my_event` in `public/index.html`.
+3. Add `handlers.my_event` in `public/js/events.js`.
 
 ### Add an HTTP command
 
@@ -575,7 +582,7 @@ The open-items panel is built by exactly these steps; read `src/notes/openitems.
 1. **Schema.** Define the kind's `data` shape and document it here (and in `JOB-SOURCES.md` when a job source feeds it). Open items: `{items: [{key, text, date, you, kind, reason?, check?}]}`.
 2. **Source.** A module with no SDK import that takes the panels API as a parameter (`createOpenItems({panels, file})`). Call `panels.setPanel()` only when something changed; `panels.removePanel()` when there is nothing to show; `panels.setPanelStatus()` for freshness; Optional: `panels.onPanelAction(panelId, handler)` for the user's clicks (open items has no action, jobs does); a handler throws an `Error` with `status` 400 or 409 to reach the HTTP code. Keep the source of truth outside the event log if it exists elsewhere (the notes file), and rebuild from it at startup.
 3. **Wiring.** In `createWorkspace()` start and stop the source (`syncOpenItems()`), gate it behind an env switch, and put prompt text in a pure `*-wiring.ts` that is added to the arbiter prompt only when the switch is on. If it changes the arbiter's world, queue a note and deliver it in front of the next message in `deliver()`. If the kind has a click action, do not wake the arbiter for it.
-4. **UI.** One `PANEL_KINDS` entry in `public/index.html` (`rank` sets the order) plus CSS with existing tokens. Use `textContent`, no `innerHTML`. Do not add kind logic to `src/panels/panels.ts`.
+4. **UI.** One kind file in `public/js/panels/` registered in `panels/kinds.js` (`rank` sets the order) plus a stylesheet in `public/css/` linked from `index.html`, with existing tokens. Use `textContent`, no `innerHTML`. Do not add kind logic to `src/panels/panels.ts`.
 5. **Docs and tests.** A README line, a USAGE section, rows in this file for events, routes, actions and env vars; a unit test of the source (`test/notes/openitems.test.ts`) and an e2e spec (`e2e/panels/panels.spec.ts` style, own workspace and temp folders).
 
 ### Add a job source
@@ -590,7 +597,7 @@ A job source is not code in this repo: it is a folder in `JARVIS_JOB_SOURCES_DIR
 
 ### Add a UI action on an agent
 
-Find the agent node `contextmenu` handler that calls `menu(ev, items)` in `public/index.html` and add an item. Call the server with `post('/your-command', {...})`.
+Find the agent node `contextmenu` handler that calls `menu(ev, items)` in `public/js/nodes.js` and add an item. Call the server with `post('/your-command', {...})`.
 
 ## Conventions
 

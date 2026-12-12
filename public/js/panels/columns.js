@@ -1,0 +1,195 @@
+import { WS } from '../tabs.js';
+import { h } from './jobrows.js';
+import { loadJson } from '../util/dom.js';
+
+// One column system for every panel with a grid (the first track also holds the row's 13px left padding, ROW_PAD, so a width is the column's own whatever place it has): a panel kind lists its columns in default order as { key, v: CSS variable of its grid track, def: the track's default width, label: header text, pin: stays last and cannot be moved }. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is 0 wide, the handle then sits 6px right of the previous one so both stay reachable); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }, the order of the columns in `jarvis.colorder.<workspace>.<panelId>` as [key] (all by column name). Reordering: the header row (colHead) shows one label per column, dragging a label moves the whole column; colsApply writes the track list (`--tracks`) and each column's number (`--g-<key>`) on the panel body, the CSS of the cells reads them.
+export const COLS = {
+  jobs: [{ key: 'name', v: '--col-name', def: '207px', label: 'Job', essential: true, cell: '.jr .lab' }, { key: 'jobSource', v: '--col-job-source', def: 'auto', label: 'Source', cell: '.jr .job-source' }, { key: 'id', v: '--col-id', def: 'auto', label: 'Id', cell: '.jr .l2 > .id, .jr .l2 > a' }, { key: 'step', v: '--col-step', def: 'max-content', label: 'Step', cell: '.jr .step' }, { key: 'det', v: '--col-det', def: '1fr', label: 'Detail', cell: '.jr .det:not(.sw)' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Progress', cell: '.jr .prog' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time', cell: '.jr .dur' }, { key: 'cost', v: '--col-cost', def: 'auto', label: 'Cost', cell: '.jr .cost' }, { key: 'x', v: '--col-x', def: 'auto', pin: true }],
+  pipeline: [{ key: 'ticket', v: '--col-ticket', def: 'max-content', label: 'Ticket', essential: true, cell: '.pi .ptk' }, { key: 'status', v: '--col-status', def: 'max-content', label: 'Status', cell: '.pi .pst' }, { key: 'retry', v: '--col-retry', def: 'auto', label: 'Retry', cell: '.pi .prt' }, { key: 'prog', v: '--col-prog', def: 'auto', label: 'Steps', cell: '.pi .prog' }, { key: 'who', v: '--col-who', def: 'auto', label: 'Agent / run', cell: '.pi .pwho' }, { key: 'title', v: '--col-title', def: '1fr', label: 'Title', cell: '.pi .pt' }, { key: 'dur', v: '--col-dur', def: 'auto', label: 'Time', cell: '.pi .dur' }],
+};
+const ROW_PAD = 13;
+const colsKey = (id) => `jarvis.cols.${WS}.${id}`, colsOrderKey = (id) => `jarvis.colorder.${WS}.${id}`;
+export const colsLoad = (id) => { const o = loadJson(colsKey(id)); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }; // junk in storage reads as no widths
+const colsOk = (w) => typeof w === 'number' && Number.isFinite(w) && w >= 0;
+export const colsSaved = (id) => { const o = loadJson(colsOrderKey(id)); return Array.isArray(o) ? o : []; }; // junk reads as the default order
+// The column keys in track order: the saved names that are still columns (twice or unknown: ignored), then the others in default order; a pinned column stays last.
+const colsOrder = (cols, saved) => { const mv = cols.filter((c) => !c.pin).map((c) => c.key), got = [...new Set(saved)].filter((k) => mv.includes(k)); return [...got, ...mv.filter((k) => !got.includes(k)), ...cols.filter((c) => c.pin).map((c) => c.key)]; };
+const colsOrderSave = (id, ord, cols) => { try { ord.join() === colsOrder(cols, []).join() ? localStorage.removeItem(colsOrderKey(id)) : localStorage.setItem(colsOrderKey(id), JSON.stringify(ord)); } catch {} };
+// Hidden columns: the names a user hid with the columns button, per panel in `jarvis.colhidden.<workspace>.<panelId>` as [key]. Unknown names, pinned and essential columns are ignored (a column never hides the row's identity or its cross), junk reads as nothing hidden.
+const colsHidKey = (id) => `jarvis.colhidden.${WS}.${id}`;
+export const colsDef = new Map(); // panel id -> the empty columns of a pipeline panel nobody has touched yet (set by updateBlock): hidden until the user makes a choice
+export const colsTouched = (id) => { try { return colsHidKey(id) in localStorage; } catch { return false; } }; // a hidden-columns key is saved, whatever it holds (even [] or junk): the user's choice, it replaces the default and Reset has something to remove
+export const colsHidden = (cols, id) => { let raw = null; try { raw = localStorage.getItem(colsHidKey(id)); } catch {} const o = raw === null ? [...(colsDef.get(id) ?? [])] : loadJson(colsHidKey(id)); return new Set(Array.isArray(o) ? o.filter((k) => cols.some((c) => c.key === k && !c.pin && !c.essential)) : []); };
+const colsHiddenSave = (id, set) => { try { localStorage.setItem(colsHidKey(id), JSON.stringify([...set])); } catch {} };
+const colsShown = (cols, id) => { const hid = colsHidden(cols, id); return colsOrder(cols, colsSaved(id)).filter((k) => !hid.has(k)); }; // the keys that have a track, in order
+// The hiding CSS comes from the same `cell` selectors the popover uses to find an empty column; wide layout only, the narrow layout shows every column.
+document.head.append(Object.assign(document.createElement('style'), { textContent: `@container (min-width: 640px) { ${Object.values(COLS).flat().filter((c) => c.cell).map((c) => `.pn-body[data-hide~="${c.key}"] :is(${c.cell}) { display: none; }`).join(' ')} }` }));
+// Where an extra 1fr track goes (index in the visible order) when no visible column is flexible (the 1fr column hidden, or given a width by the user): the freed width then stays in it, so an empty `auto` column keeps 0 width. It sits before a pinned column, else last; -1 when a column is flexible.
+const colsFill = (cols, ord, id) => { const by = (k) => cols.find((c) => c.key === k), saved = colsLoad(id); if (ord.some((k) => by(k).def === '1fr' && !colsOk(saved[k]))) return -1; const i = ord.findIndex((k) => by(k).pin); return i < 0 ? ord.length : i; };
+const colsTrackOf = (cols, ord, key, id) => { const i = ord.indexOf(key), f = colsFill(cols, ord, id); return i >= 0 && f >= 0 && i >= f ? i + 1 : i; }; // the track index of a column (-1: hidden)
+export function colsApply(body, cols, saved, id) {
+  const ord = colsShown(cols, id), hid = colsHidden(cols, id), by = (k) => cols.find((c) => c.key === k), span = cols.some((c) => c.pin) ? '1 / -2' : '1 / -1';
+  hid.forEach((k) => { body.style.removeProperty(by(k).v); body.style.setProperty(`--g-${k}`, span); }); // a hidden column has no track: its cells are display: none, the detail column's error line then spans the row up to the pinned cross
+  if (hid.size) body.dataset.hide = [...hid].join(' '); else delete body.dataset.hide;
+  const tracks = ord.map((k, i) => { const { v, def } = by(k), pad = i ? 0 : ROW_PAD; if (colsOk(saved[k])) body.style.setProperty(v, `${saved[k] + pad}px`); else body.style.removeProperty(v); return `minmax(0, var(${v}, ${/^\d+px$/.test(def) ? `${parseFloat(def) + pad}px` : def}))`; }), fill = colsFill(cols, ord, id);
+  if (fill >= 0) tracks.splice(fill, 0, 'minmax(0, 1fr)');
+  body.style.setProperty('--tracks', tracks.join(' '));
+  ord.forEach((k) => body.style.setProperty(`--g-${k}`, String(colsTrackOf(cols, ord, k, id) + 1)));
+}
+// The header row of a panel's first grid list (when it has rows): one label per movable column, in track order. Press a label and move to drag its column: a line shows where it lands, release drops it, Escape cancels; Alt+Arrow moves it a place, double-click restores the default order. `ctx.rerender` redraws the panel.
+let cdrag = null; // the column being dragged ({ id: panel, key }), so a redraw mid-drag keeps its label marked
+export function colHead(el, ctx, cols) {
+  const list = el.querySelector('.pn-list'), id = ctx.panelId;
+  if (!list?.querySelector(':scope > li.jr')) return;
+  const ord = colsOrder(cols, colsSaved(id)), hid = colsHidden(cols, id), movable = ord.filter((k) => !cols.find((c) => c.key === k).pin);
+  const put = (key, before) => { const o = ord.filter((k) => k !== key); o.splice(before ? o.indexOf(before) : o.length - (ord.length - movable.length), 0, key); colsOrderSave(id, o, cols); ctx.rerender(); }; // before: the column it goes in front of, none = last of the movable ones
+  const head = h('li', 'ch'); head.setAttribute('role', 'presentation');
+  for (const key of movable.filter((k) => !hid.has(k))) { // a hidden column has no label: it is not a drag or drop target
+    const { label } = cols.find((c) => c.key === key), c = h('span', `chc${cdrag?.id === id && cdrag.key === key ? ' dragging' : ''}`, label);
+    c.setAttribute('role', 'button'); c.dataset.col = key; c.dataset.fk = `ch:${key}`; c.tabIndex = 0; c.style.gridColumn = `var(--g-${key})`;
+    c.title = 'Drag to move the column · Alt+←/→ moves it · double-click restores the default order'; c.setAttribute('aria-label', `Column ${label}. Drag or press Alt+Left or Alt+Right to move it`);
+    c.addEventListener('dblclick', () => { colsOrderSave(id, colsOrder(cols, []), cols); ctx.rerender(); });
+    c.addEventListener('keydown', (ev) => { // a column with no cells is 0 wide: Alt+Arrow steps over it
+      const d = ev.altKey && { ArrowLeft: -1, ArrowRight: 1 }[ev.key]; if (!d) return;
+      const vis = [...head.querySelectorAll('.chc')].filter((x) => x.offsetWidth).map((x) => x.dataset.col), t = vis[vis.indexOf(key) + d];
+      ev.preventDefault(); // also at the ends: Alt+Arrow is browser Back/Forward
+      if (t === undefined) return;
+      const o = ord.filter((k) => k !== key); put(key, d < 0 ? t : o[o.indexOf(t) + 1]);
+    });
+    c.addEventListener('pointerdown', (ev) => {
+      if (ev.button) return;
+      const wrap = list.closest('.pn-wrap'), x0 = ev.clientX; let on = false, bar = null, to = null;
+      const cells = () => [...wrap.querySelectorAll('.ch > .chc')].filter((x) => x.offsetWidth);
+      const move = (e) => {
+        if (!on && Math.abs(e.clientX - x0) < 4) return;
+        if (!on) { on = true; cdrag = { id, key }; wrap.querySelector(`.chc[data-col="${CSS.escape(key)}"]`)?.classList.add('dragging'); bar = h('div', 'pn-cd'); wrap.append(bar); }
+        const cs = cells(), next = cs.find((x) => x.dataset.col !== key && e.clientX < x.getBoundingClientRect().left + x.offsetWidth / 2), edge = next ? next.getBoundingClientRect().left : cs.at(-1)?.getBoundingClientRect().right ?? 0;
+        to = next?.dataset.col ?? null; bar.style.left = `${Math.round(edge - wrap.getBoundingClientRect().left)}px`;
+      };
+      const end = (e, drop = e.type === 'pointerup') => {
+        removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); removeEventListener('keydown', esc, true);
+        bar?.remove(); wrap.querySelector('.chc.dragging')?.classList.remove('dragging');
+        if (!on) return;
+        cdrag = null;
+        if (drop) put(key, to); else ctx.rerender();
+      };
+      const esc = (e) => { if (e.key === 'Escape' && on) { e.stopPropagation(); end(e, false); } }; // capture phase: the page's own Escape (leave the agent) must not also fire
+      addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end); addEventListener('keydown', esc, true);
+    });
+    head.append(c);
+  }
+  head.append(h('span', 'cb-fade'), colsButton(id, cols, ctx, hid.size));
+  list.prepend(head);
+}
+// The columns button (last child of the header row, absolute: no track, a fixed slot) and its popover: one checkbox per column in the current order, applied at once; the essential column is checked and disabled; Reset restores order, widths and hidden columns of the panel. One popover for all panels (a child of body), `cpop` = { id, cols, ctx, btn } of the panel it serves.
+export const cpop = { el: null, id: null, cols: null, ctx: null, btn: null, sig: '' };
+export const colsEmpty = (body, c) => !c.cell || ![...body.querySelectorAll(c.cell)].some((e) => e.textContent.trim() || e.children.length);
+const colsChanged = (cols, id) => !!(colsTouched(id) || colsSaved(id).length || Object.keys(colsLoad(id)).length);
+function colsButton(id, cols, ctx, n) {
+  const b = h('button', `cb${n ? ' has' : ''}`, h('i'), Object.assign(h('b', '', n > 9 ? '9+' : String(n)), { hidden: !n }));
+  b.type = 'button'; b.dataset.fk = 'cb'; b.title = 'Show or hide columns'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', 'cpop'); b.setAttribute('aria-expanded', String(cpop.id === id)); b.setAttribute('aria-label', n ? `Columns, ${n} hidden` : 'Columns');
+  b.onclick = () => (cpop.id === id ? cpopClose(false) : cpopOpen(id, cols, ctx, b));
+  return b;
+}
+function cpopOpen(id, cols, ctx, btn) {
+  if (cpop.id) cpopClose(false);
+  if (!cpop.el) {
+    const el = cpop.el = h('div', 'cpop'); el.id = 'cpop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Columns'); el.hidden = true; document.body.append(el);
+    el.addEventListener('keydown', (ev) => {
+      const fs = [...el.querySelectorAll('input:not(:disabled), .rs')], i = fs.indexOf(document.activeElement);
+      if (ev.key === 'Tab' && i >= 0 && (ev.shiftKey ? i === 0 : i === fs.length - 1)) { ev.preventDefault(); cpopClose(true); } // Tab out closes
+      else if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && fs.length) { ev.preventDefault(); fs[(i + (ev.key === 'ArrowDown' ? 1 : -1) + fs.length) % fs.length].focus(); }
+    });
+    addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && cpop.id) { ev.stopPropagation(); cpopClose(true); } }, true); // capture phase: the page's own Escape (leave the agent) must not also fire
+    addEventListener('pointerdown', (ev) => { if (cpop.id && !el.contains(ev.target) && !cpop.btn?.contains(ev.target)) cpopClose(false); }, true);
+    addEventListener('resize', () => { if (cpop.id) cpopPlace(); });
+  }
+  Object.assign(cpop, { id, cols, ctx, btn, sig: '' }); btn.setAttribute('aria-expanded', 'true');
+  cpopFill(); cpop.el.hidden = false; cpopPlace();
+  cpop.el.querySelector('input:not(:disabled)')?.focus();
+}
+export function cpopClose(refocus) {
+  if (!cpop.id) return;
+  const id = cpop.id, btn = document.querySelector(`#panels [data-panel="${CSS.escape(id)}"] .cb`); // the button may have been redrawn since it opened
+  cpop.el.hidden = true; cpop.id = null; cpop.btn = null; cpop.sig = ''; btn?.setAttribute('aria-expanded', 'false'); if (refocus) btn?.focus();
+}
+// After a redraw of the panel: follow the new button, refresh the list; close when the panel has no button any more (folded, narrow, no rows).
+export function cpopSync(p) {
+  const btn = p.el.querySelector('.cb');
+  if (!btn || p.el.classList.contains('collapsed')) return cpopClose(false); // a panel that folded itself (an ended pipeline) has no popover either
+  cpop.btn = btn; btn.setAttribute('aria-expanded', 'true'); cpopFill(); cpopPlace();
+}
+function cpopPlace() {
+  const r = cpop.btn.getBoundingClientRect(), el = cpop.el, w = el.offsetWidth, hh = el.offsetHeight;
+  el.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
+  el.style.top = `${Math.max(4, r.bottom + 2 + hh > innerHeight - 4 ? r.top - 2 - hh : r.bottom + 2)}px`;
+}
+// Rebuilds the list only when what it shows changed (a poll redraw of the panel leaves the boxes alone, so a click is never lost), and puts the focus back on the same control.
+function cpopFill() {
+  const { id, cols, ctx, el } = cpop, hid = colsHidden(cols, id), body = cpop.btn.closest('.pn-body'), focus = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const spec = colsOrder(cols, colsSaved(id)).map((k) => cols.find((c) => c.key === k)).filter((c) => !c.pin).map((c) => ({ c, on: !hid.has(c.key), hint: c.essential ? 'always' : colsEmpty(body, c) ? 'empty' : '' })), changed = colsChanged(cols, id);
+  const sig = JSON.stringify([id, spec.map((r) => [r.c.key, r.on, r.hint]), changed]);
+  if (sig === cpop.sig) return;
+  cpop.sig = sig;
+  const rows = spec.map(({ c, on, hint }) => {
+    const box = h('input'); box.type = 'checkbox'; box.checked = on; box.dataset.k = c.key;
+    if (c.essential) box.disabled = true;
+    box.onchange = () => { // the guard is in code too: an essential column never hides
+      const now = colsHidden(cols, id); if (c.essential) return;
+      box.checked ? now.delete(c.key) : now.add(c.key); colsHiddenSave(id, now); ctx.rerender();
+    };
+    return h('label', '', box, h('span', '', c.label), hint && h('span', 'hint', hint));
+  });
+  const rs = h('button', 'rs', 'Reset columns'); rs.type = 'button'; rs.dataset.k = '@reset'; rs.title = 'Resets order, widths and hidden columns'; rs.setAttribute('aria-disabled', String(!changed));
+  rs.onclick = () => { if (rs.getAttribute('aria-disabled') === 'true') return; for (const k of [colsHidKey(id), colsOrderKey(id), colsKey(id)]) try { localStorage.removeItem(k); } catch {} ctx.rerender(); };
+  el.replaceChildren(h('h3', '', 'Columns'), ...rows, h('hr'), rs);
+  if (focus) (el.querySelector(`[data-k="${CSS.escape(focus)}"]`) ?? rs).focus();
+}
+export function colResize(wrap, body, id, cols) {
+  let ord = null; // the order is read from storage once per placement, not per comparison
+  const pos = (key) => colsTrackOf(cols, (ord ??= colsShown(cols, id)), key, id), pad = (key) => (pos(key) ? 0 : ROW_PAD); // the track a column is on; the first track holds the row's left padding
+  const grid = () => { const l = body.querySelector('.pn-list'), cs = l && getComputedStyle(l), t = cs?.gridTemplateColumns; if (!t || t === 'none') return null; const pl = parseFloat(cs.paddingLeft) + l.clientLeft; return { l, xs: t.split(' ').map(parseFloat), left: l.getBoundingClientRect().left + pl, room: l.clientWidth - pl - parseFloat(cs.paddingRight) }; }; // the resolved tracks, the x they start at, the width they may fill
+  const save = (key, w) => { const { [key]: _, ...rest } = colsLoad(id); const all = w === undefined ? rest : { ...rest, [key]: w }; try { Object.keys(all).length ? localStorage.setItem(colsKey(id), JSON.stringify(all)) : localStorage.removeItem(colsKey(id)); } catch {} };
+  const hs = cols.map(({ key, v }) => {
+    const cr = h('div', 'pn-cr'); let i = 0;
+    cr.key = key; cr.dataset.col = key; cr.tabIndex = 0; cr.setAttribute('role', 'separator'); cr.setAttribute('aria-orientation', 'vertical'); cr.setAttribute('aria-label', `Resize column ${key}`);
+    cr.place = (g = grid()) => {
+      i = pos(key); cr.i = i; const extra = pad(key);
+      cr.hidden = !g || i < 0 || g.xs.length <= i; // a hidden column (-1) has no handle
+      if (cr.hidden) return;
+      cr.setAttribute('aria-valuemin', '0'); cr.setAttribute('aria-valuemax', String(Math.max(Math.floor(g.room - extra), 0))); cr.setAttribute('aria-valuenow', String(Math.max(Math.round(g.xs[i] - extra), 0)));
+      const x = g.left + g.xs.slice(0, i + 1).reduce((a, b) => a + b, 0) - wrap.getBoundingClientRect().left;
+      const prev = hs.find((c) => c.i === i - 1), stack = prev && !prev.hidden && x - prev.x0 < 1 ? prev.left + 6 : x; // a 0-wide column shares its edge with the previous one
+      cr.x0 = x; cr.left = stack; cr.style.left = `${Math.round(stack)}px`;
+    };
+    // Sets the width and returns the one that fits: a track is capped by the room next to the other columns (the flexible column gives way first), so the stored width is the one on screen.
+    const fit = (w) => {
+      const extra = pad(key); w = Math.round(Math.max(w, 0)); body.style.setProperty(v, `${w + extra}px`);
+      const g = grid(); if (g) w = Math.min(w, Math.max(Math.floor(g.xs[i] - extra), 0));
+      body.style.setProperty(v, `${w + extra}px`); placeAll(); return w;
+    };
+    cr.addEventListener('pointerdown', (ev) => {
+      if (ev.button || cr.hidden) return;
+      ev.preventDefault(); ord = null; i = pos(key);
+      const w0 = Math.max(grid().xs[i] - pad(key), 0), x0 = ev.clientX;
+      let w = w0;
+      cr.setPointerCapture(ev.pointerId); cr.classList.add('dragging');
+      const move = (e) => { w = fit(w0 + e.clientX - x0); };
+      cr.addEventListener('pointermove', move);
+      const end = () => { cr.removeEventListener('pointermove', move); cr.removeEventListener('pointerup', end); cr.removeEventListener('lostpointercapture', end); cr.classList.remove('dragging'); if (w !== Math.round(w0)) save(key, w); };
+      cr.addEventListener('pointerup', end); cr.addEventListener('lostpointercapture', end);
+    });
+    cr.addEventListener('keydown', (ev) => {
+      const d = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+      if (!d || cr.hidden) return;
+      ev.preventDefault(); ord = null; i = pos(key);
+      save(key, fit(grid().xs[i] - pad(key) + d * (ev.shiftKey ? 32 : 8)));
+    });
+    cr.addEventListener('dblclick', () => { save(key); body.style.removeProperty(v); placeAll(); });
+    return cr;
+  });
+  const placeAll = () => { ord = null; const g = grid(); const labels = [...wrap.querySelectorAll('.chc')]; labels.forEach((c) => { c.tabIndex = c.offsetWidth ? 0 : -1; c.classList.remove('first'); }); labels.find((c) => c.offsetWidth)?.classList.add('first'); if (cpop.btn && wrap.contains(cpop.btn) && !cpop.btn.offsetParent) cpopClose(false); [...hs].sort((a, b) => pos(a.key) - pos(b.key)).forEach((c) => c.place(g)); };
+  new ResizeObserver(placeAll).observe(body);
+  wrap.place = placeAll;
+  return hs;
+}

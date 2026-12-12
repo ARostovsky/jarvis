@@ -1,0 +1,130 @@
+#connections .sub {
+  margin: -4px 0 10px;
+  font-size: 13px;
+  opacity: .7;
+}
+#connList > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+#connList .cn {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#connList small {
+  display: block;
+  opacity: .7;
+}
+#connList .ract {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+#connList .ract .pbadge {
+  margin: 0;
+  padding: 4px 10px;
+  font: 600 13px var(--font-ui);
+  line-height: normal;
+  letter-spacing: .08em;
+  cursor: default;
+}
+/* same box as the buttons beside it, not clickable */
+#connList button,
+#connForm button {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
+  letter-spacing: .08em;
+  border: 1px solid var(--line);
+}
+#connForm {
+  margin: 12px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px solid var(--cyan-dim);
+}
+#connForm label {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 12px;
+  letter-spacing: .15em;
+  color: #5fa6c2;
+}
+#connForm input {
+  width: 100%;
+  height: 36px;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  background: rgba(79, 216, 255, .03);
+  font-size: 15px;
+}
+#connForm input:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+#connForm input::placeholder {
+  color: #3d6e84;
+}
+#connForm .models {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+#connForm .note {
+  font-size: 12px;
+  opacity: .65;
+  margin: 4px 0 0;
+}
+#connResult div.bad {
+  color: var(--red);
+}
+#connResult div.good {
+  color: var(--cyan);
+}
+#connResult div {
+  margin-top: 2px;
+}
+#connForm .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+#connForm .acts button {
+  padding: 8px 14px;
+}
+#connResult {
+  margin: 10px 0 0;
+  min-height: 1.2em;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#connResult.bad {
+  color: var(--red);
+}
+#connResult.good {
+  color: var(--cyan);
+}
+#via {
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: var(--cyan-dim);
+  cursor: pointer;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#via:hover {
+  color: var(--cyan);
+}
+#jobSourceDetails {
+  border-color: var(--cyan);
+  min-width: 480px;
+  max-width: min(720px, 94vw);
+}

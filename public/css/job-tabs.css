@@ -1,0 +1,148 @@
+.jt-bar {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  padding: 4px 12px 0;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel-solid);
+}
+.jt-tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+/* no vertical overflow: the tabs' -1px margin made `overflow-x: auto` show a tiny vertical scrollbar; the wheel scrolls it sideways */
+.jt-tabs::-webkit-scrollbar {
+  display: none;
+}
+.jt-tabs {
+  margin-bottom: -1px;
+}
+.jt-tabs .jt {
+  margin-bottom: 0;
+}
+/* the -1px overlap of the bar's rule sits on the strip, so the tabs do not overflow it */
+.jt-add {
+  flex: none;
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  margin: 0 0 -1px auto;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 12px;
+  color: var(--cyan-dim);
+  font: 600 18px/1.2 var(--font-ui);
+}
+.jt-add:hover,
+.jt-add:focus-visible {
+  color: var(--text);
+  border-bottom-color: var(--cyan-dim);
+  outline: none;
+}
+.jt-add[aria-disabled="true"] {
+  opacity: .4;
+  cursor: default;
+}
+.jt-add[aria-disabled="true"]:hover,
+.jt-add[aria-disabled="true"]:focus-visible {
+  border-bottom-color: transparent;
+  color: var(--cyan-dim);
+  opacity: .7;
+}
+#tip {
+  position: fixed;
+  z-index: 11;
+  width: 230px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--cyan);
+  box-shadow: 0 0 12px var(--line);
+  color: var(--text);
+  font: 400 13px/1.35 var(--font-ui);
+  letter-spacing: .02em;
+  pointer-events: none;
+}
+#tip[hidden] {
+  display: none;
+}
+/* fixed: a panel body would clip it */
+.jt-add.chg {
+  color: var(--amber);
+}
+.jt-add.chg::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 6px var(--amber);
+}
+.jt {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 3px 12px 3px 10px;
+  color: var(--cyan-dim);
+  font: 600 13px var(--font-ui);
+  letter-spacing: .08em;
+}
+.jt:hover {
+  color: var(--text);
+  border-bottom-color: var(--cyan-dim);
+}
+.jt.on {
+  color: var(--text);
+  border-bottom-color: var(--cyan);
+  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .14));
+}
+.jt:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: -2px;
+}
+.jt .jt-f {
+  color: var(--red);
+}
+.jt .jt-r {
+  color: var(--cyan);
+}
+.jt .jt-f,
+.jt .jt-r {
+  font: 400 11px var(--font-mono);
+  letter-spacing: 0;
+}
+.jt.chg {
+  color: var(--amber);
+  border-bottom-color: var(--amber);
+  box-shadow: 0 0 10px rgba(255, 181, 71, .35);
+}
+/* a state changed in this job source since its tab was open: lit until opened */
+.jt.drop-before {
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+.jt.drop-after {
+  box-shadow: inset -3px 0 0 var(--cyan);
+}
+.jt.chg .jt-n::after {
+  content: ' ●';
+  font-size: 8px;
+  vertical-align: 2px;
+}
+.pn-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 12px 6px;
+}

@@ -172,7 +172,7 @@ Every `/voice` POST has the same Host, Origin and content-type checks as other P
 | `src/voice/voice-vocab.ts` | The vocabulary file and its `voice_vocab` rules (pure Node) |
 | `src/server/server.ts` | Loads `voice.ts`, adds the `/voice` routes and the `voice*` fields of `GET /workspaces` |
 | `src/agents/agents.ts` | The `voice_vocab` MCP tool and the arbiter prompt line, both only with voice on |
-| `public/index.html` | The voice block: `#mic`, `#recbar`, push-to-talk, cancel rules (`MIC_TAP_MS` 400 ms, `MIC_AWAY_PX` 60, tracked with pointer capture and `pointermove`, never `pointerleave`), meter, autosend and draft handling |
+| `public/js/voice.js` | The voice block: `#mic`, `#recbar`, push-to-talk, cancel rules (`MIC_TAP_MS` 400 ms, `MIC_AWAY_PX` 60, tracked with pointer capture and `pointermove`, never `pointerleave`), meter, autosend and draft handling |
 | `voice/server.py` | The sidecar loop and protocol |
 | `voice/stt.py` | Model loading (GPU wait, CPU fallback), VAD trim, prompt and vocabulary, language choice, hallucination filters |
 | `voice/setup.sh`, `voice/pyproject.toml` | Environment and model download; the dependency list for reference |

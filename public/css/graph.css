@@ -1,0 +1,248 @@
+/* Keep the graph centered in the space left of the panel. */
+body.panel-open svg {
+  width: calc(100% - min(var(--panel-w), 100vw - 32px) - var(--panel-x) - 16px);
+}
+.node.dragging {
+  transition: none;
+  cursor: grabbing;
+}
+.node.speaking .ring {
+  stroke-width: 3.5;
+}
+#log .live {
+  color: #e6f8ff;
+  opacity: .85;
+}
+#log .live::after {
+  content: '▍';
+  animation: blink .8s steps(2) infinite;
+}
+.sublink {
+  stroke-width: .8;
+  opacity: .8;
+}
+.link {
+  stroke: var(--cyan-dim);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 6;
+  animation: flow 1.2s linear infinite;
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+.pulse {
+  fill: var(--cyan);
+  filter: url(#glow);
+}
+.pulse.note {
+  fill: var(--violet);
+}
+.node .ring {
+  fill: rgba(4, 30, 48, .9);
+  stroke: var(--c, var(--cyan-dim));
+  stroke-width: 2;
+  filter: url(#glow);
+}
+.node .halo {
+  fill: none;
+  stroke: var(--c, var(--cyan-dim));
+  stroke-width: 1;
+  opacity: .5;
+  stroke-dasharray: 3 9;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spin 12s linear infinite;
+}
+.node.selected .ring {
+  stroke-width: 3.5;
+  fill: rgba(8, 52, 80, .95);
+}
+.node.selected text:not(.sub):not(.act) {
+  fill: #fff;
+  font-weight: 600;
+}
+.node:focus,
+#core {
+  cursor: pointer;
+}
+#core:focus {
+  outline: none;
+}
+/* the selection reticle marks the node; a browser box would only add noise */
+.node:focus-visible .ring {
+  stroke: var(--text);
+}
+#core:focus-visible .a1 {
+  stroke: var(--text);
+}
+/* Selection: a lock-on reticle around the node, its path to the arbiter lit, unrelated nodes dimmed. */
+#lock {
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lockon .35s cubic-bezier(.2, .8, .2, 1);
+}
+#lock .br {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 3;
+  filter: url(#glow);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spin 16s linear infinite;
+}
+#lock .tk {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 1;
+  opacity: .3;
+}
+@keyframes lockon {
+  from {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+.link.stopped {
+  stroke: var(--gray);
+  opacity: .5;
+  animation: none;
+}
+/* nothing flows to a stopped agent */
+.link.lit {
+  stroke: var(--cyan);
+  stroke-width: 2;
+  opacity: 1;
+}
+.node {
+  cursor: pointer;
+  transition: transform .8s cubic-bezier(.2, .8, .2, 1), opacity .3s;
+}
+#nodes.focus .node:not(.selected):not(.kin):not(:hover) {
+  opacity: .45;
+}
+.folded {
+  display: none;
+}
+.badge {
+  cursor: pointer;
+}
+.badge circle {
+  fill: rgba(4, 30, 48, .95);
+  stroke: var(--cyan);
+  stroke-width: 1.5;
+}
+.node .badge text,
+#core .badge text {
+  font-size: 12px;
+  letter-spacing: 0;
+  font-weight: 400;
+  fill: var(--cyan);
+}
+.node text {
+  fill: var(--text);
+  text-anchor: middle;
+  font-size: 15px;
+  pointer-events: none;
+}
+.node .sub {
+  fill: var(--c, var(--cyan-dim));
+  font-size: 11px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.node .act {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.running {
+  --c: var(--cyan);
+}
+.running .ring {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.idle {
+  --c: var(--cyan-dim);
+}
+.waiting {
+  --c: var(--amber);
+}
+.waiting .ring {
+  animation: blink .8s steps(2) infinite;
+}
+.error {
+  --c: var(--red);
+}
+.stopped {
+  --c: var(--gray);
+}
+@keyframes breathe {
+  50% {
+    stroke-width: 4;
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: .4;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#core .arc {
+  fill: none;
+  stroke: var(--c, var(--cyan));
+  filter: url(#glow);
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+#core .a1 {
+  stroke-width: 2;
+  stroke-dasharray: 120 40 20 40;
+  animation: spin 18s linear infinite;
+}
+#core .a2 {
+  stroke-width: 6;
+  opacity: .35;
+  stroke-dasharray: 2 6;
+  animation: spin 30s linear infinite reverse;
+}
+#core .a3 {
+  stroke-width: 1.5;
+  stroke-dasharray: 60 30;
+  animation: spin 9s linear infinite;
+}
+#core.running .a1 {
+  animation-duration: 4s;
+}
+#core.running .a3 {
+  animation-duration: 2s;
+}
+#core .disc {
+  fill: url(#coreFill);
+  filter: url(#glow);
+}
+#core.running .disc {
+  animation: corepulse 1.4s ease-in-out infinite;
+}
+#core.speaking .disc {
+  opacity: .75;
+}
+@keyframes corepulse {
+  50% {
+    opacity: .65;
+  }
+}
+#core text {
+  fill: var(--text);
+  text-anchor: middle;
+  font-size: 22px;
+  letter-spacing: .3em;
+  font-weight: 600;
+  pointer-events: none;
+}

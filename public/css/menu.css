@@ -1,0 +1,38 @@
+#menu {
+  position: fixed;
+  z-index: 10;
+  background: var(--panel);
+  border: 1px solid var(--cyan);
+  min-width: 200px;
+  display: none;
+  box-shadow: 0 0 12px var(--line);
+}
+#menu.open {
+  display: block;
+}
+#menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 14px;
+}
+#menu button:last-child {
+  border-bottom: 0;
+}
+#menu button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+#empty {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+}

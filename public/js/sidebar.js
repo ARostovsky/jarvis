@@ -1,0 +1,86 @@
+import { $, saveJson } from './util/dom.js';
+import { ARBITER, agents, nameOf, selected, setSelected, wsLive, wsNotes } from './state.js';
+import { WS } from './tabs.js';
+import { anyHidden, hideIdle, idleShown, showAll, toggleJarvis } from './fold.js';
+import { draftKey, drafts, markSelected, select, setDraft } from './select.js';
+import { menu } from './menu.js';
+import { post } from './api.js';
+import { setUnlocked } from './voice.js';
+import { stopAllWs } from './wsops.js';
+
+let sending = false; // a second Enter while /send is in flight would send the text twice
+$('direct').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const text = $('dinput').value.trim();
+  if ($('dinput').readOnly || sending) return;
+  const id = selected, key = `${WS}/${id}`;
+  if (text && id) {
+    sending = true;
+    try { if (!await post('/send', { id, text })) return; } finally { sending = false; }
+    if (key !== draftKey()) { if (drafts[key]?.trim() === text) { delete drafts[key]; saveJson('jarvis.drafts', drafts); } return; } // moved on: the sent text must not come back as a draft
+    if ($('dinput').value.trim() !== text) return; // the user kept typing: that text is theirs
+  }
+  $('dinput').value = '';
+  $('dinput').oninput();
+  setDraft('');
+};
+$('dinput').ondblclick = () => { const t = $('dinput'); if (t.readOnly) { setUnlocked(`${WS}/${selected}`); t.readOnly = false; t.placeholder = 'Message the agent directly…  (Enter to send, Shift+Enter for new line)'; } };
+$('dinput').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('direct').requestSubmit(); } };
+$('dinput').oninput = () => { const t = $('dinput'); t.style.height = 'auto'; if (t.value) t.style.height = t.scrollHeight + 'px'; }; // empty: skip, a wrapped placeholder would inflate scrollHeight
+$('pclose').onclick = () => { document.activeElement?.blur(); $('panel').classList.remove('open'); document.body.classList.remove('panel-open'); setDraft(); setSelected(null); markSelected(null); };
+$('pstop').onclick = () => selected && post('/stop', { id: selected });
+$('pcompact').onclick = () => selected && post('/compact', { id: selected });
+$('preset').onclick = () => selected === ARBITER && confirm(wsNotes.has(WS)
+  ? (wsLive.has(WS) ? 'Save state to notes, then reset the arbiter?' : 'The arbiter has no live session, so it cannot save to the notes first. Reset anyway?')
+  : 'No notes folder. Only a short summary survives (agents, last message, pending messages). Decisions from the chat are lost. Use Compact to keep detail. Reset anyway?') && post('/reset', {});
+// Modal with a list of choices; resolves to the chosen value, or '' on cancel.
+export function choose(title, text, question, choices) {
+  $('choiceTitle').textContent = title;
+  $('choiceText').textContent = text;
+  $('choiceText').hidden = !text;
+  $('choiceQuestion').textContent = question;
+  $('choiceButtons').replaceChildren(...[...choices, { value: '', label: 'CANCEL' }].map((c) =>
+    Object.assign(document.createElement('button'), { value: c.value, textContent: c.label, className: c.danger ? 'danger' : '' })));
+  $('choice').returnValue = '';
+  $('choice').showModal();
+  return new Promise((r) => { $('choice').onclose = () => r($('choice').returnValue); });
+}
+
+// canCommit comes from the server: only uncommitted changes can be committed; ignored files and plain workdirs can only be discarded.
+export async function askDirty(id, text, canCommit) {
+  const discard = { value: 'discard', label: 'DISCARD & DELETE', danger: true };
+  const v = canCommit
+    ? await choose('UNCOMMITTED CHANGES', text, "Commit changes to the agent's branch before deleting, or discard them? Files ignored by git cannot be committed and are deleted either way.",
+      [{ value: 'commit', label: 'COMMIT & DELETE' }, discard])
+    : agents.get(id)?.agent.repo
+      ? await choose('FILES IGNORED BY GIT', text, 'Git does not keep these files, so they cannot be committed. Delete them with the agent?', [discard])
+      : await choose('FILES OUTSIDE GIT', text, 'This workdir is not in git, so there is no branch to commit to. Delete its files?', [discard]);
+  if (v) post('/delete', { id, dirty: v });
+}
+// Picks one value of `key` for an agent and sends it to /config; the current one is ticked.
+async function pickConfig(id, key, question, values, cur) {
+  const v = await choose(key.toUpperCase(), '', question, values.map((x) => ({ value: x, label: x === cur ? `${x.toUpperCase()} ✓` : x.toUpperCase() })));
+  if (v) post('/config', { id, [key]: v });
+}
+export const pickModel = (id) => pickConfig(id, 'model', `Model for ${nameOf(id)}. A running session switches right away.`, ['haiku', 'sonnet', 'opus'], agents.get(id)?.agent.model);
+export const pickEffort = (id) => pickConfig(id, 'effort', `Reasoning effort for ${nameOf(id)}. Higher is slower and pricier.`, ['low', 'medium', 'high', 'xhigh', 'max'], agents.get(id)?.agent.effort ?? 'medium');
+export function deleteAgentUi(id) {
+  if (confirm(`Delete ${id}? Its session stops and its workdir is removed. If it has uncommitted changes or files git does not keep, you will be asked what to do with them. The jarvis/<id> branch is kept.`)) post('/delete', { id });
+}
+$('pdelete').onclick = () => selected && deleteAgentUi(selected);
+$('core').onclick = (ev) => { if (!ev.target.closest('#coreBadge')) select(ARBITER); };
+$('coreBadge').onclick = () => toggleJarvis();
+$('core').oncontextmenu = (ev) => menu(ev, [
+  ['Open log', () => select(ARBITER)],
+  ['Model…', () => pickModel(ARBITER)],
+  ['Effort…', () => pickEffort(ARBITER)],
+  ...(idleShown().length ? [['Hide idle agents', hideIdle]] : []),
+  ...(anyHidden() ? [['Show all agents', showAll]] : []),
+  ['Stop all agents', () => stopAllWs(WS)],
+]);
+$('core').onkeydown = (e) => { if (e.key === 'Enter') select(ARBITER); };
+document.onkeydown = (e) => {
+  if (e.key === 'Escape') { if (!document.querySelector('dialog[open]')) $('pclose').onclick(); } // an open dialog takes the Esc itself (the browser closes it); the chat behind it stays
+  // With the panel closed, Enter or / brings back the arbiter chat.
+  else if ((e.key === 'Enter' || e.key === '/') && WS && !selected && !e.target.closest('input, textarea, dialog') && !(e.key === 'Enter' && e.target.closest('button'))) { e.preventDefault(); select(ARBITER); }
+};

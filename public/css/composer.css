@@ -1,0 +1,298 @@
+#direct {
+  --gap: 8px;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--gap);
+  padding: var(--gap) var(--gap) var(--gap) 0;
+  border-top: 1px solid var(--line);
+}
+#direct button {
+  flex: none;
+}
+#direct button,
+#recbar {
+  height: 49px;
+}
+#recbar {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 58%;
+  overflow: hidden;
+}
+/* one input row (2 × 14px padding + 1.3 × 16px line): a tall draft pins SEND, MIC and the recording strip to the bottom edge instead of stretching them */
+#asks {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+.ask {
+  background: var(--panel);
+  border: 1px solid var(--amber);
+  padding: 10px 12px;
+  backdrop-filter: blur(8px);
+}
+.ask pre {
+  margin: 6px 0;
+  max-height: 120px;
+  overflow: auto;
+  font-size: 11px;
+  color: #e8d2a8;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+input,
+#dinput {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
+  outline: none;
+}
+#dinput[readonly] {
+  cursor: default;
+}
+#dinput[readonly] + button,
+#dinput[readonly] ~ #mic {
+  opacity: .4;
+  pointer-events: none;
+}
+#mic {
+  position: relative;
+  overflow: hidden;
+}
+#mic i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: calc(var(--lvl, 0) * 100%);
+  background: currentColor;
+  display: none;
+}
+#mic {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#mic.rec {
+  color: #ff4d4d;
+}
+#mic.rec i {
+  display: block;
+}
+#mic.busy {
+  opacity: .5;
+  pointer-events: none;
+  cursor: wait;
+}
+#mic.away {
+  color: #888;
+  text-decoration: line-through;
+}
+#recbar {
+  display: none;
+  align-items: center;
+  padding: 0 10px;
+  color: #ff4d4d;
+  background: rgba(255, 77, 77, .12);
+  border-left: 1px solid var(--line);
+  font: 600 14px var(--font-ui);
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+#recbar.wait {
+  color: var(--cyan);
+  background: transparent;
+}
+#recbar.away {
+  color: #aaa;
+  background: transparent;
+}
+#recbar b {
+  flex: none;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-right: .4em;
+}
+#recbar span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the timer never shrinks; the hint gives way with an ellipsis */
+#direct.vbar #recbar {
+  display: flex;
+}
+#direct.vbar #dinput {
+  min-width: 28%;
+}
+/* the typed draft stays readable while recording */
+#direct.vbar #send {
+  display: none;
+}
+/* SEND and MIC are framed buttons, not table cells: SEND is the primary (lit cyan fill), MIC the secondary (outline only); the recording strip keeps the same frame. */
+#direct button,
+#recbar {
+  border: 1px solid var(--line);
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+#send,
+#mic {
+  width: 74px;
+  padding: 0 0 0 .15em;
+  text-align: center;
+}
+/* equal width; the left pad balances the trailing letter-spacing */
+#send {
+  color: var(--bg);
+  border-color: var(--cyan);
+  background: var(--cyan);
+  box-shadow: 0 0 14px rgba(79, 216, 255, .45);
+}
+#send:hover {
+  background: #9aeaff;
+  box-shadow: 0 0 20px rgba(79, 216, 255, .7);
+}
+#direct #send:active {
+  background: #2fb5dc;
+}
+#dinput:placeholder-shown ~ #send {
+  color: var(--cyan);
+  background: transparent;
+  border-color: var(--line);
+  box-shadow: none;
+}
+/* nothing typed: SEND idles like MIC, bright only with a draft */
+#dinput:placeholder-shown ~ #send:hover {
+  background: rgba(79, 216, 255, .12);
+  border-color: var(--cyan);
+}
+#mic:hover {
+  border-color: var(--cyan);
+}
+#direct button:active {
+  background: rgba(79, 216, 255, .42);
+}
+#mic.rec:active {
+  background: rgba(255, 77, 77, .25);
+}
+#direct button:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: 2px;
+}
+#direct #send:focus-visible {
+  outline: 2px solid #fff;
+}
+/* the cyan SEND sits in a cyan glow: a white ring shows */
+#mic.rec,
+#recbar {
+  border-color: #ff4d4d;
+}
+#mic.rec {
+  background: rgba(255, 77, 77, .12);
+}
+#mic.away,
+#recbar.away {
+  border-color: #888;
+}
+#recbar.wait {
+  border-color: var(--cyan-dim);
+}
+#dinput {
+  resize: none;
+  min-height: 49px;
+  max-height: 40vh;
+  line-height: 1.3;
+}
+/* a one-line draft is as tall as the 49px buttons, so row and buttons share one centre line */
+#dinput::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button {
+  background: transparent;
+  border: 0;
+  border-left: 1px solid var(--line);
+  color: var(--cyan);
+  font: 600 14px var(--font-ui);
+  letter-spacing: .15em;
+  padding: 0 16px 0 calc(16px + .15em);
+  cursor: pointer;
+}
+button:hover,
+button:focus-visible {
+  background: rgba(79, 216, 255, .12);
+  outline: none;
+}
+.ask button {
+  border: 1px solid var(--line);
+  padding: 6px 14px;
+  margin-right: 6px;
+}
+.ask .deny,
+.danger {
+  color: var(--red);
+}
+.ask button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+.q {
+  margin: 10px 0;
+}
+.q .chip {
+  display: inline-block;
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  font-size: 11px;
+  letter-spacing: .1em;
+  padding: 0 6px;
+  margin-right: 6px;
+}
+.q .opts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.ask .q .opts button {
+  text-align: left;
+  margin: 0;
+  letter-spacing: 0;
+  padding: 6px 10px;
+  color: var(--text);
+}
+.ask .q .opts button.on {
+  border-color: var(--amber);
+  background: rgba(255, 181, 71, .12);
+}
+.q .opts small {
+  display: block;
+  font-weight: 400;
+  color: var(--gray);
+}
+.q .opts pre {
+  margin: 4px 0 0;
+  white-space: pre;
+  max-height: 260px;
+}
+.q input {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  font-size: 14px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+}

@@ -2,8 +2,8 @@
 import './local-env.ts';
 import { resolveFlag } from './env-flag.ts';
 import { createServer, type IncomingMessage } from 'node:http';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { extname, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
@@ -25,8 +25,16 @@ function ownPage(req: IncomingMessage): boolean {
 // Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /voice routes and `voice` in /workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
 let voice: { maxS: number } | undefined;
 const PUBLIC = resolve(import.meta.dirname, '..', '..', 'public');
-const ASSETS: Record<string, string> = { '/': 'index.html', '/app.css': 'app.css', '/app.js': 'app.js' };
-const ASSET_TYPES: Record<string, string> = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+const ASSET_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
+// The UI is static: index.html at `/`, modules under /js/ and styles under /css/. A strict name pattern (no `%`, no `..`, no dot-segments) and a check that the resolved file lies in public/ keep it from serving anything else; a directory or an unknown path is a plain 404, never index.html.
+function asset(pathname: string): { file: string; type: string; etag: string } | undefined {
+  if (pathname !== '/' && !/^\/(js|css)\/[\w-]+(\/[\w-]+)*\.(js|css|svg|json)$/.test(pathname)) return undefined;
+  const file = resolve(PUBLIC, pathname === '/' ? 'index.html' : pathname.slice(1));
+  if (!file.startsWith(PUBLIC + sep)) return undefined;
+  const st = statSync(file, { throwIfNoEntry: false });
+  if (!st?.isFile()) return undefined;
+  return { file, type: ASSET_TYPES[extname(file)], etag: `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"` };
+}
 
 async function body(req: IncomingMessage): Promise<any> {
   let s = '';
@@ -102,9 +110,12 @@ createServer(async (req, res) => {
     const t0 = performance.now();
     res.on('close', () => logSlow(`request ${req.method} ${url.pathname} ${res.statusCode}`, undefined, performance.now() - t0, res.writableFinished, slowRequestMs()));
   }
-  if (req.method === 'GET' && ASSETS[url.pathname]) {
-    const file = ASSETS[url.pathname];
-    res.writeHead(200, { 'content-type': `${ASSET_TYPES[file.split('.')[1]]}; charset=utf-8`, 'cache-control': 'no-cache' }).end(readFileSync(resolve(PUBLIC, file)));
+  const page = req.method === 'GET' ? asset(url.pathname) : undefined;
+  if (page) {
+    // no-cache + ETag: the browser revalidates on every load and gets a 304 while the file is unchanged.
+    const headers = { 'content-type': `${page.type}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', etag: page.etag };
+    if (req.headers['if-none-match'] === page.etag) res.writeHead(304, headers).end();
+    else res.writeHead(200, headers).end(readFileSync(page.file));
   } else if (req.method === 'GET' && url.pathname === '/workspaces') {
     const body = { workspaces: [...workspaces.values()].map((w) => w.summary()), archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS, arbiterModel: ARBITER_MODEL, ceilingDefault: COST_CEILING_USD };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));

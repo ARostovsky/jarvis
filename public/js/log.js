@@ -1,0 +1,92 @@
+import { renderMd } from './markdown.js';
+import { $, short } from './util/dom.js';
+import { ARBITER, agents, selected, who } from './state.js';
+import { WS } from './tabs.js';
+import { atBottom } from './markdown.js';
+import { curPos, replaying } from './events.js';
+import { kTok } from './nodes.js';
+import { parentOf } from './views.js';
+
+// `cost` is shown as a separate part of the line so the cost filter can hide just that.
+function log(id, cls, text, cost, at) {
+  const a = agents.get(id);
+  if (!a) return;
+  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, pos: curPos }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
+  if (a.pos !== undefined && curPos <= a.pos) return; // the fetched log already holds it (a loaded log answered after this event was sent)
+  a.log.push({ cls, text, cost, at });
+  if (selected === id && !replaying) appendLog(cls, text, cost, at); // a replay is shown by `showLog` at `ready`
+}
+// The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
+function logLines(e, statusOf) {
+  switch (e.type) {
+    case 'text': return [[e.agentId, '', e.text]];
+    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${short(JSON.stringify(e.input), 400)}`]];
+    case 'routed': {
+      // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
+      const input = e.from === 'user' || e.from === parentOf(e.to);
+      return [[e.to, input ? 'user' : 'report', `⇐ ${who(e.from)}: ${e.text}`], ...(e.from !== 'user' ? [[e.from, 'outgoing', `⇒ ${who(e.to)}: ${short(e.text, 300)}`]] : [])];
+    }
+    case 'board': {
+      const to = e.to.includes('all') ? [...agents.keys()].filter((id) => id !== e.from) : e.to;
+      return [[e.from, 'note', `✎ board #${e.n} → ${e.to.map(who).join(', ')}: ${e.text}`], ...to.map((id) => [id, 'note', `✎ board #${e.n} from ${who(e.from)}: ${e.text}`])];
+    }
+    case 'intercom': return [[ARBITER, 'note', `✉ from ${e.fromName}: ${e.text}`]];
+    case 'result': { // an error result's text says why (error: <subtype>). The status error may come after the result (the server sets it once the git work of the turn end is done), so `failed` decides; logs from before `failed` existed hold the status error before the result
+      const st = statusOf(e.agentId);
+      return [[e.agentId, 'result', st === 'stopped' ? '■ stopped' : st === 'error' || e.failed ? `■ ${e.text}` : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
+    }
+    case 'compacted': return [[e.agentId, 'result', e.trigger === 'reset' ? `⇣ context reset at ${kTok(e.pre)}` : `⇣ ${e.trigger === 'auto' ? 'auto-' : ''}compacted ${kTok(e.pre)}${e.post ? ` → ${kTok(e.post)}` : ''}`]];
+  }
+  return [];
+}
+export const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status).forEach(([id, cls, text, cost]) => log(id, cls, text, cost, e.at));
+// The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). Lines that came live meanwhile and are not in the answer follow it.
+function loadLog(id) {
+  const a = agents.get(id), ws = WS;
+  if (!a || a.loaded) return Promise.resolve();
+  return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
+    if (WS !== ws) return;
+    if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
+    let st;
+    const lines = [];
+    for (const e of events) { if (e.type === 'status') st = e.status; else for (const [to, cls, text, cost] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at }); }
+    a.log = [...lines, ...a.log.filter((l) => l.pos > pos)];
+    a.pos = pos;
+    a.loaded = true;
+  }).finally(() => { a.loading = null; }));
+}
+// HH:MM local time, with the date when `at` is not from today. Shown by CSS from data-ts (View > Timestamps), so the text content stays as is.
+const tsTime = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false }), tsDate = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }); // built once: toLocale*String builds a formatter per call
+export function fmtTs(at, now = Date.now()) {
+  const d = new Date(at), t = tsTime.format(d);
+  return d.toDateString() === new Date(now).toDateString() ? t : `${tsDate.format(d)} ${t}`;
+}
+function logLine(cls, text, cost, at) {
+  const d = document.createElement('div');
+  d.className = cls;
+  if (Number.isFinite(at) && at > 0) d.dataset.ts = fmtTs(at); // events from before `at` existed (or with junk) show nothing
+  if (cls === 'tool' || cls === 'meta') d.textContent = text; else d.append(...renderMd(text));
+  if (cost) d.append(Object.assign(document.createElement('span'), { className: 'cost', textContent: cost }));
+  return d;
+}
+// Builds the log of the selected agent, fetching it first when the snapshot did not carry it. Also run at `ready`, because a reconnect replaces the agent entries.
+export function showLog(id) {
+  const a = agents.get(id);
+  if (!a) return;
+  fillLog(a);
+  if (!a.loaded) loadLog(id).then(() => { const cur = agents.get(id); if (selected === id && cur?.loaded) { fillLog(cur); $('log').scrollTop = $('log').scrollHeight; } }, () => { if (selected === id) $('log').append(logLine('meta', 'could not load the log: select the agent again')); });
+}
+// One append and one scroll: following the bottom per line forced a layout per line. Only the last LOG_TAIL lines are built until "earlier lines" is clicked: a log of thousands of lines took seconds to lay out.
+const LOG_TAIL = 300;
+function fillLog(a, all = false) {
+  const lines = a.loaded ? a.log : [], skip = all ? 0 : Math.max(0, lines.length - LOG_TAIL);
+  const more = skip && Object.assign(logLine('meta', `▲ ${skip} earlier lines`), { onclick: () => { fillLog(a, true); $('log').scrollTop = 0; } });
+  $('log').replaceChildren(...[a.agent.task && logLine('meta', `task: ${a.agent.task}`), a.agent.cwd && logLine('meta', `cwd: ${a.agent.cwd}`), more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
+  if (more) more.classList.add('more');
+}
+export function appendLog(cls, text, cost, at) {
+  const box = $('log');
+  const stick = atBottom(box);
+  box.appendChild(logLine(cls, text, cost, at));
+  if (stick) box.scrollTop = box.scrollHeight;
+}

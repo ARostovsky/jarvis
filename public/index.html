@@ -7,7 +7,25 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15.5' fill='%2303080f'/><circle cx='16' cy='16' r='13' fill='none' stroke='%231b5f7a' stroke-width='1.5' stroke-dasharray='6 3'/><circle cx='16' cy='16' r='9' fill='none' stroke='%234fd8ff' stroke-width='2'/><circle cx='16' cy='16' r='4.5' fill='%234fd8ff'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/graph.css">
+<link rel="stylesheet" href="/css/panel.css">
+<link rel="stylesheet" href="/css/composer.css">
+<link rel="stylesheet" href="/css/dialog.css">
+<link rel="stylesheet" href="/css/status.css">
+<link rel="stylesheet" href="/css/tabs.css">
+<link rel="stylesheet" href="/css/workspace-dialogs.css">
+<link rel="stylesheet" href="/css/archived.css">
+<link rel="stylesheet" href="/css/menu.css">
+<link rel="stylesheet" href="/css/empty.css">
+<link rel="stylesheet" href="/css/blocks.css">
+<link rel="stylesheet" href="/css/columns.css">
+<link rel="stylesheet" href="/css/job-tabs.css">
+<link rel="stylesheet" href="/css/jobs.css">
+<link rel="stylesheet" href="/css/pipeline.css">
+<link rel="stylesheet" href="/css/jobsources.css">
+<link rel="stylesheet" href="/css/connections.css">
 </head>
 <body>
 <div id="grid"></div>
@@ -27,7 +45,7 @@
   <g id="links"></g>
   <g id="pulses"></g>
   <g id="nodes"></g>
-  <g id="core" class="idle" role="button" tabindex="0" aria-label="Jarvis" style="cursor:pointer">
+  <g id="core" class="idle" role="button" tabindex="0" aria-label="Jarvis">
     <circle class="arc a2" r="96"/>
     <circle class="arc a1" r="80"/>
     <circle class="arc a3" r="64"/>
@@ -42,7 +60,7 @@
 <div id="note" role="status"></div>
 <div id="toast" role="alert"><span id="toastText"></span><button id="toastClose" class="xg" aria-label="Dismiss error">×</button></div>
 <dialog id="newws">
-  <h3 style="color:var(--cyan)">NEW WORKSPACE</h3>
+  <h3 class="dlg-title">NEW WORKSPACE</h3>
   <form method="dialog" id="newwsForm">
     <label for="wsName">NAME</label><input id="wsName" required autocomplete="off">
     <label for="wsProject">PROJECT FOLDER (OPTIONAL)</label>
@@ -55,16 +73,16 @@
     </div>
     <div><label for="wsConnBtn">CONNECTION<span class="hint">how agents reach an LLM</span></label><div class="dd"><select id="wsConn" hidden><option value="">Anthropic login (default)</option></select><button type="button" class="ddb" id="wsConnBtn"></button><ul hidden></ul></div></div>
     <div><label for="wsCeil">COST CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="wsCeil" inputmode="decimal" autocomplete="off" aria-describedby="wsCeilErr"><p class="err" id="wsCeilErr" role="alert" hidden></p></div>
-    <p style="margin-top:16px"><button value="ok">CREATE</button><button value="" formnovalidate>CANCEL</button></p>
+    <p class="dlg-actions"><button value="ok">CREATE</button><button value="" formnovalidate>CANCEL</button></p>
   </form>
 </dialog>
 <dialog id="ceilDlg">
-  <h3 style="color:var(--cyan)">COST CEILING</h3>
+  <h3 class="dlg-title">COST CEILING</h3>
   <form method="dialog" id="ceilForm">
     <p class="note" id="ceilNote"></p>
     <label for="ceilVal">CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="ceilVal" inputmode="decimal" autocomplete="off" aria-describedby="ceilErr">
     <p class="err" id="ceilErr" role="alert" hidden></p>
-    <p style="margin-top:16px"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
+    <p class="dlg-actions"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
   </form>
 </dialog>
 <dialog id="choice">
@@ -74,16 +92,16 @@
   <form method="dialog" id="choiceButtons"></form>
 </dialog>
 <dialog id="archived" class="dlg">
-  <div class="dlg-head"><h3 style="color:var(--cyan)">ARCHIVED WORKSPACES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-head"><h3 class="dlg-title">ARCHIVED WORKSPACES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
-  <p style="font-size:13px;opacity:.8">Restoring brings back the graph, logs and conversations, and re-creates agent worktrees from their jarvis/&lt;id&gt; branches.</p>
+  <p class="dlg-note">Restoring brings back the graph, logs and conversations, and re-creates agent worktrees from their jarvis/&lt;id&gt; branches.</p>
   <input id="archSearch" type="search" placeholder="Search by workspace or project" aria-label="Search archived workspaces" autocomplete="off">
   <div id="archivedList" class="dlg-list"></div>
   </div>
 </dialog>
 
 <dialog id="job-sources" class="dlg">
-  <div class="dlg-head"><h3 id="jobSourceTitle" style="color:var(--cyan)">JOB SOURCES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-head"><h3 id="jobSourceTitle" class="dlg-title">JOB SOURCES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
   <div id="jobSourceList" class="dlg-list"></div>
   <form method="dialog"><button id="jobSourceSave" value="ok" hidden>SAVE</button></form>
@@ -91,7 +109,7 @@
 </dialog>
 
 <dialog id="connections" class="dlg">
-  <div class="dlg-head"><h3 style="color:var(--cyan)">CONNECTIONS</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-head"><h3 class="dlg-title">CONNECTIONS</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
   <p class="sub">How agents reach an LLM</p>
   <div id="connList" class="dlg-list"></div>
@@ -113,7 +131,7 @@
 </dialog>
 
 <dialog id="jobSourceDetails">
-  <h3 id="pdTitle" style="color:var(--cyan)"></h3>
+  <h3 id="pdTitle" class="dlg-title"></h3>
   <div id="pdBody"></div>
   <form method="dialog"><button value="">CLOSE</button></form>
 </dialog>
@@ -129,6 +147,6 @@
 </aside>
 
 
-<script src="/app.js"></script>
+<script type="module" src="/js/main.js"></script>
 </body>
 </html>

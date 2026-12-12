@@ -1,0 +1,99 @@
+#archived {
+  border-color: var(--cyan);
+  width: min(760px, 92vw);
+  max-width: none;
+  max-height: min(80vh, 720px);
+}
+#archived.searching {
+  height: min(80vh, 720px);
+}
+/* a query shrinks the list: keep the dialog from jumping */
+#archived .dlg-body > p,
+#archSearch {
+  flex: none;
+}
+#archSearch {
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font: inherit;
+}
+#archSearch:focus {
+  outline: none;
+  border-color: var(--cyan);
+}
+#archivedList .agh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--cyan);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#archivedList .agh:hover {
+  background: rgba(79, 216, 255, .08);
+}
+#archivedList .agh:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: -1px;
+}
+#archivedList .agh svg {
+  position: static;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .12s;
+  cursor: inherit;
+  pointer-events: none;
+}
+#archivedList .agh[aria-expanded=true] svg {
+  transform: rotate(90deg);
+}
+#archivedList .agn,
+#archivedList .arn {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#archivedList .agc,
+#archivedList .ard {
+  flex: none;
+  color: var(--text);
+  opacity: .65;
+  font-size: 12px;
+}
+#archivedList .agb[hidden] {
+  display: none;
+}
+#archivedList .ari {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 4px 8px 26px;
+  border-bottom: 1px solid var(--line);
+}
+#archivedList .ari button {
+  flex: none;
+}
+#archivedList .are {
+  padding: 16px 4px;
+  opacity: .7;
+}
