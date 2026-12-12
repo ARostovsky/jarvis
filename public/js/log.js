@@ -81,3 +81,9 @@ export function appendLog(cls, text, cost, at) {
   box.appendChild(logLine(cls, text, cost, at));
   if (stick) box.scrollTop = box.scrollHeight;
 }
+// A panel above the log can still change height after `select` scrolled (panels redraw on the next tick): keep the bottom when the log was at the bottom before the resize, leave a log the user scrolled up alone. Judged against the old height: a scroll event arrives after the resize and would already see a gap.
+{
+  const box = $('log');
+  let h = box.clientHeight;
+  new ResizeObserver(() => { if (box.scrollHeight - box.scrollTop - h < 40) box.scrollTop = box.scrollHeight; h = box.clientHeight; }).observe(box);
+}
