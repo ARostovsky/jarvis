@@ -101,7 +101,7 @@ test('JARVIS_VOICE unset: voice is off and the /voice routes are 404', async () 
   const data = mkdtempSync(join(tmpdir(), 'jarvis-voice-'));
   const { spawn } = await import('node:child_process');
   const { JARVIS_VOICE: _, ...base } = process.env;
-  const env = { ...base, JARVIS_ENV_FILE: '/dev/null', PORT: String(port), XDG_DATA_HOME: data, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE_CMD: `${process.execPath} ${stub}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${capture}` }; // the stubs must not switch voice on by itself
+  const env = { ...base, JARVIS_ENV_FILE: '/dev/null', PORT: String(port), XDG_DATA_HOME: data, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE_CMD: `${process.execPath} ${stub}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${capture}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts')} ${join(data, 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0' }; // never the real wpctl; the stubs must not switch voice on by itself
   const srv = spawn(process.execPath, [join(import.meta.dirname, '..', '..', 'src', 'server', 'server.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await new Promise((ok) => srv.stdout.on('data', (d) => /jarvis UI/.test(String(d)) && ok(0)));

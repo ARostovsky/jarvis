@@ -41,6 +41,10 @@ export const JOB_SOURCES_DIR = join(tmpdir(), `jarvis-e2e-job-sources-${PORT}`);
 // Servers a spec spawns inherit this: none may read the real ~/.config/jarvis/job-sources.
 process.env.JARVIS_JOB_SOURCES_DIR ??= JOB_SOURCES_DIR;
 process.env.XDG_CONFIG_HOME ??= CONFIG_HOME;
+// Tests never reach the real audio server: PulseAudio/PipeWire clients (wpctl, pw-record, Chromium) find no socket and fail instead of muting or recording.
+process.env.PULSE_SERVER = `unix:${join(process.env.JARVIS_TMP_ROOT, 'no-pulse')}`;
+process.env.PIPEWIRE_REMOTE = join(process.env.JARVIS_TMP_ROOT, 'no-pipewire');
+process.env.JARVIS_VOICE = '0'; process.env.JARVIS_VOICE_MUTE_OUTPUT = '0'; // a shell that has voice on must not leak into the test servers; the specs that need voice or the mute set them with the wpctl stand-in
 process.env.JARVIS_ENV_FILE ??= '/dev/null'; // never read the real local env file
 
 const server = (i: number) => {
@@ -61,7 +65,7 @@ export default defineConfig({
   fullyParallel: true,
   workers: WORKERS,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  use: { actionTimeout: 10_000, trace: process.env.CI ? 'retain-on-failure' : 'off', baseURL: ORIGIN, browserName: 'chromium' },
+  use: { actionTimeout: 10_000, trace: process.env.CI ? 'retain-on-failure' : 'off', baseURL: ORIGIN, browserName: 'chromium', launchOptions: { args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } },
   // The runner starts one server per worker; workers only use theirs.
   webServer: Array.from({ length: WORKERS }, (_, i) => server(i)),
 });
