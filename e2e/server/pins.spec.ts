@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, createWs, open, post, events, say, uniq, addFakeAgent, type Page } from '../helpers.ts';
+import type { Locator } from '@playwright/test';
 
 // Pins belong to a project, and the specs of a worker share one server: every test opens a workspace on a project folder of its own, so its pins are its own.
 
@@ -12,6 +13,8 @@ const list = async (page: Page, ws: string): Promise<{ id: string; label: string
 const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/pins/add', { ws, text, label })).json()).id as string;
 const sentTo = (ws: string, to: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'user' && e.to === to).map((e) => e.text);
 const projectDir = () => mkdtempSync(join(tmpdir(), 'jarvis-pin-project-'));
+// A rebuilt tag is styled before it gets the focus back, so a lit side fades in from the dim level: wait for the fade to end before reading the opacity.
+const settled = (loc: Locator) => expect.poll(() => loc.evaluate((e) => e.getAnimations().length)).toBe(0);
 
 async function openArbiter(page: Page, project = projectDir()) {
   const name = uniq('pn'), ws = await createWs(page, name, { project });
@@ -31,6 +34,7 @@ test('add through the dialog, click sends the text, a multi-line pin arrives int
   await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '1'); // shown while the pointer is in the zone
   await page.mouse.move(2, 2);
   await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '0');
+  await page.keyboard.press('Shift'); // keyboard modality, so the focus counts as :focus-visible
   await page.locator('#orbit .sat.add').focus(); // keyboard focus shows it too
   await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '1');
   await page.locator('#orbit .sat.add').blur();
@@ -41,6 +45,11 @@ test('add through the dialog, click sends the text, a multi-line pin arrives int
     await page.locator('#pinForm button[value=ok]').click();
     await expect(page.locator('#pinDlg')).not.toHaveAttribute('open', ''); // a modal dialog makes the page behind it inert
   }
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-pin'))).toBe('add'); // the dialog gave the focus back to the rebuilt + PIN tag ...
+  await page.mouse.move(2, 2); // ... which after a mouse add must not keep the side lit
+  await settled(page.locator('#orbit .sat.add'));
+  await expect(page.locator('#orbit .sat.add')).toHaveCSS('opacity', '0');
   await expect(tag(page, word).first()).toBeVisible();
   await page.fill('#dinput', 'my draft');
   await tag(page, word).first().click();
@@ -77,6 +86,10 @@ test('edit, move and delete from the context menu persist after a reload', async
   await page.fill('#pinLabel', `renamed${x}`);
   await page.locator('#pinForm button[value=ok]').click();
   await expect(tag(page, `renamed${x}`)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')).toContain(`RENAMED${x}`.toUpperCase()); // the rebuilt tag got the focus back ...
+  await page.mouse.move(2, 2);
+  await settled(tag(page, `renamed${x}`));
+  await expect(tag(page, `renamed${x}`)).toHaveCSS('opacity', '0.4'); // ... which after a mouse edit does not keep the side lit
   await tag(page, `renamed${x}`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move down' }).click();
   await expect.poll(async () => (await list(page, ws)).map((p) => p.id).filter((i) => i === idA || i === idB)).toEqual([idB, idA]);
@@ -170,7 +183,13 @@ test('tags keep their places when agents come and go, and after a reload; the ri
   await expect(first).toHaveCSS('opacity', '0.4'); // dimmed at rest ...
   await first.hover();
   await expect(first).toHaveCSS('opacity', '1'); // ... lit while the pointer is in its zone
+  await first.click(); // a mouse click leaves the focus on the tag, which must not keep the side lit
+  await expect(page.locator('#orbit .sat.sent')).toHaveCount(1);
+  await expect(page.locator('#orbit .sat.sent')).toHaveCount(0); // the send has settled and the tag was rebuilt ...
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')).toContain('PIN 0'); // ... with the focus back on it
   await page.mouse.move(2, 2);
+  await settled(first);
+  await expect(first).toHaveCSS('opacity', '0.4');
   const base = await slots(page), rel = await around(page);
   const x = (id: string) => base[id][0];
   expect(ids.slice(0, 4).every((id) => x(id) > 0) && ids.slice(4).every((id) => x(id) < 0)).toBe(true);
@@ -281,6 +300,7 @@ test('at the limit of 12 pins no + PIN tag appears on hover or focus', async ({ 
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
   await page.locator('#orbit .zone-bg').first().hover({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('Shift');
   await tag(page, 'pin 3').focus();
   await expect(page.locator('#orbit .sat.add')).toHaveCount(0);
   expect((await post(page, '/pins/add', { ws, text: 'x' })).status()).toBe(400); // the server refuses a 13th with a message
@@ -306,10 +326,12 @@ test('the keyboard focus stays on a tag after it is activated or moved, and pres
   await add(page, ws, `say ${word}a`, `a${word}`); await add(page, ws, `say ${word}b`, `b${word}`);
   await page.reload();
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+  await page.mouse.move(2, 2); // the pointer is out of the zones: only the focus can light a side
   await tag(page, `a${word}`).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#orbit .sat.sent')).toHaveCount(1);
   await expect.poll(focused).toContain(`A${word}`.toUpperCase());
+  await expect(tag(page, `a${word}`)).toHaveCSS('opacity', '1'); // keyboard focus on the rebuilt tag keeps its side lit
   await tag(page, `a${word}`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move down' }).click();
   await expect.poll(async () => (await list(page, ws)).findIndex((p) => p.label === `a${word}`) > (await list(page, ws)).findIndex((p) => p.label === `b${word}`)).toBe(true);
