@@ -88,7 +88,7 @@ test('listSpecs gives name, description and step count, marks an invalid file wi
   const first = listSpecs(notesWith({ demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC, note: 'x' })).specs;
   assert.deepEqual(first.map((s) => s.name), ['Bad Name', 'broken', 'demo', 'note']);
   const by = Object.fromEntries(first.map((s) => [s.name, s]));
-  assert.deepEqual({ ...by.demo, file: '' }, { name: 'demo', file: '', description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2 });
+  assert.deepEqual({ ...by.demo, file: '' }, { name: 'demo', file: '', description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 1 });
   assert.match(by.broken.error!, /broken\.yaml:\d+:\d+: version: /);
   assert.match(by['Bad Name'].error!, /file name is a-z 0-9 -/);
   assert.match(by.note.error!, /note\.yaml:1:1: /);
@@ -210,7 +210,7 @@ test('pipeline-check: a name resolves with --notes and fails without one', () =>
   const notes = notesWith({ demo: SPEC });
   const ok = cli('demo', '--notes', notes);
   assert.equal(ok.code, 0);
-  assert.equal(ok.out, 'OK demo: 2 steps, source list, goal all, pool 2');
+  assert.equal(ok.out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 1 (current 1)');
   assert.equal(cli('--notes', notes, 'demo').code, 0);
   const none = cli('demo');
   assert.equal(none.code, 1);
@@ -232,15 +232,15 @@ test('pipeline-check: a secret-like value and a loop or dead step give warnings 
   assert.match(cli(loop).out, /\nwarning: steps a, b loop through failed and every one allows more than 2 attempts/);
   const quiet = join(dir, 'q.yaml');
   writeFileSync(quiet, SPEC.replace('on: {verified: done}', 'on: {verified: done, failed: a}'));
-  assert.equal(cli(quiet).out, 'OK demo: 2 steps, source list, goal all, pool 2'); // default attempts bound the loop: no warning
+  assert.equal(cli(quiet).out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 1 (current 1)'); // default attempts bound the loop: no warning
   const counter = join(dir, 'c.yaml');
   writeFileSync(counter, SPEC.replace(/source: .*\n/, 'source: {kind: counter}\n').replace('goal: {done: all}', 'goal: {done: 3}'));
-  assert.equal(cli(counter).out, 'OK demo: 2 steps, source counter, goal done 3, pool 2'); // every source kind starts: no warning
+  assert.equal(cli(counter).out, 'OK demo: 2 steps, source counter, goal done 3, pool 2\nformat version 1 (current 1)'); // every source kind starts: no warning
   const intakeNoSeen = join(dir, 'i.yaml');
   writeFileSync(intakeNoSeen, SPEC.replace(/source: .*\n/, 'source: {kind: agent, prompt: fetch one}\n'));
   assert.match(cli(intakeNoSeen).out, /\nwarning: the source prompt has no \{\{seen\}\}/);
   writeFileSync(intakeNoSeen, SPEC.replace(/source: .*\n/, 'source: {kind: agent, prompt: "fetch one, not {{seen}}"}\n'));
-  assert.equal(cli(intakeNoSeen).out, 'OK demo: 2 steps, source agent, goal all, pool 2');
+  assert.equal(cli(intakeNoSeen).out, 'OK demo: 2 steps, source agent, goal all, pool 2\nformat version 1 (current 1)');
 });
 
 test('a spec with a watch step passes the check with a warning, and pipeline_start needs a usable status source', () => {
@@ -280,4 +280,31 @@ test('a spec with checks passes pipelineCheck with a warning per check, and an i
   const bad = pipelineCheck('badchecks', notes);
   assert.equal(bad.ok, false);
   assert.match(bad.text, /badchecks\.yaml:\d+:\d+: checks\.pods\.columns\.0\.field: must be state/);
+});
+
+// ---- format version ----
+import { withFormats, TABLE2 } from '../formats-env.ts';
+test('pipeline-check prints the format version line; an older spec warns with the changes and exits ok, a newer one fails', () => {
+  const notes = mkdtempSync(join(tmpdir(), 'jarvis-fv-'));
+  mkdirSync(join(notes, 'pipelines'));
+  const body = (v: string) => `pipeline: p\n${v}source: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: x\n    on: {verified: done}\n`;
+  const put = (n: string, t: string) => writeFileSync(join(notes, 'pipelines', `${n}.yaml`), t);
+  put('cur', body('version: 1\n')); put('nov', body('')); put('v2', body('version: 2\n'));
+  assert.match(pipelineCheck('cur', notes).text, /^OK p: .*\nformat version 1 \(current 1\)$/);
+  assert.match(pipelineCheck('v2', notes).text, /^\S+:2:1: version: pipeline spec is version 2, this Jarvis knows up to 1/);
+  assert.equal(pipelineCheck('v2', notes).ok, false);
+  withFormats(TABLE2, () => {
+    const r = pipelineCheck('cur', notes);
+    assert.equal(r.ok, true);
+    assert.match(r.text, /format version 1 \(current 2\)/);
+    assert.match(r.text, /warning: pipeline spec is version 1, Jarvis writes 2\. Changes since:\n {2}version 2: step prompts moved/);
+    assert.match(pipelineCheck('nov', notes).text, /no version field: read as 1; add `version: 1`/);
+    put('quoted', body('"version": 1\n')); put('flow', '{pipeline: p, version: 1, source: {kind: counter}, goal: {done: 1}, pool: 1, start: a, steps: {a: {prompt: x, on: {verified: done}}}}');
+    for (const n of ['quoted', 'flow']) assert.doesNotMatch(pipelineCheck(n, notes).text, /no version field/, n); // the key is there, spelled another way
+    assert.equal(pipelineCheck('v2', notes).ok, true);
+    assert.doesNotMatch(pipelineCheck('v2', notes).text, /warning: pipeline spec is version/);
+    assert.match(listSpecs(notes).specs.find((s) => s.name === 'cur')!.outdated ? 'outdated' : '', /outdated/);
+    assert.equal(listSpecs(notes).specs.find((s) => s.name === 'v2')!.outdated, undefined);
+  });
+  assert.equal(listSpecs(notes).specs.find((s) => s.name === 'v2')!.error?.includes('knows up to 1'), true);
 });

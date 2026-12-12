@@ -113,7 +113,7 @@ Rules:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `schema` | required | `1` |
+| `schema` | `1` | Manifest format version, a positive integer; missing reads as 1; keep it explicit. Jarvis is at `1`. A newer one is refused (update Jarvis); an older one Jarvis still reads warns with the changes since it, in `job-source-check`, on the approval card and in the dialog (an approved one keeps running and shows a note in the Jobs panel). Jarvis never rewrites the file: migrate by hand with [FORMAT-CHANGES.md](FORMAT-CHANGES.md). The approval record keeps the version it was approved with. Adding an optional manifest field is not a bump. Not the `schema` of the output below. |
 | `name` | required | `^[a-z0-9][a-z0-9-]{0,39}$`, equals the folder name |
 | `kind` | `jobs` | Panel kind the output feeds. v1 accepts only `jobs`; any other value is refused |
 | `description` | required | One line, shown to the user and in `list_job_sources` |

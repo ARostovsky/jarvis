@@ -655,6 +655,23 @@ test('check rows: a check row is polled at most every max(pollS, every); a refre
   assert.equal(f.rows().find((r) => r.check)!.every, 30, 'every is kept on the row');
 });
 
+test('check rows out of phase with the slow cadence still get slow values: the slow run asks for every polled id', async () => {
+  let t = Date.parse('2030-01-01T00:00:00Z');
+  const f = fixture({ pollS: 1, slow_fields: { cost: '10s' } }, { now: () => t }), j = f.make();
+  f.ctl({ rows: { w: { state: 'running' }, c: { state: 'running' } }, slow: { c: { costUsd: 5 }, w: { costUsd: 1 } } });
+  const slowAsked = () => f.calls().filter((x) => x.argv.includes('--fields')).map((x) => x.argv.filter((a: string) => a === 'c' || a === 'w').join(''));
+  const c = () => f.rows().find((r) => r.check)!;
+  j.enlistCheck('fake', 'c', 'p/1', 'k', 30); await j.poll('fake'); // the check row is due (every 30 s) and its slow value comes with it
+  assert.deepEqual(slowAsked(), ['c']);
+  assert.equal(c().costUsd, 5);
+  f.ctl({ rows: { w: { state: 'running' }, c: { state: 'running' } }, slow: { c: { costUsd: 6 }, w: { costUsd: 1 } } });
+  t += 3000; await j.watch('fake', ['w']); // a new row makes the slow run due; the check row is not due, only w is polled fast
+  assert.deepEqual(f.calls().filter((x) => !x.argv.includes('--fields')).at(-1)!.argv, ['w']);
+  assert.deepEqual(slowAsked(), ['c', 'cw'], 'the slow run asks for the check row too');
+  assert.equal(c().costUsd, 6);
+  assert.equal(c().asOf!.costUsd, new Date(t).toISOString());
+});
+
 test('hasWork: true for a check row even when it is final, false for finished plain rows and an empty list', async () => {
   const f = fixture(), j = f.make();
   assert.equal(j.hasWork(), false);
@@ -665,4 +682,27 @@ test('hasWork: true for a check row even when it is final, false for finished pl
   await j.poll('fake');
   assert.equal(f.rows().find((r) => r.check)!.state, 'done');
   assert.equal(j.hasWork(), true);
+});
+
+// ---- format version ----
+import { withFormats, withFormatsAsync, TABLE2 } from '../formats-env.ts';
+test('job-source-check prints the format line and the older-version warning; an installed older source keeps running and shows a panel note, no arbiter notice', async () => {
+  const f = fixture();
+  f.ctl({ rows: { a: { state: 'running' } } });
+  const rep = await jobSourceCheck(f.dir, ['a']);
+  assert.match(rep.text, /\nformat version 1 \(current 1\)\n/);
+  assert.doesNotMatch(rep.text, /Changes since/);
+  await withFormatsAsync(TABLE2, async () => {
+    const r2 = await jobSourceCheck(f.dir, ['a']);
+    assert.ok(r2.ok, r2.text);
+    assert.match(r2.text, /format version 1 \(current 2\)/);
+    assert.match(r2.text, /warnings\n {2}manifest: job source manifest is version 1, Jarvis writes 2\. Changes since:/);
+    const j = f.make();
+    await j.watch('fake', ['a']);
+    await j.refresh(); await j.refresh();
+    assert.equal(f.rows()[0].stale, undefined); // still polled
+    assert.ok(f.calls().length >= 2);
+    assert.deepEqual(f.notices, [], 'no arbiter notice');
+    assert.match((f.statuses.at(-1)!.detail as { outdated: string }[])[0].outdated, /format version 1, Jarvis writes 2.*migrate it by hand/);
+  });
 });

@@ -46,7 +46,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | Field | Rule |
 |---|---|
 | `pipeline` | required, name `[a-z0-9-]`, 1 to 40 chars |
-| `version` | required, `1` |
+| `version` | `1` (the format version; missing reads as 1; keep it explicit in new specs; a version newer than Jarvis knows is refused; an older one warns with the changes since it, migrate by hand: `docs/FORMAT-CHANGES.md`; an optional new field is not a version change) |
 | `description` | optional, one line, at most 200 chars; shown by `pipeline_list` |
 | `source` | required, one of three kinds, chosen by `source.kind` |
 | `source.kind` | `list`, `agent` or `counter` |

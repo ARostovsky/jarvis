@@ -42,7 +42,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | Field | Type, default | Meaning and limits |
 |---|---|---|
 | `pipeline` | required | Name, `[a-z0-9-]`, 1 to 40 chars. |
-| `version` | required | `1`. |
+| `version` | `1` | Spec format version, a positive integer; missing reads as 1. Jarvis is at `1`. A newer version is refused (update Jarvis); an older one it still reads starts with a warning that lists the changes since it. Jarvis never rewrites your file: migrate by hand with [FORMAT-CHANGES.md](FORMAT-CHANGES.md). A run keeps the version it started with; an older one shows as a `spec vN` chip in its panel. Adding an optional field (as `checks` was) is not a bump. |
 | `description` | optional | At most 200 chars. `pipeline_list` shows it. |
 | `source` | required | One of three kinds, chosen by `source.kind`. |
 | `source.kind` | required | `list`, `agent` or `counter`. |

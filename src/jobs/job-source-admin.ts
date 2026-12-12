@@ -1,6 +1,7 @@
 // Read side of job source approval: the job source list for the UI and the file texts of an approval card. No SDK, no workspaces.
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { formats } from '../formats.ts';
 import { checkScreenshot, hashFolder, MAX_BYTES, NAME_RE, type Registry } from './job-sources.ts';
 
 export const HASH_RE = /^[0-9a-f]{64}$/;
@@ -11,7 +12,7 @@ export function jobSourceList(reg: Registry) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
     name: i.name, kind: i.manifest?.kind ?? 'jobs', description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
-    approvedAt: ap[i.name]?.approvedAt, pollS: i.manifest?.pollS, needs: i.manifest?.needs ?? [], idPattern: i.manifest?.idPattern, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
+    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, needs: i.manifest?.needs ?? [], idPattern: i.manifest?.idPattern, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
   }));
 }
 

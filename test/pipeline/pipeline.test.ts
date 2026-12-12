@@ -1432,3 +1432,52 @@ test('panelViews checks: columns in spec order and per-item checks only for item
   const plain = panelViews([drive(spec()).st])[0].data;
   assert.ok(!('columns' in plain) && plain.items.every((i) => !('checks' in i)));
 });
+
+// ---- format version ----
+import { withFormats, TABLE2 } from './../formats-env.ts';
+const bare = (v: string) => spec().replace('version: 1\n', v);
+
+test('spec version: a missing field reads as 1; a bad value is refused; version 1 stays valid today', () => {
+  assert.equal(parse(bare('')).version, 1);
+  assert.equal(parse(spec()).version, 1);
+  assert.match(errs(bare('version: "x"\n')), /^2:1: version: version must be a positive integer \(got "x"\)$/);
+  assert.match(errs(bare('version: 1.5\n')), /positive integer/);
+});
+
+test('spec version: a newer one is refused with that error alone, an older readable one parses, an unsupported one is refused with the changes', () => {
+  const out = errs(bare('version: 2\nbogus: 1\n'));
+  assert.match(out, /^2:1: version: pipeline spec is version 2, this Jarvis knows up to 1: update Jarvis/);
+  assert.doesNotMatch(out, /bogus|unrecognized/); // before any other validation
+  withFormats(TABLE2, () => {
+    assert.equal(parse(bare('version: 1\n')).version, 1);
+    assert.equal(parse(bare('')).version, 1);
+    assert.equal(parse(bare('version: 2\n')).version, 2);
+    assert.match(errs(bare('version: 3\n')), /knows up to 2/);
+  });
+  withFormats({ spec: { current: 2, supported: [2], changes: TABLE2.spec.changes } }, () => {
+    const e = errs(bare('version: 1\n'));
+    assert.match(e, /^2:1: version: Jarvis no longer reads pipeline spec version 1; it writes 2\. Changes since:\n {2}version 2: step prompts moved/);
+    assert.match(e, /- set the version to 2/);
+    assert.match(errs(bare('')), /no version field: read as 1/);
+  });
+});
+
+test('started-with version: a reload keeps it, an old log line without specVersion reads spec.version, a re-fold keeps it, the panel shows it only when older', () => {
+  const s1 = parse(spec()), s2 = { ...s1, version: 2 };
+  const started = { type: 'pipeline_started', pid: 't', name: 't', spec: s1, specVersion: 1, at: 1 } as const;
+  const reloaded = { type: 'pipeline_reloaded', pid: 't', spec: s2, specVersion: 2, at: 2 } as const;
+  withFormats(TABLE2, () => {
+    const st = reduce([started, reloaded]);
+    assert.deepEqual([st.startedVersion, st.spec.version], [1, 2]);
+    assert.equal(reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: s2, at: 1 }]).startedVersion, 2); // no specVersion: spec.version
+    const { specVersion: _, ...old } = started;
+    assert.equal(reduce([{ ...old, spec: { ...s1, version: undefined as never } }]).startedVersion, 1); // a log older than the field
+    assert.deepEqual(panelViews([st])[0].data.specVersion, { started: 1, current: 2 });
+    assert.match(renderStatus(st), /\[spec v1, outdated\]/);
+    assert.equal(panelViews([reduce([{ ...started, spec: s2, specVersion: 2 }])])[0].data.specVersion, undefined);
+    const ended = reduce([started, { type: 'pipeline_stopped', pid: 't', reason: 'user', at: 3 }]);
+    assert.deepEqual(panelViews([ended])[0].data.specVersion, { started: 1, current: 2 }); // an ended run keeps it
+  });
+  assert.equal(panelViews([reduce([started])])[0].data.specVersion, undefined); // current: no mark
+  assert.doesNotMatch(renderStatus(reduce([started])), /outdated/);
+});

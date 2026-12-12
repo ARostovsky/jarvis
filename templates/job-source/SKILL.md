@@ -41,7 +41,7 @@ Rules: unknown fields are ignored. At most 200 rows. Output is shown as text and
 
 | Field | Default and limits |
 |---|---|
-| `schema` | required, `1` |
+| `schema` | `1`: the manifest format version (missing reads as 1, keep it explicit; newer than Jarvis knows is refused; older warns with the changes since it, migrate by hand: `docs/FORMAT-CHANGES.md`; an optional new field is not a version change). Not the output `schema` |
 | `name` | required, `^[a-z0-9][a-z0-9-]{0,39}$`, equals the folder name |
 | `kind` | `jobs` (the only one) |
 | `description` | required, one line |

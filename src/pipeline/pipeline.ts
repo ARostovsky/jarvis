@@ -1,6 +1,7 @@
 // Pipelines: items go through a graph of steps without the user. Pure core, no SDK, no I/O: spec parse and validation, the reducer over the pipeline events, the legal moves and their escalation rules, the pool refill and the status table text. The server (T2 and later) persists the events this file returns and runs the effects.
 import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
 import { z } from 'zod';
+import { FormatVersionError, formats, readVersion } from '../formats.ts';
 
 export const MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_POOL = 20, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5;
 const TERMINALS = ['done', 'skip', 'escalate'] as const;
@@ -62,7 +63,7 @@ export function checkId(template: string, v: { item: Item; pid: string; ref?: st
 export type Check = z.output<typeof checkSchema>;
 const specSchema = z.strictObject({
   pipeline: name,
-  version: z.literal(1),
+  version: z.number().int().min(1).default(1), // gated by formats() in parse() before this schema runs
   description: z.string().max(200).optional(),
   source: sourceSchema,
   goal: z.strictObject({ done: z.union([z.number().int().min(1), z.literal('all')]) }),
@@ -117,6 +118,11 @@ function branchError(b: string): string | undefined {
   return undefined;
 }
 
+// Whether spec text has no `version` key, read the way parse() reads it (any YAML spelling of the key counts); false for text parse() refuses.
+export function versionMissing(text: string): boolean {
+  try { const js = parseDocument(text).toJS(); return !!js && typeof js === 'object' && readVersion(formats().spec, (js as { version?: unknown }).version).missing; } catch { return false; }
+}
+
 // Parses and validates spec text. Throws PipelineSpecError: one line per problem, `<file>:<line>:<col>: ` first (no file part without `file`), then `<key path>: ` for a schema error. The position is the key the problem is about.
 type Path = (string | number)[];
 export function parse(text: string, file?: string): Spec {
@@ -137,7 +143,12 @@ export function parse(text: string, file?: string): Spec {
     const p = doc.errors[0].linePos?.[0];
     throw new PipelineSpecError([`${file ? `${file}:` : ''}${p ? `${p.line}:${p.col}` : '1:1'}: ${doc.errors[0].message.split('\n')[0]}`]);
   }
-  const r = specSchema.safeParse(doc.toJS());
+  const js = doc.toJS(), fmt = formats().spec;
+  if (js && typeof js === 'object' && !Array.isArray(js)) try { readVersion(fmt, (js as { version?: unknown }).version); } catch (e) { // before any other check: a newer or unreadable file gets this message alone
+    if (e instanceof FormatVersionError) throw new PipelineSpecError([`${at(['version'])}version: ${e.message}`]);
+    throw e;
+  }
+  const r = specSchema.safeParse(js);
   if (!r.success) throw new PipelineSpecError(r.error.issues.map((i) => {
     const path = [...i.path] as Path;
     if (i.code === 'unrecognized_keys') path.push(i.keys[0]);
@@ -189,8 +200,8 @@ export function parse(text: string, file?: string): Spec {
 
 // ---- Events and state ----
 export type PipelineEvent =
-  | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specHash?: string; file?: string; at: number }
-  | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specHash?: string; at: number } // the spec file was read again: the new spec replaces the snapshot
+  | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specVersion?: number; /* the spec format version the file had at start; a log without it reads spec.version, or 1 */ specHash?: string; file?: string; at: number }
+  | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specVersion?: number; specHash?: string; at: number } // the spec file was read again: the new spec replaces the snapshot
   | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
   | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; parked?: true; at: number } // parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge)
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
@@ -205,7 +216,7 @@ export type ItemState = {
   history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
 };
 export type PipelineState = {
-  pid: string; spec: Spec; file?: string; specHash?: string; /* the spec file and the hash of its text when the snapshot was taken */ status: 'running' | 'paused' | 'done' | 'stopped'; pauseNote?: string; poolSet?: number; /* pool set in the panel; a reload keeps it */ poolFile?: number; /* the file's pool while poolSet differs */ sourceExhausted: boolean; intake?: string; /* the intake agent of an agent source while it works */
+  pid: string; spec: Spec; startedVersion: number; /* spec format version when the run started: a reload does not change it */ file?: string; specHash?: string; /* the spec file and the hash of its text when the snapshot was taken */ status: 'running' | 'paused' | 'done' | 'stopped'; pauseNote?: string; poolSet?: number; /* pool set in the panel; a reload keeps it */ poolFile?: number; /* the file's pool while poolSet differs */ sourceExhausted: boolean; intake?: string; /* the intake agent of an agent source while it works */
   counts: { done: number; skipped: number; escalated: number; inFlight: number; n: number };
   spendUsd: number;
   progressAt: number; // when the pipeline started or an item last reached done
@@ -287,7 +298,7 @@ export const sigOf = (s: string | undefined) => { const t = s?.trim(); return t 
 // Applies one event to a state in place. A started event makes a fresh state.
 export function apply(st: PipelineState | undefined, ev: PipelineEvent): PipelineState {
   if (ev.type === 'pipeline_started') {
-    const s: PipelineState = { pid: ev.pid, spec: ev.spec, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, entries: 0, signatures: {}, finished: [], items: {}, parked: {}, served: {}, charged: {} };
+    const s: PipelineState = { pid: ev.pid, spec: ev.spec, startedVersion: ev.specVersion ?? ev.spec.version ?? 1, file: ev.file, specHash: ev.specHash, status: 'running', sourceExhausted: false, counts: { done: 0, skipped: 0, escalated: 0, inFlight: 0, n: 0 }, spendUsd: 0, progressAt: ev.at, spawned: 0, entries: 0, signatures: {}, finished: [], items: {}, parked: {}, served: {}, charged: {} };
     s.sourceExhausted = exhaustedAfter(s);
     return s;
   }
@@ -603,6 +614,7 @@ export type PanelItem = {
 export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
+  specVersion?: { started: number; current: number }; // only when the run started with an older spec format version than Jarvis writes now
   columns?: { key: string; label: string; check: string; field: string }[]; // the spec's check columns in order; only while the pipeline has not ended. field: state | detail | step | progress | costUsd | fields.<key>
 };
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
@@ -650,7 +662,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
     const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(st.startedVersion < formats().spec.current && { specVersion: { started: st.startedVersion, current: formats().spec.current } }), ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });
@@ -665,7 +677,7 @@ export function renderStatus(st: PipelineState): string {
   const all = Object.values(st.items).sort((a, b) => a.seq - b.seq);
   const retries = all.filter((i) => retrying(st, i)).length;
   const pool = st.poolSet !== undefined && st.poolFile !== undefined && st.poolFile !== st.poolSet ? `, pool ${st.spec.pool} (set in UI, file says ${st.poolFile})` : '';
-  const mark = st.status === 'running' ? '' : ` [${st.status}${st.pauseNote ? `: ${st.pauseNote}` : ''}]`;
+  const mark = (st.status === 'running' ? '' : ` [${st.status}${st.pauseNote ? `: ${st.pauseNote}` : ''}]`) + (st.startedVersion < formats().spec.current ? ` [spec v${st.startedVersion}, outdated]` : '');
   const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retries}, escalated ${c.escalated}${pool}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
   const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated'), shown = active.slice(0, MAX_ROWS);
   const fin = st.finished.slice(st.finished.length - Math.min(FINISHED_ROWS, MAX_ROWS - shown.length)).reverse().map((id) => st.items[id]);

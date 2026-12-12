@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { parse, PipelineSpecError, type Spec } from './pipeline.ts';
+import { formats, versionNotice } from '../formats.ts';
+import { parse, PipelineSpecError, versionMissing, type Spec } from './pipeline.ts';
 
 export const MAX_SPEC_BYTES = 64 * 1024, MAX_LISTED = 50, SPEC_NAME = /^[a-z0-9-]{1,40}$/;
 export const NO_NOTES = 'no notes folder for this workspace: pass an absolute path, or set a notes folder in the tab menu';
@@ -50,7 +51,7 @@ export function resolveSpec(ref: string, notes?: string): Resolved {
 export const goalText = (s: Spec) => (s.goal.done === 'all' ? 'all' : `done ${s.goal.done}`);
 const firstError = (e: unknown) => (e instanceof PipelineSpecError ? e.errors[0] : (e as Error).message);
 
-export type SpecInfo = { name: string; file: string; error?: string; description?: string; steps?: number; source?: string; goal?: string; pool?: number };
+export type SpecInfo = { name: string; file: string; error?: string; description?: string; steps?: number; source?: string; goal?: string; pool?: number; version?: number; outdated?: true };
 // The specs of the catalog, by name. An invalid file is listed with its first error, never fails the list. `more` counts the files beyond the cap.
 export function listSpecs(notes: string): { specs: SpecInfo[]; more: number } {
   const dir = catalogDir(notes);
@@ -61,7 +62,7 @@ export function listSpecs(notes: string): { specs: SpecInfo[]; more: number } {
     if (!SPEC_NAME.test(name)) return { name, file, error: `${file}: a spec is started by name only when its file name is a-z 0-9 - (at most 40 chars) plus .yaml` };
     try {
       const s = parse(readPlain(file, MAX_SPEC_BYTES), file);
-      return { name, file, description: s.description, steps: Object.keys(s.steps).length, source: s.source.kind, goal: goalText(s), pool: s.pool };
+      return { name, file, description: s.description, steps: Object.keys(s.steps).length, source: s.source.kind, goal: goalText(s), pool: s.pool, version: s.version, ...(s.version < formats().spec.current && { outdated: true as const }) };
     } catch (e) { return { name, file, error: firstError(e) }; }
   });
   return { specs, more: Math.max(0, files.length - MAX_LISTED) };
@@ -97,13 +98,16 @@ export function specWarnings(spec: Spec, text: string, file: string): string[] {
   return out;
 }
 
+// `warning:` lines for a spec of an older format version (the first line carries the prefix, the changelog lines follow indented); [] when current.
+export const versionWarn = (spec: Spec, text: string): string[] => versionNotice(formats().spec, spec.version, versionMissing(text)).map((l, i) => (i ? l : `warning: ${l}`));
+
 // What `jarvis pipeline-check` prints: `OK ...` plus warnings, or one `<file>:<line>:<col>: <message>` per error. No server, no API.
 export function pipelineCheck(ref: string, notes?: string): { ok: boolean; text: string } {
   let file: string;
   try { file = specFile(ref, notes); } catch (e) { return { ok: false, text: (e as Error).message }; }
   try {
     const text = readPlain(file, MAX_SPEC_BYTES), s = parse(text, file);
-    return { ok: true, text: [`OK ${s.pipeline}: ${Object.keys(s.steps).length} steps, source ${s.source.kind}, goal ${goalText(s)}, pool ${s.pool}`, ...specWarnings(s, text, file).map((w) => `warning: ${w}`)].join('\n') };
+    return { ok: true, text: [`OK ${s.pipeline}: ${Object.keys(s.steps).length} steps, source ${s.source.kind}, goal ${goalText(s)}, pool ${s.pool}`, `format version ${s.version} (current ${formats().spec.current})`, ...versionWarn(s, text), ...specWarnings(s, text, file).map((w) => `warning: ${w}`)].join('\n') };
   } catch (e) {
     if (e instanceof PipelineSpecError) return { ok: false, text: e.errors.join('\n') };
     const m = (e as Error).message;

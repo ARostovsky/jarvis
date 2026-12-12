@@ -51,7 +51,7 @@ export function renderJobSources() {
   $('jobSourceSave').hidden = !w;
   const boxes = [], pend = pendingProps().filter((n) => !list.some((p) => p.name === n && p.status === 'approved'));
   $('jobSourceList').replaceChildren(...(pend.length ? [h('p', 'warn', `${pend.length} waiting for approval: ${pend.join(', ')} (see the cards above the chat)`)] : []), ...(list.length ? list.map((p) => {
-    const row = h('div'), info = h('span', 'pi', p.name, h('small', '', [p.status, p.description, p.error].filter(Boolean).join(' · ')));
+    const row = h('div'), info = h('span', 'pi', p.name, h('small', '', [p.status, p.outdated && `manifest v${p.manifestVersion}, outdated`, p.description, p.error].filter(Boolean).join(' · ')));
     if (p.screenshot) { const t = h('img', 'pthumb'); t.alt = `${p.name} screenshot`; t.loading = 'lazy'; t.src = `/job-sources/screenshot?name=${encodeURIComponent(p.name)}&v=${p.hash ?? ''}`; t.onerror = () => t.remove(); row.append(t); }
     if (w) {
       const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: jobSrcSel.get(p.name) ?? (!w.jobSources?.length || w.jobSources.includes(p.name)), disabled: p.status !== 'approved' });
