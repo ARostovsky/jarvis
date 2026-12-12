@@ -1595,3 +1595,146 @@ test('panel controls: a file reload keeps the pool set in the panel and status s
   assert.equal(p.views()[0].data.pool, 1);
   assert.match(p.status('demo'), /pool 1 \(set in UI, file says 3\)/);
 });
+
+// ---- checks ----
+const CHECK_BLOCK = (id = '{{item.id}}', steps = 'steps: [b]\n    ') => `checks:\n  pods:\n    source: pods\n    id: "${id}"\n    ${steps}columns: [{key: ready, label: Ready, field: fields.ready}]\n`;
+function checking(extra: Partial<PipelineDeps> = {}, checks?: Partial<NonNullable<PipelineDeps['checks']>>) {
+  const live = new Map<string, string>(), calls: string[] = [], polled: string[] = [];
+  const checksDep: NonNullable<PipelineDeps['checks']> = {
+    check: (source, o) => { calls.push(`check ${source} ${o.id ?? '-'} ${o.everyS ?? '-'} ${o.ids}`); },
+    enlist: (source, id, parent, name) => { live.set(`${parent}|${name}`, `${source}:${id}`); calls.push(`enlist ${id}`); },
+    drop: (parent, name) => { for (const k of [...live.keys()]) if (k.startsWith(`${parent}|`) && (!name || k.endsWith(`|${name}`))) live.delete(k); calls.push(`drop ${parent}`); },
+    poll: (source) => { polled.push(source); },
+    ...checks,
+  };
+  const s = setup({ checks: checksDep, checkSource: () => {}, watch: () => {}, ...extra });
+  return { ...s, live, calls, polled, rows: () => [...live].map(([k, v]) => `${k.split('/').slice(1).join('/')}=${v}`).sort() };
+}
+const to = (p: ReturnType<typeof setup>['p'], item: string, verdict: 'verified' | 'failed' = 'verified', ref?: string) => p.advance({ pipeline: 'demo', item, verdict, ref });
+
+test('checks: a row appears when an item enters a covered step and goes when it is done; the source is polled once per sync', () => {
+  const { p, rows, calls, polled } = checking();
+  p.start({ spec: write(SPEC + CHECK_BLOCK()) });
+  assert.deepEqual(rows(), [], 'items start in a, which the check does not cover');
+  assert.match(calls[0], /^check pods i1 - 2$/, 'pool 2 x one check, sample id from the first list item');
+  to(p, 'i1');
+  assert.deepEqual(rows(), ['i1|pods=pods:i1']);
+  assert.ok(polled.includes('pods'));
+  to(p, 'i2');
+  assert.equal(rows().length, 2);
+  to(p, 'i1'); // b -> done
+  assert.deepEqual(rows(), ['i2|pods=pods:i2']);
+});
+
+test('checks: no steps means every step; an escalated item keeps its check; skip, stop and the end of the pipeline drop it', () => {
+  const { p, rows } = checking();
+  p.start({ spec: write(SPEC + CHECK_BLOCK('{{item.id}}', '')) });
+  assert.equal(rows().length, 2, 'both items from the start');
+  to(p, 'i1', 'failed'); // a -> escalate
+  assert.ok(rows().some((r) => r.startsWith('i1|')), 'an escalated item keeps polling');
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  assert.ok(!rows().some((r) => r.startsWith('i1|')) && rows().some((r) => r.startsWith('i2|')), 'skipped: gone');
+  p.stop('demo');
+  assert.deepEqual(rows(), [], 'stopped pipeline');
+});
+
+test('checks: a {{ref}} check starts when the item gets its external ref and follows the ref', () => {
+  const { p, rows, spawned } = checking();
+  p.start({ spec: write(WATCH + CHECK_BLOCK('run-{{ref}}', 'steps: [w]\n    ')) });
+  assert.deepEqual(rows(), []);
+  assert.ok(spawned.length >= 1);
+  toWatch(p, 'i1', 'R1');
+  assert.deepEqual(rows(), ['i1|pods=pods:run-R1']);
+});
+
+test('checks: restore() then syncChecks() re-adds the rows of live items only', () => {
+  const a = checking();
+  a.p.start({ spec: write(SPEC + CHECK_BLOCK('{{item.id}}', '')) });
+  to(a.p, 'i1', 'verified'); to(a.p, 'i1', 'verified'); // i1 done
+  assert.deepEqual(a.rows().map((r) => r.slice(0, 2)), ['i2', 'i3']);
+  const b = checking();
+  const again = b.make();
+  for (const e of JSON.parse(JSON.stringify(a.log)) as PipelineEvent[]) again.restore(e);
+  assert.deepEqual(b.rows(), [], 'restore() alone adds nothing');
+  again.syncChecks();
+  assert.deepEqual(b.rows().map((r) => r.slice(0, 2)), ['i2', 'i3']);
+});
+
+test('checks: start and reload refuse a check that cannot be used, naming the check; nothing starts', () => {
+  const bad = checking({}, { check: () => { throw new Error('job source pods is not approved'); } });
+  fails(() => bad.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" reads status source "pods", which cannot be used here: job source pods is not approved/);
+  assert.equal(bad.spawned.length, 0);
+  assert.equal(bad.log.length, 0);
+  const none = setup();
+  fails(() => none.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" .* this workspace has no status sources/);
+  let ok = true;
+  const f = write(SPEC);
+  const r = checking({}, { check: () => { if (!ok) throw new Error('job source pods is not enabled for this workspace'); } });
+  r.p.start({ spec: f });
+  writeFileSync(f, SPEC + CHECK_BLOCK());
+  ok = false;
+  fails(() => r.p.start({ pid: 'demo', reload: true }), /check "pods" .* not enabled for this workspace/);
+});
+
+test('checks: the sample id and interval go to the status source; a {{ref}} id is not checked at start', () => {
+  const { p, calls } = checking();
+  p.start({ spec: write(SPEC + CHECK_BLOCK('x-{{item.id}}-{{pid}}').replace('columns', 'every: 5m\n    columns')) });
+  assert.equal(calls[0], 'check pods x-i1-demo 300 2');
+  const r = checking();
+  r.p.start({ spec: write(SPEC + CHECK_BLOCK('{{ref}}')) });
+  assert.equal(r.calls[0], 'check pods - - 2');
+});
+
+test('checks: a reload that changes or removes a check drops its rows; a refused row is told once', () => {
+  const f = write(SPEC + CHECK_BLOCK('{{item.id}}', ''));
+  const { p, rows, notices } = checking();
+  p.start({ spec: f });
+  assert.equal(rows().length, 2);
+  writeFileSync(f, SPEC + CHECK_BLOCK('{{item.id}}-x', ''));
+  p.start({ pid: 'demo', reload: true });
+  assert.deepEqual(rows().map((r) => r.split('=')[1]), ['pods:i1-x', 'pods:i2-x'], 'the id changed: rows replaced');
+  writeFileSync(f, SPEC);
+  p.start({ pid: 'demo', reload: true });
+  assert.deepEqual(rows(), []);
+  const g = write(SPEC + CHECK_BLOCK('{{item.id}}', ''));
+  const t = checking({}, { enlist: () => { throw new Error('maxIds reached'); } });
+  t.p.start({ spec: g });
+  to(t.p, 'i1');
+  assert.equal(t.notices.filter((n) => /check "pods" of "i1" is not shown: maxIds reached/.test(n)).length, 1, 'told once, not at every event');
+  assert.equal(notices.length, 0);
+});
+
+test('checks: a spec without checks never touches the checks dep', () => {
+  const { p, calls } = checking();
+  p.start({ spec: write(SPEC) });
+  to(p, 'i1'); to(p, 'i1');
+  assert.deepEqual(calls, []);
+});
+
+test('checks: an agent source has no sample id, so a strict idPattern does not refuse the start; the per-item id is still checked', () => {
+  const strict: PipelineDeps['checks'] = { check: (_s, o) => { if (o.id !== undefined && !/^\d+$/.test(o.id)) throw new Error('id not accepted'); }, enlist: () => {}, drop: () => {}, poll: () => {} };
+  const agent = checking({}, strict);
+  agent.p.start({ spec: write(INTAKE + CHECK_BLOCK('{{item.id}}', '')) });
+  assert.ok(agent.spawned.length >= 1);
+  const list = checking({}, strict);
+  fails(() => list.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" .*id not accepted/); // a real list item is still validated
+});
+
+test('checks: a bigger pool is refused with 409 when pool x checks exceeds maxIds; a smaller one and a bigger one that fits go through', () => {
+  const { p } = checking({}, { check: (_s, o) => { if (o.ids > 3) throw new Error('maxIds 3 exceeded'); } });
+  p.start({ spec: write(SPEC + CHECK_BLOCK()) });
+  assert.throws(() => p.setPool('demo', 4), (e: any) => e.status === 409 && /check "pods" .*pool of 4.*maxIds 3 exceeded/.test(e.message));
+  assert.deepEqual(p.setPool('demo', 3), { pool: 3 });
+  assert.deepEqual(p.setPool('demo', 1), { pool: 1 });
+});
+
+test('checks: a check with every reaches enlist as seconds, and a changed every replaces the row', () => {
+  const seen: (number | undefined)[] = [];
+  const f = write(SPEC + CHECK_BLOCK('{{item.id}}', '').replace('columns', 'every: 5m\n    columns'));
+  const { p } = checking({}, { enlist: (_s, _i, _p, _n, e) => { seen.push(e); } });
+  p.start({ spec: f });
+  assert.deepEqual(seen, [300, 300]);
+  writeFileSync(f, SPEC + CHECK_BLOCK('{{item.id}}', '').replace('columns', 'every: 1h\n    columns'));
+  p.start({ pid: 'demo', reload: true });
+  assert.deepEqual(seen.slice(2), [3600, 3600]);
+});

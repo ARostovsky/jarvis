@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
 import { hashOf, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -35,6 +35,13 @@ export type PipelineDeps = {
   // Watch steps, all optional (a workspace without status sources has none: such a pipeline cannot start).
   checkSource?(source: string): void; // throws a one-line reason when the status source cannot be used here (not approved, not enabled, changed, off)
   watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row); throws when the status source or the id is refused
+  // Checks (the spec's `checks`), optional like the watch deps: without them a spec with checks cannot start.
+  checks?: {
+    check(source: string, o: { id?: string; everyS?: number; ids: number }): void; // throws a one-line reason: the status source cannot be used here, the id or interval is refused, or `ids` ids at once exceed its maxIds
+    enlist(source: string, id: string, parent: string, check: string, everyS?: number): void; // adds the check row of an item (polled at most every `everyS` seconds), polls nothing; throws when refused
+    drop(parent: string, check?: string): void; // removes the check rows of an item
+    poll(source: string): void; // polls the source now (fire and forget)
+  };
   costOf(agentId: string): number | undefined;
   reportsDir(pid: string): string;
   notes?(): string | undefined; // the workspace's notes folder (absolute), where the spec catalog lives
@@ -78,7 +85,7 @@ export function createPipelines(d: PipelineDeps) {
     if (ev.type === 'pipeline_started') (states.set(ev.pid, apply(undefined, ev)), watchStall());
     else { const st = states.get(ev.pid); if (st) apply(st, ev); }
   };
-  const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } d.changed?.(); };
+  const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } syncChecks(); d.changed?.(); };
 
   // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table.
   function announce(st: PipelineState, was: PipelineState['status'], lines: string[]) {
@@ -231,13 +238,58 @@ export function createPipelines(d: PipelineDeps) {
       } catch (e) { throw new Error(`step "${n}" waits on status source "${st.status_source}", which cannot be used here: ${(e as Error).message}`); }
     }
   }
+  // Every check of the spec must be usable here now. The id is checked with a sample item when it does not depend on `{{ref}}` (known only once an item has an external id) and the sample is a real id: an inline list item or the first counter id. An agent source (or a list without items here) has none: enlistCheck tells a refused id per item.
+  function checkChecks(spec: Spec) {
+    const sample: Item | undefined = spec.source.kind === 'list' ? spec.source.items?.[0] : spec.source.kind === 'counter' ? { id: `${spec.pipeline}-1`, title: spec.pipeline } : undefined;
+    for (const [n, c] of Object.entries(spec.checks ?? {})) {
+      try {
+        if (!d.checks) throw new Error('this workspace has no status sources');
+        const same = Object.values(spec.checks ?? {}).filter((o) => o.source === c.source).length;
+        d.checks.check(c.source, { id: c.id.includes('{{ref}}') || !sample ? undefined : checkId(c.id, { item: sample, pid: spec.pipeline }), everyS: c.every ? everyS(c.every) : undefined, ids: spec.pool * same });
+      } catch (e) { throw new Error(`check "${n}" reads status source "${c.source}", which cannot be used here: ${(e as Error).message}`); }
+    }
+  }
+  // The check rows each live item should have now: an item in flight or escalated of a pipeline that has not ended, in a step the check covers, with a non-empty id (a `{{ref}}` check waits for the item's ref).
+  type CheckWant = { source: string; id: string; parent: string; name: string; everyS?: number };
+  const wanted = (): Map<string, CheckWant> => {
+    const out = new Map<string, CheckWant>();
+    for (const st of states.values()) {
+      if (st.status === 'done' || st.status === 'stopped') continue;
+      for (const it of Object.values(st.items)) {
+        if (it.state !== 'in_flight' && it.state !== 'escalated') continue;
+        for (const [name, c] of Object.entries(st.spec.checks ?? {})) {
+          if (c.steps && !c.steps.includes(it.step)) continue;
+          const id = checkId(c.id, { item: it.item, pid: st.pid, ref: it.ref });
+          if (id) { const parent = itemKey(st.pid, it.item.id); out.set(`${parent}\0${name}`, { source: c.source, id, parent, name, everyS: c.every ? everyS(c.every) : undefined }); }
+        }
+      }
+    }
+    return out;
+  };
+  // Brings the check rows in line with the state: adds what an item needs, drops what it no longer needs (done, skipped, stopped, moved out of the check's steps, a check or ref that changed, a pipeline that ended). A refused row is told once. Called after every logged event and after a restore.
+  const live = new Map<string, CheckWant>(), told = new Set<string>();
+  function syncChecks() {
+    if (!d.checks) return;
+    const want = wanted(), polls = new Set<string>();
+    for (const [k, w] of live) {
+      const n = want.get(k);
+      if (!n || n.source !== w.source || n.id !== w.id || n.everyS !== w.everyS) { try { d.checks.drop(w.parent, w.name); } catch {} live.delete(k); }
+    }
+    for (const [k, w] of want) {
+      if (live.has(k)) continue;
+      try { d.checks.enlist(w.source, w.id, w.parent, w.name, w.everyS); live.set(k, w); polls.add(w.source); told.delete(k); }
+      catch (e) { if (!told.has(k)) { told.add(k); d.notice(`check ${JSON.stringify(w.name)} of ${JSON.stringify(w.parent.slice(w.parent.indexOf('/') + 1))} is not shown: ${(e as Error).message}`); } }
+    }
+    for (const k of told) if (!want.has(k)) told.delete(k);
+    for (const p of polls) { try { d.checks.poll(p); } catch {} }
+  }
   // Replaces the snapshot with the spec file as it is now. Refused while an item sits in a step the new spec lacks.
   function reload(st: PipelineState): string {
     if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${st.pid} is ${st.status}: start it again instead`);
     if (!st.file) throw new Error(`pipeline ${st.pid} has no spec file to reload`);
     const { spec, hash } = load(st.file);
     if (hash === st.specHash) return `${st.pid}: the file has not changed since start; nothing to reload`;
-    checkSources(spec);
+    checkSources(spec); checkChecks(spec);
     if (spec.pipeline !== st.spec.pipeline) throw new Error(`the file now names the pipeline ${JSON.stringify(spec.pipeline)}, not ${JSON.stringify(st.spec.pipeline)}: start it as a new pipeline`);
     const gone = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && !Object.hasOwn(spec.steps, it.step));
     if (gone) throw new Error(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
@@ -334,7 +386,7 @@ export function createPipelines(d: PipelineDeps) {
       }
       if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume or reload with pid');
       const { file, hash, spec } = load(a.spec);
-      checkSources(spec);
+      checkSources(spec); checkChecks(spec);
       let pid = spec.pipeline;
       for (let n = 2; states.has(pid); n++) pid = `${spec.pipeline}-${n}`;
       const taken = d.prepare?.(pid, spec.base) || undefined; // before the start is logged: no base branch, no pipeline
@@ -449,6 +501,7 @@ export function createPipelines(d: PipelineDeps) {
     },
 
     tick,
+    syncChecks, // after a restore, once the check rows can be added
 
     // True for an agent that waits in a pool: it belongs to the server, and send_to_agent refuses it.
     parked: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id))),
@@ -494,6 +547,10 @@ export function createPipelines(d: PipelineDeps) {
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_POOL) throw Object.assign(new Error(`pool must be a whole number from 1 to ${MAX_POOL}`), { status: 400 });
       if (st.status === 'done' || st.status === 'stopped') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}`), { status: 409 });
       if (n === st.spec.pool) return { pool: n };
+      if (n > st.spec.pool && d.checks) for (const [name, c] of Object.entries(st.spec.checks ?? {})) { // more items at once need more ids of the status source
+        try { d.checks.check(c.source, { ids: n * Object.values(st.spec.checks ?? {}).filter((o) => o.source === c.source).length }); }
+        catch (e) { throw Object.assign(new Error(`check "${name}" reads status source "${c.source}", which cannot take a pool of ${n}: ${(e as Error).message}`), { status: 409 }); }
+      }
       const was = st.status;
       commit([{ type: 'pipeline_pool', pid, pool: n, at: now() }]);
       if (was === 'running') announce(st, was, settle(pid).filter((l) => l.startsWith('ESCALATE:')));

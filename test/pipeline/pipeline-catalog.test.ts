@@ -270,3 +270,14 @@ test('pipeline-check warns about reuse on a workdir item step and on a review st
   writeFileSync(f, spec('  code:\n    agent: {name: c, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
   assert.doesNotMatch(pipelineCheck(f).text, /warning/);
 });
+
+test('a spec with checks passes pipelineCheck with a warning per check, and an invalid check is an error with file:line:col', () => {
+  const ok = SPEC + 'checks:\n  pods:\n    source: pods-src\n    id: "{{ref}}"\n    columns: [{key: r, label: Running, field: fields.running}]\n';
+  const notes = notesWith({ checks: ok, badchecks: SPEC + 'checks:\n  pods:\n    source: pods-src\n    id: "{{item.id}}"\n    columns: [{key: r, label: Running, field: bogus}]\n' });
+  const good = pipelineCheck('checks', notes);
+  assert.equal(good.ok, true);
+  assert.match(good.text, /\nwarning: check "pods" reads status source "pods-src": pipeline_start refuses the spec unless that status source is approved and enabled for the workspace that starts it, and its idPattern accepts the id; with \{\{ref\}\} the check starts once the item has a REF/);
+  const bad = pipelineCheck('badchecks', notes);
+  assert.equal(bad.ok, false);
+  assert.match(bad.text, /badchecks\.yaml:\d+:\d+: checks\.pods\.columns\.0\.field: must be state/);
+});

@@ -94,6 +94,15 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `steps.<step>.on.failed` | target |
 | `steps.<step>.max_attempts` | default 2, 1 to 20: how many times an item may enter this step |
 | `steps.<step>.on_exhausted` | default `escalate`: where the item goes when the attempts are used up. `escalate`, `skip` or a step; not `done` |
+| `checks` | optional: a map of check name to check, at most 5. A check shows live values of a status source as extra columns of the pipeline panel for every item in some steps. It only displays: it never moves an item and never tells the arbiter. A name is `[a-z0-9-]`, 1 to 40 chars |
+| `checks.<check>.source` | required: the name of a status source that is approved and enabled for the workspace that starts the pipeline. Only a name: a spec never holds a command line |
+| `checks.<check>.id` | required: the id the status source is asked for. Placeholders: `{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}` (the external id of the item, see a watch step; the check starts once the item has one). The id must pass the `idPattern` of the status source |
+| `checks.<check>.every` | optional, `15s` to `1h` (like `30s`, `5m`, `1h`): at least the poll interval of the status source. The status source's own interval is used today; the value is only checked |
+| `checks.<check>.steps` | optional: the check is active while an item is in one of these steps (an escalated item keeps its check); default every step |
+| `checks.<check>.columns` | required, 1 to 8 columns of the pipeline panel |
+| `checks.<check>.columns[].key` | required, `[a-z][a-z0-9_]`, at most 24 chars, unique in the check |
+| `checks.<check>.columns[].label` | required, the column header, at most 24 chars |
+| `checks.<check>.columns[].field` | required: `state`, `detail`, `step`, `progress`, `costUsd` or `fields.<key>`, a value the status source prints in its row `fields` |
 
 ## Prompt placeholders
 

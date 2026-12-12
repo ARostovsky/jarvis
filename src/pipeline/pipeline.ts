@@ -37,6 +37,29 @@ const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('agent'), agent: agentSchema.optional(), prompt: z.string().min(1).max(MAX_PROMPT) }),
   z.strictObject({ kind: z.literal('counter'), title: z.string().min(1).max(200).optional() }),
 ]);
+// `checks`: a periodic look at a status source for every item in some steps, shown as columns of the pipeline panel. The spec names an approved status source and the id it gets (a template), never a command line.
+export const MAX_CHECKS = 5, MAX_CHECK_COLUMNS = 8, CHECK_FIELD = /^(state|detail|step|progress|costUsd|fields\.[a-z][a-z0-9_]{0,23})$/, CHECK_VARS = ['item.id', 'item.slug', 'pid', 'ref'];
+const checkColumnSchema = z.strictObject({
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/, 'must match [a-z][a-z0-9_], 1 to 24 chars'),
+  label: z.string().min(1).max(24),
+  field: z.string().regex(CHECK_FIELD, 'must be state, detail, step, progress, costUsd or fields.<key>'),
+});
+const checkSchema = z.strictObject({
+  source: z.string().min(1).max(60),
+  id: z.string().min(1).max(200),
+  every: z.string().regex(/^\d{1,4}[sm]$|^1h$/, 'must be like 30s, 5m or 1h').optional(),
+  steps: z.array(stepName).min(1).max(MAX_STEPS).optional(),
+  columns: z.array(checkColumnSchema).min(1).max(MAX_CHECK_COLUMNS),
+});
+// Seconds of a check's `every` (15 to 3600), NaN when it is out of range.
+export const everyS = (e: string) => { const n = parseInt(e, 10) * (e.endsWith('h') ? 3600 : e.endsWith('m') ? 60 : 1); return n >= 15 && n <= 3600 ? n : NaN; };
+// The id a check gets for an item: `{{item.id}}`, `{{item.slug}}`, `{{pid}}` and `{{ref}}` (the external id the item carries) filled in; '' when the template needs a ref the item does not have yet. Not quoted: it is one argument, never a shell word.
+export function checkId(template: string, v: { item: Item; pid: string; ref?: string }): string {
+  if (!v.ref && template.includes('{{ref}}')) return ''; // the item has no external id yet
+  const vars: Record<string, string> = { 'item.id': v.item.id, 'item.slug': itemSlug(v.item), pid: v.pid, ref: v.ref ?? '' };
+  return template.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
+}
+export type Check = z.output<typeof checkSchema>;
 const specSchema = z.strictObject({
   pipeline: name,
   version: z.literal(1),
@@ -51,6 +74,7 @@ const specSchema = z.strictObject({
   escalate: z.strictObject({ same_failure: z.number().int().min(1).default(3), open_escalations: z.number().int().min(1).default(2) }).default({ same_failure: 3, open_escalations: 2 }),
   start: stepName,
   steps: z.record(z.string(), stepSchema),
+  checks: z.record(z.string(), checkSchema).optional(),
 });
 
 export type Spec = z.output<typeof specSchema>;
@@ -72,7 +96,7 @@ export function specFields(): string[] {
     if (d.type === 'optional' || d.type === 'default') walk(d.innerType, path);
     else if (d.type === 'array') walk(d.element, `${path}[]`);
     else if (d.type === 'union') for (const o of d.options) walk(o, path);
-    else if (d.type === 'record') walk(d.valueType, `${path}.<step>`);
+    else if (d.type === 'record') walk(d.valueType, `${path}.${path === 'checks' ? '<check>' : '<step>'}`);
     else if (d.type === 'object') for (const [k, v] of Object.entries(d.shape)) { const p = path ? `${path}.${k}` : k; out.add(p); walk(v as never, p); }
     else if (!['string', 'number', 'boolean', 'enum', 'literal'].includes(d.type)) throw new Error(`specFields: unknown schema type ${d.type} at ${path || '(spec)'}`);
   };
@@ -146,6 +170,18 @@ export function parse(text: string, file?: string): Spec {
     for (const [v, t] of Object.entries(st.on)) if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
     if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished); use escalate, skip or a step');
     else if (!known(st.on_exhausted)) bad(['steps', n, 'on_exhausted'], `unknown target "${st.on_exhausted}"`);
+  }
+  const checks = Object.entries(s.checks ?? {});
+  if (checks.length > MAX_CHECKS) bad(['checks'], `at most ${MAX_CHECKS} checks, got ${checks.length}`);
+  for (const [n, c] of checks) {
+    const nr = name.safeParse(n);
+    if (!nr.success) bad(['checks', n], nr.error.issues[0].message);
+    if (c.every && Number.isNaN(everyS(c.every))) bad(['checks', n, 'every'], 'must be from 15s to 1h');
+    for (const t of c.steps ?? []) if (!names.includes(t)) bad(['checks', n, 'steps'], `unknown step "${t}"`);
+    const unknown = c.id.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (CHECK_VARS.includes(k) ? '' : m)).match(/\{\{[^}]*\}\}/);
+    if (unknown) bad(['checks', n, 'id'], `unknown placeholder ${unknown[0]}; ${CHECK_VARS.map((v) => `{{${v}}}`).join(', ')} exist`);
+    const seen = new Set<string>();
+    for (const [i, col] of c.columns.entries()) { if (seen.has(col.key)) bad(['checks', n, 'columns', i, 'key'], `duplicate column key "${col.key}"`); seen.add(col.key); }
   }
   if (errs.length) throw new PipelineSpecError(errs);
   return s;
@@ -562,10 +598,12 @@ const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.te
 export type PanelItem = {
   id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; attempt?: number; max?: number;
   link?: string; agent?: string; queued?: true; blockedBy?: string; reason?: string; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on
+  checks?: { name: string; source: string; ref: string }[]; // the checks active for this item now: the id each asks `source` for; the row is in the jobs panel with parent = itemKey(pid, id) and check = name
 };
 export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
+  columns?: { key: string; label: string; check: string; field: string }[]; // the spec's check columns in order; only while the pipeline has not ended. field: state | detail | step | progress | costUsd | fields.<key>
 };
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
 
@@ -578,6 +616,11 @@ export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'sk
 }
 
 // The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
+// The checks that apply to an item now (its step is covered and its id is known), with the id each asks for.
+const activeChecks = (st: PipelineState, i: ItemState) => Object.entries(st.spec.checks ?? {}).flatMap(([name, c]) => {
+  const ref = checkId(c.id, { item: i.item, pid: st.pid, ref: i.ref });
+  return ref && (!c.steps || c.steps.includes(i.step)) ? [{ name, source: c.source, ref }] : [];
+});
 export function panelViews(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): PipelineView[] {
   const list = [...states], dropped = new Set(list.filter((s) => s.status === 'done' || s.status === 'stopped').slice(0, -PANEL_ENDED));
   return list.filter((st) => !dropped.has(st)).map((st) => {
@@ -586,6 +629,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const line = (i: ItemState): PanelItem => {
       const fin = i.state === 'done' || i.state === 'skipped', step = own(st.spec.steps, i.step), watch = step?.kind === 'watch';
       const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent);
+      const checks = !ended && (i.state === 'in_flight' || i.state === 'escalated') ? activeChecks(st, i) : [];
       const wait = !ended && queued(st, i), by = wait ? blocker(st, i.step)?.item.id : undefined;
       const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, rest = title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: show the id once, as the ticket
       return {
@@ -599,13 +643,14 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
         ...(i.state === 'in_flight' && !ended && watch && i.ref !== undefined && step.status_source && { run: { source: step.status_source, ref: i.ref } }),
         ...(i.state === 'escalated' && !ended && { reason: i.reason ?? 'no reason given' }),
         ...(cut && { cut }),
+        ...(checks.length && { checks }),
       };
     };
     const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE).map(line);
     const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
     const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: MAX_POOL, goal: st.spec.goal.done, ...panelCounts(st), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: `Pipeline ${st.pid}`, data, ...(badge && { badge }) };
   });

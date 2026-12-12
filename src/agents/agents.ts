@@ -15,8 +15,8 @@ import { classify, recordOutcome, setProbe } from '../server/health.ts';
 import { slugOf, idSuffix, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
 import { createPanels, type Panel } from '../panels/panels.ts';
-import { createJobs, TERMINAL } from '../jobs/jobs.ts';
-import { checkLocations, createRegistry, NAME_RE, type Locations, type Registry } from '../jobs/job-sources.ts';
+import { createJobs } from '../jobs/jobs.ts';
+import { checkLocations, createRegistry, idOk, NAME_RE, type Locations, type Registry } from '../jobs/job-sources.ts';
 import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSource } from '../notes/openitems.ts';
 import { createLintHint, openItemsOn, openItemsPrompt } from '../notes/openitems-wiring.ts';
 import { voiceVocab } from '../voice/voice-vocab.ts';
@@ -1035,6 +1035,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
     watch: (source, ref, label, parent) => {
       jobs.enlist(source, [ref], { [ref]: label }, parent);
       void jobs.poll(source).catch(() => {});
+    },
+    checks: {
+      check: (source, o) => {
+        const m = jobs.check(source).manifest;
+        if (o.id !== undefined && !idOk(m, o.id)) throw new Error(`id ${JSON.stringify(String(o.id).slice(0, 60))} is not accepted by the idPattern of ${source}`);
+        if (o.everyS !== undefined && o.everyS < m.pollS) throw new Error(`every is shorter than the poll interval of ${source} (${m.pollS}s)`);
+        if (o.ids > m.maxIds) throw new Error(`up to ${o.ids} items at once (pool x checks) need more ids than ${source} allows (maxIds ${m.maxIds})`);
+      },
+      enlist: (source, id, parent, name, everyS) => { jobs.enlistCheck(source, id, parent, name, everyS); },
+      drop: (parent, name) => { jobs.unwatchParent(parent, name); },
+      poll: (source) => { void jobs.poll(source).catch(() => {}); },
     },
     costOf: (id) => agents.get(id)?.costUsd,
     notice: (text) => emit('text', { agentId: ARBITER, text, notice: true }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram
@@ -2147,7 +2158,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     } catch (e) {
       // Half-detached: put back what was already moved so the workspace stays usable, then report.
       closed = false;
-      if (jobs.jobs().rows.some((r) => !TERMINAL.has(r.state))) jobs.start();
+      if (jobs.hasWork()) jobs.start();
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
@@ -2218,7 +2229,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     onChanges: (changes) => systemNote(jobsMessage(changes) + changes.map((c) => pipelines.externalLine(c)).filter(Boolean).map((l) => `\n${l}`).join('')), // a watch step's item gets the exact pipeline_advance call
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
   });
-  if (jobs.jobs().rows.some((r) => !TERMINAL.has(r.state))) jobs.start();
+  if (jobs.hasWork()) jobs.start();
+  pipelines.syncChecks(); // the check rows of the restored items (they are not restored from the panel)
   publishPipelines(); // the panels of the restored pipelines
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
   // Open items source (area C2): file-driven, only with a notes folder and JARVIS_OPEN_ITEMS not 0. Also called when the notes folder changes.
