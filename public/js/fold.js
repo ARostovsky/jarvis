@@ -1,4 +1,4 @@
-import { agents, ARBITER, kidsOf, WS } from './state.js';
+import { ARBITER, kidsOf, WS } from './state.js';
 import { loadJson, saveJson } from './util/dom.js';
 
 // A lead folds its sub-agents into a +N badge while none of them is working, and unfolds when one gets a task.

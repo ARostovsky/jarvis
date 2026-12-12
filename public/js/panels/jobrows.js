@@ -1,5 +1,5 @@
 import { jobSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
-import { $, h, loadJson, saveJson } from '../util/dom.js';
+import { h, loadJson, saveJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
 
 // ---- panels: live blocks pinned at the top of the arbiter chat. A kind is one PANEL_KINDS entry; the server seam knows nothing of kinds. ----

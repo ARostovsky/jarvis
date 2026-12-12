@@ -12,7 +12,7 @@ function resolveRel(q, found) {
   if (hit && Date.now() - hit.t < 30000) return void (hit.abs && found(hit.abs));
   if (!relWait.has(key)) relWait.set(key, []);
   relWait.get(key).push(found);
-  relTimer ||= setTimeout(async () => {
+  if (!relTimer) relTimer = setTimeout(async () => {
     relTimer = 0;
     const batch = [...relWait.entries()].map(([k, cbs]) => ({ k, ws: k.slice(0, k.indexOf('\0')), p: k.slice(k.indexOf('\0') + 1), cbs }));
     relWait.clear();

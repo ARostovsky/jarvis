@@ -1,7 +1,7 @@
 import { draftKey, drafts, setDraft, setUnlocked } from './drafts.js';
 import { showLog } from './log.js';
 import { renderPanels } from './panels/body.js';
-import { agents, ARBITER, nameOf, parentOf, selected, setSelected } from './state.js';
+import { agents, ARBITER, nameOf, parentOf, setSelected } from './state.js';
 import { renderTitle, syncStop } from './title.js';
 import { $, el } from './util/dom.js';
 import { applyView } from './views.js';

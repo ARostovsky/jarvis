@@ -108,7 +108,7 @@ export function openJobSources(w = null) { if (!$('job-sources').open) jobSrcSel
 
 // ---- the job source list: fetched from /job-sources, shared through state.js ----
 let jobSrcTimer = 0;
-export const jobSrcSoon = () => { jobSrcTimer ||= setTimeout(() => { jobSrcTimer = 0; loadJobSources(); }, Math.max(0, 2000 - (Date.now() - jobSrcAt))); }; // a row the server cannot poll means a job source changed or lost approval: no event says so, look now
+export const jobSrcSoon = () => { if (!jobSrcTimer) jobSrcTimer = setTimeout(() => { jobSrcTimer = 0; loadJobSources(); }, Math.max(0, 2000 - (Date.now() - jobSrcAt))); }; // a row the server cannot poll means a job source changed or lost approval: no event says so, look now
 export async function loadJobSources() {
   setJobSrcAt(Date.now());
   try {

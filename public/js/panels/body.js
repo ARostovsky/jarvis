@@ -91,5 +91,5 @@ export function renderPanels() {
   vis.forEach((p, i) => { if (box.children[i] !== p.el) box.insertBefore(p.el, box.children[i] ?? null); });
 }
 let panelTimer = 0; // replay delivers many events at once: render after the burst
-export const schedulePanels = () => { panelTimer ||= setTimeout(() => { panelTimer = 0; renderPanels(); }, 0); };
+export const schedulePanels = () => { if (!panelTimer) panelTimer = setTimeout(() => { panelTimer = 0; renderPanels(); }, 0); };
 Object.assign(ui, { schedulePanels });
