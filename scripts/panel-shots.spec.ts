@@ -2,13 +2,20 @@
 // Usage: SHOTS_DIR=<folder> npm run shots:panels   (starts its own fake-SDK server, see scripts/panel-shots.config.ts; E2E_PORT picks the port)
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, jobsBlock, jobsWorkspace, watchJobs, archivePolling } from '../e2e/helpers.ts';
+import { test, expect, createWs, open, post, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../e2e/helpers.ts';
 import { setup, setHidden, popover } from '../e2e/panels/columns-support.ts';
 import { caller, specFile, agentOf, block, line, TIX } from '../e2e/pipeline/panel-support.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> npm run shots:panels');
 test.afterEach(({ page }) => archivePolling(page));
+
+// The panels at a given width: set on every try, a late resize event clamps the panel and resets --panel-w.
+async function shootPanels(page: Page, file: string, width: number) {
+  await page.setViewportSize({ width: 2200, height: 1400 });
+  await expect.poll(async () => { await page.evaluate((w) => document.documentElement.style.setProperty('--panel-w', `${w}px`), width); return Math.abs((await page.locator('#panels').boundingBox())!.width - width); }).toBeLessThan(30);
+  await page.locator('#panels').screenshot({ path: join(dir!, file) });
+}
 
 // The columns button and the popover: Jobs with three columns hidden, Pipelines with two, the popover open.
 test('columns button and popover', async ({ page }) => {
@@ -72,4 +79,64 @@ test('pipeline panels', async ({ page }) => {
   for (const pid of ['ultimate', 'tix']) if ((await block(page, pid).locator('.pn-tog').getAttribute('aria-expanded')) === 'false') await block(page, pid).locator('.pn-tog').click();
   await shoot('3-two-wide.png', 1800);
   await shoot('3-two-narrow.png', 440);
+});
+
+// A serial step with two items in line (docs image pipeline-queue.png), and the pipeline controls in each state: running, paused, pool at the minimum and the maximum, a refused request.
+const DEMO = (extra = '') => `pipeline: demo
+version: 1
+source: {kind: list, items: [{id: DEMO-14, title: Add retry to webhook sender}, {id: DEMO-15, title: Fix flaky date parser}, {id: DEMO-16, title: Rename config keys}, {id: DEMO-17, title: Update the docs}, {id: DEMO-18, title: Drop the old cache}]}
+goal: {done: all}
+pool: 3
+start: implement
+steps:
+  implement:
+    agent: {name: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, failed: escalate}
+${extra}`;
+test('pipeline queue and controls', async ({ page }) => {
+  test.setTimeout(120_000);
+  mkdirSync(dir!, { recursive: true });
+  // the queue: the first item works, the two behind it wait in line
+  const qn = `shotq${Date.now().toString(36)}`, q = await createWs(page, qn);
+  await open(page, qn);
+  const queue = `pipeline: ultimate\nversion: 1\nsource: {kind: list, items: [{id: IDEA-380221, title: Rename a record component, link: "https://tracker.test/IDEA-380221"}, {id: IJPL-71002, title: Keep the Gradle daemon alive, link: "https://tracker.test/IJPL-71002"}, {id: IDEA-379106, title: Migrate the build to Spring 7, link: "https://tracker.test/IDEA-379106"}]}\ngoal: {done: all}\npool: 3\nstart: review\nsteps:\n  review:\n    agent: {name: reviewer, reuse: true, serial: true}\n    workdir: none\n    prompt: say reviewing {{item.id}}\n    on: {verified: done, failed: escalate}\n`;
+  await caller(page, q)('pipeline_start', { spec: specFile('ultimate', queue) });
+  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('In line for review');
+  await shootPanels(page, 'pipeline-queue.png', 440);
+  await post(page, '/workspaces/archive', { ws: q });
+  // the controls
+  const name = `shotc${Date.now().toString(36)}`, ws = await createWs(page, name);
+  await open(page, name);
+  await caller(page, ws)('pipeline_start', { spec: specFile('demo', DEMO()) });
+  const b = block(page, 'demo'), act = (action: string, args: object = {}) => post(page, '/panels/action', { ws, panelId: 'pipeline:demo', action, ...args });
+  await expect(b.locator('li.pi')).toHaveCount(3);
+  await expect(b.locator('.pn-step-n')).toHaveText('3');
+  await shootPanels(page, 'controls-running.png', 560);
+  await shootPanels(page, 'controls-running-narrow.png', 340);
+  await b.getByRole('button', { name: 'Pause pipeline demo' }).click();
+  await expect(b).toHaveAttribute('data-status', 'paused');
+  await shootPanels(page, 'controls-paused.png', 560);
+  await shootPanels(page, 'controls-paused-narrow.png', 340);
+  await b.getByRole('button', { name: 'Resume pipeline demo' }).click();
+  await expect(b).toHaveAttribute('data-status', 'running');
+  // a refused request: the server text in the toast (a small window, so the toast and the panel are in one picture)
+  await page.route('**/panels/action', (route) => route.fulfill({ status: 409, body: 'pipeline demo is paused, not running' }));
+  await page.setViewportSize({ width: 1000, height: 470 });
+  await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '560px'));
+  await b.getByRole('button', { name: 'Pause pipeline demo' }).click();
+  await expect(page.locator('#toast')).toContainText('Could not pause: 409');
+  await page.screenshot({ path: join(dir!, 'controls-error.png') });
+  await page.unroute('**/panels/action');
+  await page.locator('#toastClose').click();
+  await act('pool', { pool: 1 });
+  await expect(b.getByRole('button', { name: 'Pool: decrease' })).toBeDisabled();
+  await shootPanels(page, 'controls-pool-min.png', 560);
+  await act('pool', { pool: 20 });
+  await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
+  await shootPanels(page, 'controls-pool-max.png', 560);
+  await act('pool', { pool: 3 });
+  await expect(b.locator('.pn-step-n')).toHaveText('3');
+  await post(page, '/workspaces/archive', { ws });
 });
