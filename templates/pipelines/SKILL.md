@@ -69,6 +69,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `base` | optional, default `main`: the branch that new work starts from |
 | `reports_dir` | optional absolute path (a-z A-Z 0-9 _ . / -, no `..`) for the reports of the step agents |
 | `budget_usd` | optional number >= 0; leave it out, the user sets it at start |
+| `auto_advance` | optional boolean, default false; true: the server moves an item on by itself when its step agent reports a clean `verified` (no failure `SIGNATURE`, next step is an agent step); everything else still goes to the arbiter. Set it only when asked |
 | `escalate` | optional |
 | `escalate.same_failure` | default 3: the same failure signature on this many items pauses the source |
 | `escalate.open_escalations` | default 2: no new items while this many wait for the user |
@@ -108,7 +109,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 
 Filled by Jarvis from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, because item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{last_report}}` (the report path of the last move), `{{ref}}` (the external id from the last move), `{{history}}` (earlier steps and verdicts).
 
-A step agent ends its report with lines the arbiter copies into the next move. Tell the agent to write the ones the next step needs: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`, and for an intake agent `ITEM: <id> | <title> | <link>` or `NO MORE ITEMS`. Jarvis never parses them itself.
+A step agent ends its report with lines the arbiter copies into the next move. Tell the agent to write the ones the next step needs: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`, and for an intake agent `ITEM: <id> | <title> | <link>` or `NO MORE ITEMS`. Jarvis does not parse them, except for a spec with `auto_advance: true`: then it reads `REPORT`, `REF` and `SIGNATURE` of a clean `verified` report and moves the item itself, and that report never reaches the arbiter.
 
 ## Example
 

@@ -13,6 +13,17 @@ export function parseVerdict(text: string): Verdict {
 }
 
 // Env override: JARVIS_VERIFY_GATE is a JSON object {"<repo path>": "<shell command>"}. Unset, invalid or no entry = none.
+// Values of every `KEY: value` line of a report, with the same marker tolerance as parseVerdict (list, heading, bold and backtick markers around the key and the value, so `- **SIGNATURE:** x` and a backticked path are read).
+export function reportLines(text: string, key: string): string[] {
+  const re = new RegExp(`^[ \\t#*_\`\\d.)>-]*${key}[*_\`]*:[ \\t*_\`]*(.*?)[ \\t*_\`]*$`, 'gm');
+  return [...text.matchAll(re)].map((m) => m[1]);
+}
+
+// True when a finished report of a step agent is whole and clean enough for the server to route it itself (spec option auto_advance): the turn succeeded and was the last queued one, the parsed VERDICT is verified, the capped text sent to the parent is the full text, and no server gate failed. The pipeline checks the rest.
+export function autoEligible(r: { subtype: string; verdict: string; text: string; brief: string; note: string; queued?: number }): boolean {
+  return r.subtype === 'success' && r.verdict === 'verified' && !r.queued && r.brief === r.text && !r.note.includes('[server gate FAILED');
+}
+
 export function gateFor(repo: string | undefined, raw = process.env.JARVIS_VERIFY_GATE): string | undefined {
   if (!repo || !raw) return undefined;
   try {

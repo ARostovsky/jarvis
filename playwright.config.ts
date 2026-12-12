@@ -13,7 +13,7 @@ process.env.TMPDIR = process.env.JARVIS_TMP_ROOT;
 process.env.JARVIS_TMPGUARD = '0'; // test servers never sweep the real /tmp
 
 // Every worker owns a server (port BASE + STRIDE * worker index) and a data dir, so specs running in parallel never see each other's state.
-// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, arbiter-reset 1100, connections-default 1200, pipeline 1300, pipeline-controls 1500, format-version 1600, turn-end 1400, health 2000).
+// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, arbiter-reset 1100, connections-default 1200, pipeline 1300, pipeline-controls 1500, format-version 1600, pipeline-auto-advance 1700, turn-end 1400, health 2000).
 // No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers, i.e. by 10, 20, ... 90 (at most 10 workers). The offsets differ by 1-5 (inside 1000-1005), 95-100 (1100 against 1000-1005), 895-1000 and more (1300 against 1200: 100; against 1100: 200; 1500 against 1400: 100): never by 10-90.
 const BASE = Number(process.env.E2E_PORT || 7798);
 const STRIDE = 10;

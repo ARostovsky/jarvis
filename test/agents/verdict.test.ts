@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseVerdict, gateFor, gateFromNotes, runGate, gateNote, hasChanges } from '../../src/agents/verdict.ts';
+import { parseVerdict, autoEligible, reportLines, gateFor, gateFromNotes, runGate, gateNote, hasChanges } from '../../src/agents/verdict.ts';
 
 test('parseVerdict reads only the first non-empty line, none otherwise', () => {
   for (const v of ['verified', 'partial', 'failed']) assert.equal(parseVerdict(`VERDICT: ${v}\nnotes`), v);
@@ -161,4 +161,18 @@ test('hasChanges: a dirty submodule is no change (--ignore-submodules=dirty)', a
   writeFileSync(join(dir, 'mod', 'u.txt'), 'untracked');
   assert.match(g(dir, 'status', '--porcelain'), /mod/, 'plain status sees it');
   assert.equal(await hasChanges(dir, base, [], 'main'), false);
+});
+
+test('autoEligible: only a whole, verified, ungated report of a finished turn', () => {
+  const ok = { subtype: 'success', verdict: 'verified', text: 'VERDICT: verified', brief: 'VERDICT: verified', note: '\n[server gate passed: npm test (3s)]', queued: 0 };
+  assert.equal(autoEligible(ok), true);
+  assert.equal(autoEligible({ ...ok, queued: undefined }), true);
+  for (const bad of [{ brief: 'VERDICT: verif\n… [TRUNCATED at 1000 of 2000 chars]' }, { note: '\n[server gate FAILED: exit 1: false (1s)]' }, { verdict: 'partial' }, { verdict: 'failed' }, { verdict: 'none' }, { subtype: 'error_max_turns' }, { queued: 1 }]) assert.equal(autoEligible({ ...ok, ...bad }), false, JSON.stringify(bad));
+});
+
+test('reportLines reads KEY lines with the marker tolerance of parseVerdict', () => {
+  const t = 'VERDICT: verified\nREPORT: `/r/a.md`\n- **SIGNATURE:** ts:TS2345\n**REF**: CI-1\nSIGNATURE: none\nprose REPORT: x';
+  assert.deepEqual(reportLines(t, 'REPORT'), ['/r/a.md']);
+  assert.deepEqual(reportLines(t, 'SIGNATURE'), ['ts:TS2345', 'none']);
+  assert.deepEqual(reportLines(t, 'REF'), ['CI-1']);
 });
