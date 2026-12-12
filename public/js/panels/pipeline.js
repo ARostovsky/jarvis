@@ -1,19 +1,74 @@
 import { colHead, COLS } from './columns.js';
-import { JOB_STATES, progCell, tickDur, watchedRun } from './jobrows.js';
-import { agents, panelMap } from '../state.js';
+import { JOB_STATES, pnBtn, progCell, tickDur, watchedRun } from './jobrows.js';
+import { wsPost } from '../api.js';
+import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
+import { toast } from '../util/toast.js';
+
+const ended = (d) => d.status === 'done' || d.status === 'stopped';
+const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
+const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
+const busy = new Set(); // pipelines with a control request in flight: their controls stay disabled until it answers (the state comes only from the next panel update)
 
 // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
 export const pipeline = {
   rank: 15,
   summary(d) {
-    const ended = d.status === 'done' || d.status === 'stopped';
-    return [ended ? (d.status === 'done' ? 'done' : 'stopped') : d.status === 'paused' && 'paused', d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
-      d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split('; resume the pipeline')[0]].filter(Boolean).join(' · ');
+    const pool = !ended(d) && d.pool > 0 && `pool ${d.pool}${d.status === 'running' && d.inFlight > d.pool ? ' (draining)' : ''}`; // before the counts: a narrow head cuts the end of the summary
+    return [ended(d) ? d.status : d.status === 'paused' && 'paused', pool, d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
+      d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split(/[;:]/)[0]].filter(Boolean).join(' · '); // the reason last: a narrow head cuts it first
   },
+  tip: (d, sum) => (d.status === 'paused' && d.note ? `${sum}\n${d.note}` : sum), // the whole reason, also for a folded panel
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
+  // Pause or Resume, and the pool stepper (expanded only). Each request goes through the panel action; errors show as a toast.
+  buttons(d, status, act, ctx) {
+    if (ended(d)) return [];
+    const lock = busy.has(d.pid), paused = d.status === 'paused';
+    // The panel entry may be replaced by an update while the request runs: draw the current one, not the one this render belongs to.
+    const redraw = () => { const p = panelMap.get(ctx.panelId); if (p) p.sig = ''; ui.schedulePanels(); };
+    const run = async (action, args, what) => {
+      const fk = document.activeElement?.dataset?.fk; // a disabled button cannot keep the focus: give it back when the request is answered
+      busy.add(d.pid); redraw();
+      const r = await wsPost('/panels/action', { ws: WS, panelId: ctx.panelId, action, ...args }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+      busy.delete(d.pid); redraw();
+      if (fk) setTimeout(() => [...document.querySelectorAll(`#panels [data-panel="${ctx.panelId}"] [data-fk]`)].find((e) => e.dataset.fk === fk)?.focus(), 0);
+      if (!r.ok) toast(`Could not ${what}: ${r.status ? `${r.status} ` : ''}${r.text}`);
+    };
+    const verb = paused ? 'Resume' : 'Pause', main = pnBtn(verb, () => run(verb.toLowerCase(), {}, verb.toLowerCase()), `${verb} pipeline ${d.pid}`);
+    main.dataset.fk = 'b:toggle'; main.disabled = lock; main.classList.toggle('pri', paused);
+    if (ctx.collapsed) return [main];
+    // Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale.
+    const pend = pending.get(d.pid);
+    if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
+    const shown = pending.get(d.pid)?.value ?? d.pool;
+    const send = async (pid, panelId) => {
+      const p = pending.get(pid), cur = panelMap.get(panelId)?.panel.data.pool;
+      if (!p) return;
+      if (p.value === cur) { pending.delete(pid); return redraw(); } // back to the server value: nothing to send
+      p.sent = true;
+      const r = await wsPost('/panels/action', { ws: WS, panelId, action: 'pool', pool: p.value }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+      if (!r.ok) { pending.delete(pid); redraw(); toast(`Could not set the pool: ${r.status ? `${r.status} ` : ''}${r.text}`); }
+      else setTimeout(() => { if (pending.get(pid)?.sent) { pending.delete(pid); redraw(); } }, 3000); // the update did not come: show what the panel has
+    };
+    const step = (label, aria, delta, bound, why) => {
+      const b = h('button', 'pn-step-b', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
+      const atBound = shown === bound; b.disabled = lock || atBound; if (atBound) b.title = why;
+      b.onclick = () => {
+        const p = pending.get(d.pid) ?? {}, value = Math.min(d.poolMax, Math.max(1, (p.value ?? d.pool) + delta));
+        clearTimeout(p.timer);
+        pending.set(d.pid, { value, timer: setTimeout(() => send(d.pid, ctx.panelId), POOL_DEBOUNCE_MS) });
+        redraw();
+      };
+      return b;
+    };
+    const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', 'pn-step', h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+    box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
+    if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
+    return [main, box];
+  },
   render(el, d, status, act, ctx) {
+    if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));
     const short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
     // One row in the cells of a job row: ticket (the only link besides the run id), status, retry, steps, agent or run, dim title, time (last). The status bar takes the colour of the matching job state.
     const item = (i) => {
