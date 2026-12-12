@@ -146,7 +146,7 @@ export function createPipelines(d: PipelineDeps) {
       const i = d.agentInfo?.(id);
       if (!i) { release(st, [id], 'rotated'); continue; }
       if (!fits(i, sp)) continue;
-      try { d.send?.(id, `New item. The previous item is closed: do not continue it and leave its files alone. Work only in ${i.cwd || 'your working directory'}.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
+      try { d.send?.(id, `New item. The previous item is closed: do not continue it, and do not read or change its files. Use ${i.cwd || 'your working directory'} as the working directory for repository changes; paths and scripts named in the task or system prompt stay allowed, including the places they write their output.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
     }
     if (candidates.length) { const hit = capHit(st, 1, leaving); if (hit) throw new Error(hit); } // the caps were checked as if a parked agent would take the item: it did not, so a new agent needs room
     return d.spawn(sp);
