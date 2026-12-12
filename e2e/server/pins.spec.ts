@@ -143,23 +143,154 @@ test('a click with the chat closed sends to the arbiter', async ({ page }) => {
   await expect.poll(() => sentTo(ws, 'arbiter')).toEqual([`say ${word}`]);
 });
 
-test('a permission card stays clickable and the orbit moves off it', async ({ page }) => {
-  const word = uniq('pc');
-  await page.setViewportSize({ width: 1100, height: 380 });
-  const { ws } = await openArbiter(page);
-  for (let i = 0; i < 10; i++) await add(page, ws, `say ${word}${i}`, `${word}${i}`);
+// Where each tag sits in the orbit's own coordinates (the plate boxes), which no pan, zoom or view fit changes.
+const slots = (page: Page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#orbit .sat:not(.add)')].map((e) => { const b = (e.querySelector('.plate') as SVGGraphicsElement).getBBox(); return [(e as HTMLElement).dataset.pin, [b.x, b.y, b.width, b.height].map((n) => Math.round(n * 100) / 100)]; })));
+
+// Where each tag is relative to the Jarvis circle, in world units (the screen offset from the orbit's origin over the map scale): the same for any zoom or fit, so it shows whether a tag moved relative to the circle.
+const around = (page: Page) => page.evaluate(() => {
+  const m = (document.getElementById('orbit') as unknown as SVGGraphicsElement).getScreenCTM()!, sc = (document.getElementById('view') as unknown as SVGGraphicsElement).getScreenCTM()!.a;
+  return Object.fromEntries([...document.querySelectorAll('#orbit .sat:not(.add)')].map((e) => { const r = e.querySelector('.plate')!.getBoundingClientRect(); return [(e as HTMLElement).dataset.pin, [(r.x + r.width / 2 - m.e) / sc, (r.y + r.height / 2 - m.f) / sc].map((n) => Math.round(n))]; }));
+});
+const same = (a: Record<string, number[]>, b: Record<string, number[]>) => Object.keys(b).length === Object.keys(a).length && Object.keys(b).every((k) => a[k] && Math.abs(a[k][0] - b[k][0]) <= 1 && Math.abs(a[k][1] - b[k][1]) <= 1);
+
+test('tags keep their places when agents come and go, and after a reload; the right ones are on the right', async ({ page }) => {
+  await page.setViewportSize({ width: 2600, height: 1500 }); // wide enough that the zoom never drops below the readable tag size (below it the whole orbit scales with the zoom)
+  const { ws, name } = await openArbiter(page);
+  const ids: string[] = [];
+  for (let i = 0; i < 9; i++) ids.push(await add(page, ws, `say p${i}`, `pin ${i}`));
+  const order = [...ids.slice(0, 4), ...ids.slice(4)]; // 4 pins on the right, 5 on the left
+  const sides = Object.fromEntries(ids.map((id, i) => [id, i < 4 ? 'right' : 'left']));
+  expect((await post(page, '/pins/reorder', { ws, ids: order, sides })).ok()).toBe(true);
   await page.reload();
-  await expect(page.locator('#orbit .sat')).toHaveCount((await list(page, ws)).length + 1);
-  const where = () => page.locator('#orbit .sat').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom]; }));
-  const hits = async (c: { x: number; y: number; width: number; height: number }) => (await where()).filter(([x0, y0, x1, y1]) => x0 < c.x + c.width && x1 > c.x && y0 < c.y + c.height && y1 > c.y).length;
-  await say(page, ws, 'perm Bash {"command":"ls"}');
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter wants Bash');
-  const c = (await card.boundingBox())!;
-  // the card appears after the orbit was drawn: the orbit must move off it, not only be placed well at first
-  await expect.poll(() => hits(c)).toBe(0);
-  await card.getByRole('button', { name: 'ALLOW' }).click();
-  await expect(card).toHaveCount(0);
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
+  const base = await slots(page), rel = await around(page);
+  const x = (id: string) => base[id][0];
+  expect(ids.slice(0, 4).every((id) => x(id) > 0) && ids.slice(4).every((id) => x(id) < 0)).toBe(true);
+  expect(ids.slice(0, 4).map((id) => base[id][1])).toEqual([...ids.slice(0, 4).map((id) => base[id][1])].sort((a, b) => a - b)); // saved order runs top to bottom
+  for (const n of [3, 10]) {
+    for (let i = 0; i < n - (n === 10 ? 3 : 0); i++) await addFakeAgent(page, ws, `ag${n}x${i}`);
+    await open(page, name);
+    await arbiter(page);
+    await expect(page.locator('#nodes .node')).toHaveCount(n);
+    await expect.poll(async () => same(await around(page), rel)).toBe(true); // the view refits and the circles settle; the tags stay put relative to Jarvis
+    expect(await slots(page)).toEqual(base);
+  }
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
+  expect(await slots(page)).toEqual(base);
+  expect(same(await around(page), rel)).toBe(true);
+});
+
+test('a tag can be dragged within its side and onto the other side; the place is saved, a click still sends', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb'), c = await add(page, ws, 'say c', 'cc');
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
+  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); await l.waitFor(); const r = (await l.boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const core = (await page.locator('#core').boundingBox())!, cx = core.x + core.width / 2;
+  const drag = async (id: string, to: { x: number; y: number }) => {
+    const from = await centre(id);
+    await page.mouse.move(from.x, from.y); await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up();
+  };
+  // a to the left of the circle
+  await drag(a, { x: cx - 250, y: core.y + core.height / 2 });
+  await expect.poll(async () => (await list(page, ws)).map((p: any) => [p.id, p.side])).toEqual([[b, 'right'], [c, 'right'], [a, 'left']]);
+  expect(await sentTo(ws, 'arbiter')).toEqual([]); // a drag is not a click
+  // c above b on the right side
+  const top = await centre(b);
+  await drag(c, { x: top.x, y: top.y - 20 });
+  await expect.poll(async () => (await list(page, ws)).map((p: any) => p.id)).toEqual([c, b, a]);
+  await expect.poll(async () => { const m = await slots(page); return m[c][1] < m[b][1]; }).toBe(true);
+  const placed = await slots(page);
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
+  expect(await slots(page)).toEqual(placed);
+  expect((await list(page, ws)).map((p: any) => [p.id, p.side])).toEqual([[c, 'right'], [b, 'right'], [a, 'left']]);
+  await page.locator(`#orbit .sat[data-pin="${b}"]`).click();
+  await expect.poll(() => sentTo(ws, 'arbiter')).toEqual(['say b']);
+});
+
+test('a drop on its own place changes nothing, Escape cancels a drag, and a release outside the map does not move a tag', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); await l.waitFor(); const r = (await l.boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const order = async () => (await list(page, ws)).map((p: any) => [p.id, p.side]);
+  const before = await order();
+  const reorders: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/pins/reorder')) reorders.push(r.postData() ?? ''); });
+  const from = await centre(a);
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); // a drop where it started
+  await page.mouse.move(from.x + 30, from.y + 2, { steps: 4 }); await page.mouse.move(from.x, from.y, { steps: 4 }); await page.mouse.up();
+  expect(reorders).toEqual([]);
+  expect(await order()).toEqual(before);
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); // Escape in the middle of a drag to the other side
+  await page.mouse.move(from.x - 500, from.y, { steps: 6 });
+  await expect(page.locator('#orbit .sat.dragging')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#orbit .sat.dragging')).toHaveCount(0);
+  await page.mouse.up();
+  expect(reorders).toEqual([]);
+  expect(await order()).toEqual(before);
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); // released outside the map
+  await page.mouse.move(from.x - 500, from.y, { steps: 6 }); await page.mouse.move(-30, 300, { steps: 6 }); await page.mouse.up();
+  await expect(page.locator('#orbit .sat.dragging')).toHaveCount(0);
+  expect(reorders).toEqual([]);
+  expect(await order()).toEqual(before);
+  expect(await sentTo(ws, 'arbiter')).toEqual([]);
+  await page.locator(`#orbit .sat[data-pin="${b}"]`).click(); // the orbit still redraws and works after all that
+  await expect.poll(() => sentTo(ws, 'arbiter')).toEqual(['say b']);
+});
+
+test('a new pin joins the side the + PIN tag was shown on; the menu moves a pin to the other side', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
+  expect((await post(page, '/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true); // the last pin is on the left: so is + PIN
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  await (await addTag(page)).click();
+  await page.fill('#pinText', 'say c');
+  await page.fill('#pinLabel', 'cc');
+  await page.locator('#pinForm button[value=ok]').click();
+  await expect.poll(async () => (await list(page, ws)).map((p: any) => [p.label, p.side])).toEqual([['aa', 'right'], ['bb', 'left'], ['cc', 'left']]);
+  await tag(page, 'aa').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to the left side' }).click();
+  await expect.poll(async () => (await list(page, ws)).map((p: any) => [p.label, p.side])).toEqual([['bb', 'left'], ['cc', 'left'], ['aa', 'left']]);
+});
+
+test('at the limit of 12 pins no + PIN tag appears on hover or focus', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin ${i}`);
+  expect((await (await page.request.get(`/pins?ws=${ws}`)).json()).max).toBe(12);
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
+  await page.locator('#orbit .zone-bg').first().hover({ position: { x: 2, y: 2 } });
+  await tag(page, 'pin 3').focus();
+  await expect(page.locator('#orbit .sat.add')).toHaveCount(0);
+  expect((await post(page, '/pins/add', { ws, text: 'x' })).status()).toBe(400); // the server refuses a 13th with a message
+});
+
+test('in a 400px window the view settles and does not keep zooming out after the pins change', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  const { ws } = await openArbiter(page);
+  const ids: string[] = [];
+  for (let i = 0; i < 8; i++) ids.push(await add(page, ws, `say p${i}`, `pin number ${i}`));
+  await post(page, '/pins/reorder', { ws, ids, sides: Object.fromEntries(ids.map((id, i) => [id, i % 2 ? 'left' : 'right'])) });
+  await page.reload();
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(8);
+  const view = () => page.evaluate(() => document.getElementById('view')!.getAttribute('viewBox')!.split(' ').map(Number));
+  let prev = await view();
+  await expect.poll(async () => { const now = await view(); const ok = now.every((n, i) => Math.abs(n - prev[i]) < 0.5); prev = now; return ok; }, { intervals: [200] }).toBe(true);
+  expect(prev[2]).toBeLessThan(1600); // not the 2780 the old feedback reached; the user zooms out by hand if they want more
 });
 
 test('the keyboard focus stays on a tag after it is activated or moved, and pressing a tag closes an open menu', async ({ page }) => {
@@ -197,18 +328,16 @@ test('the pins routes refuse a foreign Origin and bad values', async ({ page }) 
   expect((await page.request.get('/pins?ws=no-such-ws')).status()).toBe(404);
 });
 
-test('a list holds 12 pins: the 13th is refused with a message in the dialog and 12 tags fit in the view', async ({ page }) => {
+test('a list holds 12 pins: the 13th is refused with a message and 12 tags fit in the view', async ({ page }) => {
   const { ws } = await openArbiter(page);
   for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin number ${i}`);
   expect((await post(page, '/pins/add', { ws, text: 'x' })).status()).toBe(400);
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
-  await (await addTag(page)).click();
-  await page.fill('#pinText', 'one too many');
-  await page.locator('#pinForm button[value=ok]').click();
-  await expect(page.locator('#pinErr')).toContainText('at most 12 pins');
-  await expect(page.locator('#pinDlg')).toHaveAttribute('open', '');
+  const r = await post(page, '/pins/add', { ws, text: 'one too many' }); // the tag is gone at the limit, so only a direct request gets here: refused with a message
+  expect(r.status()).toBe(400);
+  expect(await r.text()).toContain('at most 12 pins');
   expect(await list(page, ws)).toHaveLength(12);
 });
 
@@ -218,7 +347,7 @@ test('12 pins with the chat open at 1024x640 stay inside the window and clear of
   for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin number ${i} long`);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat')).toHaveCount(13);
+  await expect(page.locator('#orbit .sat')).toHaveCount(12); // no + PIN tag at the limit
   await expect.poll(async () => page.evaluate(() => {
     const pn = document.getElementById('panel')!.getBoundingClientRect();
     return [...document.querySelectorAll('#orbit .sat .plate')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.bottom > innerHeight || r.right > pn.left; }).length;

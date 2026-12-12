@@ -10,7 +10,7 @@ import { orbit, vb } from './viewport.js';
 // The orbit is an SVG group in #world, so it pans and zooms with the map; below a minimum screen size it scales up so the tags stay readable.
 const NS = 'http://www.w3.org/2000/svg';
 const MIN_SCALE = .95; // smallest screen size of a tag, as a share of its nominal size
-const PITCH = 30, LONG = 200, MAX_ONE_SIDE = 7; // row distance; a longer pin asks before it is deleted; more tags than this may also use both sides
+const PITCH = 30, LONG = 200; // row distance; a longer pin asks before it is deleted
 const svg = $('view');
 let pins = [];
 let flash = null, flashTimer = 0; // id of the tag that just sent
@@ -18,7 +18,8 @@ let want = null; // {id, until}: the tag that had the keyboard focus before the 
 const busy = new Set(); // pin ids with a /send in flight
 let lastSig = '', queued = false;
 let pinsWs = null; // the workspace `pins` belongs to
-let refits = 0; // consecutive auto-fits caused by the orbit changing size: bounded, so a placement that depends on the view cannot make the view chase it
+let quiet = false; // set by a drop or a move: the next change of the orbit's size is the user's own and does not refit the view
+let maxPins = 12; // the server's limit, sent with the list
 let loadSeq = 0; // numbers the loads: only the newest response is used
 
 const s = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent?.appendChild(e); return e; };
@@ -31,11 +32,11 @@ export async function loadPins() {
   if (!ws) return;
   const r = await fetch(`/pins?ws=${encodeURIComponent(ws)}`).catch(() => null);
   if (!r?.ok || ws !== WS || n !== loadSeq) return; // the user switched workspace meanwhile: that one loads its own; a newer load replaces this one
-  const list = (await r.json().catch(() => ({}))).pins ?? [];
+  const j = await r.json().catch(() => ({}));
   if (n !== loadSeq) return;
   pinsWs = ws;
-  pins = list;
-  refits = 0;
+  pins = j.pins ?? [];
+  maxPins = j.max ?? maxPins;
   schedule();
 }
 
@@ -49,12 +50,23 @@ async function sendPin(p) {
   } finally { busy.delete(p.id); schedule(); }
 }
 
-async function move(p, by) {
-  const ids = pins.map((x) => x.id), i = ids.indexOf(p.id), j = i + by;
-  if (j < 0 || j >= ids.length) return;
+async function move(p, by) { // one row up or down on its own side
+  const peers = pins.filter((x) => sideOf(x) === sideOf(p)), q = peers[peers.indexOf(p) + by];
+  if (!q) return;
+  const ids = pins.map((x) => x.id), i = ids.indexOf(p.id), j = ids.indexOf(q.id);
   [ids[i], ids[j]] = [ids[j], ids[i]];
   const r = await req('/pins/reorder', { ids });
   if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
+  loadPins();
+}
+
+async function moveSide(p) { // to the end of the other side
+  const to = sideOf(p) < 0 ? 'right' : 'left', ids = pins.filter((x) => x.id !== p.id).map((x) => x.id);
+  const at = pins.findLastIndex((x) => x.id !== p.id && x.side === to);
+  ids.splice(at < 0 ? ids.length : ids.indexOf(pins[at].id) + 1, 0, p.id);
+  quiet = true;
+  const r = await req('/pins/reorder', { ids, sides: { [p.id]: to } });
+  if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
   loadPins();
 }
 
@@ -66,20 +78,22 @@ async function remove(p) {
 }
 
 const tagMenu = (ev, p) => { // p may be an older copy of the pin (tags are not rebuilt when a reload brings the same list): look it up by id
-  const i = pins.findIndex((x) => x.id === p.id), keep = (f) => () => { want = { id: p.id, until: Date.now() + 3000 }; f(); }; // the tag is rebuilt after the action: it gets the focus back
+  const cur = pins.find((x) => x.id === p.id) ?? p, peers = pins.filter((x) => sideOf(x) === sideOf(cur)), i = peers.indexOf(cur), keep = (f) => () => { want = { id: p.id, until: Date.now() + 3000 }; f(); }; // the tag is rebuilt after the action: it gets the focus back
   menu(ev, [
-    ['Edit…', keep(() => openDialog(pins[i] ?? p))],
-    ['Move up', i > 0 ? keep(() => move(p, -1)) : null, false, 'Already first'],
-    ['Move down', i >= 0 && i < pins.length - 1 ? keep(() => move(p, 1)) : null, false, 'Already last'],
-    ['Delete', () => remove(pins[i] ?? p), true],
+    ['Edit…', keep(() => openDialog(cur))],
+    ['Move up', i > 0 ? keep(() => move(cur, -1)) : null, false, 'Already first'],
+    ['Move down', i >= 0 && i < peers.length - 1 ? keep(() => move(cur, 1)) : null, false, 'Already last'],
+    [`Move to the ${sideOf(cur) < 0 ? 'right' : 'left'} side`, keep(() => moveSide(cur)), false],
+    ['Delete', () => remove(cur), true],
   ]);
 };
 
 // ---- dialog ----
-let editing = null;
+let editing = null, newSide = 'right'; // newSide: the side a new pin joins, the one the + PIN tag was shown on
 const err = (msg) => { $('pinErr').textContent = msg ?? ''; $('pinErr').hidden = !msg; };
-function openDialog(p = null) {
+function openDialog(p = null, side = 'right') {
   editing = p;
+  newSide = side;
   $('pinTitle').textContent = p ? 'EDIT PIN' : 'NEW PIN';
   $('pinText').value = p?.text ?? '';
   $('pinLabel').value = p?.label ?? '';
@@ -94,118 +108,136 @@ $('pinForm').onsubmit = async (ev) => {
   const text = $('pinText').value.trim();
   if (!text) { err('Write the text to send.'); return $('pinText').focus(); }
   const body = { text, label: $('pinLabel').value };
-  const r = editing ? await req('/pins/update', { id: editing.id, ...body }) : await req('/pins/add', body);
+  const r = editing ? await req('/pins/update', { id: editing.id, ...body }) : await req('/pins/add', { ...body, side: newSide });
   if (!r.ok) return err(r.text || 'The pin was not saved.');
   $('pinDlg').close();
   loadPins();
 };
 
 // ---- orbit geometry ----
-const inRect = (x, y, r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
-// Whether a segment crosses the rect: 17 sample points, so a segment shorter than a rect's gap can slip through.
-const segHits = (l, r) => { for (let t = 0; t <= 1; t += 1 / 16) if (inRect(l.x1 + (l.x2 - l.x1) * t, l.y1 + (l.y2 - l.y1) * t, r)) return true; return false; };
-
-// Rectangles (world units) a tag should not cover: other circles with their labels, Jarvis, the open chat panel and the fixed page chrome.
-// The page chrome a tag should not cover, in screen pixels: it does not move with the map.
-const chrome = () => [$('panel'), $('hint'), $('status'), $('tabs'), $('asks')]
-  .filter((e) => !((e.id === 'panel' && !e.classList.contains('open')) || (e.id === 'asks' && !e.children.length)))
-  .map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); });
-
-function obstacles(screen) {
-  const out = [], box = (p, x0, y0, x1, y1, w) => out.push({ x0: p.x + x0, y0: p.y + y0, x1: p.x + x1, y1: p.y + y1, w });
-  agents.forEach((a, aid) => {
-    if (aid === ARBITER || a.hidden || !a.p) return;
-    box(a.p, -64, -64, 64, 100, 6);
+// A pin's place comes from the saved order and side alone: the pins of a side are rows of PITCH, centered on the circle, on an arc of radius R0. Agents, the chat panel, the window and the zoom never move a tag relative to the circle (only the readable-size scale `k` applies, below a minimum screen size).
+const R0 = 150;
+const sideOf = (p) => (p.side === 'left' ? -1 : 1);
+const arcX = (side, y) => side * Math.sqrt(Math.max(R0 * R0 - y * y, (0.42 * R0) ** 2));
+function layout() {
+  return [1, -1].flatMap((side) => {
+    const mine = pins.filter((p) => sideOf(p) === side);
+    return mine.map((it, k) => { const y = (k - (mine.length - 1) / 2) * PITCH; return { it, side, y, x: arcX(side, y), R: R0 }; });
   });
-  box({ x: 0, y: 0 }, 66, -120, 125, -62, 6); // Jarvis's fold button
-  box({ x: 0, y: 0 }, -70, 118, 70, 165, 3); // Jarvis's label
-  const m = svg.getScreenCTM()?.inverse();
-  if (m) for (const [l, tp, r, b] of screen) {
-    const a = new DOMPoint(l, tp).matrixTransform(m), c = new DOMPoint(r, b).matrixTransform(m);
-    out.push({ x0: a.x, y0: a.y, x1: c.x, y1: c.y, w: 6 });
-  }
-  return out;
+}
+// Where the "+ PIN" tag sits: one row below the column of the last pin in the saved order (the right side without pins); none at the limit.
+function addSlot(tags) {
+  if (pins.length >= maxPins) return null;
+  const side = pins.length ? sideOf(pins[pins.length - 1]) : 1, ys = tags.filter((t) => t.side === side).map((t) => t.y), y = ys.length ? Math.max(...ys) + PITCH : 0;
+  return { it: null, side, y, R: R0, x: arcX(side, y) };
 }
 
-// One placement: tags in a column per side of the circle on a circle of radius `R` (the column flattens near the poles), `shift` moves the rows up or down.
-function place(items, plan, shift, R0) {
-  const cols = plan.map((side, ci) => {
-    const half = Math.ceil(items.length / 2);
-    const mine = items.filter((_, k) => plan.length === 1 || (ci === 0 ? k < half : k >= half));
-    const ys = mine.map((_, k) => shift + (k - (mine.length - 1) / 2) * PITCH);
-    return { side, mine, ys };
-  });
-  return cols.flatMap((c) => c.mine.map((it, k) => ({ it, side: c.side, y: c.ys[k], x: c.side * Math.sqrt(Math.max(R0 * R0 - c.ys[k] ** 2, (0.42 * R0) ** 2)), R: R0 })));
+// ---- drag: a tag follows the pointer; on release it takes the row nearest to the drop point, on either side of the circle ----
+let dragging = false, suppressClick = false; // dragging: a press or a drag is in progress, the orbit is not rebuilt under it
+function dropAt(tags, p, id) { // p: point in the orbit's own coordinates
+  const side = p.x < 0 ? -1 : 1, others = tags.filter((t) => t.side === side && t.it.id !== id), n = others.filter((t) => t.y < p.y).length;
+  const y = !others.length ? 0 : n === 0 ? others[0].y - PITCH / 2 : n === others.length ? others[n - 1].y + PITCH / 2 : (others[n - 1].y + others[n].y) / 2;
+  return { side, others, n, y };
 }
-
-// Where the "+ PIN" tag sits: one row below the column of the last tag (on the same arc), or at the middle of the right side without tags.
-function addSlot(tags, R) {
-  const side = tags.length ? tags[tags.length - 1].side : 1, ys = tags.filter((t) => t.side === side).map((t) => t.y), y = ys.length ? Math.max(...ys) + PITCH : 0;
-  return { it: null, side, y, R, x: side * Math.sqrt(Math.max(R * R - y * y, (.42 * R) ** 2)) };
+async function commitDrop(p, d) {
+  const ids = pins.map((x) => x.id).filter((x) => x !== p.id);
+  ids.splice(d.others.length ? ids.indexOf(d.others[Math.min(d.n, d.others.length - 1)].it.id) + (d.n < d.others.length ? 0 : 1) : ids.length, 0, p.id);
+  const sides = Object.fromEntries(pins.map((x) => [x.id, (x.id === p.id ? d.side : sideOf(x)) < 0 ? 'left' : 'right']));
+  if (ids.every((x, i) => x === pins[i].id) && sides[p.id] === p.side) return;
+  const by = new Map(pins.map((x) => [x.id, x]));
+  pins = ids.map((x) => ({ ...by.get(x), side: sides[x] })); // shown at once, the server answer confirms it
+  quiet = true; // the view stays where the user has it
+  lastSig = ''; schedule();
+  const r = await req('/pins/reorder', { ids, sides });
+  if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
+  loadPins();
+}
+function startDrag(ev, sat, p, g) {
+  const ws = WS, toLocal = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(g.getScreenCTM().inverse());
+  const from = toLocal(ev);
+  let moved = false, done = false, mark = null, last = from;
+  try { sat.setPointerCapture(ev.pointerId); } catch { return; } // no active pointer (a synthetic event): nothing to drag
+  dragging = true; // from the press on, so a redraw cannot replace the tag in the user's hand
+  const finish = (commit) => {
+    if (done) return;
+    done = dragging = false;
+    for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['lostpointercapture', cancel]]) sat.removeEventListener(t, f);
+    document.removeEventListener('keydown', esc, true);
+    if (moved) {
+      suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
+      mark?.remove(); sat.removeAttribute('transform'); sat.classList.remove('dragging');
+      lastSig = '';
+    }
+    schedule();
+    const cur = pins.find((x) => x.id === p.id); // the list may have changed meanwhile
+    if (commit && moved && cur && ws === WS) commitDrop(cur, dropAt(layout(), last, p.id));
+  };
+  const move = (e) => {
+    if (!moved && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 6) return;
+    moved = true;
+    last = toLocal(e);
+    sat.setAttribute('transform', `translate(${last.x - from.x} ${last.y - from.y})`);
+    sat.classList.add('dragging');
+    const drop = dropAt(layout(), last, p.id);
+    mark ??= s('line', { class: 'drop' }, g);
+    for (const [k, v] of Object.entries({ x1: drop.side * 40, x2: drop.side * 300, y1: drop.y, y2: drop.y })) mark.setAttribute(k, v);
+  };
+  const up = (e) => { const r = svg.getBoundingClientRect(); finish(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom); }; // released outside the map: cancelled
+  const cancel = () => finish(false);
+  const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
+  sat.addEventListener('pointermove', move);
+  sat.addEventListener('pointerup', up);
+  sat.addEventListener('pointercancel', cancel);
+  sat.addEventListener('lostpointercapture', cancel);
+  document.addEventListener('keydown', esc, true);
 }
 
 function render() {
   queued = false;
+  if (dragging) return; // the tag in the user's hand is not rebuilt
   if (WS !== pinsWs) { pins = []; pinsWs = WS; loadPins(); } // another workspace may have another project: its own list
   let g = $('orbit');
-  const id = ARBITER, c = { x: 0, y: 0 };
+  const id = ARBITER;
   if (document.body.classList.contains('empty') || !agents.get(id)) { orbit.box = null; return void g?.remove(); }
-  const upp = vb.w / (svg.getBoundingClientRect().width || 1), k0 = Math.max(1, upp * MIN_SCALE); // world units per pixel; below the minimum screen size the tags grow
-  // Not the pan: the orbit lives in the world and moves with the map, and tags placed once must not change sides while the map is dragged.
-  const screen = chrome(), sig = JSON.stringify([k0.toFixed(2), Math.round(vb.w), svg.clientWidth, svg.clientHeight, pins, flash, [...busy], [...agents].map(([i, x]) => [i, x.hidden, x.p?.x | 0, x.p?.y | 0]), screen]);
+  const upp = vb.w / (svg.getBoundingClientRect().width || 1), k = Math.max(1, upp * MIN_SCALE); // world units per pixel; below the minimum screen size the tags grow
+  const sig = JSON.stringify([k.toFixed(2), pins, flash, [...busy]]);
   if (sig === lastSig && g) return;
   lastSig = sig;
   if (!g) { g = s('g', { id: 'orbit' }); $('world').insertBefore(g, $('core')); }
   const focused = document.activeElement?.closest?.('#orbit .sat')?.dataset.pin ?? (want && want.until > Date.now() && (document.activeElement === document.body || !document.activeElement?.isConnected) ? want.id : null);
   g.replaceChildren();
   // measure each label once; the plate is the text plus the cut corner
-  const items = pins;
-  const probe = s('text', { class: 'lbl' }, g);
-  const wOf = (t) => { probe.textContent = t; return probe.getComputedTextLength() + 22; };
-  const texts = items.map((p) => labelOf(p).toUpperCase());
-  const widths = texts.map(wOf), addW = wOf('+ PIN');
+  // Measured in a plain HTML span, not with getComputedTextLength: the browser lays SVG text out at the zoom it is drawn at, so that width would change with the view and the tags with it.
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:600 12.5px var(--font-ui);letter-spacing:.12em';
+  document.body.appendChild(probe);
+  const wOf = (t) => { probe.textContent = t; return probe.getBoundingClientRect().width + 22; };
+  const texts = pins.map((p) => labelOf(p).toUpperCase()), widths = texts.map(wOf), addW = wOf('+ PIN');
   probe.remove();
-  const R0 = 150, obs = obstacles(screen);
-  const links = [];
-  agents.forEach((n) => { if (n.link && !n.hidden && n.p) links.push({ x1: +n.link.getAttribute('x1'), y1: +n.link.getAttribute('y1'), x2: +n.link.getAttribute('x2'), y2: +n.link.getAttribute('y2') }); });
-  const plans = items.length < MAX_ONE_SIDE ? [[1], [-1]] : [[1, -1], [1], [-1]];
-  let best = null;
-  // `fit` shrinks the whole orbit when no placement at full size stays in view (a narrow window with the chat open and many pins); the full size wins whenever it fits.
-  for (const fit of [1, .85, .72]) for (const grow of [1, 1.25, 1.5]) for (const plan of plans) for (let shift = -150; shift <= 150; shift += 25) {
-    const k = k0 * fit, tags = place(items, plan, shift, R0 * grow);
-    let score = Math.abs(shift) / 300 + (grow - 1) * 2 + (plan[0] < 0 ? 0.01 : 0) + (1 - fit) * 12;
-    for (const t of [...tags, addSlot(tags, R0 * grow)]) {
-      const w = t.it ? widths[items.indexOf(t.it)] : addW, x0 = t.side > 0 ? t.x : t.x - 16 - w, x1 = t.side > 0 ? t.x + 16 + w : t.x;
-      const r = { x0: c.x + x0 * k, y0: c.y + (t.y - 12) * k, x1: c.x + x1 * k, y1: c.y + (t.y + 12) * k };
-      for (const o of obs) if (r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0) score += o.w;
-      for (const l of links) if (segHits(l, r)) score += 2;
-      if (r.x0 < vb.x || r.x1 > vb.x + vb.w || r.y0 < vb.y || r.y1 > vb.y + vb.h) score += 6;
-    }
-    if (!best || score < best.score) best = { tags, score, k };
-  }
-  g.setAttribute('transform', `translate(${c.x} ${c.y}) scale(${best.k})`);
+  const tags = layout(), addT = addSlot(tags);
+  g.setAttribute('transform', `translate(0 0) scale(${k})`);
   // faint arcs behind the tags, one per column
   for (const side of [1, -1]) {
-    const col = best.tags.filter((t) => t.side === side);
+    const col = tags.filter((t) => t.side === side);
     if (!col.length) continue;
-    const R = col[0].R, ys = col.map((t) => t.y);
-    const a0 = Math.asin(Math.max(-.93, (Math.min(...ys) - 22) / R)), a1 = Math.asin(Math.min(.93, (Math.max(...ys) + 22) / R));
-    const P = (t) => `${side * R * Math.cos(t)} ${R * Math.sin(t)}`;
-    s('path', { class: 'orb-arc', d: `M${P(a0)} A${R} ${R} 0 0 ${side > 0 ? 1 : 0} ${P(a1)}` }, g);
+    const ys = col.map((t) => t.y);
+    const a0 = Math.asin(Math.max(-.93, (Math.min(...ys) - 22) / R0)), a1 = Math.asin(Math.min(.93, (Math.max(...ys) + 22) / R0));
+    const P = (t) => `${side * R0 * Math.cos(t)} ${R0 * Math.sin(t)}`;
+    s('path', { class: 'orb-arc', d: `M${P(a0)} A${R0} ${R0} 0 0 ${side > 0 ? 1 : 0} ${P(a1)}` }, g);
   }
   const name = nameOf(id);
-  // The "+ PIN" tag is not part of the layout: it sits one row below the column and shows only while the pointer or the keyboard focus is in the zone (a transparent rect over the columns and that row), so nothing moves when it appears.
-  const zone = s('g', { class: 'zone' }, g), addT = addSlot(best.tags, best.tags[0]?.R ?? R0), aside = addT.side, col = best.tags.filter((t) => t.side === aside);
+  // The "+ PIN" tag is not part of the layout: it sits one row below its column and shows only while the pointer or the keyboard focus is in the zone (a transparent rect over the columns and that row), so nothing moves when it appears.
+  const zone = s('g', { class: 'zone' }, g), aside = addT?.side;
   for (const side of [1, -1]) {
-    const ts = side === aside ? [...col, addT] : best.tags.filter((t) => t.side === side);
+    const ts = addT && side === aside ? [...tags.filter((t) => t.side === side), addT] : tags.filter((t) => t.side === side);
     if (!ts.length) continue;
-    const xs = ts.flatMap((t) => { const w = t.it ? widths[items.indexOf(t.it)] : addW; return [t.x, t.x + side * (16 + w)]; }), ys = ts.map((t) => t.y);
+    const xs = ts.flatMap((t) => [t.x, t.x + side * (16 + (t.it ? widths[pins.indexOf(t.it)] : addW))]), ys = ts.map((t) => t.y);
     s('rect', { class: 'zone-bg', x: Math.min(...xs) - 12, y: Math.min(...ys) - 18, width: Math.max(...xs) - Math.min(...xs) + 24, height: Math.max(...ys) - Math.min(...ys) + 36 }, zone);
   }
-  [...best.tags, addT].forEach((t) => {
-    const p = t.it, isAdd = !p, i = isAdd ? -1 : items.indexOf(p), w = isAdd ? addW : widths[i], sent = !!p && flash === p.id;
+  [...tags, ...(addT ? [addT] : [])].forEach((t) => {
+    const p = t.it, isAdd = !p, i = isAdd ? -1 : pins.indexOf(p), w = isAdd ? addW : widths[i], sent = !!p && flash === p.id;
     const sat = s('g', { class: 'sat' + (isAdd ? ' add' : '') + (sent ? ' sent' : ''), role: 'button', tabindex: '0', 'data-pin': isAdd ? 'add' : p.id, 'aria-label': isAdd ? 'New pin' : `Send pin ${texts[i]} to ${name}`, ...(p && busy.has(p.id) ? { 'aria-busy': 'true' } : {}) }, isAdd ? zone : g);
-    s('title', {}, sat).textContent = isAdd ? 'New pin' : `${p.text}\n\nClick: send to ${name} · right-click: edit, move, delete`;
+    s('title', {}, sat).textContent = isAdd ? 'New pin' : `${p.text}\n\nClick: send to ${name} · drag: move · right-click: edit, move, delete`;
     if (sent) s('line', { class: 'beam', x1: t.x, y1: t.y, x2: 0, y2: 0 }, sat);
     s('circle', { class: 'dot', cx: t.x, cy: t.y, r: 4 }, sat);
     s('line', { class: 'lead', x1: t.x + t.side * 6, y1: t.y, x2: t.x + t.side * 16, y2: t.y }, sat);
@@ -213,29 +245,29 @@ function render() {
     s('path', { class: 'plate', d: `M${rx} ${t.y - 12}h${w - 7}l7 7v17h-${w}z` }, sat);
     s('text', { class: 'lbl', x: rx + 11, y: t.y + 4.5 }, sat).textContent = isAdd ? '+ PIN' : texts[i];
     // the map pans on a press and resets on a double click: a tag must take both
-    sat.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); closeMenu(); });
+    sat.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); closeMenu(); if (!isAdd && ev.button === 0) startDrag(ev, sat, p, g); });
     sat.addEventListener('dblclick', (ev) => ev.stopPropagation());
-    const act = () => (isAdd ? openDialog() : sendPin(p));
+    const act = () => { if (suppressClick) return; if (isAdd) openDialog(null, addT.side < 0 ? 'left' : 'right'); else sendPin(p); };
     sat.addEventListener('click', act);
     sat.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
     if (!isAdd) sat.addEventListener('contextmenu', (ev) => tagMenu(ev, p));
   });
-  const bb = g.getBBox(), box = { x0: bb.x * best.k, y0: bb.y * best.k, x1: (bb.x + bb.width) * best.k, y1: (bb.y + bb.height) * best.k };
-  const moved = !orbit.box || Object.keys(box).some((n) => Math.abs(box[n] - orbit.box[n]) > 8);
-  if (moved) { orbit.box = box; if (refits++ < 3) orbit.refit(); }
+  // The bounds in the orbit's own units (they depend on the pins only, not on the view); the auto-fit applies the scale itself.
+  const bb = g.getBBox(), box = { x0: bb.x, y0: bb.y, x1: bb.x + bb.width, y1: bb.y + bb.height };
+  if (!orbit.box || Object.keys(box).some((n) => Math.abs(box[n] - orbit.box[n]) > 8)) { orbit.box = box; if (!quiet) orbit.refit(); }
+  quiet = false; // consumed by the first render after a drop, whether or not the box changed
   if (focused) g.querySelector(`[data-pin="${focused}"]`)?.focus({ preventScroll: true });
 }
 
 function schedule() { if (!queued) { queued = true; requestAnimationFrame(render); } }
-// Anything that moves a circle, the view or the shape of the page redraws (render skips when nothing it draws from changed).
-new MutationObserver(schedule).observe($('nodes'), { subtree: true, attributes: true, childList: true });
+// The orbit depends on the pins, the zoom and whether Jarvis is shown, never on the other circles (render skips when nothing it draws from changed).
 new MutationObserver(schedule).observe($('core'), { childList: true });
-new MutationObserver(schedule).observe($('tabs'), { childList: true });
-new MutationObserver(schedule).observe($('asks'), { childList: true });
 new MutationObserver(schedule).observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
-new MutationObserver(() => { if ($('panel').classList.contains('open')) loadPins(); schedule(); }).observe($('panel'), { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(() => { if ($('panel').classList.contains('open')) loadPins(); }).observe($('panel'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(schedule).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-const ro = new ResizeObserver(() => { refits = 0; schedule(); });
-for (const e of [svg, $('panel'), $('hint'), $('status'), $('tabs'), $('asks')]) ro.observe(e);
+new MutationObserver(schedule).observe($('nodes'), { childList: true }); // the Jarvis circle appears when its agent does
+const ro = new ResizeObserver(schedule);
+ro.observe(svg);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPins(); });
 loadPins();
+document.fonts?.ready.then(() => { lastSig = ''; schedule(); }); // labels are measured: draw again once the web font has replaced the fallback
