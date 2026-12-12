@@ -72,6 +72,7 @@ const specSchema = z.strictObject({
   base: baseName.default('main'),
   reports_dir: absPath.optional(),
   budget_usd: z.number().min(0).optional(),
+  auto_advance: z.boolean().default(false), // the server routes a clean verified report of an agent step to the next agent step itself, without waking the arbiter
   escalate: z.strictObject({ same_failure: z.number().int().min(1).default(3), open_escalations: z.number().int().min(1).default(2) }).default({ same_failure: 3, open_escalations: 2 }),
   start: stepName,
   steps: z.record(z.string(), stepSchema),
@@ -207,6 +208,7 @@ export type PipelineEvent =
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
   | { type: 'pipeline_dispatched'; pid: string; item: string; step: string; agent: string; at: number } // a queued item at a serial step got its agent: no attempt, no history, its place in the queue is kept
   | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
+  | { type: 'pipeline_auto_advanced'; pid: string; item: string; step: string; to: string; agent: string; at: number } // the server moved the item on a clean verified report (spec option auto_advance); the move itself is the pipeline_moved event before it. A record only: it changes no state
   | { type: 'pipeline_pool'; pid: string; pool: number; at: number } // the user set the pool size in the panel: it overrides the spec file's value until the pipeline ends
   | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
 
@@ -308,6 +310,8 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     st.spec = st.poolSet === undefined ? ev.spec : { ...ev.spec, pool: st.poolSet }; // the pool set in the panel wins over the file
     if (st.poolSet !== undefined) st.poolFile = ev.spec.pool;
     st.specHash = ev.specHash;
+  } else if (ev.type === 'pipeline_auto_advanced') {
+    return st;
   } else if (ev.type === 'pipeline_pool') {
     st.poolFile ??= st.spec.pool;
     st.spec = { ...st.spec, pool: ev.pool }; st.poolSet = ev.pool;

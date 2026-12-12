@@ -14,6 +14,7 @@ This page is the reference. `templates/pipelines/SKILL.md` repeats the schema fo
 - [Branches and worktrees](#branches-and-worktrees)
 - [Agent reuse](#agent-reuse)
 - [Serial step and queue](#serial-step-and-queue)
+- [Auto-advance](#auto-advance)
 - [Watch steps](#watch-steps)
 - [Checks](#checks)
 - [Escalation, caps and budget](#escalation-caps-and-budget)
@@ -62,6 +63,7 @@ A spec is one YAML file. Every key not in this table is an error.
 | `base` | `main` | The branch the work starts from and the collect step excludes. |
 | `reports_dir` | optional | Absolute path (a-z A-Z 0-9 _ . / -, no `..`) for step reports. Default: a folder Jarvis makes for the pipeline. |
 | `budget_usd` | optional | Number of at least 0. See [Escalation, caps and budget](#escalation-caps-and-budget). |
+| `auto_advance` | `false` | `true`: the server moves an item itself when its step agent ends with a clean `verified` report, and the arbiter gets no message. See [Auto-advance](#auto-advance). |
 | `escalate.same_failure` | 3 | The same failure signature on this many items pauses the pipeline. A signature that names no failure (empty, `none`, `none:none`, `n/a`) is ignored. |
 | `escalate.open_escalations` | 2 | No new item starts while this many items wait for you. |
 | `start` | required | Name of the first step. It must be an agent step. |
@@ -206,6 +208,17 @@ steps:
 - **Panel and status.** The panel row of an item in line reads `In line for <step>` in amber with no agent, and the status table says `in line` or `in line (blocked by <id>)`. Such an item does not count as retrying.
 
 ![Pipeline ultimate with a serial step: the first item is in work with its agent, the two items behind it are in line (amber)](screenshots/pipeline-queue.png)
+
+## Auto-advance
+
+With `auto_advance: true` the server calls the same move as `pipeline_advance` with verdict `verified`, so the arbiter spends no turn on the mechanical case. It happens only when all of this holds, else the arbiter gets the report as before:
+
+- the report starts with `VERDICT: verified`, is not `TRUNCATED` and has no `[server gate FAILED ...]` line;
+- the report has no `SIGNATURE:` line that names a failure (empty, `none` and `n/a` are fine);
+- the step is an agent step, `on.verified` names another agent step, and the dry run of the move (with its cost) would not escalate, pause or hit a cap. A move to `done` or `skip` (the last step) and a move to a watch step (it needs the `REF` the arbiter names) are left to the arbiter;
+- the pipeline is running.
+
+The server passes the `REPORT:` and `REF:` lines of the report on, logs a `pipeline_auto_advanced` event after the `pipeline_moved` event, and shows the move in the panel. When the move itself causes something the arbiter must know (an escalation or pause of another item, for example a refill that could not start its agent), the report still goes to the arbiter with that text added. The arbiter never gets the clean reports, so it must not wait for them. A later `pipeline_advance` call from the arbiter for the same item and agent returns `ok: ... already advanced by the server` and changes nothing, also after a restart. Partial, failed and escalated items still go to the arbiter.
 
 ## Watch steps
 
@@ -371,4 +384,4 @@ steps:
 - The budget counts only step agents and intake agents. The arbiter's own spend is not in it.
 - The collect step needs a git identity (`user.name`, `user.email`) in the project repo. Without it the item escalates; set them and answer with `retry`.
 - The spec is a snapshot. An edit of the file changes nothing until `reload`.
-- Jarvis does not parse the report lines (`REF`, `REPORT`, `SIGNATURE`, `ITEM`): the arbiter copies them, and the server checks only the `ref` of a watch step.
+- Jarvis does not parse the report lines (`REF`, `REPORT`, `SIGNATURE`, `ITEM`): the arbiter copies them, and the server checks only the `ref` of a watch step. The one exception is `auto_advance` (see [Auto-advance](#auto-advance)), which reads `REPORT`, `REF` and `SIGNATURE` of a clean `verified` report.

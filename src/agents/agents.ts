@@ -26,7 +26,7 @@ import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from '../pipeline/pipeline-wiring.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from '../jobs/jobs-wiring.ts';
-import { parseVerdict, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
+import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey } from './connections.ts';
 import { HASH_RE, jobSourceDetails, jobSourceFiles, jobSourceList, jobSourceScreenshot } from '../jobs/job-source-admin.ts';
@@ -1361,7 +1361,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const brief = cap(a, text);
           const limit = m.subtype === 'error_max_turns' ? `\n[server: stopped by the turn limit, maxTurns ${MAX_TURNS}; JARVIS_AGENT_MAX_TURNS]` : m.subtype === 'error_max_budget_usd' ? `\n[server: stopped by the budget limit, maxBudgetUsd $${MAX_BUDGET_USD}, counted over the whole session so every later turn stops at once; restart the agent to reset it; JARVIS_AGENT_MAX_BUDGET_USD]` : '';
           const finish = (note: string) => {
-            if (sends) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}`, true);
+            // auto_advance: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
+            let auto: boolean | { note: string } = false;
+            if (sends && autoEligible({ subtype: m.subtype, verdict, text, brief, note, queued: m.queued_turn_count })) try { auto = pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto_advance of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
+            if (sends && auto !== true) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}${auto ? `\n[server auto_advance: the item moved on its own; it caused:]\n${auto.note}` : ''}`, auto === false); // no [pipeline] line after a move: the agent may already serve another item
             if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           };
           if (gate) { // the agent stays running until the gate ends
@@ -1373,7 +1376,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
               gating.delete(a.id);
               setStatus(a, 'idle');
               finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
-            });
+            }).catch((e) => logLine(`gate report of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)); // a throw here must not become an unhandled rejection
           } else if (!gone && !pushed) finish(verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`);
         }
       }

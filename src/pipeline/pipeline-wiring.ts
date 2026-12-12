@@ -1,10 +1,11 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
 import { join } from 'node:path';
 import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
+import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, MAX_POOL, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -13,7 +14,7 @@ export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
 // Last line of a plain pipeline_advance result: the result must not invite a chat reply.
 export const QUIET = 'No reply to the user: end your turn now.';
-export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user. Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch, and never send_to_agent to an agent that waits in a pipeline pool between items: the server owns it. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
+export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user (a pipeline with auto_advance moves items with a clean verified report by itself: that report never arrives, so do not wait for it). Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch, and never send_to_agent to an agent that waits in a pipeline pool between items: the server owns it. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
 // With a notes folder (where the specs live) the arbiter also gets the path of the instructions for the agent that writes one.
 export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill. The agent that writes a spec is told: "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
 // The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
@@ -85,7 +86,9 @@ export function createPipelines(d: PipelineDeps) {
   const fold = (ev: PipelineEvent) => {
     if (ev.type === 'pipeline_started') (states.set(ev.pid, apply(undefined, ev)), watchStall());
     else { const st = states.get(ev.pid); if (st) apply(st, ev); }
+    if (ev.type === 'pipeline_auto_advanced') autoDone.add(`${ev.pid}\0${ev.item}\0${ev.agent}`);
   };
+  const autoDone = new Set<string>(); // pid, item and agent of every auto-advanced move, rebuilt from the log: a later pipeline_advance for it is answered, not refused
   const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } syncChecks(); d.changed?.(); };
 
   // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table.
@@ -416,6 +419,7 @@ export function createPipelines(d: PipelineDeps) {
     advance(a: { pipeline: string; item: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
       if (a.item === SOURCE) return advanceSource(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
+      if (a.agent && it && prev !== a.agent && !a.resolve && autoDone.has(`${st.pid}\0${a.item}\0${a.agent}`)) return `ok: ${a.item} was already advanced by the server (auto_advance), now ${it.state === 'in_flight' ? `at step ${it.step}` : it.state}; nothing changed. ${QUIET}`;
       sweep();
       if (a.retry && it && queued(st, it) && (st.status === 'running' || st.status === 'paused')) { // an item in line has no agent to run again: hand the head one, or say why not
         if (a.verdict || a.resolve) throw new Error('retry runs the step again: pass no verdict'); // a queued item has no agent to run again; a verdict or resolve is another call
@@ -468,6 +472,32 @@ export function createPipelines(d: PipelineDeps) {
       if (!head.length && st.status === 'running') out.push(QUIET);
       announce(st, was, head);
       return out.join('\n');
+    },
+
+    // auto_advance: a verified report of an agent step moves its item to the next agent step through advance(), exactly as the arbiter's call would, and the arbiter is not woken. The caller has checked autoEligible. Returns false when nothing changed (anything unclear, or a move that would escalate, pause or hit a cap: the arbiter gets the report as usual), true when the item moved quietly, and { note } when it moved but the arbiter must hear what the move caused (an escalation or pause of another item, a budget line): the caller puts the note into the report, whose own [pipeline] line is empty because the agent is no longer bound.
+    autoAdvance(agentId: string, r: { text: string }): boolean | { note: string } {
+      for (const st of states.values()) {
+        if (st.status !== 'running' || !st.spec.auto_advance) continue;
+        const it = Object.values(st.items).find((i) => i.state === 'in_flight' && i.agent === agentId);
+        if (!it || queued(st, it)) continue;
+        const from = it.step, step = st.spec.steps[from], to = step.on.verified;
+        if (step.kind !== 'agent' || !to || to === from || !Object.hasOwn(st.spec.steps, to) || st.spec.steps[to].kind !== 'agent') return false;
+        if (reportLines(r.text, 'SIGNATURE').some((s) => sigOf(s))) return false; // a verified report that names a failure class is not unambiguous
+        const one = (k: string) => { const v = reportLines(r.text, k).at(-1); return v && !/\s/.test(v) ? v : undefined; };
+        const prev = it.agent, costUsd = prev ? unbooked(st, prev, d.costOf(prev)) : undefined; // as advance() books it: a budget crossing shows in the dry run
+        const move = { item: it.item.id, verdict: 'verified' as const, report: one('REPORT'), ref: one('REF'), agent: agentId };
+        const dry = advance(st, { ...move, costUsd, reusable: (s: string) => reusable(st, s, it.item.id) }, now());
+        if (!dry.ok || dry.to !== to || dry.events.length !== 1 || dry.escalations.length || dry.notices.length) return false;
+        let out = '', threw: string | undefined;
+        try { out = this.advance({ pipeline: st.pid, ...move }); } catch (e) { threw = (e as Error).message; }
+        const cur = itemOf(st, it.item.id);
+        const moved = !!cur && (cur.agent !== agentId || cur.step !== from || cur.state !== 'in_flight'); // a throw after the move was logged leaves the item moved
+        if (threw ? !moved : !out.startsWith('ok:')) return false; // not moved: a failed spawn paused the pipeline and the item kept its agent, so the report keeps its [pipeline] line
+        commit([{ type: 'pipeline_auto_advanced', pid: st.pid, item: it.item.id, step: from, to, agent: agentId, at: now() }]);
+        const note = threw ? `pipeline_advance failed after the move: ${threw}; call pipeline_status` : out.replace(QUIET, '').trim();
+        return !threw && st.status === 'running' && cur?.state === 'in_flight' && cur.step === to && !/ESCALATE:|budget:/.test(out) ? true : { note };
+      }
+      return false;
     },
 
     // The server line that tells the arbiter a report is pipeline work: for an agent bound to an item in flight, the exact call to make. Built from state, never from report text. '' for any other agent.
