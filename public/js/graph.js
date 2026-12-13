@@ -66,12 +66,10 @@ function fit() {
     x0 = Math.min(x0, a.p.x - 110); x1 = Math.max(x1, a.p.x + 110);
     y0 = Math.min(y0, a.p.y - 70); y1 = Math.max(y1, a.p.y + 100);
   });
-  // The orbit box is in the orbit's own units; its tags are drawn at scale `k = max(1, 0.95 * view width / pixels)` (see pins.js), so the box and the view depend on each other.
-  // Solved by a few rounds; when the orbit cannot fit at a readable size (a very narrow window) the view is fitted with the tags at their nominal size and the user zooms out by hand.
-  const px = $('view').getBoundingClientRect().width || 1, asp = screenAspect();
-  const view = (k) => {
+  const asp = screenAspect();
+  const view = () => { // the pins orbit is in world units like the nodes: it zooms with the view
     let a0 = x0, b0 = y0, a1 = x1, b1 = y1;
-    if (orbit.box) { a0 = Math.min(a0, orbit.box.x0 * k); b0 = Math.min(b0, orbit.box.y0 * k); a1 = Math.max(a1, orbit.box.x1 * k); b1 = Math.max(b1, orbit.box.y1 * k); }
+    if (orbit.box) { a0 = Math.min(a0, orbit.box.x0); b0 = Math.min(b0, orbit.box.y0); a1 = Math.max(a1, orbit.box.x1); b1 = Math.max(b1, orbit.box.y1); }
     const pad = Math.max(40, 0.05 * Math.max(a1 - a0, b1 - b0));
     a0 -= pad; b0 -= pad; a1 += pad; b1 += pad;
     // Never zoom in so far that a lone core fills the screen.
@@ -82,9 +80,7 @@ function fit() {
     if (w / h < asp) w = h * asp; else h = w / asp;
     return { x: (a0 + a1 - w) / 2, y: (b0 + b1 - h) / 2, w, h };
   };
-  let k = 1, v = view(1), settled = false;
-  for (let i = 0; i < 8 && !settled; i++) { const nk = Math.max(1, 0.95 * v.w / px); settled = Math.abs(nk - k) < 0.01; k = nk; if (!settled) v = view(k); }
-  Object.assign(vb, settled ? v : view(1));
+  Object.assign(vb, view());
   applyVB();
 }
 function place(a) {

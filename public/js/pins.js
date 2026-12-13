@@ -4,12 +4,11 @@ import { agents, ARBITER, nameOf, WS } from './state.js';
 import { $, short } from './util/dom.js';
 import { choose } from './util/choose.js';
 import { toast } from './util/toast.js';
-import { orbit, vb } from './viewport.js';
+import { orbit } from './viewport.js';
 
 // Pins: the saved messages of the open workspace's project (server: /pins?ws=, one list per project, the global list for a workspace without one), drawn as tags on a dotted orbit around the Jarvis circle; a click always sends to Jarvis, whatever is selected.
-// The orbit is an SVG group in #world, so it pans and zooms with the map; below a minimum screen size it scales up so the tags stay readable.
+// The orbit is an SVG group in #world, so it pans and zooms with the map like the circles.
 const NS = 'http://www.w3.org/2000/svg';
-const MIN_SCALE = .95; // smallest screen size of a tag, as a share of its nominal size
 const PITCH = 30, LONG = 200; // row distance; a longer pin asks before it is deleted
 const svg = $('view');
 let pins = [];
@@ -118,7 +117,7 @@ $('pinForm').onsubmit = async (ev) => {
 };
 
 // ---- orbit geometry ----
-// A pin's place comes from the saved order and side alone: the pins of a side are rows of PITCH, centered on the circle, on an arc of radius R0. Agents, the chat panel, the window and the zoom never move a tag relative to the circle (only the readable-size scale `k` applies, below a minimum screen size).
+// A pin's place comes from the saved order and side alone: the pins of a side are rows of PITCH, centered on the circle, on an arc of radius R0. Agents, the chat panel, the window and the zoom never move a tag relative to the circle.
 const R0 = 150;
 const sideOf = (p) => (p.side === 'left' ? -1 : 1);
 const arcX = (side, y) => side * Math.sqrt(Math.max(R0 * R0 - y * y, (0.42 * R0) ** 2));
@@ -207,8 +206,7 @@ function render() {
   let g = $('orbit');
   const id = ARBITER;
   if (document.body.classList.contains('empty') || !agents.get(id)) { orbit.box = null; return void g?.remove(); }
-  const upp = vb.w / (svg.getBoundingClientRect().width || 1), k = Math.max(1, upp * MIN_SCALE); // world units per pixel; below the minimum screen size the tags grow
-  const sig = JSON.stringify([k.toFixed(2), pins, flash, [...busy]]);
+  const sig = JSON.stringify([pins, flash, [...busy]]);
   if (sig === lastSig && g) return;
   lastSig = sig;
   if (!g) { g = s('g', { id: 'orbit' }); $('world').insertBefore(g, $('core')); }
@@ -223,7 +221,6 @@ function render() {
   const texts = pins.map((p) => labelOf(p).toUpperCase()), widths = texts.map(wOf), addW = wOf('+ PIN');
   probe.remove();
   const tags = layout(), addT = addSlot(tags);
-  g.setAttribute('transform', `translate(0 0) scale(${k})`);
   // faint arcs behind the tags, one per column
   for (const side of [1, -1]) {
     const col = tags.filter((t) => t.side === side);
@@ -262,7 +259,7 @@ function render() {
     sat.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
     if (!isAdd) sat.addEventListener('contextmenu', (ev) => tagMenu(ev, p));
   });
-  // The bounds in the orbit's own units (they depend on the pins only, not on the view); the auto-fit applies the scale itself.
+  // The bounds in world units (they depend on the pins only, not on the view).
   const bb = g.getBBox(), box = { x0: bb.x, y0: bb.y, x1: bb.x + bb.width, y1: bb.y + bb.height };
   if (!orbit.box || Object.keys(box).some((n) => Math.abs(box[n] - orbit.box[n]) > 8)) { orbit.box = box; if (!quiet) orbit.refit(); }
   quiet = false; // consumed by the first render after a drop, whether or not the box changed
@@ -271,9 +268,8 @@ function render() {
 }
 
 function schedule() { if (!queued) { queued = true; requestAnimationFrame(render); } }
-// The orbit depends on the pins, the zoom and whether Jarvis is shown, never on the other circles (render skips when nothing it draws from changed).
+// The orbit depends on the pins and whether Jarvis is shown, never on the other circles (render skips when nothing it draws from changed).
 new MutationObserver(schedule).observe($('core'), { childList: true });
-new MutationObserver(schedule).observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
 new MutationObserver(() => { if ($('panel').classList.contains('open')) loadPins(); }).observe($('panel'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(schedule).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(schedule).observe($('nodes'), { childList: true }); // the Jarvis circle appears when its agent does

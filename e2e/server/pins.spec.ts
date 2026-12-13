@@ -117,13 +117,14 @@ test('the orbit stays on Jarvis when another agent is selected, a click still re
   await open(page, name);
   await arbiter(page);
   await expect(page.locator('#orbit')).toHaveCount(1);
-  const around = async () => (await page.locator('#orbit').getAttribute('transform'))!;
+  expect(await page.locator('#orbit').getAttribute('transform')).toBeNull(); // no scale of its own: the orbit sits in world units around the origin, where Jarvis is
+  const around = () => page.evaluate(() => { const b = (document.getElementById('orbit') as unknown as SVGGraphicsElement).getBBox(); return [b.x, b.y, b.width, b.height]; });
   const jarvis = await around();
-  expect(jarvis).toMatch(/^translate\(0 0\)/);
   await page.locator('#nodes .node').first().press('Enter'); // select the agent
   await expect(page.locator('#nodes .node.selected')).toHaveCount(1);
   await expect(page.locator('#orbit')).toHaveCount(1);
-  expect(await around()).toBe(jarvis);
+  expect(await around()).toEqual(jarvis);
+  expect(await page.locator('#orbit').getAttribute('transform')).toBeNull(); // getBBox ignores the group's own transform, so check that none moved it to the selected agent
   // circle position (its transform) and the view box: the circle itself pulses, so its bounding box is no measure
   const placed = () => page.evaluate(() => `${document.querySelector('#nodes .node')!.getAttribute('style')}|${document.getElementById('view')!.getAttribute('viewBox')}`);
   let before = await placed();
@@ -168,7 +169,7 @@ const around = (page: Page) => page.evaluate(() => {
 const same = (a: Record<string, number[]>, b: Record<string, number[]>) => Object.keys(b).length === Object.keys(a).length && Object.keys(b).every((k) => a[k] && Math.abs(a[k][0] - b[k][0]) <= 1 && Math.abs(a[k][1] - b[k][1]) <= 1);
 
 test('tags keep their places when agents come and go, and after a reload; the right ones are on the right', async ({ page }) => {
-  await page.setViewportSize({ width: 2600, height: 1500 }); // wide enough that the zoom never drops below the readable tag size (below it the whole orbit scales with the zoom)
+  await page.setViewportSize({ width: 2600, height: 1500 }); // wide, so nine tags and the agents fit without a crowded view
   const { ws, name } = await openArbiter(page);
   const ids: string[] = [];
   for (let i = 0; i < 9; i++) ids.push(await add(page, ws, `say p${i}`, `pin ${i}`));
@@ -444,7 +445,7 @@ test('pins are per project: another project has its own, workspaces of one proje
   await expect(tag(page, `shared${word}`)).toBeVisible();
 });
 
-test('panning the map does not place the tags again, zooming does', async ({ page }) => {
+test('panning the map does not place the tags again, zooming scales the orbit with the view without placing them again', async ({ page }) => {
   const word = uniq('pp'), a = await openArbiter(page);
   await add(page, a.ws, 'say pan', `pan${word}`);
   await page.reload();
@@ -457,15 +458,18 @@ test('panning the map does not place the tags again, zooming does', async ({ pag
   const box = (await page.locator('#view').boundingBox())!;
   const spot = { x: box.x + box.width - 30, y: box.y + box.height - 30 }; // empty map: no circle, tag or panel
   const v0 = await vbox();
+  const orbitW = () => page.evaluate(() => document.getElementById('orbit')!.getBoundingClientRect().width);
   await page.mouse.move(spot.x, spot.y);
   await page.mouse.down();
   await page.mouse.move(spot.x - 40, spot.y - 30, { steps: 5 });
   await page.mouse.up();
   expect(await vbox()).not.toBe(v0); // the map did pan
   expect(await kept()).toBe(true);
+  const w0 = await orbitW();
   await page.mouse.move(spot.x, spot.y);
   await page.mouse.wheel(0, 300);
-  await expect.poll(kept).toBe(false); // a zoom places them again
+  await expect.poll(async () => (await orbitW()) !== w0).toBe(true); // the orbit zooms with the view like the circles
+  expect(await kept()).toBe(true); // ... without a new layout
 });
 
 test('the side of a tag stays lit while its context menu is open, also through a rebuild, and dims on every way the menu closes', async ({ page }) => {
