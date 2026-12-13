@@ -136,7 +136,7 @@ function addSlot(tags) {
 }
 
 // ---- drag: a tag follows the pointer; on release it takes the row nearest to the drop point, on either side of the circle ----
-let dragging = false, suppressClick = false; // dragging: a press or a drag is in progress, the orbit is not rebuilt under it
+let dragging = false; // a press or a drag is in progress, the orbit is not rebuilt under it
 function dropAt(tags, p, id) { // p: point in the orbit's own coordinates
   const side = p.x < 0 ? -1 : 1, others = tags.filter((t) => t.side === side && t.it.id !== id), n = others.filter((t) => t.y < p.y).length;
   const y = !others.length ? 0 : n === 0 ? others[0].y - PITCH / 2 : n === others.length ? others[n - 1].y + PITCH / 2 : (others[n - 1].y + others[n].y) / 2;
@@ -167,7 +167,12 @@ function startDrag(ev, sat, p, g) {
     for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['lostpointercapture', cancel]]) sat.removeEventListener(t, f);
     document.removeEventListener('keydown', esc, true);
     if (moved) {
-      suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
+      // The click the release makes is swallowed, wherever it lands. No timer: it can come in a later task, and after Escape only when the button is let go.
+      // The next press disarms it (a release outside the window makes no click); a click with detail 0 (keyboard or script) is no pointer click and passes.
+      const stop = (e) => { if (!e.detail) return; e.stopPropagation(); e.preventDefault(); off(); };
+      const off = () => { document.removeEventListener('click', stop, true); document.removeEventListener('pointerdown', off, true); };
+      document.addEventListener('click', stop, true);
+      document.addEventListener('pointerdown', off, true);
       mark?.remove(); sat.removeAttribute('transform'); sat.classList.remove('dragging');
       lastSig = '';
     }
@@ -252,7 +257,7 @@ function render() {
     // the map pans on a press and resets on a double click: a tag must take both
     sat.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); closeMenu(); if (!isAdd && ev.button === 0) startDrag(ev, sat, p, g); });
     sat.addEventListener('dblclick', (ev) => ev.stopPropagation());
-    const act = () => { if (suppressClick) return; if (isAdd) openDialog(null, addT.side < 0 ? 'left' : 'right'); else sendPin(p); };
+    const act = () => { if (isAdd) openDialog(null, addT.side < 0 ? 'left' : 'right'); else sendPin(p); };
     sat.addEventListener('click', act);
     sat.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
     if (!isAdd) sat.addEventListener('contextmenu', (ev) => tagMenu(ev, p));

@@ -241,6 +241,35 @@ test('a tag can be dragged within its side and onto the other side; the place is
   await expect.poll(() => sentTo(ws, 'arbiter')).toEqual(['say b']);
 });
 
+test('the click after a drag is swallowed also when it comes after a zero-delay timer of the release has run', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
+  await page.reload();
+  await arbiter(page);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  const l = page.locator(`#orbit .sat[data-pin="${a}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>;
+  await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); // the plate exists and stands still
+  const from = { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 };
+  const core = (await page.locator('#core').boundingBox())!, to = { x: core.x + core.width / 2 - 250, y: core.y + core.height / 2 };
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect(page.locator('#orbit .sat.dragging')).toHaveCount(1);
+  const held = (await page.locator('#orbit .sat.dragging').elementHandle())!;
+  // The browser decides when the click follows the release: release here, let a zero-delay timer run, then click the tag
+  await page.evaluate(async ({ id, to }) => {
+    const sat = () => document.querySelector(`#orbit .sat[data-pin="${id}"]`)!;
+    sat().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: to.x, clientY: to.y, pointerId: 1 }));
+    await new Promise((r) => setTimeout(r, 0));
+    sat().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  }, { id: a, to });
+  await expect.poll(async () => (await list(page, ws)).map((p) => [p.id, p.side])).toEqual([[b, 'right'], [a, 'left']]);
+  // The synthetic release does not end the real pointer's capture: while the dragged tag is still in the page, the real release would click it
+  await expect.poll(() => held.evaluate((e) => e.isConnected)).toBe(false);
+  await page.mouse.up(); // the real button: its click lands on no tag, the dragged one was rebuilt
+  await page.locator(`#orbit .sat[data-pin="${b}"]`).click(); // the next real click is not swallowed
+  await expect.poll(() => sentTo(ws, 'arbiter')).toEqual(['say b']);
+});
+
 test('a drop on its own place changes nothing, Escape cancels a drag, and a release outside the map does not move a tag', async ({ page }) => {
   const { ws } = await openArbiter(page);
   const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
