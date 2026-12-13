@@ -3,9 +3,10 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, cpus, totalmem } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { statusLines } from '../src/server/env-flag.ts';
+import { limitedCommand, limitsFromEnv } from '../src/server/limits.ts';
 import { rotateLog } from '../src/server/log-rotate.ts';
 import '../src/server/local-env.ts'; // ~/.config/jarvis/env first: PORT and XDG_DATA_HOME below may come from it
 
@@ -26,7 +27,10 @@ async function start() {
     rotateLog(LOG); // only when a new server starts, not when one already runs
     const out = openSync(LOG, 'a');
     // Detached with its own log, so it outlives this terminal.
-    const child = spawn(process.execPath, [join(ROOT, 'src', 'server', 'server.ts')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
+    // Optional resource limits (JARVIS_LIMIT_*): systemd-run --scope execs the daemon in place, so child.pid stays the daemon's pid and stop still signals it. Also used by restart.
+    const { argv, note } = limitedCommand([process.execPath, join(ROOT, 'src', 'server', 'server.ts')], limitsFromEnv(), cpus().length, totalmem());
+    if (note) console.log(`jarvis: ${note}`);
+    const child = spawn(argv[0], argv.slice(1), { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
     child.unref();
     writeFileSync(PID, String(child.pid));
     for (let i = 0; i < 50 && !(await up()); i++) await sleep(200);

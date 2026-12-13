@@ -184,6 +184,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_SLOW_EXEC_MS` | `500` | A git call or turn-end step slower than this many ms is logged to `server.log` as `slow ...` |
 | `JARVIS_SLOW_REQUEST_MS` | `500` | An HTTP request slower than this many ms is logged as `slow request ...` |
 | `JARVIS_LAG_MS` | `250` | An event-loop stall longer than this many ms is logged as `event loop lag ...` |
+| `JARVIS_LIMIT_CPU`, `JARVIS_LIMIT_MEMORY`, `JARVIS_LIMIT_MEMORY_MAX`, `JARVIS_LIMIT_SWAP_MAX`, `JARVIS_LIMIT_TASKS` | unset (off) | Resource limits for the whole daemon and its agents, see [Resource limits](#resource-limits) |
 | `JARVIS_TELEGRAM` | unset (off) | `1` starts the Telegram bridge with Jarvis; off by default. Other values and the env file: [TELEGRAM.md](TELEGRAM.md#start-with-jarvis) |
 | `JARVIS_VOICE`, `JARVIS_VOICE_*` | unset (off) | Voice input (`1`, or `cpu` for CPU mode; off by default) and its tuning. All variables are in [VOICE.md](VOICE.md#configuration) |
 
@@ -192,3 +193,17 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 **Width of the chat panel.** The chat panel is 440 px wide by default. You can drag its edge wider but not narrower. In a window narrower than about 472 px the panel overlays the window at the window width instead of shrinking further. Its header keeps the name and the buttons on one row and the info items (model, effort, cost, context) below; a long line wraps between items, never inside one.
 
 Data lives in `~/.local/share/jarvis/` (or `$XDG_DATA_HOME/jarvis`), never in this repo.
+
+## Resource limits
+
+Off by default; Jarvis has no built-in numbers. Set any of these in the shell or in `~/.config/jarvis/env` and `jarvis start` runs the daemon (and so every agent below it) in a systemd user scope in `jarvis.slice`:
+
+```
+JARVIS_LIMIT_CPU=85%          # percent of all CPUs, above 0 and up to 100 (85% of 8 CPUs = CPUQuota=680%)
+JARVIS_LIMIT_MEMORY=80%       # MemoryHigh: percent of RAM, or a size like 44G (suffix K, M, G or T in upper case); above it the group is throttled
+JARVIS_LIMIT_MEMORY_MAX=90%   # MemoryMax: hard limit, the kernel OOM-kills in the group above it
+JARVIS_LIMIT_SWAP_MAX=2G      # MemorySwapMax
+JARVIS_LIMIT_TASKS=4096       # TasksMax: processes and threads
+```
+
+Before the start Jarvis tries the same `systemd-run --user` call with `true`. When that fails (no Linux, no systemd user session, or systemd rejects a value) or a value is invalid, Jarvis starts without limits and `jarvis start` prints one `limits skipped: ...` line with the reason. Limits are fixed when the daemon starts: change them, then run `jarvis restart` (which keeps them). Restarting the daemon any other way starts it without limits.
