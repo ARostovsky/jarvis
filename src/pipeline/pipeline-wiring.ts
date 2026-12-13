@@ -287,22 +287,23 @@ export function createPipelines(d: PipelineDeps) {
     for (const k of told) if (!want.has(k)) told.delete(k);
     for (const p of polls) { try { d.checks.poll(p); } catch {} }
   }
-  // Replaces the snapshot with the spec file as it is now. Refused while an item sits in a step the new spec lacks.
+  // Replaces the snapshot with the spec file as it is now. Refused (409) for an ended pipeline, one without a file, a file that names another pipeline, and a change an item or queue in the way forbids; an unreadable or invalid file throws without a status.
   function reload(st: PipelineState): string {
-    if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${st.pid} is ${st.status}: start it again instead`);
-    if (!st.file) throw new Error(`pipeline ${st.pid} has no spec file to reload`);
+    const refuse = (m: string) => Object.assign(new Error(m), { status: 409 });
+    if (st.status === 'done' || st.status === 'stopped') throw refuse(`pipeline ${st.pid} is ${st.status}: start it again instead`);
+    if (!st.file) throw refuse(`pipeline ${st.pid} has no spec file to reload`);
     const loaded = load(st.file), { spec, hash } = loaded;
     if (hash === st.specHash) return `${st.pid}: the file has not changed since start; nothing to reload`;
     checkSources(spec); checkChecks(spec);
-    if (spec.pipeline !== st.spec.pipeline) throw new Error(`the file now names the pipeline ${JSON.stringify(spec.pipeline)}, not ${JSON.stringify(st.spec.pipeline)}: start it as a new pipeline`);
+    if (spec.pipeline !== st.spec.pipeline) throw refuse(`the file now names the pipeline ${JSON.stringify(spec.pipeline)}, not ${JSON.stringify(st.spec.pipeline)}: start it as a new pipeline`);
     const gone = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && !Object.hasOwn(spec.steps, it.step));
-    if (gone) throw new Error(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
+    if (gone) throw refuse(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
     const kind = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && spec.steps[it.step].kind !== st.spec.steps[it.step].kind);
     for (const [step, old] of Object.entries(st.spec.steps)) {
       const n = Object.values(st.items).filter((it) => it.step === step && queued(st, it)).length;
-      if (old.agent?.serial && !spec.steps[step]?.agent?.serial && n) throw new Error(`cannot reload: step ${step} has ${n} queued items and the file removes serial`);
+      if (old.agent?.serial && !spec.steps[step]?.agent?.serial && n) throw refuse(`cannot reload: step ${step} has ${n} queued items and the file removes serial`);
     }
-    if (kind) throw new Error(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
+    if (kind) throw refuse(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
     const was = st.status, old = st.spec;
     commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specVersion: spec.version, specHash: hash, at: now() }]);
     // Agents parked for a step whose reuse, agent or workdir changed or went: they were set up for the old spec.
@@ -587,6 +588,11 @@ export function createPipelines(d: PipelineDeps) {
       commit([{ type: 'pipeline_pool', pid, pool: n, at: now() }]);
       if (was === 'running') announce(st, was, settle(pid).filter((l) => l.startsWith('ESCALATE:')));
       return { pool: n };
+    },
+
+    // The panel's Reload: the same read of the spec file as pipeline_start {reload}. Refusals are 409 (see reload()); an unknown pid and an invalid file carry no status.
+    reloadSpec(pid: string): string {
+      return reload(get(pid));
     },
 
     stop(pid: string, pause?: boolean): string {

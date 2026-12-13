@@ -153,6 +153,15 @@
   border-color: var(--cyan) !important;
   color: var(--cyan);
 }
+/* Reload asks twice: the armed button warns in amber and keeps the width of "Confirm?" so the head does not move */
+.pn-btn.rl {
+  min-width: 7.5em;
+}
+.pn-btn.rl.armed {
+  border-color: var(--amber) !important;
+  color: var(--amber);
+  background: rgba(255, 181, 71, .12);
+}
 .pn-btn:disabled,
 .pn-step-b:disabled {
   opacity: .45;

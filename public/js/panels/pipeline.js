@@ -10,6 +10,8 @@ const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @p
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
 const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
+const ARM_MS = 3000, ARM_GUARD_MS = 300; // Reload asks twice: the first click arms it for ARM_MS, a second click within ARM_GUARD_MS of arming is a double click and is ignored
+const armed = new Map(); // pid -> { at, timer }: Reload waits for its confirming click
 const busy = new Set(); // pipelines with a control request in flight: their controls stay disabled until it answers (the state comes only from the next panel update)
 
 // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
@@ -38,10 +40,30 @@ export const pipeline = {
       busy.delete(d.pid); redraw();
       if (fk) setTimeout(() => [...document.querySelectorAll(`#panels [data-panel="${ctx.panelId}"] [data-fk]`)].find((e) => e.dataset.fk === fk)?.focus(), 0);
       if (!r.ok) toast(`Could not ${what}: ${r.status ? `${r.status} ` : ''}${r.text}`);
+      else if (action === 'reload' && 'json' in r && r.json) toast(r.json); // the server text: what was applied, warnings, or that nothing changed
     };
     const verb = paused ? 'Resume' : 'Pause', main = pnBtn(verb, () => run(verb.toLowerCase(), {}, verb.toLowerCase()), `${verb} pipeline ${d.pid}`);
     main.dataset.fk = 'b:toggle'; main.disabled = lock; main.classList.toggle('pri', paused);
-    if (ctx.collapsed) return [...chip, main];
+    // Reload reads the spec file again, like pipeline_start {reload}. It asks twice: the first click only arms it.
+    const disarm = () => { const a = armed.get(d.pid); if (!a) return; clearTimeout(a.timer); armed.delete(d.pid); redraw(); };
+    const paint = () => { reload.textContent = 'Confirm?'; reload.classList.add('armed'); reload.setAttribute('aria-label', `Confirm reload of the spec of pipeline ${d.pid}`); reload.title = 'Click again to read the spec file and apply it'; };
+    const onReload = () => {
+      const a = armed.get(d.pid);
+      if (!a) { armed.set(d.pid, { at: Date.now(), timer: setTimeout(disarm, ARM_MS) }); paint(); return; } // in place: a redraw would drop the focus
+      if (Date.now() - a.at < ARM_GUARD_MS) return;
+      clearTimeout(a.timer); armed.delete(d.pid); run('reload', {}, 'reload');
+    };
+    const reload = pnBtn('Reload', onReload, `Reload the spec of pipeline ${d.pid}`);
+    reload.dataset.fk = 'b:reload'; reload.disabled = lock; reload.classList.add('rl');
+    if (armed.has(d.pid) && !lock) paint();
+    else reload.title = lock ? 'Waiting for the server' : 'Read the spec file again and apply it (asks to confirm)';
+    reload.onblur = () => setTimeout(() => { if (reload.isConnected) disarm(); }, 0); // a redraw blurs the old button before it detaches (still connected): only a button that is still there a tick later lost the focus for real
+    reload.onmouseleave = disarm;
+    reload.onkeydown = (e) => {
+      if (e.key === 'Enter' && e.repeat) e.preventDefault(); // holding Enter must not confirm
+      else if (e.key === 'Escape' && armed.has(d.pid)) { e.stopPropagation(); disarm(); }
+    };
+    if (ctx.collapsed) return [...chip, main, reload];
     // Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale.
     const pend = pending.get(d.pid);
     if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
@@ -69,7 +91,7 @@ export const pipeline = {
     const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', 'pn-step', h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
     box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
     if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
-    return [...chip, main, box];
+    return [...chip, main, reload, box];
   },
   render(el, d, status, act, ctx) {
     if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));

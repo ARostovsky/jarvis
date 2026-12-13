@@ -1546,6 +1546,35 @@ test('panel controls: pause and resume are refused in the wrong state with 409, 
   assert.deepEqual(notices, []);
 });
 
+test('panel controls: reloadSpec reads the file like pipeline_start reload, says nothing in chat and refuses with 409', () => {
+  const { p, notices, log } = setup();
+  const f = write();
+  p.start({ spec: f });
+  assert.match(p.reloadSpec('demo'), /nothing to reload/);
+  writeFileSync(f, SPEC.replace('pool: 2', 'pool: 3'));
+  assert.match(p.reloadSpec('demo'), /^reloaded demo from /);
+  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 1);
+  writeFileSync(f, SPEC.replace('pipeline: demo', 'pipeline: other'));
+  assert.throws(() => p.reloadSpec('demo'), { status: 409, message: /not "demo"/ });
+  assert.throws(() => p.reloadSpec('nope'), (e: any) => /no pipeline/.test(e.message) && e.status === undefined); // an unknown pid is no refusal
+  p.stop('demo');
+  assert.throws(() => p.reloadSpec('demo'), { status: 409, message: /is stopped/ });
+  assert.deepEqual(notices, []);
+});
+
+test('panel controls: reloadSpec on a paused pipeline applies the file and keeps it paused', () => {
+  const { p, log } = setup();
+  const f = write();
+  p.start({ spec: f });
+  p.pause('demo');
+  writeFileSync(f, SPEC.replace('pool: 2', 'pool: 3'));
+  assert.match(p.reloadSpec('demo'), /^reloaded demo from /);
+  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 1);
+  assert.equal(p.status('demo').includes('paused'), true);
+  writeFileSync(f, 'pipeline: [');
+  assert.throws(() => p.reloadSpec('demo'), (e: any) => e.status === undefined); // an invalid file is input, not a refusal
+});
+
 test('panel controls: resume that cannot start an item pauses again at once and returns the note', () => {
   let fail = false, n = 0;
   const { p } = setup({ spawn: () => { if (fail) throw new Error('no worktree'); return `z${++n}`; } });
