@@ -5,7 +5,7 @@ import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -120,7 +120,7 @@ export function createPipelines(d: PipelineDeps) {
   function intakeTask(st: PipelineState): StepSpawn {
     const src = st.spec.source;
     if (src.kind !== 'agent') throw new Error(`pipeline ${st.pid} has no intake agent`);
-    const ids = Object.keys(st.items), shown = ids.slice(-SEEN_CAP);
+    const ids = [...Object.keys(st.items), ...st.queue.map((i) => i.id)], shown = ids.slice(-SEEN_CAP);
     const seen = ids.length ? `${shown.map(q).join(', ')}${ids.length > shown.length ? ` (and ${ids.length - shown.length} earlier ones)` : ''}` : 'none';
     const vars: Record<string, string> = { seen, goal: String(st.spec.goal.done) };
     return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), model: src.agent?.model, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
@@ -360,6 +360,17 @@ export function createPipelines(d: PipelineDeps) {
 
   // The "item" name that routes the report of the intake agent of an agent source.
   const SOURCE = '@source';
+  // The "item" name for a new item the arbiter adds by hand to a running pipeline of any source; it waits in the queue when the pool is full.
+  const ADD = '@add';
+  function advanceAdd(a: { pipeline: string; new_item?: Item; position?: number | 'front' | 'end' }): string {
+    if (!a.new_item) throw new Error(`${ADD} needs new_item: {id, title, link?, payload?}`);
+    const st = get(a.pipeline), was = st.status, r = queueItem(st, a.new_item, now(), a.position);
+    if (!r.ok) throw new Error(r.error);
+    commit(r.events);
+    const settled = settle(st.pid), head = settled.filter((l) => l.startsWith('ESCALATE:'));
+    announce(st, was, head);
+    return [`ok: item ${a.new_item.id} ${itemOf(st, a.new_item.id) ? 'added' : 'queued: it starts when the pool has room'}`, ...settled, ...(!head.length && st.status === 'running' ? [QUIET] : [])].join('\n');
+  }
   function advanceSource(a: { pipeline: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; agent?: string }): string {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
     const r = intake(st, { agent: a.agent, verdict: a.verdict, item: a.new_item, exhausted: a.exhausted, costUsd: prev ? d.costOf(prev) : undefined }, now(), taken);
@@ -417,8 +428,9 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
       if (a.item === SOURCE) return advanceSource(a);
+      if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
       if (a.agent && it && prev !== a.agent && !a.resolve && autoDone.has(`${st.pid}\0${a.item}\0${a.agent}`)) return `ok: ${a.item} was already advanced by the server (auto_advance), now ${it.state === 'in_flight' ? `at step ${it.step}` : it.state}; nothing changed. ${QUIET}`;
       sweep();

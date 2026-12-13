@@ -1936,11 +1936,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
       reload: z.boolean().optional().describe('replace the snapshot of pipeline pid with its spec file as it is now'),
     }, async (a) => ok(pipelines.start(a))),
     tool('pipeline_list', 'List the specs in <notes>/pipelines/ of this workspace: name, description, steps, source, goal, whether each is valid (else its first error) and which pipelines of this workspace use it. Starts nothing.', {}, async () => ok(pipelines.list())),
-    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true.', {
+    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand to a running pipeline with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room (refused for a duplicate id, an invalid new_item, a bad position or a pipeline that is not running).', {
       pipeline: z.string(),
       item: z.string(),
       verdict: z.enum(['verified', 'partial', 'failed']).optional(),
-      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional() }).optional().describe('item "@source" only: the item the intake agent found (its ITEM line and text)'),
+      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional() }).optional().describe('item "@source": the item the intake agent found (its ITEM line and text); item "@add": the item to add'),
+      position: z.union([z.number().int().min(0), z.enum(['front', 'end'])]).optional().describe('item "@add" only: place in the queue of waiting items; "front" or 0 = next in line, a number = that index, "end" (default) = last; past the end counts as end'),
       exhausted: z.boolean().optional().describe('item "@source" only: the intake agent found no more items'),
       report: z.string().optional().describe('absolute path of the report file, if the agent named one'),
       ref: z.string().optional(),

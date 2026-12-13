@@ -94,6 +94,34 @@ test('an agent source: the intake agent adds 2 items, a repeated id is refused, 
   expect(stoppedReasons(events(ws))).toEqual(['goal']);
 });
 
+test('@add queues an item when the pool is full: it starts when a slot frees, a duplicate and a missing new_item are refused, the pipeline waits for it', async ({ page }) => {
+  const ws = await createWs(page, uniq('pipeadd'));
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  const spec = specFile('addl', `pipeline: addl
+version: 1
+source: {kind: list, items: [{id: L-1, title: one}]}
+goal: {done: all}
+pool: 1
+${STEP}`);
+  expect(await call('pipeline_start', { spec })).toContain('started addl');
+  expect(await call('pipeline_advance', { pipeline: 'addl', item: '@add', new_item: { id: 'X-1', title: 'extra' } })).toContain('item X-1 queued');
+  expect(named(events(ws), 'wa')).toHaveLength(1); // the pool of 1 is full: X-1 waits
+  expect(await call('pipeline_advance', { pipeline: 'addl', item: '@add', new_item: { id: 'X-1', title: 'again' } })).toMatch(/item "X-1" already exists in pipeline addl/);
+  expect(await call('pipeline_advance', { pipeline: 'addl', item: '@add' })).toContain('needs new_item');
+  const add = (id: string, position?: number | string) => call('pipeline_advance', { pipeline: 'addl', item: '@add', new_item: { id, title: id }, position });
+  await add('X-2'); // end
+  await add('X-3', 'front');
+  await add('X-4', 1); // middle: after X-3, before X-1
+  await add('X-5', 99); // past the end counts as end
+  expect(await add('X-6', -1)).toMatch(/Input validation error|position must be/);
+  const finish = async (id: string) => { await call('pipeline_advance', { pipeline: 'addl', item: id, verdict: 'verified', agent: itemAgent(events(ws), id) }); };
+  await finish('L-1');
+  const order = () => events(ws).filter((e) => e.type === 'pipeline_item_added').map((e) => e.item.id);
+  expect(order()).toEqual(['L-1', 'X-3']); // front first, and the source is not done while items wait
+  for (const [id, next] of [['X-3', 'X-4'], ['X-4', 'X-1'], ['X-1', 'X-2'], ['X-2', 'X-5']]) { await finish(id); expect(order().at(-1)).toBe(next); }
+  expect(await call('pipeline_advance', { pipeline: 'addl', item: 'X-5', verdict: 'verified', agent: itemAgent(events(ws), 'X-5') })).toContain('pipeline addl finished: 6 done');
+});
+
 test('an intake agent that fails pauses the pipeline; resume fetches again', async ({ page }) => {
   const ws = await createWs(page, uniq('pipeintf'));
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
