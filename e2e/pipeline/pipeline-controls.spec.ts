@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
+import type { Locator } from '@playwright/test';
 import { test, expect, createWs, events, open, panelsOf, post, tmp, uniq, archivePolling, type Page } from '../helpers.ts';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
@@ -23,6 +25,9 @@ const data = async (page: Page, ws: string) => (await panelsOf(page, ws)).find((
 const act = (page: Page, ws: string, action: string, args: object = {}) => post(page, '/panels/action', { ws, panelId: 'pipeline:ctl', action, ...args });
 const arbiterTexts = (ws: string) => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').length;
 const running = (page: Page) => block(page, 'ctl').locator('li.pi[data-state="running"]');
+
+// Reload asks twice: the first click arms it, a second one after the double-click guard (300 ms) fires it.
+const confirm = async (page: Page, btn: Locator) => { await btn.click(); await expect(btn).toHaveText('Confirm?'); await page.waitForTimeout(350); await btn.click(); };
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -126,6 +131,110 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(b.locator('.pn-btn, .pn-step')).toHaveCount(0);
   await expect(sum).toHaveText(/^stopped/);
   await expect(sum).not.toContainText('pool');
+});
+
+test('Reload reads the spec file again like the arbiter does, says so when nothing changed, and goes away when the pipeline ends', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const file = specFile('ctl', SPEC(2));
+  await caller(page, ws)('pipeline_start', { spec: file });
+  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
+  await expect(btn).toBeEnabled();
+  const texts = arbiterTexts(ws);
+  await confirm(page, btn);
+  await expect(page.locator('#toast')).toContainText('nothing to reload');
+  expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(0);
+  writeFileSync(file, SPEC(3));
+  await confirm(page, btn);
+  await expect(page.locator('#toast')).toContainText('reloaded ctl from'); // the server text, whatever it says
+  await expect.poll(async () => (await data(page, ws)).pool).toBe(3);
+  expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(1);
+  expect(arbiterTexts(ws)).toBe(texts); // no turn
+  await expect(btn).toBeEnabled();
+  await b.getByRole('button', { name: 'Pause pipeline ctl' }).click();
+  await expect(b).toHaveAttribute('data-status', 'paused');
+  await expect(btn).toBeEnabled(); // a paused pipeline reloads too
+  await caller(page, ws)('pipeline_stop', { pid: 'ctl' });
+  await expect(btn).toHaveCount(0);
+});
+
+test('Reload asks twice: the first click only arms it, a double click does not fire, the armed button reverts after a while, on Escape and on leaving, the second click reloads', async ({ page }) => {
+  await page.clock.install(); // the arm window (3 s) and the double-click guard run on the page clock, so no assertion races real time
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const file = specFile('ctl', SPEC(2));
+  await caller(page, ws)('pipeline_start', { spec: file });
+  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
+  const reqs: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/panels/action')) reqs.push(r.postData() ?? ''); });
+  const reloads = () => reqs.filter((r) => r.includes('"reload"')).length;
+  writeFileSync(file, SPEC(3));
+  const width = async () => (await btn.boundingBox())!.width;
+  const idle = await width();
+  await expect(btn).toHaveText('Reload');
+  await page.clock.pauseAt(new Date(Date.now() + 60_000)); // time stands still until the test moves it
+  await btn.dblclick(); // arms, and the second click is inside the guard
+  await expect(btn).toHaveText('Confirm?');
+  await expect(btn).toHaveAttribute('aria-label', 'Confirm reload of the spec of pipeline ctl');
+  expect(await width()).toBe(idle); // the head does not move
+  expect(reloads()).toBe(0); // the first click sends nothing
+  await act(page, ws, 'pool', { pool: 3 }); // an update redraws the panel: the button stays armed
+  await expect.poll(async () => (await data(page, ws)).pool).toBe(3);
+  await page.clock.runFor(100); // lets the redraw timer fire; far from the 3 s window
+  await expect(b.locator('.pn-step-n')).toHaveText('3');
+  await expect(btn).toHaveText('Confirm?');
+  await page.clock.runFor(3000); // reverts by itself
+  await expect(btn).toHaveText('Reload');
+  expect(reloads()).toBe(0);
+  await btn.click();
+  await expect(btn).toHaveText('Confirm?');
+  await btn.press('Escape');
+  await page.clock.runFor(10); // the redraw timer
+  await expect(btn).toHaveText('Reload');
+  await btn.click();
+  await expect(btn).toHaveText('Confirm?');
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(10);
+  await expect(btn).toHaveText('Reload');
+  expect(reloads()).toBe(0);
+  await btn.click();
+  await expect(btn).toHaveText('Confirm?');
+  await page.clock.runFor(350); // past the guard, inside the window
+  await btn.click();
+  await expect(page.locator('#toast')).toContainText('reloaded ctl from');
+  expect(reloads()).toBe(1);
+  await page.clock.runFor(10);
+  await expect(btn).toHaveText('Reload');
+});
+
+test('Reload works on a folded panel', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const file = specFile('ctl', SPEC(2));
+  await caller(page, ws)('pipeline_start', { spec: file });
+  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
+  await b.locator('.pn-tog').click();
+  await expect(b.locator('.pn-step')).toHaveCount(0);
+  writeFileSync(file, SPEC(3));
+  await confirm(page, btn);
+  await expect(page.locator('#toast')).toContainText('reloaded ctl from');
+  await expect.poll(() => events(ws).filter((e) => e.type === 'pipeline_reloaded').length).toBe(1);
+});
+
+test('Reload is locked while another request runs', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  await caller(page, ws)('pipeline_start', { spec: specFile('ctl', SPEC(2)) });
+  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
+  await expect(btn).toBeEnabled();
+  let release = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  await page.route('**/panels/action', async (route) => { await gate; await route.fulfill({ status: 409, body: 'pipeline ctl is paused, not running' }); });
+  await b.getByRole('button', { name: 'Pause pipeline ctl' }).click();
+  await expect(btn).toBeDisabled();
+  release();
+  await expect(page.locator('#toast')).toContainText('Could not pause');
+  await expect(btn).toBeEnabled();
 });
 
 test('a refused request shows the server text in a toast and leaves the control usable; the buttons are locked while it runs', async ({ page }) => {

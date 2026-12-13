@@ -151,7 +151,7 @@ test('pipeline queue and controls', async ({ page }) => {
   await act('pool', { pool: 1 });
   await expect(b.getByRole('button', { name: 'Pool: decrease' })).toBeDisabled();
   await shootPanels(page, 'controls-pool-min.png', 560);
-  await act('pool', { pool: 20 });
+  await act('pool', { pool: 50 }); // maxPool() is 50
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
   await shootPanels(page, 'controls-pool-max.png', 560);
   await act('pool', { pool: 3 });

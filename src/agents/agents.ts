@@ -1006,6 +1006,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         const pid = v.panelId.slice('pipeline:'.length);
         if (action === 'pause') return pipelines.pause(pid);
         if (action === 'resume') return pipelines.resume(pid);
+        if (action === 'reload') return pipelines.reloadSpec(pid);
         if (action === 'pool') return pipelines.setPool(pid, args?.pool);
         throw Object.assign(new Error(`unknown pipeline action "${action}"`), { status: 400 });
       });
