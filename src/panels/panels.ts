@@ -25,11 +25,12 @@ export function createPanels(emit: (type: string, data: object, persist?: object
       saved.set(p.panelId, json);
       emit('panel', panel, { data: logData });
     },
-    removePanel(panelId: string) {
+    // `persist: false`: the UI is told but the log is not (for a panel that is never logged, so there is nothing to forget on restore).
+    removePanel(panelId: string, o?: { persist?: boolean }) {
       saved.delete(panelId);
       if (!last.delete(panelId)) return;
       status.delete(panelId);
-      emit('panel_removed', { panelId });
+      emit('panel_removed', { panelId }, o?.persist === false ? null : undefined);
     },
     setPanelStatus(s: PanelStatus) {
       status.set(s.panelId, s);

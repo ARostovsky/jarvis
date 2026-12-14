@@ -69,3 +69,17 @@ test('watch_jobs and job-source-check refuse a metric source with a clear error'
   assert.deepEqual([c.ok, /metric source/.test(c.text)], [false, true]);
   void r;
 });
+
+test('usableSources: list_job_sources leaves metric sources out, list_metric_sources leaves job sources out', async () => {
+  const { usableSources } = await import('../../src/jobs/job-source-admin.ts');
+  const m = setup(), jr = join(m.r, 'src', 'j1');
+  mkdirSync(jr);
+  writeFileSync(join(jr, 'manifest.json'), JSON.stringify({ schema: 1, name: 'j1', description: 'd', command: ['node', 'j.mjs'] }));
+  writeFileSync(join(jr, 'j.mjs'), 'x');
+  m.registry.approve('m1', hashFolder(m.d).sha256);
+  m.registry.approve('j1', hashFolder(jr).sha256);
+  const list = jobSourceList(m.registry);
+  assert.deepEqual(usableSources(list, 'jobs').map((x) => x.name), ['j1']);
+  assert.deepEqual(usableSources(list, 'metrics').map((x) => x.name), ['m1']);
+  assert.deepEqual(usableSources(list, 'metrics', ['j1']), [], 'the workspace allow list applies');
+});

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMetrics, createMetricsHub, type SourceView } from '../../src/metrics/metrics.ts';
 import { createRegistry, hashFolder } from '../../src/jobs/job-sources.ts';
-import { readSamples, RETENTION_MS } from '../../src/metrics/metrics-store.ts';
+import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../src/metrics/metrics-store.ts';
 
 process.env.JARVIS_JOBS_MIN_POLL_S = '1';
 
@@ -171,4 +171,243 @@ test('JARVIS_METRICS=0 runs nothing', async () => {
   process.env.JARVIS_METRICS = '0';
   try { s.m.start(); await hub.tick(); } finally { delete process.env.JARVIS_METRICS; }
   assert.equal(f.runs(), 0);
+});
+
+function panelFixture(f: ReturnType<typeof fixture>, hub: ReturnType<typeof createMetricsHub>, allowed?: string[]) {
+  const calls: { p: any; logData: unknown }[] = [], removed: string[] = [], statuses: any[] = [];
+  const panels = { setPanel: (p: any, logData: unknown) => calls.push({ p, logData }), removePanel: (id: string) => removed.push(id), setPanelStatus: (s: any) => statuses.push(s) };
+  const file = join(f.r, 'ws', 'p', 'metrics-samples.jsonl');
+  const m = createMetrics({ hub, file, allowed: allowed ? () => allowed : undefined, now: f.clock.now, panels });
+  return { m, calls, removed, statuses, file, last: () => calls[calls.length - 1]?.p };
+}
+
+test('the panel has the decided shape, is never logged, and carries hist only for numbers', async () => {
+  const f = fixture(), hub = f.hub(), p = panelFixture(f, hub);
+  f.ctl({ metrics: [{ id: 'q', label: 'Queue', group: 'Load', value: 3, unit: 'req', range: [0, 10], default: false }, { id: 'v', label: 'Verdict', value: 'ok', state: 'ok', always: true }, { id: 'n', label: 'N', value: null }, { id: 'bogus', label: 'B', value: [1] }] });
+  p.m.start(); await hub.tick();
+  assert.ok(p.calls.length > 0 && p.calls.every((c) => c.logData === null), 'never written to the event log');
+  const d = p.last();
+  assert.deepEqual([d.panelId, d.kind, d.title, d.badge], ['metrics', 'metrics', 'Metrics', undefined]);
+  const [src] = d.data.sources;
+  assert.deepEqual([src.name, src.script, src.state, typeof src.at, src.err], ['m1', 'm.mjs', 'ok', 'number', undefined]);
+  const [q, v, n] = src.metrics;
+  assert.deepEqual(q, { id: 'q', label: 'Queue', group: 'Load', value: 3, unit: 'req', range: [0, 10], default: false, hist: [[src.at, 3]] });
+  assert.equal('hist' in v, false);
+  assert.equal('hist' in n, false);
+  assert.equal(p.statuses.at(-1).detail[0].source, 'm1');
+  assert.match(p.statuses.at(-1).detail[0].warnings[0], /value must be/);
+});
+
+test('hist is at most 60 points; the badge is a red cross for failed and a warning for stale; the panel goes away with the last source', async () => {
+  const f = fixture(), hub = f.hub(), p = panelFixture(f, hub, ['m1']);
+  p.m.start();
+  for (let i = 0; i < 100; i++) { f.ctl({ metrics: [{ id: 'a', label: 'A', value: i }] }); await hub.tick(); f.clock.add(10_000); }
+  const hist = p.last().data.sources[0].metrics[0].hist;
+  assert.ok(hist.length <= 60 && hist.length > 30);
+  assert.equal(hist.at(-1)[1], 99);
+  f.ctl({ mode: 'exit' }); await hub.tick();
+  assert.deepEqual(p.last().badge, { text: '✕1', level: 'error' });
+  assert.equal(p.statuses.at(-1).ok, false);
+  f.ctl({}); f.clock.add(60_000); await hub.tick();
+  assert.equal(p.last().badge, undefined);
+  f.clock.add(31_000); p.m.tick();
+  assert.deepEqual(p.last().badge, { text: '⚠', level: 'warn' });
+  // the source is rejected away: the panel is removed at the next tick
+  process.env.JARVIS_METRICS = '0';
+  try { p.m.tick(); f.clock.add(1_000); await hub.tick(); } finally { delete process.env.JARVIS_METRICS; }
+  assert.ok(p.removed.includes('metrics'));
+});
+
+test('restart restores the panel from the sample file before the first poll, stale', async () => {
+  const f = fixture(), hub = f.hub(), a = panelFixture(f, hub);
+  a.m.start(); await hub.tick(); a.m.stop(); hub.stop();
+  const hub2 = f.hub(), b = panelFixture(f, hub2);
+  f.clock.add(5_000);
+  b.m.start();
+  const [src] = b.last().data.sources;
+  assert.deepEqual([src.state, src.metrics[0].value, src.metrics[0].hist.length, b.last().badge?.text], ['stale', 1, 1, '⚠']);
+});
+
+test('changing the allow list resyncs: a newly allowed source is polled, a disallowed one leaves the panel', async () => {
+  const f = fixture(['m1', 'm2']), hub = f.hub();
+  let allowed = ['m1'];
+  const calls: any[] = [], removed: string[] = [];
+  const panels = { setPanel: (p: any) => calls.push(p), removePanel: (id: string) => removed.push(id), setPanelStatus() {} };
+  const m = createMetrics({ hub, file: join(f.r, 'ws', 'x', 's.jsonl'), allowed: () => allowed, now: f.clock.now, panels });
+  m.start(); await hub.tick();
+  assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m1']);
+  allowed = ['m1', 'm2']; await m.resync();
+  assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m1', 'm2']);
+  allowed = ['m2']; await m.resync();
+  assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m2']);
+  allowed = ['nope']; await m.resync();
+  assert.ok(removed.includes('metrics'));
+});
+
+test('JARVIS_JOBS=0 is a kill switch too: nothing runs and the panel goes away', async () => {
+  const f = fixture(), hub = f.hub(), p = panelFixture(f, hub);
+  process.env.JARVIS_JOBS = '0';
+  try { p.m.start(); await hub.tick(); } finally { delete process.env.JARVIS_JOBS; }
+  assert.equal(f.runs(), 0);
+  assert.ok(p.removed.includes('metrics'));
+  assert.equal(p.calls.length, 0);
+});
+
+test('a source disabled and enabled again while its poll runs is not started a second time', async () => {
+  const f = fixture();
+  let started = 0, release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const hub = createMetricsHub({ registry: f.registry, now: f.clock.now, timers: false, run: async () => { started++; await gate; return { ok: true, metrics: [{ id: 'up', label: 'Up', value: 1 }], warnings: [] }; } });
+  let allowed: string[] = ['m1'];
+  const m = createMetrics({ hub, file: join(f.r, 'ws', 'b', 's.jsonl'), allowed: () => allowed, now: f.clock.now });
+  m.start(); await settle();
+  assert.equal(started, 1);
+  allowed = []; await hub.tick();
+  allowed = ['m1']; const again = hub.tick(); await settle();
+  assert.equal(started, 1, 'the running poll is awaited, not repeated');
+  release(); await again;
+  assert.equal(started, 1);
+  assert.equal(one(m).state, 'ok');
+});
+
+test('a wall clock that steps back does not freeze the values or the schedule', async () => {
+  const f = fixture();
+  let mono = 5_000;
+  const hub = createMetricsHub({ registry: f.registry, now: f.clock.now, mono: () => mono, timers: false });
+  const s = f.sink(hub, 'a');
+  s.m.start();
+  f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 1 }] }); await hub.tick();
+  f.clock.add(-3600_000); mono += 10_000; // the wall clock jumps back an hour, ten real seconds pass
+  f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 2 }] }); await hub.tick();
+  assert.equal(f.runs(), 2, 'due by the monotonic clock');
+  assert.equal(one(s.m).metrics[0].value, 2);
+  assert.equal(one(s.m).state, 'ok');
+  mono += 10_000; f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 3 }] }); await hub.tick();
+  assert.equal(one(s.m).metrics[0].value, 3);
+  // a replay of the same result (a second sink joining) is still ignored
+  const b = f.sink(hub, 'b'); b.m.start(); await settle();
+  assert.equal(f.runs(), 3);
+  assert.equal(readSamples(b.file).length, 1);
+});
+
+test('a manifest that breaks after approval shows as stale with the error, not gone', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  s.m.start(); await hub.tick();
+  assert.equal(one(s.m).state, 'ok');
+  writeFileSync(join(f.r, 'src', 'm1', 'manifest.json'), '{ not json');
+  f.clock.add(10_000); await hub.tick();
+  const v = one(s.m);
+  assert.equal(v.state, 'stale');
+  assert.match(v.err!, /job source m1 is invalid/);
+  assert.equal(v.metrics[0].value, 1, 'the last good values stay');
+  assert.equal(f.runs(), 1);
+});
+
+test('idle cost: no timer and no folder hashing without a metric source; the folder list is cached and a rescan sees a new approval', async () => {
+  const f = fixture([]);
+  let lists = 0;
+  const reg = { ...f.registry, list: () => (lists++, f.registry.list()) } as typeof f.registry;
+  const hub = createMetricsHub({ registry: reg, now: f.clock.now, timers: true });
+  const s = f.sink(hub, 'a');
+  s.m.start(); await settle();
+  assert.equal(hub.armed(), false, 'no folder of kind metrics: no timer');
+  const base = lists;
+  for (let i = 0; i < 5; i++) { f.clock.add(5_000); await hub.tick(); }
+  assert.equal(lists, base, 'the list is cached for a minute');
+  // a source appears and is approved: the rescan polls it at once and starts the timer
+  const d = join(f.r, 'src', 'late');
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name: 'late', kind: 'metrics', description: 'late', command: [process.execPath, 'm.mjs'], pollS: 10, timeoutS: 5, env: { set: { CTL: join(f.r, 'ctl.json'), LOG: join(f.r, 'log.txt') } } }));
+  writeFileSync(join(d, 'm.mjs'), SCRIPT);
+  f.approve('late');
+  await hub.rescan();
+  assert.equal(f.runs(), 1);
+  assert.equal(hub.armed(), true);
+  hub.stop();
+  assert.equal(hub.armed(), false);
+  f.clock.add(61_000); // an expired cache lists again
+  const hub2 = createMetricsHub({ registry: reg, now: f.clock.now, timers: false });
+  const before = lists;
+  await hub2.tick(); await hub2.tick();
+  assert.equal(lists, before, 'no subscriber, no list');
+});
+
+test('a sample log whose last line has no newline does not swallow the next sample', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  mkdirSync(join(f.r, 'ws', 'a'), { recursive: true });
+  writeFileSync(s.file, JSON.stringify({ type: 'metrics_sample', at: f.clock.now() - 1000, source: 'm1', v: { up: 5 } })); // complete line, newline lost in a crash: nothing to prune, so only start() can fix it
+  s.m.start(); await hub.tick();
+  assert.deepEqual(readSamples(s.file).map((x) => x.v.up), [5, 1]);
+});
+
+test('the metrics panel never reaches the event log, not even its removal', async () => {
+  const { createPanels } = await import('../../src/panels/panels.ts');
+  const f = fixture(), hub = f.hub();
+  const logged: [string, object | null | undefined][] = [];
+  const panels = createPanels((type, _d, persist) => logged.push([type, persist]), new Map());
+  let allowed = ['m1'];
+  const m = createMetrics({ hub, file: join(f.r, 'ws', 'l', 's.jsonl'), allowed: () => allowed, now: f.clock.now, panels });
+  m.start(); await hub.tick();
+  allowed = []; await m.resync();
+  assert.ok(logged.some(([t]) => t === 'panel_removed'), 'the UI is told');
+  assert.ok(logged.filter(([t]) => t !== 'panel_status').every(([, persist]) => persist === null), 'but nothing is persisted');
+});
+
+test('history of a source with 200 metrics: one pass over the samples, bounded memory, restart still gives hist', async () => {
+  // one pass: the samples are read once each, however many metrics they hold
+  const metrics = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, label: `M${i}`, value: i }));
+  let reads = 0;
+  const samples = Array.from({ length: 50 }, (_, i) => { const s = toSample('x', i, metrics); const v = s.v; Object.defineProperty(s, 'v', { get: () => (reads++, v) }); return s; });
+  assert.equal(seriesAll(samples).size, 200);
+  assert.equal(reads, 50);
+
+  const f = fixture(), clock = f.clock;
+  let n = 0;
+  const hub = createMetricsHub({ registry: f.registry, now: clock.now, timers: false, run: async () => ({ ok: true, metrics: metrics.map((m) => ({ ...m, value: n })), warnings: [] }) });
+  const p = panelFixture(f, hub, ['m1']);
+  p.m.start();
+  for (n = 1; n <= MEM_CAP + 50; n++) { await hub.tick(); clock.add(10_000); }
+  assert.ok(p.m.samples().length <= MEM_CAP, `${p.m.samples().length} samples in memory`);
+  const mt = p.last().data.sources[0].metrics;
+  assert.equal(mt.length, 200);
+  assert.equal(mt[7].hist.at(-1)[1], MEM_CAP + 50);
+  assert.ok(mt[7].hist.length <= 60);
+  const file = readSamples(p.file);
+  assert.equal(file.length, MEM_CAP + 50, 'the file keeps every sample');
+  p.m.stop(); hub.stop();
+  const p2 = panelFixture(f, f.hub());
+  p2.m.start();
+  assert.ok(p2.m.samples().length <= MEM_CAP);
+  assert.equal(p2.last().data.sources[0].metrics[7].hist.at(-1)[1], MEM_CAP + 50);
+});
+
+test('a timer set for the next relist is moved up when a source becomes wanted, so its first interval is not missed', async () => {
+  const f = fixture();
+  let allowed: string[] = [];
+  const hub = createMetricsHub({ registry: f.registry, now: f.clock.now, timers: true });
+  const m = createMetrics({ hub, file: join(f.r, 'ws', 't', 's.jsonl'), allowed: () => allowed, now: f.clock.now });
+  m.start(); await settle();
+  assert.ok(hub.dueIn()! > 50_000, 'nothing is wanted: the timer waits for the relist');
+  allowed = ['m1']; await m.resync();
+  assert.equal(f.runs(), 1);
+  assert.ok(hub.dueIn()! <= 10_000, `the timer follows the poll interval, not the relist (${hub.dueIn()})`);
+  hub.stop(); m.stop();
+});
+
+test('a source whose folder is removed drops out at the next poll, not after the minute the folder list is trusted', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  s.m.start(); await hub.tick();
+  assert.equal(s.m.views().length, 1);
+  rmSync(join(f.r, 'src', 'm1'), { recursive: true });
+  f.clock.add(10_000); await hub.tick();
+  assert.deepEqual(s.m.views(), []);
+  assert.deepEqual(hub.polling(), []);
+});
+
+test('a rescan with no subscriber or with the metrics off ends (the stale list mark is looked at once)', async () => {
+  const f = fixture(), hub = f.hub();
+  await hub.rescan();
+  process.env.JARVIS_METRICS = '0';
+  try { const s = f.sink(hub, 'a'); s.m.start(); await hub.rescan(); } finally { delete process.env.JARVIS_METRICS; }
+  assert.deepEqual(hub.polling(), []);
 });

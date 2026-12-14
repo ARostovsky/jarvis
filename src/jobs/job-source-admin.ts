@@ -16,6 +16,9 @@ export function jobSourceList(reg: Registry) {
   }));
 }
 
+// The approved sources of one kind a workspace may use (`allowed` unset = all approved): what list_job_sources and list_metric_sources show.
+export const usableSources = (list: ReturnType<typeof jobSourceList>, kind: 'jobs' | 'metrics', allowed?: string[]) => list.filter((p) => p.kind === kind && p.status === 'approved' && (!allowed || allowed.includes(p.name)));
+
 // Texts for the card: the staged copy of that hash, or the installed folder when it has exactly that hash. 409 when neither matches.
 // At most 400 lines and 64 KB per file; `truncated` says so. A file with a NUL byte is not shown.
 export function jobSourceFiles(reg: Registry, name: string, hash: string) {

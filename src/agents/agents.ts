@@ -29,7 +29,8 @@ import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from '../jo
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey } from './connections.ts';
-import { HASH_RE, jobSourceDetails, jobSourceFiles, jobSourceList, jobSourceScreenshot } from '../jobs/job-source-admin.ts';
+import { createMetrics, createMetricsHub, type MetricsHub } from '../metrics/metrics.ts';
+import { HASH_RE, jobSourceDetails, jobSourceFiles, jobSourceList, jobSourceScreenshot, usableSources } from '../jobs/job-source-admin.ts';
 
 // Tests only: JARVIS_FAKE_SDK names a module whose query() stands in for the SDK's (e2e/fake-sdk.ts), so e2e runs need no API.
 const query: typeof sdkQuery = process.env.JARVIS_FAKE_SDK ? (await import(resolve(process.env.JARVIS_FAKE_SDK))).query : sdkQuery;
@@ -1907,7 +1908,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Jobs tools: arbiter only (see jarvisTools). Errors are thrown with a one-line reason the arbiter reads.
   const jobsTools = () => [
     tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids.', {}, async () => {
-      const ok_ = jobSourceList(registry()).filter((p) => p.kind === 'jobs' && p.status === 'approved' && (!meta.jobSources || meta.jobSources.includes(p.name)));
+      const ok_ = usableSources(jobSourceList(registry()), 'jobs', meta.jobSources);
       return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }) })) : 'no approved job source is enabled for this workspace');
     }),
     tool('watch_jobs', 'Put jobs on the jobs panel and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[jobs]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed job source and for ids its idPattern does not accept.', {
@@ -2154,6 +2155,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (still.length) throw new Error(`agents are still working or waiting for you: ${still.join(', ')}. Stop them first.`);
     closed = true;
     jobs.stop();
+    metrics.stop();
     openItems?.stop();
     // shortcut: aborts at once, so the spend of a turn still being interrupted is lost; wait for its result if archiving mid-stop matters
     for (const [id, s] of [...sessions]) kill(id, s);
@@ -2171,6 +2173,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // Half-detached: put back what was already moved so the workspace stays usable, then report.
       closed = false;
       if (jobs.hasWork()) jobs.start();
+      metrics.start();
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
@@ -2242,6 +2245,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
   });
   if (jobs.hasWork()) jobs.start();
+  // Metric sources: one hub for the server polls them, this sink keeps the values and the samples of this workspace. The panel is never logged: it is rebuilt from the sample file.
+  const metrics = createMetrics({ hub: metricsHub(), file: join(dir, 'metrics-samples.jsonl'), allowed: () => meta.jobSources, panels, timers: true });
+  metrics.start();
   pipelines.syncChecks(); // the check rows of the restored items (they are not restored from the panel)
   publishPipelines(); // the panels of the restored pipelines
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
@@ -2292,6 +2298,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     summary,
     panels,
     jobs,
+    metrics,
     syncOpenItems,
     refreshOpenItems: () => openItems?.refresh(),
     // Folders chat file paths resolve against, in order: the repo, the notes folder of this workspace, the notes root, the agents' worktrees.
@@ -2506,6 +2513,8 @@ export function setWorkspaceNotes(id: string, notes?: string) {
 // ---- job sources: one registry for the whole server, approval glue ----
 let registryOf: Registry | undefined;
 const registry = () => (registryOf ??= createRegistry({ data: DATA, locations: jobSourceLocations }));
+let hubOf: MetricsHub | undefined;
+const metricsHub = () => (hubOf ??= createMetricsHub({ registry: registry(), timers: true }));
 let archivedFolders: { at: number; notes: string[]; projects: string[] } | undefined;
 // Where a job source must not live or run: the notes and project folders of every live and archived workspace (archived ones are re-read at most once a minute).
 function jobSourceLocations(): Locations {
@@ -2542,13 +2551,15 @@ export function approveJobSource(name: string, hash: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw new Error('bad name or hash');
   let rec;
   try { rec = registry().approve(name, hash); } catch (e) { throw stale(e); }
-  decided(name, hash, true, `[job sources] The user approved job source ${name}. It is ready: call list_job_sources, then watch_jobs for the jobs in flight, and record it in the notes.`);
+  void hubOf?.rescan(); // a metric source starts polling now
+  decided(name, hash, true, approvedNote(name, registry().info(name).manifest?.kind ?? 'jobs'));
   return { name, hash, approvedAt: rec.approvedAt };
 }
 export function rejectJobSource(name: string, hash: string, reason?: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw new Error('bad name or hash');
   const why = reason?.trim().slice(0, 500);
   registry().reject(name, hash);
+  void hubOf?.rescan();
   decided(name, hash, false, `[job sources] The user rejected job source ${name}${why ? `, reason (the user's words): ${why.replace(/\s+/g, ' ')}` : ''}. Do not propose it again unchanged.`, why);
 }
 // Empty or no list = all approved job sources.
@@ -2559,6 +2570,7 @@ export function setWorkspaceJobSources(id: string, list?: unknown) {
   if (names.some((n) => !NAME_RE.test(n))) throw new Error('bad job source name');
   if (names.length) w.meta.jobSources = names; else delete w.meta.jobSources;
   saveRegistry();
+  void w.metrics.resync(); // a metric source may now be allowed or not here
 }
 
 // Archiving never deletes: see detach(). The folder moves to archive/<id> and can be restored.
