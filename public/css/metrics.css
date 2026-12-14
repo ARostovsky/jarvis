@@ -4,6 +4,7 @@
 }
 .ms-list {
   padding: 6px 10px 8px;
+  container-type: inline-size;
 }
 .ms {
   --e: var(--cyan);
@@ -257,6 +258,81 @@
 }
 .no-spark .ms .ft {
   grid-template-columns: 1fr;
+}
+/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); headers, notes and the footer span the full width. */
+@container (min-width: 600px) {
+  .ms {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px;
+    align-items: stretch;
+  }
+  .ms > .ms-h,
+  .ms > .ms-err,
+  .ms > .ms-empty,
+  .ms > .grp,
+  .ms > .ft {
+    grid-column: 1 / -1;
+  }
+  .ms > .ms-h + .grp,
+  .ms > .grp {
+    margin: 6px 0 0;
+  }
+  .ms .mt,
+  .ms .ms-h + .mt,
+  .ms .grp + .mt,
+  .ms .ms-err + .mt {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'lb vl' 'sp sp';
+    row-gap: 6px;
+    margin: 0;
+    padding: 8px 10px 9px;
+    border: 1px solid rgba(79, 216, 255, .14);
+    border-left: 2px solid rgba(79, 216, 255, .4);
+    background: linear-gradient(180deg, rgba(79, 216, 255, .05), rgba(79, 216, 255, 0));
+  }
+  .ms .mt:has(.vl.warn) {
+    border-left-color: var(--amber);
+  }
+  .ms .mt:has(.vl.bad) {
+    border-left-color: var(--red);
+  }
+  .ms .lb {
+    grid-area: lb;
+    font-size: 13px;
+  }
+  .ms .vl {
+    grid-area: vl;
+  }
+  .ms .sp {
+    grid-area: sp;
+    height: 30px;
+    margin-right: 3px;
+  }
+  .ms .sp:empty {
+    display: none;
+  }
+  .ms .txt {
+    grid-area: sp;
+    text-align: left;
+  }
+  .ms .mt:has(> .sp:empty) {
+    grid-template-areas: 'lb vl';
+  }
+  .no-spark .ms .mt {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'lb vl';
+  }
+  .no-spark .ms .txt {
+    grid-area: auto;
+    grid-column: 1 / -1;
+  }
+  .ms .ft {
+    grid-template-columns: 1fr auto;
+  }
+  .ms .ft .ax {
+    display: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .st-ok .sp .dot {

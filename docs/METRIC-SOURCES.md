@@ -56,6 +56,8 @@ Numbers get a graph (at most 60 points: the newest 30 raw, older ones averaged),
 
 One card per source with its state edge, script name and time of the last good poll; groups; a value with a graph per number, a chip per text. **Graphs** hides all graphs. The dots button in the header (with the count of hidden metrics) and the `N of M shown` link of a card open a filter: tick groups or single metrics, search by label, **Show all**, **Reset to defaults**. Only differences from the script defaults are stored, per workspace, in the browser (`localStorage` key `jarvis.metrics.<workspace>.metrics`). `always` metrics cannot be hidden.
 
+In a wide panel the metrics of a card lay out as a grid of tiles (label and value on top, graph under them); a narrow panel shows one column.
+
 ![The Metrics panel with two sources: a kubernetes cluster (nodes, pods, resources) and a web service (traffic, latency, health), each value with a graph of its history](screenshots/metrics-panel.png)
 
 The filter of one card (the `N of M shown` link) lists the groups and metrics of that source; the dots button in the header does the same for all sources:
