@@ -466,7 +466,8 @@ test('a workspace created later shows the full history of a source at once', asy
 
 test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per workspace over a reload, Reset order in the dots menu undoes it', async ({ page }) => {
   const a = fakeMetricSource(), b = fakeMetricSource();
-  a.set(METRICS); b.set([{ id: 'x', label: 'Alpha', value: 1 }]);
+  const drag = METRICS.map((m) => (m.id === 'cfree' ? { ...m, state: 'bad' } : m)); // a state tile takes part in the drag
+  a.set(drag); b.set([{ id: 'x', label: 'Alpha', value: 1 }]);
   await page.setViewportSize({ width: 1400, height: 1800 }); // both cards on screen: no scroll between a hover and the press
   const { ws } = await metricsWorkspace(page, a);
   await b.approve(page);
@@ -497,6 +498,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   // a tile of the single column: the last one goes first, even over the former group border
   const tile = (l: string) => metricCard(page, a.name).locator('.mt', { hasText: l });
   await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
+  await expect(tile('Cache free')).toHaveClass(/lv-bad/);
   await tile('Cache free').hover();
   await page.mouse.down();
   await overUntil(tile('Running'), /mo-before/, 60);
@@ -520,7 +522,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   expect((await labels())[0]).toBe('Running');
 
   // a poll while dragging does not drop the tile; the new value shows after the drop
-  a.set(METRICS.map((m) => (m.id === 'queued' ? { ...m, value: 8 } : m)));
+  a.set(drag.map((m) => (m.id === 'queued' ? { ...m, value: 8 } : m)));
   await tile('Queued').hover();
   await page.mouse.down();
   await tile('Reason').hover({ position: { x: 60, y: 3 } });
@@ -585,4 +587,38 @@ test('with group headers on a tile moves only inside its group: a drop into anot
   await page.keyboard.press('Alt+ArrowUp'); // inside Cache: moves
   await expect.poll(labels).toEqual(['Queued', 'Running', ...base.slice(2, 5), 'Cache free', 'Cache used']);
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+});
+
+test('a state on a number gives the tile a level class and a level in its name; no state is neutral; a stale card shows none; text chips are unchanged', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set([
+    { id: 'a', label: 'Alpha', value: 10, state: 'ok' },
+    { id: 'b', label: 'Beta', value: 78, unit: '%', state: 'warn' },
+    { id: 'c', label: 'Gamma', value: 6.2, state: 'bad' },
+    { id: 'd', label: 'Delta', value: 12 },
+    { id: 'e', label: 'Epsilon', value: 'up', state: 'ok' },
+  ]);
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), row = (l: string) => card.locator('.mt', { hasText: l });
+  await expect(row('Alpha')).toHaveClass(/lv-ok/);
+  await expect(row('Alpha')).toHaveAttribute('aria-label', /, ok$/);
+  await expect(row('Beta')).toHaveClass(/lv-warn/);
+  await expect(row('Beta')).toHaveAttribute('aria-label', /, warn$/);
+  await expect(row('Beta')).toHaveAttribute('title', /\(warn\)/);
+  await expect(row('Beta').locator('.vl')).toHaveClass(/warn/);
+  await expect(row('Gamma')).toHaveClass(/lv-bad/);
+  await expect(row('Gamma')).toHaveAttribute('aria-label', /, crit$/);
+  await expect(card.locator('.bd')).toHaveCount(0); // no visible badge
+  await expect(row('Delta')).not.toHaveClass(/lv-/);
+  await expect(row('Delta')).not.toHaveAttribute('aria-label', /.*/);
+  await expect(row('Epsilon')).not.toHaveClass(/lv-/);
+  await expect(row('Epsilon').locator('.chip')).toHaveClass(/ok/);
+  // Graphs off: the level stays
+  await page.evaluate(() => document.body.classList.add('no-spark'));
+  await expect(row('Gamma')).toHaveClass(/lv-bad/);
+  // a failed poll dims the card and drops the levels
+  src.mode('exit');
+  await expect(card).toHaveClass(/st-(failed|stale)/, { timeout: 20_000 });
+  await expect(card.locator('.mt[role=group]')).toHaveCount(0);
+  await expect(card.locator('[class*="lv-"]')).toHaveCount(0);
 });

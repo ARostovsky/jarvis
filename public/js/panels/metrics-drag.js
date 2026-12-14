@@ -13,6 +13,13 @@ export function dragItem({ kind, box, grab, key, scope, group, label, shown, sav
   // tiles of a wide card sit in a grid: the half is left/right there, top/bottom in a single column
   const after = (ev) => { const r = box.getBoundingClientRect(); return kind === 'm' && getComputedStyle(box.parentElement).display === 'grid' ? ev.clientX > r.left + r.width / 2 : ev.clientY > r.top + r.height / 2; };
   grab.draggable = true;
+  // a poll that redraws between the press and dragstart would drop the pressed element and the drag would never start: hold the redraws from the press (pdrag is set for real at dragstart)
+  grab.addEventListener('pointerdown', (ev) => {
+    if (ev.button || pdrag) return;
+    const hold = {};
+    setPdrag(hold);
+    document.addEventListener('pointerup', () => { if (pdrag === hold) { setPdrag(null); ctx.rerender(); } }, { once: true });
+  });
   grab.ondragstart = (ev) => {
     ev.stopPropagation();
     setPdrag({ mo: true, kind, key, scope, group, panelId: ctx.panelId });

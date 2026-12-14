@@ -207,6 +207,28 @@
   border-color: var(--red);
   background: rgba(255, 90, 90, .1);
 }
+/* numeric metric with a state from the script: number and sparkline in the level colour, a bar on the tile in a wide panel (CRIT also tints the tile); only on a fresh card */
+.ms .mt.lv-ok {
+  --lv: var(--ok);
+  --lv-tint: transparent;
+}
+.ms .mt.lv-warn {
+  --lv: var(--amber);
+  --lv-tint: transparent;
+}
+.ms .mt.lv-bad {
+  --lv: var(--red);
+  --lv-tint: rgba(255, 90, 90, .12);
+}
+.ms .mt[class*='lv-'] {
+  --sp: var(--lv);
+}
+.ms .mt[class*='lv-'] .vl {
+  color: var(--lv);
+}
+.ms .mt.lv-bad .vl {
+  text-shadow: 0 0 10px rgba(255, 90, 90, .45);
+}
 /* a card that is not fresh: values dimmed, sparklines in the state colour */
 .st-stale .vl,
 .st-failed .vl {
@@ -396,11 +418,28 @@
   .ms .mt.mo-after::after {
     right: -5px;
   }
-  .ms .mt:has(.vl.warn) {
+  .ms .mt:not([class*='lv-']):has(.vl.warn) {
     border-left-color: var(--amber);
   }
-  .ms .mt:has(.vl.bad) {
+  .ms .mt:not([class*='lv-']):has(.vl.bad) {
     border-left-color: var(--red);
+  }
+  .ms .mt[class*='lv-'],
+  .ms .ms-h + .mt[class*='lv-'],
+  .ms .grp + .mt[class*='lv-'],
+  .ms .ms-err + .mt[class*='lv-'] {
+    border-left-color: rgba(79, 216, 255, .14);
+    background: var(--lv-tint);
+  }
+  .ms .mt[class*='lv-']::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: -1px;
+    bottom: -1px;
+    width: 4px;
+    background: var(--lv);
+    box-shadow: 0 0 6px var(--lv);
   }
   .ms .lb {
     grid-area: lb;

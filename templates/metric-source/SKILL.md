@@ -33,7 +33,7 @@ A metric source is a folder with `manifest.json` and a small program, installed 
 | metric `value` | a finite number, a text (max 200; max 1000 with `text: true`), or `null` for "no value now". Anything else becomes `null` with a warning |
 | metric `group` | optional text, max 60: the section header on the card |
 | metric `unit` | optional text, max 16 (`%`, `ms`, `req/s`): shown after the number |
-| metric `state` | optional `ok`, `warn` or `bad`: colors a text value as a chip. Others are dropped |
+| metric `state` | optional `ok`, `warn` or `bad`: colors a text value as a chip, and a number as a tile (accent bar, colored number and graph; `bad` is red and tints the tile). Compute it in the script from your own thresholds; no `state` stays neutral. Others are dropped |
 | metric `range` | optional `[min, max]`, finite, min below max: the scale of the graph. Without it the graph scales to the history |
 | metric `text` | `true`: a text value is a sentence shown as plain text, not a chip |
 | metric `default` | `false`: hidden until the user shows it (secondary metrics) |
@@ -80,6 +80,7 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>` (no ids
   Good: `CPU`. Bad: `CPU usage, busiest core (alert above 80%)`.
 - One scrape per poll. If the program needs two readings to compute a rate, keep the last reading in a file outside the folder (`$XDG_CACHE_HOME/<name>/state.json`; the folder is hashed and read-only for the approval). The server runs one process per source at a time, so the state file has one writer.
 - Print `null` for a metric you could not read this time, not `0`: `0` is a value and draws a false drop.
+- A number that has a healthy range carries a `state` computed by the script, e.g. `cpu=34; state=ok; [ "$cpu" -ge 70 ] && state=warn; [ "$cpu" -ge 90 ] && state=bad`. Leave it out when there is no threshold.
 - Texts that are verdicts are short (`ok`, `hold`, `back-off`) and carry a `state`; a sentence is a text with `text: true`.
 - Logs and progress bars on stdout break the JSON. Send them to stderr, or print nothing.
 - `"command": ["check.sh"]` without the exec bit fails with `spawn ... EACCES`. Use `["sh", "x.sh"]` or `["python3", "x.py"]`.

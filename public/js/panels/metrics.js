@@ -25,15 +25,23 @@ function sparkBox(m) {
   box.append(s, dot);
   return box;
 }
-function row(m) {
+// The level word for the title and the screen reader: the colour is the only visible signal.
+const LEVEL = { ok: 'ok', warn: 'warn', bad: 'crit' };
+// st: the card state; a card that is not fresh shows no level on its numbers.
+function row(m, st = 'ok') {
   const r = h('div', 'mt'), v = m.value, state = ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
   r.append(h('span', 'lb', String(m.label ?? m.id)));
   if (typeof v === 'string' && m.text) r.append(h('span', 'txt', v));
   else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', `chip ${state || 'none'}`, v)));
-  else if (typeof v === 'number' && Number.isFinite(v)) r.append(sparkBox(m), h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
-  else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
+  else if (typeof v === 'number' && Number.isFinite(v)) {
+    if (state && st === 'ok') r.classList.add(`lv-${state}`);
+    r.append(sparkBox(m));
+    r.append(h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
+  } else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
   const shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
-  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
+  const level = r.className.includes('lv-') ? LEVEL[state] : '';
+  if (level) { r.setAttribute('role', 'group'); r.setAttribute('aria-label', `${m.label ?? m.id}: ${shown}, ${level}`); }
+  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${level ? ` (${level})` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
   return r;
 }
 // The line under the card title: why the values are not fresh.
@@ -57,7 +65,7 @@ function card(s, graphs, over, foot, groups, ctx, names) {
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
   const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order, a move stays inside its group
   const tile = (m) => {
-    const r = row(m), g = groups ? m.group || '' : undefined;
+    const r = row(m, st), g = groups ? m.group || '' : undefined;
     r.prepend(dragItem({ kind: 'm', box: r, grab: r, key: m.id, scope: s.name, group: g, label: String(m.label ?? m.id), shown: () => (groups ? vis.filter((x) => (x.group || '') === g).map((x) => x.id) : flat), saved, full: groups ? full : undefined, save: (ids) => { orderSave(withOrder(orderLoad(), 'm', s.name, ids)); ctx.rerender(); }, ctx }));
     return r;
   };

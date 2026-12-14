@@ -44,13 +44,22 @@ One JSON object on stdout, exit code 0; a non-zero exit fails the poll and the l
 | `label` | required text, max 80 |
 | `value` | finite number, text (max 200; 1000 with `text: true`) or `null`; anything else becomes `null` |
 | `group`, `unit` | optional text, max 60 and 16 |
-| `state` | `ok`, `warn` or `bad`: colors a text value |
+| `state` | `ok`, `warn` or `bad`: colors a text value as a chip, and a number as a tile (see below). The script decides the level from its own thresholds |
 | `range` | `[min, max]`: scale of the graph (default: min and max of the history) |
 | `text` | `true`: a text value is shown as plain text, not a chip |
 | `default` | `false`: hidden until the user shows it |
 | `always` | `true`: the user cannot hide it |
 
 Numbers get a graph (at most 60 points: the newest 30 raw, older ones averaged), texts and `null` do not. A bad field is dropped or nulled with a warning (the panel status holds the warnings), unknown fields are ignored. Keep it free of secrets: it is shown and kept for 24 hours.
+
+## Levels on numbers
+
+A number with `state` gets a colored accent bar on its tile, a colored number and sparkline: `ok` green, `warn` amber, `bad` red (only `bad` also tints the tile). Color is the only visible signal; the level (`ok`, `warn`, `crit`) is in the tooltip and the accessible name. A number without `state` stays neutral, and a failed or stale card shows no levels. The script applies its own thresholds:
+
+```sh
+cpu=34; state=ok; [ "$cpu" -ge 70 ] && state=warn; [ "$cpu" -ge 90 ] && state=bad
+printf '{"schema":1,"metrics":[{"id":"cpu","label":"CPU","value":%s,"unit":"%%","state":"%s"}]}' "$cpu" "$state"
+```
 
 ## The panel
 
