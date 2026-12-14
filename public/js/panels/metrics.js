@@ -1,7 +1,7 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
-import { mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
-import { agoText, fmtNum, groupsOf, spanLabel, spark, visibleOf } from './metrics-model.js';
+import { hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
+import { agoText, fmtNum, groupsOf, shownSources, spanLabel, spark, visibleOf } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
@@ -45,7 +45,8 @@ function card(s, graphs, over, foot) {
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
-  c.append(h('div', 'ms-h', h('span', 'ms-name', s.name), h('span', 'ms-script', s.script ? String(s.script) : ''), live && h('span', 'ms-time', clock.format(s.at), ago)));
+  const nm = h('span', 'ms-name', s.name); if (s.script) nm.title = String(s.script); // the script file is only a tooltip
+  c.append(h('div', 'ms-h', nm, live && h('span', 'ms-time', clock.format(s.at), ago)));
   const n = note(s, st);
   if (n) c.append(h('div', 'ms-err', n));
   if (!vis.length) c.append(h('div', 'ms-empty', 'No metric shown'));
@@ -63,19 +64,19 @@ setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEa
 export const metrics = {
   rank: 12,
   summary(data) {
-    const s = sources(data), failed = s.filter((x) => x.state === 'failed').length, stale = s.filter((x) => x.state === 'stale').length;
+    const s = shownSources(sources(data), hiddenSrc()), failed = s.filter((x) => x.state === 'failed').length, stale = s.filter((x) => x.state === 'stale').length;
     return [failed && `${failed} failed`, stale && `${stale} stale`, `${s.length} source${s.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   },
   buttons(data, status, act, ctx) {
     const on = ctx.ui.graphs !== false, b = pnBtn('Graphs', () => { ctx.setUi({ graphs: on ? false : undefined }); ctx.rerender(); });
     b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
-    return [b, mfButton(ctx.panelId, sources(data), ctx)];
+    return [b, mfButton(ctx.panelId, shownSources(sources(data), hiddenSrc()), ctx)];
   },
-  deps: (data, id) => ovRaw(id), // the filter overrides are part of the redraw signature
+  deps: (data, id) => ovRaw(id) + hiddenRaw(), // the filter overrides and the hidden sources are part of the redraw signature
   after: mpopSync,
   render(el, data, status, act, ctx) {
     mfTrack(ctx);
-    const graphs = ctx.ui.graphs !== false, all = sources(data), over = ovLoad(ctx.panelId), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    const graphs = ctx.ui.graphs !== false, all = shownSources(sources(data), hiddenSrc()), over = ovLoad(ctx.panelId), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all)));
     el.append(list);
   },

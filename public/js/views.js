@@ -1,4 +1,6 @@
 import { renderPanels } from './panels/body.js';
+import { hiddenSrc, setSrcHidden } from './panels/metrics-filter.js';
+import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
@@ -52,10 +54,18 @@ function renderViewMenu() {
   const setDefault = id === ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: same ? '✓ DEFAULT FOR ALL WORKSPACES' : 'USE AS DEFAULT FOR ALL WORKSPACES', disabled: same, style: `border:1px solid var(--line);padding:4px 10px;margin-top:6px;${same ? 'opacity:.5' : ''}`, onclick: () => { saveJson(VIEW_DEFAULT, Object.fromEntries(VIEW.map(([k]) => [k, shown(id, k)]))); renderViewMenu(); } })]
     : [];
-  const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].map((p) => {
+  const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].flatMap((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
-    return h('label', '', c, p.panel.title);
+    const lab = h('label', '', c, p.panel.title);
+    if (p.panel.panelId !== METRICS_PANEL || c.checked === false) return [lab];
+    const hid = hiddenSrc(), names = (Array.isArray(p.panel.data?.sources) ? p.panel.data.sources : []).map((s) => s?.name).filter((n) => typeof n === 'string');
+    return [lab, ...names.map((n) => { // one box per source, for this workspace only
+      const b = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !hid.includes(n) });
+      b.onchange = () => { setSrcHidden(n, !b.checked); renderPanels(); renderViewMenu(); };
+      const l = h('label', '', b, n); l.style.paddingLeft = '18px'; l.dataset.src = n;
+      return l;
+    })];
   })] : [];
   if (pr.length) pr[0].style.cssText = 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0';
   $('viewMenu').replaceChildren(head, ...rows, ...pr, ...reset, ...setDefault);
