@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, existsSync, readlinkSync, symlinkSync, copyFileSync, appendFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, existsSync, readlinkSync, symlinkSync, copyFileSync, cpSync, appendFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,6 +62,30 @@ test('package.sh builds tarball, install.sh and a SHA256SUMS that checks out', (
     assert.ok(list.includes(`${top}/${need}`), `missing ${need}`);
   for (const bad of ['node_modules', '.git/', '/test/', '/e2e/', '/.github/'])
     assert.ok(!list.some((l) => l.includes(bad)), `unexpected ${bad}`);
+});
+
+test('the real npm ci installs the dependencies of a tiny fixture release into the version dir', { timeout: 120_000 }, () => {
+  // No stub here: a fixture release (one dependency, a lockfile, a vendored local package) goes through install.sh and the real npm, with no registry download.
+  const dir = mkdtempSync(join(root, 'real-npm-'));
+  try {
+    const rel = join(dir, 'release');
+    const top = join(dir, 'jarvis-9.9.7');
+    mkdirSync(rel);
+    cpSync(join(repo, 'test', 'fixtures', 'installer-npm'), top, { recursive: true });
+    writeFileSync(join(top, 'VERSION'), '9.9.7\n');
+    const tgz = 'jarvis-v9.9.7.tar.gz';
+    execFileSync('tar', ['-czf', join(rel, tgz), '-C', dir, 'jarvis-9.9.7']);
+    execFileSync('sh', ['-c', `sha256sum ${tgz} > SHA256SUMS`], { cwd: rel });
+    const prefix = join(dir, 'prefix');
+    const r = install(home(), [], { JARVIS_PREFIX: prefix, JARVIS_BASE_URL: `file://${rel}`, PATH: process.env.PATH, npm_config_offline: 'true' });
+    assert.equal(r.status, 0, out(r));
+    const dep = join(prefix, '9.9.7', 'node_modules', 'tiny');
+    assert.ok(existsSync(join(dep, 'index.js')), 'dependency installed in the version dir');
+    assert.equal(execFileSync('node', ['-p', `require(${JSON.stringify(dep)})`], { encoding: 'utf8' }).trim(), 'tiny-ok');
+    assert.ok(existsSync(join(prefix, '9.9.7', '.installed')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('install, status, start, re-run and a new version', { timeout: 300_000 }, async () => {
