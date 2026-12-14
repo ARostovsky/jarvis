@@ -56,6 +56,45 @@ export const groupsOf = (metrics) => {
   return [...by];
 };
 
+// ---- order ----
+// The user's order is kept per workspace as ids only: { s: [source names], m: { "<source>": [metric ids] } }. Storage junk reads as no order.
+export function readOrder(raw) {
+  let o = null;
+  try { o = JSON.parse(raw); } catch {}
+  const ids = (a) => (Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === 'string'))] : []);
+  const m = o?.m && typeof o.m === 'object' && !Array.isArray(o.m) ? Object.fromEntries(Object.entries(o.m).map(([k, v]) => [k, ids(v)]).filter(([, v]) => v.length)) : {};
+  return { s: ids(o?.s), m };
+}
+// The saved ids of one source: own keys only, a source may be named `constructor` or `toString`.
+export const metricIds = (o, src) => (Object.hasOwn(o.m, src) ? o.m[src] : []);
+export const orderEmpty = (o) => !o.s.length && !Object.keys(o.m).length;
+// The items in the saved order: those whose key is saved first (in saved order), the others after them in their own order. Saved ids that match no item are ignored.
+export function applyOrder(items, ids, key) {
+  const rank = new Map(ids.map((k, i) => [k, i]));
+  return [...items.filter((x) => rank.has(key(x))).sort((a, b) => rank.get(key(a)) - rank.get(key(b))), ...items.filter((x) => !rank.has(key(x)))];
+}
+// The new saved list after `from` moved before or after `to`, both in `shown` (the ids on screen, in order). Saved ids that are not on screen (hidden sources or metrics) keep their place behind the shown ones. null when nothing moves.
+export function reorder(shown, saved, from, to, after) {
+  if (from === to || !shown.includes(from) || !shown.includes(to)) return null;
+  const moved = shown.filter((k) => k !== from);
+  moved.splice(moved.indexOf(to) + (after ? 1 : 0), 0, from);
+  return [...moved, ...saved.filter((k) => !moved.includes(k))];
+}
+// `moved` is a new order of `subset` (ids that sit among the others of `all`): put them back into the slots the subset had, so every other id keeps its place.
+export function inSlots(all, subset, moved) {
+  const it = moved.values(), set = new Set(subset);
+  return all.map((k) => (set.has(k) ? it.next().value : k));
+}
+// One step of the keyboard: `id` one place up (-1) or down (1) the shown list; null at the edge.
+export function nudge(shown, saved, id, dir) {
+  const i = shown.indexOf(id), to = shown[i + dir];
+  return i < 0 || to === undefined ? null : reorder(shown, saved, id, to, dir > 0);
+}
+// kind 's': the order of the sources, 'm': the metrics of source `src`.
+export const withOrder = (o, kind, src, ids) => (kind === 's' ? { ...o, s: ids } : { ...o, m: { ...o.m, [src]: ids } });
+// No source: forget the whole order; with one: forget only the metric order of that source.
+export const withoutOrder = (o, src) => { if (src === undefined) return { s: [], m: {} }; const { [src]: _, ...m } = o.m; return { ...o, m }; };
+
 // ---- numbers ----
 // Thousands separator, at most one decimal.
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });

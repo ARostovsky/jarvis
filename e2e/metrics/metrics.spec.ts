@@ -249,7 +249,7 @@ test('the per-card filter: flipped to the left of the panel, under the card in a
   expect(narrow.mr).toBeLessThanOrEqual(narrow.vw);
   expect(Math.abs(narrow.mt - narrow.cb) < 6 || narrow.mt < narrow.ct).toBe(true);
   // Tab out of the last control closes it and returns to the link
-  await pop(page).locator('.rs[data-k="@reset"]').focus();
+  await pop(page).locator('.rs[data-k="@order"]').focus();
   await page.keyboard.press('Tab');
   await expect(pop(page)).toBeHidden();
   await expect(link).toBeFocused();
@@ -452,4 +452,131 @@ test('a workspace created later shows the full history of a source at once', asy
   await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ [k]: true })), `ws:${b}`);
   await open(page, wsName);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 5_000 });
+});
+
+test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per workspace over a reload, Reset order in the dots menu undoes it', async ({ page }) => {
+  const a = fakeMetricSource(), b = fakeMetricSource();
+  a.set(METRICS); b.set([{ id: 'x', label: 'Alpha', value: 1 }]);
+  await page.setViewportSize({ width: 1400, height: 1800 }); // both cards on screen: no scroll between a hover and the press
+  const { ws } = await metricsWorkspace(page, a);
+  await b.approve(page);
+  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name] })).ok()).toBe(true);
+  const names = [a.name, b.name].sort(), [first, second] = names;
+  const cards = () => page.locator('#panels section.pn[data-panel="metrics"] .ms').evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset.src));
+  const labels = () => metricCard(page, a.name).locator('.mt .lb').allTextContents();
+  await expect.poll(cards).toEqual(names);
+  await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
+  const base = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
+  expect(await labels()).toEqual(base);
+  const key = `jarvis.metricsOrder.${ws}`;
+  expect(await store(page, key)).toBeNull();
+
+  // a card by its header: the drop mark shows, the order is stored and survives a reload
+  const hd = (n: string) => metricCard(page, n).locator('.ms-h');
+  await hd(second).hover();
+  await page.mouse.down();
+  await hd(first).hover({ position: { x: 40, y: 3 } });
+  await hd(first).hover({ position: { x: 42, y: 3 } }); // dragover needs a second move
+  await expect(metricCard(page, first)).toHaveClass(/mo-before/);
+  await page.mouse.up();
+  await expect.poll(cards).toEqual([second, first]);
+  await expect(page.locator('#panels .mo-before, #panels .mo-after, #panels .mo-drag')).toHaveCount(0);
+  await page.reload();
+  await expect.poll(cards).toEqual([second, first]);
+  expect(JSON.parse((await store(page, key))!).s).toEqual([second, first]);
+
+  // a tile of the single column: the last one goes first, even over the former group border
+  const tile = (l: string) => metricCard(page, a.name).locator('.mt', { hasText: l });
+  await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
+  await tile('Cache free').hover();
+  await page.mouse.down();
+  await tile('Running').hover({ position: { x: 60, y: 3 } });
+  await tile('Running').hover({ position: { x: 62, y: 3 } });
+  await expect(tile('Running')).toHaveClass(/mo-before/);
+  await page.mouse.up();
+  const moved = ['Cache free', ...base.slice(0, -1)];
+  await expect.poll(labels).toEqual(moved);
+  await page.reload();
+  await expect.poll(labels).toEqual(moved);
+  expect(JSON.parse((await store(page, key))!).m[a.name].slice(0, 2)).toEqual(['cfree', 'running']);
+
+  // Alt+Arrow on the focused grip moves the tile and keeps the focus; an edge does nothing; a plain arrow does not move
+  const grip = tile('Cache free').locator('.mo');
+  await grip.focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(labels).toEqual(['Running', 'Cache free', ...base.slice(1, -1)]);
+  await expect(grip).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  expect(await labels()).toEqual(['Running', 'Cache free', ...base.slice(1, -1)]);
+  await metricCard(page, a.name).locator('.mt').first().locator('.mo').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  expect((await labels())[0]).toBe('Running');
+
+  // a poll while dragging does not drop the tile; the new value shows after the drop
+  a.set(METRICS.map((m) => (m.id === 'queued' ? { ...m, value: 8 } : m)));
+  await tile('Queued').hover();
+  await page.mouse.down();
+  await tile('Reason').hover({ position: { x: 60, y: 3 } });
+  await tile('Reason').hover({ position: { x: 62, y: 3 } });
+  await page.waitForTimeout(2500); // the source polls every second
+  await expect(tile('Queued')).toHaveClass(/mo-drag/);
+  await page.mouse.up();
+  await expect(tile('Queued').locator('.vl')).toHaveText('8', { timeout: 10_000 });
+
+  // Reset order in the dots menu: the script order is back, the key is gone
+  await metricsBlock(page).locator('.mf').click();
+  await pop(page).locator('[data-k="@order"]').click();
+  await expect.poll(cards).toEqual(names);
+  await expect.poll(labels).toEqual(base);
+  expect(await store(page, key)).toBeNull();
+  await expect(pop(page).locator('[data-k="@order"]')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('with group headers on a tile moves only inside its group: a drop into another group and Alt+arrow at a group edge change nothing', async ({ page }) => {
+  await groupsOn(page);
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await page.setViewportSize({ width: 1400, height: 1800 });
+  const { ws } = await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), key = `jarvis.metricsOrder.${ws}`;
+  const labels = () => card.locator('.mt .lb').allTextContents();
+  const tile = (l: string) => card.locator('.mt', { hasText: l });
+  await expect(card).toHaveClass(/st-ok/);
+  const base = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
+  expect(await labels()).toEqual(base);
+  const drag = async (from: string, to: string, mark: boolean) => {
+    await tile(from).hover();
+    await page.mouse.down();
+    await tile(to).hover({ position: { x: 60, y: 3 } });
+    await tile(to).hover({ position: { x: 62, y: 3 } });
+    if (mark) await expect(tile(to)).toHaveClass(/mo-before/); else await expect(tile(to)).not.toHaveClass(/mo-(before|after)/);
+    await page.mouse.up();
+  };
+  // same group first, then another group: the mark of the first target goes away
+  await tile('Cache free').hover();
+  await page.mouse.down();
+  // dragover fires on moves only: nudge the pointer over the target until the mark shows
+  await expect.poll(async () => { await tile('Cache used').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return tile('Cache used').getAttribute('class'); }).toMatch(/mo-before/);
+  await tile('Running').hover({ position: { x: 60, y: 3 } });
+  await tile('Running').hover({ position: { x: 62, y: 3 } });
+  await expect.poll(async () => { await tile('Running').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
+  await page.mouse.up();
+  await drag('Cache free', 'Running', false); // another group: refused
+  await page.waitForTimeout(300);
+  expect(await labels()).toEqual(base);
+  expect(await store(page, key)).toBeNull();
+  await drag('Queued', 'Running', true); // inside Load
+  await expect.poll(labels).toEqual(['Queued', 'Running', ...base.slice(2)]);
+  await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+  // Alt+Up on the first tile of its group does nothing, also over the group border
+  const saved = await store(page, key);
+  await tile('Cache used').locator('.mo').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await tile('Cache free').locator('.mo').focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await page.waitForTimeout(300);
+  expect(await store(page, key)).toBe(saved);
+  await page.keyboard.press('Alt+ArrowUp'); // inside Cache: moves
+  await expect.poll(labels).toEqual(['Queued', 'Running', ...base.slice(2, 5), 'Cache free', 'Cache used']);
+  await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
 });

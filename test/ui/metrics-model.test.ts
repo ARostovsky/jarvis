@@ -95,3 +95,45 @@ test('source selection: hidden names are per workspace, new sources show, stale 
   assert.deepEqual(M.readHiddenSrc('["a",1,null]'), ['a']);
   for (const j of ['', 'x', '{}', '5', 'null']) assert.deepEqual(M.readHiddenSrc(j), []);
 });
+
+test('applyOrder: saved ids first in saved order, unknown items after in their own order, stale ids ignored', () => {
+  const items = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
+  const ids = (xs: any[]) => xs.map((x) => x.id);
+  assert.deepEqual(ids(M.applyOrder(items, [], (x: any) => x.id)), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids(M.applyOrder(items, ['c', 'zz', 'a'], (x: any) => x.id)), ['c', 'a', 'b', 'd']);
+});
+
+test('reorder and nudge: move before or after, saved ids of hidden items keep their place behind, edges and unknown ids do nothing', () => {
+  assert.deepEqual(M.reorder(['a', 'b', 'c'], [], 'c', 'a', false), ['c', 'a', 'b']);
+  assert.deepEqual(M.reorder(['a', 'b', 'c'], [], 'a', 'c', true), ['b', 'c', 'a']);
+  assert.deepEqual(M.reorder(['a', 'b'], ['h', 'a'], 'b', 'a', false), ['b', 'a', 'h']);
+  assert.equal(M.reorder(['a', 'b'], [], 'a', 'a', true), null);
+  assert.equal(M.reorder(['a', 'b'], [], 'a', 'x', true), null);
+  assert.deepEqual(M.nudge(['a', 'b', 'c'], [], 'b', 1), ['a', 'c', 'b']);
+  assert.deepEqual(M.nudge(['a', 'b', 'c'], [], 'b', -1), ['b', 'a', 'c']);
+  assert.equal(M.nudge(['a', 'b'], [], 'a', -1), null);
+  assert.equal(M.nudge(['a', 'b'], [], 'b', 1), null);
+});
+
+test('the saved order reads storage junk as empty, keeps ids only, and is cleared per source or whole', () => {
+  for (const raw of ['', 'x{', 'null', '[1]', '5']) assert.deepEqual(M.readOrder(raw), { s: [], m: {} });
+  assert.deepEqual(M.readOrder('{"s":["a",1,"a"],"m":{"web":["x","y",2],"e":[],"bad":5}}'), { s: ['a'], m: { web: ['x', 'y'] } });
+  const o = M.withOrder(M.withOrder({ s: [], m: {} }, 's', '', ['b', 'a']), 'm', 'web', ['y', 'x']);
+  assert.deepEqual(o, { s: ['b', 'a'], m: { web: ['y', 'x'] } });
+  assert.deepEqual(M.withoutOrder(o, 'web'), { s: ['b', 'a'], m: {} });
+  assert.deepEqual(M.withoutOrder(o), { s: [], m: {} });
+  assert.equal(M.orderEmpty(M.withoutOrder(o)), true);
+});
+
+test('inSlots: a subset moved among others leaves every other id in place; metricIds reads own keys only', () => {
+  assert.deepEqual(M.inSlots(['a', 'x', 'b', 'y', 'c'], ['a', 'b', 'c'], ['c', 'a', 'b']), ['c', 'x', 'a', 'y', 'b']);
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const o = M.readOrder('{"s":[],"m":{}}');
+    assert.deepEqual(M.metricIds(o, name), []);
+    assert.deepEqual(M.applyOrder([{ id: 'a' }, { id: 'b' }], M.metricIds(o, name), (x: any) => x.id).map((x: any) => x.id), ['a', 'b']);
+    const w = M.withOrder(o, 'm', name, ['b', 'a']);
+    assert.deepEqual(M.metricIds(JSON.parse(JSON.stringify(w)), name), ['b', 'a']);
+    assert.deepEqual(M.metricIds(M.readOrder(JSON.stringify(w)), name), ['b', 'a']);
+    assert.deepEqual(M.metricIds(M.withoutOrder(w, name), name), []);
+  }
+});

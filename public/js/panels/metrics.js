@@ -1,7 +1,8 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
-import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
-import { agoText, fmtNum, groupsOf, shownSources, spanLabel, spark, visibleOf } from './metrics-model.js';
+import { dragItem } from './metrics-drag.js';
+import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, orderLoad, orderRaw, orderSave, ovLoad, ovRaw } from './metrics-filter.js';
+import { agoText, applyOrder, fmtNum, groupsOf, shownSources, metricIds, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
@@ -40,22 +41,31 @@ function note(s, st) {
   const why = String(s.err ?? '').replace(/[.\s]+$/, ''), tail = s.metrics.length ? ' Showing last values.' : '';
   return st === 'failed' ? `Poll failed${why ? `: ${why}` : ''}.${tail}` : `${why || 'No fresh poll'}.${tail}`;
 }
-function card(s, graphs, over, foot, groups) {
-  const st = stateOf(s), vis = visibleOf(s, over), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
+function card(s, graphs, over, foot, groups, ctx, names) {
+  const st = stateOf(s), vis = applyOrder(visibleOf(s, over), metricIds(orderLoad(), s.name), (m) => m.id), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
   const nm = h('span', 'ms-name', s.name); if (s.script) nm.title = String(s.script); // the script file is only a tooltip
-  c.append(h('div', 'ms-h', nm, live && h('span', 'ms-time', clock.format(s.at), ago)));
+  const hd = h('div', 'ms-h', nm, live && h('span', 'ms-time', clock.format(s.at), ago));
+  c.append(hd);
+  hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
   const n = note(s, st);
   if (n) c.append(h('div', 'ms-err', n));
   if (!vis.length) c.append(h('div', 'ms-empty', 'No metric shown'));
+  const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
+  const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order, a move stays inside its group
+  const tile = (m) => {
+    const r = row(m), g = groups ? m.group || '' : undefined;
+    r.prepend(dragItem({ kind: 'm', box: r, grab: r, key: m.id, scope: s.name, group: g, label: String(m.label ?? m.id), shown: () => (groups ? vis.filter((x) => (x.group || '') === g).map((x) => x.id) : flat), saved, full: groups ? full : undefined, save: (ids) => { orderSave(withOrder(orderLoad(), 'm', s.name, ids)); ctx.rerender(); }, ctx }));
+    return r;
+  };
   if (groups) {
     for (const [g, ms] of groupsOf(vis)) {
       if (g) c.append(h('div', 'grp', h('span', '', String(g))));
-      for (const m of ms) c.append(row(m));
+      for (const m of ms) c.append(tile(m));
     }
-  } else for (const m of vis) c.append(row(m)); // no headers: the metrics in the script's own order
+  } else for (const m of vis) c.append(tile(m)); // no headers: the metrics in the saved order, else the script's own
   const ft = h('div', 'ft', foot(s, vis.length));
   if (graphs && vis.some((m) => arr(m.hist).length > 1)) ft.append(h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now')));
   c.append(ft);
@@ -74,12 +84,13 @@ export const metrics = {
     b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
     return [b, mfButton(ctx.panelId, shownSources(sources(data), hiddenSrc()), ctx)];
   },
-  deps: (data, id) => ovRaw(id) + hiddenRaw() + groupsRaw(), // the filter overrides and the hidden sources are part of the redraw signature
+  deps: (data, id) => ovRaw(id) + hiddenRaw() + groupsRaw() + orderRaw(), // the filter overrides, the hidden sources and the order are part of the redraw signature
   after: mpopSync,
   render(el, data, status, act, ctx) {
     mfTrack(ctx);
-    const graphs = ctx.ui.graphs !== false, all = shownSources(sources(data), hiddenSrc()), over = ovLoad(ctx.panelId), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
-    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all), groups));
+    const graphs = ctx.ui.graphs !== false, all = applyOrder(shownSources(sources(data), hiddenSrc()), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = ovLoad(ctx.panelId), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
+    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all), groups, ctx, names));
     el.append(list);
   },
 };

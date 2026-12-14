@@ -1,6 +1,6 @@
 import { WS } from '../state.js';
 import { h } from '../util/dom.js';
-import { dflt, hiddenCount, isOn, mkey, readHiddenSrc, readOver, shownSources, withOn, withReset, withSrcHidden } from './metrics-model.js';
+import { dflt, hiddenCount, isOn, mkey, metricIds, orderEmpty, readHiddenSrc, readOrder, readOver, shownSources, withOn, withoutOrder, withReset, withSrcHidden } from './metrics-model.js';
 
 // Which metrics a panel shows: the overrides against the script's defaults live per workspace in localStorage `jarvis.metrics.<workspace>.<panelId>` as { "<source>/<id>": true | false } (see metrics-model.js). Two entry points open the one popover (mirrors the pipeline's column popover in columns.js, with its own singleton): the dots button in the panel header (every source) and the "N of M shown" link of a card (that source only, placed beside the panel with a notch pointing at the link).
 const okey = (id) => `jarvis.metrics.${WS}.${id}`;
@@ -11,6 +11,11 @@ const hkey = (ws) => `jarvis.metricsHidden.${ws}`;
 export const hiddenRaw = (ws = WS) => { try { return localStorage.getItem(hkey(ws)) ?? ''; } catch { return ''; } };
 export const hiddenSrc = (ws = WS) => readHiddenSrc(hiddenRaw(ws));
 export const setSrcHidden = (name, hide, ws = WS) => { const n = withSrcHidden(hiddenSrc(ws), name, hide); try { n.length ? localStorage.setItem(hkey(ws), JSON.stringify(n)) : localStorage.removeItem(hkey(ws)); } catch {} };
+// The order of the cards and of the tiles in them (`jarvis.metricsOrder.<workspace>`, ids only, see readOrder).
+const rkey = (ws) => `jarvis.metricsOrder.${ws}`;
+export const orderRaw = (ws = WS) => { try { return localStorage.getItem(rkey(ws)) ?? ''; } catch { return ''; } };
+export const orderLoad = (ws = WS) => readOrder(orderRaw(ws));
+export const orderSave = (o, ws = WS) => { try { orderEmpty(o) ? localStorage.removeItem(rkey(ws)) : localStorage.setItem(rkey(ws), JSON.stringify(o)); } catch {} };
 // Group headers in the cards: one global preference, `jarvis.metricsGroups` = "1" shows them (off by default).
 const GKEY = 'jarvis.metricsGroups';
 export const groupsRaw = () => { try { return localStorage.getItem(GKEY) ?? ''; } catch { return ''; } };
@@ -20,7 +25,7 @@ const ovSave = (id, o) => { try { Object.keys(o).length ? localStorage.setItem(o
 
 // id: panel id of the open popover, scope: source name or null (all), ctx: the panel's render context (rerender), sources: the latest panel data, sig: what the list shows now.
 export const mpop = { el: null, id: null, scope: null, ctx: null, sources: [], sig: '' };
-let ttl, srch, lst, showAll, reset;
+let ttl, srch, lst, showAll, reset, resetOrd;
 const panelEl = (id = mpop.id) => document.querySelector(`#panels [data-panel="${CSS.escape(id ?? '')}"]`);
 const linkOf = (name, id = mpop.id) => panelEl(id)?.querySelector(`.ft .hint[data-src="${CSS.escape(name)}"]`);
 const btnOf = (id = mpop.id) => panelEl(id)?.querySelector('.mf');
@@ -53,9 +58,11 @@ function build() {
   lst = h('div', 'lst');
   showAll = h('button', 'rs', 'Show all'); showAll.type = 'button'; showAll.dataset.k = '@all';
   reset = h('button', 'rs', 'Reset to defaults'); reset.type = 'button'; reset.dataset.k = '@reset'; reset.title = 'Back to the metrics each script shows by default';
+  resetOrd = h('button', 'rs', 'Reset order'); resetOrd.type = 'button'; resetOrd.dataset.k = '@order';
+  resetOrd.onclick = () => { if (resetOrd.getAttribute('aria-disabled') !== 'true') { orderSave(withoutOrder(orderLoad(), mpop.scope ?? undefined)); mpop.ctx.rerender(); } };
   showAll.onclick = () => commit(withOn(ovLoad(mpop.id), mpop.sources, items(mine()), true));
   reset.onclick = () => { if (reset.getAttribute('aria-disabled') !== 'true') commit(withReset(ovLoad(mpop.id), mpop.sources, mine())); };
-  el.append(ttl, srch, lst, h('hr'), showAll, reset); document.body.append(el);
+  el.append(ttl, srch, lst, h('hr'), showAll, reset, resetOrd); document.body.append(el);
   el.addEventListener('keydown', (ev) => {
     const fs = [...el.querySelectorAll('input:not(:disabled), .rs')], i = fs.indexOf(document.activeElement);
     if (ev.key === 'Tab' && i >= 0 && (ev.shiftKey ? i === 0 : i === fs.length - 1)) { ev.preventDefault(); mpopClose(true); } // Tab out closes
@@ -139,8 +146,10 @@ function fill() {
     }).filter((b) => b.ms.length);
     return { s, blocks };
   }).filter((x) => x.blocks.length);
+  const ord = orderLoad(), ordSet = mpop.scope ? !!metricIds(ord, mpop.scope).length : !orderEmpty(ord);
+  resetOrd.title = mpop.scope ? 'Back to the order of the script for the metrics of this card' : 'Back to the order of the scripts for the cards and their metrics';
   const changed = srcs.some((s) => s.metrics.some((m) => Object.hasOwn(over, mkey(s, m))));
-  const sig = JSON.stringify([id, mpop.scope, q, spec.map(({ s, blocks }) => [s.name, s.metrics.filter((m) => isOn(s, m, over)).length, s.metrics.length, blocks.map(({ g, ms }) => [g, ms.map((m) => [m.id, m.label, isOn(s, m, over), !!m.always, dflt(m)])])]), changed]);
+  const sig = JSON.stringify([id, mpop.scope, q, spec.map(({ s, blocks }) => [s.name, s.metrics.filter((m) => isOn(s, m, over)).length, s.metrics.length, blocks.map(({ g, ms }) => [g, ms.map((m) => [m.id, m.label, isOn(s, m, over), !!m.always, dflt(m)])])]), changed, ordSet]);
   if (sig === mpop.sig) return;
   mpop.sig = sig;
   const focus = mpop.el.contains(document.activeElement) ? document.activeElement.dataset.k : null, top = lst.scrollTop;
@@ -157,6 +166,6 @@ function fill() {
   ]);
   lst.replaceChildren(...(rows.some(Boolean) ? rows.filter(Boolean) : [h('div', 'none', 'No metric matches')]));
   lst.scrollTop = top;
-  reset.setAttribute('aria-disabled', String(!changed));
+  reset.setAttribute('aria-disabled', String(!changed)); resetOrd.setAttribute('aria-disabled', String(!ordSet));
   if (focus) (mpop.el.querySelector(`[data-k="${CSS.escape(focus)}"]`) ?? srch).focus();
 }

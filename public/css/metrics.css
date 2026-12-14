@@ -93,6 +93,7 @@
 }
 /* a metric row: the three columns line up across all rows of a card */
 .ms .mt {
+  position: relative;
   display: grid;
   grid-template-columns: 96px 1fr 118px;
   column-gap: 12px;
@@ -259,6 +260,86 @@
 .no-spark .ms .ft {
   grid-template-columns: 1fr;
 }
+/* Reordering. The grips sit in the gutter left of the cards (the column between the state edge and the rows): a dotted handle on every card header, one on a row while it is hovered or focused. A wide tile has its grip on the top border instead. The drop mark is a glowing cyan line where the item lands. */
+.ms .mo {
+  position: absolute;
+  left: -15px;
+  width: 10px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  color: var(--cyan-dim);
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.5px) 0 0 / 5px 5px;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.ms .mt .mo {
+  top: 50%;
+  margin-top: -7px;
+}
+.ms .ms-h {
+  position: relative;
+  cursor: grab;
+}
+.ms .ms-h .mo {
+  top: 3px;
+  opacity: .6;
+}
+.ms .mt:hover .mo,
+.ms .mo:focus-visible,
+.ms .ms-h:hover .mo {
+  opacity: 1;
+}
+.ms .mo:hover,
+.ms .mo:focus-visible {
+  color: var(--cyan);
+  filter: drop-shadow(0 0 3px var(--cyan));
+}
+.ms .mo:focus-visible {
+  outline: var(--focus);
+  outline-offset: 3px;
+}
+.ms .mt:active,
+.ms .ms-h:active {
+  cursor: grabbing;
+}
+.ms.mo-drag,
+.ms .mt.mo-drag {
+  opacity: .35;
+}
+.ms.mo-drag .ms-h {
+  cursor: grabbing;
+}
+.ms .mt.mo-drag {
+  outline: 1px dashed var(--cyan-dim);
+  outline-offset: -1px;
+}
+.ms.mo-before::after,
+.ms.mo-after::after,
+.ms .mt.mo-before::after,
+.ms .mt.mo-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan), 0 0 2px var(--cyan);
+  pointer-events: none;
+}
+.ms.mo-before::after {
+  top: -6px;
+}
+.ms.mo-after::after {
+  bottom: -6px;
+}
+.ms .mt.mo-before::after {
+  top: -1px;
+}
+.ms .mt.mo-after::after {
+  bottom: -1px;
+}
 /* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); headers, notes and the footer span the full width. */
 @container (min-width: 600px) {
   .ms {
@@ -290,6 +371,30 @@
     border: 1px solid rgba(79, 216, 255, .14);
     border-left: 2px solid rgba(79, 216, 255, .4);
     background: linear-gradient(180deg, rgba(79, 216, 255, .05), rgba(79, 216, 255, 0));
+  }
+  .ms .mt .mo {
+    left: 50%;
+    top: -1px;
+    width: 22px;
+    height: 7px;
+    margin: 0 0 0 -11px;
+    background-position: 0 1px;
+    background-size: 5px 5px;
+  }
+  .ms .mt.mo-before::after,
+  .ms .mt.mo-after::after {
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    height: auto;
+    left: auto;
+    right: auto;
+  }
+  .ms .mt.mo-before::after {
+    left: -5px;
+  }
+  .ms .mt.mo-after::after {
+    right: -5px;
   }
   .ms .mt:has(.vl.warn) {
     border-left-color: var(--amber);
