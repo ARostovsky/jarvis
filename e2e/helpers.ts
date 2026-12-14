@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from '@playwright/test';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DATA_HOME, ORIGIN, JOB_SOURCES_DIR } from '../playwright.config.ts';
@@ -83,6 +83,44 @@ export function fakeJobSource(manifest: object = {}, into = JOB_SOURCES_DIR, nam
   };
   return { name, dir, jobs, set, info, approve };
 }
+
+const metricMade: { name: string; dir: string; ws: string[] }[] = [];
+// A copy of e2e/fake-metric-source under a unique name in the job sources folder (a metric source lives there too). `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
+export function fakeMetricSource(manifest: object = {}, into = JOB_SOURCES_DIR, name = uniq('fm')) {
+  const dir = join(into, name), data = tmp('metrics');
+  cpSync(join(import.meta.dirname, 'fake-metric-source'), dir, { recursive: true });
+  const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_METRICS_DIR: data } }, ...manifest }));
+  // written to a temp file and renamed, so the source (polling every second) never reads half a file
+  const put = (f: string, text: string) => { writeFileSync(join(data, `${f}.tmp`), text); renameSync(join(data, `${f}.tmp`), join(data, f)); };
+  const set = (metrics: object[]) => put('out.json', JSON.stringify({ schema: 1, metrics }));
+  const mode = (m: string) => put('mode', m);
+  const info = async (page: Page) => (await (await page.request.get('/job-sources')).json()).jobSources.find((p: any) => p.name === name);
+  const approve = async (page: Page) => {
+    const p = await info(page);
+    expect(p?.status, p?.error).toBe('not-approved');
+    expect((await post(page, '/job-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
+  };
+  metricMade.push({ name, dir, ws: [] });
+  return { name, dir, data, set, mode, info, approve };
+}
+// A workspace that shows only that metric source (the specs on one server share the approved sources), opened on the arbiter.
+export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricSource>) {
+  await src.approve(page);
+  const wsName = uniq('mx'), ws = await createWs(page, wsName);
+  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true);
+  metricMade.find((m) => m.name === src.name)?.ws.push(ws);
+  await open(page, wsName);
+  return { ws, wsName };
+}
+// Leaves nothing for the specs after it on the same server: an approved metric source is allowed in every workspace that has no job source list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
+export async function metricsCleanup(page: Page) {
+  const made = metricMade.splice(0);
+  for (const m of made) rmSync(m.dir, { recursive: true, force: true });
+  for (const ws of made.flatMap((m) => m.ws)) await expect.poll(async () => (await panelsOf(page, ws)).some((p) => p.panelId === 'metrics'), { timeout: 15_000 }).toBe(false);
+}
+export const metricsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="metrics"]');
+export const metricCard = (page: Page, source: string) => metricsBlock(page).locator(`.ms[data-src="${source}"]`);
 
 // Rows of the jobs panel as the server holds them.
 export const panelsOf = async (page: Page, ws: string): Promise<any[]> => (await page.request.get(`/panels?ws=${ws}`)).json();
