@@ -12,12 +12,14 @@ const repo = join(import.meta.dirname, '..', '..');
 const root = mkdtempSync(join(tmpdir(), 'jarvis-installer-test-'));
 const assets = join(root, 'assets');
 const npmCache = execFileSync('npm', ['config', 'get', 'cache'], { encoding: 'utf8' }).trim();
+// install.sh runs `npm ci --omit=dev`, which unpacks ~400 MB (the Agent SDK platform binary) per version dir. The stub answers `ci` with a link to the repo's node_modules instead, so a test install costs a few KB; every other npm call goes to the real one.
+const npmStub = join(root, 'npm-stub');
 
 // A fresh HOME per case. Data and config dirs point inside it, so a leak shows up in the listing and never reaches the real ones.
 let n = 0;
 const home = () => { const h = join(root, `home${++n}`); mkdirSync(h); return h; };
 const envOf = (h: string, extra: Record<string, string | undefined> = {}) => Object.fromEntries(Object.entries({
-  ...process.env, HOME: h, XDG_DATA_HOME: join(h, 'data'), XDG_CONFIG_HOME: join(h, 'config'),
+  ...process.env, PATH: `${npmStub}:${process.env.PATH}`, HOME: h, XDG_DATA_HOME: join(h, 'data'), XDG_CONFIG_HOME: join(h, 'config'),
   JARVIS_BASE_URL: `file://${assets}`, JARVIS_PREFIX: '', JARVIS_VERSION: '', JARVIS_INSTALL_VOICE: 'no', JARVIS_VOICE_SETUP_CMD: undefined, // voice setup needs pip and the network: only its own tests turn it on, with a stub
   npm_config_cache: npmCache, npm_config_prefer_offline: 'true', ...extra,
 }).filter(([, v]) => v !== undefined)) as Record<string, string>; // undefined removes a variable
@@ -34,6 +36,9 @@ const stubNode = (dir: string, version: string) => {
   chmodSync(f, 0o755);
 };
 before(() => {
+  mkdirSync(npmStub);
+  writeFileSync(join(npmStub, 'npm'), `#!/bin/sh\nif [ "$1" = ci ]; then exec ln -s ${join(repo, 'node_modules')} node_modules; fi\nPATH=\${PATH#${npmStub}:} exec npm "$@"\n`);
+  chmodSync(join(npmStub, 'npm'), 0o755);
   mkdirSync(stubs);
   for (const t of ['xdg-open', 'open']) { writeFileSync(join(stubs, t), '#!/bin/sh\n'); chmodSync(join(stubs, t), 0o755); }
   execFileSync('sh', [join(repo, 'scripts', 'package.sh'), assets], { stdio: 'pipe' });
@@ -77,7 +82,7 @@ test('install, status, start, re-run and a new version', { timeout: 300_000 }, a
 
   // Run it the way a user does, through the PATH link, on a throwaway port.
   const port = await freePort();
-  const env = envOf(h, { PORT: String(port), PATH: `${stubs}:${process.env.PATH}`, JARVIS_TMPGUARD: '0', JARVIS_ENV_FILE: '/dev/null', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' });
+  const env = envOf(h, { PORT: String(port), PATH: `${stubs}:${npmStub}:${process.env.PATH}`, JARVIS_TMPGUARD: '0', JARVIS_ENV_FILE: '/dev/null', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' });
   const jarvis = (...a: string[]) => spawnSync(launcher, a, { env, encoding: 'utf8' });
   assert.equal(jarvis('status').stdout.trim(), 'stopped');
   try {
@@ -301,7 +306,7 @@ test('old or missing node exits before any download', () => {
   const gone = join(root, 'no-such-assets');
   const old = join(root, 'old-node');
   stubNode(old, 'v22.11.0');
-  const r = install(h, [], { PATH: `${old}:${process.env.PATH}`, JARVIS_BASE_URL: `file://${gone}` });
+  const r = install(h, [], { PATH: `${old}:${npmStub}:${process.env.PATH}`, JARVIS_BASE_URL: `file://${gone}` });
   assert.notEqual(r.status, 0);
   assert.match(out(r), /Node\.js 24 or newer.*v22\.11\.0/);
   assert.ok(!/fetch/.test(out(r)));
