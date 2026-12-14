@@ -1,0 +1,78 @@
+import { arr, h } from '../util/dom.js';
+import { pnBtn } from './jobrows.js';
+import { agoText, fmtNum, groupsOf, spanLabel, spark, visibleOf } from './metrics-model.js';
+
+// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, a = {}) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+const clock = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' });
+const sources = (data) => arr(data?.sources).filter((s) => s && typeof s.name === 'string').map((s) => ({ ...s, metrics: arr(s.metrics).filter((m) => m && typeof m.id === 'string') }));
+const stateOf = (s) => (s.state === 'stale' || s.state === 'failed' ? s.state : 'ok');
+
+let gid = 0;
+// Line and area under it (the area fades out downwards); the end point is an HTML dot because the viewBox is stretched.
+function sparkBox(m) {
+  const box = h('span', 'sp'), d = spark(m.hist, m.range);
+  if (!d) { box.append(h('span', 'nodata', 'no history')); return box; }
+  const id = `msg${gid++}`, g = sv('linearGradient', { id, x1: 0, x2: 0, y1: 0, y2: 1 }), s = sv('svg', { viewBox: '0 0 100 26', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  g.append(sv('stop', { offset: '0', 'stop-color': 'currentColor', 'stop-opacity': '.32' }), sv('stop', { offset: '1', 'stop-color': 'currentColor', 'stop-opacity': '0' }));
+  const defs = sv('defs');
+  defs.append(g);
+  s.append(defs, sv('path', { d: d.area, fill: `url(#${id})` }), sv('path', { d: d.line, class: 'ln' }));
+  const dot = h('i', 'dot'); dot.style.top = `${d.y / 26 * 100}%`;
+  box.append(s, dot);
+  return box;
+}
+function row(m) {
+  const r = h('div', 'mt'), v = m.value, state = ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
+  r.append(h('span', 'lb', String(m.label ?? m.id)));
+  if (typeof v === 'string' && m.text) r.append(h('span', 'txt', v));
+  else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', `chip ${state || 'none'}`, v)));
+  else if (typeof v === 'number' && Number.isFinite(v)) r.append(sparkBox(m), h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
+  else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
+  r.title = `${m.label ?? m.id}${m.unit ? ` (${m.unit})` : ''}`;
+  return r;
+}
+// The line under the card title: why the values are not fresh.
+function note(s, st) {
+  if (st === 'ok') return '';
+  const why = String(s.err ?? '').replace(/[.\s]+$/, ''), tail = s.metrics.length ? ' Showing last values.' : '';
+  return st === 'failed' ? `Poll failed${why ? `: ${why}` : ''}.${tail}` : `${why || 'No fresh poll'}.${tail}`;
+}
+function card(s, graphs, over, foot) {
+  const st = stateOf(s), vis = visibleOf(s, over), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
+  c.dataset.src = s.name;
+  const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
+  if (ago) ago.dataset.at = String(s.at);
+  c.append(h('div', 'ms-h', h('span', 'ms-name', s.name), h('span', 'ms-script', s.script ? String(s.script) : ''), live && h('span', 'ms-time', clock.format(s.at), ago)));
+  const n = note(s, st);
+  if (n) c.append(h('div', 'ms-err', n));
+  if (!vis.length) c.append(h('div', 'ms-empty', 'No metric shown'));
+  for (const [g, ms] of groupsOf(vis)) {
+    if (g) c.append(h('div', 'grp', h('span', '', String(g))));
+    for (const m of ms) c.append(row(m));
+  }
+  const ft = h('div', 'ft', foot(s, vis.length));
+  if (graphs && vis.some((m) => arr(m.hist).length > 1)) ft.append(h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now')));
+  c.append(ft);
+  return c;
+}
+setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Date.now() - Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
+
+export const metrics = {
+  rank: 12,
+  summary(data) {
+    const s = sources(data), failed = s.filter((x) => x.state === 'failed').length, stale = s.filter((x) => x.state === 'stale').length;
+    return [failed && `${failed} failed`, stale && `${stale} stale`, `${s.length} source${s.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+  },
+  buttons(data, status, act, ctx) {
+    const on = ctx.ui.graphs !== false, b = pnBtn('Graphs', () => { ctx.setUi({ graphs: on ? false : undefined }); ctx.rerender(); });
+    b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
+    return [b];
+  },
+  render(el, data, status, act, ctx) {
+    const graphs = ctx.ui.graphs !== false, list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    for (const s of sources(data)) list.append(card(s, graphs, {}, (src, n) => h('span', 'hint', n === src.metrics.length ? `all ${n} shown` : `${n} of ${src.metrics.length} shown`)));
+    el.append(list);
+  },
+};

@@ -1,0 +1,278 @@
+/* Metrics panel: one card per metric source, rows of label | sparkline | value. The jobs row language (.jr) with a state edge on the left. */
+.sc-stale {
+  color: var(--amber);
+}
+.ms-list {
+  padding: 6px 10px 8px;
+}
+.ms {
+  --e: var(--cyan);
+  --sp: var(--cyan);
+  position: relative;
+  padding: 3px 4px 3px 23px;
+  margin-bottom: 10px;
+}
+.ms:last-child {
+  margin-bottom: 0;
+}
+.ms::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  background: var(--e);
+  box-shadow: 0 0 6px var(--e);
+}
+.ms.st-stale {
+  --e: var(--amber);
+  --sp: var(--amber);
+}
+.ms.st-failed {
+  --e: var(--red);
+  --sp: var(--red-soft);
+}
+.ms-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 400 14px/1.35 var(--font-ui);
+}
+.ms-name {
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+.ms-script {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11px var(--font-mono);
+  opacity: .6;
+}
+.ms-time {
+  flex: none;
+  font: 400 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  opacity: .85;
+}
+.st-stale .ms-time {
+  color: var(--amber);
+  opacity: 1;
+}
+.st-failed .ms-time {
+  color: var(--red);
+  opacity: 1;
+}
+.ms-err {
+  margin: 3px 0 2px;
+  font: 400 12px/1.4 var(--font-mono);
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.st-stale .ms-err {
+  color: var(--amber);
+}
+.ms-empty {
+  padding: 8px 0 4px;
+  font: 400 12px var(--font-mono);
+  color: var(--label);
+}
+/* group header: a label and a rule */
+.ms .grp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font: 600 12px var(--font-ui);
+  letter-spacing: .08em;
+  color: var(--label);
+}
+.ms .grp::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid rgba(79, 216, 255, .16);
+}
+.ms-h + .grp {
+  margin-top: 4px;
+}
+/* a metric row: the three columns line up across all rows of a card */
+.ms .mt {
+  display: grid;
+  grid-template-columns: 96px 1fr 118px;
+  column-gap: 12px;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px solid rgba(79, 216, 255, .1);
+}
+.ms-h + .mt,
+.ms-err + .mt,
+.ms .grp + .mt {
+  border-top: 0;
+}
+.ms-h + .mt {
+  margin-top: 2px;
+}
+.ms .lb {
+  font: 500 14px var(--font-ui);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms .sp {
+  position: relative;
+  height: 26px;
+  min-width: 0;
+  color: var(--sp);
+}
+.ms .sp svg {
+  /* base.css makes every svg the full-window graph canvas */
+  position: static;
+  cursor: default;
+  touch-action: auto;
+  user-select: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ms .sp path.ln {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* the end point is an HTML dot: it stays round under the stretched viewBox */
+.ms .sp .dot {
+  position: absolute;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+.ms .sp .nodata {
+  font: 400 11px var(--font-mono);
+  color: var(--gray);
+}
+.ms .vl {
+  text-align: right;
+  white-space: nowrap;
+  font: 600 20px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
+}
+.ms .vl small {
+  margin-left: 3px;
+  font: 400 11px var(--font-mono);
+  color: var(--label);
+  letter-spacing: 0;
+}
+.ms .vl.warn {
+  color: var(--amber);
+}
+.ms .vl.bad {
+  color: var(--red);
+}
+.ms .vl.nil {
+  opacity: .5;
+}
+.ms .txt {
+  grid-column: 2 / -1;
+  text-align: right;
+  font: 400 12px var(--font-mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ms .chip {
+  display: inline-block;
+  padding: 1px 9px;
+  border: 1px solid var(--cyan-dim);
+  font: 600 12px/16px var(--font-mono);
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.ms .chip.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: rgba(75, 227, 138, .08);
+}
+.ms .chip.warn {
+  color: var(--amber);
+  border-color: var(--amber);
+  background: rgba(255, 181, 71, .1);
+}
+.ms .chip.bad {
+  color: var(--red);
+  border-color: var(--red);
+  background: rgba(255, 90, 90, .1);
+}
+/* a card that is not fresh: values dimmed, sparklines in the state colour */
+.st-stale .vl,
+.st-failed .vl {
+  opacity: .45;
+}
+.st-stale .sp,
+.st-failed .sp {
+  opacity: .35;
+}
+.st-stale .chip,
+.st-failed .chip {
+  opacity: .5;
+}
+.st-stale .sp .dot,
+.st-failed .sp .dot {
+  box-shadow: none;
+}
+/* footer: N of M shown, and the time axis under the sparklines */
+.ms .ft {
+  display: grid;
+  grid-template-columns: 96px 1fr 118px;
+  column-gap: 12px;
+  align-items: center;
+  min-height: 18px;
+  margin-top: 2px;
+}
+.ms .ft .hint {
+  justify-self: start;
+  padding: 0;
+  font: 400 11px var(--font-mono);
+  color: var(--label);
+  opacity: .85;
+  white-space: nowrap;
+}
+.ms .ft .ax {
+  display: flex;
+  justify-content: space-between;
+  min-width: 0;
+  font: 400 10px var(--font-mono);
+  color: var(--label);
+  opacity: .7;
+}
+/* Graphs off: no sparkline column, no axis */
+.no-spark .ms .sp,
+.no-spark .ms .ft .ax {
+  display: none;
+}
+.no-spark .ms .mt {
+  grid-template-columns: 1fr auto;
+}
+.no-spark .ms .ft {
+  grid-template-columns: 1fr;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .st-ok .sp .dot {
+    animation: ms-pulse 2.4s ease-in-out infinite;
+  }
+}
+@keyframes ms-pulse {
+  50% {
+    opacity: .35;
+  }
+}
