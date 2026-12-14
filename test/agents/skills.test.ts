@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 const base = join(import.meta.dirname, '..', '..');
 const skills = join(base, 'plugins', 'jarvis-skills', 'skills');
-const files = [join(base, 'templates', 'job-source', 'SKILL.md'), ...readdirSync(skills).map((n) => join(skills, n, 'SKILL.md'))];
+const files = [...['job-source', 'metric-source', 'pipelines'].map((d) => join(base, 'templates', d, 'SKILL.md')), ...readdirSync(skills).map((n) => join(skills, n, 'SKILL.md'))];
 
 test('every SKILL.md has frontmatter on line 1 with a name and a YAML-safe description', () => {
   assert.ok(files.length >= 6);
