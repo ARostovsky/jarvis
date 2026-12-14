@@ -11,11 +11,11 @@ const UNKNOWN_KIND = { rank: 90, summary: () => '', render: (el) => el.append(h(
 const kindOf = (p) => PANEL_KINDS[p.panel.kind] ?? UNKNOWN_KIND;
 const statusSig = (s) => s && [s.ok, s.error, s.at && fmtTs(s.at), s.detail?.map?.((d) => [d.source, d.ok, d.error, d.errorKind, d.at && fmtTs(d.at)])];
 
-// Counts in colour as in the mockup: running and open counts, and the whole failed part. The text stays the plain summary.
+// Counts in colour as in the mockup: running and open counts, and the whole failed or stale part. The text stays the plain summary.
 function sumParts(sum) {
   return sum.split(' · ').flatMap((t, i) => {
-    const m = /^(\d+)( running| failed| open)(.*)$/.exec(t), n = m?.[2].trim();
-    return [i ? ' · ' : null, t === 'paused' ? h('span', 'sc-open', t) : !m ? t : n === 'failed' ? h('span', 'sc-failed', t) : [h('span', `sc-${n}`, m[1]), m[2] + m[3]]].flat();
+    const m = /^(\d+)( running| failed| open| stale)(.*)$/.exec(t), n = m?.[2].trim();
+    return [i ? ' · ' : null, t === 'paused' ? h('span', 'sc-open', t) : !m ? t : n === 'failed' || n === 'stale' ? h('span', `sc-${n}`, t) : [h('span', `sc-${n}`, m[1]), m[2] + m[3]]].flat();
   });
 }
 // Drag the bottom edge to set the body height (one row .. 60% of the window); double-click returns to content height. Kept per panel with the other panel prefs.
@@ -38,7 +38,7 @@ function gripBody(p) {
 function updateBlock(p, ui) {
   const { panelId, title, data } = p.panel, kind = kindOf(p), status = panelStatus.get(panelId);
   const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data), cid = kind.colsId?.(data, ui, panelId) ?? panelId; // cid: the key of the column state (per job source for Jobs)
-  const sig = JSON.stringify([p.panel, statusSig(status), ui, cid, colsLoad(cid), colsSaved(cid), [...colsHidden(cols, cid)], collapsed, replaying, jobSrcList.map((x) => [x.name, x.status]), kind.deps?.(data)]);
+  const sig = JSON.stringify([p.panel, statusSig(status), ui, cid, colsLoad(cid), colsSaved(cid), [...colsHidden(cols, cid)], collapsed, replaying, jobSrcList.map((x) => [x.name, x.status]), kind.deps?.(data, panelId)]);
   if (sig === p.sig) return;
   p.sig = sig;
   if (!p.el) {
@@ -83,6 +83,7 @@ function updateBlock(p, ui) {
   p.body.scrollTop = top;
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();
   if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another job source tab: the popover shows the old one
+  kind.after?.(p);
   p.body.parentNode.place?.();
 }
 // Shown only with the arbiter selected and at least one panel not hidden by hand.
