@@ -38,6 +38,7 @@ A metric source is a folder with `manifest.json` and a small program, installed 
 | metric `text` | `true`: a text value is a sentence shown as plain text, not a chip |
 | metric `default` | `false`: hidden until the user shows it (secondary metrics) |
 | metric `always` | `true`: the user cannot hide it. Wins over `default: false` |
+| metric `hint` | optional text, max 300: one or two plain sentences on what the metric means for a non-expert, e.g. "Share of requests that failed in the last minute." Shown in the tooltip under the value. Longer text is dropped |
 
 Numbers get a graph; texts and `null` do not. Unknown fields are ignored with one warning. Warnings reach the user (panel status), never the arbiter. Output is shown as text and kept in a log for 24 hours: no secrets in it.
 

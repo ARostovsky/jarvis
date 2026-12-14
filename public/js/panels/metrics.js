@@ -4,7 +4,7 @@ import { dragItem } from './metrics-drag.js';
 import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, orderLoad, orderRaw, orderSave, ovLoad, ovRaw } from './metrics-filter.js';
 import { agoText, applyOrder, fmtNum, groupsOf, shownSources, metricIds, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
 
-// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
+// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, a = {}) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
 const clock = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' });
@@ -33,7 +33,7 @@ function row(m) {
   else if (typeof v === 'number' && Number.isFinite(v)) r.append(sparkBox(m), h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
   else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
   const shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
-  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}`; // the tile cuts a long label or value: the title has both
+  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
   return r;
 }
 // The line under the card title: why the values are not fresh.
