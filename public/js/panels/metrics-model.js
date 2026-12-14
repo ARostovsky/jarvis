@@ -1,5 +1,10 @@
 // Pure helpers of the Metrics panel: no DOM, no imports, so node can test them. A source is { name, metrics: [{ id, default?, always?, hist? ... }] } as the server sends it.
 
+// ---- panel on/off ----
+// The Metrics panel is off until switched on, and the switch belongs to the project folder: every workspace of it shows the same state. flags = { "<project>": true | false }. No flag yet: a panel the user already had open (an entry that is not hidden, from before the flag existed) counts as on.
+export const METRICS_PANEL = 'metrics';
+export const metricsPanelOn = (flags, project, legacy) => (typeof flags?.[project] === 'boolean' ? flags[project] : !!legacy && !legacy.hidden);
+
 // ---- visibility ----
 // What the user changed against the script's own defaults is kept as { "<source>/<metric id>": true | false }; a metric the script marks `default: false` is hidden until switched on, `always` never hides.
 export const mkey = (src, m) => `${src.name}/${m.id}`;

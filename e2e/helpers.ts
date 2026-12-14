@@ -110,6 +110,8 @@ export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMe
   const wsName = uniq('mx'), ws = await createWs(page, wsName);
   expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true);
   metricMade.find((m) => m.name === src.name)?.ws.push(ws);
+  await page.goto('/'); // the Metrics panel is off by default: switch it on for this workspace (it has no project folder, so its key is `ws:<id>`)
+  await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.projectPanels') ?? '{}'), [k]: true })), `ws:${ws}`);
   await open(page, wsName);
   return { ws, wsName };
 }
