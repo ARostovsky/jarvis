@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-prompts-test-')); // read when agents.ts loads
-const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../../src/agents/agents.ts');
+const { ARBITER_PROMPT, SKILLS_PLUGIN, rolePrompt, capReport, agentRow, readSlice } = await import('../../src/agents/agents.ts');
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../../src/notes/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
@@ -104,7 +104,7 @@ test('arbiter prompt: files for the user are absolute paths in backticks, saved 
 test('arbiter prompt: git housekeeping goes through the gitops skill to one reused git-ops agent whose id is kept in status.md', () => {
   assert.ok(ARBITER_PROMPT.includes('invoke the skill "jarvis-skills:gitops"'));
   const skill = readFileSync(join(import.meta.dirname, '..', '..', 'plugins', 'jarvis-skills', 'skills', 'gitops', 'SKILL.md'), 'utf8');
-  for (const s of ['named "git-ops"', 'model sonnet, effort low, repo = the project', 'Do not spawn a new agent per task', 'Record its id in status.md', 'No push without the user\'s explicit word', 'backup branch']) assert.ok(skill.includes(s), s);
+  for (const s of ['named "git-ops"', 'model sonnet, effort low, repo = the project', 'Do not spawn a new agent per task', 'Record its id in status.md', 'templates/agents/git-ops.md']) assert.ok(skill.includes(s), s);
 });
 
 test('every skill a prompt names ships in the jarvis-skills plugin', async () => {
@@ -127,4 +127,19 @@ test('the arbiter prompt gives the path of the pipeline-authoring skill, which e
   assert.ok(pipelinePrompt('/n').split(/(?<=\.) /).length <= 7);
   assert.match(readFileSync(path, 'utf8'), /^---\nname: pipeline\n/);
   assert.match(readFileSync(join(SKILLS_PLUGIN.path, 'skills', 'pipeline', 'SKILL.md'), 'utf8'), /Read and follow `<jarvis repo>\/templates\/pipelines\/SKILL\.md`/);
+});
+
+test('git-ops role prompt: carries the key rules and is attached by agent name', () => {
+  const root = join(import.meta.dirname, '..', '..');
+  const t = readFileSync(join(root, 'templates', 'agents', 'git-ops.md'), 'utf8');
+  for (const s of ['Never push without the user\'s explicit word', 'backup branch', 'Never delete your own worktree']) assert.ok(t.includes(s), s);
+  assert.equal(rolePrompt('Git-Ops'), t.trim());
+  assert.ok(!t.includes('VERDICT'));
+});
+
+test('role prompts: advisor and reviewer load, unknown names and missing templates give none', () => {
+  assert.match(rolePrompt('advisor')!, /150 words/);
+  assert.match(rolePrompt('reviewer')!, /file:line/);
+  assert.equal(rolePrompt('coder'), undefined);
+  assert.equal(rolePrompt('advisor', join(tmpdir(), 'no-such-root')), undefined);
 });
