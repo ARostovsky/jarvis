@@ -1,6 +1,6 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
-import { hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
+import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
 import { agoText, fmtNum, groupsOf, shownSources, spanLabel, spark, visibleOf } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
@@ -40,7 +40,7 @@ function note(s, st) {
   const why = String(s.err ?? '').replace(/[.\s]+$/, ''), tail = s.metrics.length ? ' Showing last values.' : '';
   return st === 'failed' ? `Poll failed${why ? `: ${why}` : ''}.${tail}` : `${why || 'No fresh poll'}.${tail}`;
 }
-function card(s, graphs, over, foot) {
+function card(s, graphs, over, foot, groups) {
   const st = stateOf(s), vis = visibleOf(s, over), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
@@ -50,10 +50,12 @@ function card(s, graphs, over, foot) {
   const n = note(s, st);
   if (n) c.append(h('div', 'ms-err', n));
   if (!vis.length) c.append(h('div', 'ms-empty', 'No metric shown'));
-  for (const [g, ms] of groupsOf(vis)) {
-    if (g) c.append(h('div', 'grp', h('span', '', String(g))));
-    for (const m of ms) c.append(row(m));
-  }
+  if (groups) {
+    for (const [g, ms] of groupsOf(vis)) {
+      if (g) c.append(h('div', 'grp', h('span', '', String(g))));
+      for (const m of ms) c.append(row(m));
+    }
+  } else for (const m of vis) c.append(row(m)); // no headers: the metrics in the script's own order
   const ft = h('div', 'ft', foot(s, vis.length));
   if (graphs && vis.some((m) => arr(m.hist).length > 1)) ft.append(h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now')));
   c.append(ft);
@@ -72,12 +74,12 @@ export const metrics = {
     b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
     return [b, mfButton(ctx.panelId, shownSources(sources(data), hiddenSrc()), ctx)];
   },
-  deps: (data, id) => ovRaw(id) + hiddenRaw(), // the filter overrides and the hidden sources are part of the redraw signature
+  deps: (data, id) => ovRaw(id) + hiddenRaw() + groupsRaw(), // the filter overrides and the hidden sources are part of the redraw signature
   after: mpopSync,
   render(el, data, status, act, ctx) {
     mfTrack(ctx);
-    const graphs = ctx.ui.graphs !== false, all = shownSources(sources(data), hiddenSrc()), over = ovLoad(ctx.panelId), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
-    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all)));
+    const graphs = ctx.ui.graphs !== false, all = shownSources(sources(data), hiddenSrc()), over = ovLoad(ctx.panelId), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all), groups));
     el.append(list);
   },
 };

@@ -1,5 +1,5 @@
 import { renderPanels } from './panels/body.js';
-import { hiddenSrc, setSrcHidden } from './panels/metrics-filter.js';
+import { groupsOn, hiddenSrc, setGroupsOn, setSrcHidden } from './panels/metrics-filter.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
@@ -32,9 +32,11 @@ export function applyView() {
 }
 function renderViewMenu() {
   const id = selected, all = viewAll(), own = all[id] ?? {};
+  const fk = $('viewMenu').contains(document.activeElement) ? document.activeElement.dataset.fk : null; // the rebuild below would drop the keyboard focus
   const rows = VIEW.map(([k, label]) => {
     const l = document.createElement('label');
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: shown(id, k, all) });
+    c.dataset.fk = `v:${k}`;
     c.onchange = () => {
       const v = viewAll();
       v[id] = { ...v[id], [k]: c.checked };
@@ -56,19 +58,28 @@ function renderViewMenu() {
     : [];
   const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].flatMap((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
+    c.dataset.fk = `p:${p.panel.panelId}`;
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
     const lab = h('label', '', c, p.panel.title);
     if (p.panel.panelId !== METRICS_PANEL || c.checked === false) return [lab];
     const hid = hiddenSrc(), names = (Array.isArray(p.panel.data?.sources) ? p.panel.data.sources : []).map((s) => s?.name).filter((n) => typeof n === 'string');
-    return [lab, ...names.map((n) => { // one box per source, for this workspace only
+    const gb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: groupsOn() }); // one global preference
+    gb.dataset.fk = 'groups';
+    gb.onchange = () => { setGroupsOn(gb.checked); renderPanels(); renderViewMenu(); };
+    const gl = h('label', '', gb, 'Group headers'); gl.style.paddingLeft = '18px'; gl.dataset.opt = 'groups';
+    const sub = h('div', '', gl, ...names.map((n) => { // one box per source, for this workspace only
       const b = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !hid.includes(n) });
+      b.dataset.fk = `s:${n}`;
       b.onchange = () => { setSrcHidden(n, !b.checked); renderPanels(); renderViewMenu(); };
       const l = h('label', '', b, n); l.style.paddingLeft = '18px'; l.dataset.src = n;
       return l;
-    })];
+    }));
+    sub.setAttribute('role', 'group'); sub.setAttribute('aria-label', 'Metrics panel options');
+    return [lab, sub];
   })] : [];
   if (pr.length) pr[0].style.cssText = 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0';
   $('viewMenu').replaceChildren(head, ...rows, ...pr, ...reset, ...setDefault);
+  if (fk) $('viewMenu').querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
 }
 $('pview').onclick = () => { renderViewMenu(); $('viewMenu').classList.toggle('open'); };
 addEventListener('pointerdown', (ev) => { if (!ev.target.closest('#viewMenu, #pview')) $('viewMenu').classList.remove('open'); });

@@ -11,6 +11,11 @@ const hkey = (ws) => `jarvis.metricsHidden.${ws}`;
 export const hiddenRaw = (ws = WS) => { try { return localStorage.getItem(hkey(ws)) ?? ''; } catch { return ''; } };
 export const hiddenSrc = (ws = WS) => readHiddenSrc(hiddenRaw(ws));
 export const setSrcHidden = (name, hide, ws = WS) => { const n = withSrcHidden(hiddenSrc(ws), name, hide); try { n.length ? localStorage.setItem(hkey(ws), JSON.stringify(n)) : localStorage.removeItem(hkey(ws)); } catch {} };
+// Group headers in the cards: one global preference, `jarvis.metricsGroups` = "1" shows them (off by default).
+const GKEY = 'jarvis.metricsGroups';
+export const groupsRaw = () => { try { return localStorage.getItem(GKEY) ?? ''; } catch { return ''; } };
+export const groupsOn = () => groupsRaw() === '1';
+export const setGroupsOn = (on) => { try { on ? localStorage.setItem(GKEY, '1') : localStorage.removeItem(GKEY); } catch {} };
 const ovSave = (id, o) => { try { Object.keys(o).length ? localStorage.setItem(okey(id), JSON.stringify(o)) : localStorage.removeItem(okey(id)); } catch {} };
 
 // id: panel id of the open popover, scope: source name or null (all), ctx: the panel's render context (rerender), sources: the latest panel data, sig: what the list shows now.

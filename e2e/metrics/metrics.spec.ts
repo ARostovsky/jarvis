@@ -17,8 +17,10 @@ const METRICS = [
 const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
 const metricsLoaded = (page: Page) => page.waitForFunction(() => [...(window as any).panelMap.values()].some((p: any) => p.panel.panelId === 'metrics')); // the browser has the panel data: a missing block now means off, not not yet
 const pop = (page: Page) => page.locator('.mpop');
+const groupsOn = (page: Page) => page.addInitScript(() => localStorage.setItem('jarvis.metricsGroups', '1')); // group headers are off by default
 
 test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, own sample file', async ({ page }) => {
+  await groupsOn(page);
   const src = fakeMetricSource();
   src.set(METRICS);
   const { ws } = await metricsWorkspace(page, src);
@@ -268,6 +270,7 @@ test('a source taken off the workspace job source list leaves the panel; put bac
 });
 
 test('metrics of one group stay under one header, ungrouped ones are a bucket of their own', async ({ page }) => {
+  await groupsOn(page);
   const src = fakeMetricSource();
   src.set([{ id: 'a', label: 'A', group: 'Load', value: 1 }, { id: 'b', label: 'B', value: 2 }, { id: 'c', label: 'C', group: 'Load', value: 3 }, { id: 'd', label: 'D', group: 'Cache', value: 4 }]);
   await metricsWorkspace(page, src);
@@ -298,9 +301,8 @@ test('the Metrics panel is off by default and its switch belongs to the project:
   for (const ws of ids) { expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true); }
   const toggle = async (on: boolean) => { await page.locator('#pview').click(); const box = page.locator('#viewMenu label', { hasText: 'Metrics' }).locator('input'); await box.setChecked(on); };
   await open(page, names[0]);
-  await expect(metricCard(page, src.name)).toHaveCount(0); // fresh: hidden
   await metricsLoaded(page);
-  await expect.poll(async () => (await (await page.request.get(`/panels?ws=${ids[0]}`)).json()).some((p: any) => p.panelId === 'metrics'), { timeout: 15_000 }).toBe(true);
+  await expect(metricCard(page, src.name)).toHaveCount(0); // fresh: hidden
   await toggle(true);
   await expect(metricCard(page, src.name)).toBeVisible();
   const later = uniq('pd'), laterId = await createWs(page, later, { project: p1 });
@@ -353,6 +355,7 @@ test('each workspace of a project hides sources of its own: default all, kept ov
 });
 
 test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one column; group headers span the width', async ({ page }) => {
+  await groupsOn(page);
   const src = fakeMetricSource();
   src.set(METRICS);
   await page.setViewportSize({ width: 1800, height: 1000 });
@@ -368,4 +371,36 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-wide.png') });
   await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-narrow.png') });
+});
+
+test('group headers are hidden by default, the metrics flow in the script order, and the Panels menu box brings the headers back and is kept over a reload', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), panelW = (px: number) => page.evaluate((v) => document.documentElement.style.setProperty('--panel-w', `${v}px`), px);
+  await expect(card).toHaveClass(/st-ok/);
+  const order = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
+  await expect(card.locator('.grp')).toHaveCount(0);
+  await expect(card.locator('.mt .lb')).toHaveText(order);
+  await expect.poll(async () => { await panelW(1750); return (await page.locator('#panels').boundingBox())!.width; }).toBeGreaterThan(1200);
+  const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
+  expect(await cols()).toBeGreaterThan(3);
+  // tiles flow across the former groups: the last of Load and the first of Cache sit in one row of the grid
+  const top = (l: string) => card.locator('.mt', { hasText: l }).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  expect(await top('Cache used')).toBe(await top('Queued')); // one row: a single column would put them rows apart
+  if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-wide.png') });
+  await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-narrow.png') });
+  // switch the headers on in the menu: they are back, in the grouped order
+  await page.locator('#pview').click();
+  await page.locator('#viewMenu label[data-opt="groups"] input').setChecked(true);
+  await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+  expect(await store(page, 'jarvis.metricsGroups')).toBe('1');
+  await page.reload();
+  await expect(metricCard(page, src.name).locator('.grp span')).toHaveText(['Load', 'Cache']);
+  await page.locator('#pview').click();
+  await page.locator('#viewMenu label[data-opt="groups"] input').setChecked(false);
+  await expect(metricCard(page, src.name).locator('.grp')).toHaveCount(0);
+  expect(await store(page, 'jarvis.metricsGroups')).toBeNull();
 });
