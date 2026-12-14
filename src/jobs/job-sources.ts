@@ -5,8 +5,10 @@ import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { FormatVersionError, formats, readVersion, versionNotice } from '../formats.ts';
+import { checkCommand, clamp, isObj, limits, NAME_RE, num, parseCwd, parseDescription, parseEnv, strList } from './manifest-parts.ts';
+import { validateMetricManifest, type MetricManifest } from '../metrics/metric-manifest.ts';
 
-export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export { limits, NAME_RE };
 // The default id rule. A manifest can only narrow it: both patterns must match.
 export const DEFAULT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@#=+-]{0,199}$/;
 export const NOTIFY = ['any', 'terminal', 'failed', 'none'] as const;
@@ -17,7 +19,7 @@ const BANNED_DIRS = new Set(['.venv', 'node_modules', '__pycache__']);
 export const SLOW_FIELD_NAMES: Record<string, string> = { cost: 'costUsd', costUsd: 'costUsd', label: 'label', detail: 'detail', step: 'step', progress: 'progress', startedAt: 'startedAt', finishedAt: 'finishedAt', link: 'link', error: 'error' };
 
 export type SlowField = { key: string; field: string; everyS: number };
-export type Manifest = {
+export type JobManifest = {
   schema: number; /* manifest format version, see src/formats.ts */ name: string; kind: 'jobs'; description: string;
   command: string[]; args: string[]; mode: 'id' | 'ids'; cwd: string | null;
   pollS: number; timeoutS: number; slow: SlowField[];
@@ -29,7 +31,10 @@ export type Manifest = {
 // Where job sources must not live or run: notes folders, project folders, and Jarvis's own data.
 export type Locations = { data: string; notes: string[]; projects: string[] };
 export type FileInfo = { path: string; size: number; sha256: string };
+// A job source and a metric source share the folder, hash and approval rules; `kind` tells them apart.
+export type Manifest = JobManifest | MetricManifest;
 export type Loaded = { folder: string; manifest: Manifest; sha256: string; files: FileInfo[]; warnings: string[] };
+export type JobLoaded = Loaded & { manifest: JobManifest };
 export type Approval = { sha256: string; approvedAt: string; files: FileInfo[]; manifestVersion?: number }; // manifestVersion: the manifest format version at approval; absent in an older record = 1
 export type JobSourceInfo = { name: string; state: 'approved' | 'unapproved' | 'changed' | 'invalid'; folder: string; manifest?: Manifest; sha256?: string; error?: string; warnings?: string[] };
 
@@ -42,13 +47,6 @@ export const legacyJobSourcesDir = () => {
   const legacy = join(configBase(), 'status-providers');
   return existsSync(legacy) ? legacy : undefined;
 };
-// The tests lower the minimum poll and slow interval with JARVIS_JOBS_MIN_POLL_S.
-export function limits() {
-  const t = Number(process.env.JARVIS_JOBS_MIN_POLL_S);
-  const test = Number.isFinite(t) && t > 0;
-  return { minPollS: test ? t : 15, minSlowS: test ? t : 900, maxSlowS: 3600, minTimeoutS: test ? Math.min(5, t) : 5 };
-}
-
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 // Streamed, for a file that is not read whole into memory.
 function shaFile(p: string): string {
@@ -56,13 +54,6 @@ function shaFile(p: string): string {
   try { for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n)); } finally { closeSync(fd); }
   return h.digest('hex');
 }
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const strList = (v: unknown, what: string, max: number, len: number): string[] => {
-  if (!Array.isArray(v) || v.length > max || v.some((s) => typeof s !== 'string' || !s || s.length > len || s.includes('\0'))) throw new Error(`manifest: ${what} must be a list of at most ${max} non-empty strings`);
-  return v as string[];
-};
-
 // '30m', '90s', '1h' or null/true (the default 30m), clamped to the slow-field range.
 function slowSeconds(v: unknown, key: string): number {
   const L = limits();
@@ -73,7 +64,7 @@ function slowSeconds(v: unknown, key: string): number {
 }
 
 // Validates manifest.json content. `folderName`, when given, must equal `name`. Throws a one-line Error.
-export function validateManifest(raw: unknown, folderName?: string): { manifest: Manifest; warnings: string[] } {
+export function validateManifest(raw: unknown, folderName?: string): { manifest: JobManifest; warnings: string[] } {
   if (!isObj(raw)) throw new Error('manifest: not a JSON object');
   const L = limits(), warnings: string[] = [];
   let version: number, missing: boolean;
@@ -83,28 +74,16 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('manifest: name must match ^[a-z0-9][a-z0-9-]{0,39}$');
   if (folderName !== undefined && name !== folderName) throw new Error(`manifest: name "${name}" must equal the folder name "${folderName}"`);
   const kind = raw.kind ?? 'jobs';
-  if (kind !== 'jobs') throw new Error(`manifest: kind "${String(kind)}" is not supported (only "jobs")`);
-  const description = raw.description;
-  if (typeof description !== 'string' || !description.trim() || description.length > 300 || /[\r\n]/.test(description)) throw new Error('manifest: description must be one non-empty line, at most 300 chars');
+  if (kind !== 'jobs') throw new Error(`manifest: kind "${String(kind)}" is not supported (use "jobs" or "metrics")`);
+  const description = parseDescription(raw.description);
   const command = strList(raw.command, 'command', 40, 300);
   const args = raw.args === undefined ? ['{ids}'] : strList(raw.args, 'args', 40, 300);
   // Exactly one id placeholder; {ids} is a whole entry (one argv entry per id), {id} may sit inside an entry.
   const withIds = args.filter((a) => a.includes('{ids}')), withId = args.filter((a) => a.replace(/\{ids\}/g, '').includes('{id}'));
   if (withIds.length + withId.length !== 1) throw new Error('manifest: args must hold exactly one of {id} or {ids}, once');
   if (withIds.length && withIds[0] !== '{ids}') throw new Error('manifest: {ids} must be a whole args entry');
-  if (command.some((c) => c.includes('{id'))) throw new Error('manifest: command must not hold {id} or {ids}');
-  if (/^claude/.test(basename(command[0]))) throw new Error('manifest: the command may not be a claude binary (job sources are deterministic, no LLM)');
-  if (command.some((c) => basename(c) === 'claude')) throw new Error('manifest: the command may not run claude (job sources are deterministic, no LLM)');
-  let cwd: string | null = null;
-  if (raw.cwd !== undefined && raw.cwd !== null) {
-    if (typeof raw.cwd !== 'string' || !raw.cwd || raw.cwd.includes('\0')) throw new Error('manifest: cwd must be a path string or null');
-    cwd = raw.cwd;
-  }
-  const num = (v: unknown, def: number, what: string) => {
-    if (v === undefined) return def;
-    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`manifest: ${what} must be a number`);
-    return v;
-  };
+  checkCommand(command);
+  const cwd = parseCwd(raw.cwd);
   const pollS = clamp(num(raw.pollS, 60, 'pollS'), L.minPollS, 3600);
   const timeoutS = clamp(num(raw.timeoutS, 60, 'timeoutS'), L.minTimeoutS, 300);
   const maxIds = Math.floor(clamp(num(raw.maxIds, 50, 'maxIds'), 1, 200));
@@ -123,25 +102,13 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
     try { new RegExp(raw.idPattern); } catch { throw new Error('manifest: idPattern is not a valid regular expression'); }
     idPattern = raw.idPattern;
   }
-  const env = raw.env === undefined ? {} : raw.env;
-  if (!isObj(env)) throw new Error('manifest: env must be an object');
-  const envName = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-  const pass = env.pass === undefined ? [] : strList(env.pass, 'env.pass', 30, 64);
-  for (const n of pass) if (!envName.test(n) || /^(ANTHROPIC_|CLAUDE)/i.test(n)) throw new Error(`manifest: env.pass "${n}" is not allowed`);
-  const set: Record<string, string> = {};
-  if (env.set !== undefined) {
-    if (!isObj(env.set)) throw new Error('manifest: env.set must be an object');
-    for (const [k, v] of Object.entries(env.set)) {
-      if (!envName.test(k) || /^(ANTHROPIC_|CLAUDE)/i.test(k) || /^(PATH|PYTHONPATH|PYTHONHOME|NODE_OPTIONS|NODE_PATH|PERL5LIB|RUBYLIB|BASH_ENV|LD_AUDIT|LD_PRELOAD|LD_LIBRARY_PATH)$/.test(k) || /^(LD_|DYLD_)/.test(k) || typeof v !== 'string' || v.length > 500 || v.includes('\0')) throw new Error(`manifest: env.set.${k} is not allowed`);
-      set[k] = v;
-    }
-  }
+  const env = parseEnv(raw.env);
   const needs = raw.needs === undefined ? [] : strList(raw.needs, 'needs', 10, 200);
   const notify = raw.notify ?? 'any';
   if (!NOTIFY.includes(notify as never)) throw new Error(`manifest: notify must be one of ${NOTIFY.join(', ')}`);
   const known = new Set(['schema', 'name', 'kind', 'description', 'command', 'args', 'cwd', 'pollS', 'timeoutS', 'slow_fields', 'idPattern', 'maxIds', 'env', 'needs', 'notify', 'screenshot']);
   for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(`manifest: unknown field "${k}" ignored`);
-  const manifest: Manifest = { schema: version, name, kind: 'jobs', description: description.trim(), command, args, mode: withIds.length ? 'ids' : 'id', cwd, pollS, timeoutS, slow, idPattern, maxIds, env: { pass, set }, needs, notify: notify as Manifest['notify'] };
+  const manifest: JobManifest = { schema: version, name, kind: 'jobs', description, command, args, mode: withIds.length ? 'ids' : 'id', cwd, pollS, timeoutS, slow, idPattern, maxIds, env, needs, notify: notify as JobManifest['notify'] };
   // An invalid screenshot never invalidates the job source: it is dropped with a warning.
   if (raw.screenshot !== undefined) {
     const s = screenshotRel(raw.screenshot);
@@ -209,7 +176,7 @@ function manifestForHash(text: string): string {
 }
 
 // An id is valid when the default rule and the manifest rule both match: the manifest can only narrow.
-export function idOk(m: Pick<Manifest, 'idPattern'>, id: unknown): id is string {
+export function idOk(m: Pick<JobManifest, 'idPattern'>, id: unknown): id is string {
   return typeof id === 'string' && DEFAULT_ID_RE.test(id) && new RegExp(m.idPattern).test(id);
 }
 
@@ -291,7 +258,7 @@ export function checkLocations(folder: string, m: Manifest, loc: Locations): str
 export function loadJobSource(folder: string, opts: { loc?: Locations; name?: string } = {}): Loaded {
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')); } catch (e) { throw new Error(`manifest.json: ${(e as Error).message}`); }
-  const { manifest, warnings } = validateManifest(raw, opts.name);
+  const { manifest, warnings } = isObj(raw) && raw.kind === 'metrics' ? validateMetricManifest(raw, opts.name) : validateManifest(raw, opts.name);
   if (manifest.screenshot) {
     const c = checkScreenshot(folder, raw);
     if (c && 'warn' in c) { delete manifest.screenshot; warnings.push(`manifest: screenshot ignored (${c.warn})`); }

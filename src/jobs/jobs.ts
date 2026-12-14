@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { formats } from '../formats.ts';
-import { idOk, limits, loadJobSource, type Locations, type Manifest, type Registry } from './job-sources.ts';
+import { idOk, limits, loadJobSource, type JobLoaded, type JobManifest, type Locations, type Registry } from './job-sources.ts';
 
 // Panel API (contract 1), declared structurally so this module does not depend on src/panels/panels.ts.
 export type Panel = { panelId: string; kind: string; title: string; data: unknown; badge?: { text: string; level: 'active' | 'ok' | 'warn' | 'error' } };
@@ -44,7 +44,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 // ---- argv and env (the same code runs the server's polls and `jarvis job-source-check`) ----
 
 // Base set + manifest `pass` + `set` (with {id} filled) + JARVIS_STATUS_SCHEMA. No other server env reaches the job source.
-export function buildEnv(m: Manifest, id?: string, src: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function buildEnv(m: Pick<JobManifest, 'env'>, id?: string, src: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(src)) if (v !== undefined && (BASE_ENV.includes(k) || k.startsWith('LC_'))) env[k] = v;
   for (const k of m.env.pass) if (src[k] !== undefined) env[k] = src[k]!;
@@ -55,7 +55,7 @@ export function buildEnv(m: Manifest, id?: string, src: NodeJS.ProcessEnv = proc
 
 // The argv of one call: relative entries that are files in the job source folder become absolute; {ids} expands to one entry per id;
 // a slow run appends `--fields <keys>`.
-export function buildArgv(folder: string, m: Manifest, ids: string[], fields?: string[]): string[] {
+export function buildArgv(folder: string, m: JobManifest, ids: string[], fields?: string[]): string[] {
   const file = (e: string) => !isAbsolute(e) && !e.startsWith('-') && existsSync(join(folder, e)) && lstatSync(join(folder, e)).isFile() ? join(folder, e) : e;
   // file() sees the template entry only, so an id can never turn into a path of the job source folder.
   const argv = [...m.command.map(file), ...m.args.flatMap((a) => (a === '{ids}' ? ids : [file(a).replaceAll('{id}', ids[0] ?? '')]))];
@@ -63,7 +63,7 @@ export function buildArgv(folder: string, m: Manifest, ids: string[], fields?: s
 }
 
 // Calls to run for a mode: {ids} one call with every id, {id} one call per id.
-export const callsFor = (m: Manifest, ids: string[]): string[][] => (m.mode === 'ids' ? [ids] : ids.map((i) => [i]));
+export const callsFor = (m: JobManifest, ids: string[]): string[][] => (m.mode === 'ids' ? [ids] : ids.map((i) => [i]));
 
 // ---- one process ----
 let running = 0;
@@ -129,7 +129,7 @@ const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v 
 export type Parsed = { ok: true; checked: string; rows: Map<string, Partial<Row> & { id: string; state?: State }>; warnings: string[] } | { ok: false; error: string; errorKind?: string };
 
 // `asked` are the ids of this call. mode 'fast' drops the manifest's slow fields; mode 'slow' keeps only id and the asked `fields` (row field names).
-export function parseOutput(stdout: string, asked: string[], mode: 'fast' | 'slow', m: Manifest, fields: string[] = []): Parsed {
+export function parseOutput(stdout: string, asked: string[], mode: 'fast' | 'slow', m: JobManifest, fields: string[] = []): Parsed {
   let j: unknown;
   try { j = JSON.parse(stdout); } catch { return { ok: false, error: 'output is not a JSON object' }; }
   if (!isObj(j)) return { ok: false, error: 'output is not a JSON object' };
@@ -174,7 +174,7 @@ export function parseOutput(stdout: string, asked: string[], mode: 'fast' | 'slo
 
 // One validated run of a job source for `ids`: all calls ({id} mode: one per id), in the fast or slow mode.
 export type RunResult = { ok: boolean; rows: Map<string, any>; failed: Map<string, { error: string; errorKind?: string }>; warnings: string[] };
-export async function runJobSource(folder: string, m: Manifest, ids: string[], mode: 'fast' | 'slow'): Promise<RunResult> {
+export async function runJobSource(folder: string, m: JobManifest, ids: string[], mode: 'fast' | 'slow'): Promise<RunResult> {
   const fields = mode === 'slow' ? m.slow.map((s) => s.key) : undefined;
   const rowFields = mode === 'slow' ? m.slow.map((s) => s.field) : [];
   const cwd = m.cwd === null ? folder : resolve(folder, m.cwd);
@@ -271,6 +271,12 @@ export function createJobs(o: JobsOpts) {
     // A watch() during the poll asked for a poll that sees its new rows.
     for (const s = state(p); s.repoll && !s.busy;) { s.repoll = false; await pollOnce(p, changes); }
   }
+  // The registry also holds metric sources; a job source name that is one is refused with a clear reason.
+  function useJob(name: string): JobLoaded {
+    const l = o.registry.use(name);
+    if (l.manifest.kind !== 'jobs') throw new Error(`${name} is a metric source, not a job source`);
+    return l as JobLoaded;
+  }
   async function pollOnce(p: string, changes: Change[], force?: boolean) {
     const s = state(p);
     if (s.busy) return;
@@ -279,7 +285,7 @@ export function createJobs(o: JobsOpts) {
       let loaded;
       try {
         if (!allowedNow(p)) throw new Error('job source is disabled for this workspace');
-        loaded = o.registry.use(p);
+        loaded = useJob(p);
         if (s.changedNoticed) s.changedNoticed = false;
         markStale(p, undefined);
       } catch (e) {
@@ -341,7 +347,7 @@ export function createJobs(o: JobsOpts) {
   }
 
   // `ids` (all polled rows) were taken before the fast run, so rows that just finished still get their slow values.
-  async function slowRun(p: string, loaded: ReturnType<typeof loadJobSource>, ids: string[]) {
+  async function slowRun(p: string, loaded: JobLoaded, ids: string[]) {
     const m = loaded.manifest, s = state(p);
     if (!m.slow.length) return;
     const t = now();
@@ -349,7 +355,7 @@ export function createJobs(o: JobsOpts) {
     if (!dueFields.length) return;
     if (!ids.length) return;
     // Fields due now share one run, with the keys of the fields that are due.
-    const sub: Manifest = { ...m, slow: dueFields };
+    const sub: JobManifest = { ...m, slow: dueFields };
     const res = await runJobSource(loaded.folder, sub, ids, 'slow');
     const at = new Date(now()).toISOString();
     for (const [id, got] of res.rows) for (const r of [...rows.values()].filter((x) => x.id === id && x.source === p)) {
@@ -441,7 +447,7 @@ export function createJobs(o: JobsOpts) {
   function check(source: string) {
     if (!on()) throw new Error('jobs are turned off (JARVIS_JOBS=0)');
     if (!allowedNow(source)) throw new Error(`job source ${source} is not enabled for this workspace`);
-    return o.registry.use(source);
+    return useJob(source);
   }
   // Adds ids to the watch list, without polling. Throws a one-line Error when the job source or an id is refused.
   function enlist(source: string, ids: string[], labels?: Record<string, string>, parent?: string) {
@@ -512,6 +518,7 @@ export async function jobSourceCheck(folder: string, ids: string[], loc?: Locati
   let l;
   try { l = loadJobSource(folder, { loc }); } catch (e) { return { ok: false, text: `FAIL ${(e as Error).message}` }; }
   const m = l.manifest;
+  if (m.kind !== 'jobs') return { ok: false, text: `FAIL ${m.name} is a metric source (kind "metrics"), not a job source` };
   out.push(`job source ${m.name} (${m.description})`, `format version ${m.schema} (current ${formats().manifest.current})`, `folder ${l.folder}`, `hash ${l.sha256}`, `files ${l.files.map((f) => `${f.path} ${f.size}B`).join(', ')}`);
   const warnings = [...l.warnings];
   const badIds = ids.filter((i) => !idOk(m, i));

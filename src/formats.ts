@@ -1,4 +1,4 @@
-// Format versions of the two files a user writes: the pipeline spec (`version`) and the job source manifest (`schema`). Pure rules plus the changelog table; no imports from jobs/ or pipeline/.
+// Format versions of the two files a user writes: the pipeline spec (`version`) and the job source manifest (`schema`, shared by the kinds "jobs" and "metrics": adding a kind is an optional addition, no version bump). Pure rules plus the changelog table; no imports from jobs/ or pipeline/.
 // Jarvis never rewrites such a file and never migrates it: it reads the version, refuses a file it cannot read, and prints what changed so the user (or an agent) migrates by hand. docs/FORMAT-CHANGES.md holds the same text; a test compares the two.
 import { readFileSync } from 'node:fs';
 
