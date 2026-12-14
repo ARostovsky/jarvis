@@ -75,6 +75,8 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>` (no ids
 
 - Print 0..100 with unit `%`, not 0..1. Say the unit in `unit`, not in the label.
 - Keep the ids stable and the labels human. Renaming an id starts a new history.
+- Keep each `label` short, about 14 characters or less, so it fits the metrics panel: one or two words, no parentheses, no thresholds or units. Units go in `unit`, explanations in a description. Any language, just short.
+  Good: `CPU`. Bad: `CPU usage, busiest core (alert above 80%)`.
 - One scrape per poll. If the program needs two readings to compute a rate, keep the last reading in a file outside the folder (`$XDG_CACHE_HOME/<name>/state.json`; the folder is hashed and read-only for the approval). The server runs one process per source at a time, so the state file has one writer.
 - Print `null` for a metric you could not read this time, not `0`: `0` is a value and draws a false drop.
 - Texts that are verdicts are short (`ok`, `hold`, `back-off`) and carry a `state`; a sentence is a text with `text: true`.
