@@ -4,7 +4,7 @@ import { wsPost } from '../api.js';
 import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
-import { toast } from '../util/toast.js';
+import { note, toast } from '../util/toast.js';
 
 const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @pipelines:<pid>/<item>
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
@@ -40,7 +40,7 @@ export const pipeline = {
       busy.delete(d.pid); redraw();
       if (fk) setTimeout(() => [...document.querySelectorAll(`#panels [data-panel="${ctx.panelId}"] [data-fk]`)].find((e) => e.dataset.fk === fk)?.focus(), 0);
       if (!r.ok) toast(`Could not ${what}: ${r.status ? `${r.status} ` : ''}${r.text}`);
-      else if (action === 'reload' && 'json' in r && r.json) toast(r.json); // the server text: what was applied, warnings, or that nothing changed
+      else if (action === 'reload' && 'json' in r && r.json) (r.json.includes('\n') ? toast : note)(r.json); // the server text: one line is plain status (brief note); extra lines are warnings (toast stays until read)
     };
     const verb = paused ? 'Resume' : 'Pause', main = pnBtn(verb, () => run(verb.toLowerCase(), {}, verb.toLowerCase()), `${verb} pipeline ${d.pid}`);
     main.dataset.fk = 'b:toggle'; main.disabled = lock; main.classList.toggle('pri', paused);

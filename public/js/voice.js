@@ -3,7 +3,7 @@ import { draftKey, drafts, setDraft, unlocked } from './drafts.js';
 import { select } from './select.js';
 import { ARBITER, nameOf, parentOf, selected, voiceAutosend, voiceMaxS, WS } from './state.js';
 import { $, saveJson } from './util/dom.js';
-import { toast } from './util/toast.js';
+import { note, toast } from './util/toast.js';
 
 // ---- voice input: the server records the default microphone (pw-record) between POST /voice/start and /voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
 // The button is hidden unless the server reports voice.
@@ -48,7 +48,7 @@ async function micStart() {
     if (rec !== r || r.busy) return;
     if (j && !j.recording) { // the server ended it (lease, restart, another tab): do not stay red
       held = null; rec = null; micIdle(); micDrop(r);
-      return toast('Recording stopped');
+      return note('Recording stopped');
     }
     if (j) $('mic').style.setProperty('--lvl', j.level);
     r.poll = setTimeout(tick, 100);
@@ -65,7 +65,7 @@ async function micFinish() {
   try {
     const { text } = await (await micCall('/voice/stop', { id: r.id })).json();
     if (r.discard) return; // Esc while it transcribed: the sidecar finished, the text is dropped
-    if (!text.trim()) toast('No speech recognized');
+    if (!text.trim()) note('No speech recognized');
     else if (voiceAutosend) { // the agent selected at press time, draft first; the draft stays untouched unless the message could not be sent
       if (guarded(r.to)) { toast('Agent is guarded: double-click its input to unlock, then talk'); micInsert(r.key, text.trim()); }
       else if (!await post('/send', { ...r.to, text: draft ? `${draft}\n\n${text.trim()}` : text.trim() })) micInsert(r.key, text.trim());
@@ -100,7 +100,7 @@ function micRelease() {
   if (!held) return; const away = held.away; held = null;
   if (!rec || rec.busy) return; // nothing running, or already transcribing
   if (away) micCancel(); // released while dragged away from the button
-  else if (performance.now() - pressAt < MIC_TAP_MS) { micCancel(); toast('Hold to talk'); } // a tap: no request, no error
+  else if (performance.now() - pressAt < MIC_TAP_MS) { micCancel(); note('Hold to talk'); } // a tap: no request, no error
   else if (rec.starting) micCancel(); // released before the recorder opened
   else micFinish();
 }

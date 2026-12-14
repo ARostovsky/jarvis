@@ -3,7 +3,7 @@ import { connList, setConnList, WS, wsConn, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { choose } from './util/choose.js';
 import { $, h } from './util/dom.js';
-import { toast } from './util/toast.js';
+import { note, toast } from './util/toast.js';
 
 // ---- connections: how agents reach an LLM (gateway or Anthropic login) ----
 const connLabel = (id) => (connList.connections.find((c) => c.id === id) ?? connList.connections.find((c) => c.id === connList.default))?.name ?? 'Anthropic login';
@@ -66,7 +66,7 @@ async function saveConnection() {
   if (n && await choose('CHANGE THE ADDRESS?', '', `${n} workspace${n > 1 ? 's use' : ' uses'} "${was.name}". A new base URL is another endpoint: ${sessionsNote(n)} Files and worktrees stay.`, [{ value: 'ok', label: 'SAVE AND RESTART', danger: true }]) !== 'ok') return null;
   const c = await connCall(cfEditing ? '/connections/update' : '/connections/create', cfEditing ? { id: cfEditing, ...body } : body);
   if (!c) return null;
-  if (n) toast(`Sessions of ${n} workspace${n > 1 ? 's' : ''} restarted`);
+  if (n) note(`Sessions of ${n} workspace${n > 1 ? 's' : ''} restarted`);
   $('cfKey').value = ''; cfEditing = c.id; editConnection(connList.connections.find((x) => x.id === c.id), false);
   return c;
 }
@@ -88,7 +88,7 @@ async function setDefault(id) {
   if (n && await choose('CHANGE THE DEFAULT?', '', `${n} workspace${n > 1 ? 's use' : ' uses'} the default connection. ${sessionsNote(n)} Files and worktrees stay.`, [{ value: 'ok', label: 'CHANGE AND RESTART', danger: true }]) !== 'ok') return;
   if (!await connCall('/connections/default', { id })) return;
   const msg = `Default connection: ${connLabel(id || undefined)}${n ? `. Sessions of ${n} workspace${n > 1 ? 's' : ''} restarted` : ''}`;
-  cfResult(msg, 'good'); toast(msg);
+  cfResult(msg, 'good'); note(msg);
 }
 $('cfDefault').onclick = () => setDefault(cfEditing);
 $('cfDelete').onclick = async () => {

@@ -142,11 +142,11 @@ test('Reload reads the spec file again like the arbiter does, says so when nothi
   await expect(btn).toBeEnabled();
   const texts = arbiterTexts(ws);
   await confirm(page, btn);
-  await expect(page.locator('#toast')).toContainText('nothing to reload');
+  await expect(page.locator('#note')).toContainText('nothing to reload');
   expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(0);
   writeFileSync(file, SPEC(3));
   await confirm(page, btn);
-  await expect(page.locator('#toast')).toContainText('reloaded ctl from'); // the server text, whatever it says
+  await expect(page.locator('#note')).toContainText('reloaded ctl from'); // the server text, whatever it says
   await expect.poll(async () => (await data(page, ws)).pool).toBe(3);
   expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(1);
   expect(arbiterTexts(ws)).toBe(texts); // no turn
@@ -201,7 +201,7 @@ test('Reload asks twice: the first click only arms it, a double click does not f
   await expect(btn).toHaveText('Confirm?');
   await page.clock.runFor(350); // past the guard, inside the window
   await btn.click();
-  await expect(page.locator('#toast')).toContainText('reloaded ctl from');
+  await expect(page.locator('#note')).toContainText('reloaded ctl from');
   expect(reloads()).toBe(1);
   await page.clock.runFor(10);
   await expect(btn).toHaveText('Reload');
@@ -217,7 +217,7 @@ test('Reload works on a folded panel', async ({ page }) => {
   await expect(b.locator('.pn-step')).toHaveCount(0);
   writeFileSync(file, SPEC(3));
   await confirm(page, btn);
-  await expect(page.locator('#toast')).toContainText('reloaded ctl from');
+  await expect(page.locator('#note')).toContainText('reloaded ctl from');
   await expect.poll(() => events(ws).filter((e) => e.type === 'pipeline_reloaded').length).toBe(1);
 });
 

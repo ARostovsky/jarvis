@@ -73,7 +73,7 @@ test.describe('voice on (autosend off)', () => {
     await page.mouse.down();
     await page.mouse.up();
     await expect(page.locator('#mic')).not.toHaveClass(/rec|busy/);
-    await expect(page.locator('#toastText')).toHaveText('Hold to talk');
+    await expect(page.locator('#note')).toHaveText('Hold to talk');
     await page.waitForTimeout(300);
     expect(n.count).toBe(0);
     expect(await page.locator('#dinput').inputValue()).toBe('');
@@ -270,7 +270,7 @@ test.describe('voice on (autosend off)', () => {
     await setup(page);
     await page.route('**/voice/level', (r) => r.fulfill({ json: { recording: false, level: 0 } })); // lease expiry, a server restart, another tab
     await hold(page, 0);
-    await expect(page.locator('#toastText')).toHaveText('Recording stopped');
+    await expect(page.locator('#note')).toHaveText('Recording stopped');
     await expect(page.locator('#mic')).not.toHaveClass(/rec|busy/);
     await page.mouse.up();
     expect(await page.locator('#dinput').inputValue()).toBe('');
@@ -500,7 +500,7 @@ test.describe('voice autosend', () => {
     await page.locator('#mic').hover(); // a tap cancels
     await page.mouse.down();
     await page.mouse.up();
-    await expect(page.locator('#toastText')).toHaveText('Hold to talk');
+    await expect(page.locator('#note')).toHaveText('Hold to talk');
     await page.waitForTimeout(500); // the cancel must be through before the next press
     await page.route('**/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), status: 400, body: 'boom' })); // the server must still see the stop, or its recorder stays busy
     await hold(page);
@@ -514,7 +514,7 @@ test.describe('voice autosend', () => {
     const l = sends(page);
     await page.route('**/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), json: { text: ' ' } })); // the server must still see the stop, or its recorder stays busy
     await hold(page);
-    await expect(page.locator('#toastText')).toHaveText('No speech recognized');
+    await expect(page.locator('#note')).toHaveText('No speech recognized');
     await page.waitForTimeout(300);
     expect(l.length).toBe(0);
     expect(await page.locator('#dinput').inputValue()).toBe('');
