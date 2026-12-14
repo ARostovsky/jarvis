@@ -111,6 +111,37 @@ test('the Graphs button hides every sparkline, is kept per workspace across a re
   await expect(metricsBlock(page).locator('.sp svg').first()).toBeVisible();
 });
 
+test('a click on a section row of the filter selects all its metrics, a right click clears them, other sections stay', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), key = `jarvis.metrics.${ws}.metrics`;
+  await expect(card).toHaveClass(/st-ok/);
+  await metricsBlock(page).locator('.mf').click();
+  const sec = (g: string) => pop(page).locator('label.g', { hasText: g }), row = (l: string) => card.locator('.mt', { hasText: l });
+  await expect(sec('Load')).toHaveAttribute('title', 'Click: select all, right click: clear');
+  await sec('Load').locator('span').first().click(); // the title, not the box
+  await expect(row('Hit rate')).toHaveCount(1); // off by default, now on
+  await expect(row('Cache used')).toHaveCount(1);
+  expect(JSON.parse((await store(page, key))!)).toEqual({ [`${src.name}/hit`]: true });
+  await sec('Load').click({ button: 'right' });
+  await expect(row('Queued')).toHaveCount(0);
+  await expect(row('Hit rate')).toHaveCount(0);
+  await expect(row('Running')).toHaveCount(1); // always stays
+  await expect(row('Cache used')).toHaveCount(1); // the other section is untouched
+  await expect(row('Cache free')).toHaveCount(1);
+  expect(JSON.parse((await store(page, key))!)).toEqual({ [`${src.name}/queued`]: false });
+  await sec('Cache').click({ button: 'right' });
+  await expect(row('Cache used')).toHaveCount(0);
+  await expect(row('Cache free')).toHaveCount(0);
+  await expect(row('Verdict')).toHaveCount(1);
+  await sec('Cache').click();
+  await expect(row('Cache used')).toHaveCount(1);
+  await expect(row('Cache free')).toHaveCount(1);
+  await expect(row('Queued')).toHaveCount(0); // Load stays as it was
+  await expect(pop(page)).toBeVisible();
+});
+
 test('the global filter: tri-state group, always, search, Show all and Reset, stored per workspace as overrides only, kept over a reload', async ({ page }) => {
   const src = fakeMetricSource();
   src.set(METRICS);
