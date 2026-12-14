@@ -83,3 +83,15 @@ test('panel on/off: off by default, per project flag wins, an untouched-hidden l
   assert.equal(M.metricsPanelOn({}, '/p', { collapsed: true }), true); // migration: a panel the user had open stays on
   assert.equal(M.metricsPanelOn({}, '/p', { hidden: true }), false);
 });
+
+test('source selection: hidden names are per workspace, new sources show, stale names are ignored, junk reads as none', () => {
+  const s = [{ name: 'a' }, { name: 'b' }, { name: 'new' }];
+  assert.deepEqual(M.shownSources(s, []).map((x: any) => x.name), ['a', 'b', 'new']);
+  assert.deepEqual(M.shownSources(s, ['a', 'removed']).map((x: any) => x.name), ['b', 'new']); // 'removed' matches nothing
+  assert.deepEqual(M.shownSources(s, ['a', 'b', 'new']), []);
+  assert.deepEqual(M.withSrcHidden([], 'a', true), ['a']);
+  assert.deepEqual(M.withSrcHidden(['a'], 'a', true), ['a']); // no duplicate
+  assert.deepEqual(M.withSrcHidden(['a', 'b'], 'a', false), ['b']);
+  assert.deepEqual(M.readHiddenSrc('["a",1,null]'), ['a']);
+  for (const j of ['', 'x', '{}', '5', 'null']) assert.deepEqual(M.readHiddenSrc(j), []);
+});

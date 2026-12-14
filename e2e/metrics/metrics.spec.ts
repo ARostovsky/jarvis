@@ -24,7 +24,8 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   const { ws } = await metricsWorkspace(page, src);
   const card = metricCard(page, src.name), blk = metricsBlock(page);
   await expect(card).toHaveClass(/st-ok/);
-  await expect(card.locator('.ms-script')).toHaveText('fake.ts');
+  await expect(card.locator('.ms-script')).toHaveCount(0);
+  await expect(card.locator('.ms-name')).toHaveAttribute('title', 'fake.ts'); // the script file is only a tooltip
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
   // buckets by group in order of first use: the ungrouped metrics sit between the groups with no header of their own
   await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache', 'Cache used', 'Cache free']);
@@ -318,4 +319,35 @@ test('the Metrics panel is off by default and its switch belongs to the project:
   await open(page, names[0]);
   await metricsLoaded(page);
   await expect(metricsBlock(page)).toHaveCount(0);
+});
+
+test('each workspace of a project hides sources of its own: default all, kept over a reload, a later source is visible', async ({ page }) => {
+  const a = fakeMetricSource(), b = fakeMetricSource();
+  a.set(METRICS); b.set(METRICS);
+  await a.approve(page); await b.approve(page);
+  const proj = tmp('projsel'), nA = uniq('sa'), nB = uniq('sb');
+  const idA = await createWs(page, nA, { project: proj }), idB = await createWs(page, nB, { project: proj });
+  for (const ws of [idA, idB]) expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name] })).ok()).toBe(true);
+  await page.goto('/');
+  await page.evaluate((p) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ [p]: true })), proj);
+  const box = (src: string) => page.locator('#viewMenu label[data-src]', { hasText: src }).locator('input');
+  const menu = async () => { if (!(await page.locator('#viewMenu.open').count())) await page.locator('#pview').click(); };
+  await open(page, nA);
+  await expect(metricCard(page, a.name)).toBeVisible();
+  await expect(metricCard(page, b.name)).toBeVisible(); // default: all
+  await menu();
+  await box(a.name).uncheck();
+  await expect(metricCard(page, a.name)).toHaveCount(0);
+  await expect(metricCard(page, b.name)).toBeVisible();
+  await open(page, nB);
+  await expect(metricCard(page, a.name)).toBeVisible(); // the other workspace is untouched
+  await expect(metricCard(page, b.name)).toBeVisible();
+  await page.reload();
+  await open(page, nA);
+  await expect(metricCard(page, b.name)).toBeVisible();
+  await expect(metricCard(page, a.name)).toHaveCount(0); // persisted
+  const c = fakeMetricSource(); c.set(METRICS); await c.approve(page);
+  for (const ws of [idA, idB]) expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name, c.name] })).ok()).toBe(true);
+  await expect(metricCard(page, c.name)).toBeVisible({ timeout: 15_000 }); // a source added later shows by default
+  await expect(metricCard(page, a.name)).toHaveCount(0);
 });

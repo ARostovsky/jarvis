@@ -5,6 +5,16 @@
 export const METRICS_PANEL = 'metrics';
 export const metricsPanelOn = (flags, project, legacy) => (typeof flags?.[project] === 'boolean' ? flags[project] : !!legacy && !legacy.hidden);
 
+// ---- source selection ----
+// Inside the panel each workspace hides sources of its own: a list of source names (not the visible ones, so a new source shows by default). Names of removed sources are ignored.
+export const readHiddenSrc = (raw) => {
+  let a = null;
+  try { a = JSON.parse(raw); } catch {}
+  return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [];
+};
+export const shownSources = (sources, hidden) => sources.filter((s) => !hidden.includes(s.name));
+export const withSrcHidden = (hidden, name, hide) => [...hidden.filter((x) => x !== name), ...(hide ? [name] : [])];
+
 // ---- visibility ----
 // What the user changed against the script's own defaults is kept as { "<source>/<metric id>": true | false }; a metric the script marks `default: false` is hidden until switched on, `always` never hides.
 export const mkey = (src, m) => `${src.name}/${m.id}`;

@@ -43,17 +43,9 @@
   font-weight: 600;
   letter-spacing: .06em;
 }
-.ms-script {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 400 11px var(--font-mono);
-  opacity: .6;
-}
 .ms-time {
   flex: none;
+  margin-left: auto;
   font: 400 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
   opacity: .85;

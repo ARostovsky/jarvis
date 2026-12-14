@@ -1,11 +1,16 @@
 import { WS } from '../state.js';
 import { h } from '../util/dom.js';
-import { dflt, hiddenCount, isOn, mkey, readOver, withOn, withReset } from './metrics-model.js';
+import { dflt, hiddenCount, isOn, mkey, readHiddenSrc, readOver, shownSources, withOn, withReset, withSrcHidden } from './metrics-model.js';
 
 // Which metrics a panel shows: the overrides against the script's defaults live per workspace in localStorage `jarvis.metrics.<workspace>.<panelId>` as { "<source>/<id>": true | false } (see metrics-model.js). Two entry points open the one popover (mirrors the pipeline's column popover in columns.js, with its own singleton): the dots button in the panel header (every source) and the "N of M shown" link of a card (that source only, placed beside the panel with a notch pointing at the link).
 const okey = (id) => `jarvis.metrics.${WS}.${id}`;
 export const ovRaw = (id) => { try { return localStorage.getItem(okey(id)) ?? ''; } catch { return ''; } };
 export const ovLoad = (id) => readOver(ovRaw(id));
+// Sources this workspace hides in the panel (`jarvis.metricsHidden.<workspace>`, a list of names).
+const hkey = (ws) => `jarvis.metricsHidden.${ws}`;
+export const hiddenRaw = (ws = WS) => { try { return localStorage.getItem(hkey(ws)) ?? ''; } catch { return ''; } };
+export const hiddenSrc = (ws = WS) => readHiddenSrc(hiddenRaw(ws));
+export const setSrcHidden = (name, hide, ws = WS) => { const n = withSrcHidden(hiddenSrc(ws), name, hide); try { n.length ? localStorage.setItem(hkey(ws), JSON.stringify(n)) : localStorage.removeItem(hkey(ws)); } catch {} };
 const ovSave = (id, o) => { try { Object.keys(o).length ? localStorage.setItem(okey(id), JSON.stringify(o)) : localStorage.removeItem(okey(id)); } catch {} };
 
 // id: panel id of the open popover, scope: source name or null (all), ctx: the panel's render context (rerender), sources: the latest panel data, sig: what the list shows now.
@@ -84,7 +89,7 @@ export function mpopSync(p) {
   if (mpop.id !== p.panel.panelId) return;
   const srcs = p.panel.data?.sources;
   if (p.el.classList.contains('collapsed') || !Array.isArray(srcs) || (mpop.scope && !srcs.some((s) => s?.name === mpop.scope))) return mpopClose(false);
-  mpop.sources = srcs; mark(); fill(); place();
+  mpop.sources = shownSources(srcs, hiddenSrc()); mark(); fill(); place();
 }
 function place() {
   const el = mpop.el, w = el.offsetWidth, hh = el.offsetHeight, a = mpop.scope ? linkOf(mpop.scope) : btnOf();
