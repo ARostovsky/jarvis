@@ -61,9 +61,9 @@ else if (cmd === 'logs') execFileSync('tail', ['-n', '50', '-f', LOG], { stdio: 
 else if (cmd === 'job-source-check') {
   // Validates a job-source folder and runs it as the server would; needs no server. Exit 1 on any failure.
   const [folder, ...ids] = process.argv.slice(3);
-  if (!folder) { console.error('usage: jarvis job-source-check <folder> <id> [<id> ...]'); process.exit(2); }
-  const { jobSourceCheck } = await import(join(ROOT, 'src', 'jobs', 'jobs.ts'));
-  const { ok, text } = await jobSourceCheck(folder, ids);
+  if (!folder) { console.error('usage: jarvis job-source-check <folder> [<id> ...]   (a metric source takes no ids)'); process.exit(2); }
+  const { sourceCheck } = await import(join(ROOT, 'src', 'metrics', 'metrics-check.ts'));
+  const { ok, text } = await sourceCheck(folder, ids);
   console.log(text);
   process.exit(ok ? 0 : 1);
 } else if (cmd === 'pipeline-check') {
@@ -75,4 +75,4 @@ else if (cmd === 'job-source-check') {
   const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|job-source-check <folder> <id>...|pipeline-check <file|name> [--notes <dir>]]');
+} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|job-source-check <folder> [<id>...]|pipeline-check <file|name> [--notes <dir>]]');

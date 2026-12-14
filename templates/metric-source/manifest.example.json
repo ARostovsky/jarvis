@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "example-metrics",
+  "kind": "metrics",
+  "description": "Example metrics: a queue, a cache hit rate and a verdict",
+  "command": ["python3", "metric_source_example.py"],
+  "args": [],
+  "cwd": null,
+  "pollS": 60,
+  "timeoutS": 20,
+  "env": { "pass": [], "set": {} },
+  "needs": []
+}

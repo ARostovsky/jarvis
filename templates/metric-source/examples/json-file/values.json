@@ -1,0 +1,7 @@
+{
+  "nodes_ready": {"label": "Nodes ready", "group": "Cluster", "value": 28, "always": true},
+  "nodes_pending": {"label": "Nodes pending", "group": "Cluster", "value": 2},
+  "cpu": {"label": "CPU", "group": "Cluster", "value": 61.5, "unit": "%", "range": [0, 100]},
+  "verdict": {"label": "Verdict", "value": "ok", "state": "ok", "always": true},
+  "note": {"label": "Note", "value": "scale-up in progress", "text": true}
+}
