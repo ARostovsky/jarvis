@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { test, expect, tmp, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, panelsOf, metricsBlock, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
@@ -17,6 +18,8 @@ const METRICS = [
 const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
 const metricsLoaded = (page: Page) => page.waitForFunction(() => [...(window as any).panelMap.values()].some((p: any) => p.panel.panelId === 'metrics')); // the browser has the panel data: a missing block now means off, not not yet
 const pop = (page: Page) => page.locator('.mpop');
+// dragover fires only on pointer moves and the page may take a moment to start the drag: nudge the pointer over `target` until it carries the drop mark `cls`
+const overUntil = (target: Locator, cls: RegExp, x = 40, y = 3) => expect.poll(async () => { await target.hover({ position: { x: x + Math.floor(Math.random() * 20), y } }); return target.getAttribute('class'); }).toMatch(cls);
 const groupsOn = (page: Page) => page.addInitScript(() => localStorage.setItem('jarvis.metricsGroups', '1')); // group headers are off by default
 
 test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, one shared sample file', async ({ page }) => {
@@ -483,8 +486,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await hd(second).hover();
   await page.mouse.down();
   await hd(first).hover({ position: { x: 40, y: 3 } });
-  await hd(first).hover({ position: { x: 42, y: 3 } }); // dragover needs a second move
-  await expect(metricCard(page, first)).toHaveClass(/mo-before/);
+  await overUntil(metricCard(page, first), /mo-before/, 40, 3);
   await page.mouse.up();
   await expect.poll(cards).toEqual([second, first]);
   await expect(page.locator('#panels .mo-before, #panels .mo-after, #panels .mo-drag')).toHaveCount(0);
@@ -497,9 +499,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
   await tile('Cache free').hover();
   await page.mouse.down();
-  await tile('Running').hover({ position: { x: 60, y: 3 } });
-  await tile('Running').hover({ position: { x: 62, y: 3 } });
-  await expect(tile('Running')).toHaveClass(/mo-before/);
+  await overUntil(tile('Running'), /mo-before/, 60);
   await page.mouse.up();
   const moved = ['Cache free', ...base.slice(0, -1)];
   await expect.poll(labels).toEqual(moved);
@@ -554,16 +554,15 @@ test('with group headers on a tile moves only inside its group: a drop into anot
   const drag = async (from: string, to: string, mark: boolean) => {
     await tile(from).hover();
     await page.mouse.down();
-    await tile(to).hover({ position: { x: 60, y: 3 } });
-    await tile(to).hover({ position: { x: 62, y: 3 } });
-    if (mark) await expect(tile(to)).toHaveClass(/mo-before/); else await expect(tile(to)).not.toHaveClass(/mo-(before|after)/);
+    if (mark) await overUntil(tile(to), /mo-before/, 60);
+    else { await tile(to).hover({ position: { x: 60, y: 3 } }); await tile(to).hover({ position: { x: 62, y: 3 } }); await expect(tile(to)).not.toHaveClass(/mo-(before|after)/); }
     await page.mouse.up();
   };
   // same group first, then another group: the mark of the first target goes away
   await tile('Cache free').hover();
   await page.mouse.down();
   // dragover fires on moves only: nudge the pointer over the target until the mark shows
-  await expect.poll(async () => { await tile('Cache used').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return tile('Cache used').getAttribute('class'); }).toMatch(/mo-before/);
+  await overUntil(tile('Cache used'), /mo-before/, 60);
   await tile('Running').hover({ position: { x: 60, y: 3 } });
   await tile('Running').hover({ position: { x: 62, y: 3 } });
   await expect.poll(async () => { await tile('Running').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
