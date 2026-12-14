@@ -1,5 +1,6 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
+import { mfButton, mfLink, mfTrack, mpopSync, ovLoad, ovRaw } from './metrics-filter.js';
 import { agoText, fmtNum, groupsOf, spanLabel, spark, visibleOf } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
@@ -68,11 +69,14 @@ export const metrics = {
   buttons(data, status, act, ctx) {
     const on = ctx.ui.graphs !== false, b = pnBtn('Graphs', () => { ctx.setUi({ graphs: on ? false : undefined }); ctx.rerender(); });
     b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
-    return [b];
+    return [b, mfButton(ctx.panelId, sources(data), ctx)];
   },
+  deps: (data, id) => ovRaw(id), // the filter overrides are part of the redraw signature
+  after: mpopSync,
   render(el, data, status, act, ctx) {
-    const graphs = ctx.ui.graphs !== false, list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
-    for (const s of sources(data)) list.append(card(s, graphs, {}, (src, n) => h('span', 'hint', n === src.metrics.length ? `all ${n} shown` : `${n} of ${src.metrics.length} shown`)));
+    mfTrack(ctx);
+    const graphs = ctx.ui.graphs !== false, all = sources(data), over = ovLoad(ctx.panelId), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all)));
     el.append(list);
   },
 };
