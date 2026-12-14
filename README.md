@@ -46,7 +46,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 - **Live map** of Jarvis and its agents, one tab per workspace.
 - **Safe by default.** Every agent works in its own git worktree; you review and merge; nothing is lost silently.
 - **Approvals, costs, teams.** ALLOW / DENY cards only when needed; cost per agent and workspace; leads hire helpers.
-- **Notes folder, open items, pipelines, jobs panel.** Shared markdown notes, specs-driven pipelines, long jobs polled without tokens.
+- **Notes folder, open items, pipelines, jobs panel, metrics panel.** Shared markdown notes, specs-driven pipelines, long jobs and live system numbers with graphs, polled without tokens.
 - **Pins.** Save a message once per project, send it to Jarvis with one click from a tag on the orbit around the Jarvis circle. [Details](docs/USAGE.md#pins)
 - **Connections.** Your Anthropic login or a company gateway such as LiteLLM, per workspace.
 - **Voice input** (optional, off by default). Push-to-talk with a local Whisper model. [Details](docs/VOICE.md)
@@ -57,6 +57,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 
 - [docs/HARNESS.md](docs/HARNESS.md): agent turn and spend limits, verdict parsing and an optional gate.
 - [docs/JOB-SOURCES.md](docs/JOB-SOURCES.md): job source contract, with a [skill](templates/job-source/SKILL.md) and [examples](templates/job-source/examples/README.md).
+- [docs/METRIC-SOURCES.md](docs/METRIC-SOURCES.md): metric source contract (numbers and verdicts with 24 h history), with a [skill](templates/metric-source/SKILL.md) and an [example](templates/metric-source/examples/README.md).
 - [docs/NOTES.md](docs/NOTES.md): notes folder and open items.
 - [docs/PIPELINES.md](docs/PIPELINES.md): pipelines.
 - [docs/TELEGRAM.md](docs/TELEGRAM.md): Telegram bridge.
