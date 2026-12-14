@@ -1,6 +1,6 @@
 // The sample log of one workspace: one JSON line per good poll in workspaces/<ws>/metrics-samples.jsonl.
 // Not the event log: it is pruned by rewriting, which the event log (the source of truth) never is. The metrics sink is the only writer.
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Metric, Value } from './metrics-output.ts';
 
@@ -21,6 +21,16 @@ const parse = (line: string): Sample | undefined => {
 export function appendSample(file: string, s: Sample) {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify(s) + '\n');
+}
+
+// A crash can leave a last line with no newline; the next append would merge into it. End such a file with a newline before appending.
+export function terminateLog(file: string) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size, b = Buffer.alloc(1);
+    if (size && readSync(fd, b, 0, 1, size - 1) && b[0] !== 10) appendFileSync(file, '\n');
+  } catch {} finally { if (fd !== undefined) closeSync(fd); }
 }
 
 // Samples in file order; a line that is not a sample (torn, junk) is skipped. A missing or unreadable file is no samples.
@@ -58,3 +68,37 @@ export function series(samples: Sample[], source: string, id: string): [number, 
 }
 // The newest sample of a source.
 export const latest = (samples: Sample[], source: string): Sample | undefined => samples.reduce<Sample | undefined>((a, s) => (s.source === source && (!a || s.at >= a.at) ? s : a), undefined);
+
+// At most recent + buckets points for the panel: the newest `recent` points stay raw, the older ones are averaged (time and value) into `buckets` equal time slices of their span.
+// Points older than the retention are dropped; an empty slice leaves a gap.
+export function downsample(points: [number, number][], now: number, o: { recent: number; buckets: number } = { recent: 30, buckets: 30 }): [number, number][] {
+  const pts = points.filter((p) => p[0] >= now - RETENTION_MS);
+  if (pts.length <= o.recent) return pts;
+  const old = pts.slice(0, pts.length - o.recent), fresh = pts.slice(pts.length - o.recent);
+  if (old.length <= o.buckets) return [...old, ...fresh];
+  const t0 = old[0][0], span = fresh[0][0] - t0, sums: { n: number; t: number; v: number }[] = Array.from({ length: o.buckets }, () => ({ n: 0, t: 0, v: 0 }));
+  for (const [t, v] of old) { const b = sums[Math.min(o.buckets - 1, Math.floor(((t - t0) / span) * o.buckets))]; b.n++; b.t += t; b.v += v; }
+  return [...sums.filter((b) => b.n).map((b): [number, number] => [Math.round(b.t / b.n), b.v / b.n]), ...fresh];
+}
+
+// The history of every metric of ONE source in one pass over its samples (a source can have hundreds of metrics): id -> [at, value] pairs, numbers only, oldest first.
+export function seriesAll(samples: Sample[]): Map<string, [number, number][]> {
+  const out = new Map<string, [number, number][]>();
+  for (const s of samples) for (const [id, v] of Object.entries(s.v)) if (typeof v === 'number') { const a = out.get(id); if (a) a.push([s.at, v]); else out.set(id, [[s.at, v]]); }
+  return out;
+}
+
+// What the sink keeps in memory per source (the log file is the 24 h store): at most MEM_CAP samples, newest MEM_RAW raw, the older ones thinned by averaging neighbours.
+// Thinned samples hold numbers only, which is all a history needs.
+export const MEM_CAP = 400, MEM_RAW = 100;
+export function thin(samples: Sample[], cap = MEM_CAP, raw = MEM_RAW): Sample[] {
+  if (samples.length <= cap) return samples;
+  const old = samples.slice(0, samples.length - raw), out: Sample[] = [];
+  const nums = (s: Sample) => Object.entries(s.v).filter(([, v]) => typeof v === 'number') as [string, number][];
+  for (let i = 0; i < old.length; i += 2) {
+    const a = old[i], b = old[i + 1], v: Record<string, number> = Object.fromEntries(nums(a));
+    if (b) for (const [id, x] of nums(b)) v[id] = id in v ? (v[id] + x) / 2 : x;
+    out.push({ type: 'metrics_sample', at: b ? Math.round((a.at + b.at) / 2) : a.at, source: a.source, v });
+  }
+  return [...out, ...samples.slice(samples.length - raw)];
+}

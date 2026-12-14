@@ -85,3 +85,13 @@ test('setPanel with null log data reaches the UI but is never logged, and nothin
   assert.deepEqual(log, []);
   assert.deepEqual((last.get('a')!.data), { n: 2 });
 });
+
+test('removePanel with persist false tells the UI but not the log', () => {
+  const calls: [string, object | null | undefined][] = [];
+  const panels = createPanels((type, _d, persist) => calls.push([type, persist]), new Map());
+  panels.setPanel(p(1), null);
+  panels.removePanel('a', { persist: false });
+  panels.setPanel(p(1));
+  panels.removePanel('a');
+  assert.deepEqual(calls, [['panel', null], ['panel_removed', null], ['panel', { data: 1 }], ['panel_removed', undefined]]);
+});

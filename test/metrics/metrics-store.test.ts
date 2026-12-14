@@ -59,3 +59,23 @@ test('series gives the numeric history of one metric of one source; latest the n
   assert.equal(latest(all, 's')!.at, 4);
   assert.equal(latest(all, 'none'), undefined);
 });
+
+test('downsample keeps the newest 30 raw and averages the older ones into at most 30 time buckets', async () => {
+  const { downsample } = await import('../../src/metrics/metrics-store.ts');
+  const now = 100 * 3600_000;
+  const few: [number, number][] = Array.from({ length: 30 }, (_, i) => [now - (30 - i) * 60_000, i]);
+  assert.deepEqual(downsample(few, now), few);
+  const many: [number, number][] = Array.from({ length: 1000 }, (_, i) => [now - (1000 - i) * 60_000, i]);
+  const d = downsample(many, now);
+  assert.ok(d.length <= 60 && d.length > 30);
+  assert.deepEqual(d.slice(-30), many.slice(-30));
+  assert.ok(d.every((p, i) => !i || p[0] > d[i - 1][0]), 'time stays ascending');
+  // 60 old points in 30 buckets of 2: each bucket is the mean of its pair
+  const pairs: [number, number][] = Array.from({ length: 90 }, (_, i) => [now - (90 - i) * 1000, i < 60 ? i : 0]);
+  const o = downsample(pairs, now);
+  assert.equal(o.length, 60);
+  assert.equal(o[0][1], 0.5);
+  assert.equal(o[29][1], 58.5);
+  // older than 24 h is dropped
+  assert.equal(downsample([[now - RETENTION_MS - 1, 1], [now, 2]], now).length, 1);
+});

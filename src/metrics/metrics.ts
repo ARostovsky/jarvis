@@ -3,19 +3,20 @@
 //    because a script may keep state (rates between two polls) that two pollers would corrupt.
 //  - A sink is one per workspace. It takes the hub's results for the sources the workspace allows, keeps the last good values
 //    and the state of each source, and writes the workspace's sample log.
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { backoffMs, buildEnv, runProcess } from '../jobs/jobs.ts';
 import type { MetricManifest } from './metric-manifest.ts';
-import type { Registry } from '../jobs/job-sources.ts';
+import type { JobSourceInfo, Registry } from '../jobs/job-sources.ts';
+import { metricsOn as on } from './metrics-wiring.ts';
 import { parseMetrics, type Metric } from './metrics-output.ts';
-import { appendSample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, RETENTION_MS, series, toSample, type Sample } from './metrics-store.ts';
+import { appendSample, downsample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, RETENTION_MS, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metrics-store.ts';
 
-export const on = () => process.env.JARVIS_METRICS !== '0';
+export const RELIST_MS = 60_000; // how long the hub trusts its list of source folders (listing hashes every folder)
 export const STALE_AFTER = 3; // a source is stale when it has had no good poll for this many intervals
 
 // What one poll of a source answered. `unavailable`: the source could not be run at all (files changed, no longer approved); not a failure of the script.
-export type PollResult = { source: string; at: number; pollS: number } & (
+export type PollResult = { source: string; at: number; pollS: number; seq: number } & (
   | { ok: true; metrics: Metric[]; warnings: string[]; checked?: string }
   | { ok: false; error: string; unavailable?: boolean }
 );
@@ -26,6 +27,10 @@ export function metricArgv(folder: string, m: Pick<MetricManifest, 'command' | '
   return [...m.command, ...m.args].map(file);
 }
 
+// The first relative command or args entry that is a file in the folder: the name shown on the card.
+export const scriptOf = (folder: string, m: Pick<MetricManifest, 'command' | 'args'>): string | undefined =>
+  [...m.command, ...m.args].find((e) => !isAbsolute(e) && !e.startsWith('-') && existsSync(join(folder, e)) && lstatSync(join(folder, e)).isFile());
+
 // Runs a folder once and validates the answer. Never throws.
 export async function runMetricSource(folder: string, m: MetricManifest): Promise<{ ok: true; metrics: Metric[]; warnings: string[]; checked?: string } | { ok: false; error: string }> {
   const ran = await runProcess(metricArgv(folder, m), { cwd: m.cwd === null ? folder : resolve(folder, m.cwd), env: buildEnv(m), timeoutMs: m.timeoutS * 1000 });
@@ -34,24 +39,34 @@ export async function runMetricSource(folder: string, m: MetricManifest): Promis
   return p.ok ? p : { ok: false, error: p.error };
 }
 
-export type Subscriber = { allowed: () => string[] | undefined; onResult: (r: PollResult) => void };
-export type HubOpts = { registry: Registry; now?: () => number; timers?: boolean; run?: typeof runMetricSource };
-type SourceState = { next: number; failures: number; busy: boolean; running?: Promise<void>; last?: PollResult & { ok: true } };
+// The kind a folder's manifest.json says it is, whether or not the manifest is valid.
+const rawKind = (folder: string): unknown => { try { return JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')).kind; } catch { return undefined; } };
+
+export type Subscriber = { allowed: () => string[] | undefined; onResult: (r: PollResult) => void; onTick?: () => void };
+export type HubOpts = { registry: Registry; now?: () => number; mono?: () => number; timers?: boolean; run?: typeof runMetricSource };
+type SourceState = { pollS: number; next: number; failures: number; busy: boolean; running?: Promise<void>; last?: PollResult & { ok: true } };
 
 export function createMetricsHub(o: HubOpts) {
   const now = o.now ?? Date.now, run = o.run ?? runMetricSource;
-  const subs = new Set<Subscriber>(), st = new Map<string, SourceState>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const state = (n: string): SourceState => st.get(n) ?? (st.set(n, { next: 0, failures: 0, busy: false }), st.get(n)!);
+  const mono = o.mono ?? (o.now ? o.now : () => performance.now()); // schedule on a clock that never steps back; `at` stays wall time
+  let seq = 0;
+  const subs = new Set<Subscriber>(), st = new Map<string, SourceState>(), scripts = new Map<string, string>();
+  let active: Set<string> | undefined; // names wanted at the last tick; undefined before the first tick
+  let timer: ReturnType<typeof setTimeout> | undefined, timerAt = 0, listed: JobSourceInfo[] | undefined, listedAt = 0, dirty = false;
+  // The folders, listed again only on rescan (a source was approved or rejected) and after RELIST_MS; a poll checks the hash again itself (registry.use).
+  const listing = () => { if (!listed || dirty || mono() - listedAt >= RELIST_MS) { listed = o.registry.list(); listedAt = mono(); dirty = false; } return listed; };
+  const state = (n: string): SourceState => st.get(n) ?? (st.set(n, { pollS: 60, next: 0, failures: 0, busy: false }), st.get(n)!);
   const allows = (s: Subscriber, name: string) => { const a = s.allowed(); return !a || a.includes(name); };
   const deliver = (r: PollResult) => { for (const s of subs) if (allows(s, r.source)) try { s.onResult(r); } catch {} };
 
   // Approved (or changed since approval, so the sink can say so) metric sources that at least one subscriber allows.
-  const wanted = () => (on() ? o.registry.list().filter((i) => i.manifest?.kind === 'metrics' && (i.state === 'approved' || i.state === 'changed') && [...subs].some((s) => allows(s, i.name))) : []);
+  // A source whose manifest broke after approval stays wanted (the poll then fails as unavailable, with the reason), so it shows as stale, not gone.
+  const isMetric = (i: JobSourceInfo) => i.manifest ? i.manifest.kind === 'metrics' : i.state === 'invalid' && !!o.registry.approvals()[i.name] && (st.has(i.name) || rawKind(i.folder) === 'metrics');
+  const wanted = () => (on() && subs.size ? listing().filter((i) => isMetric(i) && i.state !== 'unapproved' && [...subs].some((s) => allows(s, i.name))) : []);
 
   async function pollSource(name: string, pollS: number) {
-    const s = state(name), t0 = now(), base = { source: name, pollS };
-    s.busy = true;
+    const s = state(name), t0 = mono(), base = { source: name, pollS, seq: ++seq };
+    s.busy = true; s.pollS = pollS;
     const result = async (): Promise<PollResult> => {
       let loaded;
       try {
@@ -62,22 +77,32 @@ export function createMetricsHub(o: HubOpts) {
     };
     const r = await result();
     s.busy = false;
-    if (r.ok) { s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; } else s.next = now() + backoffMs(pollS, s.failures++);
+    if (r.ok) { s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; } else s.next = mono() + backoffMs(pollS, s.failures++);
+    if (!r.ok && r.unavailable) dirty = true; // the folder may be gone or changed: list the folders again before the next look
     deliver(r);
   }
 
-  // Polls every wanted source that is due, once each, and forgets the state of sources nobody wants any more.
-  async function tick() {
+  // Polls every wanted source that is due, once each, and forgets the state of sources nobody wants any more (unless a poll of them is still running).
+  async function tick(again = false) {
     const list = wanted(), names = new Set(list.map((i) => i.name));
-    for (const n of st.keys()) if (!names.has(n)) st.delete(n);
-    const t = now();
+    for (const [n, x] of st) if (!names.has(n) && !x.busy) st.delete(n); // a poll in flight keeps its entry, so a re-enabled source cannot start a second run
+    active = names;
+    for (const i of list) { const sc = i.manifest?.kind === 'metrics' ? scriptOf(i.folder, i.manifest) : undefined; if (sc) scripts.set(i.name, sc); else scripts.delete(i.name); }
+    const t = mono();
     // A poll that is already running is awaited, not started twice.
-    await Promise.all(list.map((i) => { const s = state(i.name); return s.busy ? s.running : s.next <= t ? (s.running = pollSource(i.name, i.manifest!.pollS)) : undefined; }));
+    await Promise.all(list.map((i) => { const s = state(i.name); return s.busy ? s.running : s.next <= t ? (s.running = pollSource(i.name, i.manifest?.pollS ?? s.pollS)) : undefined; }));
+    if (dirty && !again) return tick(true); // a source turned out to be unavailable: the list is stale, so look again once with a fresh one
+    for (const s of subs) try { s.onTick?.(); } catch {} // the set of wanted sources may have changed
   }
+  // One timer, at the earliest due poll or the next relist. None while the hub has no subscriber or no folder of kind "metrics" exists: then a new source arrives by rescan.
+  // A timer that is set for later than that (the hub idled for a minute, a source was just approved) is set again.
   function arm() {
-    if (!o.timers || timer || !subs.size) return;
-    const next = Math.min(5000, ...[...st.values()].map((s) => s.next - now()));
-    timer = setTimeout(async () => { timer = undefined; try { await tick(); } catch {} arm(); }, Math.max(50, next));
+    if (!o.timers || !subs.size || !on() || !listing().some(isMetric)) return;
+    const at = mono() + Math.max(50, Math.min(listedAt + RELIST_MS - mono(), ...[...st.values()].map((s) => s.next - mono())));
+    if (timer && timerAt <= at) return;
+    if (timer) clearTimeout(timer);
+    timerAt = at;
+    timer = setTimeout(async () => { timer = undefined; try { await tick(); } catch {} arm(); }, at - mono());
     timer.unref();
   }
   // A sink joins: its sources are polled now when they have not been polled yet; a source that has a good result already replays it, so the sink need not wait a full interval.
@@ -89,8 +114,11 @@ export function createMetricsHub(o: HubOpts) {
   }
   // The allowed sources of a sink changed: poll the newly wanted ones now.
   const resync = () => tick().then(arm, () => {});
+  // A source was approved or rejected: list the folders again.
+  const rescan = () => { dirty = true; return resync(); };
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
-  return { subscribe, tick, resync, wanted, stop, polling: () => [...st.keys()] };
+  // `known`: the sources wanted at the last tick (undefined before the first one); `script`: the file shown on the card.
+  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active, script: (name: string) => scripts.get(name) };
 }
 export type MetricsHub = ReturnType<typeof createMetricsHub>;
 
@@ -101,16 +129,28 @@ export type SourceView = {
   metrics: Metric[]; warnings: string[]; pollS: number;
   restored?: boolean; // the values come from the sample log: not polled since the start, labels are the ids
 };
+// The part of the panels seam the sink uses (src/panels/panels.ts; no import, so this module knows no panel code).
+export type PanelsLike = {
+  setPanel: (p: { panelId: string; kind: string; title: string; data: unknown; badge?: { text: string; level: 'active' | 'ok' | 'warn' | 'error' } }, logData: unknown) => void;
+  removePanel: (id: string, o?: { persist?: boolean }) => void;
+  setPanelStatus: (s: { panelId: string; at: number; ok: boolean; error?: string; detail?: unknown }) => void;
+};
+export const PANEL_ID = 'metrics';
 export type SinkOpts = {
   hub: MetricsHub; file: string; allowed?: () => string[] | undefined; now?: () => number;
   onChange?: (views: SourceView[]) => void; // after a result or a state change
+  panels?: PanelsLike;                      // the Metrics panel: set, never logged (rebuilt from the sample log at start), removed when no source is shown
+  timers?: boolean;                         // a 5 s timer that re-evaluates the states against the clock
 };
 type Rec = { good?: PollResult & { ok: true }; fail?: { at: number; error: string; unavailable?: boolean }; restored?: { at: number; v: Sample['v'] }; pollS: number };
 
 export function createMetrics(o: SinkOpts) {
   const now = o.now ?? Date.now;
-  let samples: Sample[] = [], unsub: (() => void) | undefined, lastPrune = 0, lastSig = '';
+  let bySource = new Map<string, Sample[]>(), unsub: (() => void) | undefined, lastPrune = 0, lastSig = '', timer: ReturnType<typeof setInterval> | undefined;
   const recs = new Map<string, Rec>();
+  // In memory only what the panel needs (see thin); the log file holds the 24 h.
+  const add = (s: Sample) => { const a = bySource.get(s.source) ?? []; a.push(s); bySource.set(s.source, thin(a)); };
+  const all = () => [...bySource.values()].flat();
   const rec = (n: string): Rec => recs.get(n) ?? (recs.set(n, { pollS: 60 }), recs.get(n)!);
 
   function viewOf(name: string, r: Rec): SourceView {
@@ -122,40 +162,61 @@ export function createMetrics(o: SinkOpts) {
     if (!r.good || t - r.good.at > STALE_AFTER * r.pollS * 1000) return { ...base, state: 'stale' };
     return { ...base, state: 'ok' };
   }
-  const views = () => [...recs].filter(([n]) => { const a = o.allowed?.(); return !a || a.includes(n); }).map(([n, r]) => viewOf(n, r)).sort((a, b) => (a.name < b.name ? -1 : 1));
+  // Only sources that are still approved here and allowed for this workspace; before the hub's first tick the restored ones show (stale).
+  const views = () => {
+    const a = o.allowed?.(), known = o.hub.known();
+    return [...recs].filter(([n]) => (!a || a.includes(n)) && (!known || known.has(n))).map(([n, r]) => viewOf(n, r)).sort((x, y) => (x.name < y.name ? -1 : 1));
+  };
+  // Panel data: the sources with their metrics and a history (at most 60 points) for each metric that has numbers.
+  function publish(v: SourceView[]) {
+    const p = o.panels;
+    if (!p) return;
+    if (!on() || !v.length) return p.removePanel(PANEL_ID, { persist: false });
+    const t = now();
+    const sources = v.map((x) => { const hs = seriesAll(bySource.get(x.name) ?? []); return {
+      name: x.name, script: o.hub.script(x.name), state: x.state, at: x.at, ...(x.err && { err: x.err }),
+      metrics: x.metrics.map((m) => { const h = downsample(hs.get(m.id) ?? [], t); return { ...m, ...(typeof m.value === 'number' || h.length ? { hist: h } : {}) }; }),
+    }; });
+    const failed = v.filter((x) => x.state === 'failed').length, stale = v.filter((x) => x.state === 'stale').length;
+    p.setPanel({ panelId: PANEL_ID, kind: 'metrics', title: 'Metrics', data: { sources }, badge: failed ? { text: `✕${failed}`, level: 'error' } : stale ? { text: '⚠', level: 'warn' } : undefined }, null);
+    p.setPanelStatus({ panelId: PANEL_ID, at: t, ok: !failed, error: v.find((x) => x.state === 'failed')?.err, detail: v.filter((x) => x.warnings.length).map((x) => ({ source: x.name, warnings: x.warnings })) });
+  }
   const emit = (force = false) => {
     const v = views(), sig = JSON.stringify(v.map((x) => [x.name, x.state, x.err, x.at, x.warnings]));
-    if (force || sig !== lastSig) { lastSig = sig; o.onChange?.(v); }
+    if (force || sig !== lastSig) { lastSig = sig; publish(v); o.onChange?.(v); }
   };
 
   function onResult(r: PollResult) {
     const x = rec(r.source);
     x.pollS = r.pollS;
     if (r.ok) {
-      if (x.good && r.at <= x.good.at) return; // a replay of a result this sink has seen
+      if (x.good && r.seq <= x.good.seq) return; // a replay of a result this sink has seen
       x.good = r; x.fail = undefined; x.restored = undefined;
       const s = toSample(r.source, r.at, r.metrics);
       try { appendSample(o.file, s); } catch {} // a full disk must not stop the panel
-      samples.push(s);
+      add(s);
     } else x.fail = { at: r.at, error: r.error, unavailable: r.unavailable };
     emit();
   }
 
   const prune = () => {
     lastPrune = now();
-    const kept = pruneFile(o.file, now() - RETENTION_MS);
-    samples = (kept ?? samples).filter((s) => s.at >= now() - RETENTION_MS);
+    const cutoff = now() - RETENTION_MS, kept = pruneFile(o.file, cutoff);
+    if (kept) { bySource = new Map(); kept.forEach(add); } else for (const [n, a] of bySource) bySource.set(n, a.filter((s) => s.at >= cutoff));
   };
   // Reads the log (24 h), prunes it and joins the hub. The newest sample of each source is the restored value until the first poll answers.
   function start() {
     if (unsub) return;
-    samples = readSamples(o.file);
+    const read = readSamples(o.file);
+    read.forEach(add);
     prune();
-    for (const n of new Set(samples.map((s) => s.source))) { const l = latest(samples, n)!; rec(n).restored = { at: l.at, v: l.v }; }
-    unsub = o.hub.subscribe({ allowed: () => o.allowed?.(), onResult });
+    terminateLog(o.file);
+    for (const n of new Set(read.map((s) => s.source))) { const l = latest(read, n)!; rec(n).restored = { at: l.at, v: l.v }; }
+    unsub = o.hub.subscribe({ allowed: () => o.allowed?.(), onResult, onTick: () => emit() });
+    if (o.timers) (timer = setInterval(tick, 5000)).unref();
     emit(true);
   }
-  function stop() { unsub?.(); unsub = undefined; }
+  function stop() { unsub?.(); unsub = undefined; if (timer) clearInterval(timer); timer = undefined; }
   // Re-evaluates the states against the clock (a source goes stale with no result at all) and prunes once an hour. Called by the owner's timer; true when something changed.
   function tick() {
     if (now() - lastPrune >= PRUNE_EVERY_MS) prune();
@@ -164,10 +225,10 @@ export function createMetrics(o: SinkOpts) {
     return lastSig !== before;
   }
   return {
-    start, stop, tick, views, resync: () => o.hub.resync(),
+    start, stop, tick, views, resync: () => (emit(), o.hub.resync()),
     // [at, value] pairs of one metric over the retained window, numbers only, oldest first.
-    hist: (source: string, id: string) => series(samples, source, id),
-    samples: () => samples,
+    hist: (source: string, id: string) => series(bySource.get(source) ?? [], source, id),
+    samples: all,
   };
 }
 export type Metrics = ReturnType<typeof createMetrics>;
