@@ -1,5 +1,6 @@
 import { post } from '../api.js';
 import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopClose, cpopSync } from './columns.js';
+import { mpop, mpopClose } from './metrics-filter.js';
 import { panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
 import { ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
@@ -95,6 +96,7 @@ export function renderPanels() {
   if (pdrag) return;
   for (const p of vis) updateBlock(p, all[p.panel.panelId] ?? {});
   [...box.children].filter((c) => !vis.some((p) => p.el === c)).forEach((c) => c.remove());
+  if (mpop.id && !vis.some((p) => p.panel.panelId === mpop.id)) mpopClose(false); // its panel was removed or hidden
   vis.forEach((p, i) => { if (box.children[i] !== p.el) box.insertBefore(p.el, box.children[i] ?? null); });
 }
 let panelTimer = 0; // replay delivers many events at once: render after the burst
