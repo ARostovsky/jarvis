@@ -1,0 +1,287 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, metricsBlock, metricCard, type Page } from '../helpers.ts';
+
+test.afterEach(({ page }) => metricsCleanup(page));
+
+const METRICS = [
+  { id: 'running', label: 'Running', group: 'Load', value: 41, always: true },
+  { id: 'queued', label: 'Queued', group: 'Load', value: 7 },
+  { id: 'hit', label: 'Hit rate', group: 'Load', value: 72.5, unit: '%', range: [0, 100], default: false },
+  { id: 'verdict', label: 'Verdict', value: 'hold', state: 'warn', always: true },
+  { id: 'reason', label: 'Reason', value: 'queue is growing', text: true },
+  { id: 'gone', label: 'Missing', value: null },
+  { id: 'cused', label: 'Cache used', group: 'Cache', value: 1234.56, unit: '%' },
+  { id: 'cfree', label: 'Cache free', group: 'Cache', value: 3 },
+];
+const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
+const pop = (page: Page) => page.locator('.mpop');
+
+test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, own sample file', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), blk = metricsBlock(page);
+  await expect(card).toHaveClass(/st-ok/);
+  await expect(card.locator('.ms-script')).toHaveText('fake.ts');
+  await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+  // buckets by group in order of first use: the ungrouped metrics sit between the groups with no header of their own
+  await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache', 'Cache used', 'Cache free']);
+  const row = (label: string) => card.locator('.mt', { hasText: label });
+  await expect(row('Running').locator('.vl')).toHaveText('41');
+  await expect(row('Cache used').locator('.vl')).toHaveText('1,234.6%');
+  await expect(row('Verdict').locator('.chip')).toHaveText('hold');
+  await expect(row('Verdict').locator('.chip')).toHaveClass(/warn/);
+  await expect(row('Reason').locator('.txt')).toHaveText('queue is growing');
+  await expect(row('Missing').locator('.vl.nil')).toHaveText('-');
+  await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(0); // default: false
+  await expect(card.locator('.ft .hint')).toHaveText('7 of 8 shown');
+  await expect(blk.locator('.mf b')).toHaveText('1');
+  await expect(blk.locator('.pn-sum')).toHaveText('1 source');
+  // a sparkline needs two points: the source is polled every second
+  await expect(row('Queued').locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
+  await expect(card.locator('.ft .ax')).toContainText('now');
+  // the panel is never logged, the samples are not in the event log; they have their own file
+  const file = join(DATA, 'workspaces', ws, 'metrics-samples.jsonl');
+  await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThan(1);
+  const log = events(ws);
+  expect(log.filter((e) => e.type === 'panel' && e.panelId === 'metrics')).toEqual([]);
+  expect(log.filter((e) => e.type === 'metrics_sample')).toEqual([]);
+  // the server holds the decided shape, with hist only for numbers
+  const panel = (await (await page.request.get(`/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'metrics');
+  const s = panel.data.sources[0];
+  expect([panel.kind, panel.title, s.name, s.script, s.state]).toEqual(['metrics', 'Metrics', src.name, 'fake.ts', 'ok']);
+  const m = Object.fromEntries(s.metrics.map((x: any) => [x.id, x]));
+  expect(m.running.hist.length).toBeGreaterThan(0);
+  expect(m.verdict.hist).toBeUndefined();
+  expect(m.gone.hist).toBeUndefined();
+  expect(m.hit).toMatchObject({ unit: '%', range: [0, 100], default: false });
+});
+
+test('ok, failed (exit 1, bad JSON) and stale (files changed) show on the card; the last values stay; a good poll heals it', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), blk = metricsBlock(page);
+  await expect(card).toHaveClass(/st-ok/);
+  src.mode('exit');
+  await expect(card).toHaveClass(/st-failed/, { timeout: 15_000 });
+  await expect(card.locator('.ms-err')).toContainText('Poll failed: fake metric source: backend refused the request');
+  await expect(card.locator('.mt', { hasText: 'Running' }).locator('.vl')).toHaveText('41'); // last good values
+  await expect(blk.locator('.pn-sum .sc-failed')).toHaveText('1 failed');
+  src.mode('ok');
+  await expect(card).toHaveClass(/st-ok/, { timeout: 20_000 });
+  src.mode('badjson');
+  await expect(card).toHaveClass(/st-failed/, { timeout: 25_000 });
+  await expect(card.locator('.ms-err')).toContainText('not valid JSON');
+  src.mode('nometrics');
+  await expect(card.locator('.ms-err')).toContainText('no "metrics" array', { timeout: 25_000 });
+  src.mode('ok');
+  await expect(card).toHaveClass(/st-ok/, { timeout: 30_000 });
+  // the files changed after the approval: stale, with the reason, until approved again
+  appendFileSync(join(src.dir, 'fake.ts'), '\n// edited\n');
+  await expect(card).toHaveClass(/st-stale/, { timeout: 15_000 });
+  await expect(card.locator('.ms-err')).toContainText('files changed, approve again');
+  await expect(blk.locator('.pn-sum .sc-stale')).toHaveText('1 stale');
+  await expect(card.locator('.mt', { hasText: 'Running' }).locator('.vl')).toHaveText('41');
+  expect((await post(page, '/job-sources/approve', { name: src.name, hash: (await src.info(page)).hash })).ok()).toBe(true);
+  await expect(card).toHaveClass(/st-ok/, { timeout: 15_000 });
+});
+
+test('the Graphs button hides every sparkline, is kept per workspace across a reload and brings them back', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { wsName } = await metricsWorkspace(page, src);
+  const blk = metricsBlock(page), btn = blk.getByRole('button', { name: 'Graphs' });
+  await expect(blk.locator('.sp svg').first()).toBeVisible({ timeout: 15_000 });
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect(blk.locator('.sp svg:visible')).toHaveCount(0);
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(page.locator('#tabs button.active .tn')).toHaveText(wsName);
+  await expect(metricsBlock(page).getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
+  await metricsBlock(page).getByRole('button', { name: 'Graphs' }).click();
+  await expect(metricsBlock(page).locator('.sp svg').first()).toBeVisible();
+});
+
+test('the global filter: tri-state group, always, search, Show all and Reset, stored per workspace as overrides only, kept over a reload', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  const blk = metricsBlock(page), card = metricCard(page, src.name), key = `jarvis.metrics.${ws}.metrics`;
+  await expect(card).toHaveClass(/st-ok/);
+  await expect(blk.locator('.mf b')).toHaveText('1');
+  await blk.locator('.mf').click();
+  await expect(pop(page)).toBeVisible();
+  await expect(pop(page)).toHaveAccessibleName('Metrics');
+  await expect(blk.locator('.mf')).toHaveAttribute('aria-expanded', 'true');
+  const box = (k: string) => pop(page).locator(`input[data-k="${k}"]`);
+  // Load: running (always), queued, hit (off by default): some
+  expect(await box(`g:${src.name}/Load`).evaluate((e: HTMLInputElement) => e.indeterminate)).toBe(true);
+  await expect(box(`${src.name}/running`)).toBeDisabled();
+  await expect(box(`${src.name}/running`)).toBeChecked();
+  await expect(pop(page).locator('label', { hasText: 'Running' }).locator('.hint')).toHaveText('always');
+  await expect(pop(page).locator('label', { hasText: 'Hit rate' }).locator('.hint')).toHaveText('off by default');
+  await expect(pop(page).locator('.rs[data-k="@reset"]')).toHaveAttribute('aria-disabled', 'true');
+  expect(await store(page, key)).toBeNull();
+  // a click on the indeterminate group checks all of it: the hidden metric appears, the badge goes
+  await box(`g:${src.name}/Load`).click();
+  await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(1);
+  await expect(blk.locator('.mf b')).toBeHidden();
+  expect(JSON.parse((await store(page, key))!)).toEqual({ [`${src.name}/hit`]: true });
+  // hide one: only a difference from the default is stored; the popover stays open
+  await box(`${src.name}/queued`).uncheck();
+  await expect(card.locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
+  await expect(pop(page)).toBeVisible();
+  await expect(box(`${src.name}/queued`)).toBeFocused();
+  expect(JSON.parse((await store(page, key))!)).toEqual({ [`${src.name}/hit`]: true, [`${src.name}/queued`]: false });
+  await expect(blk.locator('.mf b')).toHaveText('1');
+  // reload keeps it
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Hit rate' })).toHaveCount(1);
+  // search narrows by label, case-insensitive
+  await metricsBlock(page).locator('.mf').click();
+  await pop(page).locator('.srch').fill('Cache F');
+  await expect(pop(page).locator('label.m')).toHaveText(['Cache free']);
+  await pop(page).locator('.srch').fill('zzz');
+  await expect(pop(page).locator('.none')).toHaveText('No metric matches');
+  await pop(page).locator('.srch').fill('');
+  // Show all clears the hidden ones (the stored value for `hit` equals nothing to hide, `queued` goes back to the default)
+  await pop(page).locator('.rs[data-k="@all"]').click();
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
+  // Reset removes every override, so the default-hidden metric is hidden again and the key is gone
+  await pop(page).locator('.rs[data-k="@reset"]').click();
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Hit rate' })).toHaveCount(0);
+  expect(await store(page, key)).toBeNull();
+  await expect(pop(page).locator('.rs[data-k="@reset"]')).toHaveAttribute('aria-disabled', 'true');
+  // always cannot be hidden: not by a stored override either
+  await page.evaluate(([k, s]) => localStorage.setItem(k, JSON.stringify({ [`${s}/running`]: false, [`${s}/nope`]: true })), [key, src.name]);
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Running' })).toHaveCount(1);
+  // junk in the storage reads as no overrides
+  await page.evaluate((k) => localStorage.setItem(k, '[1,2'), key);
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(metricsBlock(page).locator('.mf b')).toHaveText('1');
+  // another workspace has its own key: a choice made here is not seen there
+  await page.evaluate(([k, s]) => localStorage.setItem(k, JSON.stringify({ [`${s}/queued`]: false })), [key, src.name]);
+  const other = uniq('mo'), ws2 = await createWs(page, other);
+  expect((await post(page, '/workspaces/job-sources', { ws: ws2, jobSources: [src.name] })).ok()).toBe(true);
+  await open(page, other);
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
+  expect(ws2).not.toBe(ws);
+  expect(await store(page, `jarvis.metrics.${ws2}.metrics`)).toBeNull();
+  expect(await store(page, key)).not.toBeNull();
+});
+
+test('the per-card filter: flipped to the left of the panel, under the card in a narrow window; Escape, outside click and Tab out close it and give the focus back', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await metricsWorkspace(page, src);
+  const blk = metricsBlock(page), card = metricCard(page, src.name), link = card.locator('.ft .hint');
+  await expect(link).toHaveText('7 of 8 shown');
+  await link.click();
+  await expect(pop(page)).toBeVisible();
+  await expect(pop(page)).toHaveClass(/scoped/);
+  await expect(pop(page).locator('h3').first()).toHaveText(`Metrics of ${src.name}`);
+  await expect(card).toHaveClass(/target/);
+  const geo = () => page.evaluate(() => { const r = (e: Element) => e.getBoundingClientRect(); const p = r(document.querySelector('#panels section.pn[data-panel="metrics"]')!), m = r(document.querySelector('.mpop')!), c = r(document.querySelector('.ms')!); return { cls: document.querySelector('.mpop')!.className, pl: p.left, pr: p.right, ml: m.left, mr: m.right, mt: m.top, ct: c.top, cb: c.bottom, cl: c.left, vw: innerWidth }; });
+  const wide = await geo();
+  // the panel sits at the right edge of the window: no room on its right, so the popover flips to its left, level with the card
+  expect(wide.cls).toMatch(/sideL/);
+  expect(wide.mr).toBeLessThanOrEqual(wide.pl);
+  expect(Math.abs(wide.mt - wide.ct)).toBeLessThan(2);
+  // the per-card popover lists only that source: no source headings
+  await expect(pop(page).locator('h3.src')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(pop(page)).toBeHidden();
+  await expect(link).toBeFocused();
+  // a narrow window: no room beside the panel, so the popover sits under the card (or above it when the card is at the bottom)
+  await page.setViewportSize({ width: 560, height: 1000 });
+  await link.click();
+  await expect(pop(page)).toBeVisible();
+  const narrow = await geo();
+  expect(narrow.cls).not.toMatch(/side/);
+  expect(narrow.ml).toBeGreaterThanOrEqual(4);
+  expect(narrow.mr).toBeLessThanOrEqual(narrow.vw);
+  expect(Math.abs(narrow.mt - narrow.cb) < 6 || narrow.mt < narrow.ct).toBe(true);
+  // Tab out of the last control closes it and returns to the link
+  await pop(page).locator('.rs[data-k="@reset"]').focus();
+  await page.keyboard.press('Tab');
+  await expect(pop(page)).toBeHidden();
+  await expect(link).toBeFocused();
+  // Shift+Tab out of the first control closes it as well; the outside click closes without taking the focus
+  await link.click();
+  await pop(page).locator('input:not(:disabled)').first().focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(pop(page)).toBeHidden();
+  await link.click();
+  await expect(pop(page)).toBeVisible();
+  await card.locator('.ms-name').click(); // a click inside the panel but outside the popover
+  await expect(pop(page)).toBeHidden();
+  await expect(pop(page)).not.toBeFocused();
+  await link.click();
+  await expect(pop(page)).toBeVisible();
+  await page.mouse.click(5, 5); // and one far outside
+  await expect(pop(page)).toBeHidden();
+});
+
+test('a poll redraw while the popover is open keeps its focus and does not lose a click', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const { ws } = await metricsWorkspace(page, src);
+  await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
+  await metricsBlock(page).locator('.mf').click();
+  const q = pop(page).locator(`input[data-k="${src.name}/queued"]`);
+  await q.focus();
+  const before = (await (await page.request.get(`/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'metrics').data.sources[0].at;
+  src.set(METRICS.map((m) => (m.id === 'queued' ? { ...m, value: 9 } : m)));
+  await expect.poll(async () => (await (await page.request.get(`/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'metrics').data.sources[0].at, { timeout: 15_000 }).toBeGreaterThan(before);
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' }).locator('.vl')).toHaveText('9');
+  await expect(q).toBeFocused();
+  await q.uncheck();
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
+});
+
+test('a source taken off the workspace job source list leaves the panel; put back, the panel returns', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
+  const panels = async () => (await (await page.request.get(`/panels?ws=${ws}`)).json()).filter((p: any) => p.panelId === 'metrics');
+  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: ['not-this-one'] })).ok()).toBe(true);
+  await expect.poll(async () => (await panels()).length).toBe(0);
+  await expect(metricsBlock(page)).toHaveCount(0);
+  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true);
+  await expect.poll(async () => (await panels()).length, { timeout: 15_000 }).toBe(1);
+});
+
+test('metrics of one group stay under one header, ungrouped ones are a bucket of their own', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set([{ id: 'a', label: 'A', group: 'Load', value: 1 }, { id: 'b', label: 'B', value: 2 }, { id: 'c', label: 'C', group: 'Load', value: 3 }, { id: 'd', label: 'D', group: 'Cache', value: 4 }]);
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name);
+  await expect(card).toHaveClass(/st-ok/);
+  await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'A', 'C', 'B', 'Cache', 'D']);
+});
+
+test('an open popover closes when its panel goes away and saves nothing', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
+  await metricsBlock(page).locator('.mf').click();
+  await expect(pop(page)).toBeVisible();
+  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: ['not-this-one'] })).ok()).toBe(true);
+  await expect(metricsBlock(page)).toHaveCount(0);
+  await expect(pop(page)).toBeHidden();
+  expect(await store(page, `jarvis.metrics.${ws}.metrics`)).toBeNull();
+});
