@@ -41,7 +41,7 @@ function fixture(names: string[] = ['m1'], manifest: object = {}) {
   const runs = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').split('\n').filter(Boolean).length : 0);
   const sink = (hub: ReturnType<typeof createMetricsHub>, ws: string, allowed?: string[]) => {
     const seen: SourceView[][] = [];
-    const file = join(r, 'ws', ws, 'metrics-samples.jsonl');
+    const file = join(r, 'metrics-samples.jsonl'); // one log for the server: the history is shared by all workspaces
     const m = createMetrics({ hub, file, allowed: allowed ? () => allowed : undefined, now: clock.now, onChange: (v) => seen.push(v) });
     return { m, file, seen };
   };
@@ -61,19 +61,43 @@ test('the hub polls an approved source at start, then each pollS', async () => {
   assert.equal(readSamples(s.file).length, 2);
 });
 
-test('two workspaces share one process per interval and keep separate sample files; a source nobody allows is not run', async () => {
+test('two workspaces share one process per interval and one history; a source nobody allows is not run', async () => {
   const f = fixture(['m1', 'm2']), hub = f.hub();
   const a = f.sink(hub, 'a', ['m1']), b = f.sink(hub, 'b', ['m1']);
   a.m.start(); b.m.start();
   await hub.tick();
   assert.equal(f.runs(), 1, 'm2 is allowed nowhere, m1 ran once for two sinks');
   assert.deepEqual(hub.polling(), ['m1']);
-  assert.equal(readSamples(a.file).length, 1);
-  assert.equal(readSamples(b.file).length, 1);
+  assert.equal(readSamples(a.file).length, 1, 'one sample per poll, not one per workspace');
   assert.equal(a.m.views().length, 1);
   f.clock.add(10_000); await hub.tick();
   assert.equal(f.runs(), 2);
-  assert.notEqual(a.file, b.file);
+  assert.equal(readSamples(a.file).length, 2);
+  a.m.stop(); b.m.stop();
+});
+
+test('a workspace created later has the full history of the source at once', async () => {
+  const f = fixture(['m1']), hub = f.hub();
+  const a = f.sink(hub, 'a');
+  a.m.start();
+  for (let i = 0; i < 3; i++) { await hub.tick(); f.clock.add(10_000); }
+  const b = f.sink(hub, 'b');
+  b.m.start();
+  assert.deepEqual(b.m.hist('m1', 'up'), a.m.hist('m1', 'up'));
+  assert.equal(b.m.hist('m1', 'up').length, 3);
+  assert.equal(readSamples(a.file).length, 3);
+  a.m.stop(); b.m.stop();
+});
+
+test('a poll replayed to a sink that joins after all others stopped is not stored twice', async () => {
+  const f = fixture(), hub = f.hub(), a = f.sink(hub, 'a');
+  a.m.start(); await hub.tick();
+  a.m.stop(); // the shared history is dropped with the last sink, the hub keeps the last result
+  const b = f.sink(hub, 'b');
+  b.m.start(); await settle();
+  assert.equal(f.runs(), 1);
+  assert.equal(readSamples(b.file).length, 1, 'the replay adds no line to the log');
+  b.m.stop();
 });
 
 test('a late sink gets the last good result without a new run', async () => {
@@ -282,12 +306,12 @@ test('a wall clock that steps back does not freeze the values or the schedule', 
   assert.equal(f.runs(), 2, 'due by the monotonic clock');
   assert.equal(one(s.m).metrics[0].value, 2);
   assert.equal(one(s.m).state, 'ok');
-  mono += 10_000; f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 3 }] }); await hub.tick();
+  mono += 10_000; f.clock.add(10_000); f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 3 }] }); await hub.tick();
   assert.equal(one(s.m).metrics[0].value, 3);
   // a replay of the same result (a second sink joining) is still ignored
   const b = f.sink(hub, 'b'); b.m.start(); await settle();
   assert.equal(f.runs(), 3);
-  assert.equal(readSamples(b.file).length, 1);
+  assert.equal(readSamples(b.file).length, 3, 'the replay adds no sample to the shared history');
 });
 
 test('a manifest that breaks after approval shows as stale with the error, not gone', async () => {

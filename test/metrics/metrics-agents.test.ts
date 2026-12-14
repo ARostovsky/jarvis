@@ -84,7 +84,7 @@ test('a metric source: propose, approve (note by kind), panel from the sink, too
   assert.equal(panel().data.sources[0].state, 'ok');
   assert.deepEqual(panel().data.sources[0].metrics.map((m: any) => m.id), ['q', 'v']);
   assert.equal(log(id).filter((e) => e.type === 'panel' && e.panelId === 'metrics').length, 0);
-  assert.ok(existsSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'metrics-samples.jsonl')));
+  assert.ok(existsSync(join(tmp, 'data', 'jarvis', 'metrics-samples.jsonl')));
   // the tools: the metric source is listed by list_metric_sources and not by list_job_sources; metrics_status reads memory
   const listed = JSON.parse(await call('list_metric_sources', {}));
   assert.deepEqual([listed.length, listed[0].name, listed[0].pollS], [1, 'fakem', 1]);

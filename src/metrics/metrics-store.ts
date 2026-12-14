@@ -1,4 +1,4 @@
-// The sample log of one workspace: one JSON line per good poll in workspaces/<ws>/metrics-samples.jsonl.
+// The sample log: one JSON line per good poll in one shared metrics-samples.jsonl in the data dir (all workspaces use it).
 // Not the event log: it is pruned by rewriting, which the event log (the source of truth) never is. The metrics sink is the only writer.
 import { appendFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';

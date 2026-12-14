@@ -1,8 +1,8 @@
 // Metric sources at run time. No SDK, no panel code: the panel is built on top of the sink (see the state of each source).
 //  - The hub is one per server. It polls each approved metric source once per interval, however many workspaces allow it,
 //    because a script may keep state (rates between two polls) that two pollers would corrupt.
-//  - A sink is one per workspace. It takes the hub's results for the sources the workspace allows, keeps the last good values
-//    and the state of each source, and writes the workspace's sample log.
+//  - A sink is one per workspace. It takes the hub's results for the sources the workspace allows and keeps the last good values
+//    and the state of each source. The sample history is shared: all sinks on one log file use one History, so a new workspace shows the full history at once.
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { backoffMs, buildEnv, runProcess } from '../jobs/jobs.ts';
@@ -144,13 +144,36 @@ export type SinkOpts = {
 };
 type Rec = { good?: PollResult & { ok: true }; fail?: { at: number; error: string; unavailable?: boolean }; restored?: { at: number; v: Sample['v'] }; pollS: number };
 
+// The samples of every source, one per log file and shared by all sinks on it (a source is polled once, so its history is not per workspace).
+// In memory only what the panel needs (see thin); the log file holds the 24 h.
+class History {
+  bySource = new Map<string, Sample[]>(); lastPrune = 0; refs = 0;
+  private seen = new Map<string, number>(); // newest hub seq recorded per source: the same poll reaches every sink, it is stored once
+  file: string;
+  constructor(file: string) { this.file = file; }
+  add = (s: Sample) => { const a = this.bySource.get(s.source) ?? []; a.push(s); this.bySource.set(s.source, thin(a)); };
+  record(r: PollResult & { ok: true }) {
+    if (r.seq <= (this.seen.get(r.source) ?? 0)) return;
+    this.seen.set(r.source, r.seq);
+    if (r.at === this.bySource.get(r.source)?.at(-1)?.at) return; // equal, not older: a wall clock that steps back still records. `seen` is lost when the last sink stops, and the hub replays its last result to the next one: the same poll again
+    const s = toSample(r.source, r.at, r.metrics);
+    try { appendSample(this.file, s); } catch {} // a full disk must not stop the panel
+    this.add(s);
+  }
+  prune(now: number) {
+    this.lastPrune = now;
+    const cutoff = now - RETENTION_MS, kept = pruneFile(this.file, cutoff);
+    if (kept) { this.bySource = new Map(); kept.forEach(this.add); } else for (const [n, a] of this.bySource) this.bySource.set(n, a.filter((s) => s.at >= cutoff));
+  }
+}
+const histories = new Map<string, History>();
+
 export function createMetrics(o: SinkOpts) {
   const now = o.now ?? Date.now;
-  let bySource = new Map<string, Sample[]>(), unsub: (() => void) | undefined, lastPrune = 0, lastSig = '', timer: ReturnType<typeof setInterval> | undefined;
+  let h: History | undefined, unsub: (() => void) | undefined, lastSig = '', timer: ReturnType<typeof setInterval> | undefined;
   const recs = new Map<string, Rec>();
-  // In memory only what the panel needs (see thin); the log file holds the 24 h.
-  const add = (s: Sample) => { const a = bySource.get(s.source) ?? []; a.push(s); bySource.set(s.source, thin(a)); };
-  const all = () => [...bySource.values()].flat();
+  const bySource = { get: (n: string) => h?.bySource.get(n) };
+  const all = () => [...(h?.bySource.values() ?? [])].flat();
   const rec = (n: string): Rec => recs.get(n) ?? (recs.set(n, { pollS: 60 }), recs.get(n)!);
 
   function viewOf(name: string, r: Rec): SourceView {
@@ -192,34 +215,35 @@ export function createMetrics(o: SinkOpts) {
     if (r.ok) {
       if (x.good && r.seq <= x.good.seq) return; // a replay of a result this sink has seen
       x.good = r; x.fail = undefined; x.restored = undefined;
-      const s = toSample(r.source, r.at, r.metrics);
-      try { appendSample(o.file, s); } catch {} // a full disk must not stop the panel
-      add(s);
+      h?.record(r);
     } else x.fail = { at: r.at, error: r.error, unavailable: r.unavailable };
     emit();
   }
 
-  const prune = () => {
-    lastPrune = now();
-    const cutoff = now() - RETENTION_MS, kept = pruneFile(o.file, cutoff);
-    if (kept) { bySource = new Map(); kept.forEach(add); } else for (const [n, a] of bySource) bySource.set(n, a.filter((s) => s.at >= cutoff));
-  };
-  // Reads the log (24 h), prunes it and joins the hub. The newest sample of each source is the restored value until the first poll answers.
+  // Joins the shared history of the log file (the first sink reads the 24 h and prunes it) and the hub. The newest sample of each source is the restored value until the first poll answers.
   function start() {
     if (unsub) return;
-    const read = readSamples(o.file);
-    read.forEach(add);
-    prune();
-    terminateLog(o.file);
-    for (const n of new Set(read.map((s) => s.source))) { const l = latest(read, n)!; rec(n).restored = { at: l.at, v: l.v }; }
+    h = histories.get(o.file);
+    if (!h) {
+      h = new History(o.file); histories.set(o.file, h);
+      readSamples(o.file).forEach(h.add);
+      h.prune(now());
+      terminateLog(o.file);
+    }
+    h.refs++;
+    for (const [n, a] of h.bySource) { const l = latest(a, n); if (l) rec(n).restored = { at: l.at, v: l.v }; }
     unsub = o.hub.subscribe({ allowed: () => o.allowed?.(), onResult, onTick: () => emit() });
     if (o.timers) (timer = setInterval(tick, 5000)).unref();
     emit(true);
   }
-  function stop() { unsub?.(); unsub = undefined; if (timer) clearInterval(timer); timer = undefined; }
+  function stop() {
+    unsub?.(); unsub = undefined; if (timer) clearInterval(timer); timer = undefined;
+    if (h && !--h.refs) histories.delete(h.file);
+    h = undefined;
+  }
   // Re-evaluates the states against the clock (a source goes stale with no result at all) and prunes once an hour. Called by the owner's timer; true when something changed.
   function tick() {
-    if (now() - lastPrune >= PRUNE_EVERY_MS) prune();
+    if (h && now() - h.lastPrune >= PRUNE_EVERY_MS) h.prune(now());
     const before = lastSig;
     emit();
     return lastSig !== before;
