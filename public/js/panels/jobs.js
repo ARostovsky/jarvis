@@ -5,8 +5,20 @@ import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, jobSrcLa
 import { hotRows, jobSrcList, replaying, rowSeen, WS, wsJobSources } from '../state.js';
 import { $, arr, h } from '../util/dom.js';
 
+// The job source tabs of the panel: names in tab order, the visible ones, the open one. Shared by render() and colsId().
+function jobTabs(rows, ui) {
+    const rowNames = new Set(rows.map((r) => r.source)), approved = new Set(jobSrcList.filter((p) => p.status === 'approved').map((p) => p.name));
+    const added = arr(ui.added).filter((n) => !jobSrcList.length || approved.has(n) || rowNames.has(n)); // a job source that lost approval or is gone drops out (not before /job-sources has loaded)
+    const names = [...new Set([...rowNames, ...added])].sort(), saved = arr(ui.tabOrder).filter((n) => names.includes(n)), jobSrcs = [...saved, ...names.filter((n) => !saved.includes(n))], tabbed = jobSrcs.length > 1;
+    // Closing a tab only hides it (`closedTabs`): the job source is still polled and watched. `added` = tabs of approved job sources without rows here, opened with "+".
+    const hid = arr(ui.closedTabs).filter((n) => jobSrcs.includes(n)), vis = jobSrcs.filter((n) => !hid.includes(n)).length ? jobSrcs.filter((n) => !hid.includes(n)) : jobSrcs; // never nothing visible
+    const sel = vis.includes(ui.tab) ? ui.tab : vis[0];
+  return { rowNames, added, jobSrcs, tabbed, hid, vis, sel };
+}
 export const jobs = {
   rank: 10,
+  // Column widths, order and hidden columns are kept per job source: with tabs the open source has its own key, a single source keeps the panel's.
+  colsId(data, ui, panelId) { const t = jobTabs(jobRows(data), ui); return t.tabbed ? `${panelId}@${t.sel}` : panelId; },
   summary(data, status) {
     const rows = jobRows(data), n = (f) => rows.filter(f).length, st = jobStale(data, status);
     const parts = [[n((r) => r.state === 'running' || r.state === 'queued'), 'running'], [n((r) => r.state === 'waiting'), 'waiting'], [n((r) => r.state === 'failed'), 'failed'], [n((r) => r.pending), 'checking'], [n((r) => r.state === 'unknown' && !r.pending), 'unknown'], [n((r) => r.state === 'done' || r.state === 'stopped'), 'done']].filter(([c]) => c).map(([c, l]) => `${c} ${l}`);
@@ -40,12 +52,7 @@ export const jobs = {
     if (!status && !replaying && rows.length) notes.push(h('div', 'pn-note', 'Not checked since restart'));
     const keys = () => ordered.map(jobKey), ordered = jobOrder(rows, st, ctx.ui.order);
     // One sub-tab per job source when there are several. Rows are only filtered: the order, the drop keys and CLEAR DONE stay panel-wide.
-    const rowNames = new Set(rows.map((r) => r.source)), approved = new Set(jobSrcList.filter((p) => p.status === 'approved').map((p) => p.name));
-    const added = arr(ctx.ui.added).filter((n) => !jobSrcList.length || approved.has(n) || rowNames.has(n)); // a job source that lost approval or is gone drops out (not before /job-sources has loaded)
-    const names = [...new Set([...rowNames, ...added])].sort(), saved = arr(ctx.ui.tabOrder).filter((n) => names.includes(n)), jobSrcs = [...saved, ...names.filter((n) => !saved.includes(n))], tabbed = jobSrcs.length > 1;
-    // Closing a tab only hides it (`closedTabs`): the job source is still polled and watched. `added` = tabs of approved job sources without rows here, opened with "+".
-    const hid = arr(ctx.ui.closedTabs).filter((n) => jobSrcs.includes(n)), vis = jobSrcs.filter((n) => !hid.includes(n)).length ? jobSrcs.filter((n) => !hid.includes(n)) : jobSrcs; // never nothing visible
-    const sel = vis.includes(ctx.ui.tab) ? ctx.ui.tab : vis[0];
+    const { added, jobSrcs, tabbed, hid, vis, sel } = jobTabs(rows, ctx.ui);
     let shown = ordered, host = el;
     const last = (n) => Math.max(0, ...rows.filter((r) => r.source === n).map((r) => Date.parse(r.changedAt) || 0)); // newest server-stamped state change of that job source (no local clock: it would beat `seen` on every reload)
     const seen = Object.fromEntries(jobSrcs.filter((n) => ctx.ui.seen?.[n] !== undefined).map((n) => [n, ctx.ui.seen[n]])); // job sources that are gone drop out

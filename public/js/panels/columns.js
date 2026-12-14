@@ -50,7 +50,7 @@ export function colsApply(body, cols, saved, id) {
 // The header row of a panel's first grid list (when it has rows): one label per movable column, in track order. Press a label and move to drag its column: a line shows where it lands, release drops it, Escape cancels; Alt+Arrow moves it a place, double-click restores the default order. `ctx.rerender` redraws the panel.
 let cdrag = null; // the column being dragged ({ id: panel, key }), so a redraw mid-drag keeps its label marked
 export function colHead(el, ctx, cols) {
-  const list = el.querySelector('.pn-list'), id = ctx.panelId;
+  const list = el.querySelector('.pn-list'), id = ctx.colsId ?? ctx.panelId;
   if (!list?.querySelector(':scope > li.jr')) return;
   const ord = colsOrder(cols, colsSaved(id)), hid = colsHidden(cols, id), movable = ord.filter((k) => !cols.find((c) => c.key === k).pin);
   const put = (key, before) => { const o = ord.filter((k) => k !== key); o.splice(before ? o.indexOf(before) : o.length - (ord.length - movable.length), 0, key); colsOrderSave(id, o, cols); ctx.rerender(); }; // before: the column it goes in front of, none = last of the movable ones
@@ -93,7 +93,7 @@ export function colHead(el, ctx, cols) {
   list.prepend(head);
 }
 // The columns button (last child of the header row, absolute: no track, a fixed slot) and its popover: one checkbox per column in the current order, applied at once; the essential column is checked and disabled; Reset restores order, widths and hidden columns of the panel. One popover for all panels (a child of body), `cpop` = { id, cols, ctx, btn } of the panel it serves.
-export const cpop = { el: null, id: null, cols: null, ctx: null, btn: null, sig: '' };
+export const cpop = { el: null, id: null, panel: null, cols: null, ctx: null, btn: null, sig: '' };
 export const colsEmpty = (body, c) => !c.cell || ![...body.querySelectorAll(c.cell)].some((e) => e.textContent.trim() || e.children.length);
 const colsChanged = (cols, id) => !!(colsTouched(id) || colsSaved(id).length || Object.keys(colsLoad(id)).length);
 function colsButton(id, cols, ctx, n) {
@@ -115,13 +115,13 @@ function cpopOpen(id, cols, ctx, btn) {
     addEventListener('pointerdown', (ev) => { if (cpop.id && !el.contains(ev.target) && !cpop.btn?.contains(ev.target)) cpopClose(false); }, true);
     addEventListener('resize', () => { if (cpop.id) cpopPlace(); });
   }
-  Object.assign(cpop, { id, cols, ctx, btn, sig: '' }); btn.setAttribute('aria-expanded', 'true');
+  Object.assign(cpop, { id, panel: ctx.panelId, cols, ctx, btn, sig: '' }); btn.setAttribute('aria-expanded', 'true');
   cpopFill(); cpop.el.hidden = false; cpopPlace();
   cpop.el.querySelector('input:not(:disabled)')?.focus();
 }
 export function cpopClose(refocus) {
   if (!cpop.id) return;
-  const id = cpop.id, btn = document.querySelector(`#panels [data-panel="${CSS.escape(id)}"] .cb`); // the button may have been redrawn since it opened
+  const btn = document.querySelector(`#panels [data-panel="${CSS.escape(cpop.panel)}"] .cb`); // the button may have been redrawn since it opened
   cpop.el.hidden = true; cpop.id = null; cpop.btn = null; cpop.sig = ''; btn?.setAttribute('aria-expanded', 'false'); if (refocus) btn?.focus();
 }
 // After a redraw of the panel: follow the new button, refresh the list; close when the panel has no button any more (folded, narrow, no rows).

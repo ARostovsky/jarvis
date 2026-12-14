@@ -345,3 +345,51 @@ test('closing a lit tab keeps the "+" dot, focus returns after a menu, the empty
   await expect.poll(() => page.evaluate(([ws]) => JSON.parse(localStorage.getItem(`jarvis.panels.${ws}`) ?? '{}').jobs, [a.ws])).toMatchObject({ added: expect.arrayContaining([c.name]), tabOrder: expect.any(Array), closedTabs: [] });
   expect((await page.evaluate(([ws]) => localStorage.getItem(`jarvis.panels.${ws}`), [a.ws]))).not.toContain('no-such-job-source');
 });
+
+test('column widths and hidden columns are kept per job source tab, a legacy key does not crash', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const a = await jobsWorkspace(page);
+  const b = fakeJobSource();
+  await b.approve(page);
+  a.set('a1', { state: 'running' }); b.set('b1', { state: 'running' });
+  await watchJobs(page, a.ws, a.name, ['a1']);
+  await watchJobs(page, a.ws, b.name, ['b1']);
+  const [first, second] = [a.name, b.name].sort();
+  const key = (n: string, kind = 'cols') => `jarvis.${kind}.${a.ws}.jobs@${n}`;
+  const get = (k: string) => page.evaluate((x) => localStorage.getItem(x), k);
+  await expect(jobsBlock(page).getByRole('tab')).toHaveCount(2);
+  await page.evaluate(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 1100, x: 16, t: 56, b: 16 }))); // wide layout: the resize handles exist there only
+  await page.evaluate((k) => localStorage.setItem(k, '[1,'), `jarvis.cols.${a.ws}.jobs`); // junk under the old shared key is never read
+  await page.reload();
+  await expect(jobsBlock(page).getByRole('tab')).toHaveCount(2);
+
+  // source one: widen Job, hide Cost
+  await tab(page, first).click();
+  await jobsBlock(page).locator('.pn-cr[data-col="name"]').focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(async () => JSON.parse((await get(key(first))) ?? '{}').name).toBeGreaterThan(207);
+  const w1 = JSON.parse((await get(key(first)))!).name;
+  await jobsBlock(page).locator('.cb').click();
+  await page.locator('#cpop input[data-k="cost"]').uncheck();
+  await expect(jobsBlock(page).locator('.chc[data-col="cost"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // source two: untouched
+  await tab(page, second).click();
+  await expect(jobsBlock(page).locator('.chc[data-col="cost"]')).toHaveCount(1);
+  expect(await get(key(second))).toBeNull();
+  expect(await get(key(second, 'colhidden'))).toBeNull();
+  await jobsBlock(page).locator('.pn-cr[data-col="name"]').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => JSON.parse((await get(key(second))) ?? '{}').name).toBeLessThan(207);
+  const w2 = JSON.parse((await get(key(second)))!).name;
+  expect(w2).not.toBe(w1);
+
+  // both survive a reload, each in its own tab
+  await page.reload();
+  await expect(jobsBlock(page).locator('.chc[data-col="cost"]')).toHaveCount(1);
+  expect(JSON.parse((await get(key(second)))!).name).toBe(w2);
+  await tab(page, first).click();
+  await expect(jobsBlock(page).locator('.chc[data-col="cost"]')).toHaveCount(0);
+  expect(JSON.parse((await get(key(first)))!).name).toBe(w1);
+});
