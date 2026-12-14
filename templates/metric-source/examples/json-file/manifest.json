@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "json-file-metrics",
+  "kind": "metrics",
+  "description": "Example: metrics read from a JSON file of numbers and texts",
+  "command": ["python3", "json_file.py"],
+  "args": [],
+  "pollS": 30,
+  "timeoutS": 20,
+  "env": { "pass": [], "set": {} },
+  "needs": []
+}
