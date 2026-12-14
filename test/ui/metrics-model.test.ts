@@ -73,3 +73,13 @@ test('groupsOf: buckets in order of first use, ungrouped metrics are one bucket 
   assert.deepEqual(g.map(([k, ms]: any) => [k, ms.map((x: any) => x.id)]), [['Load', ['a', 'd']], ['', ['b', 'e']], ['Cache', ['c']]]);
   assert.deepEqual(M.groupsOf([]), []);
 });
+
+test('panel on/off: off by default, per project flag wins, an untouched-hidden legacy entry stays off', () => {
+  assert.equal(M.metricsPanelOn({}, '/p'), false);
+  assert.equal(M.metricsPanelOn(undefined, '/p', undefined), false);
+  assert.equal(M.metricsPanelOn({ '/p': true }, '/p'), true);
+  assert.equal(M.metricsPanelOn({ '/p': true }, '/q'), false);
+  assert.equal(M.metricsPanelOn({ '/p': false }, '/p', { collapsed: true }), false); // the flag beats a legacy entry
+  assert.equal(M.metricsPanelOn({}, '/p', { collapsed: true }), true); // migration: a panel the user had open stays on
+  assert.equal(M.metricsPanelOn({}, '/p', { hidden: true }), false);
+});

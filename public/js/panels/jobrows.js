@@ -1,16 +1,25 @@
-import { jobSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
+import { jobSrcList, panelMap, replaying, rowSeen, WS, wsNames, wsProject } from '../state.js';
+import { METRICS_PANEL, metricsPanelOn } from './metrics-model.js';
 import { h, loadJson, saveJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
 
 // ---- panels: live blocks pinned at the top of the arbiter chat. A kind is one PANEL_KINDS entry; the server seam knows nothing of kinds. ----
 // Kind: { rank, summary(data, status) -> string, render(el, data, status, act, ctx), buttons?, collapsed?, stale? }. act(action, args) posts /panels/action. All text goes through textContent.
 export let pdrag = null; // job row being dragged: re-rendering mid-drag would drop it
-export const panelUiKey = () => `jarvis.panels.${WS}`; // { [panelId]: { collapsed?, hidden?, order? } }, a browser preference like folded agents
+export const panelUiKey = (ws = WS) => `jarvis.panels.${ws}`; // { [panelId]: { collapsed?, hidden?, order? } }, a browser preference like folded agents
 export function setPanelUi(id, patch) {
   const all = loadJson(panelUiKey()), v = { ...all[id], ...patch };
   for (const k in v) if (v[k] === undefined || (k === 'hidden' && !v[k])) delete v[k];
   all[id] = v;
   saveJson(panelUiKey(), all);
+}
+const PROJ_KEY = 'jarvis.projectPanels'; // { [project folder]: boolean }: the Metrics panel switch, shared by the workspaces of a project (one without a folder keeps its own)
+const projOf = (ws) => wsProject.get(ws) ?? `ws:${ws}`;
+export const panelHidden = (id, all, ws = WS) => (id === METRICS_PANEL ? !metricsPanelOn(loadJson(PROJ_KEY), projOf(ws), all[id]) : !!all[id]?.hidden);
+export function setPanelHidden(id, hidden) {
+  if (id !== METRICS_PANEL) return setPanelUi(id, { hidden });
+  if (!wsNames.has(WS)) return; // the workspace list is not loaded yet: its project is unknown, and a switch must not land under the fallback key
+  const f = loadJson(PROJ_KEY); f[projOf(WS)] = !hidden; saveJson(PROJ_KEY, f);
 }
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
 export const fmtDur = (ms) => { if (ms >= 0 && ms < 60000) return `0m ${String(Math.floor(ms / 1000)).padStart(2, '0')}s`; const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };

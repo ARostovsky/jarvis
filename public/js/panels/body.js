@@ -1,7 +1,7 @@
 import { post } from '../api.js';
 import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopClose, cpopSync } from './columns.js';
 import { mpop, mpopClose } from './metrics-filter.js';
-import { panelUiKey, pdrag, setPanelUi } from './jobrows.js';
+import { panelHidden, panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
 import { ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
 import { $, h, loadJson } from '../util/dom.js';
@@ -90,7 +90,7 @@ function updateBlock(p, ui) {
 // Shown only with the arbiter selected and at least one panel not hidden by hand.
 export function renderPanels() {
   const box = $('panels'), all = loadJson(panelUiKey());
-  const vis = selected === ARBITER ? [...panelMap.values()].filter((p) => !all[p.panel.panelId]?.hidden) : [];
+  const vis = selected === ARBITER ? [...panelMap.values()].filter((p) => !panelHidden(p.panel.panelId, all)) : [];
   vis.sort((a, b) => kindOf(a).rank - kindOf(b).rank || (a.panel.panelId < b.panel.panelId ? -1 : 1));
   box.hidden = !vis.length;
   if (pdrag) return;

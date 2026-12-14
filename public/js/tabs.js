@@ -6,10 +6,13 @@ import { loadJobSources, openJobSources, pendingProps, renderJobSources } from '
 import { closeMenu, menu } from './menu.js';
 import { openNewWs } from './newws.js';
 import { select } from './select.js';
-import { agents, ARBITER, es, jobSrcAt, jobSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsJobSources, wsLive, wsNames, wsNotes } from './state.js';
+import { METRICS_PANEL } from './panels/metrics-model.js';
+import { panelHidden, panelUiKey } from './panels/jobrows.js';
+import { renderPanels } from './panels/body.js';
+import { agents, ARBITER, es, jobSrcAt, jobSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsJobSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
-import { $ } from './util/dom.js';
+import { $, loadJson } from './util/dom.js';
 import { setUserView } from './viewport.js';
 import { archiveWs, archiving, notesWs, renameWs, stopAllWs } from './wsops.js';
 import { dropAgents } from './nodes.js';
@@ -30,9 +33,11 @@ export async function refreshTabs() {
   if (Date.now() - jobSrcAt > 30000) loadJobSources(); // the server hashes every job source folder per call: not on each 2 s poll
   const cur = list.find((w) => w.id === WS);
   if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
-  wsNames.clear(); wsJobSources.clear(); wsConn.clear();
+  const proj = wsProject.get(WS);
+  wsNames.clear(); wsProject.clear(); wsJobSources.clear(); wsConn.clear();
   wsNotes.clear(); wsLive.clear();
-  list.forEach((w) => (wsNames.set(w.id, w.name), w.jobSources?.length && wsJobSources.set(w.id, w.jobSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.jobSources?.length && wsJobSources.set(w.id, w.jobSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  if (wsProject.get(WS) !== proj) renderPanels(); // the Metrics switch is per project: the panel drew with the fallback before the project was known
   renderTitle();
   renderVia(); // the label of the open workspace, also at load before the first connections answer
   renderArchived(archived);
@@ -53,7 +58,8 @@ export async function refreshTabs() {
   $('gear').title = pend ? `Settings, ${pend} job sources waiting for approval` : 'Settings';
   $('gear').classList.toggle('pending', !!pend);
   // Rebuilding every poll would swallow a click whose mousedown and mouseup straddle the rebuild.
-  const sig = JSON.stringify([WS, list, archived.length, jobSrcList.map((p) => [p.name, p.status])]);
+  const metricsOff = (w) => panelHidden(METRICS_PANEL, loadJson(panelUiKey(w.id)), w.id); // its tab badge shows only while the panel does
+  const sig = JSON.stringify([WS, list, list.map(metricsOff), archived.length, jobSrcList.map((p) => [p.name, p.status])]);
   if (sig === tabsSig || dragId) return; // a rebuild mid-drag would drop the dragged tab; ondragend catches up
   tabsSig = sig;
   const keepScroll = $('tabs').scrollLeft; // replaceChildren clamps scrollLeft to 0
@@ -68,7 +74,7 @@ export async function refreshTabs() {
     if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you` }));
     else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running` }));
     if (w.intercom) b.append(Object.assign(document.createElement('span'), { className: 'mail', textContent: w.intercom, title: `${w.intercom} unread message(s) from other workspaces` }));
-    for (const p of w.panels ?? []) if (p.badge?.text) b.append(Object.assign(document.createElement('span'), { className: `pbadge ${p.badge.level}`, textContent: p.badge.text, title: `${p.panelId === 'jobs' ? 'Jobs' : p.panelId}: ${p.badge.text}` }));
+    for (const p of w.panels ?? []) if (p.badge?.text && !(p.panelId === METRICS_PANEL && metricsOff(w))) b.append(Object.assign(document.createElement('span'), { className: `pbadge ${p.badge.level}`, textContent: p.badge.text, title: `${p.panelId === 'jobs' ? 'Jobs' : p.panelId}: ${p.badge.text}` }));
     b.onclick = () => switchTo(w.id);
     b.draggable = true;
     b.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', w.id); ev.dataTransfer.effectAllowed = 'move'; dragId = w.id; };

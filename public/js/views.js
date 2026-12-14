@@ -1,5 +1,5 @@
 import { renderPanels } from './panels/body.js';
-import { panelUiKey, setPanelUi } from './panels/jobrows.js';
+import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
 
@@ -53,8 +53,8 @@ function renderViewMenu() {
     ? [Object.assign(document.createElement('button'), { textContent: same ? '✓ DEFAULT FOR ALL WORKSPACES' : 'USE AS DEFAULT FOR ALL WORKSPACES', disabled: same, style: `border:1px solid var(--line);padding:4px 10px;margin-top:6px;${same ? 'opacity:.5' : ''}`, onclick: () => { saveJson(VIEW_DEFAULT, Object.fromEntries(VIEW.map(([k]) => [k, shown(id, k)]))); renderViewMenu(); } })]
     : [];
   const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].map((p) => {
-    const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !loadJson(panelUiKey())[p.panel.panelId]?.hidden });
-    c.onchange = () => { setPanelUi(p.panel.panelId, { hidden: !c.checked }); renderPanels(); };
+    const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
+    c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
     return h('label', '', c, p.panel.title);
   })] : [];
   if (pr.length) pr[0].style.cssText = 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0';

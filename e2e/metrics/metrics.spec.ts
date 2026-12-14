@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, metricsBlock, metricCard, type Page } from '../helpers.ts';
+import { test, expect, tmp, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, metricsBlock, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -15,6 +15,7 @@ const METRICS = [
   { id: 'cfree', label: 'Cache free', group: 'Cache', value: 3 },
 ];
 const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
+const metricsLoaded = (page: Page) => page.waitForFunction(() => [...(window as any).panelMap.values()].some((p: any) => p.panel.panelId === 'metrics')); // the browser has the panel data: a missing block now means off, not not yet
 const pop = (page: Page) => page.locator('.mpop');
 
 test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, own sample file', async ({ page }) => {
@@ -173,6 +174,7 @@ test('the global filter: tri-state group, always, search, Show all and Reset, st
   await page.evaluate(([k, s]) => localStorage.setItem(k, JSON.stringify({ [`${s}/queued`]: false })), [key, src.name]);
   const other = uniq('mo'), ws2 = await createWs(page, other);
   expect((await post(page, '/workspaces/job-sources', { ws: ws2, jobSources: [src.name] })).ok()).toBe(true);
+  await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.projectPanels') ?? '{}'), [k]: true })), `ws:${ws2}`);
   await open(page, other);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
   expect(ws2).not.toBe(ws);
@@ -284,4 +286,36 @@ test('an open popover closes when its panel goes away and saves nothing', async 
   await expect(metricsBlock(page)).toHaveCount(0);
   await expect(pop(page)).toBeHidden();
   expect(await store(page, `jarvis.metrics.${ws}.metrics`)).toBeNull();
+});
+
+test('the Metrics panel is off by default and its switch belongs to the project: all workspaces of it follow, other projects do not', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await src.approve(page);
+  const p1 = tmp('proj1'), p2 = tmp('proj2'), names = [uniq('pa'), uniq('pb'), uniq('pc')];
+  const ids = [await createWs(page, names[0], { project: p1 }), await createWs(page, names[1], { project: p1 }), await createWs(page, names[2], { project: p2 })];
+  for (const ws of ids) { expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true); }
+  const toggle = async (on: boolean) => { await page.locator('#pview').click(); const box = page.locator('#viewMenu label', { hasText: 'Metrics' }).locator('input'); await box.setChecked(on); };
+  await open(page, names[0]);
+  await expect(metricCard(page, src.name)).toHaveCount(0); // fresh: hidden
+  await metricsLoaded(page);
+  await expect.poll(async () => (await (await page.request.get(`/panels?ws=${ids[0]}`)).json()).some((p: any) => p.panelId === 'metrics'), { timeout: 15_000 }).toBe(true);
+  await toggle(true);
+  await expect(metricCard(page, src.name)).toBeVisible();
+  const later = uniq('pd'), laterId = await createWs(page, later, { project: p1 });
+  expect((await post(page, '/workspaces/job-sources', { ws: laterId, jobSources: [src.name] })).ok()).toBe(true);
+  await open(page, later);
+  await expect(metricCard(page, src.name)).toBeVisible(); // same project, created after the switch
+  await open(page, names[1]);
+  await expect(metricCard(page, src.name)).toBeVisible(); // same project, existing
+  await open(page, names[2]);
+  await metricsLoaded(page);
+  await expect(metricsBlock(page)).toHaveCount(0); // other project
+  await page.reload();
+  await open(page, names[1]);
+  await expect(metricCard(page, src.name)).toBeVisible(); // persisted
+  await toggle(false);
+  await open(page, names[0]);
+  await metricsLoaded(page);
+  await expect(metricsBlock(page)).toHaveCount(0);
 });
