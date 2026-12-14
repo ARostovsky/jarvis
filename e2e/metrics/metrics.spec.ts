@@ -351,3 +351,21 @@ test('each workspace of a project hides sources of its own: default all, kept ov
   await expect(metricCard(page, c.name)).toBeVisible({ timeout: 15_000 }); // a source added later shows by default
   await expect(metricCard(page, a.name)).toHaveCount(0);
 });
+
+test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one column; group headers span the width', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), panelW = (px: number) => page.evaluate((v) => document.documentElement.style.setProperty('--panel-w', `${v}px`), px);
+  await expect.poll(async () => { await panelW(1750); return (await page.locator('#panels').boundingBox())!.width; }).toBeGreaterThan(1200);
+  await expect(card).toHaveClass(/st-ok/);
+  await expect(card.locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
+  const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
+  expect(await cols()).toBeGreaterThan(3);
+  const w = (sel: string) => card.locator(sel).first().evaluate((e) => e.getBoundingClientRect().width);
+  expect(await w('.grp')).toBeGreaterThan(4 * (await w('.mt')));
+  if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-wide.png') });
+  await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-narrow.png') });
+});
