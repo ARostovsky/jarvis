@@ -1,7 +1,7 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
 import { dragItem } from './metrics-drag.js';
-import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfLink, mfTrack, mpopSync, orderLoad, orderRaw, orderSave, ovLoad, ovRaw } from './metrics-filter.js';
+import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfTrack, mpopSync, orderLoad, orderRaw, orderSave, ovLoad, ovRaw } from './metrics-filter.js';
 import { agoText, applyOrder, fmtNum, groupsOf, shownSources, metricIds, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
@@ -50,7 +50,7 @@ function note(s, st) {
   const why = String(s.err ?? '').replace(/[.\s]+$/, ''), tail = s.metrics.length ? ' Showing last values.' : '';
   return st === 'failed' ? `Poll failed${why ? `: ${why}` : ''}.${tail}` : `${why || 'No fresh poll'}.${tail}`;
 }
-function card(s, graphs, over, foot, groups, ctx, names) {
+function card(s, graphs, over, groups, ctx, names) {
   const st = stateOf(s), vis = applyOrder(visibleOf(s, over), metricIds(orderLoad(), s.name), (m) => m.id), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
@@ -75,9 +75,7 @@ function card(s, graphs, over, foot, groups, ctx, names) {
       for (const m of ms) c.append(tile(m));
     }
   } else for (const m of vis) c.append(tile(m)); // no headers: the metrics in the saved order, else the script's own
-  const ft = h('div', 'ft', foot(s, vis.length));
-  if (graphs && vis.some((m) => arr(m.hist).length > 1)) ft.append(h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now')));
-  c.append(ft);
+  if (graphs && vis.some((m) => arr(m.hist).length > 1)) c.append(h('div', 'ft', h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now'))));
   return c;
 }
 setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Date.now() - Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
@@ -99,7 +97,7 @@ export const metrics = {
     mfTrack(ctx);
     const graphs = ctx.ui.graphs !== false, all = applyOrder(shownSources(sources(data), hiddenSrc()), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = ovLoad(ctx.panelId), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
-    for (const s of all) list.append(card(s, graphs, over, (src, n) => mfLink(ctx.panelId, src, n, ctx, all), groups, ctx, names));
+    for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));
     el.append(list);
   },
 };

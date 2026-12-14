@@ -1,4 +1,4 @@
-/* Metrics filter: the dots button of the panel header, the "N of M shown" link of a card and the popover they open (same look as the pipeline's column popover, see columns.css). */
+/* Metrics filter: the dots button of the panel header, and the popover it opens (same look as the pipeline's column popover, see columns.css). */
 .pn-h .mf {
   position: relative;
   flex: none;
@@ -42,28 +42,6 @@
 .mf b[hidden] {
   display: none;
 }
-#panels .ms .ft .hint {
-  text-decoration: underline dotted transparent;
-  text-underline-offset: 3px;
-}
-#panels .ms .ft .hint:hover,
-#panels .ms .ft .hint:focus-visible,
-#panels .ms .ft .hint[aria-expanded="true"] {
-  color: var(--cyan);
-  opacity: 1;
-  text-decoration-color: currentColor;
-}
-/* the card the popover is about */
-.ms.target {
-  background: linear-gradient(90deg, rgba(79, 216, 255, .07), rgba(79, 216, 255, .02));
-}
-.ms.target::after {
-  content: '';
-  position: absolute;
-  inset: -3px -6px -3px 14px;
-  border: 1px dashed rgba(79, 216, 255, .4);
-  pointer-events: none;
-}
 .mpop {
   position: fixed;
   z-index: 11;
@@ -76,31 +54,6 @@
 }
 .mpop[hidden] {
   display: none;
-}
-.mpop.scoped {
-  width: 300px;
-}
-/* a notch points at the link of the card when the popover sits beside the panel */
-.mpop.side::before,
-.mpop.sideL::before {
-  content: '';
-  position: absolute;
-  top: var(--notch, 20px);
-  width: 9px;
-  height: 9px;
-  margin-top: -5px;
-  background: var(--panel-solid);
-  transform: rotate(45deg);
-}
-.mpop.side::before {
-  left: -5px;
-  border-left: 1px solid rgba(79, 216, 255, .4);
-  border-bottom: 1px solid rgba(79, 216, 255, .4);
-}
-.mpop.sideL::before {
-  right: -5px;
-  border-right: 1px solid rgba(79, 216, 255, .4);
-  border-top: 1px solid rgba(79, 216, 255, .4);
 }
 .mpop h3 {
   margin: 0;
@@ -131,9 +84,6 @@
   position: relative;
   max-height: 392px;
   overflow-y: auto;
-}
-.mpop.scoped .lst {
-  max-height: 430px;
 }
 .mpop .lst h3.src {
   position: sticky;

@@ -42,7 +42,6 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   await expect(row('Reason').locator('.txt')).toHaveText('queue is growing');
   await expect(row('Missing').locator('.vl.nil')).toHaveText('-');
   await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(0); // default: false
-  await expect(card.locator('.ft .hint')).toHaveText('7 of 8 shown');
   await expect(blk.locator('.mf b')).toHaveText('1');
   await expect(blk.locator('.pn-sum')).toHaveText('1 source');
   // a sparkline needs two points: the source is polled every second
@@ -219,54 +218,35 @@ test('the global filter: tri-state group, always, search, Show all and Reset, st
   expect(await store(page, key)).not.toBeNull();
 });
 
-test('the per-card filter: flipped to the left of the panel, under the card in a narrow window; Escape, outside click and Tab out close it and give the focus back', async ({ page }) => {
+test('the filter popover: Escape, outside click and Tab out close it and give the focus back; no per-card link', async ({ page }) => {
   const src = fakeMetricSource();
   src.set(METRICS);
-  await page.setViewportSize({ width: 1800, height: 1000 });
   await metricsWorkspace(page, src);
-  const blk = metricsBlock(page), card = metricCard(page, src.name), link = card.locator('.ft .hint');
-  await expect(link).toHaveText('7 of 8 shown');
-  await link.click();
+  const blk = metricsBlock(page), card = metricCard(page, src.name), btn = blk.locator('.mf');
+  await expect(card.locator('.ft .hint')).toHaveCount(0);
+  await btn.click();
   await expect(pop(page)).toBeVisible();
-  await expect(pop(page)).toHaveClass(/scoped/);
-  await expect(pop(page).locator('h3').first()).toHaveText(`Metrics of ${src.name}`);
-  await expect(card).toHaveClass(/target/);
-  const geo = () => page.evaluate(() => { const r = (e: Element) => e.getBoundingClientRect(); const p = r(document.querySelector('#panels section.pn[data-panel="metrics"]')!), m = r(document.querySelector('.mpop')!), c = r(document.querySelector('.ms')!); return { cls: document.querySelector('.mpop')!.className, pl: p.left, pr: p.right, ml: m.left, mr: m.right, mt: m.top, ct: c.top, cb: c.bottom, cl: c.left, vw: innerWidth }; });
-  const wide = await geo();
-  // the panel sits at the right edge of the window: no room on its right, so the popover flips to its left, level with the card
-  expect(wide.cls).toMatch(/sideL/);
-  expect(wide.mr).toBeLessThanOrEqual(wide.pl);
-  expect(Math.abs(wide.mt - wide.ct)).toBeLessThan(2);
-  // the per-card popover lists only that source: no source headings
-  await expect(pop(page).locator('h3.src')).toHaveCount(0);
+  await expect(pop(page).locator('h3.src')).toContainText(src.name);
   await page.keyboard.press('Escape');
   await expect(pop(page)).toBeHidden();
-  await expect(link).toBeFocused();
-  // a narrow window: no room beside the panel, so the popover sits under the card (or above it when the card is at the bottom)
-  await page.setViewportSize({ width: 560, height: 1000 });
-  await link.click();
-  await expect(pop(page)).toBeVisible();
-  const narrow = await geo();
-  expect(narrow.cls).not.toMatch(/side/);
-  expect(narrow.ml).toBeGreaterThanOrEqual(4);
-  expect(narrow.mr).toBeLessThanOrEqual(narrow.vw);
-  expect(Math.abs(narrow.mt - narrow.cb) < 6 || narrow.mt < narrow.ct).toBe(true);
-  // Tab out of the last control closes it and returns to the link
+  await expect(btn).toBeFocused();
+  // Tab out of the last control closes it and returns to the button
+  await btn.click();
   await pop(page).locator('.rs[data-k="@order"]').focus();
   await page.keyboard.press('Tab');
   await expect(pop(page)).toBeHidden();
-  await expect(link).toBeFocused();
+  await expect(btn).toBeFocused();
   // Shift+Tab out of the first control closes it as well; the outside click closes without taking the focus
-  await link.click();
+  await btn.click();
   await pop(page).locator('input:not(:disabled)').first().focus();
   await page.keyboard.press('Shift+Tab');
   await expect(pop(page)).toBeHidden();
-  await link.click();
+  await btn.click();
   await expect(pop(page)).toBeVisible();
   await card.locator('.ms-name').click(); // a click inside the panel but outside the popover
   await expect(pop(page)).toBeHidden();
   await expect(pop(page)).not.toBeFocused();
-  await link.click();
+  await btn.click();
   await expect(pop(page)).toBeVisible();
   await page.mouse.click(5, 5); // and one far outside
   await expect(pop(page)).toBeHidden();
@@ -409,6 +389,8 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   await panelW(1750); await panelW(1750 + 1750 - (await inner()));
   const w = (sel: string) => card.locator(sel).first().evaluate((e) => e.getBoundingClientRect().width);
   expect(await w('.grp')).toBeGreaterThan(4 * (await w('.mt')));
+  // the time axis footer is hidden in the grid: only the card padding is left under the last tile
+  expect(await card.evaluate((e) => e.getBoundingClientRect().bottom - [...e.querySelectorAll('.mt')].at(-1)!.getBoundingClientRect().bottom)).toBeLessThan(8);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-wide.png') });
   await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-narrow.png') });
@@ -477,6 +459,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   const labels = () => metricCard(page, a.name).locator('.mt .lb').allTextContents();
   await expect.poll(cards).toEqual(names);
   await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
+  await expect(page.locator('#panels .ms .ft .ax')).toHaveCount(2, { timeout: 20_000 }); // a card gains its time axis footer once it has history: drag only after that, or the layout moves under the pointer
   const base = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
   expect(await labels()).toEqual(base);
   const key = `jarvis.metricsOrder.${ws}`;
