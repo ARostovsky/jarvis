@@ -1907,7 +1907,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Jobs tools: arbiter only (see jarvisTools). Errors are thrown with a one-line reason the arbiter reads.
   const jobsTools = () => [
     tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids.', {}, async () => {
-      const ok_ = jobSourceList(registry()).filter((p) => p.status === 'approved' && (!meta.jobSources || meta.jobSources.includes(p.name)));
+      const ok_ = jobSourceList(registry()).filter((p) => p.kind === 'jobs' && p.status === 'approved' && (!meta.jobSources || meta.jobSources.includes(p.name)));
       return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }) })) : 'no approved job source is enabled for this workspace');
     }),
     tool('watch_jobs', 'Put jobs on the jobs panel and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[jobs]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed job source and for ids its idPattern does not accept.', {
