@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, tmp, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, metricsBlock, metricCard, type Page } from '../helpers.ts';
+import { test, expect, tmp, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, panelsOf, metricsBlock, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -19,7 +19,7 @@ const metricsLoaded = (page: Page) => page.waitForFunction(() => [...(window as 
 const pop = (page: Page) => page.locator('.mpop');
 const groupsOn = (page: Page) => page.addInitScript(() => localStorage.setItem('jarvis.metricsGroups', '1')); // group headers are off by default
 
-test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, own sample file', async ({ page }) => {
+test('the real panel data renders: numbers, chips, text, null, hidden by default, no panel event in the log, one shared sample file', async ({ page }) => {
   await groupsOn(page);
   const src = fakeMetricSource();
   src.set(METRICS);
@@ -46,7 +46,7 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   await expect(row('Queued').locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
   await expect(card.locator('.ft .ax')).toContainText('now');
   // the panel is never logged, the samples are not in the event log; they have their own file
-  const file = join(DATA, 'workspaces', ws, 'metrics-samples.jsonl');
+  const file = join(DATA, 'metrics-samples.jsonl');
   await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThan(1);
   const log = events(ws);
   expect(log.filter((e) => e.type === 'panel' && e.panelId === 'metrics')).toEqual([]);
@@ -403,4 +403,22 @@ test('group headers are hidden by default, the metrics flow in the script order,
   await page.locator('#viewMenu label[data-opt="groups"] input').setChecked(false);
   await expect(metricCard(page, src.name).locator('.grp')).toHaveCount(0);
   expect(await store(page, 'jarvis.metricsGroups')).toBeNull();
+});
+
+test('a workspace created later shows the full history of a source at once', async ({ page }) => {
+  const src = fakeMetricSource();
+  src.set(METRICS);
+  const { ws: a } = await metricsWorkspace(page, src);
+  const hist = async (ws: string) => (await panelsOf(page, ws)).find((p) => p.panelId === 'metrics')?.data.sources[0].metrics.find((m: any) => m.id === 'queued')?.hist ?? [];
+  await expect.poll(async () => (await hist(a)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  const before = (await hist(a)).length;
+  const wsName = uniq('mx'), b = await createWs(page, wsName);
+  expect((await post(page, '/workspaces/job-sources', { ws: b, jobSources: [src.name] })).ok()).toBe(true);
+  // no wait for a poll of its own: the history is the one of the source
+  await expect.poll(async () => (await hist(b)).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(before);
+  expect((await hist(b)).slice(0, before)).toEqual((await hist(a)).slice(0, before));
+  await page.goto('/');
+  await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ [k]: true })), `ws:${b}`);
+  await open(page, wsName);
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 5_000 });
 });

@@ -2258,8 +2258,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
   });
   if (jobs.hasWork()) jobs.start();
-  // Metric sources: one hub for the server polls them, this sink keeps the values and the samples of this workspace. The panel is never logged: it is rebuilt from the sample file.
-  const metrics = createMetrics({ hub: metricsHub(), file: join(dir, 'metrics-samples.jsonl'), allowed: () => meta.jobSources, panels, timers: true });
+  // Metric sources: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.
+  const metrics = createMetrics({ hub: metricsHub(), file: join(DATA, 'metrics-samples.jsonl'), allowed: () => meta.jobSources, panels, timers: true });
   metrics.start();
   pipelines.syncChecks(); // the check rows of the restored items (they are not restored from the panel)
   publishPipelines(); // the panels of the restored pipelines
