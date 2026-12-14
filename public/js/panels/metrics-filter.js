@@ -120,6 +120,14 @@ function place() {
   el.style.setProperty('--notch', `${Math.max(14, Math.min(r.top + r.height / 2 - top, hh - 14))}px`);
 }
 const box = (checked, indet, disabled, k, onchange) => { const b = h('input'); b.type = 'checkbox'; b.checked = checked; b.indeterminate = indet; b.disabled = disabled; b.dataset.k = k; b.onchange = onchange; return b; };
+// The row of a section: the mouse selects all its metrics (click) or clears them (right click, `always` ones stay); the keyboard (Space on the box, no mouse detail) still toggles. Hidden sources are not in mpop.sources, so they are never touched.
+function secRow(g, n, ms, set, s) {
+  const its = ms.map((m) => [s, m]), r = h('label', 'g', box(n === ms.length, n > 0 && n < ms.length, ms.every((m) => m.always), `g:${s.name}/${g}`, () => set(its, n !== ms.length)), h('span', '', g), h('span', 'hint', `${n}/${ms.length}`));
+  r.title = 'Click: select all, right click: clear';
+  r.onclick = (e) => { if (e.detail) { e.preventDefault(); set(its, true); } };
+  r.oncontextmenu = (e) => { e.preventDefault(); set(its, false); };
+  return r;
+}
 // Rebuilds the list only when what it shows changed (a poll redraw of the panel leaves the boxes alone, so a click is never lost), and puts the focus back on the same control.
 function fill() {
   const { id } = mpop, over = ovLoad(id), q = srch.value.trim().toLowerCase(), srcs = mine();
@@ -142,7 +150,7 @@ function fill() {
     ...blocks.flatMap(({ g, ms }) => {
       const n = ms.filter((m) => isOn(s, m, over)).length;
       return [
-        g && h('label', 'g', box(n === ms.length, n > 0 && n < ms.length, ms.every((m) => m.always), `g:${s.name}/${g}`, () => set(ms.map((m) => [s, m]), n !== ms.length)), h('span', '', g), h('span', 'hint', `${n}/${ms.length}`)),
+        g && secRow(g, n, ms, set, s),
         ...ms.map((m) => h('label', g ? 'm' : 'm flat', box(isOn(s, m, over), false, !!m.always, mkey(s, m), (e) => set([[s, m]], e.target.checked)), h('span', '', String(m.label ?? m.id)), m.always ? h('span', 'hint', 'always') : !dflt(m) ? h('span', 'hint', 'off by default') : null)),
       ];
     }),
