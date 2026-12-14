@@ -74,3 +74,14 @@ test('unknown fields warn once, the 200 metric cap and checked', () => {
   assert.deepEqual([c.checked, c.warnings.length], [undefined, 1]);
   assert.deepEqual(run([]).warnings, []);
 });
+
+test('hint: kept as plain text, dropped with a warning over 300 characters, other unknown fields still ignored', () => {
+  assert.equal(one({ hint: 'what\nit means' }).metrics[0].hint, 'what it means');
+  assert.equal(one({ hint: 'x'.repeat(300) }).metrics[0].hint?.length, 300);
+  const p = one({ hint: 'x'.repeat(301), extra: 1 });
+  assert.equal(p.metrics[0].hint, undefined);
+  assert.ok(p.warnings.some((w) => /hint dropped/.test(w)));
+  assert.ok(p.warnings.some((w) => /unknown metric field "extra"/.test(w)));
+  assert.equal('extra' in p.metrics[0], false);
+  assert.equal(one({ hint: 5 }).metrics[0].hint, undefined);
+});

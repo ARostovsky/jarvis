@@ -12,7 +12,7 @@ const METRICS = [
   { id: 'verdict', label: 'Verdict', value: 'hold', state: 'warn', always: true },
   { id: 'reason', label: 'Reason', value: 'queue is growing', text: true },
   { id: 'gone', label: 'Missing', value: null },
-  { id: 'cused', label: 'Cache used', group: 'Cache', value: 1234.56, unit: '%' },
+  { id: 'cused', label: 'Cache used', group: 'Cache', value: 1234.56, unit: '%', hint: 'Share of the cache in use.' },
   { id: 'cfree', label: 'Cache free', group: 'Cache', value: 3 },
 ];
 const store = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
@@ -399,7 +399,7 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   await expect(card).toHaveClass(/st-ok/);
   await expect(card.locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
   const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
-  await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,234.6 %'); // a tile may cut its label or value: the title has both
+  await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,234.6 %\nShare of the cache in use.'); // the hint follows on a new line; a tile may cut its label or value: the title has both
   expect(await cols()).toBeGreaterThan(8); // 180px tiles: a 1750px container holds nine
   // a panel of about 800px of cards (a 890px panel) holds four tiles per row
   const inner = () => page.locator('#panels .ms-list').evaluate((e) => { const cs = getComputedStyle(e); return e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); });

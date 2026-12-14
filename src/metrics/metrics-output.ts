@@ -7,11 +7,11 @@ export type Value = number | string | null;
 export type Metric = {
   id: string; label: string; value: Value;
   group?: string; unit?: string; state?: MetricState; range?: [number, number];
-  text?: boolean; default?: boolean; always?: boolean;
+  text?: boolean; default?: boolean; always?: boolean; hint?: string;
 };
 export type Parsed = { ok: true; metrics: Metric[]; checked?: string; warnings: string[] } | { ok: false; error: string };
 
-const KNOWN = new Set(['id', 'label', 'value', 'group', 'unit', 'state', 'range', 'text', 'default', 'always']);
+const KNOWN = new Set(['id', 'label', 'value', 'group', 'unit', 'state', 'range', 'text', 'default', 'always', 'hint']);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 const short = (s: string) => (s.length > 30 ? `${s.slice(0, 30)}...` : s);
@@ -42,7 +42,7 @@ export function parseMetrics(stdout: string): Parsed {
     if (typeof v === 'number' && Number.isFinite(v)) m.value = v;
     else if (typeof v === 'string') { if (v.length <= (text ? 1000 : 200)) m.value = plain(v); else warn(`metric ${id}: value is longer than ${text ? 1000 : 200} characters, set to null`); }
     else if (v !== null && v !== undefined) warn(`metric ${id}: value must be a finite number, text or null, set to null`);
-    for (const [k, cap] of [['group', 60], ['unit', 16]] as const) {
+    for (const [k, cap] of [['group', 60], ['unit', 16], ['hint', 300]] as const) {
       const x = r[k];
       if (x === undefined) continue;
       const s = typeof x === 'string' ? plain(x) : '';
