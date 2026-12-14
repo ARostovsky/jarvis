@@ -396,7 +396,14 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   await expect(card).toHaveClass(/st-ok/);
   await expect(card.locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
   const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
-  expect(await cols()).toBeGreaterThan(3);
+  await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,234.6 %'); // a tile may cut its label or value: the title has both
+  expect(await cols()).toBeGreaterThan(8); // 180px tiles: a 1750px container holds nine
+  // a panel of about 800px of cards (a 890px panel) holds four tiles per row
+  const inner = () => page.locator('#panels .ms-list').evaluate((e) => { const cs = getComputedStyle(e); return e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); });
+  await panelW(800); await panelW(800 + 800 - (await inner()));
+  await expect.poll(inner).toBeCloseTo(800, -1);
+  expect(await cols()).toBe(4);
+  await panelW(1750); await panelW(1750 + 1750 - (await inner()));
   const w = (sel: string) => card.locator(sel).first().evaluate((e) => e.getBoundingClientRect().width);
   expect(await w('.grp')).toBeGreaterThan(4 * (await w('.mt')));
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-wide.png') });

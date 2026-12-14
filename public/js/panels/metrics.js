@@ -32,7 +32,8 @@ function row(m) {
   else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', `chip ${state || 'none'}`, v)));
   else if (typeof v === 'number' && Number.isFinite(v)) r.append(sparkBox(m), h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
   else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
-  r.title = `${m.label ?? m.id}${m.unit ? ` (${m.unit})` : ''}`;
+  const shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
+  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}`; // the tile cuts a long label or value: the title has both
   return r;
 }
 // The line under the card title: why the values are not fresh.

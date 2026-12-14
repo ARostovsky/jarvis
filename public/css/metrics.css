@@ -91,11 +91,11 @@
 .ms-h + .grp {
   margin-top: 4px;
 }
-/* a metric row: the three columns line up across all rows of a card */
+/* a metric row: label, sparkline, value. The value column is at least 118px and grows for a longer value, which narrows the sparkline of that row only: the footer axis below keeps 118px, so it sits off by the difference under such a row */
 .ms .mt {
   position: relative;
   display: grid;
-  grid-template-columns: 96px 1fr 118px;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(118px, auto);
   column-gap: 12px;
   align-items: center;
   padding: 5px 0;
@@ -344,7 +344,7 @@
 @container (min-width: 600px) {
   .ms {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 8px;
     align-items: stretch;
   }
@@ -363,7 +363,7 @@
   .ms .ms-h + .mt,
   .ms .grp + .mt,
   .ms .ms-err + .mt {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(3em, 1fr) minmax(0, auto);
     grid-template-areas: 'lb vl' 'sp sp';
     row-gap: 6px;
     margin: 0;
@@ -408,6 +408,9 @@
   }
   .ms .vl {
     grid-area: vl;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .ms .sp {
     grid-area: sp;
