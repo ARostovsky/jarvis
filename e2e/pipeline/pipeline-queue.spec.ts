@@ -85,3 +85,22 @@ test('pipeline_status lists the waiting items in start order and what a resume w
   await call('pipeline_stop', { pid, pause: true });
   expect(await call('pipeline_status', { pid })).toMatch(/2\. in line for step a: i3\nresume would start: nothing$/); // i1 still holds the serial step
 });
+
+test('resolve skip removes a waiting @add item and an item in line, with no agent for either', async ({ page }) => {
+  const name = uniq('pqd'), ws = await createWs(page, name), pid = 'qd' + name.slice(3, 9);
+  const file = join(tmp('pipeq'), 'q.yaml');
+  writeFileSync(file, SPEC(pid));
+  await open(page, name);
+  const call = caller(page, ws);
+  await call('pipeline_start', { spec: file });
+  expect(await call('pipeline_advance', { pipeline: pid, item: '@add', new_item: { id: 'x1', title: 'Extra' } })).toContain('ok: item x1 queued');
+  expect(await call('pipeline_status', { pid })).toContain('1. queued x1 (@add)');
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'x1', resolve: 'skip' })).toContain('ok: item x1 removed from the queue');
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'i3', resolve: 'skip' })).toContain('ok: i3 a -> skip');
+  const status = await call('pipeline_status', { pid });
+  expect(status).toContain('waiting, in start order:\n1. in line for step a: i2');
+  expect(status).not.toContain('x1');
+  expect(status).toContain('| i3 | skipped |');
+  await expect(row(page, pid, 'i3')).toHaveCount(0); // not in the active list; it shows among the finished items
+  expect(agents(ws, `${pid}w`)).toHaveLength(1);
+});

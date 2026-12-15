@@ -2010,3 +2010,50 @@ test('status of a paused pipeline with a full pool says a resume starts nothing,
   p.stop('demo');
   assert.doesNotMatch(p.status('demo'), /waiting|would start/);
 });
+
+test('resolve skip removes an @add item from the queue: gone from the status, after a restore, and never started', () => {
+  const { p, make, log, spawned } = setup();
+  p.start({ spec: write() }); // pool 2: i1, i2 work, i3 waits in the list
+  p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'q1', title: 'Q' } });
+  assert.match(p.status('demo'), /queued 1\b[^]*1\. queued q1 \(@add\)/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'nope', resolve: 'skip' }), /unknown item "nope" in pipeline demo; waiting: q1/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'q1', resolve: 'skip', note: 'not needed' }), /^ok: item q1 removed from the queue; it never started\n/);
+  assert.deepEqual(log.at(-1), { type: 'pipeline_item_unqueued', pid: 'demo', item: 'q1', note: 'not needed', at: (log.at(-1) as { at: number }).at });
+  assert.doesNotMatch(p.status('demo'), /q1|queued 1/);
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.equal(again.status('demo'), p.status('demo'));
+  const n = spawned.length;
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i1 done: the slot goes to i3, not q1
+  assert.equal(log.some((e) => e.type === 'pipeline_item_added' && e.item.id === 'q1'), false);
+  assert.equal(spawned.slice(n).some((s) => s.task.includes('"q1"')), false);
+  fails(() => p.advance({ pipeline: 'demo', item: 'q1', resolve: 'skip' }), /unknown item "q1"/);
+});
+
+test('resolve skip on a waiting rerun drops it, also while paused: the item stays skipped and is not rerun later', () => {
+  const { p, log } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // i3 takes the slot
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }); // waits
+  p.stop('demo', true);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }), /^ok: the waiting rerun of i1 is dropped; the item stays skipped$/);
+  assert.equal(log.at(-1)?.type, 'pipeline_rerun_dropped');
+  p.start({ pid: 'demo', resume: true });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // a slot frees
+  assert.match(p.status('demo'), /\| i1 \| skipped \|/);
+  assert.equal(log.filter((e) => e.type === 'pipeline_moved' && e.item === 'i1' && e.verdict === 'resolve').length, 1); // only the first skip
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }), /already skipped/);
+});
+
+test('serial: resolve skip on an item in line skips it with no agent, and the next in line gets the agent', () => {
+  const s = reuseSetup(SERIAL());
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i2', resolve: 'retry' }), /item i2 is in line at step a and no agent has worked on it: resolve skip removes it from the line/);
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i2', resolve: 'skip' }), /^ok: i2 a -> skip\n/);
+  assert.match(s.p.status('demo'), /\| i2 \| skipped \|/);
+  assert.equal(s.spawned.some((x) => x.task.includes('"i2"')), false);
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i1 leaves step a: i3 is next, i2 never gets the agent
+  assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i3']);
+});

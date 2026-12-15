@@ -920,6 +920,13 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   assert.deepEqual([panelViews([p.st])[0].data.status, panelViews([p.st])[0].data.note], ['paused', 'budget']);
 });
 
+test('@add refuses an id that is still an unstarted list item, so a removed one cannot come back from the list', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
+  const r = queueItem(p.st, { id: 'a2', title: 'Again' }, 5000);
+  assert.ok(!r.ok && /item of the list source that has not started/.test(r.error), JSON.stringify(r));
+  assert.ok(queueItem(p.st, { id: 'a3', title: 'New' }, 5000).ok, 'an id outside the list is fine');
+});
+
 test('panelCounts: done, skipped, in progress, needs you and queued items of a list; counter and agent sources have no total', () => {
   const ids = [1, 2, 3, 4, 5, 6, 7];
   const p = drive(spec(`source: {kind: list, items: [${ids.map((n) => `{id: q${n}, title: Q${n}}`).join(', ')}]}\ngoal: {done: all}\npool: 3`));

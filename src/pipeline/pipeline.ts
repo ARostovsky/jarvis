@@ -218,6 +218,7 @@ export type PipelineEvent =
   | { type: 'pipeline_rerun_queued'; pid: string; item: string; resolve: 'retry' | `step:${string}`; at: number } // a skipped item waits for a free pool slot to be rerun: it goes before the queue and the source
   | { type: 'pipeline_rerun_dropped'; pid: string; item: string; note: string; at: number } // a waiting rerun could not start and was given up: the item stays skipped
   | { type: 'pipeline_item_queued'; pid: string; item: Item; pos?: number; at: number } // the arbiter added an item by hand: it waits in `queue` until refill() has room for it
+  | { type: 'pipeline_item_unqueued'; pid: string; item: string; note?: string; at: number } // the arbiter removed an item from `queue` before it started (resolve skip): it never existed in `items`
   | { type: 'pipeline_source'; pid: string; agent?: string; exhausted?: boolean; costUsd?: number; at: number } // agent source: with `agent`, an intake agent started; without, the intake agent ended (its spend in costUsd); `exhausted` says no items are left
   | { type: 'pipeline_dispatched'; pid: string; item: string; step: string; agent: string; at: number } // a queued item at a serial step got its agent: no attempt, no history, its place in the queue is kept
   | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
@@ -337,6 +338,8 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     if (itemOf(st, ev.item)?.state === 'skipped') st.reruns = [...(st.reruns ?? []).filter((r) => r.item !== ev.item), { item: ev.item, resolve: ev.resolve }];
   } else if (ev.type === 'pipeline_item_queued') {
     if (!itemOf(st, ev.item.id) && !st.queue.some((q) => q.id === ev.item.id)) st.queue.splice(Math.min(ev.pos ?? st.queue.length, st.queue.length), 0, ev.item);
+  } else if (ev.type === 'pipeline_item_unqueued') {
+    st.queue = st.queue.filter((q) => q.id !== ev.item);
   } else if (ev.type === 'pipeline_item_added') {
     st.queue = st.queue.filter((q) => q.id !== ev.item.id);
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
@@ -409,7 +412,8 @@ export type Move = {
   agent?: string; // the agent that reported: required when one is bound to the item, and must be that one (not for a resolve: an escalated item has none)
   nextAgent?: string; // the agent the caller spawned for the step entered
   retry?: boolean; // runs the step of an item in progress again with a new agent, without using an attempt: for an agent that was cut off (a server restart)
-  resolve?: 'retry' | 'skip' | `step:${string}`; // answers an escalated item and resets its attempts
+  resolve?: 'retry' | 'skip' | `step:${string}`; // answers an escalated item and resets its attempts; skip also takes an item in line at a serial step out of the line
+  note?: string; // why the item was resolved by hand: kept with the move
   reusable?: (step: string) => boolean; // the caller has an idle parked agent that could take the item at this step: no new agent starts, so no cap counts it
   holdDone?: string; // set by the caller when the work of an item that would reach done could not be collected: the item escalates with this note instead
 };
@@ -465,7 +469,7 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
   const bad = (error: string): AdvanceResult => ({ ok: false, error });
   const it = itemOf(st, m.item);
   if (st.status === 'done' || st.status === 'stopped') return bad(`pipeline ${st.pid} is ${st.status}${m.resolve && it?.state === 'skipped' ? `: a skipped item can be rerun only while the pipeline runs, so item ${m.item} stays skipped` : ''}`);
-  if (!it) return bad(`unknown item "${m.item}" in pipeline ${st.pid}`);
+  if (!it) { const w = waitingIds(st); return bad(`unknown item "${m.item}" in pipeline ${st.pid}${w.length ? `; waiting: ${w.join(', ')}` : ''}`); }
   const base = { type: 'pipeline_moved' as const, pid: st.pid, item: m.item, from: it.step, at };
   const spendBefore = st.spendUsd;
   let ev: Extract<PipelineEvent, { type: 'pipeline_moved' }>;
@@ -475,7 +479,9 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
     if (m.retry) return bad('retry and resolve cannot be combined');
     if (it.state === 'skipped' && st.status !== 'running') return bad(`pipeline ${st.pid} is ${st.status}: resume it first, then rerun the skipped item ${m.item}`);
     if (it.state === 'skipped' && m.resolve === 'skip') return bad(`item ${m.item} is already skipped: resolve with retry or step:<name> to rerun it`);
-    if (it.state !== 'escalated' && it.state !== 'skipped') return bad(`item ${m.item} is ${it.state}, not escalated or skipped: resolve answers an escalation or reruns a skipped item`);
+    const line = queued(st, it); // in line at a serial step, no agent yet: skip takes it out of the line
+    if (line && m.resolve !== 'skip') return bad(`item ${m.item} is in line at step ${it.step} and no agent has worked on it: resolve skip removes it from the line`);
+    if (it.state !== 'escalated' && it.state !== 'skipped' && !line) return bad(`item ${m.item} is ${it.state}, not escalated or skipped: resolve answers an escalation or reruns a skipped item`);
     let t: string;
     if (m.resolve === 'retry') t = it.step;
     else if (m.resolve === 'skip') t = 'skip';
@@ -488,7 +494,7 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
     if (t !== 'skip' && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
     const lineUp = t !== 'skip' && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
     if (t !== 'skip' && isAgentStep(st, t) && !lineUp) { const hit = capHit(st); if (hit) return bad(hit); }
-    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: lineUp ? undefined : m.nextAgent };
+    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: lineUp ? undefined : m.nextAgent, ...(m.note && { note: m.note }) };
   } else {
     if (it.state !== 'in_flight') return bad(`item ${m.item} is ${it.state}: no move allowed${it.state === 'escalated' ? ' except resolve' : ''}`);
     if (!m.retry && (!m.verdict || !VERDICTS.includes(m.verdict))) return bad(`verdict must be one of ${VERDICTS.join(', ')}`);
@@ -574,6 +580,7 @@ export function queueItem(st: PipelineState, item: Item, at: number, position: n
   const pos = position === 'front' ? 0 : position === 'end' ? undefined : position;
   if (pos !== undefined && !(Number.isInteger(pos) && pos >= 0)) return { ok: false, error: `position must be front, end or an index of 0 or more, not ${JSON.stringify(position)}` };
   if (itemOf(st, item.id) || st.queue.some((q) => q.id === item.id)) return { ok: false, error: `item "${item.id}" already exists in pipeline ${st.pid}` };
+  if (listItems(st.spec).some((l) => l.id === item.id)) return { ok: false, error: `item "${item.id}" is an item of the list source that has not started: it starts by itself (a removed one would come back), so add an item with another id` };
   if (st.status !== 'running') return { ok: false, error: `pipeline ${st.pid} is ${st.status}: no new item` };
   return { ok: true, events: [{ type: 'pipeline_item_queued', pid: st.pid, item: r.data, pos, at }] };
 }
@@ -587,6 +594,17 @@ export function queueRerun(st: PipelineState, item: string, resolve: string, at:
   if (resolve === 'retry' && !isStep(st, it.step)) return { ok: false, error: `item ${item} was skipped at step "${it.step}", which the spec does not have any more: use step:<name>; steps: ${Object.keys(st.spec.steps).join(', ')}` };
   if (goalCovered(st)) return { ok: false, error: `the goal of ${st.spec.goal.done} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: no rerun` };
   return { ok: true, events: [{ type: 'pipeline_rerun_queued', pid: st.pid, item, resolve: resolve as 'retry' | `step:${string}`, at }] };
+}
+
+// The ids that wait without an agent: waiting reruns, the queue, the items in line at serial steps.
+const waitingIds = (st: PipelineState) => [...st.reruns.map((r) => r.item), ...st.queue.map((q) => q.id), ...Object.values(st.items).filter((i) => queued(st, i)).map((i) => i.item.id)];
+// resolve skip on an item that waits and was never started: an item in `queue` leaves it (pipeline_item_unqueued), a waiting rerun is dropped and the item stays skipped. undefined when the item is neither (advance() handles the rest, also an item in line at a serial step). Works while the pipeline runs or is paused.
+export function unqueue(st: PipelineState, item: string, at: number, note?: string): { ok: true; events: PipelineEvent[]; text: string } | { ok: false; error: string } | undefined {
+  const inQueue = st.queue.some((q) => q.id === item), rerun = st.reruns.some((r) => r.item === item);
+  if (!inQueue && !rerun) return undefined;
+  if (st.status === 'done' || st.status === 'stopped') return { ok: false, error: `pipeline ${st.pid} is ${st.status}: nothing waits any more` };
+  if (inQueue) return { ok: true, events: [{ type: 'pipeline_item_unqueued', pid: st.pid, item, ...(note && { note }), at }], text: `ok: item ${item} removed from the queue; it never started` };
+  return { ok: true, events: [{ type: 'pipeline_rerun_dropped', pid: st.pid, item, note: note || 'removed by hand', at }], text: `ok: the waiting rerun of ${item} is dropped; the item stays skipped` };
 }
 
 export type IntakeMove = { agent?: string; verdict?: Verdict; item?: Item; exhausted?: boolean; costUsd?: number };

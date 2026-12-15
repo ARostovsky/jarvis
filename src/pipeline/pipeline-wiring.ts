@@ -5,7 +5,7 @@ import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -438,10 +438,18 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}`; note?: string }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
       if (a.item === SOURCE) return advanceSource(a);
       if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
+      const u = a.resolve === 'skip' && !a.retry ? unqueue(st, a.item, now(), a.note) : undefined; // an item that waits and never started: no move, no agent to stop
+      if (u) {
+        if (!u.ok) throw new Error(u.error);
+        commit(u.events);
+        const settled = st.status === 'running' ? settle(st.pid) : [], head = settled.filter((l) => l.startsWith('ESCALATE:'));
+        announce(st, was, head);
+        return [u.text, ...settled, ...(st.status === 'done' ? [`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`] : []), ...(!head.length && st.status === 'running' ? [QUIET] : [])].join('\n');
+      }
       if (a.agent && it && prev !== a.agent && !a.resolve && autoDone.has(`${st.pid}\0${a.item}\0${a.agent}`)) return `ok: ${a.item} was already advanced by the server (auto_advance), now ${it.state === 'in_flight' ? `at step ${it.step}` : it.state}; nothing changed. ${QUIET}`;
       sweep();
       if (a.retry && it && queued(st, it) && (st.status === 'running' || st.status === 'paused')) { // an item in line has no agent to run again: hand the head one, or say why not
@@ -457,7 +465,7 @@ export function createPipelines(d: PipelineDeps) {
         commit(q.events);
         return `ok: ${a.item} is skipped and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
       }
-      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
+      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead.
       let collectNote: string | undefined;
