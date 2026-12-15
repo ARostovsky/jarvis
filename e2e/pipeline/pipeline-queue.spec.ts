@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, events, say, tmp, uniq, open, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, panelsOf, say, tmp, uniq, open, archivePolling, type Page } from '../helpers.ts';
 
 // A serial step: its items wait in line, one agent works them one at a time, and an escalated item blocks the line.
 const SPEC = (name: string, extra = '') => `pipeline: ${name}
@@ -95,7 +95,11 @@ test('resolve skip removes a waiting @add item and an item in line, with no agen
   await call('pipeline_start', { spec: file });
   expect(await call('pipeline_advance', { pipeline: pid, item: '@add', new_item: { id: 'x1', title: 'Extra' } })).toContain('ok: item x1 queued');
   expect(await call('pipeline_status', { pid })).toContain('1. queued x1 (@add)');
+  const panel = async () => ((await panelsOf(page, ws)).find((p) => p.panelId === `pipeline:${pid}`)?.data) as { queued: number; total: number };
+  await expect.poll(async () => (await panel()).total).toBe(4); // 3 list items and x1
+  expect((await panel()).queued).toBe(1);
   expect(await call('pipeline_advance', { pipeline: pid, item: 'x1', resolve: 'skip' })).toContain('ok: item x1 removed from the queue');
+  await expect.poll(async () => (await panel()).total).toBe(3);
   expect(await call('pipeline_advance', { pipeline: pid, item: 'i3', resolve: 'skip' })).toContain('ok: i3 a -> skip');
   const status = await call('pipeline_status', { pid });
   expect(status).toContain('waiting, in start order:\n1. in line for step a: i2');

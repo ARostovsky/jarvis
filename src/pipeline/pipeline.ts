@@ -720,7 +720,7 @@ export type PanelItem = {
   checks?: { name: string; source: string; ref: string }[]; // the checks active for this item now: the id each asks `source` for; the row is in the jobs panel with parent = itemKey(pid, id) and check = name
 };
 export type PipelinePanel = {
-  pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: only a list source knows its items in advance
+  pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: a list source knows its items in advance; any source shows them while an @add item waits
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number;
   specVersion?: { started: number; current: number }; // only when the run started with an older spec format version than Jarvis writes now
   columns?: { key: string; label: string; check: string; field: string }[]; // the spec's check columns in order; only while the pipeline has not ended. field: state | detail | step | progress | costUsd | fields.<key>
@@ -729,9 +729,10 @@ export type PipelineView = { panelId: string; title: string; data: PipelinePanel
 
 // The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added or still queued; never below the items known, which an id removed or renamed by a reload leaves in the state); other sources do not know it.
 export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'total'> {
-  const c = st.counts, goal = st.spec.goal.done, total = st.spec.source.kind === 'list' ? Math.max(listItems(st.spec).length, Object.keys(st.items).length) : undefined;
-  const ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
-  const queued = total === undefined || ended ? 0 : Math.min(listItems(st.spec).filter((it) => !itemOf(st, it.id)).length, goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight));
+  const c = st.counts, goal = st.spec.goal.done, list = st.spec.source.kind === 'list', ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
+  const ids = new Set(list ? listItems(st.spec).map((it) => it.id) : []), hand = ended ? 0 : st.queue.filter((q) => !ids.has(q.id)).length; // items added by hand wait in st.queue (an id of the list is already counted as a list item)
+  const total = list ? Math.max(ids.size + Object.keys(st.items).filter((id) => !ids.has(id)).length, Object.keys(st.items).length) + hand : hand ? hand + Object.keys(st.items).length : undefined;
+  const queued = total === undefined || ended ? 0 : Math.min((list ? listItems(st.spec).filter((it) => !itemOf(st, it.id)).length : 0) + hand, goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight)); // the queue and the list together: refill() takes the queue first, and the goal caps both
   return { done: c.done, skipped: c.skipped, queued, ...(total !== undefined && { total }) };
 }
 

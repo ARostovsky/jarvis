@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -1034,6 +1034,31 @@ test('panelCounts: done, skipped, in progress, needs you and queued items of a l
   const c = panelCounts(drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st);
   assert.deepEqual(c, { done: 0, skipped: 0, queued: 0 });
   assert.deepEqual(panelCounts(drive(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 2')).st), { done: 0, skipped: 0, queued: 0 }, 'counter');
+});
+
+test('panelCounts: an @add item waiting in the queue counts once, also after it starts, and not after resolve skip', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, total: 2 });
+  const add = queueItem(p.st, { id: 'x1', title: 'Extra' }, 5000);
+  assert.ok(add.ok, JSON.stringify(add)); p.emit(add.events); p.fill();
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 2, total: 3 }, 'pool full: x1 waits in the queue');
+  const un = unqueue(p.st, 'x1', 5001); assert.ok(un?.ok); p.emit(un.events);
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, total: 2 }, 'removed');
+  const a2 = queueItem(p.st, { id: 'x2', title: 'Extra' }, 5002); assert.ok(a2.ok); p.emit(a2.events); p.fill();
+  p.move({ item: 'a1', verdict: 'verified' }); p.move({ item: 'a1', verdict: 'verified' }); // a1 done: x2 (the queue goes first) takes the slot
+  assert.ok(p.st.items.x2 && !p.st.queue.length);
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 0, queued: 1, total: 3 }, 'x2 started: counted once, as an item');
+  const c = drive(spec('source: {kind: counter}\ngoal: {done: 5}\npool: 1')); const ca = queueItem(c.st, { id: 'x1', title: 'E' }, 5000); assert.ok(ca.ok); c.emit(ca.events);
+  assert.deepEqual(panelCounts(c.st), { done: 0, skipped: 0, queued: 1, total: 2 }, 'counter source: the queue shows');
+});
+
+test('panelCounts: the goal caps the queue and the list together', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: l1, title: L1}, {id: l2, title: L2}, {id: l3, title: L3}, {id: l4, title: L4}, {id: l5, title: L5}, {id: l6, title: L6}]}\ngoal: {done: 5}\npool: 3'));
+  for (const n of ['l1', 'l2']) { p.move({ item: n, verdict: 'verified' }); p.move({ item: n, verdict: 'verified' }); } // 2 done, 3 in progress
+  const q = queueItem(p.st, { id: 'x1', title: 'Extra' }, 5000); assert.ok(q.ok); p.emit(q.events);
+  assert.equal(p.st.counts.done + p.st.counts.inFlight, 5);
+  assert.equal(panelCounts(p.st).queued, 0, 'the goal is covered: nothing can start');
+  assert.equal(panelCounts(p.st).total, 7);
 });
 
 test('panelCounts: no queued items once the pipeline ended; a numeric goal caps the queue', () => {
