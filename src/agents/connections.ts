@@ -163,6 +163,6 @@ export async function testConnection(i: ConnectionInput & { id?: string }): Prom
   if (!apiKey) throw new Error('API key is empty');
   const c = { ...fields(i), id: i.id ?? '', baseUrl: normalizeBaseUrl(i.baseUrl), apiKey } as Connection;
   const set = ([['haiku', c.modelHaiku], ['sonnet', c.modelSonnet], ['opus', c.modelOpus]] as const).filter(([, m]) => m) as [string, string][];
-  const results = await Promise.all((set.length ? set : [['haiku', 'claude-haiku-4-5'] as [string, string]]).map(([a, m]) => testModel(c, a, m)));
+  const results = await Promise.all((set.length ? set : [['haiku', 'claude-haiku-5-5'] as [string, string]]).map(([a, m]) => testModel(c, a, m)));
   return { ok: results.every((r) => r.ok), results };
 }

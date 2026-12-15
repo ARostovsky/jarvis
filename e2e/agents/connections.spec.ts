@@ -47,11 +47,11 @@ test('Connections dialog: add, test against a gateway, keep the key on edit, set
     await page.locator('#connAdd').click();
     await expect(page.locator('#cfKey')).toHaveJSProperty('required', true);
     // a new form carries the suggested model ids as real values; focusing one selects all of it
-    await expect(page.locator('#cfHaiku')).toHaveValue('claude-haiku-4-5');
-    await expect(page.locator('#cfSonnet')).toHaveValue('claude-sonnet-4-5');
-    await expect(page.locator('#cfOpus')).toHaveValue('claude-opus-4-1');
+    await expect(page.locator('#cfHaiku')).toHaveValue('claude-haiku-5-5');
+    await expect(page.locator('#cfSonnet')).toHaveValue('claude-sonnet-5-5');
+    await expect(page.locator('#cfOpus')).toHaveValue('claude-opus-5-5');
     await page.locator('#cfSonnet').focus();
-    expect(await page.evaluate(() => { const i = document.getElementById('cfSonnet') as HTMLInputElement; return i.value.slice(i.selectionStart!, i.selectionEnd!); })).toBe('claude-sonnet-4-5');
+    expect(await page.evaluate(() => { const i = document.getElementById('cfSonnet') as HTMLInputElement; return i.value.slice(i.selectionStart!, i.selectionEnd!); })).toBe('claude-sonnet-5-5');
     await page.fill('#cfName', name);
     await page.fill('#cfUrl', gw.url);
     await page.fill('#cfKey', KEY);

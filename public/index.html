@@ -130,9 +130,9 @@
     <label for="cfUrl">BASE URL</label><input id="cfUrl" required placeholder="https://litellm.example.com">
     <label for="cfKey">API KEY (REQUIRED)</label><input id="cfKey" type="password" autocomplete="new-password" spellcheck="false">
     <div class="models">
-      <div><label for="cfHaiku">MODEL FOR HAIKU</label><input id="cfHaiku" placeholder="claude-haiku-4-5"></div>
-      <div><label for="cfSonnet">MODEL FOR SONNET</label><input id="cfSonnet" placeholder="claude-sonnet-4-5"></div>
-      <div><label for="cfOpus">MODEL FOR OPUS</label><input id="cfOpus" placeholder="claude-opus-4-1"></div>
+      <div><label for="cfHaiku">MODEL FOR HAIKU</label><input id="cfHaiku" placeholder="claude-haiku-5-5"></div>
+      <div><label for="cfSonnet">MODEL FOR SONNET</label><input id="cfSonnet" placeholder="claude-sonnet-5-5"></div>
+      <div><label for="cfOpus">MODEL FOR OPUS</label><input id="cfOpus" placeholder="claude-opus-5-5"></div>
     </div>
     <p class="note">Name the model the gateway serves for each alias; the suggested Claude 4 ids are filled in, replace them if your gateway uses other names. Claude Code officially supports only Claude-named models through a gateway; other names may work, with no guarantee.</p>
     <div class="acts"><button type="submit" id="cfSave">SAVE</button><button type="button" id="cfTest">TEST CONNECTION</button><button type="button" id="cfDefault">SET AS DEFAULT</button><button type="button" id="cfDelete" class="danger">DELETE</button><button type="button" id="cfCancel">CANCEL</button></div>
