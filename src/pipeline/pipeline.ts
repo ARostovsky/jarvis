@@ -386,12 +386,12 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     st.intake = ev.agent;
     if (ev.agent) st.spawned++;
     if (ev.exhausted) st.sourceExhausted = true;
-  } else {
+  } else if (ev.type === 'pipeline_stopped') {
     st.spendUsd += ev.costUsd ?? 0;
     if (ev.reason === 'user') st.status = 'stopped';
     else if (ev.reason === 'goal' || ev.reason === 'exhausted') st.status = 'done';
     else if (ev.reason === 'resumed') { st.status = 'running'; st.pauseNote = undefined; } else { st.status = 'paused'; st.pauseNote = ev.note ?? (ev.reason === 'paused' ? undefined : ev.reason); }
-  }
+  } else return st; // an event type this version does not know (a log of a newer server): ignored, never read as a stop
   st.sourceExhausted = exhaustedAfter(st);
   return st;
 }

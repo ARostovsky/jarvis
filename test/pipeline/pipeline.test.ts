@@ -540,6 +540,14 @@ test('an agent source asks for intake while there is room, and adds nothing itse
   assert.ok(addItem(p.st, { id: 'P-1', title: 'one' }, 6).ok);
 });
 
+test('an unknown pipeline event type leaves the state unchanged: never read as a stop', () => {
+  const p = drive(spec());
+  const before = structuredClone(p.st);
+  const st = apply(p.st, { type: 'pipeline_from_the_future', pid: 't', costUsd: 5, at: 9 } as unknown as PipelineEvent);
+  assert.equal(st.status, 'running');
+  assert.deepEqual(st, before);
+});
+
 test('reduce(emitted events) equals the live state', () => {
   const p = drive(spec());
   p.move({ item: 'i1', verdict: 'verified', report: '/r/i1.md', costUsd: 0.5 });
