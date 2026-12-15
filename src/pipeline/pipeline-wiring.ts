@@ -107,7 +107,7 @@ export function createPipelines(d: PipelineDeps) {
       'item.id': q(item.id), 'item.title': q(item.title), 'item.link': q(item.link), 'item.payload': q(item.payload),
       'item.slug': itemSlug(item),
       attempt: String(n), max: String(s.max_attempts), branch, base: st.spec.base, reports_dir: st.spec.reports_dir ?? d.reportsDir(st.pid),
-      last_report: it?.lastReport ?? '', ref: it?.ref ?? '', history: (it?.history ?? []).map((h) => `${h.step}:${h.verdict}`).join(', ') || 'none',
+      last_report: it?.lastReport ?? '', ref: it?.ref ?? '', rerun: String(it?.rerunCount ?? 0), prev_refs: (it?.prevRefs ?? []).join(', ') || 'none', history: (it?.history ?? []).map((h) => `${h.step}:${h.verdict}`).join(', ') || 'none',
     };
     const prompt = (s.prompt ?? '').replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
     return { name: s.agent?.name ?? step, task: prompt, ...(s.system_prompt && { stepPrompt: s.system_prompt }), model: s.agent?.model, effort: s.agent?.effort, workdir: s.workdir, pid: st.pid, branch };
@@ -173,8 +173,8 @@ export function createPipelines(d: PipelineDeps) {
     // Skipped items waiting for a slot are rerun first, before the queue and the source.
     for (let h = st.reruns[0]; h && st.status === 'running' && slotFree(st); h = st.reruns[0]) {
       // inner: only the move lines come back; the caller of settle announces and writes the closing lines. A failed spawn pauses with the rerun still waiting, so the resume tries again.
-      try { notes.push(...api.advance({ pipeline: pid, item: h.item, resolve: h.resolve }, true).split('\n')); } catch (e) {
-        const note = `rerun of ${h.item} dropped, it stays skipped: ${(e as Error).message}`;
+      try { notes.push(...api.advance({ pipeline: pid, item: h.item, resolve: h.resolve, rerun: true, ...(h.ref !== undefined && { ref: h.ref }), ...(h.refReuse && { ref_reuse: true }) }, true).split('\n')); } catch (e) {
+        const note = `rerun of ${h.item} dropped, it stays ${st.items[h.item]?.state ?? 'skipped'}: ${(e as Error).message}`;
         commit([{ type: 'pipeline_rerun_dropped', pid, item: h.item, note, at: now() }]);
         notes.push(`ESCALATE: ${note}`);
       }
@@ -339,9 +339,9 @@ export function createPipelines(d: PipelineDeps) {
   }
 
   const waiting = (st: PipelineState, it: ItemState) => it.state === 'in_flight' && st.spec.steps[it.step]?.kind === 'watch'; // an item at a watch step waits on its ref
-  // Starts watching the external id of an item entering a watch step (before the move is logged: a refusal changes nothing) and returns it. The id is the move's ref, or the one the item already has.
-  function bind(st: PipelineState, it: ItemState, step: string, given?: string): string {
-    const ref = given ?? it.ref, source = st.spec.steps[step].status_source!;
+  // Starts watching the external id of an item entering a watch step (before the move is logged: a refusal changes nothing) and returns it. The id is the move's ref, or the one the item already has (not on a rerun: the old run is over).
+  function bind(st: PipelineState, it: ItemState, step: string, given?: string, rerun?: boolean): string {
+    const ref = given ?? (rerun ? undefined : it.ref), source = st.spec.steps[step].status_source!;
     if (!ref) throw new Error(`step ${step} waits on an external status: pass ref, the external id the agent reported`);
     for (const o of states.values()) if (o.status !== 'done' && o.status !== 'stopped') for (const x of Object.values(o.items)) if (x !== it && (x.state === 'in_flight' || x.state === 'escalated') && x.ref === ref && o.spec.steps[x.step]?.status_source === source) throw new Error(`ref ${JSON.stringify(ref)} is already waited on by item ${JSON.stringify(x.item.id)} of pipeline ${o.pid} (status source ${source})`);
     if (!d.watch) throw new Error('this workspace has no status sources');
@@ -438,7 +438,7 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean; rerun?: boolean; ref_reuse?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
       if (a.item === SOURCE) return advanceSource(a);
       if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
@@ -460,13 +460,13 @@ export function createPipelines(d: PipelineDeps) {
         announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
         return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}${by ? ` (blocked by ${by.item.id})` : ''}`, ...notes].join('\n');
       }
-      if (!inner && it?.state === 'skipped' && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
-        const q = queueRerun(st, a.item, a.resolve, now());
+      if (!inner && (it?.state === 'skipped' || (it?.state === 'done' && a.rerun)) && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
+        const q = queueRerun(st, a.item, a.resolve, now(), { ref: a.ref, refReuse: a.ref_reuse });
         if (!q.ok) throw new Error(q.error);
         commit(q.events);
-        return `ok: ${a.item} is skipped and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
+        return `ok: ${a.item} is ${it.state} and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
       }
-      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
+      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, rerun: a.rerun, refReuse: a.ref_reuse, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead; a resolve done is refused and the item stays as it was. collect: false (resolve done only) is for an item whose result is not in git.
       let collectNote: string | undefined;
@@ -479,7 +479,7 @@ export function createPipelines(d: PipelineDeps) {
       const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
       if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn pauses and the move is not logged
         const step = st.spec.steps[r.to];
-        if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref); // a watch step starts no agent: its external id is watched instead
+        if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref, ev.rerun); // a watch step starts no agent: its external id is watched instead
         else if (!(step.agent?.serial && (a.resolve || r.to !== it.step))) try { // entering a serial step queues the item: dispatch gives it an agent
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));

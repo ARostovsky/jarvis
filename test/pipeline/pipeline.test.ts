@@ -283,6 +283,55 @@ test('resolve done: a skipped item of a paused pipeline counts as done, no agent
   assert.deepEqual(reduce(p.events), p.st);
 });
 
+test('rerun of a done item: needs rerun: true, keeps the old ref as a previous run, refuses it later, takes a new one; replay gives the same state', () => {
+  const p = drive(spec().replace('pool: 2', 'pool: 3'));
+  p.move({ item: 'i1', verdict: 'verified', ref: 'R1' }); p.move({ item: 'i1', verdict: 'verified' }); // i1 done with ref R1
+  assert.equal(p.st.items.i1.state, 'done');
+  const r0 = advance(p.st, { item: 'i1', resolve: 'step:a' }, 9);
+  assert.ok(!r0.ok && /item i1 is done: pass rerun: true with resolve step:a/.test(r0.error));
+  assert.ok(!advance(p.st, { item: 'i1', resolve: 'skip', rerun: true }, 9).ok);
+  const c0 = { ...p.st.counts };
+  assert.ok(!advance(p.st, { item: 'i1', resolve: 'step:a', rerun: true, ref: 'R1' }, 9).ok); // the rerun itself cannot bring the old ref back
+  const r = p.move({ item: 'i1', resolve: 'step:a', rerun: true });
+  assert.ok(r.ok && (r.events[0] as { rerun?: true }).rerun);
+  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight], [c0.done - 1, c0.inFlight + 1]);
+  assert.deepEqual([p.st.items.i1.state, p.st.items.i1.ref, p.st.items.i1.prevRefs, p.st.items.i1.rerunCount, p.st.finished], ['in_flight', undefined, ['R1'], 1, []]);
+  const old = advance(p.st, { item: 'i1', verdict: 'verified', ref: 'R1' }, 9);
+  assert.ok(!old.ok && /ref "R1" is a previous run of item i1; a rerun must report a new id/.test(old.error));
+  const taken = advance(p.st, { item: 'i1', verdict: 'verified', ref: 'R2' }, 9);
+  assert.ok(taken.ok);
+  p.move({ item: 'i2', verdict: 'verified', ref: 'R9' });
+  const other = advance(p.st, { item: 'i1', verdict: 'verified', ref: 'R9' }, 9);
+  assert.ok(!other.ok && /ref "R9" belongs to item i2 of pipeline t; pass ref_reuse: true/.test(other.error));
+  assert.ok(advance(p.st, { item: 'i1', verdict: 'verified', ref: 'R9', refReuse: true }, 9).ok);
+  p.move({ item: 'i1', verdict: 'verified', ref: 'R2' });
+  assert.deepEqual([p.st.items.i1.ref, p.st.items.i1.prevRefs], ['R2', ['R1']]);
+  assert.match(renderStatus(p.st), /\| i1 \| b \| 1\/2 \| running, rerun 1 \| prev: R1 \|/);
+  assert.deepEqual(reduce(structuredClone(p.events)), p.st);
+});
+
+test('rerun of a done item is refused while paused and when the goal is covered', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: 2}\npool: 2'));
+  p.move({ item: 'i1', verdict: 'verified' }); p.move({ item: 'i1', verdict: 'verified' }); // i1 done, i2 starts
+  const full = advance(p.st, { item: 'i1', resolve: 'retry', rerun: true }, 9);
+  assert.ok(!full.ok && /goal of 2 is covered/.test(full.error));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 9 }]);
+  const paused = advance(p.st, { item: 'i1', resolve: 'retry', rerun: true }, 9);
+  assert.ok(!paused.ok && /resume it first, then rerun the done item i1/.test(paused.error));
+});
+
+test('an old log with a resolve of a skipped item (no rerun flag) replays with the ref unchanged', () => {
+  const s = parse(spec());
+  const st = reduce([
+    { type: 'pipeline_started', pid: 't', name: 't', spec: s, at: 1 },
+    { type: 'pipeline_item_added', pid: 't', item: { id: 'i1', title: 'One' }, branch: 'hatari/one', agent: 'ag-1', at: 2 },
+    { type: 'pipeline_moved', pid: 't', item: 'i1', from: 'a', to: 'b', verdict: 'verified', attempt: 1, agent: 'ag-2', ref: 'OLD', at: 3 },
+    { type: 'pipeline_moved', pid: 't', item: 'i1', from: 'b', to: 'skip', verdict: 'resolve', attempt: 0, resolve: true, at: 4 },
+    { type: 'pipeline_moved', pid: 't', item: 'i1', from: 'b', to: 'a', verdict: 'resolve', attempt: 1, agent: 'ag-3', resolve: true, at: 5 },
+  ]);
+  assert.deepEqual([st.items.i1.state, st.items.i1.ref, st.items.i1.prevRefs, st.items.i1.rerunCount], ['in_flight', 'OLD', undefined, undefined]);
+});
+
 test('queueRerun: a skipped item with a known step queues, and the pipeline does not end while it waits', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 1'));
   p.move({ item: 'i1', verdict: 'failed' }); p.move({ item: 'i1', resolve: 'skip' }); // i2 takes the one slot
@@ -297,6 +346,24 @@ test('queueRerun: a skipped item with a known step queues, and the pipeline does
   assert.equal(p.st.status, 'running'); // i2 done, but the rerun still waits
   p.move({ item: 'i1', resolve: 'step:b' });
   assert.deepEqual([p.st.reruns, p.st.items.i1.state, p.st.counts.inFlight], [[], 'in_flight', 1]);
+});
+
+test('launchPlan lists a waiting rerun of a done item first, as the real resume starts it', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 1'));
+  p.move({ item: 'i1', verdict: 'verified' }); p.move({ item: 'i1', verdict: 'verified' }); // i1 done, i2 takes the slot
+  const q = queueRerun(p.st, 'i1', 'step:b', 9); assert.ok(q.ok); p.emit(q.events);
+  p.move({ item: 'i2', verdict: 'verified' }); p.move({ item: 'i2', verdict: 'verified' }); // i3 takes the slot
+  p.move({ item: 'i3', verdict: 'failed' }); p.move({ item: 'i3', resolve: 'skip' }); // the slot frees; the rerun waits
+  assert.deepEqual(p.st.reruns.map((r) => r.item), ['i1']);
+  assert.deepEqual(launchPlan(p.st).map((l) => [l.kind, l.item]), [['rerun', 'i1']]);
+});
+
+test('two items that report a placeholder ref (none, n/a) do not collide', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2'));
+  for (const item of ['i1', 'i2']) { const r = advance(p.st, { item, verdict: 'verified', ref: 'none' }, 5000); assert.ok(r.ok, JSON.stringify(r)); p.emit(r.events); }
+  const real = advance(p.st, { item: 'i1', verdict: 'verified', ref: 'R9' }, 5001); assert.ok(real.ok); p.emit(real.events);
+  const clash = advance(p.st, { item: 'i2', verdict: 'verified', ref: 'R9' }, 5002);
+  assert.ok(!clash.ok && /belongs to item i1/.test(clash.error), 'a real ref still collides');
 });
 
 test('a finished pipeline refuses to rerun a skipped item', () => {

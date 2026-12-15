@@ -107,7 +107,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 
 ## Prompt placeholders
 
-Filled by Jarvis from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, because item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{last_report}}` (the report path of the last move), `{{ref}}` (the external id from the last move), `{{history}}` (earlier steps and verdicts).
+Filled by Jarvis from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, because item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{rerun}}` (how many times the arbiter started the item again after it was skipped or done, 0 the first time), `{{prev_refs}}` (the refs the item reported before such a restart, comma separated, or `none`: a step that starts external work can check it and refuse to start a second one), `{{last_report}}` (the report path of the last move), `{{ref}}` (the external id from the last move), `{{history}}` (earlier steps and verdicts).
 
 A step agent ends its report with lines the arbiter copies into the next move. Tell the agent to write the ones the next step needs: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`, and for an intake agent `ITEM: <id> | <title> | <link>` or `NO MORE ITEMS`. Jarvis does not parse them, except for a spec with `auto_advance: true`: then it reads `REPORT`, `REF` and `SIGNATURE` of a clean `verified` report and moves the item itself, and that report never reaches the arbiter.
 

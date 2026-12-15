@@ -705,9 +705,26 @@ test('watch: one external id is waited on by one item only', () => {
   const { p, watched } = watching();
   p.start({ spec: write(WATCH) });
   toWatch(p, 'i1', 'CI-1');
-  fails(() => toWatch(p, 'i2', 'CI-1'), /ref "CI-1" is already waited on by item "i1" of pipeline demo \(status source ci\)/);
+  fails(() => toWatch(p, 'i2', 'CI-1'), /ref "CI-1" belongs to item i1 of pipeline demo; pass ref_reuse: true/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', ref: 'CI-1', ref_reuse: true }), /ref "CI-1" is already waited on by item "i1" of pipeline demo \(status source ci\)/);
   assert.match(toWatch(p, 'i2', 'CI-2'), /^ok: i2 a -> w/);
   assert.deepEqual(watched.map((w) => w[1]), ['CI-1', 'CI-2']);
+});
+
+test('watch: a rerun queued while the pool is full keeps its ref and watches it when the slot frees', () => {
+  const { p, watched } = watching();
+  p.start({ spec: write(WATCH.replace('pool: 2', 'pool: 1')) });
+  toWatch(p); // i1 waits on CI-1
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' }); // escalated at the watch step
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' }); // i2 takes the slot
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry', ref: 'CI-1' }), /previous run of item i1/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry', ref: 'CI-2' }), /pool is full/);
+  const n = watched.length;
+  toWatch(p, 'i2', 'CI-9');
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', ref: 'CI-9' });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // done: the slot frees and the rerun starts
+  assert.ok(watched.some((w) => w[1] === 'CI-2'), 'the new ref is watched');
+  assert.doesNotMatch(p.status('demo'), /pass ref/);
 });
 
 test('watch: a status change gives the exact call with the suggested verdict, and the server advances nothing itself', () => {
@@ -2076,7 +2093,7 @@ test('resolve done finishes a skipped item of a paused pipeline without an agent
   assert.match(text, /\| i1 \| done \| 1 \| done \| by hand: trial already has results \|/);
   const mv = log.findLast((e) => e.type === 'pipeline_moved') as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
   assert.deepEqual([mv.item, mv.to, mv.verdict, mv.note, mv.resolve], ['i1', 'done', 'resolve', 'trial already has results', true]);
-  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'x' }), /item i1 is done, not escalated or skipped/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'x' }), /item i1 is already done/);
 });
 
 test('resolve done of an escalated item that reaches the goal ends the pipeline', () => {
@@ -2107,4 +2124,36 @@ test('resolve done collects the branch: a conflict refuses the call and the item
   p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
   p.advance({ pipeline: 'demo', item: 'i2', resolve: 'done', note: 'merged by hand' });
   assert.deepEqual(asked, ['hatari/one', 'hatari/two']);
+});
+
+test('rerun of a done item into a watch step needs a new ref: the old run is not watched again', () => {
+  const { p, watched } = watching();
+  p.start({ spec: write(WATCH.replace('pool: 2', 'pool: 3')) });
+  toWatch(p); // i1 waits on CI-1
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }); // the run ended: step b
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // done
+  const n = watched.length;
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:w', rerun: true }), /pass ref/);
+  assert.equal(watched.length, n, 'the old run is not watched again');
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:w', rerun: true, ref: 'CI-2' }), /^ok: i1 /);
+  assert.deepEqual(watched.at(-1)!.slice(0, 2), ['ci', 'CI-2']);
+});
+
+test('rerun of a done item: a new agent gets {{rerun}} and {{prev_refs}}, the old ref is refused, a new one taken, and a restore gives the same status', () => {
+  const { p, make, log, spawned } = setup();
+  p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 3').replace('prompt: finish {{item.id}} after {{last_report}}', 'prompt: finish {{item.id}} rerun {{rerun}} prev {{prev_refs}}')) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'R1' });
+  assert.match(spawned.at(-1)!.task, /^finish "i1" rerun 0 prev none$/);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // done
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:b' }), /item i1 is done: pass rerun: true/);
+  const done = Number(p.status('demo').match(/done (\d+) of/)![1]);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:b', rerun: true }), /^ok: i1 b -> b, agent /);
+  assert.equal(spawned.at(-1)!.task, 'finish "i1" rerun 1 prev R1');
+  assert.equal(Number(p.status('demo').match(/done (\d+) of/)![1]), done - 1);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'R1' }), /ref "R1" is a previous run of item i1/);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'R2' }), /i1 b -> done/);
+  assert.match(p.status('demo'), /\| i1 \| done \| 1 \| done, rerun 1 \| prev: R1 \|/);
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.equal(again.status('demo'), p.status('demo'));
 });

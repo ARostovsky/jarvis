@@ -130,7 +130,7 @@ steps:
   src.set('a1', { state: 'running' }); src.set('a2', { state: 'running' });
   expect(await advance('x1', { verdict: 'verified', agent: agent('x1'), ref: 'a1' })).toMatch(/^ok: x1 go -> wait\n/);
   expect(await advance('x2', { verdict: 'verified', agent: agent('x2'), ref: 'a2' })).toMatch(/^ok: x2 go -> wait\n/);
-  expect(await advance('x3', { verdict: 'verified', agent: agent('x3'), ref: 'a1' })).toMatch(/ref "a1" is already waited on by item "x1"/); // one id, one item
+  expect(await advance('x3', { verdict: 'verified', agent: agent('x3'), ref: 'a1' })).toMatch(/ref "a1" belongs to item x1 of pipeline ext/); // one id, one item
   // the ids are rows of the jobs panel, labelled with the item
   await expect.poll(async () => (await jobRows(page, ws)).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}:${r.label}`).sort()).toEqual(['a1:running:one', 'a2:running:two']);
   // a wrong or a missing ref, from a status of another id, moves nothing
@@ -155,6 +155,42 @@ steps:
   expect(lineOf(events(ws), 'a2')[0]).toContain('verdict: "failed", ref: "a2")');
   expect(await advance('x2', { verdict: 'failed', ref: 'a2' })).toContain('ESCALATE: x2 wait');
   expect(lineOf(events(ws), 'a1')).toHaveLength(1); // one line per final status
+});
+
+test('a done item is rerun with rerun: true: the prompt names the earlier ref, the old ref is refused at the watch step and a new one is taken', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const spec = `pipeline: rer
+version: 1
+source: {kind: list, items: [{id: r1, title: one}, {id: r2, title: two}]}
+goal: {done: all}
+pool: 2
+start: go
+steps:
+  go:
+    agent: {name: relauncher}
+    workdir: none
+    prompt: say started {{item.id}} rerun {{rerun}} prev {{prev_refs}}
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ${src.name}
+    on: {verified: done, failed: escalate}
+`;
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  await call('pipeline_start', { spec: specFile('rer', spec) });
+  const agent = () => inflight(events(ws), 'go').get('r1')!.agent;
+  const advance = (extra: object) => call('pipeline_advance', { pipeline: 'rer', item: 'r1', ...extra });
+  src.set('b1', { state: 'done' });
+  expect(await advance({ verdict: 'verified', agent: agent(), ref: 'b1' })).toMatch(/^ok: r1 go -> wait\n/);
+  expect(await advance({ verdict: 'verified', ref: 'b1' })).toContain('r1 wait -> done');
+  expect(await advance({ resolve: 'step:go' })).toContain('item r1 is done: pass rerun: true');
+  expect(await advance({ resolve: 'step:go', rerun: true })).toMatch(/^ok: r1 wait -> go, agent /);
+  const tasks = events(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'relauncher' && e.agent.task.includes('"r1"')).map((e) => e.agent.task as string);
+  expect(tasks).toEqual(['say started "r1" rerun 0 prev none', 'say started "r1" rerun 1 prev b1']);
+  expect(await advance({ verdict: 'verified', agent: agent(), ref: 'b1' })).toContain('ref "b1" is a previous run of item r1; a rerun must report a new id');
+  src.set('b2', { state: 'running' });
+  expect(await advance({ verdict: 'verified', agent: agent(), ref: 'b2' })).toMatch(/^ok: r1 go -> wait\n/);
+  expect(await call('pipeline_status', { pid: 'rer' })).toMatch(/\| r1 \| wait \| 1\/2 \| running, rerun 1 \| prev: b1 \|/);
 });
 
 test('a status that is final when the watch starts still reaches the arbiter', async ({ page }) => {
