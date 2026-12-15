@@ -152,7 +152,7 @@ A job source may also cancel a job. Leave `cancel` out when the source cannot ca
 - **Refused, nothing runs:** a job source without `cancel`; one that is not approved, changed since approval or not enabled for the workspace; an id its `idPattern` does not accept.
 - **Output.** One JSON object on stdout, exit code 0: `{"schema": 1, "id": "run-42", "ok": true, "state": "stopped"}`. `ok` is required (`true` or `false`), `id` must be the asked id, `state` (the state right after the call) and `error` (a reason when `ok` is false) are optional. A non-zero exit, a timeout or stdout that is not such an object is a failure; the error is the last stderr line.
 - **After it.** Jarvis logs a `job_cancel_requested` event `{source, id, ok, state?, error?}` and polls that job source right away, so the row shows the new state (`stopped` once the source reports it). The arbiter hears of the change through the usual `[jobs]` message.
-- The cancel member is part of `manifest.json` and so of the approval hash. Adding it to an approved job source needs a new approval. It is an optional field: no format version change.
+- The cancel member is part of `manifest.json` and so of the approval hash; the approval card shows "Can cancel jobs" with the argv. Adding it to an approved job source needs a new approval. It is an optional field: no format version change.
 
 ## Where job sources live
 

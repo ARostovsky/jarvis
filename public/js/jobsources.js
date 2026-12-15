@@ -34,6 +34,7 @@ export function showProposal(e) {
     ...(e.warnings ?? []).map((w) => h('div', 'warn', String(w))),
     h('div', 'warn', `Runs${poll ? ` every ${poll} s` : ' on a timer'} with your rights, outside any sandbox.`),
     m.cwd && h('div', 'warn', `Runs in ${m.cwd}`),
+    m.cancel && h('div', 'warn', `Can cancel jobs (only when you or Jarvis ask): ${[].concat(m.cancel.command ?? m.command ?? [], m.cancel.args ?? []).join(' ')}`),
     m.needs && h('small', '', `Needs: ${[].concat(m.needs).join(', ')}`),
     h('pre', '', JSON.stringify(m, null, 2)),
     e.hash && h('small', 'hash', `Folder hash ${String(e.hash).slice(0, 12)}`),
@@ -66,7 +67,7 @@ export function renderJobSources() {
         const load = async () => { const ok = await loadJobSourceFiles(p.name, p.hash, view); b.disabled = !ok; if (ok) jobSrcSeen.set(p.hash, true); };
         show.onclick = load; b.disabled = true; b.title = 'Approve is enabled once the files are shown'; load(); // the files load by themselves: a disabled button with no visible reason looked like a dead click
         b.onclick = async () => { if (await post('/job-sources/approve', { name: p.name, hash: p.hash })) { await loadJobSources(); ui.refreshTabs(); } };
-        row.append(show, b, view);
+        row.append(...(p.canCancel ? [h('div', 'warn', 'Can cancel jobs (only when you or Jarvis ask)')] : []), show, b, view);
       }
     }
     const det = h('button', 'pdet', 'DETAILS'); det.type = 'button'; det.title = 'Show the manifest and approval state (read-only)'; det.dataset.name = p.name; det.onclick = () => showJobSourceDetails(p.name);
