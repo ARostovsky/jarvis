@@ -169,3 +169,30 @@ test('deleting a step agent keeps the item worktree and its uncommitted files; a
   expect(readFileSync(join(alpha.cwd, 'unsaved.txt'), 'utf8')).toBe('kept'); // alpha's agent is deleted: nothing took its worktree, which stays as it is
   expect(g('branch', '--list', 'jarvis/*')).toBe('');
 });
+
+test('a skipped item is rerun in the same pipeline on its own branch with a new worktree; a finished pipeline refuses', async ({ page }) => {
+  const { repo, g } = mainRepo();
+  const ws = await createWs(page, uniq('pbr'), { project: repo });
+  const call = caller(page, ws);
+  await call('pipeline_start', { spec: spec('rerun', ['Alpha', 'Beta'], 'pool: 2') });
+  const first = agentOf(ws, 'rerun', 'i1'), oldCwd = spawnedAgent(ws, first).cwd;
+  await expect.poll(() => reported(ws, first)).toBe(true);
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i1', verdict: 'failed', agent: first })).toContain('ESCALATE: i1 a');
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i1', resolve: 'skip' })).toContain('i1 a -> skip');
+  expect(existsSync(oldCwd)).toBe(false); // the skip freed the clean worktree
+  expect(g('rev-parse', '--verify', 'hatari/alpha')).toBeTruthy(); // the branch stays
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i1', resolve: 'skip' })).toContain('already skipped');
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i1', resolve: 'retry' })).toMatch(/i1 a -> a, agent /);
+  const again = agentOf(ws, 'rerun', 'i1');
+  expect(again).not.toBe(first);
+  expect(spawnedAgent(ws, again).cwd).toBe(oldCwd); // a new worktree on the same branch, same folder
+  expect(existsSync(oldCwd)).toBe(true);
+  expect(execFileSync('git', ['-C', oldCwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim()).toBe('hatari/alpha');
+  expect(await call('pipeline_status', { pid: 'rerun' })).toMatch(/done 0 of all, in progress 2/);
+  expect(await step(call, ws, 'rerun', 'i1')).toContain('i1 a -> b');
+  expect(await step(call, ws, 'rerun', 'i1')).toContain('i1 b -> done');
+  expect(g('log', '--format=%s', 'hatari/rerun-fixes')).toContain('a-alpha.txt');
+  expect(await step(call, ws, 'rerun', 'i2', 'failed')).toContain('ESCALATE: i2 a');
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i2', resolve: 'skip' })).toContain('pipeline rerun finished: 1 done, 1 skipped');
+  expect(await call('pipeline_advance', { pipeline: 'rerun', item: 'i2', resolve: 'retry' })).toMatch(/pipeline rerun is done: a skipped item can be rerun only while the pipeline runs/);
+});

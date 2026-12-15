@@ -5,7 +5,7 @@ import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { advance, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 
 export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
@@ -170,6 +170,16 @@ export function createPipelines(d: PipelineDeps) {
   function settle(pid: string): string[] {
     const st = get(pid), notes: string[] = [];
     sweep();
+    // Skipped items waiting for a slot are rerun first, before the queue and the source.
+    for (let h = st.reruns[0]; h && st.status === 'running' && slotFree(st); h = st.reruns[0]) {
+      // inner: only the move lines come back; the caller of settle announces and writes the closing lines. A failed spawn pauses with the rerun still waiting, so the resume tries again.
+      try { notes.push(...api.advance({ pipeline: pid, item: h.item, resolve: h.resolve }, true).split('\n')); } catch (e) {
+        const note = `rerun of ${h.item} dropped, it stays skipped: ${(e as Error).message}`;
+        commit([{ type: 'pipeline_rerun_dropped', pid, item: h.item, note, at: now() }]);
+        notes.push(`ESCALATE: ${note}`);
+      }
+      if (st.reruns[0] === h) break; // the call left it queued (a failed start paused the pipeline): do not loop
+    }
     const used = new Set<string>(), r = refill(st, now(), taken, (step, item) => reusable(st, step, item, used));
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
@@ -388,7 +398,7 @@ export function createPipelines(d: PipelineDeps) {
     return out.join('\n');
   }
 
-  return {
+  const api = {
     // Rebuilds state from one logged event (restore()).
     restore: fold,
 
@@ -428,7 +438,7 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}` }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
       if (a.item === SOURCE) return advanceSource(a);
       if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
@@ -440,6 +450,12 @@ export function createPipelines(d: PipelineDeps) {
         const notes = settle(st.pid), cur = itemOf(st, a.item)!, by = blocker(st, it.step);
         announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
         return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}${by ? ` (blocked by ${by.item.id})` : ''}`, ...notes].join('\n');
+      }
+      if (!inner && it?.state === 'skipped' && a.resolve && a.resolve !== 'skip' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
+        const q = queueRerun(st, a.item, a.resolve, now());
+        if (!q.ok) throw new Error(q.error);
+        commit(q.events);
+        return `ok: ${a.item} is skipped and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
       }
       const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
@@ -458,7 +474,10 @@ export function createPipelines(d: PipelineDeps) {
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
           ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
-        } catch (e) { return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a); }
+        } catch (e) {
+          if (inner) { const note = `could not start the rerun of item ${a.item} at step ${r.to}: ${(e as Error).message}; resume the pipeline and the rerun starts again`; commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); return `ESCALATE: ${note}`; }
+          return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a);
+        }
       }
       // The agent that ended its step waits in the step's pool for the next item, unless the step ended in a retry or an escalation, its item's worktree goes, the same step runs again (this agent just failed it) or a limit rotates it out.
       let rotated: string | undefined, gone: 'rotated' | 'reload' = 'rotated';
@@ -474,11 +493,13 @@ export function createPipelines(d: PipelineDeps) {
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
       const line = a.resolve && isSerial(st, r.to); // a resolve into a serial step: the line is built once dispatch has run
       const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...r.escalations, ...r.notices];
-      const settled = st.status === 'paused' || st.status === 'running' ? settle(st.pid) : [];
-      if (line) {
+      const settled = !inner && (st.status === 'paused' || st.status === 'running') ? settle(st.pid) : [];
+      if (line && inner) out[0] = `ok: ${a.item} ${ev.from} -> ${r.to}, in line`; // dispatch has not run yet: the closing dispatch of settle gives the head of the line its agent
+      else if (line) {
         const agent = itemOf(st, a.item)?.agent;
         out[0] = agent ? `ok: ${a.item} ${ev.from} -> ${r.to}, agent ${agent}` : `${a.item} is queued at ${r.to}${queueOf(st, r.to)[0]?.item.id === a.item ? ' (head of the queue)' : ''}${st.status === 'paused' ? '; it gets an agent on resume' : ''}`;
       }
+      if (inner) return out.filter(Boolean).join('\n');
       out.push(...settled);
       if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
       const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices];
@@ -615,4 +636,5 @@ export function createPipelines(d: PipelineDeps) {
       return `${pause ? 'paused' : 'stopped'} ${pid}`;
     },
   };
+  return api;
 }

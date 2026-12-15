@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -249,6 +249,50 @@ test('resolve answers an escalation: retry resets attempts, step:x jumps, skip e
   p.move({ item: 'i1', verdict: 'partial' }); p.move({ item: 'i1', verdict: 'partial' }); // a exhausted -> escalate
   p.move({ item: 'i1', resolve: 'skip' });
   assert.deepEqual([p.st.items.i1.state, p.st.counts.skipped, p.st.counts.escalated], ['skipped', 1, 0]);
+});
+
+test('a skipped item is rerun by resolve retry or step:<name> while the pipeline runs; a finished pipeline refuses', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 2'));
+  p.move({ item: 'i1', verdict: 'failed' });
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.deepEqual([p.st.items.i1.state, p.st.counts.skipped, p.st.counts.inFlight, p.st.finished], ['skipped', 1, 1, ['i1']]);
+  const again = advance(p.st, { item: 'i1', resolve: 'skip' }, 9);
+  assert.ok(!again.ok && /already skipped/.test(again.error));
+  assert.ok(!advance(p.st, { item: 'i1', resolve: 'step:zzz' }, 9).ok);
+  assert.ok(p.move({ item: 'i1', resolve: 'retry' }).ok);
+  assert.deepEqual([p.st.items.i1.state, p.st.items.i1.step, p.st.items.i1.attempts, p.st.counts.skipped, p.st.counts.inFlight, p.st.finished], ['in_flight', 'a', { a: 1 }, 0, 2, []]);
+  p.move({ item: 'i2', verdict: 'failed' });
+  p.move({ item: 'i2', resolve: 'skip' });
+  assert.ok(p.move({ item: 'i2', resolve: 'step:b' }).ok);
+  assert.equal(p.st.items.i2.step, 'b');
+  p.move({ item: 'i1', verdict: 'verified' }); p.move({ item: 'i1', verdict: 'verified' });
+  p.move({ item: 'i2', verdict: 'verified' });
+  assert.deepEqual([p.st.status, p.st.counts.done, p.st.counts.inFlight], ['done', 2, 0]);
+});
+
+test('queueRerun: a skipped item with a known step queues, and the pipeline does not end while it waits', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 1'));
+  p.move({ item: 'i1', verdict: 'failed' }); p.move({ item: 'i1', resolve: 'skip' }); // i2 takes the one slot
+  assert.ok(!queueRerun(p.st, 'i2', 'retry', 9).ok); // not skipped
+  assert.ok(!queueRerun(p.st, 'i1', 'step:zzz', 9).ok);
+  const q = queueRerun(p.st, 'i1', 'step:b', 9);
+  assert.ok(q.ok);
+  p.emit(q.events);
+  assert.deepEqual(p.st.reruns, [{ item: 'i1', resolve: 'step:b' }]);
+  assert.deepEqual([p.st.counts.skipped, p.st.counts.inFlight], [1, 1]); // the pool is not touched
+  p.move({ item: 'i2', verdict: 'verified' }); p.move({ item: 'i2', verdict: 'verified' });
+  assert.equal(p.st.status, 'running'); // i2 done, but the rerun still waits
+  p.move({ item: 'i1', resolve: 'step:b' });
+  assert.deepEqual([p.st.reruns, p.st.items.i1.state, p.st.counts.inFlight], [[], 'in_flight', 1]);
+});
+
+test('a finished pipeline refuses to rerun a skipped item', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1'));
+  p.move({ item: 'i1', verdict: 'failed' });
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.equal(p.st.status, 'done');
+  const r = advance(p.st, { item: 'i1', resolve: 'retry' }, 9);
+  assert.ok(!r.ok && /is done: a skipped item can be rerun only while the pipeline runs/.test(r.error));
 });
 
 const sigSpec = (extra = '') => spec(`source: {kind: counter}\ngoal: {done: 50}\npool: 5\n${extra}`.trimEnd());

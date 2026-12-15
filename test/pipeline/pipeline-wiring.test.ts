@@ -1798,3 +1798,182 @@ test('start and reload: an older spec starts with the changes as a warning, a ne
   const { p } = setup();
   fails(() => p.start({ spec: write(SPEC.replace('version: 1', 'version: 2')) }), /this Jarvis knows up to 1/);
 });
+
+test('rerun of a skipped item with the pool full waits at the head of the pending items, never exceeds the pool, and starts when a slot frees', () => {
+  const { p, spawned, log } = setup();
+  p.start({ spec: write() }); // pool 2: i1, i2 run
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', agent: 'ag-1' }), /ESCALATE: i1 a /);
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // i3 took the free slot: i2 and i3 fill the pool
+  p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'q1', title: 'Q' } }); // pending behind the pool
+  const n = spawned.length;
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /pool is full \(2 of 2\).*before the queued items/);
+  assert.equal(spawned.length, n); // no agent beyond the pool
+  assert.match(p.status('demo'), /in progress 2.*queued 1, rerun waiting 1/);
+  const next = (item: string, ag: string) => (p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: ag }).match(/agent (\S+)/) as RegExpMatchArray)[1];
+  const b = next('i2', 'ag-2');
+  assert.equal(spawned.length, n + 1); // the move itself only swaps the agent of i2
+  const out = p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', agent: b }); // i2 done: the slot goes to the rerun, not to q1
+  assert.match(out, /i2 b -> done/);
+  assert.match(out, /ok: i1 a -> a, agent /);
+  assert.equal(out.split('\n').filter((l) => l === 'No reply to the user: end your turn now.').length, 1); // one closing line, from the outer call only
+  assert.equal(out.split('\n').at(-1), 'No reply to the user: end your turn now.');
+  assert.doesNotMatch(out, /ESCALATE/);
+  const st = log.filter((e) => e.type === 'pipeline_moved' && e.item === 'i1').at(-1) as { agent?: string; verdict: string };
+  assert.equal(st.verdict, 'resolve');
+  assert.match(p.status('demo'), /in progress 2, .*queued 1\b/);
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  assert.equal(log.some((e) => e.type === 'pipeline_item_added' && e.item.id === 'q1'), false); // q1 still waits
+  assert.equal(spawned.at(-1)?.task.includes('"i1"'), true);
+});
+
+test('resolve skip on a skipped item is refused', () => {
+  const { p } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', agent: 'ag-1' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }), /already skipped/);
+});
+
+// ---- Rerun of a skipped item that waits for a slot ----
+const XSPEC = SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: b, failed: escalate, partial: x}') + '  x:\n    agent: {name: wx}\n    prompt: fix {{item.id}}\n    on: {verified: done, failed: escalate}\n';
+// i1 went to step x, failed there and was skipped; i2 and i3 fill the pool of 2.
+function skippedAtX(over: Partial<PipelineDeps> = {}) {
+  const s = setup(over), file = write(XSPEC);
+  s.p.start({ spec: file });
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', agent: 'ag-1' });
+  s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  s.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  return { ...s, file };
+}
+const finish = (p: ReturnType<typeof setup>['p'], item: string) => { const a = (p.advance({ pipeline: 'demo', item, verdict: 'verified' }).match(/agent (\S+)/) as RegExpMatchArray)[1]; return p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: a }); };
+
+test('rerun waiting: restore by event replay keeps it, and the restored controller starts it when a slot frees', () => {
+  const { p, make, log, spawned } = skippedAtX();
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /pool is full/);
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  assert.equal(again.status('demo'), p.status('demo'));
+  assert.match(again.status('demo'), /rerun waiting 1/);
+  const n = spawned.length;
+  assert.match(finish(again, 'i2'), /ok: i1 x -> x, agent /);
+  assert.equal(spawned.length, n + 2); // i2's step b, then i1
+  assert.doesNotMatch(again.status('demo'), /rerun waiting/);
+});
+
+test('rerun waiting: a paused pipeline starts nothing and a rerun is refused until resume; stop leaves it skipped', () => {
+  const { p, spawned } = skippedAtX();
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }); // waits: pool full
+  p.stop('demo', true);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:a' }), /is paused: resume it first, then rerun the skipped item i1/);
+  const n = spawned.length;
+  finish(p, 'i2'); // a slot frees while paused
+  assert.equal(spawned.length, n + 1); // only i2's step b: the rerun waits
+  assert.match(p.start({ pid: 'demo', resume: true }), /resumed|demo/);
+  assert.equal(spawned.length, n + 2);
+  assert.match(p.status('demo'), /in progress 2/);
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  const q = skippedAtX();
+  q.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' });
+  q.p.stop('demo');
+  const m = q.spawned.length;
+  assert.match(q.p.status('demo'), /stopped/);
+  assert.equal(q.spawned.length, m);
+  fails(() => q.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /is stopped/);
+});
+
+test('rerun waiting: a failed spawn in the rerun loop pauses once, keeps the rerun, and resume starts it', () => {
+  let fail = false, n = 0;
+  const { p, notices } = skippedAtX({ spawn: () => { if (fail) throw new Error('no memory'); return `ag-${++n}`; } });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }); // waits: pool full
+  const a = (p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }).match(/agent (\S+)/) as RegExpMatchArray)[1];
+  fail = true;
+  const out = p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', agent: a });
+  assert.match(out, /ESCALATE: could not start the rerun of item i1 at step x: no memory; resume the pipeline/);
+  assert.equal(out.split('\n').filter((l) => l.includes('could not start the rerun')).length, 1);
+  assert.equal(notices.filter((t) => t.includes('could not start the rerun')).length, 1); // announced once
+  assert.match(p.status('demo'), /\[paused: .*rerun waiting 1/s);
+  fail = false;
+  p.start({ pid: 'demo', resume: true });
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  assert.match(p.status('demo'), /\| i1 \| x \|/);
+});
+
+test('rerun waiting: a step the reload removed drops the waiting rerun with one ESCALATE line, and the pipeline goes on', () => {
+  const { p, notices, file } = skippedAtX();
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }); // waits for step x
+  writeFileSync(file, SPEC);
+  assert.match(p.start({ pid: 'demo', reload: true }), /reloaded demo/);
+  const out = finish(p, 'i2');
+  assert.match(out, /ESCALATE: rerun of i1 dropped, it stays skipped: resolve: step "x" is not in the spec any more/);
+  assert.equal(notices.filter((t) => t.includes('rerun of i1 dropped')).length, 1);
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  assert.match(p.status('demo'), /\| i1 \| skipped \| \d+ \| skipped/);
+  assert.match(p.status('demo'), /in progress 1/); // i3 goes on
+});
+
+test('rerun: retry of an item skipped at a step the reload removed is refused with the step list', () => {
+  const { p, file } = skippedAtX();
+  writeFileSync(file, SPEC);
+  p.start({ pid: 'demo', reload: true });
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /skipped at step "x", which the spec does not have any more: use step:<name>; steps: a, b/);
+  finish(p, 'i2');
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /step "x" is not in the spec any more; steps: a, b/); // a free slot: the move itself is refused
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'step:b' }), /ok: i1 x -> b, agent /);
+});
+
+test('rerun into a serial step: retry lands at the head of the line and the next free agent takes it first', () => {
+  const { p, log } = reuseSetup(SERIAL(3));
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // max_attempts 1, no transition for failed: escalates
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // i2 gets the agent, i3 waits
+  const out = p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' });
+  assert.match(out, /^i1 is queued at a \(head of the queue\)/);
+  assert.match(p.status('demo'), /in progress 3/);
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // the agent of i2 is free: i1 is before i3
+  assert.equal(dispatches(log).at(-1)?.item, 'i1');
+});
+
+test('rerun with a held serial escalation: only that holds the slot, the rerun waits and starts, at the head of the line, once the escalation is answered', () => {
+  const { p, spawned, log } = reuseSetup(SERIAL(3).replace('pool: 3', 'pool: 2'));
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // i3 enters, i2 gets the agent
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' }); // i2 escalates and holds its serial slot: 1 in progress + 1 held = 2
+  const n = spawned.length;
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /pool is full \(1 of 2\).*before the queued items.*head of the line of step a/);
+  assert.equal(spawned.length, n);
+  assert.match(p.status('demo'), /rerun waiting 1/);
+  const out = p.advance({ pipeline: 'demo', item: 'i2', resolve: 'skip' }); // the held slot is free
+  assert.doesNotMatch(out, /ESCALATE/);
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  assert.equal(dispatches(log).at(-1)?.item, 'i1'); // before i3
+});
+
+test('rerun with only the slot of a working intake agent taken: the rerun waits before the queued items', () => {
+  const { p, spawned } = setup();
+  p.start({ spec: write(INTAKE.replace('pool: 2', 'pool: 1')) });
+  p.advance({ pipeline: 'tk', item: '@source', verdict: 'verified', agent: spawned[0].id, new_item: { id: 'T-1', title: 'one' } });
+  p.advance({ pipeline: 'tk', item: 'T-1', verdict: 'failed' });
+  p.advance({ pipeline: 'tk', item: 'T-1', resolve: 'skip' }); // 0 in progress; the next intake agent holds the one slot
+  assert.equal(fetched(spawned).length, 2);
+  const n = spawned.length;
+  assert.match(p.advance({ pipeline: 'tk', item: 'T-1', resolve: 'retry' }), /pool is full \(0 of 1\).*before the queued items/);
+  assert.equal(spawned.length, n);
+  assert.match(p.status('tk'), /rerun waiting 1/);
+});
+
+test('a stopped pipeline shows no waiting rerun', () => {
+  const { p } = skippedAtX();
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' });
+  p.stop('demo');
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+});
+
+test('a rerun that runs inside another call into a serial step reports it in line, not an agent it may get later', () => {
+  const { p } = reuseSetup(SERIAL(3).replace('pool: 3', 'pool: 2'));
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }); // waits
+  const out = p.advance({ pipeline: 'demo', item: 'i2', resolve: 'skip' });
+  assert.match(out, /ok: i1 a -> a, in line/);
+  assert.equal(out.split('\n').filter((l) => l.includes('i1 a -> a')).length, 1);
+});
