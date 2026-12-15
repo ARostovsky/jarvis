@@ -438,10 +438,11 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | `step:${string}`; note?: string }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
       if (a.item === SOURCE) return advanceSource(a);
       if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
+      if (a.collect === false && a.resolve !== 'done') throw new Error('collect: false only goes with resolve done');
       const u = a.resolve === 'skip' && !a.retry ? unqueue(st, a.item, now(), a.note) : undefined; // an item that waits and never started: no move, no agent to stop
       if (u) {
         if (!u.ok) throw new Error(u.error);
@@ -459,7 +460,7 @@ export function createPipelines(d: PipelineDeps) {
         announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
         return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}${by ? ` (blocked by ${by.item.id})` : ''}`, ...notes].join('\n');
       }
-      if (!inner && it?.state === 'skipped' && a.resolve && a.resolve !== 'skip' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
+      if (!inner && it?.state === 'skipped' && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
         const q = queueRerun(st, a.item, a.resolve, now());
         if (!q.ok) throw new Error(q.error);
         commit(q.events);
@@ -467,10 +468,11 @@ export function createPipelines(d: PipelineDeps) {
       }
       const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       let r = advance(st, move, now());
-      // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead.
+      // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead; a resolve done is refused and the item stays as it was. collect: false (resolve done only) is for an item whose result is not in git.
       let collectNote: string | undefined;
-      if (r.ok && r.to === 'done' && it && d.collect) {
+      if (r.ok && r.to === 'done' && it && d.collect && a.collect !== false) {
         const c = d.collect(st.pid, it.branch, st.spec.base);
+        if (!c.ok && a.resolve === 'done') throw new Error(`could not collect the commits of item ${a.item} from ${it.branch}, so it stays ${it.state}: ${c.error}. Fix the branch and try again, or pass collect: false when its result is not in git`);
         if (!c.ok) r = advance(st, { ...move, holdDone: c.error }, now()); else collectNote = c.note;
       }
       if (!r.ok) throw new Error(it?.state === 'in_flight' && !a.resolve && !queued(st, it) ? `${r.error}. Allowed at step ${it.step}: ${allowedMoves(st, it.step)}` : r.error);

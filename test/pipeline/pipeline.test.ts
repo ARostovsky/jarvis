@@ -270,6 +270,19 @@ test('a skipped item is rerun by resolve retry or step:<name> while the pipeline
   assert.deepEqual([p.st.status, p.st.counts.done, p.st.counts.inFlight], ['done', 2, 0]);
 });
 
+test('resolve done: a skipped item of a paused pipeline counts as done, no agent, the note kept; replay gives the same state', () => {
+  const p = drive(spec());
+  p.move({ item: 'i1', verdict: 'failed' }); p.move({ item: 'i1', resolve: 'skip' });
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 9 }]);
+  const c0 = { ...p.st.counts };
+  assert.match((advance(p.st, { item: 'i1', resolve: 'done' }, 10) as { error: string }).error, /^resolve done needs note/);
+  const r = p.move({ item: 'i1', resolve: 'done', note: 'has results' });
+  assert.ok(r.ok);
+  assert.deepEqual([p.st.counts.skipped, p.st.counts.done, p.st.counts.inFlight, p.st.spawned, p.st.status], [c0.skipped - 1, c0.done + 1, c0.inFlight, 3, 'paused']);
+  assert.deepEqual([p.st.items.i1.state, p.st.items.i1.reason, p.st.finished], ['done', 'has results', ['i1']]);
+  assert.deepEqual(reduce(p.events), p.st);
+});
+
 test('queueRerun: a skipped item with a known step queues, and the pipeline does not end while it waits', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}\ngoal: {done: all}\npool: 1'));
   p.move({ item: 'i1', verdict: 'failed' }); p.move({ item: 'i1', resolve: 'skip' }); // i2 takes the one slot
@@ -925,6 +938,21 @@ test('@add refuses an id that is still an unstarted list item, so a removed one 
   const r = queueItem(p.st, { id: 'a2', title: 'Again' }, 5000);
   assert.ok(!r.ok && /item of the list source that has not started/.test(r.error), JSON.stringify(r));
   assert.ok(queueItem(p.st, { id: 'a3', title: 'New' }, 5000).ok, 'an id outside the list is fine');
+});
+
+test('resolve done is refused when it would reach the goal while other items are in progress', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: a, title: A}, {id: b, title: B}, {id: c, title: C}]}\ngoal: {done: 2}\npool: 2'));
+  p.move({ item: 'a', verdict: 'failed' }); // a escalated, frees its slot: b and c run
+  p.move({ item: 'b', verdict: 'verified' }); p.move({ item: 'b', verdict: 'verified' }); // b done
+  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.items.a.state], [1, 1, 'escalated']);
+  const r = p.move({ item: 'a', resolve: 'done', note: 'done by hand' });
+  assert.ok(!r.ok && /would reach the goal of 2 .* while c is still in progress/.test(r.error), JSON.stringify(r));
+  assert.equal(p.st.status, 'running');
+  p.move({ item: 'c', verdict: 'verified' }); p.move({ item: 'c', verdict: 'verified' }); // c done: the goal is reached
+  assert.equal(p.st.status, 'done');
+  const q = drive(spec('source: {kind: list, items: [{id: a, title: A}]}\ngoal: {done: 1}\npool: 2'));
+  q.move({ item: 'a', verdict: 'failed' });
+  assert.ok(q.move({ item: 'a', resolve: 'done', note: 'by hand' }).ok, 'nothing else in progress: allowed');
 });
 
 test('panelCounts: done, skipped, in progress, needs you and queued items of a list; counter and agent sources have no total', () => {

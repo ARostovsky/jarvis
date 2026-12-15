@@ -190,7 +190,7 @@ export function parse(text: string, file?: string): Spec {
       if (st.prompt || st.system_prompt || st.agent) bad(['steps', n], 'a watch step has no prompt, system_prompt or agent');
     }
     for (const [v, t] of Object.entries(st.on)) if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
-    if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished); use escalate, skip or a step');
+    if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished; the arbiter can still finish one by hand with resolve done); use escalate, skip or a step');
     else if (!known(st.on_exhausted)) bad(['steps', n, 'on_exhausted'], `unknown target "${st.on_exhausted}"`);
   }
   const checks = Object.entries(s.checks ?? {});
@@ -370,6 +370,7 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     if (sig) { if (!own(st.signatures, sig)) setOwn(st.signatures, sig, []); const ids = st.signatures[sig]; if (!ids.includes(ev.item)) ids.push(ev.item); }
     if (ev.to === 'done' || ev.to === 'skip') {
       if (ev.to === 'done') st.progressAt = ev.at;
+      if (ev.to === 'done' && ev.resolve && ev.note) it.reason = ev.note; // done by hand: the status shows why
       it.state = ev.to === 'done' ? 'done' : 'skipped'; c.inFlight--; c[ev.to === 'done' ? 'done' : 'skipped']++; st.finished.push(ev.item);
     } else if (ev.to === 'escalate') {
       it.state = 'escalated'; it.reason = ev.note; c.inFlight--; c.escalated++;
@@ -412,8 +413,8 @@ export type Move = {
   agent?: string; // the agent that reported: required when one is bound to the item, and must be that one (not for a resolve: an escalated item has none)
   nextAgent?: string; // the agent the caller spawned for the step entered
   retry?: boolean; // runs the step of an item in progress again with a new agent, without using an attempt: for an agent that was cut off (a server restart)
-  resolve?: 'retry' | 'skip' | `step:${string}`; // answers an escalated item and resets its attempts; skip also takes an item in line at a serial step out of the line
-  note?: string; // why the item was resolved by hand: kept with the move
+  resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; // answers an escalated item and resets its attempts; skip also takes an item in line at a serial step out of the line; done finishes an escalated or skipped item without a step agent (needs note)
+  note?: string; // why the item was resolved by hand: kept with the move, and for done shown in the status
   reusable?: (step: string) => boolean; // the caller has an idle parked agent that could take the item at this step: no new agent starts, so no cap counts it
   holdDone?: string; // set by the caller when the work of an item that would reach done could not be collected: the item escalates with this note instead
 };
@@ -477,24 +478,29 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
 
   if (m.resolve) {
     if (m.retry) return bad('retry and resolve cannot be combined');
-    if (it.state === 'skipped' && st.status !== 'running') return bad(`pipeline ${st.pid} is ${st.status}: resume it first, then rerun the skipped item ${m.item}`);
+    const byHand = m.resolve === 'done'; // no agent starts: no slot, goal room or cap is needed
+    if (byHand && !m.note?.trim()) return bad(`resolve done needs note: say why item ${m.item} is done without a step agent`);
+    if (it.state === 'skipped' && st.status !== 'running' && !byHand) return bad(`pipeline ${st.pid} is ${st.status}: resume it first, then rerun the skipped item ${m.item}`);
     if (it.state === 'skipped' && m.resolve === 'skip') return bad(`item ${m.item} is already skipped: resolve with retry or step:<name> to rerun it`);
     const line = queued(st, it); // in line at a serial step, no agent yet: skip takes it out of the line
     if (line && m.resolve !== 'skip') return bad(`item ${m.item} is in line at step ${it.step} and no agent has worked on it: resolve skip removes it from the line`);
-    if (it.state !== 'escalated' && it.state !== 'skipped' && !line) return bad(`item ${m.item} is ${it.state}, not escalated or skipped: resolve answers an escalation or reruns a skipped item`);
+    if (it.state !== 'escalated' && it.state !== 'skipped' && !line) return bad(`item ${m.item} is ${it.state}, not escalated or skipped: resolve answers an escalation, reruns a skipped item or (done) finishes either by hand`);
     let t: string;
     if (m.resolve === 'retry') t = it.step;
-    else if (m.resolve === 'skip') t = 'skip';
+    else if (m.resolve === 'skip' || byHand) t = m.resolve;
     else { t = m.resolve.slice(5); if (!isStep(st, t)) return bad(`resolve: unknown step "${t}"; steps: ${Object.keys(st.spec.steps).join(', ')}`); }
-    if (t !== 'skip' && !isStep(st, t)) return bad(`resolve: step "${t}" is not in the spec any more; steps: ${Object.keys(st.spec.steps).join(', ')}`);
-    if (t !== 'skip' && it.state === 'skipped' && !slotFree(st)) return bad(`no free pool slot for the rerun (${st.counts.inFlight} in progress, pool ${st.spec.pool})`);
-    if (t !== 'skip' && it.state === 'skipped' && goalCovered(st)) return bad(`the goal of ${st.spec.goal.done} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: no rerun`);
-    if (t !== 'skip' && st.counts.inFlight >= st.spec.pool) return bad(`pool is full (${st.counts.inFlight} of ${st.spec.pool}): resolve with retry or step:<name> after an item finishes, or skip the item`);
+    const starts = t !== 'skip' && t !== 'done'; // an agent step is entered
+    const goalNow = st.spec.goal.done, others = Object.values(st.items).filter((i) => i !== it && i.state === 'in_flight').map((i) => i.item.id);
+    if (t === 'done' && goalNow !== 'all' && st.counts.done + 1 >= goalNow && others.length) return bad(`resolve done would reach the goal of ${goalNow} and end the pipeline while ${others.join(', ')} ${others.length > 1 ? 'are' : 'is'} still in progress: wait until ${others.length > 1 ? 'they finish' : 'it finishes'}, or resolve skip`);
+    if (starts && !isStep(st, t)) return bad(`resolve: step "${t}" is not in the spec any more; steps: ${Object.keys(st.spec.steps).join(', ')}`);
+    if (starts && it.state === 'skipped' && !slotFree(st)) return bad(`no free pool slot for the rerun (${st.counts.inFlight} in progress, pool ${st.spec.pool})`);
+    if (starts && it.state === 'skipped' && goalCovered(st)) return bad(`the goal of ${st.spec.goal.done} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: no rerun`);
+    if (starts && st.counts.inFlight >= st.spec.pool) return bad(`pool is full (${st.counts.inFlight} of ${st.spec.pool}): resolve with retry or step:<name> after an item finishes, or skip the item`);
     const goal = st.spec.goal.done; // refill keeps done + in flight within the goal: a resolve must too, or the goal ends the pipeline with an agent still running
-    if (t !== 'skip' && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
-    const lineUp = t !== 'skip' && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
-    if (t !== 'skip' && isAgentStep(st, t) && !lineUp) { const hit = capHit(st); if (hit) return bad(hit); }
-    ev = { ...base, to: t, verdict: 'resolve', attempt: t === 'skip' ? 0 : 1, resolve: true, agent: lineUp ? undefined : m.nextAgent, ...(m.note && { note: m.note }) };
+    if (starts && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
+    const lineUp = starts && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
+    if (starts && isAgentStep(st, t) && !lineUp) { const hit = capHit(st); if (hit) return bad(hit); }
+    ev = { ...base, to: t, verdict: 'resolve', attempt: starts ? 1 : 0, resolve: true, agent: lineUp ? undefined : m.nextAgent, ...(m.note && { note: m.note }) };
   } else {
     if (it.state !== 'in_flight') return bad(`item ${m.item} is ${it.state}: no move allowed${it.state === 'escalated' ? ' except resolve' : ''}`);
     if (!m.retry && (!m.verdict || !VERDICTS.includes(m.verdict))) return bad(`verdict must be one of ${VERDICTS.join(', ')}`);
@@ -806,7 +812,7 @@ export function renderStatus(st: PipelineState): string {
   const head = `${st.spec.pipeline === st.pid ? st.pid : `${st.pid} (${st.spec.pipeline})`}${mark}: done ${c.done} of ${st.spec.goal.done}, in progress ${c.inFlight}, retrying ${retries}, escalated ${c.escalated}${pool}${st.queue.length ? `, queued ${st.queue.length}` : ''}${st.reruns?.length && (st.status === 'running' || st.status === 'paused') ? `, rerun waiting ${st.reruns.length}` : ''}${st.spec.source.kind === 'agent' ? (st.sourceExhausted ? ', no more items' : st.intake ? ', fetching the next item' : '') : ''} · $${fmt(st.spendUsd)}${limit ? ` of $${fmt(limit)}` : ''}`;
   const active = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated'), shown = active.slice(0, MAX_ROWS);
   const fin = st.finished.slice(st.finished.length - Math.min(FINISHED_ROWS, MAX_ROWS - shown.length)).reverse().map((id) => st.items[id]);
-  const link = (i: ItemState) => (i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
+  const link = (i: ItemState) => (i.state === 'done' && i.reason ? `by hand: ${cell(i.reason)}` : i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
   const row = (i: ItemState) => {
     const max = stepMax(st, i.step), n = own(i.attempts, i.step) ?? 1;
     const by = queued(st, i) ? blocker(st, i.step)?.item.id : undefined;

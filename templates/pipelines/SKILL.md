@@ -94,7 +94,7 @@ Every key the parser accepts. Anything else is an error. Targets of `on` and `on
 | `steps.<step>.on.partial` | target |
 | `steps.<step>.on.failed` | target |
 | `steps.<step>.max_attempts` | default 2, 1 to 20: how many times an item may enter this step |
-| `steps.<step>.on_exhausted` | default `escalate`: where the item goes when the attempts are used up. `escalate`, `skip` or a step; not `done` |
+| `steps.<step>.on_exhausted` | default `escalate`: where the item goes when the attempts are used up. `escalate`, `skip` or a step; not `done` (only the arbiter can finish an item by hand, with resolve done, which is refused when it would reach a numeric goal while other items are in progress) |
 | `checks` | optional: a map of check name to check, at most 5. A check shows live values of a status source as extra columns of the pipeline panel for every item in some steps. It only displays: it never moves an item and never tells the arbiter. A name is `[a-z0-9-]`, 1 to 40 chars |
 | `checks.<check>.source` | required: the name of a status source that is approved and enabled for the workspace that starts the pipeline. Only a name: a spec never holds a command line |
 | `checks.<check>.id` | required: the id the status source is asked for. Placeholders: `{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}` (the external id of the item, see a watch step; the check starts once the item has one). The id must pass the `idPattern` of the status source |

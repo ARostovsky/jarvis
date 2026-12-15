@@ -2057,3 +2057,54 @@ test('serial: resolve skip on an item in line skips it with no agent, and the ne
   s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }); // i1 leaves step a: i3 is next, i2 never gets the agent
   assert.deepEqual(dispatches(s.log).map((e) => e.item), ['i1', 'i3']);
 });
+
+test('resolve done finishes a skipped item of a paused pipeline without an agent; the note is required and shows in the status', () => {
+  const { p, spawned, log } = setup();
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  p.stop('demo', true);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done' }), /resolve done needs note/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: '  ' }), /resolve done needs note/);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified', collect: false }), /collect: false only goes with resolve done/);
+  const n = spawned.length, before = p.status('demo').match(/done (\d+) of/)![1];
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'trial already has results' }), /^ok: i1 a -> done$/m);
+  assert.equal(spawned.length, n);
+  const text = p.status('demo');
+  assert.match(text, /^demo \[paused\]: done 1 of all/);
+  assert.equal(before, '0');
+  assert.match(text, /\| i1 \| done \| 1 \| done \| by hand: trial already has results \|/);
+  const mv = log.findLast((e) => e.type === 'pipeline_moved') as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+  assert.deepEqual([mv.item, mv.to, mv.verdict, mv.note, mv.resolve], ['i1', 'done', 'resolve', 'trial already has results', true]);
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'x' }), /item i1 is done, not escalated or skipped/);
+});
+
+test('resolve done of an escalated item that reaches the goal ends the pipeline', () => {
+  const { p } = setup();
+  p.start({ spec: write(SPEC.replace('goal: {done: all}', 'goal: {done: 1}')) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'fixed by hand' }), /would reach the goal of 1 .* while i2 is still in progress/); // its agent would be killed
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' }); // nothing in progress any more
+  const out = p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'fixed by hand' });
+  assert.match(out, /pipeline demo finished: 1 done/);
+  assert.match(p.status('demo'), /^demo \[done\]/);
+});
+
+test('resolve done collects the branch: a conflict refuses the call and the item stays skipped; collect: false skips the collect', () => {
+  let conflict = true;
+  const asked: string[] = [];
+  const { p } = setup({ collect: (_pid, branch) => { asked.push(branch); return conflict ? { ok: false, error: 'CONFLICT in f' } : { ok: true, picked: 1 }; } });
+  p.start({ spec: write() });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  const before = p.status('demo');
+  fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'done elsewhere' }), /could not collect the commits of item i1 from hatari\/one, so it stays skipped: CONFLICT in f/);
+  assert.equal(p.status('demo'), before);
+  assert.deepEqual(asked, ['hatari/one']);
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'result is outside git', collect: false }), /^ok: i1 a -> done/);
+  assert.deepEqual(asked, ['hatari/one']);
+  conflict = false;
+  p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' });
+  p.advance({ pipeline: 'demo', item: 'i2', resolve: 'done', note: 'merged by hand' });
+  assert.deepEqual(asked, ['hatari/one', 'hatari/two']);
+});

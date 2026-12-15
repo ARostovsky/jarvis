@@ -66,6 +66,21 @@ test('a list pipeline: pool of 2, the third item starts when one is done, illega
   expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified' })).toContain('is done');
 });
 
+test('resolve done finishes an escalated item of a paused pipeline by hand: no agent, the note in the status', async ({ page }) => {
+  const ws = await createWs(page, uniq('pipe'));
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  await call('pipeline_start', { spec: specFile() });
+  expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'failed', agent: itemAgent(events(ws), 'i1') })).toContain('ESCALATE');
+  await call('pipeline_stop', { pid: 'demo', pause: true });
+  expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', resolve: 'done' })).toContain('resolve done needs note');
+  const spawned = events(ws).filter((e) => e.type === 'spawned').length;
+  expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', resolve: 'done', note: 'already has results' })).toContain('ok: i1 a -> done');
+  expect(events(ws).filter((e) => e.type === 'spawned')).toHaveLength(spawned);
+  const status = await call('pipeline_status', { pid: 'demo' });
+  expect(status).toMatch(/^demo \[paused\]: done 1 of all, in progress 2, retrying 0, escalated 0/);
+  expect(status).toContain('| i1 | done | 1 | done | by hand: already has results |');
+});
+
 test('only the arbiter has the pipeline tools', async ({ page }) => {
   const ws = await createWs(page, uniq('pipegate'));
   const task = 'option allowedTools';
