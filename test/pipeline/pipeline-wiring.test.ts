@@ -66,7 +66,7 @@ test('start spawns exactly pool step agents from the spec, with the prompt fille
   assert.equal(spawned[0].task, 'work "i1" "One" on hatari/one attempt 1/2 reports /reports/demo last [] history none');
   assert.deepEqual(log.filter((e) => e.type === 'pipeline_item_added').map((e) => (e as { agent?: string }).agent), ['ag-1', 'ag-2']);
   assert.match(p.status('demo'), /in progress 2/);
-  assert.doesNotMatch(p.status('demo'), /i3/);
+  assert.doesNotMatch(p.status('demo'), /\| i3 \|/); // waits as a source item, no table row
 });
 
 test('advance: next step agent starts, the old one stops, the freed slot refills, the goal ends it', () => {
@@ -184,7 +184,7 @@ test('stop stops the step agents; pause only holds new items; resume continues',
   p.stop('demo', true);
   assert.deepEqual(stopped, []);
   p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates; paused: no refill
-  assert.doesNotMatch(p.status('demo'), /i3/);
+  assert.doesNotMatch(p.status('demo'), /\| i3 \|/);
   fails(() => p.start({ pid: 'nope', resume: true }), /no pipeline/);
   assert.match(p.start({ pid: 'demo', resume: true }), /^resumed demo/);
   assert.match(p.status('demo'), /i3/);
@@ -1203,7 +1203,7 @@ steps:
 ${tail}`;
 const stops = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_stopped');
 const dispatches = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_dispatched') as Extract<PipelineEvent, { type: 'pipeline_dispatched' }>[];
-const lines = (p: { status(pid?: string): string }) => (p.status('demo').match(/in line/g) ?? []).length;
+const lines = (p: { status(pid?: string): string }) => (p.status('demo').match(/\| in line/g) ?? []).length;
 
 test('serial: pool 4 with reuse starts one agent and queues three items', () => {
   const s = reuseSetup(SERIAL());
@@ -1976,4 +1976,37 @@ test('a rerun that runs inside another call into a serial step reports it in lin
   const out = p.advance({ pipeline: 'demo', item: 'i2', resolve: 'skip' });
   assert.match(out, /ok: i1 a -> a, in line/);
   assert.equal(out.split('\n').filter((l) => l.includes('i1 a -> a')).length, 1);
+});
+
+const SPEC4 = SPEC.replace('{id: i3, title: Three}]', '{id: i3, title: Three}, {id: i4, title: Four}]').replace('pool: 2', 'pool: 1');
+test('status of a paused pipeline lists the waiting items in the order a resume starts them', () => {
+  const { p, log } = setup();
+  p.start({ spec: write(SPEC4) });
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates: i2 takes the slot
+  p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' });
+  assert.match(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /rerun \(retry\) before the queued items/);
+  p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'A', title: 'Add A' } });
+  p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'B', title: 'Add B' }, position: 'front' });
+  p.stop('demo', true);
+  p.setPool('demo', 4);
+  const text = p.status('demo');
+  assert.match(text, /waiting, in start order:\n1\. rerun i1 \(retry\)\n2\. queued B \(@add\)\n3\. queued A \(@add\)\n4\. source: i3\n5\. source: i4\nresume would start: i1 \(step a\), B \(step a\), A \(step a\); 3 new agents$/);
+  const want = text.match(/resume would start: (.*);/)![1].split(', ').map((s) => s.replace(/ \(step a\)$/, ''));
+  const from = log.length;
+  p.start({ pid: 'demo', resume: true });
+  const got = log.slice(from).flatMap((e) => (e.type === 'pipeline_moved' ? [e.item] : e.type === 'pipeline_item_added' ? [e.item.id] : []));
+  assert.deepEqual(got, want);
+  assert.match(p.status('demo'), /waiting, in start order:\n1\. source: i3\n2\. source: i4$/); // running: nothing more starts now
+});
+
+test('status of a paused pipeline with a full pool says a resume starts nothing, and it starts nothing; an ended pipeline has no waiting block', () => {
+  const { p, spawned } = setup();
+  p.start({ spec: write(SPEC4) });
+  p.stop('demo', true);
+  assert.match(p.status('demo'), /1\. source: i2\n2\. source: i3\n3\. source: i4\nresume would start: nothing$/);
+  const n = spawned.length;
+  p.start({ pid: 'demo', resume: true });
+  assert.equal(spawned.length, n);
+  p.stop('demo');
+  assert.doesNotMatch(p.status('demo'), /waiting|would start/);
 });

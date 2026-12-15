@@ -73,3 +73,15 @@ test('an escalated item blocks the line; resolve skip gives item 2 an agent', as
   await expect(row(page, pid, 'i3').locator('.pst')).toHaveText('In line for a');
   await expect(row(page, pid, 'i3')).toHaveClass(/\bst-queued\b/);
 });
+
+test('pipeline_status lists the waiting items in start order and what a resume would start', async ({ page }) => {
+  const name = uniq('pqc'), ws = await createWs(page, name), pid = 'qc' + name.slice(3, 9);
+  const file = join(tmp('pipeq'), 'q.yaml');
+  writeFileSync(file, SPEC(pid));
+  await open(page, name);
+  const call = caller(page, ws);
+  await call('pipeline_start', { spec: file });
+  expect(await call('pipeline_status', { pid })).toContain('waiting, in start order:\n1. in line for step a: i2\n2. in line for step a: i3');
+  await call('pipeline_stop', { pid, pause: true });
+  expect(await call('pipeline_status', { pid })).toMatch(/2\. in line for step a: i3\nresume would start: nothing$/); // i1 still holds the serial step
+});

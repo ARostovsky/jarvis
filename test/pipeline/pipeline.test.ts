@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, seedLine, panelViews, addItem, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -602,6 +602,14 @@ test('renderStatus golden text: progress line and rows', () => {
     '| P-4 | a | 1/2 | running |  |',
     '| P-1 | done | 1 | done | `/r/p1-plan.md` |',
   ].join('\n'));
+});
+
+test('launchPlan: a serial start step queues items and dispatches the head; the status names it and lists the line', () => {
+  const p = drive(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: wa, serial: true}\n    prompt: do a')));
+  assert.deepEqual(launchPlan(p.st), [{ kind: 'dispatch', item: 'i1', step: 'a', agent: true }]);
+  assert.match(renderStatus(p.st), /waiting, in start order:\n1\. in line for step a: i1\n2\. in line for step a: i2\n3\. source: i3\nnext to start now: i1 \(step a\); 1 new agent$/);
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
+  assert.deepEqual(launchPlan(p.st), []);
 });
 
 test('renderStatus caps rows and shows the item link when there is no report', () => {

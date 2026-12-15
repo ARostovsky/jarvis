@@ -16,7 +16,7 @@ A pipeline passes items through steps without the user. The server spawns each s
 
 ## Start
 
-1. The spec is a file in the catalog `<notes>/pipelines/<name>.yaml`, or any absolute `.yaml` path. Call `pipeline_list` to see the catalog (names, descriptions, validity), then `pipeline_start {spec: <name or path>}`. The result is one progress line; `pipeline_status` gives the table. A name needs the notes folder of this workspace.
+1. The spec is a file in the catalog `<notes>/pipelines/<name>.yaml`, or any absolute `.yaml` path. Call `pipeline_list` to see the catalog (names, descriptions, validity), then `pipeline_start {spec: <name or path>}`. The result is one progress line; `pipeline_status` gives the table. Under it, a `waiting, in start order:` block lists what waits, and for a paused pipeline `resume would start: ...` tells what a resume would start: use it to answer the user before a resume. A name needs the notes folder of this workspace.
 2. The server copies the spec at start. When `pipeline_status` shows `file changed since start`, the running pipeline still uses the copy. Apply the edit only when the user wants it: `pipeline_start {pid, reload: true}`.
 3. A line that starts with `warning:` in the result means another workspace with the same notes folder already works on a pipeline of that name. Tell the user in one sentence and go on.
 4. Never start a pipeline the user did not ask for.

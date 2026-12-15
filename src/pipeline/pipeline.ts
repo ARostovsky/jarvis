@@ -736,6 +736,48 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
 // ---- Status text ----
 const cell = (t: string) => t.replace(/[\r\n]+/g, ' ').replaceAll('|', '\\|');
 
+// What the server would start now if the pipeline ran, in start order: the steps of settle() on a copy (waiting reruns while a slot is free, then refill(): the queue, then the source; then the dispatch of the serial steps). Pure: starts nothing. `agent`: a new agent starts for it (a parked agent may take it instead, which this does not simulate).
+export type Launch = { kind: 'rerun' | 'queued' | 'source' | 'dispatch' | 'intake'; item?: string; step: string; agent: boolean };
+export function launchPlan(st: PipelineState, at = 0): Launch[] {
+  if (st.status === 'done' || st.status === 'stopped') return [];
+  const s = structuredClone(st), out: Launch[] = [], take = (evs: PipelineEvent[]) => { for (const e of evs) apply(s, e); };
+  if (s.status === 'paused') take([{ type: 'pipeline_stopped', pid: s.pid, reason: 'resumed', at }]);
+  for (let h = s.reruns[0]; h && s.status === 'running' && slotFree(s); h = s.reruns[0]) {
+    const r = advance(s, { item: h.item, resolve: h.resolve }, at);
+    if (!r.ok) { s.reruns = s.reruns.slice(1); continue; } // settle() drops a rerun that cannot start
+    take(r.events);
+    out.push({ kind: 'rerun', item: h.item, step: r.to, agent: isAgentStep(s, r.to) && !isSerial(s, r.to) });
+  }
+  const queuedIds = new Set(s.queue.map((q) => q.id)), r = refill(s, at);
+  for (const e of r.events) { take([e]); if (e.type === 'pipeline_item_added') out.push({ kind: queuedIds.has(e.item.id) ? 'queued' : 'source', item: e.item.id, step: s.spec.start, agent: !isSerial(s, s.spec.start) }); }
+  if (r.intake && s.status === 'running' && !s.intake) out.push({ kind: 'intake', step: s.spec.start, agent: true });
+  for (const { item, step } of dispatchPlan(s)) {
+    if (capHit(s)) break; // dispatch pauses at a cap
+    take([{ type: 'pipeline_dispatched', pid: s.pid, item, step, agent: `plan:${item}`, at }]);
+    const e = out.find((x) => x.item === item);
+    if (e) e.agent = true; else out.push({ kind: 'dispatch', item, step, agent: true });
+  }
+  return out;
+}
+// The waiting block of the status: everything that waits, in the order it would start (reruns, the queue, the lines of serial steps, the unstarted list items), then what a resume (paused) or the server now (running) starts. Empty for a pipeline that ended or when nothing waits.
+function waitingLines(st: PipelineState): string[] {
+  if (st.status === 'done' || st.status === 'stopped') return [];
+  const w = [
+    ...st.reruns.map((r) => `rerun ${cell(r.item)} (${r.resolve})`),
+    ...st.queue.map((q) => `queued ${cell(q.id)} (@add)`),
+    ...Object.keys(st.spec.steps).filter((s) => isSerial(st, s)).flatMap((s) => queueOf(st, s).filter((i) => queued(st, i)).map((i) => `in line for step ${s}: ${cell(i.item.id)}`)),
+    ...listItems(st.spec).filter((it) => !itemOf(st, it.id) && !st.queue.some((q) => q.id === it.id)).map((it) => `source: ${cell(it.id)}`),
+  ];
+  const plan = launchPlan(st);
+  if (!w.length && !plan.length) return [];
+  const lines = w.length ? ['waiting, in start order:', ...w.slice(0, MAX_ROWS).map((l, i) => `${i + 1}. ${l}`), ...(w.length > MAX_ROWS ? [`+ ${w.length - MAX_ROWS} more`] : [])] : [];
+  const list = plan.map((p) => (p.kind === 'intake' ? 'the intake agent (next item)' : `${cell(p.item ?? '')} (step ${p.step})`)).join(', '), n = plan.filter((p) => p.agent).length;
+  const what = plan.length ? `${list}; ${n} new agent${n === 1 ? '' : 's'}` : 'nothing';
+  if (st.status === 'paused') lines.push(`resume would start: ${what}`);
+  else if (plan.length) lines.push(`next to start now: ${what}`);
+  return lines;
+}
+
 // The status table (pipeline_status): a progress line and one table row per item in flight or escalated, then the last finished ones. Deterministic, no LLM.
 export function renderStatus(st: PipelineState): string {
   const c = st.counts, limit = st.spec.budget_usd;
@@ -757,6 +799,7 @@ export function renderStatus(st: PipelineState): string {
   const lines = [head, '| item | step | attempt | state | link |', '|---|---|---|---|---|', ...[...shown, ...fin].map(row)];
   if (active.length > shown.length) lines.push(`+ ${active.length - shown.length} more in progress`);
   if (st.finished.length > fin.length) lines.push(`+ ${st.finished.length - fin.length} more done`);
+  lines.push(...waitingLines(st));
   return lines.join('\n');
 }
 
