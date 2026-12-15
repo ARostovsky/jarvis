@@ -711,6 +711,41 @@ test('watch: one external id is waited on by one item only', () => {
   assert.deepEqual(watched.map((w) => w[1]), ['CI-1', 'CI-2']);
 });
 
+test('watch: leaving a watch step by resolve adds the cancel_job hint when its status source can cancel, and cancels nothing', () => {
+  // skip, then finish the skipped item: the run is still named
+  const sk = watching({ canCancel: () => true });
+  sk.p.start({ spec: write(WATCH) });
+  toWatch(sk.p);
+  sk.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' });
+  sk.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' });
+  assert.match(sk.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'done elsewhere', collect: false }), /cancel_job/, 'the skipped item is finished by hand');
+  const hint = 'external run CI-1 may still run: cancel_job({"source":"ci","id":"CI-1"})';
+  for (const resolve of ['skip', 'done'] as const) {
+    const { p } = watching({ canCancel: (s) => s === 'ci' });
+    p.start({ spec: write(WATCH) });
+    toWatch(p);
+    p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' }); // no transition: the item escalates at the watch step
+    assert.ok(p.advance({ pipeline: 'demo', item: 'i1', resolve, note: 'no longer needed', collect: resolve === 'done' ? false : undefined }).includes(hint), resolve);
+  }
+  const no = watching({ canCancel: () => false });
+  no.p.start({ spec: write(WATCH) });
+  toWatch(no.p);
+  no.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' });
+  assert.doesNotMatch(no.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' }), /cancel_job/, 'a source without cancel: no hint');
+  const normal = watching({ canCancel: () => true });
+  normal.p.start({ spec: write(WATCH) });
+  toWatch(normal.p);
+  assert.doesNotMatch(normal.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }), /cancel_job/, 'a verdict means the run ended: no hint');
+});
+
+test('watch: a retry of an escalated item at a watch step watches the same run again: no cancel hint', () => {
+  const { p } = watching({ canCancel: () => true });
+  p.start({ spec: write(WATCH.replace(', {id: i2, title: Two}, {id: i3, title: Three}', '')) });
+  toWatch(p);
+  p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' }); // escalates at the watch step
+  assert.doesNotMatch(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /cancel_job/);
+});
+
 test('watch: a rerun queued while the pool is full keeps its ref and watches it when the slot frees', () => {
   const { p, watched } = watching();
   p.start({ spec: write(WATCH.replace('pool: 2', 'pool: 1')) });

@@ -36,6 +36,7 @@ export type PipelineDeps = {
   finish?(pid: string, branch: string): string | undefined; // an item ended: its worktree goes when clean, the branch stays; returns why the worktree stayed
   // Watch steps, all optional (a workspace without status sources has none: such a pipeline cannot start).
   checkSource?(source: string): void; // throws a one-line reason when the status source cannot be used here (not approved, not enabled, changed, off)
+  canCancel?(source: string): boolean; // the status source has a cancel command (cancel_job works with it)
   watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row); throws when the status source or the id is refused
   // Checks (the spec's `checks`), optional like the watch deps: without them a spec with checks cannot start.
   checks?: {
@@ -467,6 +468,9 @@ export function createPipelines(d: PipelineDeps) {
         return `ok: ${a.item} is ${it.state} and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
       }
       const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, rerun: a.rerun, refReuse: a.ref_reuse, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
+      // The external run of an item that leaves by a resolve (escalated at a watch step, or skipped or done after one) may still run: only a hint, nothing is cancelled.
+      const wstep = it && a.resolve && it.ref ? (it.state === 'escalated' ? it.step : it.history.at(-1)?.verdict === 'resolve' ? it.history.at(-1)?.step : undefined) : undefined, wsrc = wstep ? st.spec.steps[wstep] : undefined;
+      let cancelHint = it?.ref && wsrc?.kind === 'watch' && wsrc.status_source && d.canCancel?.(wsrc.status_source) ? `external run ${it.ref} may still run: cancel_job(${JSON.stringify({ source: wsrc.status_source, id: it.ref })})` : '';
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead; a resolve done is refused and the item stays as it was. collect: false (resolve done only) is for an item whose result is not in git.
       let collectNote: string | undefined;
@@ -479,7 +483,7 @@ export function createPipelines(d: PipelineDeps) {
       const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
       if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn pauses and the move is not logged
         const step = st.spec.steps[r.to];
-        if (step.kind === 'watch') ev.ref = bind(st, it, r.to, a.ref, ev.rerun); // a watch step starts no agent: its external id is watched instead
+        if (step.kind === 'watch') { ev.ref = bind(st, it, r.to, a.ref, ev.rerun); if (ev.ref === it.ref && step.status_source === wsrc?.status_source) cancelHint = ''; } // the same run watched again is not left // a watch step starts no agent: its external id is watched instead
         else if (!(step.agent?.serial && (a.resolve || r.to !== it.step))) try { // entering a serial step queues the item: dispatch gives it an agent
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
@@ -502,7 +506,7 @@ export function createPipelines(d: PipelineDeps) {
       if (it && (r.to === 'done' || r.to === 'skip')) releaseItem(st, a.item);
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
       const line = a.resolve && isSerial(st, r.to); // a resolve into a serial step: the line is built once dispatch has run
-      const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...r.escalations, ...r.notices];
+      const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...(cancelHint ? [cancelHint] : []), ...r.escalations, ...r.notices];
       const settled = !inner && (st.status === 'paused' || st.status === 'running') ? settle(st.pid) : [];
       if (line && inner) out[0] = `ok: ${a.item} ${ev.from} -> ${r.to}, in line`; // dispatch has not run yet: the closing dispatch of settle gives the head of the line its agent
       else if (line) {

@@ -1040,6 +1040,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     agentInfo: (id) => { const a = agents.get(id); return a && a.status !== 'stopped' && a.status !== 'error' ? { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, stepPrompt: a.stepPrompt, cwd: a.cwd } : undefined; },
     send: (id, text) => sendToAgent(id, text),
     checkSource: (source) => { jobs.check(source); },
+    canCancel: (source) => { try { return !!jobs.check(source).manifest.cancel; } catch { return false; } },
     // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
     watch: (source, ref, label, parent) => {
       jobs.enlist(source, [ref], { [ref]: label }, parent);

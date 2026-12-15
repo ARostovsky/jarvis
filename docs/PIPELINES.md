@@ -234,6 +234,8 @@ A `watch` step makes an item wait on an external status, for example a CI run or
 3. When the job source reports a final status, the server tells the arbiter with the exact call to confirm. A `done` status suggests `verified`. A `failed` or `stopped` status suggests `failed`. A status that is not final changes nothing.
 4. The arbiter checks and confirms with `pipeline_advance` and the same `ref`. A `ref` of another id is refused. Nothing advances by itself.
 
+When an item leaves a watch step by hand (`resolve: skip` or `done` on an item escalated there, or on a skipped one, or a rerun) and its job source has a `cancel` command, the `pipeline_advance` reply adds `external run <ref> may still run: cancel_job({"source":...,"id":...})`. Nothing is cancelled by itself: the arbiter calls `cancel_job` only when the user asks or a rule says so (see [JOB-SOURCES.md](JOB-SOURCES.md)).
+
 `pipeline_start` refuses a spec whose `status_source` is not approved and enabled for the workspace that starts it. Approval is the same as for any job source: see [JOB-SOURCES.md](JOB-SOURCES.md#approval). Give the `failed` verdict a step that looks at the cause, and bound the loop with `max_attempts`. The first step cannot be a `watch` step.
 
 ## Checks
