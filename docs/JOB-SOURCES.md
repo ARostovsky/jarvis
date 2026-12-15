@@ -11,6 +11,7 @@ This page is the contract (schema v1). `templates/job-source/SKILL.md` repeats t
 - [Output](#output)
 - [Manifest](#manifest)
 - [Run modes: fast and slow](#run-modes-fast-and-slow)
+- [Cancel (optional)](#cancel-optional)
 - [Where job sources live](#where-job-sources-live)
 - [Approval](#approval)
 - [Location rules](#location-rules)
@@ -31,7 +32,7 @@ This page is the contract (schema v1). `templates/job-source/SKILL.md` repeats t
 - cwd: the job source folder, unless the manifest sets `cwd` (see [Location rules](#location-rules)).
 - Env: a minimal base (`PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TZ`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `SSL_CERT_FILE`, `HTTPS_PROXY`, `NO_PROXY`), plus the names in `env.pass`, plus `env.set`, plus `JARVIS_STATUS_SCHEMA=1`. No other server env (no `ANTHROPIC_*`) reaches the job source.
 - Timeout `timeoutS`: the child is killed after that.
-- Deterministic and read-only. A job source only reads job state: no LLM call, no agent, no `claude` process. It never starts, stops, retries or changes a job, and never logs in. The approval card states this. The server refuses a manifest whose command is a `claude` binary or has a `command` entry named `claude` (best-effort check; `args` are not checked). The rest is a contract rule Jarvis cannot enforce.
+- Deterministic and read-only. The status calls (fast and slow) only read job state: no LLM call, no agent, no `claude` process. They never start, stop, retry or change a job, and never log in. The only exception is the optional [cancel command](#cancel-optional), which runs on an explicit request only. The approval card states this. The server refuses a manifest whose command is a `claude` binary or has a `command` entry named `claude` (best-effort check; `args` are not checked). The rest is a contract rule Jarvis cannot enforce.
 
 ## Output
 
@@ -107,7 +108,8 @@ Rules:
   "maxIds": 50,
   "env": { "pass": [], "set": {} },
   "needs": [],
-  "notify": "any"
+  "notify": "any",
+  "cancel": { "args": ["--cancel", "{id}"] }
 }
 ```
 
@@ -128,6 +130,7 @@ Rules:
 | `env.pass`, `env.set` | none | Names passed through from the server env; fixed values. `set` values are shown in the approval card, so no secrets. Refused in both: `ANTHROPIC_*` and `CLAUDE*`. Also refused in `set`: `PATH`, `PYTHONPATH`, `NODE_OPTIONS`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `NODE_PATH`, `PYTHONHOME`, `PERL5LIB`, `RUBYLIB`, `BASH_ENV`, `LD_AUDIT`, `LD_*`, `DYLD_*` |
 | `needs` | none | Human prerequisites (VPN, a login), shown with errors |
 | `notify` | `any` | When the arbiter is told, batched per poll: `any` (every job state change), `terminal` (only `done`, `failed`, `stopped`), `failed` (only `failed`), `none` |
+| `cancel` | none | Optional `{command?, args}`: the call that cancels one job, see [Cancel (optional)](#cancel-optional). `args` must hold `{id}` exactly once; `{ids}` is refused. `command` defaults to `command` above and follows the same rules (never `claude`, location rules) |
 | `screenshot` | none | Optional relative path of an image in the job source folder (`screenshot.png`; png, webp or jpg, at most 1 MB, no `..`, no absolute path, no symlink). Shown in the Job sources dialog, never run. The `screenshot` member is not part of the approval hash, but the picture file is like any other file: changing it after approval needs a re-approval. An invalid value is ignored with a warning |
 
 A manifest holds no values of one user in the code: URLs, project names and namespaces go to `env.set`, logic goes to the program.
@@ -139,6 +142,17 @@ A manifest holds no values of one user in the code: URLs, project names and name
 - The server merges slow values into the rows by id and stores the fetch time next to each value.
 - A job source without `slow_fields` is never run in slow mode and needs no `--fields` support.
 - Both modes are deterministic and read-only. Neither costs tokens.
+
+## Cancel (optional)
+
+A job source may also cancel a job. Leave `cancel` out when the source cannot cancel, or when nobody should cancel from Jarvis: a manifest without it behaves as before.
+
+- **When it runs.** Only on an explicit request: the arbiter's `cancel_job {source, id}` tool (its description says: only when the user asks or a pipeline rule requires it). Never in a poll, never automatically, and never by `job-source-check`, which only validates the member and prints the argv it would run.
+- **Invocation.** `cancel.command` (default: `command`) plus `cancel.args` with `{id}` filled in, one call per id. Same env (with `{id}` filled in `env.set`), cwd and `timeoutS` as a status call. argv only, no shell.
+- **Refused, nothing runs:** a job source without `cancel`; one that is not approved, changed since approval or not enabled for the workspace; an id its `idPattern` does not accept.
+- **Output.** One JSON object on stdout, exit code 0: `{"schema": 1, "id": "run-42", "ok": true, "state": "stopped"}`. `ok` is required (`true` or `false`), `id` must be the asked id, `state` (the state right after the call) and `error` (a reason when `ok` is false) are optional. A non-zero exit, a timeout or stdout that is not such an object is a failure; the error is the last stderr line.
+- **After it.** Jarvis logs a `job_cancel_requested` event `{source, id, ok, state?, error?}` and polls that job source right away, so the row shows the new state (`stopped` once the source reports it). The arbiter hears of the change through the usual `[jobs]` message.
+- The cancel member is part of `manifest.json` and so of the approval hash. Adding it to an approved job source needs a new approval. It is an optional field: no format version change.
 
 ## Where job sources live
 
@@ -191,7 +205,7 @@ Test a job source the way the server runs it:
 node bin/jarvis.mjs job-source-check <folder> <id> [<id> ...]
 ```
 
-It validates the manifest, runs the program with the server's argv, env base, cwd and timeout, validates the output (also a slow run with `--fields` when the manifest has `slow_fields`) and prints the normalized rows, warnings and the folder hash.
+It validates the manifest, runs the program with the server's argv, env base, cwd and timeout, validates the output (also a slow run with `--fields` when the manifest has `slow_fields`) and prints the normalized rows, warnings and the folder hash. With a `cancel` member it prints `cancel (not run): [argv]` for the first id; it never runs the cancel command.
 
 Runnable examples: [`templates/job-source/examples/`](../templates/job-source/examples/README.md).
 
@@ -207,6 +221,12 @@ The matching slow run, `python3 job_source_example.py run-1 --fields cost`:
 
 ```json
 {"schema": 1, "checked": "2026-11-25T14:05:14Z", "rows": [{"id": "run-1", "costUsd": 12.4}]}
+```
+
+The optional cancel call, `python3 job_source_example.py --cancel run-1`:
+
+```json
+{"schema": 1, "id": "run-1", "ok": true, "state": "stopped"}
 ```
 
 A whole-poll failure the job source caught itself:

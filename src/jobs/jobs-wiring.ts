@@ -5,7 +5,7 @@ import type { Change } from './jobs.ts';
 export const jobsOn = () => process.env.JARVIS_JOBS !== '0';
 const mcp = (names: string[]) => names.map((t) => `mcp__jarvis__${t}`);
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
-export const JOBS_TOOLS = mcp(['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status']);
+export const JOBS_TOOLS = mcp(['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status', 'cancel_job']);
 export const PROPOSE_TOOLS = mcp(['propose_job_source']);
 export const jobsToolNames = (notes?: string) => (jobsOn() ? [...JOBS_TOOLS, ...(notes ? PROPOSE_TOOLS : [])] : []);
 

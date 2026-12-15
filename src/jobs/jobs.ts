@@ -189,6 +189,26 @@ export async function runJobSource(folder: string, m: JobManifest, ids: string[]
   return res;
 }
 
+// ---- cancel (optional, never part of a poll) ----
+export type CancelResult = { ok: boolean; state?: string; error?: string };
+// The argv of a cancel call: the manifest's cancel command and args, built like a status call with one id.
+export const cancelArgv = (folder: string, m: JobManifest & { cancel: NonNullable<JobManifest['cancel']> }, id: string) => buildArgv(folder, { ...m, command: m.cancel.command, args: m.cancel.args }, [id]);
+// Cancel output: one JSON object {schema: 1, id, ok, state?, error?}. Anything else is a failure.
+export function parseCancel(stdout: string, id: string): CancelResult {
+  let j: unknown;
+  try { j = JSON.parse(stdout); } catch { return { ok: false, error: 'cancel output is not a JSON object' }; }
+  if (!isObj(j) || j.schema !== 1) return { ok: false, error: 'cancel output is not a schema 1 JSON object' };
+  if (j.id !== id) return { ok: false, error: 'cancel output is for another id' };
+  if (typeof j.ok !== 'boolean') return { ok: false, error: 'cancel output has no ok true or false' };
+  const state = clean(j.state, 40), error = clean(j.error, 300);
+  return { ok: j.ok, ...(state && { state }), ...(error && { error }), ...(!j.ok && !error && { error: 'the job source could not cancel the job' }) };
+}
+export async function runCancel(folder: string, m: JobManifest, id: string): Promise<CancelResult> {
+  if (!m.cancel) return { ok: false, error: `job source ${m.name} cannot cancel jobs` };
+  const ran = await runProcess(cancelArgv(folder, m as Parameters<typeof cancelArgv>[1], id), { cwd: m.cwd === null ? folder : resolve(folder, m.cwd), env: buildEnv(m, id), timeoutMs: m.timeoutS * 1000 });
+  return ran.ok ? parseCancel(ran.stdout, id) : { ok: false, error: ran.error };
+}
+
 // ---- the poller ----
 // Delay after `failures` failed polls in a row: 1x, 2x, 4x of pollS, at most 5 minutes (or pollS when that is longer).
 export const backoffMs = (pollS: number, failures: number) => Math.min(pollS * 1000 * [1, 2, 4][Math.min(failures, 2)], Math.max(300_000, pollS * 1000));
@@ -202,6 +222,7 @@ export type JobsOpts = {
   onChanges?: (changes: Change[]) => void;                   // one call per poll round, already filtered by each job source's `notify`
   onNotice?: (n: { kind: 'changed' | 'unreachable'; source: string; text: string }) => void;
   always?: (source: string, id: string) => boolean;          // ids someone must hear about at the end whatever the job source's `notify` says (a pipeline watch step)
+  onCancel?: (c: { source: string; id: string } & CancelResult) => void; // every cancel that ran, to be logged (event job_cancel_requested)
   now?: () => number; timers?: boolean; unreachableMs?: number;
 };
 
@@ -487,6 +508,18 @@ export function createJobs(o: JobsOpts) {
     return gone.length;
   }
   const poll = async (source: string) => { await round([source]); arm(); };
+  // Cancels one job with the job source's cancel command: only on an explicit request (a tool call or a click), never in a poll.
+  // Refused (nothing runs) like watch, and for a job source without `cancel`. The outcome goes to onCancel, then the source is polled.
+  async function cancel(source: string, id: string): Promise<CancelResult> {
+    const l = check(source), m = l.manifest;
+    if (!m.cancel) throw new Error(`job source ${source} cannot cancel jobs (no cancel in its manifest)`);
+    if (!idOk(m, id)) throw new Error(`id not accepted by job source ${source}: ${JSON.stringify(String(id).slice(0, 60))}`);
+    const r = await runCancel(l.folder, m, id);
+    o.onCancel?.({ source, id, ...r });
+    const s = state(source); if (s.busy) s.repoll = true; // a poll already running may have read the state before the cancel
+    await poll(source);
+    return r;
+  }
   // Adds ids to the watch list and polls now.
   async function watch(source: string, ids: string[], labels?: Record<string, string>, parent?: string) {
     const added = enlist(source, ids, labels, parent);
@@ -496,7 +529,7 @@ export function createJobs(o: JobsOpts) {
   const refresh = async () => { await round(sources(), true); return { rows: rows.size }; };
 
   return {
-    watch, enlist, enlistCheck, unwatchParent, poll, check, clear, unwatch, refresh, tick, load,
+    watch, enlist, enlistCheck, unwatchParent, poll, check, clear, unwatch, refresh, tick, load, cancel,
     // True when a poll has a row to run for (a finished row needs none; a check row always does).
     hasWork: () => pollable().length > 0,
     // Publishes the panel again after the pipelines changed their rows.
@@ -537,6 +570,8 @@ export async function jobSourceCheck(folder: string, ids: string[], loc?: Locati
     }
     out.push('rows', ...[...merged.values()].map((r) => `  ${JSON.stringify(r)}`));
   }
+  // The cancel command is never run here: only its argv is shown.
+  if (m.cancel) out.push(`cancel (not run): ${JSON.stringify(cancelArgv(l.folder, m as Parameters<typeof cancelArgv>[1], ids[0] ?? '{id}'))}`);
   if (warnings.length) out.push('warnings', ...[...new Set(warnings)].map((w) => `  ${w}`));
   out.push(ok ? 'OK' : 'FAIL');
   return { ok, text: out.join('\n') };

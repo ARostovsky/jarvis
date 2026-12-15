@@ -27,6 +27,7 @@ export type JobManifest = {
   env: { pass: string[]; set: Record<string, string> };
   needs: string[]; notify: (typeof NOTIFY)[number];
   screenshot?: string;
+  cancel?: { command: string[]; args: string[] }; // optional: cancels one job on an explicit request, never in a poll
 };
 // Where job sources must not live or run: notes folders, project folders, and Jarvis's own data.
 export type Locations = { data: string; notes: string[]; projects: string[] };
@@ -106,15 +107,30 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
   const needs = raw.needs === undefined ? [] : strList(raw.needs, 'needs', 10, 200);
   const notify = raw.notify ?? 'any';
   if (!NOTIFY.includes(notify as never)) throw new Error(`manifest: notify must be one of ${NOTIFY.join(', ')}`);
-  const known = new Set(['schema', 'name', 'kind', 'description', 'command', 'args', 'cwd', 'pollS', 'timeoutS', 'slow_fields', 'idPattern', 'maxIds', 'env', 'needs', 'notify', 'screenshot']);
+  const cancel = parseCancel(raw.cancel, command, warnings);
+  const known = new Set(['schema', 'name', 'kind', 'description', 'command', 'args', 'cwd', 'pollS', 'timeoutS', 'slow_fields', 'idPattern', 'maxIds', 'env', 'needs', 'notify', 'screenshot', 'cancel']);
   for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(`manifest: unknown field "${k}" ignored`);
   const manifest: JobManifest = { schema: version, name, kind: 'jobs', description, command, args, mode: withIds.length ? 'ids' : 'id', cwd, pollS, timeoutS, slow, idPattern, maxIds, env, needs, notify: notify as JobManifest['notify'] };
+  if (cancel) manifest.cancel = cancel;
   // An invalid screenshot never invalidates the job source: it is dropped with a warning.
   if (raw.screenshot !== undefined) {
     const s = screenshotRel(raw.screenshot);
     if ('rel' in s) manifest.screenshot = s.rel; else warnings.push(`manifest: screenshot ignored (${s.warn})`);
   }
   return { manifest, warnings };
+}
+
+// `cancel: {command?, args}`: one id per call ({id} exactly once, never {ids}); `command` defaults to the manifest command.
+function parseCancel(v: unknown, command: string[], warnings: string[]): JobManifest['cancel'] {
+  if (v === undefined) return undefined;
+  if (!isObj(v)) throw new Error('manifest: cancel must be an object {command?, args}');
+  const cmd = v.command === undefined ? command : strList(v.command, 'cancel.command', 40, 300);
+  const args = strList(v.args, 'cancel.args', 40, 300);
+  if (args.some((a) => a.includes('{ids}'))) throw new Error('manifest: cancel.args takes one id per call: use {id}, not {ids}');
+  if (args.filter((a) => a.includes('{id}')).length !== 1) throw new Error('manifest: cancel.args must hold {id} exactly once');
+  if (cmd !== command) checkCommand(cmd);
+  for (const k of Object.keys(v)) if (k !== 'command' && k !== 'args') warnings.push(`manifest: unknown field "cancel.${k}" ignored`);
+  return { command: cmd, args };
 }
 
 // The screenshot is only displayed, never run: png, webp or jpg, at most 1 MB, a plain file inside the job source folder.
@@ -153,7 +169,8 @@ export function checkScreenshot(dir: string, raw: unknown): { rel: string; abs: 
         try { readSync(fd, head, 0, 12, 0); } finally { closeSync(fd); }
         if (!MAGIC[type](head)) return { warn: 'content does not match its extension' };
         // A file the program runs or reads as an argument must stay in the hash.
-        if (isObj(raw) && [...(Array.isArray(raw.command) ? raw.command : []), ...(Array.isArray(raw.args) ? raw.args : [])].some((e) => typeof e === 'string' && !isAbsolute(e) && resolve(dir, e) === resolve(abs))) return { warn: 'is used by command or args (not allowed)' };
+        const c = isObj(raw) && isObj(raw.cancel) ? raw.cancel : {};
+        if (isObj(raw) && [raw.command, raw.args, c.command, c.args].flatMap((l) => (Array.isArray(l) ? l : [])).some((e) => typeof e === 'string' && !isAbsolute(e) && resolve(dir, e) === resolve(abs))) return { warn: 'is used by command or args (not allowed)' };
         return { rel: s.rel, abs, type, size: st.size };
       }
       if (!st.isDirectory()) return { warn: 'is not inside a folder' };
@@ -235,8 +252,9 @@ export function checkLocations(folder: string, m: Manifest, loc: Locations): str
   const barred = [...loc.notes, ...loc.projects, join(data, 'worktrees'), join(data, 'workspaces')];
   const f = real(folder);
   if (insideAny(f, barred)) throw new Error(`job source folder ${f} is inside a notes folder, a project folder or a Jarvis worktree (agents may edit it)`);
-  for (const [what, list] of [['command', m.command], ['args', m.args]] as const) for (let e of list) {
-    if (what === 'args' && e.startsWith('-')) { e = e.slice(e.indexOf('=') + 1); if (e.startsWith('-') || !isAbsolute(e)) continue; } // --opt=/abs/path: check the path
+  const c = m.kind === 'jobs' ? m.cancel : undefined;
+  for (const [what, list] of [['command', m.command], ['args', m.args], ['cancel.command', c?.command ?? []], ['cancel.args', c?.args ?? []]] as const) for (let e of list) {
+    if (what.endsWith('args') && e.startsWith('-')) { e = e.slice(e.indexOf('=') + 1); if (e.startsWith('-') || !isAbsolute(e)) continue; } // --opt=/abs/path: check the path
     if (!isAbsolute(e)) {
       const p = real(join(f, e));
       if (e.includes('/') && !inside(p, f)) throw new Error(`${what} entry "${e}" leaves the job source folder`);

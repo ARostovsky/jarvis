@@ -13,5 +13,6 @@
   "maxIds": 50,
   "env": { "pass": [], "set": {} },
   "needs": [],
-  "notify": "any"
+  "notify": "any",
+  "cancel": { "args": ["--cancel", "{id}"] }
 }

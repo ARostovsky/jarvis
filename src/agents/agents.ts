@@ -1908,9 +1908,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Jobs tools: arbiter only (see jarvisTools). Errors are thrown with a one-line reason the arbiter reads.
   const jobsTools = () => [
-    tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids.', {}, async () => {
+    tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids, canCancel (cancel_job works with it).', {}, async () => {
       const ok_ = usableSources(jobSourceList(registry()), 'jobs', meta.jobSources);
-      return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }) })) : 'no approved job source is enabled for this workspace');
+      return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated, canCancel }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }), ...(canCancel && { canCancel }) })) : 'no approved job source is enabled for this workspace');
     }),
     tool('watch_jobs', 'Put jobs on the jobs panel and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[jobs]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed job source and for ids its idPattern does not accept.', {
       source: z.string().describe('job source name from list_job_sources'),
@@ -1928,6 +1928,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
       return ok(jobs.clear({ ids, keepCurrent }));
     }),
     tool('jobs_status', 'Current rows of the jobs panel and the freshness of each source, from Jarvis memory. Runs no job source and makes no external call.', {}, async () => ok(jobs.jobs())),
+    tool('cancel_job', 'Cancel one external job with the cancel command of its job source (canCancel in list_job_sources). Call it only when the user asks for it or a pipeline rule requires it, never on your own. Refused for a job source without cancel, an unapproved, disabled or changed one, and an id its idPattern does not accept. The job source is polled right after.', {
+      source: z.string().describe('job source name from list_job_sources'),
+      id: z.string().describe('the job id, as the job source expects it'),
+    }, async ({ source, id }) => ok(await jobs.cancel(source, id))),
     ...(meta.notes ? [tool('propose_job_source', 'Offer a finished job source or metric source folder (kind in its manifest) for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
       name: z.string().describe('job source name, equal to the manifest name'),
       dir: z.string().describe('absolute path of the job source folder'),
@@ -2260,6 +2264,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     always: (source, id) => pipelines.watching(source, id),
     onChanges: (changes) => systemNote(jobsMessage(changes) + changes.map((c) => pipelines.externalLine(c)).filter(Boolean).map((l) => `\n${l}`).join('')), // a watch step's item gets the exact pipeline_advance call
     onNotice: (n) => systemNote(`[jobs] ${n.text}`),
+    onCancel: (c) => emit('job_cancel_requested', c),
   });
   if (jobs.hasWork()) jobs.start();
   // Metric sources: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.

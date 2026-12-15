@@ -459,3 +459,26 @@ test('manifest version: an older readable one warns with the changes, an unsuppo
   writeFileSync(join(r, 'data', 'job-sources.json'), JSON.stringify({ demo: { ...rec, manifestVersion: undefined } })); // an old record without the field
   assert.equal(g.approvals().demo.manifestVersion ?? 1, 1);
 });
+
+test('cancel: optional; args need {id} exactly once and never {ids}; command defaults to the manifest command and follows its rules', () => {
+  const plain = validateManifest(manifest());
+  assert.equal('cancel' in plain.manifest, false, 'no cancel member: unchanged manifest');
+  fail(() => validateManifest(manifest({ cancel: { args: ['--cancel'] } })), /manifest: cancel.args must hold \{id\} exactly once/);
+  fail(() => validateManifest(manifest({ cancel: { args: ['{id}', '{id}'] } })), /cancel.args must hold \{id\} exactly once/);
+  fail(() => validateManifest(manifest({ cancel: { args: ['{ids}'] } })), /manifest: cancel.args takes one id per call: use \{id\}, not \{ids\}/);
+  fail(() => validateManifest(manifest({ cancel: ['{id}'] })), /manifest: cancel must be an object/);
+  fail(() => validateManifest(manifest({ cancel: {} })), /cancel.args must be a list/);
+  fail(() => validateManifest(manifest({ cancel: { command: ['claude'], args: ['{id}'] } })), /claude/);
+  fail(() => validateManifest(manifest({ cancel: { command: ['x', '{id}'], args: ['{id}'] } })), /command must not hold/);
+  const { manifest: m, warnings } = validateManifest(manifest({ cancel: { args: ['--cancel', '{id}'], extra: 1 } }));
+  assert.deepEqual(m.cancel, { command: ['node', 's.mjs'], args: ['--cancel', '{id}'] });
+  assert.deepEqual(warnings, ['manifest: unknown field "cancel.extra" ignored']);
+  assert.deepEqual(validateManifest(manifest({ cancel: { command: ['sh', 'c.sh'], args: ['{id}'] } })).manifest.cancel?.command, ['sh', 'c.sh']);
+  const r = tmp(), loc: Locations = { data: join(r, 'data'), notes: [join(r, 'notes')], projects: [join(r, 'proj')] };
+  const d = folder(r, 'demo', { cancel: { command: [join(r, 'proj', 'kill.sh')], args: ['{id}'] } });
+  fail(() => checkLocations(d, loadJobSource(d).manifest, loc), /cancel.command entry .* is inside/);
+  const e = folder(r, 'e', { cancel: { args: ['../x/{id}'] } });
+  fail(() => checkLocations(e, loadJobSource(e).manifest, loc), /cancel.args entry "..\/x\/\{id\}" leaves the job source folder/);
+  const h = hashFolder(folder(r, 'h')).sha256;
+  assert.notEqual(hashFolder(folder(r, 'h', { cancel: { args: ['{id}'] } })).sha256, h, 'the cancel member is in the approval hash');
+});

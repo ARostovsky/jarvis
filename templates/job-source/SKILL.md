@@ -57,7 +57,10 @@ Rules: unknown fields are ignored. At most 200 rows. Output is shown as text and
 | `env.set` | fixed values (shown on the approval card, no secrets). Refused: `ANTHROPIC_*`, `CLAUDE*`, `PATH`, `PYTHONPATH`, `PYTHONHOME`, `NODE_OPTIONS`, `NODE_PATH`, `LD_*`, `DYLD_*` and similar |
 | `needs` | list of human prerequisites ("VPN", "gh login"), shown with errors |
 | `notify` | `any` (default), `terminal`, `failed`, `none`: when the arbiter is told about a change |
+| `cancel` | optional `{"command"?: [...], "args": ["--cancel", "{id}"]}`: the call that cancels one job. `args` must hold `{id}` exactly once (`{ids}` is refused); `command` defaults to `command`. Leave it out if the job kind cannot be cancelled or the task does not ask for it |
 | `screenshot` | optional relative image path in the folder. The manifest member is not hashed; the image file is, so replacing it needs re-approval |
+
+**Cancel (optional).** Only with a `cancel` member. Jarvis runs it with one id, the same env, cwd and timeout, and only on an explicit request (the user, or the arbiter's `cancel_job` tool when the user or a pipeline rule asks), never in a poll and never in `job-source-check`. Print one JSON object, exit 0: `{"schema": 1, "id": "<the id>", "ok": true, "state": "stopped"}`; on a refusal `"ok": false` with an `error` reason. A job that is already finished is `"ok": false` with an error, not a crash. Jarvis polls right after, so the status call must show the new state.
 
 **Folder limits.** Regular files only, no symlinks, at most 50 files and 1 MB, no `.venv`, `node_modules`, `__pycache__`.
 
@@ -87,7 +90,7 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder> <id> ...
 ## Hard rules
 
 - **Deterministic.** The status path is a script only: no LLM call, no agent, no `claude`, nothing that needs a model to read or format the result. The same input gives the same output.
-- **Read-only.** Never start, stop, retry or change a job. Never log in: on an auth failure print a top-level `error` with `errorKind: "auth"`.
+- **Read-only status.** The status calls (fast and slow) never start, stop, retry or change a job. Never log in: on an auth failure print a top-level `error` with `errorKind: "auth"`. The only call that changes a job is the optional cancel call (`cancel` in the manifest), and it cancels exactly the one id it gets.
 - **No secrets** in the output, in `manifest.json` or in the code. Credentials come from the user's existing login or config (CLI config files, env names listed in `env.pass`).
 - **Self-contained folder:** no symlinks, no `.venv` or `node_modules` inside, at most 50 files, under 1 MB. Dependencies come from the system or a tool cache, pinned by version (`uv run --no-project --with <pkg>==<version>`, `npx -y <pkg>@<version>`).
 - **No user or project values in the code.** URLs, workspace or project names, namespaces and project ids go to `manifest.json` `env.set`, so the same code works for another user.
@@ -115,18 +118,21 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder> <id> ...
    - put per-id failures into that row's `error`;
    - catch whole-run failures (auth, network) as top-level `error` and `errorKind`;
    - exit non-zero only on a bug;
-   - check all ids in seconds, not minutes.
+   - check all ids in seconds, not minutes;
+   - only if the task asks for cancel: handle the cancel args (e.g. `--cancel <id>`) by cancelling that one job and printing the cancel object.
 4. **Write `manifest.json`** from `manifest.example.json`:
    - `description`; `command`, with files relative to the folder; `args`;
    - `pollS`: as slow as the user can accept; 60 s is a good default, longer for slow or rate-limited sources;
    - `timeoutS`; a strict `idPattern` from step 1; `env.pass` and `env.set`;
    - `slow_fields`: the slow numbers and their refresh intervals from step 1, e.g. `{"cost": "30m"}` (15m to 60m);
-   - `needs`: what the user must have, e.g. VPN or a login; `notify` (default `any`).
+   - `needs`: what the user must have, e.g. VPN or a login; `notify` (default `any`);
+   - `cancel`: only when the program supports it; otherwise delete it from the copied example.
 5. **Test on real jobs.** Run `jarvis job-source-check <folder> <id> ...` (from the Jarvis repo: `node <jarvis repo>/bin/jarvis.mjs job-source-check ...`):
    - with at least one finished job and, if one exists, one running job, read only;
    - once with a bogus id;
    - the check also runs the slow mode (`--fields cost`) when the manifest has `slow_fields`; read its output too;
-   - once without the login or network, if you can do that without changing the user's setup.
+   - once without the login or network, if you can do that without changing the user's setup;
+   - with `cancel`: the check prints `cancel (not run): [argv]` and never runs it. Do not cancel a real job to test; run the cancel call by hand only on a job the task giver offers for it.
 
    Fix and repeat until it passes, and explain any warning you leave. Compare by hand: state, step and link must match what the user sees in the source.
 6. **Screenshot (optional, only if you can run Jarvis).** Rows reach the panel only through the arbiter tool `watch_jobs`, and a builder agent has no such tool, so skip this step unless your session can run a separate Jarvis and drive its arbiter. If it can: start it (`XDG_DATA_HOME=<empty temp dir> XDG_CONFIG_HOME=<temp dir> JARVIS_JOB_SOURCES_DIR=<temp dir with a copy of your folder> PORT=<spare port> node <jarvis repo>/src/server/server.ts`; never the user's instance on 7777), approve the copy in its Job sources dialog, have its arbiter call `watch_jobs` with test ids, open it with a headless browser (e.g. Playwright) and save the panel as `screenshot.png` (png, webp or jpg, under 1 MB) in the job source folder. No real secrets, ids or private project data in the picture. Set `"screenshot": "screenshot.png"` in `manifest.json`. Jarvis only displays it. The image file is part of the approval hash, so a later change of the picture needs re-approval. Otherwise skip this step.

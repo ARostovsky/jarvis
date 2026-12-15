@@ -27,7 +27,7 @@ test('prompt gating: notes, no notes, JARVIS_JOBS=0', () => {
   assert.ok(bare.includes('needs a notes folder'));
   for (const s of ['Offer to build', 'job-sources.md', 'templates/job-source']) assert.ok(!bare.includes(s), s);
   assert.ok(!JOBS_RULES.includes('Offer to build'));
-  assert.deepEqual(jobsToolNames().map((t) => t.slice(13)), ['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status']);
+  assert.deepEqual(jobsToolNames().map((t) => t.slice(13)), ['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status', 'cancel_job']);
   assert.ok(jobsToolNames('/n').includes('mcp__jarvis__propose_job_source'));
   process.env.JARVIS_JOBS = '0';
   try { assert.equal(jobsPrompt('/n'), ''); assert.deepEqual(jobsToolNames('/n'), []); } finally { delete process.env.JARVIS_JOBS; }
@@ -63,11 +63,11 @@ test('arbiter lists only its tools; agents and sub-agents never get watch_jobs, 
   w.tellArbiter('option allowedTools');
   await settled(id, n);
   const arb = log(id).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text).join('\n');
-  for (const t of ['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status', 'propose_job_source']) assert.ok(arb.includes(`mcp__jarvis__${t}`), t);
+  for (const t of ['list_job_sources', 'watch_jobs', 'clear_jobs', 'jobs_status', 'cancel_job', 'propose_job_source']) assert.ok(arb.includes(`mcp__jarvis__${t}`), t);
   w.tellArbiter('tool mcp__jarvis__spawn_agent {"name":"lead","task":"option allowedTools","lead":true}\nresult');
   await until(() => log(id).some((e) => e.type === 'text' && e.agentId !== ARBITER && /allowedTools=/.test(e.text)));
   const sub = log(id).find((e) => e.type === 'text' && e.agentId !== ARBITER && /allowedTools=/.test(e.text)).text;
-  for (const t of ['watch_jobs', 'clear_jobs', 'jobs_status', 'propose_job_source', 'list_job_sources']) assert.ok(!sub.includes(t), t);
+  for (const t of ['watch_jobs', 'clear_jobs', 'jobs_status', 'cancel_job', 'propose_job_source', 'list_job_sources']) assert.ok(!sub.includes(t), t);
   // No notes: no propose_job_source.
   const bare = addWorkspace('tools bare');
   n = log(bare.meta.id).length;
@@ -159,6 +159,8 @@ test('propose, refuse a notes dir, approve (one click, 409 on a changed copy), w
   assert.match(await call('clear_jobs', { keepCurrent: true }), /"removed": 1/); // b failed
   assert.deepEqual(w.jobs.jobs().rows.map((r) => r.id), ['c']);
   assert.match(await call('jobs_status', {}), /"id": "c"/);
+  assert.match(await call('cancel_job', { source: 'fakep', id: 'c' }), /job source fakep cannot cancel jobs/);
+  assert.equal(log(id).some((e) => e.type === 'job_cancel_requested'), false, 'a refused cancel logs nothing');
 
   // stopped arbiter: not woken, the batched message rides on the next user message
   w.stopAgent(ARBITER);
@@ -194,3 +196,34 @@ test('propose, refuse a notes dir, approve (one click, 409 on a changed copy), w
 });
 
 after(() => void setTimeout(() => process.exit(process.exitCode), 300));
+
+test('cancel_job runs the cancel command once, logs job_cancel_requested and the poll right after shows stopped', async () => {
+  const { hashFolder } = await import('../../src/jobs/job-sources.ts');
+  const d = join(tmp, 'job-sources', 'canc');
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name: 'canc', description: 'fake with cancel', command: [process.execPath, 'run.mjs'], pollS: 1, env: { set: { CTL: ctl } }, cancel: { args: ['--cancel', '{id}'] } }));
+  writeFileSync(join(d, 'run.mjs'), `import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';const a=process.argv.slice(2),s=JSON.parse(readFileSync(process.env.CTL,'utf8'));
+if(a[0]==='--cancel'){appendFileSync(process.env.CTL+'.cancel',a[1]+'\\n');s[a[1]]={state:'stopped'};writeFileSync(process.env.CTL,JSON.stringify(s));console.log(JSON.stringify({schema:1,id:a[1],ok:true,state:'stopped'}));process.exit(0);}
+console.log(JSON.stringify({schema:1,rows:a.map(id=>({id,...(s[id]??{state:'running'})}))}));\n`);
+  approveJobSource('canc', hashFolder(d).sha256);
+  assert.equal(listJobSources().jobSources.find((p: any) => p.name === 'canc')?.canCancel, true);
+  const w = addWorkspace('cancel');
+  const id = w.meta.id;
+  const call = async (name: string, input: object) => {
+    const n = log(id).length;
+    w.tellArbiter(`tool mcp__jarvis__${name} ${JSON.stringify(input)}\nresult`);
+    await settled(id, n);
+    return log(id).slice(n).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string).join('\n');
+  };
+  setState({ x1: { state: 'running' } });
+  assert.match(await call('list_job_sources', {}), /"canCancel": true/);
+  await call('watch_jobs', { source: 'canc', ids: ['x1'] });
+  assert.equal(existsSync(ctl + '.cancel'), false, 'a poll never cancels');
+  assert.match(await call('cancel_job', { source: 'canc', id: 'x1' }), /"ok": true/);
+  assert.equal(readFileSync(ctl + '.cancel', 'utf8'), 'x1\n');
+  const ev = log(id).filter((e) => e.type === 'job_cancel_requested');
+  assert.deepEqual(ev.map(({ at: _at, ...e }) => e), [{ type: 'job_cancel_requested', source: 'canc', id: 'x1', ok: true, state: 'stopped' }]);
+  assert.equal(typeof ev[0].at, 'number');
+  assert.equal(w.jobs.jobs().rows.find((r) => r.id === 'x1')?.state, 'stopped');
+  w.jobs.stop();
+});

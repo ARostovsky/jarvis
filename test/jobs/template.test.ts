@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { validateManifest } from '../../src/jobs/job-sources.ts';
 
 const DIR = new URL('../../templates/job-source/', import.meta.url).pathname;
 const run = (...args: string[]) => JSON.parse(execFileSync('python3', [DIR + 'job_source_example.py', ...args], { encoding: 'utf8' }));
@@ -20,6 +21,12 @@ test('fast run leaves slow fields out, slow run returns only id and the asked fi
   const slow = run('--fields', 'cost', 'a1');
   assert.deepEqual(Object.keys(slow.rows[0]).sort(), ['costUsd', 'id']);
   assert.equal(typeof slow.rows[0].costUsd, 'number');
+});
+
+test('the optional cancel call prints one schema 1 object for the id; the example manifest declares it', () => {
+  assert.deepEqual(run('--cancel', 'a1'), { schema: 1, id: 'a1', ok: true, state: 'stopped' });
+  const m = JSON.parse(readFileSync(DIR + 'manifest.example.json', 'utf8'));
+  assert.deepEqual(validateManifest(m).manifest.cancel, { command: m.command, args: ['--cancel', '{id}'] });
 });
 
 test('example manifest is valid schema v1 and matches the example script', () => {

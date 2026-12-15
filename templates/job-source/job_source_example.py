@@ -2,9 +2,13 @@
 """Skeleton of a Jarvis job source (schema v1).
 
 Usage: job_source_example.py [--fields cost] <id> [<id> ...]
+       job_source_example.py --cancel <id>
 
 Prints exactly one JSON object. Replace `read_job()` with the real read of
 your job source. Read-only and deterministic: no LLM, no `claude`, no login.
+The optional `--cancel <id>` call (manifest `cancel`) is the only one that
+changes a job. Jarvis runs it only when the user or the arbiter asks, never
+in a poll. Delete it, and `cancel` in the manifest, if you cannot cancel.
 """
 import json
 import sys
@@ -33,6 +37,11 @@ def read_job(job_id: str) -> dict:
     }
 
 
+def cancel_job(job_id: str) -> dict:
+    """Cancel one job. Replace with the real cancel call of your job source."""
+    return {"schema": 1, "id": job_id, "ok": True, "state": "stopped"}
+
+
 def build(ids: list[str], fields: set[str] | None) -> dict:
     rows = []
     for job_id in ids:
@@ -50,6 +59,10 @@ def build(ids: list[str], fields: set[str] | None) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--cancel"] and len(argv) == 2:
+        json.dump(cancel_job(argv[1]), sys.stdout)
+        sys.stdout.write("\n")
+        return 0
     fields = None
     if "--fields" in argv:
         i = argv.index("--fields")

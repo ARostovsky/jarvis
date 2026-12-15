@@ -12,7 +12,7 @@ export function jobSourceList(reg: Registry) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
     name: i.name, kind: i.manifest?.kind ?? 'jobs', description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
-    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, needs: i.manifest?.needs ?? [], idPattern: i.manifest?.kind === 'jobs' ? i.manifest.idPattern : undefined, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
+    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, needs: i.manifest?.needs ?? [], idPattern: i.manifest?.kind === 'jobs' ? i.manifest.idPattern : undefined, canCancel: i.manifest?.kind === 'jobs' && !!i.manifest.cancel, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
   }));
 }
 

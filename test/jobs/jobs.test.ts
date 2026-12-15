@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJobs, type JobsOpts, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../../src/jobs/jobs.ts';
+import { createJobs, type JobsOpts, backoffMs, buildArgv, buildEnv, runProcess, parseOutput, parseCancel, jobSourceCheck, type Change, type Panel, type PanelStatus, type Row } from '../../src/jobs/jobs.ts';
 import { createRegistry, validateManifest, hashFolder } from '../../src/jobs/job-sources.ts';
 import { createPanels } from '../../src/panels/panels.ts';
 
@@ -29,7 +29,7 @@ const rows = ids.filter((id) => src[id]).map((id) => ({ id, ...src[id] }));
 console.log(JSON.stringify({ schema: 1, rows: [...rows, ...(ctl.extra ?? [])] }));
 `;
 
-type Ctl = { mode?: string; sleepMs?: number; rows?: Record<string, object>; slow?: Record<string, object>; extra?: object[] };
+type Ctl = { mode?: string; sleepMs?: number; rows?: Record<string, object>; slow?: Record<string, object>; extra?: object[]; cancel?: string };
 function fixture(manifest: object = {}, o: { allowed?: string[]; now?: () => number } = {}) {
   const r = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-jobs-')));
   const ctlFile = join(r, 'ctl.json'), logFile = join(r, 'log.jsonl');
@@ -705,4 +705,82 @@ test('job-source-check prints the format line and the older-version warning; an 
     assert.deepEqual(f.notices, [], 'no arbiter notice');
     assert.match((f.statuses.at(-1)!.detail as { outdated: string }[])[0].outdated, /format version 1, Jarvis writes 2.*migrate it by hand/);
   });
+});
+
+// A cancel command for the fixture: logs the id to LOG.cancel and marks the job stopped in the control file (or fails as ctl.cancel says).
+const CANCEL = `
+import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+const id = process.argv[process.argv.indexOf('--cancel') + 1];
+appendFileSync(process.env.LOG + '.cancel', id + '\\n');
+const ctl = JSON.parse(readFileSync(process.env.CTL, 'utf8'));
+if (ctl.cancel === 'refuse') { console.log(JSON.stringify({ schema: 1, id, ok: false, error: 'already finished' })); process.exit(0); }
+if (ctl.cancel === 'exit') { console.error('first\\ncancel boom'); process.exit(2); }
+(ctl.rows ??= {})[id] = { state: 'stopped' };
+writeFileSync(process.env.CTL, JSON.stringify(ctl));
+console.log(JSON.stringify({ schema: 1, id, ok: true, state: 'stopped' }));
+`;
+const WITH_CANCEL = { idPattern: '^[a-z]+$', cancel: { command: [process.execPath, 'cancel.mjs'], args: ['--cancel', '{id}'] } };
+const cancelled = (f: ReturnType<typeof fixture>) => (existsSync(f.logFile + '.cancel') ? readFileSync(f.logFile + '.cancel', 'utf8').trim().split('\n').filter(Boolean) : []);
+function cancelFixture(o: { allowed?: string[] } = {}) {
+  const f = fixture(WITH_CANCEL, o);
+  writeFileSync(join(f.dir, 'cancel.mjs'), CANCEL);
+  return f;
+}
+
+test('cancel is refused, and nothing runs, for a source without cancel, a changed, unapproved, unknown or disabled source and a bad id', async () => {
+  const plain = fixture(), jp = plain.make();
+  await assert.rejects(() => jp.cancel('fake', 'a'), /job source fake cannot cancel jobs/);
+  assert.deepEqual(plain.calls(), []);
+  const f = cancelFixture(), j = f.make(); // cancel.mjs was added after the approval
+  await assert.rejects(() => j.cancel('fake', 'a'), /files changed, approve again/);
+  f.approve();
+  await assert.rejects(() => j.cancel('fake', 'A1'), /id not accepted by job source fake: "A1"/);
+  await assert.rejects(() => j.cancel('fake', '-x'), /id not accepted/);
+  await assert.rejects(() => j.cancel('nope', 'a'), /unknown job source "nope"/);
+  mkdirSync(join(f.r, 'jobsrc', 'other'));
+  writeFileSync(join(f.r, 'jobsrc', 'other', 'manifest.json'), JSON.stringify({ schema: 1, name: 'other', description: 'o', command: ['node', 'x.mjs'], cancel: { args: ['{id}'] } }));
+  await assert.rejects(() => j.cancel('other', 'a'), /job source other is not approved/);
+  const off = cancelFixture({ allowed: ['other'] });
+  off.approve();
+  await assert.rejects(() => off.make().cancel('fake', 'a'), /not enabled for this workspace/);
+  assert.deepEqual([cancelled(f), cancelled(off), f.calls()], [[], [], []], 'no cancel and no poll ran');
+});
+
+test('cancel runs once with the id, reports to onCancel, and the poll right after shows stopped; polls never cancel', async () => {
+  const f = cancelFixture();
+  f.approve();
+  const logged: unknown[] = [], j = f.make({ onCancel: (c) => logged.push(c) });
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b']);
+  await j.refresh(); await j.refresh();
+  assert.deepEqual(cancelled(f), [], 'polls never run the cancel command');
+  assert.deepEqual(await j.cancel('fake', 'a'), { ok: true, state: 'stopped' });
+  assert.deepEqual(cancelled(f), ['a']);
+  assert.deepEqual(logged, [{ source: 'fake', id: 'a', ok: true, state: 'stopped' }]);
+  assert.deepEqual(f.rows().map((r) => [r.id, r.state]), [['a', 'stopped'], ['b', 'running']]);
+  assert.deepEqual(f.changes.at(-1)!.map((c) => [c.id, c.from, c.to]), [['a', 'running', 'stopped']]);
+  f.ctl({ rows: { b: { state: 'running' } }, cancel: 'refuse' });
+  assert.deepEqual(await j.cancel('fake', 'b'), { ok: false, error: 'already finished' });
+  f.ctl({ rows: { b: { state: 'running' } }, cancel: 'exit' });
+  assert.deepEqual(await j.cancel('fake', 'b'), { ok: false, error: 'cancel boom' });
+  assert.deepEqual(logged.slice(1), [{ source: 'fake', id: 'b', ok: false, error: 'already finished' }, { source: 'fake', id: 'b', ok: false, error: 'cancel boom' }]);
+  assert.deepEqual(cancelled(f), ['a', 'b', 'b']);
+});
+
+test('cancel output: one schema 1 object for the asked id with ok true or false, else a failure', () => {
+  assert.deepEqual(parseCancel('{"schema":1,"id":"a","ok":true}', 'a'), { ok: true });
+  assert.deepEqual(parseCancel('{"schema":1,"id":"a","ok":false}', 'a'), { ok: false, error: 'the job source could not cancel the job' });
+  assert.match(parseCancel('nope', 'a').error!, /not a JSON object/);
+  assert.match(parseCancel('{"schema":2,"id":"a","ok":true}', 'a').error!, /schema 1/);
+  assert.match(parseCancel('{"schema":1,"id":"b","ok":true}', 'a').error!, /another id/);
+  assert.match(parseCancel('{"schema":1,"id":"a","ok":"yes"}', 'a').error!, /ok true or false/);
+});
+
+test('job-source-check never runs the cancel command, it only prints its argv', async () => {
+  const f = cancelFixture();
+  f.ctl({ rows: { a: { state: 'running' } } });
+  const rep = await jobSourceCheck(f.dir, ['a']);
+  assert.ok(rep.ok, rep.text);
+  assert.match(rep.text, /cancel \(not run\): \[.*"--cancel","a"\]/);
+  assert.deepEqual(cancelled(f), []);
 });
