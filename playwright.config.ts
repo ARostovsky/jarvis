@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 
+// The runner starts from a clean slate: a JARVIS_* flag in the caller's shell must not reach the servers or specs (workers inherit the cleaned env; JARVIS_TMP_ROOT is the one value a caller may preset).
+if (!process.env.TEST_PARALLEL_INDEX) for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_') && k !== 'JARVIS_TMP_ROOT') delete process.env[k];
+
 // One root for everything a run creates in the temp dir (data dirs, job sources, spec folders): workers and servers inherit TMPDIR, and the runner removes the root when it exits, pass or fail. A killed run leaves one dir that the server sweep (src/server/tmpguard.ts) removes after a day.
 if (!process.env.JARVIS_TMP_ROOT) {
   process.env.JARVIS_TMP_ROOT = mkdtempSync(join(tmpdir(), 'jarvis-tmp-e2e-'));
