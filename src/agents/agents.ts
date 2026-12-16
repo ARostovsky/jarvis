@@ -1385,10 +1385,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (current()) turnEnding.set(a.id, s); // a killed session's buffered result must not mark the newer session
           try {
             if (gate && a.repo && a.base && await (async () => { try { return !(await hasChanges(a.cwd, a.base!, await wtGitA(a), branchOf(a), meta.id)); } catch (e) { logLine(`gate check of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); return false; } })()) { gate = undefined; skipped = true; }
+            await Promise.all(claims); // every agent: a sub-agent's end-of-turn claims must be in before its report wakes the arbiter, whose commit does not wait for them
             if (m.subtype === 'success') await checkConflicts(a);
             if (a.id === ARBITER && meta.notes) {
               refreshIndex(meta.notes, meta.id);
-              await Promise.all(claims);
               await timed('commitNotes', meta.id, () => commitNotesAsync(meta.notes!, meta.id, meta.name));
             }
           } finally { if (turnEnding.get(a.id) === s) turnEnding.delete(a.id); }
