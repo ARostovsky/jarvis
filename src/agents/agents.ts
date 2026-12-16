@@ -483,7 +483,7 @@ function saveNotesOwner() {
 try {
   for (const [file, ws] of readJson(NOTES_OWNER) as [string, string][]) if (typeof file === 'string' && typeof ws === 'string') notesOwner.set(file, { ws, n: ++notesSeq });
 } catch {} // missing or damaged: no claims
-// The arbiter's one-line summary of this turn's notes changes (workspace id -> subject), set by notes_message and used then cleared by commitNotes.
+// The arbiter's one-line summary of this turn's notes changes (workspace id -> subject), set by notes_message and used then cleared by the next notes commit.
 const notesMessages = new Map<string, string>();
 // One line, at most 100 chars, no leading or trailing blanks: it goes straight into git commit -m.
 const oneLine = (s: string, max = 100) => (s.trim().split(/\r?\n/)[0] ?? '').trim().slice(0, max).trim();
@@ -532,7 +532,7 @@ function openPlain(p: string, flags: number) {
   } catch {}
   closeSync(fd);
 }
-// Moves the workspace's journals to the name its current name gives (a merge into the file there if one exists), claims the result; commitNotes then commits delete and add as one rename.
+// Moves the workspace's journals to the name its current name gives (a merge into the file there if one exists), claims the result; the notes commit then commits delete and add as one rename.
 function syncJournals(notes: string, meta: { id: string; name: string }): boolean {
   const dir = join(notes, 'journal');
   if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
@@ -621,37 +621,8 @@ export function notesToolUse(notes: string, ws: string, arbiter: boolean, name: 
 }
 
 // Commits only the files this workspace's arbiter changed, so other workspaces' changes and whatever else is staged in a shared repo stay out.
-// Never throws: files stay attributed and go in the next commit. Sync commits run whole in one tick, so they never overlap each other; they can overlap an async one (commitNotesAsync, archive), then git's index.lock makes one of them warn and its files go in the next commit (the async one retries once).
+// Never throws: files stay attributed and go in the next commit. Commits queue per notes folder, and git runs async so the event loop stays free; a commit that hits git's index.lock retries once.
 // shortcut: attribution is per file: two workspaces editing one shared file before either commits put both edits in the last writer's commit, and changes made by the user (or by a sub-agent indirectly) are not committed except the workspace's own journal; claims of a workspace that is never asked to commit again stay in notes-owner.json.
-export function commitNotes(notes: string, id: string, name: string) {
-  try {
-    const at = notesGit(notes);
-    // Also catches a stale session still writing the old name; a failure here must not block the commit.
-    try { syncJournals(notes, { id, name }); } catch (e) { console.warn(`notes: cannot move journals in ${notes}: ${(e as Error).message}`); }
-    const mine = [...notesOwner].filter(([f, o]) => o.ws === id && !relative(notes, f).startsWith('..')).map(([f]) => f);
-    const spec = ['--', ...mine.map((f) => `:(literal)${f}`), `:(glob)journal/????-??-??-*${idSuffix(id)}.md`, `:(glob)workspaces/${id}/**`, `:(glob)workspaces/_archive/${id}/**`, ...embeddedRepos(notes).map((d) => `:(exclude)${d}`)];
-    // Porcelain paths are relative to the repo root, hence top; -uall lists files, never an untracked folder that may hold other workspaces' files.
-    const paths = git(notes, ...at, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', ...spec).split('\0').filter(Boolean).map((l) => l.slice(3));
-    // A symlink (agents can plant one) is never committed: it would publish whatever it points at.
-    const top = git(notes, ...at, 'rev-parse', '--show-toplevel').trim();
-    const changed = paths.filter((p) => !lstatSync(join(top, p), { throwIfNoEntry: false })?.isSymbolicLink()).map((p) => `:(top,literal)${p}`);
-    if (changed.length) {
-      const has = (k: string) => { try { return !!git(notes, ...at, 'config', k).trim(); } catch { return false; } };
-      const env = has('user.name') && has('user.email') ? process.env : { ...process.env, GIT_AUTHOR_NAME: 'Jarvis', GIT_AUTHOR_EMAIL: 'jarvis@localhost', GIT_COMMITTER_NAME: 'Jarvis', GIT_COMMITTER_EMAIL: 'jarvis@localhost' };
-      const g = (...args: string[]) => execFileSync('git', ['-C', notes, ...at, ...args], { encoding: 'utf8', stdio: 'pipe', env });
-      g('add', '-A', '--', ...changed);
-      g('commit', '-m', notesMessages.get(id) || fallbackSubject(paths), '-m', `Workspace: ${oneLine(name) || id}`, '--', ...changed);
-    }
-    notesMessages.delete(id); // also when nothing was committed: a stale message must not name a later turn
-    for (const f of mine) notesOwner.delete(f);
-    if (mine.length) saveNotesOwner();
-  } catch (e) {
-    console.warn(`notes: commit failed in ${notes}: ${(e as Error).message}`);
-  }
-}
-
-// Async twin of commitNotes for archiving, so the event loop stays free while git runs. Async commits queue behind each other (the sync one never overlaps another sync commit, as one tick runs it whole).
-// Keep in step with commitNotes. A sync commitNotes that runs while an async one waits on git can hit git's index.lock: the async one retries once, the sync one warns and its files go in the next commit.
 const notesCommitQueues = new Map<string, Promise<unknown>>(); // per notes folder: a slow commit in one workspace's folder must not stall another's turn end
 export function commitNotesAsync(notes: string, id: string, name: string): Promise<void> {
   let key = resolve(notes); // one queue per folder, whatever the spelling (trailing slash, symlink)
@@ -1843,7 +1814,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
   const stopAll = () => [...agents.values()].filter((a) => working(a) || sessions.has(a.id)).forEach((a) => stopAgent(a.id));
 
-  // Keyed by the workspace id, which is what commitNotes is called with, not by the agent id.
+  // Keyed by the workspace id, which is what commitNotesAsync is called with, not by the agent id.
   const notesMessage = (message: string) => void notesMessages.set(meta.id, oneLine(message));
 
   // `to` takes workspace ids or names (case-insensitive), "same-project" or "all"; this workspace is never a target.
@@ -2657,11 +2628,6 @@ async function afterNotesMoveAsync(meta: WorkspaceMeta) {
   await commitNotesAsync(meta.notes!, meta.id, meta.name);
 }
 
-function afterNotesMove(meta: WorkspaceMeta) {
-  try { refreshIndex(meta.notes!, meta.id); } catch (e) { console.warn(`notes: cannot refresh the index of ${meta.id}: ${(e as Error).message}`); }
-  commitNotes(meta.notes!, meta.id, meta.name);
-}
-
 export function listArchived(): (WorkspaceMeta & { archivedAt: string })[] {
   if (!existsSync(ARCHIVE)) return [];
   return readdirSync(ARCHIVE)
@@ -2732,13 +2698,14 @@ export function restoreWorkspace(id: string) {
 // Older workspaces stored the job source choice as `providers` (the old name of job sources).
 const legacyMeta = (m: any): any => { const { providers, ...rest } = m; return providers && !rest.jobSources ? { ...rest, jobSources: providers } : rest; };
 
-export function loadWorkspaces() {
+export function loadWorkspaces(): Promise<unknown> {
   mkdirSync(DATA, { recursive: true });
   const metas: WorkspaceMeta[] = existsSync(REGISTRY) ? readJson(REGISTRY) : [];
   for (const m of metas) workspaces.set(m.id, createWorkspace(legacyMeta(m)));
   for (const m of listArchived()) if (m.notes) shareNotes(m.notes); // links to <notes>/workspaces/_archive/<id>/shared/
   // Workspaces archived before archiving moved the notes folder.
-  for (const m of migrateArchivedNotes(listArchived(), (id) => workspaces.has(id))) afterNotesMove(m);
+  // Async: startup does not wait for git. The caller may await the commits (the tests do).
+  return Promise.all(migrateArchivedNotes(listArchived(), (id) => workspaces.has(id)).map(afterNotesMoveAsync));
 }
 
 // One Haiku turn for a caller that treats the answer as untrusted text: no tools, no session, no settings files, 30 s at most.
