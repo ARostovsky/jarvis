@@ -3,28 +3,18 @@
   color: var(--amber);
 }
 .ms-list {
-  padding: 6px 10px 8px;
+  padding: 6px 6px 8px;
   container-type: inline-size;
 }
 .ms {
   --e: var(--cyan);
   --sp: var(--cyan);
   position: relative;
-  padding: 3px 4px 3px 23px;
+  padding: 3px 0 3px 16px;
   margin-bottom: 10px;
 }
 .ms:last-child {
   margin-bottom: 0;
-}
-.ms::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  background: var(--e);
-  box-shadow: 0 0 6px var(--e);
 }
 .ms.st-stale {
   --e: var(--amber);
@@ -380,7 +370,7 @@
     padding: 8px 10px 9px;
     border: 1px solid rgba(79, 216, 255, .14);
     border-left: 2px solid rgba(79, 216, 255, .4);
-    background: linear-gradient(180deg, rgba(79, 216, 255, .05), rgba(79, 216, 255, 0));
+    background: var(--lv-tint, transparent); /* same as the tiles with a state, which set --lv-tint */
   }
   .ms .mt .mo {
     left: 50%;

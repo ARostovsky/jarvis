@@ -63,7 +63,7 @@ printf '{"schema":1,"metrics":[{"id":"cpu","label":"CPU","value":%s,"unit":"%%",
 
 ## The panel
 
-One card per source with its state edge, source name (hover it for the script file) and time of the last good poll; groups; a value with a graph per number, a chip per text. **Graphs** hides all graphs. Group headers are hidden by default, so the metrics of a card flow as one list (one grid on a wide panel) in the order of the script; the **Group headers** box under Metrics in the Panels menu shows them again (one preference for all workspaces, `localStorage` key `jarvis.metricsGroups`). The dots button in the header (with the count of hidden metrics) opens a filter: tick groups or single metrics (a click on a group row selects all its metrics, a right click clears them; this works with the group headers off too), search by label, **Show all**, **Reset to defaults**. Only differences from the script defaults are stored, per workspace, in the browser (`localStorage` key `jarvis.metrics.<workspace>.metrics`). `always` metrics cannot be hidden. Cards and tiles can be reordered by drag (grip on the card header, a whole tile or row) or `Alt`+arrow keys on a focused grip; **Reset order** in the dots menu undoes it. The order is stored per workspace in the browser (`localStorage` key `jarvis.metricsOrder.<workspace>`, ids only: `{ "s": [source names], "m": { "<source>": [metric ids] } }`); sources and metrics the user has not ordered (new ones) follow the ordered ones in the order of the script, ids that no longer exist are ignored. With group headers on, a metric stays in its group and the order applies within it.
+One card per source with its source name (hover it for the script file) and time of the last good poll; groups; a value with a graph per number, a chip per text. **Graphs** hides all graphs. Group headers are hidden by default, so the metrics of a card flow as one list (one grid on a wide panel) in the order of the script; the **Group headers** box under Metrics in the Panels menu shows them again (one preference for all workspaces, `localStorage` key `jarvis.metricsGroups`). The dots button in the header (with the count of hidden metrics) opens a filter: tick groups or single metrics (a click on a group row selects all its metrics, a right click clears them; this works with the group headers off too), search by label, **Show all**, **Reset to defaults**. Only differences from the script defaults are stored, per workspace, in the browser (`localStorage` key `jarvis.metrics.<workspace>.metrics`). `always` metrics cannot be hidden. Cards and tiles can be reordered by drag (grip on the card header, a whole tile or row) or `Alt`+arrow keys on a focused grip; **Reset order** in the dots menu undoes it. The order is stored per workspace in the browser (`localStorage` key `jarvis.metricsOrder.<workspace>`, ids only: `{ "s": [source names], "m": { "<source>": [metric ids] } }`); sources and metrics the user has not ordered (new ones) follow the ordered ones in the order of the script, ids that no longer exist are ignored. With group headers on, a metric stays in its group and the order applies within it.
 
 In a wide panel the metrics of a card lay out as a grid of tiles (label and value on top, graph under them); a narrow panel shows one column.
 
@@ -77,9 +77,9 @@ With **Graphs** off the cards show only the values:
 
 ![The same panel with the graphs hidden](screenshots/metrics-panel-nographs.png)
 
-A failed source gets a red edge and the error, a stale one an amber edge and the reason; both keep the last values and the old graph, dimmed:
+A failed source shows its time in red with the error, a stale one its time in amber with the reason; both keep the last values and the old graph, dimmed, and the panel header counts them (`1 failed`, `1 stale`):
 
-![Three sources: database failed (red), queue stale because its files changed (amber), web-service fresh (cyan)](screenshots/metrics-panel-states.png)
+![Three sources: database failed (red time and error), queue stale because its files changed (amber time and reason), web-service fresh](screenshots/metrics-panel-states.png)
 
 ## Check and settings
 
