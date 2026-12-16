@@ -600,14 +600,63 @@ function stamps(dir: string, out = new Map<string, string>()) {
   } catch {} // a folder removed during the walk: the rest is still a fair snapshot
   return out;
 }
+// Async twin of stamps: keep in step. Only the fallback, see stampsOf.
+async function stampsA(dir: string, out = new Map<string, string>()) {
+  try {
+    await Promise.all((await readdirP(dir, { withFileTypes: true })).map(async (e) => {
+      const p = join(dir, e.name);
+      if (e.name === '.git') return;
+      if (e.isDirectory()) return (await exists(join(p, '.git'))) || void (await stampsA(p, out));
+      const s = await lstatP(p).catch(() => undefined);
+      if (s) out.set(p, `${s.mtimeMs}:${s.size}`);
+    }));
+  } catch {} // a folder removed during the walk: the rest is still a fair snapshot
+  return out;
+}
+// Stamps of the files git can commit: those `git status` lists (modified, staged, deleted, untracked and not ignored). A file git ignores is never committed, so it needs no claim.
+// A walk of every file cost ~0.9 s on a notes folder with 69k files, almost all ignored; this takes ~15-30 ms. An unchanged tracked file has no stamp, so a change by a call shows as a stamp that appears.
+// A snapshot is `git` (the listed files) or `walk` (every file, when git fails, e.g. no repo yet). Two snapshots are only comparable in the same mode.
+// shortcut: a folder with tens of thousands of untracked, not ignored files is as slow as the walk; add them to .gitignore.
+type Stamps = { mode: 'git' | 'walk'; files: Map<string, string> };
+const statusArgs = [...NOTES_GIT_SAFE, '--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', '.'];
+const prefixArgs = [...NOTES_GIT_SAFE, 'rev-parse', '--show-prefix']; // porcelain paths are relative to the repo root: a notes folder inside a parent repo has a prefix
+const stampOf = (code: string, s: { mtimeMs: number; size: number } | undefined) => `${code}:${s ? `${s.mtimeMs}:${s.size}` : 'gone'}`; // the status code too: `git rm` or `git add` of a file leaves mtime and size as they were; a deleted file is listed too, so its stamp appears and claims the delete
+// path (absolute) -> status code of every listed file
+function listed(dir: string, prefix: string, out: string): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const l of out.split('\0')) if (l.length > 3 && !l.endsWith('/') && l.slice(3).startsWith(prefix)) files.set(join(dir, l.slice(3 + prefix.length)), l.slice(0, 2)); // a folder entry is an embedded repo: never committed from here
+  return files;
+}
+function stampsOf(dir: string): Stamps {
+  try {
+    const run = (args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024 });
+    const files = listed(dir, run(prefixArgs).trim(), run(statusArgs));
+    for (const [p, code] of files) files.set(p, stampOf(code, lstatSync(p, { throwIfNoEntry: false })));
+    return { mode: 'git', files };
+  } catch { return { mode: 'walk', files: stamps(dir) }; }
+}
+// The same snapshot in `mode`; undefined when git fails now but did not before.
+async function stampsOfA(dir: string, mode: Stamps['mode']): Promise<Stamps | undefined> {
+  if (mode === 'walk') return { mode, files: await stampsA(dir) };
+  try {
+    const files = listed(dir, (await gitA(dir, ...prefixArgs)).trim(), await gitA(dir, ...statusArgs));
+    await Promise.all([...files].map(async ([p, code]) => files.set(p, stampOf(code, await lstatP(p).catch(() => undefined)))));
+    return { mode, files };
+  } catch { return undefined; }
+}
 
 // Call when a Bash call starts; the returned function, called when it ends, claims every notes file the call changed.
 // shortcut: two workspaces' Bash calls (or a sub-agent turn) that change notes at the same moment can claim each other's unclaimed files, and run_in_background changes are missed; snapshot per process if that bites.
+// The snapshot before the call stays sync: it must be complete before the command runs (~15-30 ms). shortcut: gate the tool with a PreToolUse hook and walk async if that bites.
 export function notesBash(notes: string, ws: string) {
-  const before = stamps(notes), start = notesSeq;
-  return () => {
-    const now = stamps(notes);
-    for (const f of new Set([...before.keys(), ...now.keys()])) if (before.get(f) !== now.get(f)) claim(notes, ws, f, start);
+  const before = stampsOf(notes), start = notesSeq;
+  return async () => {
+    const now = await stampsOfA(notes, before.mode);
+    if (!now) return void logLine(`notes: git failed after a Bash call in ${notes}, its changes are not claimed`); // never claim from snapshots of two kinds: every file would differ
+    for (const f of new Set([...before.files.keys(), ...now.files.keys()])) {
+      // In git mode a file only in `before` is clean now (another workspace committed it): not a change of this call. In walk mode it is a deleted file.
+      if (before.files.get(f) !== now.files.get(f) && (now.mode === 'walk' || now.files.has(f))) claim(notes, ws, f, start);
+    }
     saveNotesOwner();
   };
 }
@@ -642,14 +691,20 @@ async function commitNotesNow(notes: string, id: string, name: string) {
     const spec = ['--', ...mine.map((f) => `:(literal)${f}`), `:(glob)journal/????-??-??-*${idSuffix(id)}.md`, `:(glob)workspaces/${id}/**`, `:(glob)workspaces/_archive/${id}/**`, ...(await embeddedReposA(notes)).map((d) => `:(exclude)${d}`)];
     const paths = (await gitA(notes, ...at, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', ...spec)).split('\0').filter(Boolean).map((l) => l.slice(3));
     const top = (await gitA(notes, ...at, 'rev-parse', '--show-toplevel')).trim();
-    const changed: string[] = [];
-    for (const p of paths) if (!(await lstatP(join(top, p)).catch(() => undefined))?.isSymbolicLink()) changed.push(`:(top,literal)${p}`);
+    const changed: string[] = [], absent: string[] = []; // absent: deleted from the tree (maybe staged), which `git add` refuses to name
+    for (const p of paths) {
+      const st = await lstatP(join(top, p)).catch(() => undefined);
+      if (!st?.isSymbolicLink()) (st ? changed : absent).push(`:(top,literal)${p}`);
+    }
+    changed.push(...absent);
     if (changed.length) {
       const has = async (k: string) => { try { return !!(await gitA(notes, ...at, 'config', k)).trim(); } catch { return false; } };
       const env = (await has('user.name')) && (await has('user.email')) ? process.env : { ...process.env, GIT_AUTHOR_NAME: 'Jarvis', GIT_AUTHOR_EMAIL: 'jarvis@localhost', GIT_COMMITTER_NAME: 'Jarvis', GIT_COMMITTER_EMAIL: 'jarvis@localhost' };
       const g = async (...args: string[]) => (await execFileP('git', ['-C', notes, ...at, ...args], { encoding: 'utf8', env })).stdout.trim();
       const commit = async () => {
-        await g('add', '-A', '--', ...changed);
+        const present = changed.filter((c) => !absent.includes(c));
+        if (present.length) await g('add', '-A', '--', ...present);
+        if (absent.length) await g('rm', '-q', '--cached', '--ignore-unmatch', '--', ...absent);
         await g('commit', '-m', message || fallbackSubject(paths), '-m', `Workspace: ${oneLine(name) || id}`, '--', ...changed);
       };
       try { await commit(); } catch (e) {
@@ -1169,7 +1224,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     let resetPhase = 'none' as ResetPhase, forced = false, ctx = 0, floor = 0, floorSet = false, blocked = false; // ctx: size of the last top-level call; floor: size of a reset session's first turn
     let apiError: string | undefined, ttft = 0, ttftFrom = 0, userAt = 0; // health dot: the SDK's error of this turn (the text of an 'unknown' one), the longest wait for a first token, and the send or tool result it was measured from
     let ctxAlerted = false, budgetAlerted = a.costUsd >= BUDGET_ALERT_USD; // a resumed agent over budget was already alerted
-    const bash = new Map<string, () => void>(); // Bash calls in flight that may change notes: tool_use id -> claims the notes files the call changed; key '' is a sub-agent's whole turn
+    const claims: Promise<void>[] = []; // the end-of-call snapshots of Bash calls: awaited before the notes commit, so every claim is in
+    const track = (p: Promise<void>) => { claims.push(p); void p.finally(() => { const i = claims.indexOf(p); if (i >= 0) claims.splice(i, 1); }); };
+    const bash = new Map<string, () => Promise<void>>(); // Bash calls in flight that may change notes: tool_use id -> claims the notes files the call changed; key '' is a sub-agent's whole turn
     // One quiet second after an arbiter result (no push, no message from the SDK): nothing is running, so it is safe to ask for the notes or reset.
     const settleCheck = () => {
       if (sessions.get(a.id) !== s || a.status === 'stopped') return;
@@ -1256,7 +1313,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }
         } else if (m.type === 'user' && Array.isArray(m.message.content)) {
           userAt = Date.now();
-          for (const b of m.message.content) if (b.type === 'tool_result') bash.get(b.tool_use_id)?.(), bash.delete(b.tool_use_id);
+          for (const b of m.message.content) if (b.type === 'tool_result') { const done = bash.get(b.tool_use_id); bash.delete(b.tool_use_id); if (done) track(done()); }
         } else if (m.type === 'result') {
           const interrupted = !!s.interrupting; // this result ends a turn that stopAgent interrupted
           if (!interrupted && onDefaultConnection()) recordOutcome(apiError ?? (m.is_error ? (m.subtype === 'success' ? m.result : m.subtype) : undefined), ttft);
@@ -1298,7 +1355,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
               if (arb && arb.status !== 'stopped') { ceilingWarned = true; emit('routed', { from: a.id, to: ARBITER, text: warn }); deliver(arb, warn); }
             }
           }
-          for (const done of bash.values()) done();
+          for (const done of bash.values()) track(done()); // started now, awaited before the notes commit below
           bash.clear();
           // Session bookkeeping runs now, before the async git work: a message pushed meanwhile (the RESET button) belongs to the next turn.
           // The SDK counts what still waits in its own queue and may fold or merge sends, so no count of ours is trusted: a message stays
@@ -1331,6 +1388,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             if (m.subtype === 'success') await checkConflicts(a);
             if (a.id === ARBITER && meta.notes) {
               refreshIndex(meta.notes, meta.id);
+              await Promise.all(claims);
               await timed('commitNotes', meta.id, () => commitNotesAsync(meta.notes!, meta.id, meta.name));
             }
           } finally { if (turnEnding.get(a.id) === s) turnEnding.delete(a.id); }

@@ -132,7 +132,7 @@ test('workspaces sharing notes each commit only their own arbiter\'s changes, an
   rmSync(join(notes, 'gone.md'));
   writeFileSync(join(notes, 'journal', '2026-11-03-a.md'), 'a log\n');
   writeFileSync(join(notes, 'journal', '2026-11-03-b.md'), 'b log\n');
-  done();
+  await done();
   write(notes, 'b', 'ideas.md', 'b\n');
   writeFileSync(join(notes, 'user.md'), 'nobody\'s\n');
   await commitNotes(notes, 'a', 'A');
@@ -250,10 +250,10 @@ test('loadWorkspaces moves the folder of an already archived workspace once', as
   await archiveWorkspace(w.meta.id);
   const dir = join(notes, 'workspaces', w.meta.id), parked = join(notes, 'workspaces', '_archive', w.meta.id);
   renameSync(parked, dir); // what an older version left behind
-  loadWorkspaces();
+  await loadWorkspaces();
   assert.ok(existsSync(join(parked, 'status.md')) && !existsSync(dir));
   assert.ok(existsSync(join(notes, 'workspaces', act.meta.id, 'status.md')));
-  loadWorkspaces(); // idempotent
+  await loadWorkspaces(); // idempotent
   assert.ok(existsSync(join(parked, 'status.md')));
 });
 
@@ -268,4 +268,88 @@ test('a restore move is committed with the deletion of the old _archive path', a
   await commitNotes(notes, 'mv-1', 'mv');
   assert.equal(git(tmp, '--git-dir', own, 'show', 'HEAD:workspaces/mv-1/status.md'), 'v1');
   assert.equal(git(tmp, '--git-dir', own, 'ls-tree', '-r', 'HEAD', 'workspaces/_archive'), '');
+});
+
+// A Bash call of workspace `ws` that runs `change`, then the notes commit of `ws`; returns the paths of HEAD's last commit as name-status lines.
+async function bashThenCommit(notes: string, ws: string, change: () => void) {
+  const done = notesBash(notes, ws);
+  change();
+  await done();
+  await commitNotes(notes, ws, ws);
+  return git(notes, 'show', '--name-status', '--format=', '--no-renames', 'HEAD').split('\n').sort();
+}
+const seed = async (name: string, files: Record<string, string>) => {
+  const notes = join(tmp, name);
+  prepareNotes(notes);
+  for (const [f, text] of Object.entries(files)) write(notes, 'seed', f, text);
+  await commitNotes(notes, 'seed', 'seed');
+  return notes;
+};
+
+test('a Bash call claims a new file but not what git ignores', async () => {
+  const notes = await seed('ign', { '.gitignore': 'big/\n', 'keep.md': 'k\n' });
+  mkdirSync(join(notes, 'big'));
+  writeFileSync(join(notes, 'big', 'blob'), 'x');
+  const head = await bashThenCommit(notes, 'w', () => { writeFileSync(join(notes, 'big', 'blob'), 'y'); writeFileSync(join(notes, 'new.md'), 'n\n'); });
+  assert.deepEqual(head, ['A\tnew.md']); // an ignored file in the claims would make git add fail for the whole commit
+});
+
+test('a Bash call claims what it staged with git mv, git rm and git add', async () => {
+  const notes = await seed('staged', { 'old.md': 'o\n', 'rm.md': 'r\n' });
+  const head = await bashThenCommit(notes, 'w', () => {
+    git(notes, 'mv', 'old.md', 'moved.md');
+    git(notes, 'rm', '-q', 'rm.md');
+    writeFileSync(join(notes, 'added.md'), 'a\n');
+    git(notes, 'add', 'added.md');
+  });
+  assert.deepEqual(head, ['A\tadded.md', 'A\tmoved.md', 'D\told.md', 'D\trm.md']);
+});
+
+test('a folder that is not a repo is snapshotted by a walk, and the claim holds for the commit', async () => {
+  const notes = join(tmp, 'norepo');
+  mkdirSync(notes);
+  const done = notesBash(notes, 'w');
+  writeFileSync(join(notes, 'a.md'), 'a\n');
+  await done();
+  prepareNotes(notes);
+  await commitNotes(notes, 'w', 'w');
+  assert.equal(git(notes, 'show', 'HEAD:a.md'), 'a');
+});
+
+test('snapshots of two kinds are never compared: git failing after a call claims nothing', async () => {
+  const notes = await seed('mixed', { 'a.md': 'a\n', 'b.md': 'b\n' });
+  const done = notesBash(notes, 'w');
+  renameSync(join(notes, '.git'), join(notes, '.git-off')); // git fails for the after snapshot
+  writeFileSync(join(notes, 'new.md'), 'n\n');
+  await done();
+  renameSync(join(notes, '.git-off'), join(notes, '.git'));
+  await commitNotes(notes, 'w', 'w');
+  assert.equal(git(notes, 'rev-list', '--count', 'HEAD'), '1', 'nothing was claimed, so nothing was committed');
+  assert.match(git(notes, 'status', '--porcelain'), /\?\? new\.md/);
+});
+
+test('git rm of a file that is already gone from the tree is claimed and committed', async () => {
+  const notes = await seed('rmgone', { 'x.md': 'x\n', 'y.md': 'y\n' });
+  rmSync(join(notes, 'x.md')); // deleted by hand: unclaimed, listed as gone before and after the call
+  const head = await bashThenCommit(notes, 'w', () => git(notes, 'rm', '-q', '--cached', '--ignore-unmatch', 'x.md'));
+  assert.deepEqual(head, ['D\tx.md']);
+});
+
+test('git add of an unclaimed modified file is claimed and committed', async () => {
+  const notes = await seed('addmod', { 'x.md': 'x\n' });
+  writeFileSync(join(notes, 'x.md'), 'edited\n'); // modified by hand: unclaimed
+  const head = await bashThenCommit(notes, 'w', () => git(notes, 'add', 'x.md'));
+  assert.deepEqual(head, ['M\tx.md']);
+});
+
+test('a notes folder inside a parent repo is snapshotted with paths relative to itself', async () => {
+  const parent = join(tmp, 'parent-repo'), notes = join(parent, 'sub');
+  mkdirSync(notes, { recursive: true });
+  git(parent, 'init', '-q');
+  const done = notesBash(notes, 'w');
+  writeFileSync(join(notes, 'a.md'), 'a\n');
+  await done();
+  prepareNotes(notes); // its own repo now, as the server makes it
+  await commitNotes(notes, 'w', 'w');
+  assert.equal(git(notes, 'show', 'HEAD:a.md'), 'a'); // a doubled path (sub/sub/a.md) would not have been claimed
 });
