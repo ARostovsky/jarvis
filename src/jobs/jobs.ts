@@ -244,7 +244,11 @@ export function createJobs(o: JobsOpts) {
     rows.clear();
     const p = o.panels.panels().find((x) => x.panelId === 'jobs');
     const list = isObj(p?.data) && Array.isArray(p.data.rows) ? p.data.rows : [];
-    for (const r0 of list.slice(0, MAX_ROWS)) { const r = isObj(r0) && r0.source === undefined && typeof r0.provider === 'string' ? { ...r0, source: r0.provider } : r0; if (isObj(r) && typeof r.id === 'string' && typeof r.source === 'string' && !r.source.startsWith('@') && !r.check && (STATES as readonly string[]).includes(r.state as string)) rows.set(key(r.source, r.id), r as unknown as Row); }
+    const ok: Row[] = [];
+    for (const r0 of list) { const r = isObj(r0) && r0.source === undefined && typeof r0.provider === 'string' ? { ...r0, source: r0.provider } : r0; if (isObj(r) && typeof r.id === 'string' && typeof r.source === 'string' && !r.source.startsWith('@') && !r.check && (STATES as readonly string[]).includes(r.state as string)) ok.push(r as unknown as Row); }
+    // Over the cap, finished rows go (oldest first); an unfinished row is never cut.
+    let drop = ok.length - MAX_ROWS;
+    for (const r of ok) { if (drop > 0 && TERMINAL.has(r.state)) { drop--; continue; } rows.set(key(r.source, r.id), r); }
     lastJson = JSON.stringify(list); // what the panel holds now: the next publish writes only when the rows differ from it (also the pipeline rows)
   }
 
@@ -530,6 +534,7 @@ export function createJobs(o: JobsOpts) {
 
   return {
     watch, enlist, enlistCheck, unwatchParent, poll, check, clear, unwatch, refresh, tick, load, cancel,
+    has: (source: string, id: string) => rows.has(key(source, id)),
     // True when a poll has a row to run for (a finished row needs none; a check row always does).
     hasWork: () => pollable().length > 0,
     // Publishes the panel again after the pipelines changed their rows.

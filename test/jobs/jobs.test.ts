@@ -784,3 +784,15 @@ test('job-source-check never runs the cancel command, it only prints its argv', 
   assert.match(rep.text, /cancel \(not run\): \[.*"--cancel","a"\]/);
   assert.deepEqual(cancelled(f), []);
 });
+
+test('load() over the cap drops the oldest finished rows and never an unfinished one', () => {
+  const f = fixture();
+  const done = Array.from({ length: 205 }, (_, i) => ({ id: `d${i}`, source: 'fake', state: 'done' }));
+  const open = [{ id: 'run1', source: 'fake', state: 'running', parent: 'p/1' }, { id: 'run2', source: 'fake', state: 'unknown', pending: true }];
+  f.panels.setPanel({ panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: [open[0], ...done, open[1]] } });
+  const j = f.make();
+  const ids = j.jobs().rows.map((r) => r.id);
+  assert.equal(ids.length, 200);
+  assert.ok(j.has('fake', 'run1') && j.has('fake', 'run2'), 'unfinished rows stay');
+  assert.ok(!j.has('fake', 'd0') && !j.has('fake', 'd6') && j.has('fake', 'd7') && j.has('fake', 'd204'), 'the oldest finished rows go');
+});
