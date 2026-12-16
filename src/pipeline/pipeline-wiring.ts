@@ -37,6 +37,7 @@ export type PipelineDeps = {
   // Watch steps, all optional (a workspace without status sources has none: such a pipeline cannot start).
   checkSource?(source: string): void; // throws a one-line reason when the status source cannot be used here (not approved, not enabled, changed, off)
   canCancel?(source: string): boolean; // the status source has a cancel command (cancel_job works with it)
+  watching?(source: string, ref: string): boolean; // a row for the external id exists (a restart or the row cap can lose it)
   watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row); throws when the status source or the id is refused
   // Checks (the spec's `checks`), optional like the watch deps: without them a spec with checks cannot start.
   checks?: {
@@ -281,6 +282,18 @@ export function createPipelines(d: PipelineDeps) {
     }
     return out;
   };
+  // Called once after a restore, never after a commit (a row the user cleared or unwatched stays gone): gives every item waiting at a watch step its watch row back when it has none (the rows come from the panel, which caps them). A refused source is skipped: the next sync tries again.
+  function syncWatches() {
+    if (!d.watch || !d.watching) return;
+    for (const st of states.values()) {
+      if (st.status === 'done' || st.status === 'stopped') continue;
+      for (const it of Object.values(st.items)) {
+        if ((it.state !== 'in_flight' && it.state !== 'escalated') || st.spec.steps[it.step]?.kind !== 'watch' || !it.ref) continue;
+        const source = st.spec.steps[it.step].status_source!;
+        if (!d.watching(source, it.ref)) { try { d.watch(source, it.ref, it.item.title, itemKey(st.pid, it.item.id)); } catch {} }
+      }
+    }
+  }
   // Brings the check rows in line with the state: adds what an item needs, drops what it no longer needs (done, skipped, stopped, moved out of the check's steps, a check or ref that changed, a pipeline that ended). A refused row is told once. Called after every logged event and after a restore.
   const live = new Map<string, CheckWant>(), told = new Set<string>();
   function syncChecks() {
@@ -581,6 +594,7 @@ export function createPipelines(d: PipelineDeps) {
     },
 
     tick,
+    syncWatches, // after a restore, before the check rows
     syncChecks, // after a restore, once the check rows can be added
 
     // True for an agent that waits in a pool: it belongs to the server, and send_to_agent refuses it.

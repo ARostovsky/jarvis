@@ -1041,6 +1041,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     send: (id, text) => sendToAgent(id, text),
     checkSource: (source) => { jobs.check(source); },
     canCancel: (source) => { try { return !!jobs.check(source).manifest.cancel; } catch { return false; } },
+    watching: (source, ref) => jobs.has(source, ref),
     // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
     watch: (source, ref, label, parent) => {
       jobs.enlist(source, [ref], { [ref]: label }, parent);
@@ -2271,6 +2272,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Metric sources: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.
   const metrics = createMetrics({ hub: metricsHub(), file: join(DATA, 'metrics-samples.jsonl'), allowed: () => meta.jobSources, panels, timers: true });
   metrics.start();
+  pipelines.syncWatches(); // the watch rows of items waiting at a watch step that the jobs panel lost
   pipelines.syncChecks(); // the check rows of the restored items (they are not restored from the panel)
   publishPipelines(); // the panels of the restored pipelines
   if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates

@@ -2192,3 +2192,78 @@ test('rerun of a done item: a new agent gets {{rerun}} and {{prev_refs}}, the ol
   for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
   assert.equal(again.status('demo'), p.status('demo'));
 });
+
+test('watch: after a restart an item at a watch step gets its lost watch row back, once', () => {
+  const rows = new Set<string>(), made: string[][] = [];
+  const { p, make, log } = watching({ watching: (s, r) => rows.has(`${s}/${r}`), watch: (s, r, l, parent) => { rows.add(`${s}/${r}`); made.push([s, r, l, parent]); } });
+  p.start({ spec: write(WATCH) });
+  toWatch(p);
+  assert.equal(made.length, 1);
+  rows.clear(); // the restart: the row was cut by the jobs row cap
+  const again = make();
+  for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
+  again.syncWatches();
+  again.syncWatches();
+  assert.equal(made.length, 2, 'one new row, not two');
+  assert.deepEqual(made[1], made[0]);
+});
+
+// A controller as after a restart: the log replayed, the jobs rows gone.
+function restarted(spec = WATCH) {
+  const rows = new Set<string>(), made: string[][] = [], refuse = { on: false };
+  const w = watching({ watching: (s, r) => rows.has(`${s}/${r}`), watch: (s, r, l, parent) => { if (refuse.on) throw new Error('refused'); rows.add(`${s}/${r}`); made.push([s, r, l, parent]); } });
+  w.p.start({ spec: write(spec) });
+  return { ...w, rows, made, refuse, again: () => { rows.clear(); made.length = 0; const a = w.make(); for (const e of JSON.parse(JSON.stringify(w.log)) as PipelineEvent[]) a.restore(e); return a; } };
+}
+const WATCH_ESC = WATCH.replace('on: {verified: b, failed: a}', 'on: {verified: b, failed: escalate}');
+
+test('watch: an escalated item at a watch step gets its watch row back at restore', () => {
+  const t = restarted(WATCH_ESC);
+  toWatch(t.p);
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', ref: 'CI-1' });
+  assert.match(t.p.status('demo'), /escalated 1/);
+  const again = t.again();
+  again.syncWatches();
+  assert.deepEqual(t.made.map((m) => m[1]), ['CI-1']);
+});
+
+test('watch: done, skipped and stopped items are not re-watched at restore', () => {
+  const t = restarted(WATCH_ESC);
+  toWatch(t.p);
+  t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }); // i1 leaves the watch step
+  toWatch(t.p, 'i2', 'CI-2');
+  t.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed', ref: 'CI-2' });
+  t.p.advance({ pipeline: 'demo', item: 'i2', resolve: 'skip', note: 'not needed' });
+  toWatch(t.p, 'i3', 'CI-3');
+  t.p.stop('demo');
+  const again = t.again();
+  again.syncWatches();
+  assert.deepEqual(t.made, []);
+});
+
+test('watch: a status source that refuses the ref at restore is swallowed', () => {
+  const t = restarted();
+  toWatch(t.p);
+  const again = t.again();
+  t.refuse.on = true;
+  assert.doesNotThrow(() => again.syncWatches());
+});
+
+test('watch: a row the user cleared is not re-added by a later commit', () => {
+  const t = restarted();
+  toWatch(t.p);
+  t.rows.clear(); // clear_jobs on the row
+  toWatch(t.p, 'i2', 'CI-2');
+  assert.deepEqual(t.made.map((m) => m[1]), ['CI-1', 'CI-2'], 'only the new item enlisted a row');
+});
+
+test('watch: a re-added row of an item whose run is already final gives one externalLine', () => {
+  const t = restarted();
+  toWatch(t.p);
+  const again = t.again();
+  again.syncWatches();
+  again.syncWatches();
+  assert.equal(t.made.length, 1);
+  assert.deepEqual(again.restartNotes(() => false, () => 'failed').length, 1);
+  assert.match(again.externalLine({ source: 'ci', id: 'CI-1', to: 'failed' }), /^\[pipeline demo\] "i1"/);
+});
