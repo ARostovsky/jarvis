@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPipelines } from '../../src/pipeline/pipeline-wiring.ts';
-import { listSpecs, NO_NOTES, pipelineCheck, resolveSpec } from '../../src/pipeline/pipeline-catalog.ts';
+import { listSpecs, NO_DATA, pipelineCheck, resolveSpec } from '../../src/pipeline/pipeline-catalog.ts';
 import type { PipelineEvent } from '../../src/pipeline/pipeline.ts';
 
 const SPEC = `pipeline: demo
@@ -28,64 +28,64 @@ steps:
     on: {verified: done}
 `;
 const tmp = () => mkdtempSync(join(tmpdir(), 'jarvis-cat-'));
-// A notes folder with <notes>/pipelines/<name>.yaml files.
-const notesWith = (files: Record<string, string>) => {
-  const notes = tmp();
-  mkdirSync(join(notes, 'pipelines'));
-  for (const [n, t] of Object.entries(files)) writeFileSync(join(notes, 'pipelines', `${n}.yaml`), t);
-  return notes;
+// A workspace data folder with <data>/pipelines/<name>.yaml files.
+const dataWith = (files: Record<string, string>) => {
+  const data = tmp();
+  mkdirSync(join(data, 'pipelines'));
+  for (const [n, t] of Object.entries(files)) writeFileSync(join(data, 'pipelines', `${n}.yaml`), t);
+  return data;
 };
 const fails = (f: () => unknown, re: RegExp) => assert.throws(f, re);
 
-test('a name resolves to <notes>/pipelines/<name>.yaml and parses with the file in its errors', () => {
-  const notes = notesWith({ demo: SPEC, bad: SPEC.replace('pool: 2', 'pool: 0') });
-  const r = resolveSpec('demo', notes);
-  assert.equal(r.file, join(notes, 'pipelines', 'demo.yaml'));
+test('a name resolves to <data>/pipelines/<name>.yaml and parses with the file in its errors', () => {
+  const data = dataWith({ demo: SPEC, bad: SPEC.replace('pool: 2', 'pool: 0') });
+  const r = resolveSpec('demo', data);
+  assert.equal(r.file, join(data, 'pipelines', 'demo.yaml'));
   assert.equal(r.spec.pipeline, 'demo');
-  assert.throws(() => resolveSpec('bad', notes), (e: Error & { errors: string[] }) => e.errors[0] === `${join(notes, 'pipelines', 'bad.yaml')}:6:1: pool: Too small: expected number to be >=1`);
+  assert.throws(() => resolveSpec('bad', data), (e: Error & { errors: string[] }) => e.errors[0] === `${join(data, 'pipelines', 'bad.yaml')}:6:1: pool: Too small: expected number to be >=1`);
 });
 
-test('a name with no notes folder is refused with the notes message; an absolute path needs none', () => {
-  fails(() => resolveSpec('demo'), new RegExp(`^Error: ${NO_NOTES}$`));
-  assert.equal(NO_NOTES, 'no notes folder for this workspace: pass an absolute path, or set a notes folder in the tab menu');
+test('a name with no data folder is refused with the data message; an absolute path needs none', () => {
+  fails(() => resolveSpec('demo'), new RegExp(`^Error: ${NO_DATA}$`));
+  assert.equal(NO_DATA, 'no workspace data folder given: pass an absolute path, or the folder with --data');
   const f = join(tmp(), 'any.yaml');
   writeFileSync(f, SPEC);
   assert.equal(resolveSpec(f).spec.pipeline, 'demo');
 });
 
 test('../x, other relative names, a symlinked file, a linked catalog dir and a file over 64 KB are refused', () => {
-  const notes = notesWith({ demo: SPEC });
-  for (const bad of ['../x', '../demo', 'sub/demo', 'Demo', 'demo.yaml', 'x'.repeat(41), '']) fails(() => resolveSpec(bad, notes), /must be an absolute path|must be a name/);
+  const data = dataWith({ demo: SPEC });
+  for (const bad of ['../x', '../demo', 'sub/demo', 'Demo', 'demo.yaml', 'x'.repeat(41), '']) fails(() => resolveSpec(bad, data), /must be an absolute path|must be a name/);
   const outside = join(tmp(), 'x.yaml');
   writeFileSync(outside, SPEC);
-  symlinkSync(outside, join(notes, 'pipelines', 'linked.yaml'));
-  fails(() => resolveSpec('linked', notes), /ELOOP|symbolic/i);
-  writeFileSync(join(notes, 'pipelines', 'big.yaml'), `${SPEC}#${'x'.repeat(64 * 1024)}\n`);
-  fails(() => resolveSpec('big', notes), /big\.yaml is larger than 64 KB/);
+  symlinkSync(outside, join(data, 'pipelines', 'linked.yaml'));
+  fails(() => resolveSpec('linked', data), /ELOOP|symbolic/i);
+  writeFileSync(join(data, 'pipelines', 'big.yaml'), `${SPEC}#${'x'.repeat(64 * 1024)}\n`);
+  fails(() => resolveSpec('big', data), /big\.yaml is larger than 64 KB/);
   const other = tmp(), away = tmp();
   writeFileSync(join(away, 'demo.yaml'), SPEC);
   symlinkSync(away, join(other, 'pipelines'));
-  fails(() => resolveSpec('demo', other), /leads outside the notes folder/);
-  fails(() => listSpecs(other), /leads outside the notes folder/);
+  fails(() => resolveSpec('demo', other), /leads outside the workspace data folder/);
+  fails(() => listSpecs(other), /leads outside the workspace data folder/);
 });
 
 test('a YAML syntax error and a schema error each report <path>:<line>: with the right line', () => {
-  const notes = notesWith({ syn: SPEC.replace('pool: 2', 'pool: [2'), sch: SPEC.replace('start: a', 'start: zzz') });
+  const data = dataWith({ syn: SPEC.replace('pool: 2', 'pool: [2'), sch: SPEC.replace('start: a', 'start: zzz') });
   for (const [n, line] of [['sch', 7]] as const) {
-    const out = pipelineCheck(n, notes);
+    const out = pipelineCheck(n, data);
     assert.equal(out.ok, false);
-    assert.equal(out.text, `${join(notes, 'pipelines', `${n}.yaml`)}:${line}:1: start: unknown step "zzz"`);
+    assert.equal(out.text, `${join(data, 'pipelines', `${n}.yaml`)}:${line}:1: start: unknown step "zzz"`);
   }
-  assert.match(pipelineCheck('syn', notes).text, new RegExp(`^${join(notes, 'pipelines', 'syn.yaml')}:\\d+:\\d+: `));
+  assert.match(pipelineCheck('syn', data).text, new RegExp(`^${join(data, 'pipelines', 'syn.yaml')}:\\d+:\\d+: `));
 });
 
 test('listSpecs gives name, description and step count, marks an invalid file without failing the list, and caps at 50', () => {
   const files: Record<string, string> = { demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC };
   for (let i = 0; i < 50; i++) files[`s${String(i).padStart(2, '0')}`] = SPEC;
-  const notes = notesWith(files), { specs, more } = listSpecs(notes);
+  const data = dataWith(files), { specs, more } = listSpecs(data);
   assert.equal(specs.length, 50);
   assert.equal(more, 3); // 53 files, 50 listed
-  const first = listSpecs(notesWith({ demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC, note: 'x' })).specs;
+  const first = listSpecs(dataWith({ demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC, note: 'x' })).specs;
   assert.deepEqual(first.map((s) => s.name), ['Bad Name', 'broken', 'demo', 'note']);
   const by = Object.fromEntries(first.map((s) => [s.name, s]));
   assert.deepEqual({ ...by.demo, file: '' }, { name: 'demo', file: '', description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 1 });
@@ -96,75 +96,82 @@ test('listSpecs gives name, description and step count, marks an invalid file wi
 });
 
 // ---- the controller on a catalog ----
-function controller(notes: string | undefined, log: PipelineEvent[] = []) {
+// A clock the test moves by hand: the drift tick (auto-reload) fires when it advances.
+function fakeClock() {
+  let t = 1_000_000, timers: { at: number; fn: () => void }[] = [];
+  return {
+    now: () => t,
+    after: (ms: number, fn: () => void) => { const x = { at: t + ms, fn }; timers.push(x); return () => { timers = timers.filter((y) => y !== x); }; },
+    advance(ms: number) { t += ms; for (const x of timers.filter((y) => y.at <= t).sort((a, b) => a.at - b.at)) { timers = timers.filter((y) => y !== x); x.fn(); } },
+  };
+}
+function controller(data: string, log: PipelineEvent[] = []) {
   let n = 0;
-  const c = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => `ag-${++n}`, stop: () => {}, costOf: () => undefined, reportsDir: (pid) => `/r/${pid}`, notice: () => {}, notes: () => notes, after: () => () => {} });
-  return { c, log };
+  const clock = fakeClock();
+  const c = createPipelines({ emit: (_t, e) => log.push(e as PipelineEvent), spawn: () => `ag-${++n}`, stop: () => {}, costOf: () => undefined, reportsDir: (pid) => `/r/${pid}`, notice: () => {}, data: () => data, ...clock });
+  return { c, log, clock };
 }
 
 test('pipeline_start by name reads the catalog; pipeline_list shows it and where it runs here', () => {
-  const notes = notesWith({ demo: SPEC, other: SPEC.replace('pipeline: demo', 'pipeline: other').replace('description: Two steps over three items\n', '') });
-  const { c } = controller(notes);
+  const data = dataWith({ demo: SPEC, other: SPEC.replace('pipeline: demo', 'pipeline: other').replace('description: Two steps over three items\n', '') });
+  const { c } = controller(data);
   assert.match(c.list(), /^demo: valid, 2 steps, source list, goal all, pool 2 \| Two steps over three items\nother: valid, 2 steps, source list, goal all, pool 2$/);
   assert.match(c.start({ spec: 'demo' }), /^started demo\n/);
   assert.match(c.start({ spec: 'demo' }), /^started demo-2\n/); // the same file twice in one workspace
   assert.match(c.list(), /^demo: valid, .*, running here: demo, demo-2 \| Two steps/);
   assert.doesNotMatch(c.list(), /other: .*running here/);
-  fails(() => controller(undefined).c.start({ spec: 'demo' }), new RegExp(NO_NOTES));
-  fails(() => controller(undefined).c.list(), new RegExp(NO_NOTES));
+  assert.match(controller(tmp()).c.list(), /^no specs in .+\/pipelines$/); // a data folder with no catalog
   fails(() => c.start({ spec: 'nope' }), /ENOENT/);
 });
 
-test('an edit of the file shows as "file changed since start", changes nothing until reload, and reload applies it', () => {
-  const notes = notesWith({ demo: SPEC }), file = join(notes, 'pipelines', 'demo.yaml');
-  const { c, log } = controller(notes);
+test('an edit of the file applies within one drift tick as pipeline_reloaded {reason: auto}', () => {
+  const data = dataWith({ demo: SPEC }), file = join(data, 'pipelines', 'demo.yaml');
+  const { c, log, clock } = controller(data);
   c.start({ spec: 'demo' });
-  assert.doesNotMatch(c.status('demo'), /file changed/);
+  clock.advance(5001);
+  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 0, 'an unchanged file reloads nothing');
   writeFileSync(file, SPEC.replace('pool: 2', 'pool: 3').replace('prompt: "finish {{item.id}}"', 'prompt: "finish {{item.id}} twice"'));
-  assert.match(c.status('demo'), new RegExp(`\\nfile changed since start: ${file} \\(pipeline_start \\{pid: "demo", reload: true\\} applies it\\)$`));
-  assert.match(c.status(), /file changed since start/); // the all-pipelines status too
-  assert.equal(log.filter((e) => e.type === 'pipeline_started' && e.spec.pool === 2).length, 1); // the snapshot keeps the old spec
-  assert.equal((log.find((e) => e.type === 'pipeline_started') as Extract<PipelineEvent, { type: 'pipeline_started' }>).spec.pool, 2);
-  assert.match(c.status('demo'), /in progress 2/);
-  const out = c.start({ pid: 'demo', reload: true });
-  assert.match(out, /^reloaded demo from /);
+  clock.advance(5001);
+  const ev = log.find((e) => e.type === 'pipeline_reloaded') as Extract<PipelineEvent, { type: 'pipeline_reloaded' }>;
+  assert.equal(ev.reason, 'auto');
   assert.doesNotMatch(c.status('demo'), /file changed/);
   assert.match(c.status('demo'), /in progress 3/); // the new pool took the free slot
-  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 1);
-  assert.match(c.start({ pid: 'demo', reload: true }), /nothing to reload/);
+  clock.advance(5001);
+  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 1, 'a second tick with no change reloads nothing');
   // a restart rebuilds the reloaded spec from the log
-  const again = controller(notes).c;
+  const again = controller(data).c;
   for (const e of JSON.parse(JSON.stringify(log)) as PipelineEvent[]) again.restore(e);
   assert.equal(again.status('demo'), c.status('demo'));
 });
 
-test('reload is refused while an item sits in a step the file no longer has, and for a renamed pipeline', () => {
-  const notes = notesWith({ demo: SPEC }), file = join(notes, 'pipelines', 'demo.yaml');
-  const { c, log } = controller(notes);
+test('an auto-reload is refused while an item sits in a step the file no longer has, and for a renamed pipeline; the drift note keeps the reason', () => {
+  const data = dataWith({ demo: SPEC }), file = join(data, 'pipelines', 'demo.yaml');
+  const { c, log, clock } = controller(data);
   c.start({ spec: 'demo' });
   const onlyA = SPEC.replace(/  b:[^]*$/, '').replace('verified: b,', 'verified: done,');
   writeFileSync(file, SPEC.replace('pool: 2', 'pool: 3').replace(/  b:[^]*$/, '  c:\n    prompt: x\n    on: {verified: done}\n').replace('verified: b,', 'verified: c,'));
   c.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-1' }); // i1 is now in b
-  fails(() => c.start({ pid: 'demo', reload: true }), /cannot reload: item i1 is in step b, which the file no longer has/);
+  clock.advance(5001);
+  assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 0);
+  assert.match(c.status('demo'), /file changed but is invalid, running the old snapshot: cannot reload: item i1 is in step b, which the file no longer has/);
   writeFileSync(file, onlyA);
-  fails(() => c.start({ pid: 'demo', reload: true }), /cannot reload: item i1 is in step b/);
+  clock.advance(5001);
+  assert.match(c.status('demo'), /cannot reload: item i1 is in step b/);
   writeFileSync(file, SPEC.replace('pipeline: demo', 'pipeline: renamed'));
-  fails(() => c.start({ pid: 'demo', reload: true }), /now names the pipeline "renamed"/);
+  clock.advance(5001);
+  assert.match(c.status('demo'), /now names the pipeline "renamed"/);
   assert.equal(log.filter((e) => e.type === 'pipeline_reloaded').length, 0); // nothing logged by a refusal
-  fails(() => c.start({ pid: 'zzz', reload: true }), /no pipeline "zzz"/);
-  fails(() => c.start({ reload: true }), /reload needs the pipeline id/);
-  fails(() => c.start({ pid: 'demo', reload: true, resume: true }), /separate calls/);
 });
 
-test('two workspaces on the same notes folder start the same file with separate counters', () => {
-  const notes = notesWith({ demo: SPEC }), a = controller(notes), b = controller(notes);
+test('two workspaces on the same data folder start the same file with separate counters', () => {
+  const data = dataWith({ demo: SPEC }), a = controller(data), b = controller(data);
   a.c.start({ spec: 'demo' });
   b.c.start({ spec: 'demo' });
   a.c.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-1' });
   a.c.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: 'ag-3' }); // the agent of step b
   assert.match(a.c.status('demo'), /done 1 of all/);
   assert.match(b.c.status('demo'), /done 0 of all/);
-  const again = controller(notes);
+  const again = controller(data);
   for (const e of JSON.parse(JSON.stringify(b.log)) as PipelineEvent[]) again.c.restore(e);
   assert.equal(again.c.status('demo'), b.c.status('demo'));
 });
@@ -199,23 +206,23 @@ test('pipeline-check: a syntax error and a schema error exit 1 with <abs path>:<
   assert.match(missing.out, /nothing\.yaml: ENOENT/);
 });
 
-test('pipeline-check: no argument, extra arguments and a dangling --notes exit 2', () => {
+test('pipeline-check: no argument, extra arguments and a dangling --data exit 2', () => {
   assert.equal(cli().code, 2);
   assert.match(cli().err, /usage: jarvis pipeline-check/);
   assert.equal(cli('a.yaml', 'b.yaml').code, 2);
-  assert.equal(cli('demo', '--notes').code, 2);
+  assert.equal(cli('demo', '--data').code, 2);
 });
 
-test('pipeline-check: a name resolves with --notes and fails without one', () => {
-  const notes = notesWith({ demo: SPEC });
-  const ok = cli('demo', '--notes', notes);
+test('pipeline-check: a name resolves with --data and fails without one', () => {
+  const data = dataWith({ demo: SPEC });
+  const ok = cli('demo', '--data', data);
   assert.equal(ok.code, 0);
   assert.equal(ok.out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 1 (current 1)');
-  assert.equal(cli('--notes', notes, 'demo').code, 0);
+  assert.equal(cli('--data', data, 'demo').code, 0);
   const none = cli('demo');
   assert.equal(none.code, 1);
-  assert.equal(none.out, NO_NOTES);
-  assert.equal(cli('nothere', '--notes', notes).code, 1);
+  assert.equal(none.out, NO_DATA);
+  assert.equal(cli('nothere', '--data', data).code, 1);
 });
 
 test('pipeline-check: a secret-like value and a loop or dead step give warnings and still exit 0', () => {
@@ -245,16 +252,16 @@ test('pipeline-check: a secret-like value and a loop or dead step give warnings 
 
 test('a spec with a watch step passes the check with a warning, and pipeline_start needs a usable status source', () => {
   const watch = SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: w, failed: escalate}').replace('  b:\n', '  w:\n    kind: watch\n    status_source: ci\n    on: {verified: b}\n  b:\n');
-  const notes = notesWith({ watch });
-  const check = pipelineCheck('watch', notes);
+  const data = dataWith({ watch });
+  const check = pipelineCheck('watch', data);
   assert.equal(check.ok, true);
   assert.match(check.text, /\nwarning: step "w" is a watch step on status source "ci": pipeline_start refuses the spec unless that status source is approved and enabled for the workspace that starts it, and a step before it must report REF: <external id>$/);
-  fails(() => controller(notes).c.start({ spec: 'watch' }), /step "w" waits on status source "ci", which cannot be used here: this workspace has no status sources/); // no status source, no start
+  fails(() => controller(data).c.start({ spec: 'watch' }), /step "w" waits on status source "ci", which cannot be used here: this workspace has no status sources/); // no status source, no start
 });
 
 test('messages of the catalog and the check use no run, job or benchmark words', () => {
-  const notes = notesWith({ ok: SPEC, bad: SPEC.replace('pool: 2', 'pool: 0'), counter: SPEC.replace(/source: .*\n/, 'source: {kind: counter}\n').replace('goal: {done: all}', 'goal: {done: 3}') });
-  const text = [pipelineCheck('ok', notes).text, pipelineCheck('bad', notes).text, pipelineCheck('counter', notes).text, pipelineCheck('nope', notes).text, pipelineCheck('x').text, NO_NOTES, controller(notes).c.list()].join('\n');
+  const data = dataWith({ ok: SPEC, bad: SPEC.replace('pool: 2', 'pool: 0'), counter: SPEC.replace(/source: .*\n/, 'source: {kind: counter}\n').replace('goal: {done: all}', 'goal: {done: 3}') });
+  const text = [pipelineCheck('ok', data).text, pipelineCheck('bad', data).text, pipelineCheck('counter', data).text, pipelineCheck('nope', data).text, pipelineCheck('x').text, NO_DATA, controller(data).c.list()].join('\n');
   assert.doesNotMatch(text, /\b(runs?|jobs?|benchmarks?|bench)\b/i);
 });
 
@@ -273,11 +280,11 @@ test('pipeline-check warns about reuse on a workdir item step and on a review st
 
 test('a spec with checks passes pipelineCheck with a warning per check, and an invalid check is an error with file:line:col', () => {
   const ok = SPEC + 'checks:\n  pods:\n    source: pods-src\n    id: "{{ref}}"\n    columns: [{key: r, label: Running, field: fields.running}]\n';
-  const notes = notesWith({ checks: ok, badchecks: SPEC + 'checks:\n  pods:\n    source: pods-src\n    id: "{{item.id}}"\n    columns: [{key: r, label: Running, field: bogus}]\n' });
-  const good = pipelineCheck('checks', notes);
+  const data = dataWith({ checks: ok, badchecks: SPEC + 'checks:\n  pods:\n    source: pods-src\n    id: "{{item.id}}"\n    columns: [{key: r, label: Running, field: bogus}]\n' });
+  const good = pipelineCheck('checks', data);
   assert.equal(good.ok, true);
   assert.match(good.text, /\nwarning: check "pods" reads status source "pods-src": pipeline_start refuses the spec unless that status source is approved and enabled for the workspace that starts it, and its idPattern accepts the id; with \{\{ref\}\} the check starts once the item has a REF/);
-  const bad = pipelineCheck('badchecks', notes);
+  const bad = pipelineCheck('badchecks', data);
   assert.equal(bad.ok, false);
   assert.match(bad.text, /badchecks\.yaml:\d+:\d+: checks\.pods\.columns\.0\.field: must be state/);
 });
@@ -285,26 +292,26 @@ test('a spec with checks passes pipelineCheck with a warning per check, and an i
 // ---- format version ----
 import { withFormats, TABLE2 } from '../formats-env.ts';
 test('pipeline-check prints the format version line; an older spec warns with the changes and exits ok, a newer one fails', () => {
-  const notes = mkdtempSync(join(tmpdir(), 'jarvis-fv-'));
-  mkdirSync(join(notes, 'pipelines'));
+  const data = mkdtempSync(join(tmpdir(), 'jarvis-fv-'));
+  mkdirSync(join(data, 'pipelines'));
   const body = (v: string) => `pipeline: p\n${v}source: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: x\n    on: {verified: done}\n`;
-  const put = (n: string, t: string) => writeFileSync(join(notes, 'pipelines', `${n}.yaml`), t);
+  const put = (n: string, t: string) => writeFileSync(join(data, 'pipelines', `${n}.yaml`), t);
   put('cur', body('version: 1\n')); put('nov', body('')); put('v2', body('version: 2\n'));
-  assert.match(pipelineCheck('cur', notes).text, /^OK p: .*\nformat version 1 \(current 1\)$/);
-  assert.match(pipelineCheck('v2', notes).text, /^\S+:2:1: version: pipeline spec is version 2, this Jarvis knows up to 1/);
-  assert.equal(pipelineCheck('v2', notes).ok, false);
+  assert.match(pipelineCheck('cur', data).text, /^OK p: .*\nformat version 1 \(current 1\)$/);
+  assert.match(pipelineCheck('v2', data).text, /^\S+:2:1: version: pipeline spec is version 2, this Jarvis knows up to 1/);
+  assert.equal(pipelineCheck('v2', data).ok, false);
   withFormats(TABLE2, () => {
-    const r = pipelineCheck('cur', notes);
+    const r = pipelineCheck('cur', data);
     assert.equal(r.ok, true);
     assert.match(r.text, /format version 1 \(current 2\)/);
     assert.match(r.text, /warning: pipeline spec is version 1, Jarvis writes 2\. Changes since:\n {2}version 2: step prompts moved/);
-    assert.match(pipelineCheck('nov', notes).text, /no version field: read as 1; add `version: 1`/);
+    assert.match(pipelineCheck('nov', data).text, /no version field: read as 1; add `version: 1`/);
     put('quoted', body('"version": 1\n')); put('flow', '{pipeline: p, version: 1, source: {kind: counter}, goal: {done: 1}, pool: 1, start: a, steps: {a: {prompt: x, on: {verified: done}}}}');
-    for (const n of ['quoted', 'flow']) assert.doesNotMatch(pipelineCheck(n, notes).text, /no version field/, n); // the key is there, spelled another way
-    assert.equal(pipelineCheck('v2', notes).ok, true);
-    assert.doesNotMatch(pipelineCheck('v2', notes).text, /warning: pipeline spec is version/);
-    assert.match(listSpecs(notes).specs.find((s) => s.name === 'cur')!.outdated ? 'outdated' : '', /outdated/);
-    assert.equal(listSpecs(notes).specs.find((s) => s.name === 'v2')!.outdated, undefined);
+    for (const n of ['quoted', 'flow']) assert.doesNotMatch(pipelineCheck(n, data).text, /no version field/, n); // the key is there, spelled another way
+    assert.equal(pipelineCheck('v2', data).ok, true);
+    assert.doesNotMatch(pipelineCheck('v2', data).text, /warning: pipeline spec is version/);
+    assert.match(listSpecs(data).specs.find((s) => s.name === 'cur')!.outdated ? 'outdated' : '', /outdated/);
+    assert.equal(listSpecs(data).specs.find((s) => s.name === 'v2')!.outdated, undefined);
   });
-  assert.equal(listSpecs(notes).specs.find((s) => s.name === 'v2')!.error?.includes('knows up to 1'), true);
+  assert.equal(listSpecs(data).specs.find((s) => s.name === 'v2')!.error?.includes('knows up to 1'), true);
 });

@@ -37,13 +37,13 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   const b = block(page, 'tix');
   await expect(b).toBeVisible();
   await expect(b.locator('.pn-title')).toHaveText('Pipeline tix');
-  await expect(sum(page, 'tix')).toHaveText('pool 4 · 4 in progress · 4 total'); // every number has its words
+  await expect(sum(page, 'tix')).toHaveText('4 in progress · 4 total'); // every number has its words
   await expect(b.locator('li.pi')).toHaveCount(4);
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't1', verdict: 'verified', agent: agentOf(ws, 't1') })).toContain('t1 a -> done');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(ws, 't2') })).toContain('ESCALATE');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't3', verdict: 'partial', agent: agentOf(ws, 't3') })).toContain('t3 a -> a');
 
-  await expect(sum(page, 'tix')).toHaveText('pool 4 · 2 in progress · 1 needs you · 1 done · 4 total');
+  await expect(sum(page, 'tix')).toHaveText('2 in progress · 1 needs you · 1 done · 4 total');
   // in flight and escalated items only, the escalated one first, no group row
   await expect(b.locator('li.pi')).toHaveCount(3);
   await expect(b.locator('li.pi').evaluateAll((l) => l.map((x) => (x as HTMLElement).dataset.item))).resolves.toEqual(['t2', 't3', 't4']);
@@ -52,10 +52,10 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect(t2).toHaveClass(/\bjr\b.*st-waiting/); // a Jobs row with the amber bar of a waiting job
   await expect(t2.locator('.pneed')).toHaveText('step a verdict failed: no transition');
   await expect(t2.locator('.pst')).toHaveText('needs you');
-  // no ticket (no link, the title does not lead with the id): the title is the main text and there is no dim title
+  // the id sits mid-title (no link): the ticket cell carries it, the title stays whole in the Title column, not dim
   const t4 = line(page, 'tix', 't4');
-  await expect(t4.locator('.ptk')).toHaveText('Update docs');
-  await expect(t4.locator('.pt')).toHaveText('');
+  await expect(t4.locator('.ptk')).toHaveText('t4');
+  await expect(t4.locator('.pt')).toHaveText('Update docs for t4');
   await expect(t4.locator('.pst')).toHaveText('a');
   await expect(t4.locator('.prt')).toHaveCount(0); // the first attempt is not named
   await expect(t4.locator('.pa')).toHaveText(agentOf(ws, 't4')); // the id only, no label
@@ -105,10 +105,11 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   const p = (await panelsOf(page, ws)).find((x) => x.panelId === 'pipeline:tix')!;
   expect(p).toMatchObject({ kind: 'pipeline', title: 'Pipeline tix', badge: { text: '◐1', level: 'warn' } });
   expect(p.data.items.map((i: any) => i.id)).toEqual(['t2', 't3', 't4']);
-  // the section folds like Jobs and Open items
+  // the section folds like Jobs and Open items: the whole head title is the fold toggle, the Pipelines button opens the dialog
   await block(page, 'tix').locator('.pn-tog').click();
   await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
   await block(page, 'tix').locator('.pn-tog').click();
+  await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true');
   // the agent link opens that agent
   await line(page, 'tix', 't4').locator('.pa').click();
   await expect(page.locator('#ptitle')).toContainText(agentOf(ws, 't4'));
@@ -149,7 +150,7 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   await expect(jobsBlock(page).getByRole('tab')).toHaveCount(0);
   await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running');
-  await expect(sum(page, 'cnt')).toHaveText('pool 2 · 2 in progress · goal 4');
+  await expect(sum(page, 'cnt')).toHaveText('2 in progress · goal 4');
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'jobs')!.badge)).toMatchObject({ text: '▶1' });
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'pipeline:cnt')!.badge)).toMatchObject({ text: '▶2' });
   // the snapshot keeps the parent of the watched run
@@ -241,7 +242,7 @@ test('finished items are counted as done and skipped, in the header and in the g
   await adv('t1', { verdict: 'verified' });
   await adv('t2', { verdict: 'failed' });
   await call('pipeline_advance', { pipeline: 'tix', item: 't2', resolve: 'skip' });
-  await expect(sum(page, 'tix')).toHaveText('pool 4 · 2 in progress · 1 done · 1 skipped · 4 total');
+  await expect(sum(page, 'tix')).toHaveText('2 in progress · 1 done · 1 skipped · 4 total');
   await expect(block(page, 'tix').locator('button.pd')).toHaveText('▸ 2 finished (1 done, 1 skipped)');
 });
 
@@ -250,12 +251,12 @@ test('several pipelines are several sections, folded until opened', async ({ pag
   await open(page, name);
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('tix', TIX) });
-  await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true'); // one pipeline: open
+  await expect(block(page, 'tix').locator('.pn-chev')).toHaveAttribute('aria-expanded', 'true'); // one pipeline: open
   await call('pipeline_start', { spec: specFile('tix', TIX) }); // the same name again starts tix-2
   await expect(block(page, 'tix-2')).toBeVisible();
-  for (const pid of ['tix', 'tix-2']) await expect(block(page, pid).locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
-  await expect(sum(page, 'tix-2')).toHaveText('pool 4 · 4 in progress · 4 total');
-  await block(page, 'tix-2').locator('.pn-tog').click();
+  for (const pid of ['tix', 'tix-2']) await expect(block(page, pid).locator('.pn-chev')).toHaveAttribute('aria-expanded', 'false');
+  await expect(sum(page, 'tix-2')).toHaveText('4 in progress · 4 total');
+  await block(page, 'tix-2').locator('.pn-chev').click();
   await expect(block(page, 'tix-2').locator('li.pi')).toHaveCount(4);
 });
 

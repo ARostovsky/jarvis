@@ -1,5 +1,6 @@
 pipeline: migrate
 version: 1
+description: "Migrate each listed module, watch its CI, fix failures, review"
 source:
   kind: list
   items:

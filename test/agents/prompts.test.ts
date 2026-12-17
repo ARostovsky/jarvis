@@ -119,11 +119,12 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
 
-test('the arbiter prompt gives the path of the pipeline-authoring skill, which exists', async () => {
+test('the arbiter prompt gives the path of the pipeline-authoring skill, which exists, but only with a notes folder', async () => {
   const { pipelinePrompt } = await import('../../src/pipeline/pipeline-wiring.ts');
   const path = join(import.meta.dirname, '..', '..', 'templates', 'pipelines', 'SKILL.md');
   assert.ok(pipelinePrompt('/n').includes(`Read and follow ${path}.`), path);
-  assert.ok(!pipelinePrompt().includes('SKILL.md'), 'no notes folder: nowhere to write a spec');
+  assert.ok(!pipelinePrompt().includes('SKILL.md'), 'a workspace without a notes folder gets no skill path');
+  assert.ok(!pipelinePrompt().includes('To suggest or write a pipeline'), 'a workspace without a notes folder gets no spec-writing instructions');
   assert.ok(pipelinePrompt('/n').split(/(?<=\.) /).length <= 7);
   assert.match(readFileSync(path, 'utf8'), /^---\nname: pipeline\n/);
   assert.match(readFileSync(join(SKILLS_PLUGIN.path, 'skills', 'pipeline', 'SKILL.md'), 'utf8'), /Read and follow `<jarvis repo>\/templates\/pipelines\/SKILL\.md`/);

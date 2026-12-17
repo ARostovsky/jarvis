@@ -1,4 +1,4 @@
-// Test config files: runners.json and metric-collectors.json, both with low limits (a spec polls every second) and the sources folder of the test. Plain node, no Playwright import: test/setup-env.ts uses it too.
+// Test config files: runners.json, metric-collectors.json and pipelines.json, the first two with low limits (a spec polls every second) and the sources folder of the test. Plain node, no Playwright import: test/setup-env.ts uses it too.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -33,4 +33,16 @@ export function writeCollectorConfig(dataHome: string, sourcesDir: string, over:
 export function writeServerConfigs(dataHome: string) {
   writeRunnersConfig(dataHome, join(dataHome, 'runner-sources'));
   writeCollectorConfig(dataHome, join(dataHome, 'collector-sources'));
+}
+
+export const testPipelinesConfig = (over: Over = {}) => ({
+  version: 1, enabled: true,
+  ...over,
+  limits: { maxPool: 50, ...over.limits },
+});
+// Writes <dataHome>/jarvis/pipelines.json. A server without one creates it from templates/pipelines/pipelines.example.json, with the same values.
+export function writePipelinesConfig(dataHome: string, over: Over = {}) {
+  const dir = join(dataHome, 'jarvis');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'pipelines.json'), JSON.stringify(testPipelinesConfig(over), null, 2));
 }

@@ -1,5 +1,6 @@
 pipeline: bench
 version: 1
+description: "Repeat one detached task: launch, wait on the status source, collect, diagnose failures"
 source: {kind: counter, title: "bench {{n}}"}
 goal: {done: 50}
 pool: 8

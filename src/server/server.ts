@@ -13,11 +13,13 @@ import { startTelegram } from '../telegram/telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
 import { initRunnersConfig } from '../runners/runners-config.ts';
 import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
+import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, getMetricsUi, setMetricsUi, listRunners, cancelRunner, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
+initPipelinesConfig(); // the same for a must-have fault in pipelines.json
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // GETs that read local data (files, screenshots): a foreign page can embed them as <img>/<iframe> and learn from onload/size what exists. Only our own page may read them.
@@ -114,7 +116,12 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/metric-collectors/approve': (b) => approveMetricCollector(String(b.name), String(b.hash)),
   '/api/metric-collectors/reject': (b) => rejectMetricCollector(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/runners/cancel': (b) => cancelRunner(b.ws, b.source, b.runnerId),
-  '/panels/action': ({ ws: id, panelId, action, ...args }) => ws(id).panels.runAction(String(panelId), String(action), args),
+  '/panels/action': ({ ws: id, panelId, action, ...args }) => {
+    const p = String(panelId);
+    // The pipeline panel's controls live under /api/pipelines now; a stale UI gets a loud 404, not a silent no-op.
+    if (p.startsWith('pipeline:')) throw Object.assign(new Error(`pipeline actions moved to /api/pipelines (panel ${p})`), { status: 404 });
+    return ws(id).panels.runAction(p, String(action), args);
+  },
   '/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
 };
 
@@ -126,6 +133,19 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
 };
+
+// The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.
+function pipelinePost(pathname: string): ((b: any) => unknown) | undefined {
+  if (pathname === '/api/pipelines/start') return (b) => pipelineStart(b.ws, b.spec);
+  const m = /^\/api\/pipelines\/([^/]+)\/(pause|resume|pool|resolve|next)$/.exec(pathname);
+  if (!m) return undefined;
+  const [, pid, action] = m;
+  if (action === 'pause') return (b) => pipelinePause(b.ws, pid, b.reason);
+  if (action === 'resume') return (b) => pipelineResume(b.ws, pid);
+  if (action === 'pool') return (b) => (b.auto ? pipelinePoolAuto(b.ws, pid) : pipelineSetPool(b.ws, pid, b.value));
+  if (action === 'resolve') return (b) => pipelineResolve(b.ws, pid, b);
+  return (b) => pipelineNext(b.ws, pid);
+}
 
 // Voice errors carry their own status (409 busy, 500 no pw-record); anything else is a 400.
 const statusOf = (e: unknown) => { const s = (e as any)?.status; return Number.isInteger(s) && s >= 400 && s < 600 ? s : 400; };
@@ -176,6 +196,10 @@ createServer(async (req, res) => {
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/runners') {
     try { const out = JSON.stringify(listRunners(url.searchParams.get('ws'))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/pipelines') {
+    // The spec catalog and the running pipelines of one workspace, for the pipeline panel and the Pipelines dialog.
+    try { const out = JSON.stringify(pipelineOverview(url.searchParams.get('ws'))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/runner-sources/screenshot') {
     if (!ownPage(req)) return void res.writeHead(404).end();
@@ -233,14 +257,15 @@ createServer(async (req, res) => {
     w.bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 30_000); // clients such as the Telegram bridge (fetch) drop a stream that is silent for 300 s
     req.on('close', () => { w.bus.off('event', send); clearInterval(ping); });
-  } else if ((req.method === 'POST' && commands[url.pathname]) || (req.method === 'PATCH' && patches[url.pathname])) {
+  } else if ((req.method === 'POST' && (commands[url.pathname] || pipelinePost(url.pathname))) || (req.method === 'PATCH' && patches[url.pathname])) {
     // Any website can POST to localhost; agents run tools, so only accept our own page.
     if (!ORIGINS.has(req.headers.origin ?? '') || req.headers['content-type'] !== 'application/json') {
       res.writeHead(403).end();
       return;
     }
     try {
-      const out = await (req.method === 'PATCH' ? patches : commands)[url.pathname](await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
+      const route = req.method === 'PATCH' ? patches[url.pathname] : pipelinePost(url.pathname) ?? commands[url.pathname];
+      const out = await route(await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
       if (out === undefined) res.writeHead(204).end();
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) {

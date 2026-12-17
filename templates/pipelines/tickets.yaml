@@ -1,5 +1,6 @@
 pipeline: tickets
 version: 1
+description: "Work each open ticket from the tracker: plan, code, review, test"
 source:
   kind: agent
   agent: {name: intake, model: haiku, effort: low}

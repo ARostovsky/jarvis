@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, events, post, say, tmp, uniq } from '../helpers.ts';
+import { test, expect, createWs, events, post, say, tmp, uniq, DATA } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
 const SPEC = `pipeline: demo
@@ -177,29 +177,32 @@ test('pipeline_start warns when another workspace with the same notes folder wor
   expect(await call(wc)('pipeline_start', { spec: file })).not.toContain('warning'); // another notes folder
 });
 
-// A notes folder with pipelines/<name>.yaml.
-const catalog = (name: string, text: string) => { const notes = tmp('pipenotes'); mkdirSync(join(notes, 'pipelines')); writeFileSync(join(notes, 'pipelines', `${name}.yaml`), text); return notes; };
+// The spec catalog of a workspace: <data>/workspaces/<ws>/pipelines/<name>.yaml.
+const catalog = (ws: string, name: string, text: string) => { const dir = join(DATA, 'workspaces', ws, 'pipelines'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${name}.yaml`), text); return dir; };
 const DESCRIBED = SPEC.replace('version: 1', 'version: 1\ndescription: Two steps over three items');
 
-test('the catalog: start by name, list, an edit shows as changed and applies only with reload', async ({ page }) => {
-  const notes = catalog('demo', DESCRIBED), file = join(notes, 'pipelines', 'demo.yaml');
-  const ws = await createWs(page, uniq('pipecat'), { notes });
+test('the catalog: start by name, list, and an edit of the file applies on its own', async ({ page }) => {
+  const ws = await createWs(page, uniq('pipecat'));
+  const dir = catalog(ws, 'demo', DESCRIBED), file = join(dir, 'demo.yaml');
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
   expect(await call('pipeline_list', {})).toBe('demo: valid, 2 steps, source list, goal all, pool 2 | Two steps over three items');
+  const cat = await (await page.request.get(`/api/pipelines?ws=${ws}`)).json();
+  expect(cat.specs).toEqual([{ name: 'demo', file, description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 1 }]);
+  expect(cat.pipelines).toEqual([]);
   expect(await call('pipeline_start', { spec: 'demo' })).toContain('started demo');
+  const api = await (await page.request.get(`/api/pipelines?ws=${ws}`)).json();
+  expect(api.pipelines).toEqual([{ pid: 'demo', name: 'demo', paused: false, pool: 2, escalateTo: 'arbiter', counts: { done: 0, skipped: 0, escalated: 0, inFlight: 2, n: 2 }, escalated: [] }]);
   expect(named(events(ws), 'wa')).toHaveLength(2);
   expect(await call('pipeline_list', {})).toContain(', running here: demo |');
-  expect(await call('pipeline_status', { pid: 'demo' })).not.toContain('file changed since start');
+  expect(await call('pipeline_status', { pid: 'demo' })).not.toContain('file changed');
   writeFileSync(file, DESCRIBED.replace('say step b {{item.id}}', 'say step b2 {{item.id}}').replace('pool: 2', 'pool: 3'));
-  expect(await call('pipeline_status', { pid: 'demo' })).toContain(`file changed since start: ${file}`);
-  const said = (item: string) => events(ws).some((e) => e.type === 'text' && e.agentId === itemAgent(events(ws), item) && e.text.includes(`step ${item === 'i1' ? 'b' : 'b2'} "${item}"`));
+  const said = (item: string, prompt: string) => events(ws).some((e) => e.type === 'text' && e.agentId === itemAgent(events(ws), item) && e.text.includes(`step ${prompt} "${item}"`));
   await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: itemAgent(events(ws), 'i1') });
-  await expect.poll(() => said('i1')).toBe(true); // the old prompt: the running pipeline keeps its steps
-  expect(await call('pipeline_status', { pid: 'demo' })).toContain('in progress 2');
-  expect(await call('pipeline_start', { pid: 'demo', reload: true })).toContain('reloaded demo');
-  expect(await call('pipeline_status', { pid: 'demo' })).not.toContain('file changed since start');
+  await expect.poll(() => said('i1', 'b') || said('i1', 'b2')).toBe(true); // the snapshot as it was when i1 moved
+  await expect.poll(() => events(ws).filter((e) => e.type === 'pipeline_reloaded').length, { timeout: 15000 }).toBe(1); // the drift tick applies the file
+  expect(await call('pipeline_status', { pid: 'demo' })).not.toContain('file changed');
   await call('pipeline_advance', { pipeline: 'demo', item: 'i2', verdict: 'verified', agent: itemAgent(events(ws), 'i2') });
-  await expect.poll(() => said('i2')).toBe(true); // the new prompt after the reload
+  await expect.poll(() => said('i2', 'b2')).toBe(true); // the new prompt after the auto-reload
   expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(1);
   // the same file started twice in one workspace: separate counters
   expect(await call('pipeline_start', { spec: 'demo' })).toContain('started demo-2');
@@ -208,12 +211,12 @@ test('the catalog: start by name, list, an edit shows as changed and applies onl
   expect(await call('pipeline_start', { spec: '../demo' })).toContain('must be an absolute path');
 });
 
-test('a spec name with no notes folder is a tool error with the way out', async ({ page }) => {
+test('a spec name with no catalog in the workspace data folder is a tool error with the way out', async ({ page }) => {
   const ws = await createWs(page, uniq('pipenonotes'));
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
-  expect(await call('pipeline_start', { spec: 'demo' })).toContain('no notes folder for this workspace: pass an absolute path, or set a notes folder in the tab menu');
-  expect(await call('pipeline_list', {})).toContain('no notes folder for this workspace');
-  expect(await call('pipeline_start', { spec: specFile() })).toContain('started demo'); // an absolute path needs none
+  expect(await call('pipeline_start', { spec: 'demo' })).toContain(`no such file or directory, open '${join(DATA, 'workspaces', ws, 'pipelines', 'demo.yaml')}'`);
+  expect(await call('pipeline_list', {})).toContain('no specs in');
+  expect(await call('pipeline_start', { spec: specFile() })).toContain('started demo'); // an absolute path needs no catalog
 });
 
 // A restart needs a server of its own.
@@ -292,11 +295,15 @@ test.describe('restart', () => {
     expect(notes()).toHaveLength(1);
   });
 
-  test('two workspaces on one notes folder run the same file with separate counters, also after a restart', async ({ page }) => {
+  test('two workspaces run the same spec name with separate counters, also after a restart', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const notes = catalog('demo', DESCRIBED);
-    const mk = async () => { const ws = (await (await post('/workspaces', { name: uniq('pipetwo'), notes })).json()).id as string; return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) }; };
+    const mk = async () => {
+      const ws = (await (await post('/workspaces', { name: uniq('pipetwo') })).json()).id as string;
+      const dir = join(data, 'jarvis', 'workspaces', ws, 'pipelines'); // this server's own data folder, not the Playwright one
+      mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'demo.yaml'), DESCRIBED);
+      return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) };
+    };
     const a = await mk(), b = await mk();
     const callA = caller((...l) => post('/say', { ws: a.ws, text: l.join('\n') }), a.log), callB = caller((...l) => post('/say', { ws: b.ws, text: l.join('\n') }), b.log);
     await callA('pipeline_start', { spec: 'demo' });

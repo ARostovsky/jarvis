@@ -37,6 +37,7 @@
   --cyan-a42: rgba(79, 216, 255, .42);
   --black-a60: rgba(0, 0, 0, .6);
   --rec-a12: rgba(255, 77, 77, .12);
+  --amber-a12: rgba(255, 181, 71, .12);
 
   /* surfaces and rules */
   --panel: rgba(6, 20, 32, .88);

@@ -11,7 +11,7 @@ import type { MetricManifest } from './metric-collector-manifest.ts';
 import type { Registry, SourceInfo } from '../runners/runner-sources.ts';
 import { metricCollectorsOn as on } from './metric-collectors-wiring.ts';
 import { getCollectorConfig, retentionMs } from './metric-collectors-config.ts';
-import { parseMetrics, type Metric } from './metric-collector-output.ts';
+import { parseMetrics, type Metric, type MetricState } from './metric-collector-output.ts';
 import { appendSample, downsample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metric-collector-store.ts';
 
 export const RELIST_MS = 60_000; // how long the hub trusts its list of collector folders (listing hashes every folder)
@@ -130,6 +130,8 @@ export type SourceView = {
   restored?: boolean; // the values come from the sample log: not polled since the start, labels are the ids
 };
 // The part of the panels seam the sink uses (src/panels/panels.ts; no import, so this module knows no panel code).
+// The verdict of a collector: the worst state of its metrics (bad over warn over ok; a metric without a state counts as ok). Pool autoscale (src/pipeline) reads it through a wiring dep; this module imports no pipeline code.
+export const worstState = (metrics: { state?: MetricState }[]): MetricState => metrics.some((m) => m.state === 'bad') ? 'bad' : metrics.some((m) => m.state === 'warn') ? 'warn' : 'ok';
 export type PanelsLike = {
   setPanel: (p: { panelId: string; kind: string; title: string; data: unknown; badge?: { text: string; level: 'active' | 'ok' | 'warn' | 'error' } }, logData: unknown) => void;
   removePanel: (id: string, o?: { persist?: boolean }) => void;

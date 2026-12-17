@@ -3,17 +3,16 @@ import { once } from 'node:events';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import type { Locator } from '@playwright/test';
 import { test, expect, createWs, events, open, panelsOf, post, tmp, uniq, archivePolling, type Page } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
-// Pause, Resume and the pool stepper in the head of a pipeline panel: panel actions, no turn for the arbiter.
-const SPEC = (pool: number) => `pipeline: ctl
+// Pause, Resume and the pool stepper in the head of a pipeline panel: /api/pipelines routes, no turn for the arbiter.
+const SPEC = (pool: number, extra = '') => `pipeline: ctl
 version: 1
 source: {kind: list, items: [{id: c1, title: One}, {id: c2, title: Two}, {id: c3, title: Three}, {id: c4, title: Four}, {id: c5, title: Five}]}
 goal: {done: all}
-pool: ${pool}
+pool: ${pool}${extra}
 start: a
 steps:
   a:
@@ -23,16 +22,13 @@ steps:
     on: {verified: done, failed: escalate}
 `;
 const data = async (page: Page, ws: string) => (await panelsOf(page, ws)).find((p) => p.panelId === 'pipeline:ctl')?.data;
-const act = (page: Page, ws: string, action: string, args: object = {}) => post(page, '/panels/action', { ws, panelId: 'pipeline:ctl', action, ...args });
+const act = (page: Page, ws: string, action: string, args: object = {}) => post(page, `/api/pipelines/ctl/${action}`, { ws, ...args });
 const arbiterTexts = (ws: string) => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').length;
 const running = (page: Page) => block(page, 'ctl').locator('li.pi[data-state="running"]');
 
-// Reload asks twice: the first click arms it, a second one after the double-click guard (300 ms) fires it.
-const confirm = async (page: Page, btn: Locator) => { await btn.click(); await expect(btn).toHaveText('Confirm?'); await page.waitForTimeout(350); await btn.click(); };
-
 test.afterEach(({ page }) => archivePolling(page));
 
-test('panel actions: pause, resume and pool change the panel data, refuse a bad value or state, and never wake the arbiter', async ({ page }) => {
+test('the /api/pipelines routes: pause, resume and pool change the panel data, refuse a bad value or state, and never wake the arbiter; the old panel actions answer 404', async ({ page }) => {
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
@@ -42,11 +38,13 @@ test('panel actions: pause, resume and pool change the panel data, refuse a bad 
   expect((await act(page, ws, 'pause')).status()).toBe(200);
   expect((await data(page, ws)).status).toBe('paused');
   expect((await act(page, ws, 'pause')).status()).toBe(409);
-  expect((await act(page, ws, 'pool', { pool: 3 })).status()).toBe(200);
+  expect((await act(page, ws, 'pool', { value: 3 })).status()).toBe(200);
   expect((await data(page, ws)).pool).toBe(3);
   expect(events(ws).filter((e) => e.type === 'pipeline_item_added')).toHaveLength(2); // paused: the bigger pool starts nothing
-  for (const bad of [0, 51, 2.5, '3', null]) expect((await act(page, ws, 'pool', { pool: bad })).status(), String(bad)).toBe(400);
-  expect((await act(page, ws, 'bogus')).status()).toBe(400);
+  for (const bad of [0, 51, 2.5, '3', null]) expect((await act(page, ws, 'pool', { value: bad })).status(), String(bad)).toBe(400);
+  expect((await act(page, ws, 'bogus')).status()).toBe(404); // no such route
+  expect((await act(page, ws, 'reload')).status()).toBe(404); // the reload route is gone: the drift tick applies spec changes
+  for (const a of ['pause', 'resume', 'pool', 'reload']) expect((await post(page, '/panels/action', { ws, panelId: 'pipeline:ctl', action: a })).status(), a).toBe(404); // the panel actions moved
   expect((await act(page, ws, 'resume')).status()).toBe(200);
   expect((await data(page, ws)).status).toBe('running');
   expect((await act(page, ws, 'resume')).status()).toBe(409);
@@ -55,7 +53,7 @@ test('panel actions: pause, resume and pool change the panel data, refuse a bad 
   expect(events(ws).slice(log).filter((e) => e.type === 'user' || e.type === 'message')).toEqual([]);
   expect(await call('pipeline_stop', { pid: 'ctl' })).toContain('stopped ctl');
   expect((await act(page, ws, 'pause')).status()).toBe(409);
-  expect((await act(page, ws, 'pool', { pool: 2 })).status()).toBe(409);
+  expect((await act(page, ws, 'pool', { value: 2 })).status()).toBe(409);
 });
 
 test('the controls: Pause holds the line, Resume continues, the stepper grows and shrinks the pool and stops at 1 and 50', async ({ page }) => {
@@ -64,7 +62,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('ctl', SPEC(2)) });
   const b = block(page, 'ctl'), sum = b.locator('.pn-sum'), pause = b.getByRole('button', { name: 'Pause pipeline ctl' });
-  await expect(sum).toHaveText('pool 2 · 2 in progress · 3 queued · 5 total');
+  await expect(sum).toHaveText('2 in progress · 3 queued · 5 total');
   await expect(b.locator('.pn-step-n')).toHaveText('2');
   await expect(b).toHaveAttribute('data-status', 'running');
   // keyboard: Tab to Pause, Enter pauses and the focus stays on the toggle button
@@ -73,7 +71,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(b).toHaveAttribute('data-status', 'paused');
   const resume = b.getByRole('button', { name: 'Resume pipeline ctl' });
   await expect(resume).toBeFocused();
-  await expect(sum).toHaveText('paused · pool 2 · 2 in progress · 3 queued · 5 total');
+  await expect(sum).toHaveText('paused · 2 in progress · 3 queued · 5 total');
   await expect(sum.locator('.sc-open')).toHaveText('paused');
   // an item ends while paused: no new item starts, the other agent keeps running
   await call('pipeline_advance', { pipeline: 'ctl', item: 'c1', verdict: 'verified', agent: agentOf(ws, 'c1') });
@@ -105,7 +103,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(num).toHaveText('1');
   await expect(down).toBeDisabled();
   await expect(down).toHaveAttribute('title', 'At the minimum (1)');
-  await expect(sum).toContainText('pool 1 (draining)');
+  await expect(sum).not.toContainText('pool'); // the stepper carries the value, the summary does not
   await expect(b.locator('.pn-step')).toHaveAttribute('title', /4 running now, draining to 1/);
   await applied();
   await expect(running(page)).toHaveCount(4);
@@ -117,14 +115,14 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await applied();
   expect(poolEvents()).toEqual([3, 6, 1]);
   // the maximum
-  await act(page, ws, 'pool', { pool: 50 });
+  await act(page, ws, 'pool', { value: 50 });
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toHaveAttribute('title', 'At the maximum (50)');
-  // folded: Pause stays, the stepper goes, the summary keeps the pool
+  // folded: Pause stays, the stepper goes, the summary carries no pool chip
   await b.locator('.pn-tog').click();
   await expect(b.locator('.pn-step')).toHaveCount(0);
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeVisible();
-  await expect(sum).toContainText('pool 50');
+  await expect(sum).not.toContainText('pool');
   await b.locator('.pn-tog').click();
   // ended: no controls, no pool in the summary
   await call('pipeline_stop', { pid: 'ctl' });
@@ -134,108 +132,64 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(sum).not.toContainText('pool');
 });
 
-test('Reload reads the spec file again like the arbiter does, says so when nothing changed, and goes away when the pipeline ends', async ({ page }) => {
+test('auto-reload applies a changed spec file within one tick, logs pipeline_reloaded with reason auto and wakes no arbiter', async ({ page }) => {
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
   const file = specFile('ctl', SPEC(2));
   await caller(page, ws)('pipeline_start', { spec: file });
-  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
-  await expect(btn).toBeEnabled();
-  const texts = arbiterTexts(ws);
-  await confirm(page, btn);
-  await expect(page.locator('#note')).toContainText('nothing to reload');
-  expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(0);
+  const b = block(page, 'ctl');
+  await expect(b.locator('[data-fk="b:reload"]')).toHaveCount(0); // the Reload button is gone
+  const texts = arbiterTexts(ws), reloaded = () => events(ws).filter((e) => e.type === 'pipeline_reloaded');
+  await page.waitForTimeout(6000); // one drift tick over an unchanged file
+  expect(reloaded()).toHaveLength(0);
   writeFileSync(file, SPEC(3));
-  await confirm(page, btn);
-  await expect(page.locator('#note')).toContainText('reloaded ctl from'); // the server text, whatever it says
+  await expect.poll(() => reloaded().map((e) => (e as { reason?: string }).reason), { timeout: 15000 }).toEqual(['auto']);
   await expect.poll(async () => (await data(page, ws)).pool).toBe(3);
-  expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(1);
   expect(arbiterTexts(ws)).toBe(texts); // no turn
-  await expect(btn).toBeEnabled();
   await b.getByRole('button', { name: 'Pause pipeline ctl' }).click();
   await expect(b).toHaveAttribute('data-status', 'paused');
-  await expect(btn).toBeEnabled(); // a paused pipeline reloads too
+  writeFileSync(file, SPEC(2));
+  await expect.poll(() => reloaded().length, { timeout: 15000 }).toBe(2); // a paused pipeline reloads too
+  expect(arbiterTexts(ws)).toBe(texts);
   await caller(page, ws)('pipeline_stop', { pid: 'ctl' });
-  await expect(btn).toHaveCount(0);
+  await expect(b).toHaveAttribute('data-status', 'stopped');
 });
 
-test('Reload asks twice: the first click only arms it, a double click does not fire, the armed button reverts after a while, on Escape and on leaving, the second click reloads', async ({ page }) => {
-  await page.clock.install(); // the arm window (3 s) and the double-click guard run on the page clock, so no assertion races real time
+test('auto-reload keeps the old snapshot for an invalid file, shows the drift note and applies the fixed file', async ({ page }) => {
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
-  const file = specFile('ctl', SPEC(2));
-  await caller(page, ws)('pipeline_start', { spec: file });
-  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
-  const reqs: string[] = [];
-  page.on('request', (r) => { if (r.url().endsWith('/panels/action')) reqs.push(r.postData() ?? ''); });
-  const reloads = () => reqs.filter((r) => r.includes('"reload"')).length;
+  const call = caller(page, ws), file = specFile('ctl', SPEC(2));
+  await call('pipeline_start', { spec: file });
+  writeFileSync(file, 'pipeline: [');
+  await expect.poll(async () => String(await call('pipeline_status', { pid: 'ctl' })), { timeout: 15000 }).toContain('file changed but is invalid, running the old snapshot');
+  expect(events(ws).filter((e) => e.type === 'pipeline_reloaded')).toHaveLength(0);
+  expect((await data(page, ws)).pool).toBe(2); // the running snapshot stays
   writeFileSync(file, SPEC(3));
-  const width = async () => (await btn.boundingBox())!.width;
-  const idle = await width();
-  await expect(btn).toHaveText('Reload');
-  await page.clock.pauseAt(new Date(Date.now() + 60_000)); // time stands still until the test moves it
-  await btn.dblclick(); // arms, and the second click is inside the guard
-  await expect(btn).toHaveText('Confirm?');
-  await expect(btn).toHaveAttribute('aria-label', 'Confirm reload of the spec of pipeline ctl');
-  expect(await width()).toBe(idle); // the head does not move
-  expect(reloads()).toBe(0); // the first click sends nothing
-  await act(page, ws, 'pool', { pool: 3 }); // an update redraws the panel: the button stays armed
+  await expect.poll(() => events(ws).filter((e) => e.type === 'pipeline_reloaded').length, { timeout: 15000 }).toBe(1);
   await expect.poll(async () => (await data(page, ws)).pool).toBe(3);
-  await page.clock.runFor(100); // lets the redraw timer fire; far from the 3 s window
-  await expect(b.locator('.pn-step-n')).toHaveText('3');
-  await expect(btn).toHaveText('Confirm?');
-  await page.clock.runFor(3000); // reverts by itself
-  await expect(btn).toHaveText('Reload');
-  expect(reloads()).toBe(0);
-  await btn.click();
-  await expect(btn).toHaveText('Confirm?');
-  await btn.press('Escape');
-  await page.clock.runFor(10); // the redraw timer
-  await expect(btn).toHaveText('Reload');
-  await btn.click();
-  await expect(btn).toHaveText('Confirm?');
-  await page.mouse.move(0, 0);
-  await page.clock.runFor(10);
-  await expect(btn).toHaveText('Reload');
-  expect(reloads()).toBe(0);
-  await btn.click();
-  await expect(btn).toHaveText('Confirm?');
-  await page.clock.runFor(350); // past the guard, inside the window
-  await btn.click();
-  await expect(page.locator('#note')).toContainText('reloaded ctl from');
-  expect(reloads()).toBe(1);
-  await page.clock.runFor(10);
-  await expect(btn).toHaveText('Reload');
 });
 
-test('Reload works on a folded panel', async ({ page }) => {
+test('/api/pipelines/<pid>/next starts the head queue item while running and while paused; an empty queue is a 409', async ({ page }) => {
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
-  const file = specFile('ctl', SPEC(2));
-  await caller(page, ws)('pipeline_start', { spec: file });
-  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
-  await b.locator('.pn-tog').click();
-  await expect(b.locator('.pn-step')).toHaveCount(0);
-  writeFileSync(file, SPEC(3));
-  await confirm(page, btn);
-  await expect(page.locator('#note')).toContainText('reloaded ctl from');
-  await expect.poll(() => events(ws).filter((e) => e.type === 'pipeline_reloaded').length).toBe(1);
-});
-
-test('Reload is locked while another request runs', async ({ page }) => {
-  const name = uniq('pipectl'), ws = await createWs(page, name);
-  await open(page, name);
-  await caller(page, ws)('pipeline_start', { spec: specFile('ctl', SPEC(2)) });
-  const b = block(page, 'ctl'), btn = b.locator('[data-fk="b:reload"]');
-  await expect(btn).toBeEnabled();
-  let release = () => {};
-  const gate = new Promise<void>((r) => { release = r; });
-  await page.route('**/panels/action', async (route) => { await gate; await route.fulfill({ status: 409, body: 'pipeline ctl is paused, not running' }); });
-  await b.getByRole('button', { name: 'Pause pipeline ctl' }).click();
-  await expect(btn).toBeDisabled();
-  release();
-  await expect(page.locator('#toast')).toContainText('Could not pause');
-  await expect(btn).toBeEnabled();
+  const call = caller(page, ws);
+  await call('pipeline_start', { spec: specFile('ctl', SPEC(1)) });
+  expect((await act(page, ws, 'next')).status()).toBe(409); // nothing waits yet
+  for (const item of ['c1', 'c2']) await call('pipeline_advance', { pipeline: 'ctl', item, verdict: 'failed', agent: agentOf(ws, item) }); // c1, then the c2 the refill started: both escalated, the cap holds every new item
+  await call('pipeline_advance', { pipeline: 'ctl', item: '@add', new_item: { id: 'x1', title: 'Extra' } }); // so it waits in the queue
+  const r = await act(page, ws, 'next');
+  expect(r.status()).toBe(200);
+  expect(await r.text()).toContain('ok: item x1 of pipeline ctl started');
+  await expect(line(page, 'ctl', 'x1')).toHaveAttribute('data-state', 'running');
+  expect((await act(page, ws, 'next')).status()).toBe(409); // the queue is empty again
+  await act(page, ws, 'pause');
+  await call('pipeline_advance', { pipeline: 'ctl', item: '@add', new_item: { id: 'x2', title: 'Also' } }); // queues while paused
+  await call('pipeline_advance', { pipeline: 'ctl', item: 'x1', verdict: 'verified', agent: agentOf(ws, 'x1') }); // done while paused: the slot frees, the queue is held
+  const p2 = await act(page, ws, 'next');
+  expect(p2.status()).toBe(200);
+  expect(await p2.text()).toContain('ok: item x2 of pipeline ctl started');
+  expect((await data(page, ws)).status).toBe('paused'); // the pipeline stays paused
+  expect((await act(page, ws, 'next')).status()).toBe(409); // the queue is empty again
 });
 
 test('a refused request shows the server text in a toast and leaves the control usable; the buttons are locked while it runs', async ({ page }) => {
@@ -246,7 +200,7 @@ test('a refused request shows the server text in a toast and leaves the control 
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeEnabled();
   let release = () => {};
   const gate = new Promise<void>((r) => { release = r; });
-  await page.route('**/panels/action', async (route) => { await gate; await route.fulfill({ status: 409, body: 'pipeline ctl is paused, not running' }); });
+  await page.route('**/api/pipelines/ctl/pause', async (route) => { await gate; await route.fulfill({ status: 409, body: 'pipeline ctl is paused, not running' }); });
   await b.getByRole('button', { name: 'Pause pipeline ctl' }).click();
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeDisabled();
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
@@ -254,6 +208,29 @@ test('a refused request shows the server text in a toast and leaves the control 
   await expect(page.locator('#toast')).toContainText('Could not pause: 409 pipeline ctl is paused, not running');
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeEnabled();
   await expect(b).toHaveAttribute('data-status', 'running');
+});
+
+test('pool autoscale: the panel data says who owns the pool, a manual set suspends it and {auto: true} hands it back; a spec without the section refuses', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const AUTO = SPEC(1, '\npool_autoscale: {metrics: [load], every: 60, min: 1, max: 3}');
+  expect(await call('pipeline_start', { spec: specFile('ctl', AUTO) })).toContain('started ctl');
+  expect(await data(page, ws)).toMatchObject({ pool: 1, autoscale: 'active' });
+  expect((await act(page, ws, 'pool', { value: 2 })).status()).toBe(200);
+  expect(await data(page, ws)).toMatchObject({ pool: 2, autoscale: 'suspended' });
+  expect(events(ws).filter((e) => e.type === 'pipeline_pool')).toHaveLength(1); // the manual set, no source
+  expect((await act(page, ws, 'pool', { auto: true })).status()).toBe(200);
+  expect(await data(page, ws)).toMatchObject({ pool: 2, autoscale: 'active' });
+  expect(events(ws).filter((e) => e.type === 'pipeline_autoscale')).toHaveLength(1);
+  expect((await act(page, ws, 'pool', { auto: true })).status()).toBe(200); // already auto: nothing to hand back, still ok
+  expect(events(ws).filter((e) => e.type === 'pipeline_autoscale')).toHaveLength(1);
+  await call('pipeline_stop', { pid: 'ctl' });
+  const MANUAL = SPEC(2).replace('pipeline: ctl', 'pipeline: manual');
+  expect(await call('pipeline_start', { spec: specFile('manual', MANUAL) })).toContain('started manual');
+  expect(await (async () => (await panelsOf(page, ws)).find((p) => p.panelId === 'pipeline:manual')?.data)()).not.toHaveProperty('autoscale');
+  expect((await post(page, '/api/pipelines/manual/pool', { ws, auto: true })).status()).toBe(409);
+  await call('pipeline_stop', { pid: 'manual' });
 });
 
 test.describe('restart', () => {
@@ -275,13 +252,13 @@ test.describe('restart', () => {
     const panel = async () => ((await (await fetch(`${URL}/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:ctl')?.data;
     await send('/say', { ws, text: [`tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: specFile('ctl', SPEC(2)) })}`, 'result', `say ${mark}`].join('\n') });
     await expect.poll(panel).toMatchObject({ status: 'running', pool: 2 });
-    expect((await send('/panels/action', { ws, panelId: 'pipeline:ctl', action: 'pool', pool: 3 })).status).toBe(200);
-    expect((await send('/panels/action', { ws, panelId: 'pipeline:ctl', action: 'pause' })).status).toBe(200);
+    expect((await send('/api/pipelines/ctl/pool', { ws, value: 3 })).status).toBe(200);
+    expect((await send('/api/pipelines/ctl/pause', { ws })).status).toBe(200);
     await expect.poll(panel).toMatchObject({ status: 'paused', pool: 3 });
     await stop();
     await start();
     await expect.poll(panel).toMatchObject({ status: 'paused', pool: 3 });
-    expect((await send('/panels/action', { ws, panelId: 'pipeline:ctl', action: 'resume' })).status).toBe(200);
+    expect((await send('/api/pipelines/ctl/resume', { ws })).status).toBe(200);
     await expect.poll(panel).toMatchObject({ status: 'running', pool: 3 });
   });
 });

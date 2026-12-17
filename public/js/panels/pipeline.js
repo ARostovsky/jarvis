@@ -4,28 +4,71 @@ import { wsPost } from '../api.js';
 import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
-import { note, toast } from '../util/toast.js';
+import { toast } from '../util/toast.js';
 
 const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @pipelines:<pid>/<item>
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
 const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
-const ARM_MS = 3000, ARM_GUARD_MS = 300; // Reload asks twice: the first click arms it for ARM_MS, a second click within ARM_GUARD_MS of arming is a double click and is ignored
-const armed = new Map(); // pid -> { at, timer }: Reload waits for its confirming click
-const busy = new Set(); // pipelines with a control request in flight: their controls stay disabled until it answers (the state comes only from the next panel update)
+export const busy = new Set(); // pipelines with a control request in flight: their controls stay disabled until it answers (the state comes only from the next panel update)
+
+// The pool stepper, shared by the panel head and the Pipelines dialog. Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale. A manual value on an autoscaled pipeline turns the block amber (Auto hands it back).
+export function poolStepper(d, lock, redraw) {
+  const pend = pending.get(d.pid);
+  if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
+  const shown = pending.get(d.pid)?.value ?? d.pool;
+  const send = async (pid) => {
+    const p = pending.get(pid), cur = panelMap.get(`pipeline:${pid}`)?.panel.data.pool;
+    if (!p) return;
+    if (p.value === cur) { pending.delete(pid); return redraw(); } // back to the server value: nothing to send
+    p.sent = true;
+    const r = await wsPost(`/api/pipelines/${pid}/pool`, { ws: WS, value: p.value }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+    if (!r.ok) { pending.delete(pid); redraw(); toast(`Could not set the pool: ${r.status ? `${r.status} ` : ''}${r.text}`); }
+    else setTimeout(() => { if (pending.get(pid)?.sent) { pending.delete(pid); redraw(); } }, 3000); // the update did not come: show what the panel has
+  };
+  const step = (label, aria, delta, bound, why) => {
+    const b = h('button', 'pn-step-b', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
+    const atBound = shown === bound; b.disabled = lock || atBound; if (atBound) b.title = why;
+    b.onclick = () => {
+      const p = pending.get(d.pid) ?? {}, value = Math.min(d.poolMax, Math.max(1, (p.value ?? d.pool) + delta));
+      clearTimeout(p.timer);
+      pending.set(d.pid, { value, timer: setTimeout(() => send(d.pid), POOL_DEBOUNCE_MS) });
+      redraw();
+    };
+    return b;
+  };
+  const manual = !!d.autoscale && (d.autoscale === 'suspended' || pending.has(d.pid));
+  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
+  if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
+  else if (d.autoscale) box.title = manual ? 'A manual value suspended autoscale: Auto hands the pool back' : 'Autoscale owns the pool';
+  return box;
+}
+
+// The Auto button of a suspended autoscale: clicks post {auto: true}, autoscale owns the pool again and the button goes. Only a spec with a pool_autoscale section ever shows it.
+export function autoHandback(d, lock, redraw) {
+  if (d.autoscale !== 'suspended') return null;
+  const b = pnBtn('Auto', async () => {
+    busy.add(d.pid); redraw();
+    const r = await wsPost(`/api/pipelines/${d.pid}/pool`, { ws: WS, auto: true }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+    busy.delete(d.pid); redraw();
+    if (!r.ok) toast(`Could not hand the pool back to autoscale: ${r.status ? `${r.status} ` : ''}${r.text}`);
+  }, `Hand the pool of pipeline ${d.pid} back to autoscale`);
+  b.classList.add('pri'); b.disabled = lock;
+  return b;
+}
 
 // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
 export const pipeline = {
   rank: 15,
   summary(d) {
-    const pool = !ended(d) && d.pool > 0 && `pool ${d.pool}${d.status === 'running' && d.inFlight > d.pool ? ' (draining)' : ''}`; // before the counts: a narrow head cuts the end of the summary
-    return [ended(d) ? d.status : d.status === 'paused' && 'paused', pool, d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
+    return [ended(d) ? d.status : d.status === 'paused' && 'paused', d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
       d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split(/[;:]/)[0]].filter(Boolean).join(' · '); // the reason last: a narrow head cuts it first
   },
   deps: (d) => (d.columns?.length ? [...d.items, ...d.finished].flatMap((i) => (i.checks ?? []).map((c) => { const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name); return r && [r.state, r.stale, r.error, r.fields, r.progress, r.costUsd, r.detail, r.step]; })) : undefined), // the cells read the check rows of the jobs panel: a change in what they show redraws this panel (not asOf or changedAt, which move every poll)
   tip: (d, sum) => (d.status === 'paused' && d.note ? `${sum}\n${d.note}` : sum), // the whole reason, also for a folded panel
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
-  // Pause or Resume, and the pool stepper (expanded only). Each request goes through the panel action; errors show as a toast.
+  // Pause or Resume, and the pool stepper (expanded only). Each request goes to /api/pipelines/<pid>/<action>; errors show as a toast.
   buttons(d, status, act, ctx) {
     // A run that started with an older spec format version gets a chip, also once ended; none for a current one.
     const sv = d.specVersion, chip = sv ? [Object.assign(h('span', 'pn-ver', `spec v${sv.started}`), { title: `started with spec version ${sv.started}; current is ${sv.current}; see docs/FORMAT-CHANGES.md` })] : [];
@@ -36,62 +79,17 @@ export const pipeline = {
     const run = async (action, args, what) => {
       const fk = document.activeElement?.dataset?.fk; // a disabled button cannot keep the focus: give it back when the request is answered
       busy.add(d.pid); redraw();
-      const r = await wsPost('/panels/action', { ws: WS, panelId: ctx.panelId, action, ...args }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+      const r = await wsPost(`/api/pipelines/${d.pid}/${action}`, { ws: WS, ...args }).catch((e) => ({ ok: false, status: 0, text: e.message }));
       busy.delete(d.pid); redraw();
       if (fk) setTimeout(() => [...document.querySelectorAll(`#panels [data-panel="${ctx.panelId}"] [data-fk]`)].find((e) => e.dataset.fk === fk)?.focus(), 0);
       if (!r.ok) toast(`Could not ${what}: ${r.status ? `${r.status} ` : ''}${r.text}`);
-      else if (action === 'reload' && 'json' in r && r.json) (r.json.includes('\n') ? toast : note)(r.json); // the server text: one line is plain status (brief note); extra lines are warnings (toast stays until read)
     };
     const verb = paused ? 'Resume' : 'Pause', main = pnBtn(verb, () => run(verb.toLowerCase(), {}, verb.toLowerCase()), `${verb} pipeline ${d.pid}`);
     main.dataset.fk = 'b:toggle'; main.disabled = lock; main.classList.toggle('pri', paused);
-    // Reload reads the spec file again, like pipeline_start {reload}. It asks twice: the first click only arms it.
-    const disarm = () => { const a = armed.get(d.pid); if (!a) return; clearTimeout(a.timer); armed.delete(d.pid); redraw(); };
-    const paint = () => { reload.textContent = 'Confirm?'; reload.classList.add('armed'); reload.setAttribute('aria-label', `Confirm reload of the spec of pipeline ${d.pid}`); reload.title = 'Click again to read the spec file and apply it'; };
-    const onReload = () => {
-      const a = armed.get(d.pid);
-      if (!a) { armed.set(d.pid, { at: Date.now(), timer: setTimeout(disarm, ARM_MS) }); paint(); return; } // in place: a redraw would drop the focus
-      if (Date.now() - a.at < ARM_GUARD_MS) return;
-      clearTimeout(a.timer); armed.delete(d.pid); run('reload', {}, 'reload');
-    };
-    const reload = pnBtn('Reload', onReload, `Reload the spec of pipeline ${d.pid}`);
-    reload.dataset.fk = 'b:reload'; reload.disabled = lock; reload.classList.add('rl');
-    if (armed.has(d.pid) && !lock) paint();
-    else reload.title = lock ? 'Waiting for the server' : 'Read the spec file again and apply it (asks to confirm)';
-    reload.onblur = () => setTimeout(() => { if (reload.isConnected) disarm(); }, 0); // a redraw blurs the old button before it detaches (still connected): only a button that is still there a tick later lost the focus for real
-    reload.onmouseleave = disarm;
-    reload.onkeydown = (e) => {
-      if (e.key === 'Enter' && e.repeat) e.preventDefault(); // holding Enter must not confirm
-      else if (e.key === 'Escape' && armed.has(d.pid)) { e.stopPropagation(); disarm(); }
-    };
-    if (ctx.collapsed) return [...chip, main, reload];
-    // Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale.
-    const pend = pending.get(d.pid);
-    if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
-    const shown = pending.get(d.pid)?.value ?? d.pool;
-    const send = async (pid, panelId) => {
-      const p = pending.get(pid), cur = panelMap.get(panelId)?.panel.data.pool;
-      if (!p) return;
-      if (p.value === cur) { pending.delete(pid); return redraw(); } // back to the server value: nothing to send
-      p.sent = true;
-      const r = await wsPost('/panels/action', { ws: WS, panelId, action: 'pool', pool: p.value }).catch((e) => ({ ok: false, status: 0, text: e.message }));
-      if (!r.ok) { pending.delete(pid); redraw(); toast(`Could not set the pool: ${r.status ? `${r.status} ` : ''}${r.text}`); }
-      else setTimeout(() => { if (pending.get(pid)?.sent) { pending.delete(pid); redraw(); } }, 3000); // the update did not come: show what the panel has
-    };
-    const step = (label, aria, delta, bound, why) => {
-      const b = h('button', 'pn-step-b', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
-      const atBound = shown === bound; b.disabled = lock || atBound; if (atBound) b.title = why;
-      b.onclick = () => {
-        const p = pending.get(d.pid) ?? {}, value = Math.min(d.poolMax, Math.max(1, (p.value ?? d.pool) + delta));
-        clearTimeout(p.timer);
-        pending.set(d.pid, { value, timer: setTimeout(() => send(d.pid, ctx.panelId), POOL_DEBOUNCE_MS) });
-        redraw();
-      };
-      return b;
-    };
-    const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', 'pn-step', h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
-    box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
-    if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
-    return [...chip, main, reload, box];
+    const dlg = pnBtn('Pipelines', () => ui.openPipelines(d.pid), 'Open the Pipelines dialog'); // the header folds like every panel, so the dialog gets its own button
+    if (ctx.collapsed) return [...chip, main, dlg];
+    const auto = autoHandback(d, lock, redraw);
+    return [...chip, main, poolStepper(d, lock, redraw), ...(auto ? [auto] : []), dlg];
   },
   render(el, d, status, act, ctx) {
     if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));
@@ -134,12 +132,19 @@ export const pipeline = {
       for (const col of cols) l2.append(checkCell(i, col) ?? '');
       li.append(l1, l2);
       if (i.reason) li.append(h('div', 'pneed', i.reason));
+      if (i.state === 'escalated' && (i.escTo ?? d.escalateTo) !== 'arbiter') { // this escalation is routed to the user too (an escalate.rules match may differ per item): the answer dialog is one click away
+        const b = h('button', 'pans', 'Answer'); b.type = 'button'; b.dataset.fk = `n:${i.id}`;
+        b.setAttribute('aria-label', 'Answer this escalation');
+        b.title = 'Answer this escalation'; b.onclick = () => ui.escalateItem(d.pid, i.id);
+        li.append(h('div', 'rowbtns', b));
+      }
       return li;
     };
-    if (!d.items.length && !d.finishedCount) { el.append(h('div', 'pn-empty', d.status === 'done' || d.status === 'stopped' ? 'No items.' : 'No items yet. Pipeline is idle.')); return; }
+    if (!d.items.length && !d.finishedCount && !d.queueIds?.length) { el.append(h('div', 'pn-empty', d.status === 'done' || d.status === 'stopped' ? 'No items.' : 'No items yet. Pipeline is idle.')); return; }
     const ul = h('ul', 'pn-list pi-list'); ul.setAttribute('aria-label', `Pipeline ${d.pid}`);
     ul.append(...d.items.map(item)); // the server sends the escalated ones first
     if (ul.children.length) el.append(ul);
+    if (!ended(d) && d.queueIds?.length) el.append(h('div', 'pn-q', `Queue: ${d.queueIds.join(' · ')}`)); // ids in order: what waits to start
     if (d.finishedCount) {
       const open = !!ctx.ui.doneOpen, b = h('button', 'pd', `${open ? '▾' : '▸'} ${d.skipped > 0 ? `${d.finishedCount} finished (${d.done} done, ${d.skipped} skipped)` : `${d.finishedCount} done`}`); b.type = 'button'; b.dataset.fk = 'done'; b.setAttribute('aria-expanded', String(open));
       b.onclick = () => { ctx.setUi({ doneOpen: !open }); ctx.rerender(); };

@@ -1,4 +1,4 @@
-// The pipeline catalog: spec files in <notes>/pipelines/<name>.yaml, found by name or by absolute path. File access only; parsing and validation stay in src/pipeline/pipeline.ts, so `pipeline_start`, `pipeline_list` and `jarvis pipeline-check` all use the same parse().
+// The pipeline catalog: spec files in <workspace data>/pipelines/<name>.yaml, found by name or by absolute path. File access only; parsing and validation stay in src/pipeline/pipeline.ts, so `pipeline_start`, `pipeline_list` and `jarvis pipeline-check` all use the same parse().
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -6,7 +6,7 @@ import { formats, versionNotice } from '../formats.ts';
 import { parse, PipelineSpecError, versionMissing, type Spec } from './pipeline.ts';
 
 export const MAX_SPEC_BYTES = 64 * 1024, MAX_LISTED = 50, SPEC_NAME = /^[a-z0-9-]{1,40}$/;
-export const NO_NOTES = 'no notes folder for this workspace: pass an absolute path, or set a notes folder in the tab menu';
+export const NO_DATA = 'no workspace data folder given: pass an absolute path, or the folder with --data';
 const DEFAULT_MAX_ATTEMPTS = 2;
 
 // Reads a plain file without following a symlink, capped in size.
@@ -21,20 +21,20 @@ export function readPlain(path: string, max: number): string {
   } finally { closeSync(fd); }
 }
 
-// <notes>/pipelines, which must stay inside the notes folder: a link that leads elsewhere is refused.
-export function catalogDir(notes: string): string {
-  const dir = join(notes, 'pipelines');
+// <workspace data>/pipelines, which must stay inside the workspace data folder: a link that leads elsewhere is refused.
+export function catalogDir(data: string): string {
+  const dir = join(data, 'pipelines');
   let real: string, home: string;
-  try { real = realpathSync(dir); home = realpathSync(notes); } catch { return dir; } // missing: reading it fails with its own error
-  if (real !== join(home, 'pipelines')) throw new Error(`${dir} leads outside the notes folder`);
+  try { real = realpathSync(dir); home = realpathSync(data); } catch { return dir; } // missing: reading it fails with its own error
+  if (real !== join(home, 'pipelines')) throw new Error(`${dir} leads outside the workspace data folder`);
   return dir;
 }
 
 // The file a `spec` argument names: a name in the catalog, or an absolute path of a .yaml file.
-export function specFile(ref: string, notes?: string): string {
+export function specFile(ref: string, data?: string): string {
   if (SPEC_NAME.test(ref)) {
-    if (!notes) throw new Error(NO_NOTES);
-    return join(catalogDir(notes), `${ref}.yaml`);
+    if (!data) throw new Error(NO_DATA);
+    return join(catalogDir(data), `${ref}.yaml`);
   }
   if (!isAbsolute(ref)) throw new Error(`spec ${JSON.stringify(ref)} must be an absolute path (or a spec name of a-z 0-9 -, at most 40 chars)`);
   if (!ref.endsWith('.yaml')) throw new Error(`spec ${JSON.stringify(ref)} must be a .yaml file`);
@@ -43,8 +43,8 @@ export function specFile(ref: string, notes?: string): string {
 
 export type Resolved = { file: string; text: string; hash: string; spec: Spec };
 export const hashOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
-export function resolveSpec(ref: string, notes?: string): Resolved {
-  const file = specFile(ref, notes), text = readPlain(file, MAX_SPEC_BYTES);
+export function resolveSpec(ref: string, data?: string): Resolved {
+  const file = specFile(ref, data), text = readPlain(file, MAX_SPEC_BYTES);
   return { file, text, hash: hashOf(text), spec: parse(text, file) };
 }
 
@@ -53,8 +53,8 @@ const firstError = (e: unknown) => (e instanceof PipelineSpecError ? e.errors[0]
 
 export type SpecInfo = { name: string; file: string; error?: string; description?: string; steps?: number; source?: string; goal?: string; pool?: number; version?: number; outdated?: true };
 // The specs of the catalog, by name. An invalid file is listed with its first error, never fails the list. `more` counts the files beyond the cap.
-export function listSpecs(notes: string): { specs: SpecInfo[]; more: number } {
-  const dir = catalogDir(notes);
+export function listSpecs(data: string): { specs: SpecInfo[]; more: number } {
+  const dir = catalogDir(data);
   let files: string[] = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith('.yaml')).sort(); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   const specs = files.slice(0, MAX_LISTED).map((f): SpecInfo => {
@@ -102,9 +102,9 @@ export function specWarnings(spec: Spec, text: string, file: string): string[] {
 export const versionWarn = (spec: Spec, text: string): string[] => versionNotice(formats().spec, spec.version, versionMissing(text)).map((l, i) => (i ? l : `warning: ${l}`));
 
 // What `jarvis pipeline-check` prints: `OK ...` plus warnings, or one `<file>:<line>:<col>: <message>` per error. No server, no API.
-export function pipelineCheck(ref: string, notes?: string): { ok: boolean; text: string } {
+export function pipelineCheck(ref: string, data?: string): { ok: boolean; text: string } {
   let file: string;
-  try { file = specFile(ref, notes); } catch (e) { return { ok: false, text: (e as Error).message }; }
+  try { file = specFile(ref, data); } catch (e) { return { ok: false, text: (e as Error).message }; }
   try {
     const text = readPlain(file, MAX_SPEC_BYTES), s = parse(text, file);
     return { ok: true, text: [`OK ${s.pipeline}: ${Object.keys(s.steps).length} steps, source ${s.source.kind}, goal ${goalText(s)}, pool ${s.pool}`, `format version ${s.version} (current ${formats().spec.current})`, ...versionWarn(s, text), ...specWarnings(s, text, file).map((w) => `warning: ${w}`)].join('\n') };

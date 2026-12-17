@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="/css/metric-collectors.css">
 <link rel="stylesheet" href="/css/connections.css">
 <link rel="stylesheet" href="/css/pins.css">
+<link rel="stylesheet" href="/css/pipelines-dialog.css">
 </head>
 <body>
 <div id="grid"></div>
@@ -154,6 +155,17 @@
 <dialog id="runnerDetails">
   <h3 id="pdTitle" class="dlg-title"></h3>
   <div id="pdBody"></div>
+  <form method="dialog"><button value="">CLOSE</button></form>
+</dialog>
+
+<dialog id="pipelinesDlg" class="dlg pl-dlg" aria-label="Pipelines">
+  <div class="dlg-head"><h3 class="dlg-title">Pipelines</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body pl-body" id="pipelinesBody"></div>
+</dialog>
+
+<dialog id="escalateDlg" aria-label="Escalation">
+  <h3 id="escTitle" class="dlg-title">ESCALATION</h3>
+  <div id="escBody"></div>
   <form method="dialog"><button value="">CLOSE</button></form>
 </dialog>
 

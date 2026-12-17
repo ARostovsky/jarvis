@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getPipelinesConfig } from './pipelines-config.ts';
 
-// No hook of the repo runs: agents can write .git/hooks. No signing: the server never asks for the user's key (a pinentry would block it) and does not sign in their name. Every call has a timeout, as these calls block the server: JARVIS_GIT_TIMEOUT_MS, default 120 s.
-const timeoutMs = () => { const n = Number(process.env.JARVIS_GIT_TIMEOUT_MS); return n > 0 ? n : 120_000; };
+// No hook of the repo runs: agents can write .git/hooks. No signing: the server never asks for the user's key (a pinentry would block it) and does not sign in their name. Every call has a timeout, as these calls block the server: limits.gitTimeoutMs of pipelines.json, default 120 s.
+const timeoutMs = () => getPipelinesConfig().limits.gitTimeoutMs;
 const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false', '-c', 'tag.forceSignAnnotated=false', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs(), env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
 const timedOut = (e: unknown) => (e as { code?: string }).code === 'ETIMEDOUT';
 const oneLine = (e: unknown) => timedOut(e) ? `git timed out after ${timeoutMs() / 1000} s` : String((e as { stderr?: string }).stderr || (e as Error).message).trim().split('\n').slice(0, 3).join(' ').slice(0, 300);

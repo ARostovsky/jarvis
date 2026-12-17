@@ -98,6 +98,12 @@
   color: var(--amber);
   overflow-wrap: anywhere;
 }
+/* the ids of the items waiting in the queue, in order */
+.pn-q {
+  padding: 2px 4px 6px 23px;
+  color: var(--amber);
+  font: 400 12px var(--font-ui);
+}
 .pd {
   display: block;
   width: 100%;
@@ -153,6 +159,11 @@
   .pi .err {
     grid-column: 1 / -1;
     grid-row: 2;
+    padding-left: 34px;
+  }
+  .pi .rowbtns {
+    grid-column: 1 / -1;
+    grid-row: 3;
     padding-left: 34px;
   }
   /* the whole row whatever the column order; the text starts 47px in (13px row padding, 34px), 24px right of the first cell's text */

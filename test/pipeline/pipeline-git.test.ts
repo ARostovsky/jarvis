@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { branchTaken, collect, hasBranch, integrationBranch, prepareIntegration } from '../../src/pipeline/pipeline-git.ts';
+import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
+import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'jarvis-pipegit-test-'));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
@@ -155,13 +157,13 @@ test('a git call that hangs times out and the collect fails with a clear message
   git(repo, 'branch', '-f', 'hatari/demo-fixes', 'main');
   git(repo, 'config', 'filter.slow.smudge', 'sleep 5; cat');
   git(repo, 'config', 'filter.slow.required', 'true');
-  process.env.JARVIS_GIT_TIMEOUT_MS = '700';
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { gitTimeoutMs: 700 } }), []));
   const t = Date.now();
   try {
     const r = collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
     assert.ok(!r.ok && /git timed out after 0\.7 s/.test(r.error), JSON.stringify(r));
     assert.ok(Date.now() - t < 4000);
-  } finally { delete process.env.JARVIS_GIT_TIMEOUT_MS; }
+  } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
   git(repo, 'config', '--unset', 'filter.slow.smudge');
   git(repo, 'config', '--unset', 'filter.slow.required');
   noHalfState(repo);

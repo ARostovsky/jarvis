@@ -28,6 +28,7 @@ import './panels/pipeline.js';
 import './panels/checklist.js';
 import './panels/kinds.js';
 import './panels/body.js';
+import './pipelines-dialog.js';
 import './panels/columns.js';
 import './runners.js';
 import './connections.js';
