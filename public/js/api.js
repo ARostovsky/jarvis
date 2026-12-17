@@ -4,14 +4,14 @@ import { $ } from './util/dom.js';
 import { toast } from './util/toast.js';
 
 // Server client: the POST helpers, the per-workspace event stream and the Anthropic health stream.
-export const postJson = (path, data) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+export const postJson = (path, data, method = 'POST') => fetch(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 export async function wsPost(path, data) {
   const r = await postJson(path, data);
   return { ok: r.ok, status: r.status, text: r.ok ? '' : await r.text(), json: r.ok ? await r.json().catch(() => null) : null };
 }
 
-export async function post(path, data) {
-  const r = await postJson(path, { ws: WS, ...data }).catch((e) => e);
+export async function post(path, data, method = 'POST') {
+  const r = await postJson(path, { ws: WS, ...data }, method).catch((e) => e);
   if (r instanceof Error) return toast(`${path.slice(1)} failed: ${r.message}`), false;
   if (r.ok) return true;
   if (r.status === 409 && path === '/delete') ui.askDirty(data.id, await r.text(), r.headers.get('x-can-commit') === 'true');

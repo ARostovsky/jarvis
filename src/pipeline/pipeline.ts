@@ -707,7 +707,7 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
 }
 
 // ---- Pipeline panels ----
-// Each pipeline is a panel of its own (`pipeline:<pid>`), shown beside Jobs. A watched external id stays a row of the jobs panel with `parent` set to its item's key (the source name starts with `@`, so no job source can have it); the jobs panel hides such rows and the item's line in the pipeline panel shows the run instead.
+// Each pipeline is a panel of its own (`pipeline:<pid>`), shown beside Jobs. A watched external id stays a row of the jobs panel with `parent` set to its item's key (the source name starts with `@`, so no runner source can have it); the jobs panel hides such rows and the item's line in the pipeline panel shows the run instead.
 export const PIPELINE_SOURCE = '@pipelines';
 export const itemKey = (pid: string, item: string) => `${PIPELINE_SOURCE}:${pid}/${item}`;
 export const panelId = (pid: string) => `pipeline:${pid}`;

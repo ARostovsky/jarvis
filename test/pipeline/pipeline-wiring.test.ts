@@ -641,10 +641,10 @@ function watching(extra: Partial<PipelineDeps> = {}) {
 const toWatch = (p: ReturnType<typeof setup>['p'], item = 'i1', ref = 'CI-1') => p.advance({ pipeline: 'demo', item, verdict: 'verified', ref });
 
 test('watch: start refuses a status source that cannot be used here, with the step and the reason, and starts nothing', () => {
-  const { p, log, spawned } = watching({ checkSource: () => { throw new Error('job source ci is not approved'); } });
-  fails(() => p.start({ spec: write(WATCH) }), /step "w" waits on status source "ci", which cannot be used here: job source ci is not approved/);
-  const off = watching({ checkSource: () => { throw new Error('job source ci is not enabled for this workspace'); } });
-  fails(() => off.p.start({ spec: write(WATCH) }), /which cannot be used here: job source ci is not enabled for this workspace/);
+  const { p, log, spawned } = watching({ checkSource: () => { throw new Error('runner source ci is not approved'); } });
+  fails(() => p.start({ spec: write(WATCH) }), /step "w" waits on status source "ci", which cannot be used here: runner source ci is not approved/);
+  const off = watching({ checkSource: () => { throw new Error('runner source ci is not enabled for this workspace'); } });
+  fails(() => off.p.start({ spec: write(WATCH) }), /which cannot be used here: runner source ci is not enabled for this workspace/);
   const none = setup(); // a workspace without status sources
   fails(() => none.p.start({ spec: write(WATCH) }), /which cannot be used here: this workspace has no status sources/);
   assert.deepEqual([log, spawned, off.log, off.spawned, none.log, none.spawned].map((x) => x.length), [0, 0, 0, 0, 0, 0]);
@@ -652,7 +652,7 @@ test('watch: start refuses a status source that cannot be used here, with the st
 
 test('watch: a reload that adds a watch step is refused when its status source cannot be used', () => {
   let ok = true;
-  const { p, log } = watching({ checkSource: () => { if (!ok) throw new Error('job source ci is not approved'); } });
+  const { p, log } = watching({ checkSource: () => { if (!ok) throw new Error('runner source ci is not approved'); } });
   const file = write();
   p.start({ spec: file });
   writeFileSync(file, WATCH);
@@ -691,12 +691,12 @@ test('watch: the external id is watched as a row under its item, and the panel i
 
 test('watch: no ref, or a status source that refuses it, changes nothing', () => {
   const refuse = { on: false };
-  const { p, log, spawned, watched } = watching({ watch: () => { if (refuse.on) throw new Error('job source ci is not enabled for this workspace'); } });
+  const { p, log, spawned, watched } = watching({ watch: () => { if (refuse.on) throw new Error('runner source ci is not enabled for this workspace'); } });
   p.start({ spec: write(WATCH) });
   const [l, n] = [log.length, spawned.length];
   fails(() => p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /step w waits on an external status: pass ref/);
   refuse.on = true;
-  fails(() => toWatch(p), /step w: status source ci refused "CI-1": job source ci is not enabled for this workspace/);
+  fails(() => toWatch(p), /step w: status source ci refused "CI-1": runner source ci is not enabled for this workspace/);
   assert.deepEqual([log.length, spawned.length, watched.length], [l, n, 0]);
   assert.match(p.status('demo'), /\| i1 \| a \| 1\/2 \| running/); // still at step a
 });
@@ -711,15 +711,15 @@ test('watch: one external id is waited on by one item only', () => {
   assert.deepEqual(watched.map((w) => w[1]), ['CI-1', 'CI-2']);
 });
 
-test('watch: leaving a watch step by resolve adds the cancel_job hint when its status source can cancel, and cancels nothing', () => {
+test('watch: leaving a watch step by resolve adds the cancel_runner hint when its status source can cancel, and cancels nothing', () => {
   // skip, then finish the skipped item: the run is still named
   const sk = watching({ canCancel: () => true });
   sk.p.start({ spec: write(WATCH) });
   toWatch(sk.p);
   sk.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' });
   sk.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' });
-  assert.match(sk.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'done elsewhere', collect: false }), /cancel_job/, 'the skipped item is finished by hand');
-  const hint = 'external run CI-1 may still run: cancel_job({"source":"ci","id":"CI-1"})';
+  assert.match(sk.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'done elsewhere', collect: false }), /cancel_runner/, 'the skipped item is finished by hand');
+  const hint = 'external run CI-1 may still run: cancel_runner with source "ci" and the runnerId of item "CI-1" from runners_status';
   for (const resolve of ['skip', 'done'] as const) {
     const { p } = watching({ canCancel: (s) => s === 'ci' });
     p.start({ spec: write(WATCH) });
@@ -731,11 +731,11 @@ test('watch: leaving a watch step by resolve adds the cancel_job hint when its s
   no.p.start({ spec: write(WATCH) });
   toWatch(no.p);
   no.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' });
-  assert.doesNotMatch(no.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' }), /cancel_job/, 'a source without cancel: no hint');
+  assert.doesNotMatch(no.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip', note: 'x' }), /cancel_runner/, 'a source without cancel: no hint');
   const normal = watching({ canCancel: () => true });
   normal.p.start({ spec: write(WATCH) });
   toWatch(normal.p);
-  assert.doesNotMatch(normal.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }), /cancel_job/, 'a verdict means the run ended: no hint');
+  assert.doesNotMatch(normal.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', ref: 'CI-1' }), /cancel_runner/, 'a verdict means the run ended: no hint');
 });
 
 test('watch: a retry of an escalated item at a watch step watches the same run again: no cancel hint', () => {
@@ -743,7 +743,7 @@ test('watch: a retry of an escalated item at a watch step watches the same run a
   p.start({ spec: write(WATCH.replace(', {id: i2, title: Two}, {id: i3, title: Three}', '')) });
   toWatch(p);
   p.advance({ pipeline: 'demo', item: 'i1', verdict: 'partial', ref: 'CI-1' }); // escalates at the watch step
-  assert.doesNotMatch(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /cancel_job/);
+  assert.doesNotMatch(p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /cancel_runner/);
 });
 
 test('watch: a rerun queued while the pool is full keeps its ref and watches it when the slot frees', () => {
@@ -1748,15 +1748,15 @@ test('checks: restore() then syncChecks() re-adds the rows of live items only', 
 });
 
 test('checks: start and reload refuse a check that cannot be used, naming the check; nothing starts', () => {
-  const bad = checking({}, { check: () => { throw new Error('job source pods is not approved'); } });
-  fails(() => bad.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" reads status source "pods", which cannot be used here: job source pods is not approved/);
+  const bad = checking({}, { check: () => { throw new Error('runner source pods is not approved'); } });
+  fails(() => bad.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" reads status source "pods", which cannot be used here: runner source pods is not approved/);
   assert.equal(bad.spawned.length, 0);
   assert.equal(bad.log.length, 0);
   const none = setup();
   fails(() => none.p.start({ spec: write(SPEC + CHECK_BLOCK()) }), /check "pods" .* this workspace has no status sources/);
   let ok = true;
   const f = write(SPEC);
-  const r = checking({}, { check: () => { if (!ok) throw new Error('job source pods is not enabled for this workspace'); } });
+  const r = checking({}, { check: () => { if (!ok) throw new Error('runner source pods is not enabled for this workspace'); } });
   r.p.start({ spec: f });
   writeFileSync(f, SPEC + CHECK_BLOCK());
   ok = false;
@@ -2252,7 +2252,7 @@ test('watch: a status source that refuses the ref at restore is swallowed', () =
 test('watch: a row the user cleared is not re-added by a later commit', () => {
   const t = restarted();
   toWatch(t.p);
-  t.rows.clear(); // clear_jobs on the row
+  t.rows.clear(); // clear_runners on the row
   toWatch(t.p, 'i2', 'CI-2');
   assert.deepEqual(t.made.map((m) => m[1]), ['CI-1', 'CI-2'], 'only the new item enlisted a row');
 });

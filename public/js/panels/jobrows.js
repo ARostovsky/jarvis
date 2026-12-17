@@ -1,4 +1,4 @@
-import { jobSrcList, panelMap, replaying, rowSeen, WS, wsNames, wsProject } from '../state.js';
+import { runnerSrcList, panelMap, replaying, rowSeen, WS, wsNames, wsProject } from '../state.js';
 import { METRICS_PANEL, metricsPanelOn } from './metrics-model.js';
 import { h, loadJson, saveJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
@@ -29,17 +29,17 @@ setInterval(() => { durTick++; document.querySelectorAll('#panels .dur').forEach
 export const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`; b.onclick = fn; return b; };
 
 export const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);
-export const jobRows = (data) => (Array.isArray(data?.rows) ? data.rows : []).map((r) => (r && r.source === undefined && r.provider !== undefined ? { ...r, source: r.provider } : r)).filter((r) => !r?.parent); // `provider` is the field of older logs; a run watched for a pipeline item shows in that pipeline's panel
+export const jobRows = (data) => (Array.isArray(data?.rows) ? data.rows : []).filter((r) => !r?.parent); // a run watched for a pipeline item shows in that pipeline's panel
 export const watchedRun = (source, ref) => { const j = [...panelMap.values()].find((p) => p.panel.kind === 'jobs'); return (Array.isArray(j?.panel.data?.rows) ? j.panel.data.rows : []).find((r) => r?.parent && r.source === source && r.id === ref); };
 const jobsRows = () => { const j = [...panelMap.values()].find((p) => p.panel.kind === 'jobs'); return Array.isArray(j?.panel.data?.rows) ? j.panel.data.rows : []; };
 export const checkRow = (parent, name) => jobsRows().find((r) => r?.parent === parent && r.check === name); // the row of a pipeline check: one per item and check
 export const jobKey = (r) => `${r.source}:${r.id}`;
-export const jobSrcLabel = (n) => jobSrcList.find((p) => p.name === n)?.label || n; // manifests have no label field today: the id
-// Job sources that cannot be trusted right now: a failed poll, or files changed since approval. Rows of those are dimmed and sort as "needs attention".
+export const runnerSrcLabel = (n) => runnerSrcList.find((p) => p.name === n)?.label || n; // manifests have no label field today: the id
+// Runner sources that cannot be trusted right now: a failed poll, or files changed since approval. Rows of those are dimmed and sort as "needs attention".
 export function jobStale(data, status) {
   const det = Array.isArray(status?.detail) ? status.detail : [], bad = new Map(det.filter((d) => d?.ok === false).map((d) => [d.source, d]));
   const used = new Set(jobRows(data).map((r) => r.source));
-  const changed = new Set(jobSrcList.filter((p) => p.status === 'changed' && used.has(p.name)).map((p) => p.name));
+  const changed = new Set(runnerSrcList.filter((p) => p.status === 'changed' && used.has(p.name)).map((p) => p.name));
   const marked = new Map(jobRows(data).filter((r) => r.stale && !bad.has(r.source) && !changed.has(r.source)).map((r) => [r.source, r.stale])); // the server marks rows it cannot poll (disabled, not approved)
   return { bad, changed, marked, all: status?.ok === false && !bad.size };
 }
@@ -77,7 +77,7 @@ export function jobRow(r, o) {
   else idEl = h('span', 'id', sid);
   idEl.title = r.id;
   const label = r.label || '';
-  const l1 = h('div', 'l1', h('span', 'lab', label || idEl), o.multi && h('span', 'job-source', r.source));
+  const l1 = h('div', 'l1', h('span', 'lab', label || idEl), o.multi && h('span', 'runner-source', r.source));
   if (Date.parse(r.startedAt) && (!end || Date.parse(r.finishedAt))) {
     const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt; tickDur(d); l1.append(d);
   }

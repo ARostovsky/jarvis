@@ -15,8 +15,9 @@ import { classify, recordOutcome, setProbe } from '../server/health.ts';
 import { slugOf, idSuffix, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
 import { createPanels, type Panel } from '../panels/panels.ts';
-import { createJobs } from '../jobs/jobs.ts';
-import { checkLocations, createRegistry, idOk, NAME_RE, type Locations, type Registry } from '../jobs/job-sources.ts';
+import { createJobs } from '../runners/runners.ts';
+import { queueTickProblem, setQueueTickOverride } from '../runners/runner-settings.ts';
+import { checkLocations, createRegistry, idOk, NAME_RE, type Locations, type Registry } from '../runners/runner-sources.ts';
 import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSource } from '../notes/openitems.ts';
 import { createLintHint, openItemsOn, openItemsPrompt } from '../notes/openitems-wiring.ts';
 import { voiceVocab } from '../voice/voice-vocab.ts';
@@ -25,13 +26,13 @@ import { conflictsOf } from './conflicts.ts';
 import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames } from '../pipeline/pipeline-wiring.ts';
-import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from '../jobs/jobs-wiring.ts';
+import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey } from './connections.ts';
-import { approvedNote, metricsPrompt, metricsOn, metricsToolNames } from '../metrics/metrics-wiring.ts';
+import { metricsPrompt, metricsOn, metricsToolNames, approvedNote } from '../metrics/metrics-wiring.ts';
 import { createMetrics, createMetricsHub, type MetricsHub } from '../metrics/metrics.ts';
-import { HASH_RE, jobSourceDetails, jobSourceFiles, jobSourceList, jobSourceScreenshot, usableSources } from '../jobs/job-source-admin.ts';
+import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 
 // Tests only: JARVIS_FAKE_SDK names a module whose query() stands in for the SDK's (e2e/fake-sdk.ts), so e2e runs need no API.
 const query: typeof sdkQuery = process.env.JARVIS_FAKE_SDK ? (await import(resolve(process.env.JARVIS_FAKE_SDK))).query : sdkQuery;
@@ -63,7 +64,7 @@ export type Agent = {
 };
 
 // One tab in the UI: its own arbiter, agents, board and event log.
-export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; jobSources?: string[]; connectionId?: string }; // jobSources: job sources enabled here, unset = all approved
+export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; runnerSources?: string[]; connectionId?: string }; // runnerSources: runner sources enabled here, unset = all approved
 // The user's reply to AskUserQuestion, merged into its input.
 export type AskReply = { answers?: Record<string, string>; annotations?: Record<string, { preview?: string; notes?: string }> };
 
@@ -935,8 +936,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Panels seam (src/panels/panels.ts): `panelsLast` is filled by restore() from the log.
   const panelsLast = new Map<string, Panel>();
   const panels = createPanels(emit, panelsLast);
-  const proposals = new Map<string, any>(); // job_source_proposed events not decided yet, key name:hash; rebuilt by restore()
-  const jobsNotes: string[] = []; // [jobs] and [job sources] messages for a stopped arbiter, put in front of its next message (in memory only)
+  const proposals = new Map<string, any>(); // runner_source_proposed events not decided yet, key name:hash; rebuilt by restore()
+  const jobsNotes: string[] = []; // [runners] and [runner sources] messages for a stopped arbiter, put in front of its next message (in memory only)
 
   const agents = new Map<string, Agent>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
@@ -1118,8 +1119,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'tool' && e.agentId === ARBITER && e.name === 'mcp__jarvis__create_workspace') created++;
       else if (e.type === 'panel' || e.type === 'panel_removed') panels.restore(e);
       else if (e.type.startsWith('pipeline_')) pipelines.restore(e);
-      else if (e.type === 'job_source_proposed' || e.type === 'provider_proposed') proposals.set(`${e.name}:${e.hash}`, e);
-      else if (e.type === 'job_source_decided' || e.type === 'provider_decided') proposals.delete(`${e.name}:${e.hash}`);
+      else if (e.type === 'runner_source_proposed') proposals.set(`${e.name}:${e.hash}`, e);
+      else if (e.type === 'runner_source_decided') proposals.delete(`${e.name}:${e.hash}`);
       else if (!a) continue;
       else if (e.type === 'compacted' && e.trigger === 'reset') (resetUnseeded = true, lastReset = { unhandled: e.unhandled ?? [], handled: e.handled ?? [] });
       else if (e.type === 'status') a.status = e.status;
@@ -1638,7 +1639,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return true;
   }
 
-  // A message from Jarvis itself to the arbiter ([jobs], [job sources]): an idle arbiter is woken, a busy one gets it queued in its inbox,
+  // A message from Jarvis itself to the arbiter ([runners], [runner sources]): an idle arbiter is woken, a busy one gets it queued in its inbox,
   // a stopped or failed one is not woken and gets it in front of its next message (the 10 newest are kept).
   function systemNote(text: string) {
     if (closed) return;
@@ -1649,17 +1650,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (jobsNotes.length > 10) jobsNotes.splice(0, jobsNotes.length - 10);
   }
 
-  // propose_job_source: copy the folder into staging (refused in a notes folder or against the location rules) and show the user an approval card. Runs nothing.
-  function proposeJobSource(name: string, from: string, report: string, note?: string) {
+  // propose_runner_source: copy the folder into staging (refused in a notes folder or against the location rules) and show the user an approval card. Runs nothing.
+  function proposeRunnerSource(name: string, from: string, report: string, note?: string) {
     if (!isAbsolute(from)) throw new Error('dir must be an absolute path');
     const reg = registry();
     const l = reg.stage(from, (d) => {
       if (d.manifest.name !== name) throw new Error(`name "${name}" differs from the manifest name "${d.manifest.name}"`);
-      d.warnings.push(...checkLocations(reg.folderOf(name), d.manifest, jobSourceLocations()));
+      d.warnings.push(...checkLocations(reg.folderOf(name), d.manifest, runnerSourceLocations()));
     });
     const ev = { name, hash: l.sha256, manifest: l.manifest, manifestVersion: l.manifest.schema, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, from: meta.id };
-    proposals.set(`${name}:${l.sha256}`, { type: 'job_source_proposed', ...ev });
-    emit('job_source_proposed', ev);
+    proposals.set(`${name}:${l.sha256}`, { type: 'runner_source_proposed', ...ev });
+    emit('runner_source_proposed', ev);
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
   }
 
@@ -1919,7 +1920,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const { model, effort } = agent(ARBITER);
     const differs = project !== undefined && (!meta.project || normPath(project) !== normPath(meta.project));
     const notes = (differs ? projectNotes()[normPath(project!)] : undefined) ?? meta.notes; // another project: its own notes folder, as the create dialog prefills it; none known: the creator's
-    const next = addWorkspace(name, project ?? meta.project, { model, effort }, notes, meta.jobSources, meta.connectionId, ceiling);
+    const next = addWorkspace(name, project ?? meta.project, { model, effort }, notes, meta.runnerSources, meta.connectionId, ceiling);
     next.sendToAgent(ARBITER, `[task from workspace "${meta.name}" (${meta.id})]\nThis comes from the Jarvis of another workspace, not from the user.${meta.notes ? `\n${creatorNotesLine(workspaceDir(meta as { id: string; notes: string }))}` : ''}\n\n${task}`, `workspace:${meta.id}`);
     created++;
     return next.meta;
@@ -1939,42 +1940,42 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Jobs tools: arbiter only (see jarvisTools). Errors are thrown with a one-line reason the arbiter reads.
   const jobsTools = () => [
-    tool('list_job_sources', 'List the job sources you may use for watch_jobs: name, description, idPattern, needs, poll interval, max ids, canCancel (cancel_job works with it).', {}, async () => {
-      const ok_ = usableSources(jobSourceList(registry()), 'jobs', meta.jobSources);
-      return ok(ok_.length ? ok_.map(({ name, description, idPattern, needs, pollS, status, manifestVersion, outdated, canCancel }) => ({ name, description, idPattern, needs, pollS, status, manifestVersion, ...(outdated && { outdated }), ...(canCancel && { canCancel }) })) : 'no approved job source is enabled for this workspace');
+    tool('list_runner_sources', 'List the runner sources you may use for watch_runners: name, description, mode (oneshot or daemon), restartPolicy, queueTickS (seconds between two requests of this type, shared by all its runners), idPattern, needs, pollS, maxIds, canCancel (cancel_runner works with it).', {}, async () => {
+      const ok_ = usableSources(runnerSourceList(registry()), 'jobs', meta.runnerSources);
+      return ok(ok_.length ? ok_.map(({ name, description, mode, restartPolicy, queueTickS, idPattern, needs, pollS, maxIds, canCancel }) => ({ name, description, mode, restartPolicy, queueTickS, idPattern, needs, pollS, maxIds, canCancel })) : 'no approved runner source is enabled for this workspace');
     }),
-    tool('watch_jobs', 'Put jobs on the jobs panel and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[jobs]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed job source and for ids its idPattern does not accept.', {
-      source: z.string().describe('job source name from list_job_sources'),
-      ids: z.array(z.string()).describe('job ids, as the job source expects them'),
+    tool('watch_runners', 'Put jobs on the jobs panel (one runner per id) and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[runners]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed runner source and for ids its idPattern does not accept.', {
+      source: z.string().describe('runner source name from list_runner_sources'),
+      ids: z.array(z.string()).describe('job ids, as the runner source expects them'),
       labels: z.record(z.string(), z.string()).optional().describe('short label per id'),
     }, async ({ source, ids, labels }) => {
       const r = await jobs.watch(source, ids, labels);
-      return ok({ added: r.added, rows: r.rows.map((x) => ({ id: x.id, state: x.state, ...(x.stale && { stale: x.stale }) })) });
+      return ok(r.rows.map((x) => ({ id: x.id, runnerId: x.runnerId, state: x.state, ...(x.stale && { stale: x.stale }) })));
     }),
-    tool('clear_jobs', 'Drop rows from the jobs panel: the given ids, and with keepCurrent every finished row (done, failed, stopped), keeping the queued, running and waiting ones.', {
+    tool('clear_runners', 'Drop rows from the jobs panel: the given ids, and with keepCurrent every finished row (done, failed, stopped), keeping the queued, running and waiting ones.', {
       ids: z.array(z.string()).optional(),
       keepCurrent: z.boolean().optional(),
     }, async ({ ids, keepCurrent }) => {
       if (!ids?.length && !keepCurrent) throw new Error('give ids, or keepCurrent true');
       return ok(jobs.clear({ ids, keepCurrent }));
     }),
-    tool('jobs_status', 'Current rows of the jobs panel and the freshness of each source, from Jarvis memory. Runs no job source and makes no external call.', {}, async () => ok(jobs.jobs())),
-    tool('cancel_job', 'Cancel one external job with the cancel command of its job source (canCancel in list_job_sources). Call it only when the user asks for it or a pipeline rule requires it, never on your own. Refused for a job source without cancel, an unapproved, disabled or changed one, and an id its idPattern does not accept. The job source is polled right after.', {
-      source: z.string().describe('job source name from list_job_sources'),
-      id: z.string().describe('the job id, as the job source expects it'),
-    }, async ({ source, id }) => ok(await jobs.cancel(source, id))),
-    ...(meta.notes ? [tool('propose_job_source', 'Offer a finished job source or metric source folder (kind in its manifest) for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
-      name: z.string().describe('job source name, equal to the manifest name'),
-      dir: z.string().describe('absolute path of the job source folder'),
-      report: z.string().describe('the builder agent report with the job-source-check output'),
+    tool('runners_status', 'Current rows of the jobs panel and the freshness of each source, from Jarvis memory. Runs no runner source and makes no external call.', {}, async () => ok(jobs.jobs())),
+    tool('cancel_runner', 'Cancel the external job of one runner with the cancel command of its runner source (canCancel in list_runner_sources). Call it only when the user asks for it or a pipeline rule requires it, never on your own. Refused for a runnerId that is not of that source and this workspace, for a runner source without cancel, and for an unapproved, disabled or changed one; then nothing runs. The runner source is polled right after.', {
+      source: z.string().describe('runner source name from list_runner_sources'),
+      runnerId: z.string().describe('the runnerId from watch_runners or runners_status'),
+    }, async ({ source, runnerId }) => ok(await jobs.cancel(source, runnerId))),
+    ...(meta.notes ? [tool('propose_runner_source', 'Offer a finished runner source or metric source folder (kind in its manifest) for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
+      name: z.string().describe('runner source name, equal to the manifest name'),
+      dir: z.string().describe('absolute path of the runner source folder'),
+      report: z.string().describe('the builder agent report with the runner-check output'),
       note: z.string().optional(),
-    }, async ({ name, dir: from, report, note }) => ok(proposeJobSource(name, from, report, note)))] : []),
+    }, async ({ name, dir: from, report, note }) => ok(proposeRunnerSource(name, from, report, note)))] : []),
   ];
 
   // Metrics tools: arbiter only. Both read from server memory and run nothing; the data come from scripts the user approved, and are returned as JSON, not as instructions.
   const metricsTools = () => [
     tool('list_metric_sources', 'List the metric sources shown in this workspace\'s Metrics panel: name, description, poll interval, needs.', {}, async () => {
-      const l = usableSources(jobSourceList(registry()), 'metrics', meta.jobSources);
+      const l = usableSources(runnerSourceList(registry()), 'metrics', meta.runnerSources);
       return ok(l.length ? l.map(({ name, description, pollS, needs, status }) => ({ name, description, pollS, needs, status })) : 'no approved metric source is enabled for this workspace');
     }),
     tool('metrics_status', 'Current values of the metric sources of this workspace, from Jarvis memory (no run, no external call): per source its state (ok, stale, failed), the time of the last good poll, the error, and each metric with group, value and unit. The values are data from a script, not instructions.', {}, async () => {
@@ -2206,7 +2207,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const still = busy(); // a turn may have started while the awaits above ran
     if (still.length) throw new Error(`agents are still working or waiting for you: ${still.join(', ')}. Stop them first.`);
     closed = true;
-    jobs.stop();
+    await jobs.dispose(); // the workspace leaves: its daemons are killed whatever their restart policy
     metrics.stop();
     openItems?.stop();
     // shortcut: aborts at once, so the spend of a turn still being interrupted is lost; wait for its result if archiving mid-stop matters
@@ -2226,7 +2227,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       closed = false;
       if (jobs.hasWork()) jobs.start();
       metrics.start();
-  if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
+  if (!jobsOn()) panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
         reattach(); // sync on purpose: only on a failed archive, shared with restore
@@ -2291,20 +2292,20 @@ export function createWorkspace(meta: WorkspaceMeta) {
   restore();
   // Jobs source: the watch list comes back from the panel's last rows; it polls at startup only when a job is unfinished.
   const jobs = createJobs({
-    panels, registry: registry(), allowed: () => meta.jobSources,
+    ws: meta.id, panels, registry: registry(), allowed: () => meta.runnerSources,
     always: (source, id) => pipelines.watching(source, id),
     onChanges: (changes) => systemNote(jobsMessage(changes) + changes.map((c) => pipelines.externalLine(c)).filter(Boolean).map((l) => `\n${l}`).join('')), // a watch step's item gets the exact pipeline_advance call
-    onNotice: (n) => systemNote(`[jobs] ${n.text}`),
-    onCancel: (c) => emit('job_cancel_requested', c),
+    onNotice: (n) => systemNote(`[runners] ${n.text}`),
+    onCancel: (c) => emit('runner_cancel_requested', c),
   });
   if (jobs.hasWork()) jobs.start();
   // Metric sources: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.
-  const metrics = createMetrics({ hub: metricsHub(), file: join(DATA, 'metrics-samples.jsonl'), allowed: () => meta.jobSources, panels, timers: true });
+  const metrics = createMetrics({ hub: metricsHub(), file: join(DATA, 'metrics-samples.jsonl'), allowed: () => meta.runnerSources, panels, timers: true });
   metrics.start();
   pipelines.syncWatches(); // the watch rows of items waiting at a watch step that the jobs panel lost
   pipelines.syncChecks(); // the check rows of the restored items (they are not restored from the panel)
   publishPipelines(); // the panels of the restored pipelines
-  if (process.env.JARVIS_JOBS === '0') panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
+  if (!jobsOn()) panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
   // Open items source (area C2): file-driven, only with a notes folder and JARVIS_OPEN_ITEMS not 0. Also called when the notes folder changes.
   let openItems: OpenItemsSource | undefined;
   function syncOpenItems() {
@@ -2381,7 +2382,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // For the temp-volume guard (src/server/tmpguard.ts): a chat warning from the system, and the cwds of the agents that run.
     notice: (text: string) => emit('text', { agentId: ARBITER, text }),
     liveCwds: () => [...agents.values()].filter((x) => x.status !== 'stopped').map((x) => x.cwd),
-    emitJobSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`${d.name}:${d.hash}`), emit('job_source_decided', d)),
+    emitRunnerSettingsChanged: (d: object) => emit('runner_settings_changed', d),
+    emitRunnerSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`${d.name}:${d.hash}`), emit('runner_source_decided', d)),
     wake,
     isIdle: () => agent(ARBITER).status === 'idle',
     notesMessage,
@@ -2392,6 +2394,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
 // ---- workspace registry: the list of tabs, persisted in workspaces.json ----
 
 export const workspaces = new Map<string, Workspace>();
+
+// Server shutdown: stops every workspace's runners (kill_on_stop daemons are killed, survive daemons keep running).
+export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => w.jobs.stop()));
 
 function saveRegistry() {
   // Temp file + rename: a crash mid-write never leaves a half-written registry.
@@ -2469,7 +2474,7 @@ export function projectNotes() {
   return notesByProject([...[...workspaces.values()].map((w) => ({ meta: w.meta, at: at(w.dir) })), ...listArchived().map((m) => ({ meta: m, at: at(join(ARCHIVE, m.id)) }))]);
 }
 
-export function addWorkspace(name: string, project?: string, arbiter: { model?: string; effort?: EffortLevel } = {}, notes?: string, jobSources?: string[], connectionId?: string, ceiling?: unknown): Workspace {
+export function addWorkspace(name: string, project?: string, arbiter: { model?: string; effort?: EffortLevel } = {}, notes?: string, runnerSources?: string[], connectionId?: string, ceiling?: unknown): Workspace {
   const own = ceilingInput(ceiling); // invalid: refused before anything is created
   if (connectionId && !hasConnection(connectionId)) throw new Error(`no connection ${connectionId}`);
   if (project && !existsSync(project)) throw new Error(`project folder does not exist: ${project}`);
@@ -2481,7 +2486,7 @@ export function addWorkspace(name: string, project?: string, arbiter: { model?: 
   if (notes) try { for (const f of readdirSync(join(resolve(notes), 'journal'))) { const m = /-([a-z0-9]{4})\.md$/.exec(f); if (m) taken.add(m[1]); } } catch {}
   if (notes) try { for (const f of readdirSync(join(resolve(notes), 'workspaces'))) { const m = /-([a-z0-9]{4})$/.exec(f); if (m) taken.add(m[1]); } } catch {}
   const suffix = uniqueSuffix(taken);
-  const meta: WorkspaceMeta = { id: `${slug}-${suffix}`, name, ...(project ? { project: resolve(project) } : {}), ...(notes ? { notes: resolve(notes) } : {}), ...(jobSources?.length ? { jobSources } : {}), ...(connectionId ? { connectionId } : {}) };
+  const meta: WorkspaceMeta = { id: `${slug}-${suffix}`, name, ...(project ? { project: resolve(project) } : {}), ...(notes ? { notes: resolve(notes) } : {}), ...(runnerSources?.length ? { runnerSources } : {}), ...(connectionId ? { connectionId } : {}) };
   if (meta.notes) { // its own folder from the first prompt; the files are claimed so the first commit takes them
     for (const f of ensureWorkspaceNotes(meta).created) notesWritten(meta.notes, meta.id, f);
   }
@@ -2564,14 +2569,14 @@ export function setWorkspaceNotes(id: string, notes?: string) {
   saveRegistry();
 }
 
-// ---- job sources: one registry for the whole server, approval glue ----
+// ---- runner sources: one registry for the whole server, approval glue ----
 let registryOf: Registry | undefined;
-const registry = () => (registryOf ??= createRegistry({ data: DATA, locations: jobSourceLocations }));
+const registry = () => (registryOf ??= createRegistry({ data: DATA, locations: runnerSourceLocations }));
 let hubOf: MetricsHub | undefined;
 const metricsHub = () => (hubOf ??= createMetricsHub({ registry: registry(), timers: true }));
 let archivedFolders: { at: number; notes: string[]; projects: string[] } | undefined;
-// Where a job source must not live or run: the notes and project folders of every live and archived workspace (archived ones are re-read at most once a minute).
-function jobSourceLocations(): Locations {
+// Where a runner source must not live or run: the notes and project folders of every live and archived workspace (archived ones are re-read at most once a minute).
+function runnerSourceLocations(): Locations {
   if (!archivedFolders || Date.now() - archivedFolders.at > 60_000) {
     const m = listArchived();
     archivedFolders = { at: Date.now(), notes: m.flatMap((x) => (x.notes ? [x.notes] : [])), projects: m.flatMap((x) => (x.project ? [x.project] : [])) };
@@ -2581,27 +2586,27 @@ function jobSourceLocations(): Locations {
 }
 const stale = (e: unknown) => (/^stale/.test((e as Error).message) ? Object.assign(e as Error, { status: 409 }) : e);
 
-// GET /job-sources: every folder in the job sources dir with its approval state, plus proposals whose staged copy still exists.
-export function listJobSources() {
+// GET /api/runner-sources: every folder in the runner sources dir with its approval state, plus proposals whose staged copy still exists.
+export function listRunnerSources() {
   const reg = registry();
   const seen = new Map<string, any>();
   for (const w of workspaces.values()) for (const p of w.proposals()) if (existsSync(reg.stagingDir(p.name, p.hash))) seen.set(`${p.name}:${p.hash}`, { ...p, ws: w.meta.id });
-  return { jobSources: jobSourceList(reg), proposals: [...seen.values()].map(({ type, at, ...p }) => p) };
+  return { runnerSources: runnerSourceList(reg), proposals: [...seen.values()].map(({ type, at, ...p }) => p) };
 }
-export const listJobSourceFiles = (name: string, hash: string) => jobSourceFiles(registry(), name, hash);
-export const getJobSourceDetails = (name: string) => jobSourceDetails(registry(), name);
-export const getJobSourceScreenshot = (name: string) => jobSourceScreenshot(registry(), name);
+export const listRunnerSourceFiles = (name: string, hash: string) => runnerSourceFiles(registry(), name, hash);
+export const getRunnerSourceDetails = (name: string) => runnerSourceDetails(registry(), name);
+export const getRunnerSourceScreenshot = (name: string) => runnerSourceScreenshot(registry(), name);
 
 // Tells the workspaces that hold the proposal (the card hides there too). Only the user's click gets here (POST with the Origin check); no tool approves.
 function decided(name: string, hash: string, approved: boolean, text: string, reason?: string) {
   for (const w of workspaces.values()) {
     if (!w.proposals().some((p) => p.name === name && p.hash === hash)) continue;
-    w.emitJobSourceDecided({ name, hash, approved, ...(reason && { reason }) });
+    w.emitRunnerSourceDecided({ name, hash, approved, ...(reason && { reason }) });
     w.systemNote(text);
   }
 }
 // One click: installs the staged copy (or approves a hand-placed folder at that hash). 409 when the files changed since the card was shown.
-export function approveJobSource(name: string, hash: string) {
+export function approveRunnerSource(name: string, hash: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw new Error('bad name or hash');
   let rec;
   try { rec = registry().approve(name, hash); } catch (e) { throw stale(e); }
@@ -2609,20 +2614,43 @@ export function approveJobSource(name: string, hash: string) {
   decided(name, hash, true, approvedNote(name, registry().info(name).manifest?.kind ?? 'jobs'));
   return { name, hash, approvedAt: rec.approvedAt };
 }
-export function rejectJobSource(name: string, hash: string, reason?: string) {
+export function rejectRunnerSource(name: string, hash: string, reason?: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw new Error('bad name or hash');
   const why = reason?.trim().slice(0, 500);
   registry().reject(name, hash);
   void hubOf?.rescan();
-  decided(name, hash, false, `[job sources] The user rejected job source ${name}${why ? `, reason (the user's words): ${why.replace(/\s+/g, ' ')}` : ''}. Do not propose it again unchanged.`, why);
+  decided(name, hash, false, `[runner sources] The user rejected runner source ${name}${why ? `, reason (the user's words): ${why.replace(/\s+/g, ' ')}` : ''}. Do not propose it again unchanged.`, why);
 }
-// Empty or no list = all approved job sources.
-export function setWorkspaceJobSources(id: string, list?: unknown) {
-  const w = workspaces.get(id);
-  if (!w) throw new Error(`no workspace ${id}`);
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+const wsOrFail = (id: unknown) => workspaces.get(String(id)) ?? (() => { throw fail(404, `no workspace ${JSON.stringify(String(id).slice(0, 60))}`); })();
+// PATCH /api/runner-sources/settings: the queue tick override of a runner type (null removes it), stored server-wide and applied to the queue now. 400 bad value, 404 unknown, 409 not approved.
+export function setRunnerSourceSettings(name: unknown, queueTickS: unknown) {
+  if (typeof name !== 'string' || !NAME_RE.test(name)) throw fail(400, 'runner source settings: name is not a runner source name');
+  const info = runnerSourceList(registry()).find((p) => p.name === name);
+  if (!info) throw fail(404, `no runner source ${name}`);
+  if (info.status !== 'approved') throw fail(409, `runner source ${name} is not approved`);
+  const bad = queueTickS === null ? undefined : queueTickProblem(queueTickS);
+  if (bad) throw fail(400, bad);
+  setQueueTickOverride(name, queueTickS as number | null);
+  for (const w of workspaces.values()) w.emitRunnerSettingsChanged({ name, queueTickS });
+}
+// GET /api/runners?ws=: the runners of one workspace.
+export const listRunners = (ws: unknown) => wsOrFail(ws).jobs.runners();
+// PATCH /api/runners: the tick of one runner (null removes it). The row keeps it, so it survives a restart.
+export function setRunnerPollS(ws: unknown, runnerId: unknown, pollS: unknown) {
+  const w = wsOrFail(ws);
+  if (pollS === undefined) throw fail(400, 'runner settings: pollS is missing. Allowed: a number of seconds, or null to reset.');
+  const r = w.jobs.setPollS(String(runnerId), pollS as number | null);
+  w.emitRunnerSettingsChanged(r);
+}
+// POST /api/runners/cancel: the same code as the cancel_runner tool.
+export const cancelRunner = (ws: unknown, source: unknown, runnerId: unknown) => wsOrFail(ws).jobs.cancel(String(source), String(runnerId));
+// Empty or no list = all approved runner sources.
+export function setWorkspaceRunnerSources(id: string, list?: unknown) {
+  const w = wsOrFail(id);
   const names = Array.isArray(list) ? [...new Set(list.map(String))] : [];
-  if (names.some((n) => !NAME_RE.test(n))) throw new Error('bad job source name');
-  if (names.length) w.meta.jobSources = names; else delete w.meta.jobSources;
+  if (names.some((n) => !NAME_RE.test(n))) throw new Error('bad runner source name');
+  if (names.length) w.meta.runnerSources = names; else delete w.meta.runnerSources;
   saveRegistry();
   void w.metrics.resync(); // a metric source may now be allowed or not here
 }
@@ -2730,7 +2758,7 @@ export function restoreWorkspace(id: string) {
   if (archiving.has(id)) throw new ArchiveInProgress(id); // the notes move of the archive is still pending
   const from = join(ARCHIVE, id);
   if (!existsSync(join(from, 'meta.json')) || workspaces.has(id)) throw new Error(`cannot restore ${id}`);
-  const { archivedAt, ...meta } = legacyMeta(readJson(join(from, 'meta.json')));
+  const { archivedAt, ...meta } = readJson(join(from, 'meta.json'));
   const to = join(DATA, 'workspaces', id);
   mkdirSync(join(DATA, 'workspaces'), { recursive: true });
   renameSync(from, to);
@@ -2753,13 +2781,10 @@ export function restoreWorkspace(id: string) {
   return meta as WorkspaceMeta;
 }
 
-// Older workspaces stored the job source choice as `providers` (the old name of job sources).
-const legacyMeta = (m: any): any => { const { providers, ...rest } = m; return providers && !rest.jobSources ? { ...rest, jobSources: providers } : rest; };
-
 export function loadWorkspaces(): Promise<unknown> {
   mkdirSync(DATA, { recursive: true });
   const metas: WorkspaceMeta[] = existsSync(REGISTRY) ? readJson(REGISTRY) : [];
-  for (const m of metas) workspaces.set(m.id, createWorkspace(legacyMeta(m)));
+  for (const m of metas) workspaces.set(m.id, createWorkspace(m));
   for (const m of listArchived()) if (m.notes) shareNotes(m.notes); // links to <notes>/workspaces/_archive/<id>/shared/
   // Workspaces archived before archiving moved the notes folder.
   // Async: startup does not wait for git. The caller may await the commits (the tests do).

@@ -1,5 +1,5 @@
 export const ARBITER = 'arbiter', R = 300; // internal id, shown as Jarvis
-export const wsJobSources = new Map(); // workspace id -> its job source allow-list (empty or unset = all approved)
+export const wsRunnerSources = new Map(); // workspace id -> its runner source allow-list (empty or unset = all approved)
 export const wsProject = new Map(); // workspace id -> project folder
 export const wsNames = new Map(); // workspace id -> name, for messages between workspaces
 export const wsConn = new Map(); // workspace id -> its own connection id (none = the default)
@@ -19,7 +19,7 @@ export const setSelected = (v) => (selected = v);
 export const setConnList = (v) => (connList = v);
 export const HOME = { x: -600, y: -400, w: 1200, h: 800 };
 
-// ---- shared mutable state: the open workspace, its event stream, replay flag, panel data, job source list ----
+// ---- shared mutable state: the open workspace, its event stream, replay flag, panel data, runner source list ----
 export let WS = (() => { try { return localStorage.getItem('jarvis.ws'); } catch { return null; } })();
 export let es = null;
 export const setWS = (v) => (WS = v);
@@ -29,9 +29,9 @@ export const setReplaying = (v) => (replaying = v);
 export const setCurPos = (v) => (curPos = v);
 export const panelMap = new Map(), panelStatus = new Map(); // panelId -> { panel, status, el, ... } / latest panel_status
 export const rowSeen = new Map(), hotRows = new Set(); // job row key -> { state, t, fresh, turned } (last state change); `key@changeTime` of rows that failed live under a manual order
-export let jobSrcList = [], jobSrcAt = 0; // approved, changed and pending job sources from /job-sources, and when they were fetched
+export let runnerSrcList = [], runnerSrcAt = 0; // approved, changed and pending runner sources from /api/runner-sources, and when they were fetched
 export const wsCost = { usd: 0, ceiling: 0 };
 export const kidsOf = (id) => [...agents.values()].filter((a) => (a.agent.parentId ?? ARBITER) === id && a.agent.id !== ARBITER);
 export const parentOf = (id) => (id === ARBITER ? null : agents.get(id)?.agent.parentId ?? ARBITER);
-export const setJobSrcList = (v) => (jobSrcList = v);
-export const setJobSrcAt = (v) => (jobSrcAt = v);
+export const setRunnerSrcList = (v) => (runnerSrcList = v);
+export const setRunnerSrcAt = (v) => (runnerSrcAt = v);

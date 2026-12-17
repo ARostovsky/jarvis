@@ -1,4 +1,4 @@
-import { test, expect, archivePolling, jobsBlock, jobRow, watchJobs, jobsWorkspace, type Page } from '../helpers.ts';
+import { test, expect, archivePolling, jobsBlock, jobRow, watchRunners, jobsWorkspace, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -26,7 +26,7 @@ async function inkOffset(page: Page, sel: string, shot?: string) {
 test('every cross button draws its cross centred in its box', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('c1', { state: 'failed', error: 'x' });
-  await watchJobs(page, p.ws, p.name, ['c1']);
+  await watchRunners(page, p.ws, p.name, ['c1']);
   await expect(jobRow(page, p.name, 'c1')).toHaveClass(/st-failed/);
   const dir = process.env.SHOT_DIR;
   const rm = jobRow(page, p.name, 'c1').getByRole('button', { name: /^Remove/ });

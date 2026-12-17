@@ -111,7 +111,7 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const dir = SKILLS_PLUGIN.path;
   assert.ok(existsSync(join(dir, '.claude-plugin', 'plugin.json')));
   assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'jarvis-skills');
-  const { offerRules } = await import('../../src/jobs/jobs-wiring.ts');
+  const { offerRules } = await import('../../src/runners/runners-wiring.ts');
   const { pipelinePrompt } = await import('../../src/pipeline/pipeline-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), pipelinePrompt('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));

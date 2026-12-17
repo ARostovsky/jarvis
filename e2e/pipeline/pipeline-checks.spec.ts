@@ -3,7 +3,8 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, fakeJobSource, jobRows, jobsWorkspace, archivePolling, open, tmp, uniq, panelsOf, type Page } from '../helpers.ts';
+import { test, expect, createWs, fakeRunnerSource, jobRows, jobsWorkspace, archivePolling, open, tmp, uniq, panelsOf, type Page } from '../helpers.ts';
+import { writeRunnersConfig } from '../runners-config-file.ts';
 import type { Locator } from '@playwright/test';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
@@ -106,7 +107,7 @@ test('check columns: the values are cells of the item lines, follow the source (
 });
 
 test('several checks side by side: any labels and fields, a long value is cut with its full text in the title, a missing field or no result shows a dash, a pipeline without checks has no check column', async ({ page }) => {
-  const a = await jobsWorkspace(page), b = fakeJobSource(); await b.approve(page);
+  const a = await jobsWorkspace(page), b = fakeRunnerSource(); await b.approve(page);
   await wide(page);
   const call = caller(page, a.ws), long = 'registry.example.test/team/service:' + 'x'.repeat(120);
   a.set('c1', { state: 'running', progress: { done: 2, total: 5 }, costUsd: 0.5, detail: 'rolling out', step: 'wave 2', fields: { image: long, zone: 'eu-1' } });
@@ -258,7 +259,7 @@ checks:
 });
 
 test('a check whose source is not approved is refused at start and names the check', async ({ page }) => {
-  const draft = fakeJobSource(); // placed, not approved
+  const draft = fakeRunnerSource(); // placed, not approved
   const name = uniq('chkref'), ws = await createWs(page, name);
   await open(page, name);
   const r = await caller(page, ws)('pipeline_start', { spec: specFile('chkref', spec(draft.name, 'chkref')) });
@@ -272,8 +273,9 @@ test.describe('restart', () => {
   const PORT = MAIN_PORT + 1000, URL = `http://127.0.0.1:${PORT}`;
   const data = tmp('checks-restart');
   let server: ChildProcess | undefined;
-  async function start(jobSources: string) {
-    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_JOB_SOURCES_DIR: jobSources, JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+  async function start(runnerSources: string) {
+    writeRunnersConfig(data, runnerSources);
+    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }
   async function stop() {
@@ -286,12 +288,12 @@ test.describe('restart', () => {
   test.use({ baseURL: URL, cutStream: true }); // the test stops the server under the open page
 
   test('after a restart the check cells come back and follow the source again', async ({ page }) => {
-    const jobSources = tmp('job-sources');
-    const p = fakeJobSource({}, jobSources);
-    await start(jobSources);
+    const runnerSources = tmp('runner-sources');
+    const p = fakeRunnerSource({}, runnerSources);
+    await start(runnerSources);
     const o = { headers: { origin: URL } };
-    const hash = (await (await page.request.get('/job-sources')).json()).jobSources.find((x: any) => x.name === p.name).hash;
-    expect((await page.request.post('/job-sources/approve', { ...o, data: { name: p.name, hash } })).ok()).toBe(true);
+    const hash = (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((x: any) => x.name === p.name).hash;
+    expect((await page.request.post('/api/runner-sources/approve', { ...o, data: { name: p.name, hash } })).ok()).toBe(true);
     const name = uniq('chkrestart');
     const ws = (await (await page.request.post('/workspaces', { ...o, data: { name } })).json()).id;
     p.set('c1', { state: 'running', fields: { ready: '3/3' } });
@@ -303,11 +305,11 @@ test.describe('restart', () => {
     await page.goto('about:blank');
     await stop();
     p.set('c1', { state: 'running', fields: { ready: '1/3' } });
-    await start(jobSources);
+    await start(runnerSources);
     await show();
     await expect(cell(line(page, 'rs', 'c1'), POD)).toHaveText('1/3');
     p.set('c1', { state: 'running', fields: { ready: '2/3' } });
     await expect(cell(line(page, 'rs', 'c1'), POD)).toHaveText('2/3');
-    expect(readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8')).not.toContain('[jobs] Status from job source'); // a check never reaches the arbiter
+    expect(readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8')).not.toContain('[runners] Status from runner source'); // a check never reaches the arbiter
   });
 });

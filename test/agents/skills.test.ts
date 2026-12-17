@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 const base = join(import.meta.dirname, '..', '..');
 const skills = join(base, 'plugins', 'jarvis-skills', 'skills');
-const files = [...['job-source', 'metric-source', 'pipelines'].map((d) => join(base, 'templates', d, 'SKILL.md')), ...readdirSync(skills).map((n) => join(skills, n, 'SKILL.md'))];
+const files = [...['runner-source', 'metric-source', 'pipelines'].map((d) => join(base, 'templates', d, 'SKILL.md')), ...readdirSync(skills).map((n) => join(skills, n, 'SKILL.md'))];
 
 test('every SKILL.md has frontmatter on line 1 with a name and a YAML-safe description', () => {
   assert.ok(files.length >= 6);
@@ -24,4 +24,20 @@ test('every SKILL.md has frontmatter on line 1 with a name and a YAML-safe descr
       if (q === "'") assert.ok(!/(?<!')'(?!')/.test(desc.slice(1, -1)), `${f}: a single quote inside a '...' description must be doubled`);
     } else assert.ok(!/: | #/.test(desc) && !/^[\[{*&!|>%@`]/.test(desc), `${f}: an unquoted description must not contain ": " or " #" or start with an indicator character, quote it`);
   }
+});
+
+// The runner skills stay short and point at the schema and `runner-check` instead of copying the field rules.
+test('runner skills: at most 60 lines, name schema.json and runner-check, no table, no list of the manifest fields', async () => {
+  const { propertyNames } = await import('../../src/runners/runner-schema.ts');
+  const names = propertyNames('manifest');
+  assert.ok(names.length > 15);
+  for (const f of [join(base, 'templates', 'runner-source', 'SKILL.md'), join(skills, 'runner-offer', 'SKILL.md')]) {
+    const t = readFileSync(f, 'utf8');
+    assert.ok(t.split('\n').length <= 61 && t.endsWith('\n'), `${f}: at most 60 lines`);
+    assert.doesNotMatch(t, /^\s*\|.*\|\s*$/m, `${f}: no Markdown table`);
+    const hit = names.filter((n) => new RegExp(`\\b${n}\\b`).test(t));
+    assert.ok(hit.length < 6, `${f}: ${hit.length} manifest property names (${hit.join(', ')}); name the schema instead of listing fields`);
+  }
+  const src = readFileSync(join(base, 'templates', 'runner-source', 'SKILL.md'), 'utf8'), offer = readFileSync(join(skills, 'runner-offer', 'SKILL.md'), 'utf8');
+  for (const t of [src, offer]) assert.ok(t.includes('schema.json') && t.includes('runner-check'));
 });

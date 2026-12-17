@@ -1,13 +1,13 @@
 ---
 name: metric-source
-description: 'Build a metric source for a system whose health is a set of numbers and verdicts (a cluster, a web service, a queue, a cache): a small deterministic, read-only program that prints the current metrics as JSON, so Jarvis shows them as cards with graphs in the Metrics panel and nobody (no person, no model) has to poll them. Use when asked to "make a metrics view / metric source for X". For jobs with ids and a lifecycle use the job-source skill instead.'
+description: 'Build a metric source for a system whose health is a set of numbers and verdicts (a cluster, a web service, a queue, a cache): a small deterministic, read-only program that prints the current metrics as JSON, so Jarvis shows them as cards with graphs in the Metrics panel and nobody (no person, no model) has to poll them. Use when asked to "make a metrics view / metric source for X". For jobs with ids and a lifecycle use the runner-source skill instead.'
 ---
 
 # Build a metric source
 
-A metric source is a folder with `manifest.json` and a small program, installed next to the job sources and approved the same way. Jarvis runs the program on an interval, with no arguments, and reads one JSON object from its stdout: the current value of every metric. Jarvis keeps the history and draws it. This file is enough to build one. `<jarvis repo>` is the folder that holds `bin/jarvis.mjs`.
+A metric source is a folder with `manifest.json` and a small program, installed next to the runner sources and approved the same way. Jarvis runs the program on an interval, with no arguments, and reads one JSON object from its stdout: the current value of every metric. Jarvis keeps the history and draws it. This file is enough to build one. `<jarvis repo>` is the folder that holds `bin/jarvis.mjs`.
 
-**Metric source or job source?** A job source tracks things with ids that start and finish (a CI run, a deploy) and tells the arbiter when one changes state. A metric source shows a few numbers, verdicts and short texts about one system right now. It has no ids, no lifecycle and never wakes the arbiter. If you want "tell me when it breaks", build a job source; if you want "show me how it is", build a metric source.
+**Metric source or runner source?** A runner source tracks things with ids that start and finish (a CI run, a deploy) and tells the arbiter when one changes state. A metric source shows a few numbers, verdicts and short texts about one system right now. It has no ids, no lifecycle and never wakes the arbiter. If you want "tell me when it breaks", build a runner source; if you want "show me how it is", build a metric source.
 
 ## Contract (output schema v1)
 
@@ -48,18 +48,18 @@ Numbers get a graph; texts and `null` do not. Unknown fields are ignored with on
 |---|---|
 | `schema` | `1`: the manifest format version (see `docs/FORMAT-CHANGES.md`). Not the output `schema` |
 | `name` | required, `^[a-z0-9][a-z0-9-]{0,39}$`, equals the folder name |
-| `kind` | `metrics` (required: it tells Jarvis this is not a job source) |
+| `kind` | `metrics` (required: it tells Jarvis this is not a runner source) |
 | `description` | required, one line |
 | `command` | required argv. A relative entry is a file of the folder (it is hashed); others come from `PATH`. Never `claude` |
 | `args` | `[]`. `{id}` and `{ids}` are refused |
 | `cwd` | default: the folder. Leave it unset |
 | `pollS` | 60, clamped 15..3600. As slow as the user can accept |
 | `timeoutS` | 20, clamped 5..300; the child is killed after it |
-| `env.pass`, `env.set`, `needs` | as for job sources: names taken from the server env, fixed values (no secrets, shown on the approval card), human prerequisites (VPN, login) shown with errors |
+| `env.pass`, `env.set`, `needs` | as for runner sources: names taken from the server env, fixed values (no secrets, shown on the approval card), human prerequisites (VPN, login) shown with errors |
 
 **Folder limits.** Regular files only, no symlinks, at most 50 files and 1 MB, no `.venv`, `node_modules`, `__pycache__`.
 
-**Where it goes.** Build it in `<your worktree>/metric-sources/<name>/`, outside any notes folder and project folder. Installed sources live in `~/.config/jarvis/job-sources/<name>/` (`$JARVIS_JOB_SOURCES_DIR`); only the user installs, by approving in the UI.
+**Where it goes.** Build it in `<your worktree>/metric-sources/<name>/`, outside any notes folder and project folder. Installed sources live in the folder `paths.sourcesDir` of `runners.json` names (example default `~/.config/jarvis/runner-sources/`), one `<name>/` folder per source; only the user installs, by approving in the UI.
 
 ## Examples
 
@@ -70,7 +70,7 @@ Shapes that work well in practice (use them as a pattern, not as code to copy):
 - A **cluster** source: a group per kind of thing (`Nodes`, `Pods`, `Problems`), one counter per metric as a number, the pool headroom as a number with a `range`, and a text metric for what needs attention.
 - An **web service** source: groups `Load`, `Queue`, `Cache`, `Throughput`, `Latency`, `Limits`; ratios as 0..100 with unit `%`; the important ones (`inflight`, `verdict`) with `always: true` and the secondary ones with `default: false`; `verdict` as a text with `state` `ok`, `warn` or `bad`; a suggestion and its `reason` as texts (`reason` with `text: true`).
 
-Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>` (no ids). It validates the manifest, runs the program as the server would and prints the metrics by group with the warnings. See `examples/README.md`.
+Check one: `node <jarvis repo>/bin/jarvis.mjs runner-check <folder>` (no ids). It validates the manifest, runs the program as the server would and prints the metrics by group with the warnings. See `examples/README.md`.
 
 ## Pitfalls
 
@@ -86,7 +86,7 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>` (no ids
 - `"command": ["check.sh"]` without the exec bit fails with `spawn ... EACCES`. Use `["sh", "x.sh"]` or `["python3", "x.py"]`.
 - A hard-coded user value (cluster, namespace, URL) in the code is wrong: put it in `env.set`.
 - Do not call `claude`, an LLM or a login command. On an auth failure exit non-zero with a clear last stderr line ("login expired, run ... "); put the prerequisite into `needs`.
-- `job-source-check` skips the location rules and approval. A folder inside a project, notes folder or worktree is refused later by the server.
+- `runner-check` skips the location rules and approval. A folder inside a project, notes folder or worktree is refused later by the server.
 
 ## Hard rules
 
@@ -103,5 +103,5 @@ Check one: `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>` (no ids
 2. **Choose metrics and groups.** One metric per number a person looks at. Group by topic (3 to 7 groups). Mark the one or two that tell "is it fine" as `always: true`, secondary ones `default: false`. Decide each unit and whether `range` makes sense (a percentage does; a count does not).
 3. **Write the program** in `<your worktree>/metric-sources/<name>/` (`name`: lower case, digits, dashes). Start from `metric_source_example.py` or write the same in any language. It must: take no arguments; do one read of the system; print exactly one JSON object with `"schema": 1`; print `null` for what it could not read; exit non-zero with a clear last stderr line when the whole read fails; finish within `timeoutS`.
 4. **Write `manifest.json`** from `manifest.example.json`: `kind: "metrics"`, `description`, `command` with files relative to the folder, `pollS` (slowest the user accepts; 60 is a good default), `timeoutS`, `env.pass` and `env.set`, `needs`.
-5. **Test on the real system.** Run `node <jarvis repo>/bin/jarvis.mjs job-source-check <folder>`: read the groups, values and units and compare them by hand with the source of truth. Run it once without the login or network, if you can do that without changing the user's setup, and check the error is a clear sentence. Fix until it prints `OK` and explain any warning you leave.
-6. **Report.** Your final message: the VERDICT line, the folder path, the source name, the `job-source-check` output, the list of metrics with group, unit and why each is `always` or `default: false`, and the `needs`. Do not install anything. The arbiter proposes your folder with `propose_job_source` (name, absolute folder path, your report); an approval card appears and only the user approves it in the Jarvis UI. Outside Jarvis, tell the user to copy the folder into `~/.config/jarvis/job-sources/` and approve it in the Job sources dialog.
+5. **Test on the real system.** Run `node <jarvis repo>/bin/jarvis.mjs runner-check <folder>`: read the groups, values and units and compare them by hand with the source of truth. Run it once without the login or network, if you can do that without changing the user's setup, and check the error is a clear sentence. Fix until it prints `OK` and explain any warning you leave.
+6. **Report.** Your final message: the VERDICT line, the folder path, the source name, the `runner-check` output, the list of metrics with group, unit and why each is `always` or `default: false`, and the `needs`. Do not install anything. The arbiter proposes your folder with `propose_runner_source` (name, absolute folder path, your report); an approval card appears and only the user approves it in the Jarvis UI. Outside Jarvis, tell the user to copy the folder into `~/.config/jarvis/runner-sources/` and approve it in the Runner sources dialog.

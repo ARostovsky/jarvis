@@ -95,7 +95,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.jr .job-source {
+.jr .runner-source {
   flex: none;
   font: 400 11px var(--font-mono);
   opacity: .6;
@@ -225,7 +225,7 @@
     min-width: 0;
   }
   .jr .lab,
-  .jr .job-source,
+  .jr .runner-source,
   .jr .id,
   .jr .step,
   .jr .det {
@@ -272,8 +272,8 @@
   .jr .lab {
     grid-column: var(--g-name);
   }
-  .jr .job-source {
-    grid-column: var(--g-jobSource);
+  .jr .runner-source {
+    grid-column: var(--g-runnerSource);
   }
   .jr .l2 > .id,
   .jr .l2 > a {

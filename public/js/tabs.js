@@ -2,14 +2,14 @@ import { wsPost } from './api.js';
 import { openArchived, renderArchived } from './archived.js';
 import { ceilingWs } from './ceiling.js';
 import { connectionWs, openConnections, renderVia } from './connections.js';
-import { loadJobSources, openJobSources, pendingProps, renderJobSources } from './jobsources.js';
+import { loadRunnerSources, openRunnerSources, pendingProps, renderRunnerSources } from './runners.js';
 import { closeMenu, menu } from './menu.js';
 import { openNewWs } from './newws.js';
 import { select } from './select.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey } from './panels/jobrows.js';
 import { renderPanels } from './panels/body.js';
-import { agents, ARBITER, es, jobSrcAt, jobSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsJobSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
+import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
 import { $, loadJson } from './util/dom.js';
@@ -30,13 +30,13 @@ export async function refreshTabs() {
   let list, archived;
   try { const b = await (await fetch('/workspaces')).json(); ({ workspaces: list, archived } = b); setServerInfo(b); } catch { return; }
   $('mic').hidden = !voice;
-  if (Date.now() - jobSrcAt > 30000) loadJobSources(); // the server hashes every job source folder per call: not on each 2 s poll
+  if (Date.now() - runnerSrcAt > 30000) loadRunnerSources(); // the server hashes every runner source folder per call: not on each 2 s poll
   const cur = list.find((w) => w.id === WS);
   if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
   const proj = wsProject.get(WS);
-  wsNames.clear(); wsProject.clear(); wsJobSources.clear(); wsConn.clear();
+  wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsConn.clear();
   wsNotes.clear(); wsLive.clear();
-  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.jobSources?.length && wsJobSources.set(w.id, w.jobSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
   if (wsProject.get(WS) !== proj) renderPanels(); // the Metrics switch is per project: the panel drew with the fallback before the project was known
   renderTitle();
   renderVia(); // the label of the open workspace, also at load before the first connections answer
@@ -55,11 +55,11 @@ export async function refreshTabs() {
   $('emptyArchive').hidden = !archived.length;
   archivedCount = archived.length;
   const pend = pendingProps().length;
-  $('gear').title = pend ? `Settings, ${pend} job sources waiting for approval` : 'Settings';
+  $('gear').title = pend ? `Settings, ${pend} runner sources waiting for approval` : 'Settings';
   $('gear').classList.toggle('pending', !!pend);
   // Rebuilding every poll would swallow a click whose mousedown and mouseup straddle the rebuild.
   const metricsOff = (w) => panelHidden(METRICS_PANEL, loadJson(panelUiKey(w.id)), w.id); // its tab badge shows only while the panel does
-  const sig = JSON.stringify([WS, list, list.map(metricsOff), archived.length, jobSrcList.map((p) => [p.name, p.status])]);
+  const sig = JSON.stringify([WS, list, list.map(metricsOff), archived.length, runnerSrcList.map((p) => [p.name, p.status])]);
   if (sig === tabsSig || dragId) return; // a rebuild mid-drag would drop the dragged tab; ondragend catches up
   tabsSig = sig;
   const keepScroll = $('tabs').scrollLeft; // replaceChildren clamps scrollLeft to 0
@@ -99,13 +99,13 @@ export async function refreshTabs() {
       ['Notes folder…', () => notesWs(w)],
       ['Connection…', () => connectionWs(w.id)],
       ['Cost ceiling…', () => ceilingWs(w)],
-      ...(jobSrcList.length ? [['Job sources…', () => openJobSources(w)]] : []),
+      ...(runnerSrcList.length ? [['Runners…', () => openRunnerSources(w)]] : []),
       ['Stop all agents', () => stopAllWs(w.id)],
       [archiving.has(w.id) ? 'Archiving…' : 'Archive workspace', archiving.has(w.id) ? null : () => archiveWs(w), true, archiving.has(w.id) ? 'an archive of this workspace is running' : undefined],
     ]);
     return b;
   }), Object.assign(document.createElement('button'), { textContent: '+', title: 'New workspace', onclick: openNewWs }));
-  if ($('job-sources').open) renderJobSources();
+  if ($('runners').open) renderRunnerSources();
   $('tabs').scrollLeft = keepScroll;
   if (shownWs !== WS) $('tabs').querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shownWs = WS;
@@ -136,7 +136,7 @@ $('gear').onclick = (ev) => {
   const r = ev.currentTarget.getBoundingClientRect();
   menu({ preventDefault() {}, stopPropagation() {}, clientX: r.right, clientY: r.bottom + 4 }, [
     ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces'],
-    ['Job sources…', () => openJobSources()],
+    ['Runners…', () => openRunnerSources()],
     ['Connections…', openConnections],
   ]);
 };

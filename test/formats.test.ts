@@ -50,7 +50,7 @@ test('JARVIS_FORMATS_FILE replaces the table; without it both formats are at 1',
 test('docs/FORMAT-CHANGES.md matches the changes table; a table entry without a section, or a section without an entry, is a problem', () => {
   const md = readFileSync(new URL('../docs/FORMAT-CHANGES.md', import.meta.url), 'utf8');
   assert.deepEqual(changelogProblems(md, formats()), []);
-  const f: Formats = { spec: def, manifest: { ...def, name: 'job source manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
+  const f: Formats = { spec: def, manifest: { ...def, name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
   const good = '## Spec 3 (from 2)\nthree\n- [ ] do B\n- [ ] do C\n\n## Spec 2 (from 1)\ntwo\n- [ ] do A\n';
   assert.deepEqual(changelogProblems(good, f), []);
   assert.deepEqual(changelogProblems(good.replace('- [ ] do C', ''), f), ['Spec 3: migrate step missing: do C']);
@@ -61,9 +61,9 @@ test('docs/FORMAT-CHANGES.md matches the changes table; a table entry without a 
 
 test('the docs that name the current versions match the table', () => {
   const rd = (n: string) => readFileSync(new URL(`../${n}`, import.meta.url), 'utf8');
-  const docs = { changes: rd('docs/FORMAT-CHANGES.md'), pipelines: rd('docs/PIPELINES.md'), jobSources: rd('docs/JOB-SOURCES.md') };
+  const docs = { changes: rd('docs/FORMAT-CHANGES.md'), pipelines: rd('docs/PIPELINES.md'), runnerSources: rd('docs/RUNNERS.md') };
   assert.deepEqual(currentVersionProblems(docs, formats()), []);
-  const f: Formats = { spec: { ...def, current: 2, supported: [1, 2] }, manifest: { ...def, name: 'job source manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
+  const f: Formats = { spec: { ...def, current: 2, supported: [1, 2] }, manifest: { ...def, name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
   assert.equal(currentVersionProblems(docs, f).length, 2); // spec row, PIPELINES
-  assert.deepEqual(currentVersionProblems({ ...docs, jobSources: docs.jobSources.replace('Jarvis is at `1`', 'Jarvis is at `2`') }, formats()), ['docs/JOB-SOURCES.md, "Jarvis is at": says 2, current is 1']);
+  assert.deepEqual(currentVersionProblems({ ...docs, runnerSources: docs.runnerSources.replace('Jarvis is at `1`', 'Jarvis is at `2`') }, formats()), ['docs/RUNNERS.md, "Jarvis is at": says 2, current is 1']);
 });

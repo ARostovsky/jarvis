@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "fake-jobs",
+  "description": "Deterministic test runner source: prints the row in FAKE_JOBS_DIR/<id>.json for each id",
+  "mode": "oneshot",
+  "command": ["node", "fake.ts"],
+  "args": ["{id}"],
+  "pollS": 1,
+  "timeoutS": 5,
+  "env": { "set": { "FAKE_JOBS_DIR": "/set/by/the/spec" } }
+}

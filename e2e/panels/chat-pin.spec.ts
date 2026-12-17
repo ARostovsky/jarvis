@@ -1,4 +1,4 @@
-import { test, expect, say, events, uniq, createWs, open, tab, jobsBlock, jobsWorkspace, watchJobs, archivePolling } from '../helpers.ts';
+import { test, expect, say, events, uniq, createWs, open, tab, jobsBlock, jobsWorkspace, watchRunners, archivePolling } from '../helpers.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -17,7 +17,7 @@ test('the chat stays at the bottom when a panel above it changes height after a 
   const p = await jobsWorkspace(page);
   const ids = ['s1', 's2', 's3', 's4'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, startedAt: new Date().toISOString() });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await longLog(page, p.ws);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(4);
   const other = uniq('other');
@@ -37,7 +37,7 @@ test('a chat the user scrolled up stays there when a panel above it changes heig
   const p = await jobsWorkspace(page);
   const ids = ['s1', 's2'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, startedAt: new Date().toISOString() });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await longLog(page, p.ws);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   await page.locator('#log').evaluate((l: HTMLElement) => { l.scrollTop = 200; });

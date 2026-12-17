@@ -1,0 +1,108 @@
+.pbadge {
+  font-size: 11px;
+  line-height: 1.3;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  letter-spacing: 0;
+}
+.pbadge.active {
+  color: var(--cyan);
+}
+.pbadge.ok {
+  color: var(--cyan-dim);
+}
+.pbadge.warn {
+  color: var(--amber);
+}
+.pbadge.error {
+  color: var(--red);
+}
+.ask.runner-source .warn {
+  color: var(--red);
+}
+#connList small,
+#runnerList small,
+#pdBody small,
+.ask.runner-source small {
+  display: block;
+  opacity: .7;
+}
+.ask.runner-source small {
+  margin: 4px 0;
+}
+.ask.runner-source input {
+  margin: 6px 0;
+}
+#runners {
+  min-width: min(480px, 94vw);
+}
+#runnerDetails {
+  min-width: 480px;
+  max-width: min(720px, 94vw);
+}
+#runnerList > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: var(--rule);
+}
+#runnerList pre {
+  flex: 1 1 100%;
+  order: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* the files view takes its own line under the row; as a plain flex item its text width squeezed the name and status to zero */
+#runnerList .pi {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+#runnerList small {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#pdBody small {
+  margin-top: 8px;
+}
+#pdBody div {
+  overflow-wrap: anywhere;
+}
+#pdBody pre {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 4px 0;
+}
+#pdBody .pd-shot img {
+  max-width: 100%;
+  max-height: 40vh;
+  display: block;
+  border: var(--rule);
+  margin-top: 4px;
+}
+#runnerList .pthumb {
+  width: 64px;
+  height: 40px;
+  object-fit: cover;
+  border: var(--rule);
+  flex: none;
+}
+#pdBody .bad,
+#pdBody .pd-warn {
+  color: var(--red);
+}
+#pdBody .good {
+  color: var(--cyan);
+}
+#runnerList label {
+  cursor: pointer;
+}
+#runnerList input {
+  width: auto;
+  flex: none;
+  accent-color: var(--cyan);
+  padding: 0;
+  margin-right: 8px;
+}

@@ -6,9 +6,9 @@ dialog {
   max-width: 640px;
 }
 #archived,
-#job-sources,
+#runners,
 #connections,
-#jobSourceDetails,
+#runnerDetails,
 #newws,
 #ceilDlg {
   border-color: var(--cyan);
@@ -32,7 +32,7 @@ dialog button {
   padding: 8px 14px 8px calc(14px + .15em);
   margin-right: 6px;
 }
-/* Archived / Job sources / Connections: title bar, intro and actions stay fixed; only the .dlg-list of entries scrolls (its scrollbar spans just the rows) */
+/* Archived / Runner sources / Connections: title bar, intro and actions stay fixed; only the .dlg-list of entries scrolls (its scrollbar spans just the rows) */
 dialog.dlg[open] {
   display: flex;
   flex-direction: column;

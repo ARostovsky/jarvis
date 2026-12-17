@@ -110,7 +110,7 @@
   border-bottom-color: var(--amber);
   box-shadow: 0 0 10px rgba(255, 181, 71, .35);
 }
-/* a state changed in this job source since its tab was open: lit until opened */
+/* a state changed in this runner source since its tab was open: lit until opened */
 .jt.drop-before {
   box-shadow: inset 3px 0 0 var(--cyan);
 }

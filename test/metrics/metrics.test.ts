@@ -4,10 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpa
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMetrics, createMetricsHub, type SourceView } from '../../src/metrics/metrics.ts';
-import { createRegistry, hashFolder } from '../../src/jobs/job-sources.ts';
+import { createRegistry, hashFolder } from '../../src/runners/runner-sources.ts';
 import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../src/metrics/metrics-store.ts';
-
-process.env.JARVIS_JOBS_MIN_POLL_S = '1';
+import { getRunnersConfig, setRunnersConfig } from '../../src/runners/runners-config.ts';
 
 // A metric source whose answer comes from a control file outside its folder (the hash stays put) and that logs every run.
 const SCRIPT = `
@@ -153,7 +152,7 @@ test('no good poll for 3 intervals is stale; files changed after approval is sta
   appendFileSync(join(f.r, 'src', 'm1', 'm.mjs'), '\n// edit');
   f.clock.add(10_000); await hub.tick();
   const v = one(s.m);
-  assert.deepEqual([v.state, v.err, v.metrics[0].value], ['stale', 'job source files changed, approve again', 1]);
+  assert.deepEqual([v.state, v.err, v.metrics[0].value], ['stale', 'runner source files changed, approve again', 1]);
   const runs = f.runs();
   f.approve('m1');
   f.clock.add(60_000); await hub.tick();
@@ -268,10 +267,11 @@ test('changing the allow list resyncs: a newly allowed source is polled, a disal
   assert.ok(removed.includes('metrics'));
 });
 
-test('JARVIS_JOBS=0 is a kill switch too: nothing runs and the panel goes away', async () => {
+test('the runner feature off is a kill switch too: nothing runs and the panel goes away', async () => {
   const f = fixture(), hub = f.hub(), p = panelFixture(f, hub);
-  process.env.JARVIS_JOBS = '0';
-  try { p.m.start(); await hub.tick(); } finally { delete process.env.JARVIS_JOBS; }
+  const on = getRunnersConfig();
+  setRunnersConfig({ ...on, enabled: false });
+  try { p.m.start(); await hub.tick(); } finally { setRunnersConfig(on); }
   assert.equal(f.runs(), 0);
   assert.ok(p.removed.includes('metrics'));
   assert.equal(p.calls.length, 0);
@@ -322,7 +322,7 @@ test('a manifest that breaks after approval shows as stale with the error, not g
   f.clock.add(10_000); await hub.tick();
   const v = one(s.m);
   assert.equal(v.state, 'stale');
-  assert.match(v.err!, /job source m1 is invalid/);
+  assert.match(v.err!, /runner source m1 is invalid/);
   assert.equal(v.metrics[0].value, 1, 'the last good values stay');
   assert.equal(f.runs(), 1);
 });

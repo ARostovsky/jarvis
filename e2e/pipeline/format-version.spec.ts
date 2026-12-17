@@ -4,6 +4,7 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, tmp, uniq } from '../helpers.ts';
+import { writeRunnersConfig } from '../runners-config-file.ts';
 import { block, specFile, tool } from './panel-support.ts';
 
 // Format versions: a server whose format table (JARVIS_FORMATS_FILE, tests only) says both formats are at version 2 and still reads version 1, so a version 1 file counts as older.
@@ -24,11 +25,12 @@ steps:
 `;
 
 let server: ChildProcess | undefined;
-const data = tmp('fmt-data'), jobSources = tmp('fmt-jobsrc'), cfg = tmp('fmt-cfg'), formatsFile = join(tmp('fmt-table'), 'formats.json');
+const data = tmp('fmt-data'), runnerSources = tmp('fmt-jobsrc'), cfg = tmp('fmt-cfg'), formatsFile = join(tmp('fmt-table'), 'formats.json');
 test.use({ baseURL: URL });
 test.beforeAll(async () => {
   writeFileSync(formatsFile, JSON.stringify({ spec: TABLE, manifest: TABLE }));
-  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_JOB_SOURCES_DIR: jobSources, JARVIS_FORMATS_FILE: formatsFile, JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+  writeRunnersConfig(data, runnerSources);
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FORMATS_FILE: formatsFile, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 });
 test.afterAll(async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; });
@@ -65,26 +67,26 @@ test('an older spec starts with the changes as a warning and a chip, a current o
   await send('/workspaces/archive', { ws });
 });
 
-test('a job source with an older manifest is marked in the dialog, keeps its version in the approval record, and still approves', async ({ page }) => {
-  const src = uniq('fmtsrc'), dir = join(jobSources, src);
-  cpSync(join(import.meta.dirname, '..', 'fake-job-source'), dir, { recursive: true });
+test('a runner source with an older manifest is marked in the dialog, keeps its version in the approval record, and still approves', async ({ page }) => {
+  const src = uniq('fmtsrc'), dir = join(runnerSources, src);
+  cpSync(join(import.meta.dirname, '..', 'fake-runner-source'), dir, { recursive: true });
   const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...m, schema: 1, name: src, env: { set: { FAKE_JOBS_DIR: tmp('fmt-jobs') } } }));
-  const info = async () => ((await (await fetch(`${URL}/job-sources`)).json()).jobSources as any[]).find((p) => p.name === src);
+  const info = async () => ((await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources as any[]).find((p) => p.name === src);
   await expect.poll(info).toMatchObject({ manifestVersion: 1, outdated: true, status: 'not-approved' });
-  expect((await info()).warnings.join('\n')).toContain('manifest: job source manifest is version 1, Jarvis writes 2. Changes since:');
+  expect((await info()).warnings.join('\n')).toContain('manifest: runner manifest is version 1, Jarvis writes 2. Changes since:');
   const name = uniq('fmtdlg'), ws = (await (await send('/workspaces', { name })).json()).id as string;
   await open(page, name);
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('menuitem', { name: 'Job sources…' }).click();
-  const row = page.locator('#jobSourceList > div', { hasText: src });
+  await page.getByRole('menuitem', { name: 'Runners…' }).click();
+  const row = page.locator('#runnerList > div', { hasText: src });
   await expect(row).toContainText('manifest v1, outdated');
-  expect((await send('/job-sources/approve', { name: src, hash: (await info()).hash })).ok).toBe(true);
-  expect(JSON.parse(readFileSync(join(data, 'jarvis', 'job-sources.json'), 'utf8'))[src].manifestVersion).toBe(1);
+  expect((await send('/api/runner-sources/approve', { name: src, hash: (await info()).hash })).ok).toBe(true);
+  expect(JSON.parse(readFileSync(join(data, 'jarvis', 'runner-sources.json'), 'utf8'))[src].manifestVersion).toBe(1);
   expect(await info()).toMatchObject({ status: 'approved', outdated: true });
-  // it keeps running; the Jobs panel says so and the arbiter gets no [jobs] message for it
+  // it keeps running; the Jobs panel says so and the arbiter gets no [runners] message for it
   await page.keyboard.press('Escape');
-  await call(ws, 'watch_jobs', { source: src, ids: ['x1'] });
+  await call(ws, 'watch_runners', { source: src, ids: ['x1'] });
   await expect(page.locator('#panels section.pn[data-panel="jobs"] .pn-note', { hasText: `${src}: manifest is format version 1, Jarvis writes 2` })).toBeVisible();
   expect(events(ws).filter((e) => e.type === 'routed' && e.from === 'system' && /format version/.test(e.text))).toEqual([]);
 });

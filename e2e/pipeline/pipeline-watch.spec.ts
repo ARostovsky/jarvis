@@ -3,7 +3,8 @@ import { once } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, events, say, tmp, uniq, post, jobRows, panelsOf, jobsWorkspace, fakeJobSource, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, say, tmp, uniq, post, patch, jobRows, panelsOf, jobsWorkspace, fakeRunnerSource, archivePolling, type Page } from '../helpers.ts';
+import { writeRunnersConfig } from '../runners-config-file.ts';
 
 // Watch steps: an item waits on the external status of an id (its ref) in an approved status source; the arbiter, not the server, advances it after the line that carries the suggested verdict.
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -29,7 +30,7 @@ const inflight = (log: any[], start: string) => {
   return m;
 };
 const moves = (log: any[], item: string) => log.filter((e) => e.type === 'pipeline_moved' && e.item === item).map((e) => e.to as string);
-// Messages the server sent the arbiter (a `[jobs]` message with its `[pipeline ..]` line, restart notes).
+// Messages the server sent the arbiter (a `[runners]` message with its `[pipeline ..]` line, restart notes).
 const system = (log: any[]) => log.filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'system').map((e) => e.text as string);
 // The `[pipeline ..]` line about a ref (several lines can share one message) that suggests a verdict.
 const lineOf = (log: any[], ref: string) => system(log).flatMap((t) => t.split('\n')).filter((l) => l.includes(`external status of ${JSON.stringify(ref)} is`) && l.includes('Suggested verdict'));
@@ -140,7 +141,7 @@ steps:
   src.set('a1', { state: 'done' });
   await expect.poll(() => lineOf(events(ws), 'a1')).toHaveLength(1);
   const [text] = lineOf(events(ws), 'a1');
-  expect(system(events(ws)).find((t) => t.includes(text))).toContain('[jobs] Status from job source'); // the line follows the plain status message
+  expect(system(events(ws)).find((t) => t.includes(text))).toContain('[runners] Status from runner source'); // the line follows the plain status message
   expect(text).toContain(`[pipeline ext] "x1" step wait: external status of "a1" is "done". Suggested verdict verified (done is verified, failed or stopped is failed)`);
   expect(text).toContain('confirm with pipeline_advance(pipeline: "ext", item: "x1", verdict: "verified", ref: "a1").');
   // nothing advances by itself, however many polls pass
@@ -221,8 +222,8 @@ steps:
 });
 
 test('a status source that is not approved or not enabled for the workspace is refused with a clear message, at start and at the move into the watch step', async ({ page }) => {
-  const draft = fakeJobSource(); // placed, not approved
-  const other = fakeJobSource();
+  const draft = fakeRunnerSource(); // placed, not approved
+  const other = fakeRunnerSource();
   await other.approve(page);
   const ws = await createWs(page, uniq('pipesrc'));
   const spec = (name: string) => specFile('gated', `pipeline: gated
@@ -249,23 +250,23 @@ steps:
   expect(events(ws).filter((e) => e.type === 'pipeline_started')).toHaveLength(0); // nothing started
   // approved, but this workspace enables another source only
   await draft.approve(page);
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [other.name] })).ok()).toBe(true);
-  expect(await call('pipeline_start', { spec: spec(draft.name) })).toMatch(new RegExp(`${text(draft.name).source}job source ${draft.name} is not enabled for this workspace`));
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [other.name] })).ok()).toBe(true);
+  expect(await call('pipeline_start', { spec: spec(draft.name) })).toMatch(new RegExp(`${text(draft.name).source}runner source ${draft.name} is not enabled for this workspace`));
   expect(events(ws).filter((e) => e.type === 'pipeline_started')).toHaveLength(0);
   // an unknown source
   expect(await call('pipeline_start', { spec: spec('no-such-source') })).toMatch(text('no-such-source'));
   // enabled: it starts
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [draft.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [draft.name] })).ok()).toBe(true);
   expect(await call('pipeline_start', { spec: spec(draft.name) })).toContain('started gated');
   // the user disables it afterwards: the move into the watch step is refused and the item stays where it is
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [other.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [other.name] })).ok()).toBe(true);
   const agent = inflight(events(ws), 'go').get('g1')!.agent;
-  expect(await call('pipeline_advance', { pipeline: 'gated', item: 'g1', verdict: 'verified', ref: 'r1', agent })).toMatch(new RegExp(`step wait: status source ${draft.name} refused "r1": job source ${draft.name} is not enabled for this workspace`));
+  expect(await call('pipeline_advance', { pipeline: 'gated', item: 'g1', verdict: 'verified', ref: 'r1', agent })).toMatch(new RegExp(`step wait: status source ${draft.name} refused "r1": runner source ${draft.name} is not enabled for this workspace`));
   expect(inflight(events(ws), 'go').get('g1')!.step).toBe('go');
   expect(moves(events(ws), 'g1')).toEqual([]);
   // an id the source does not accept is refused too
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [draft.name] })).ok()).toBe(true);
-  expect(await call('pipeline_advance', { pipeline: 'gated', item: 'g1', verdict: 'verified', ref: 'bad id', agent })).toMatch(/refused "bad id": id not accepted by job source/);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [draft.name] })).ok()).toBe(true);
+  expect(await call('pipeline_advance', { pipeline: 'gated', item: 'g1', verdict: 'verified', ref: 'bad id', agent })).toMatch(/refused "bad id": id not accepted by runner source/);
   expect(moves(events(ws), 'g1')).toEqual([]);
 });
 
@@ -292,7 +293,7 @@ steps:
   await sleep(2500); // a poll timer would have run by now
   const rows = await jobRows(page, ws);
   expect(rows).toEqual([]); // the jobs panel holds no row: nothing was watched or polled, and a pipeline has its own panel
-  expect(system(events(ws)).filter((t) => t.startsWith('[jobs]'))).toEqual([]);
+  expect(system(events(ws)).filter((t) => t.startsWith('[runners]'))).toEqual([]);
 });
 
 // A restart needs a server of its own.
@@ -301,7 +302,8 @@ test.describe('restart', () => {
   const data = tmp('pipe-watch-restart'), sources = tmp('pipe-watch-sources');
   let server: ChildProcess | undefined;
   const start = async () => {
-    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_JOB_SOURCES_DIR: sources, JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+    writeRunnersConfig(data, sources);
+    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
@@ -348,10 +350,10 @@ steps:
   });
 
   test('after a restart an item waiting on an external id is not forgotten: a status that became final before or during the restart reaches the arbiter, and the move still needs the ref', async () => {
-    const draft = fakeJobSource({}, sources);
+    const draft = fakeRunnerSource({}, sources);
     await start();
-    const info = (await (await fetch(`${URL}/job-sources`)).json()).jobSources.find((x: any) => x.name === draft.name);
-    expect((await rpc('/job-sources/approve', { name: draft.name, hash: info.hash })).ok).toBe(true);
+    const info = (await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources.find((x: any) => x.name === draft.name);
+    expect((await rpc('/api/runner-sources/approve', { name: draft.name, hash: info.hash })).ok).toBe(true);
     const { ws, log } = await mk('pipewrest');
     const call = caller((...l) => rpc('/say', { ws, text: l.join('\n') }), log);
     const spec = specFile('wr', `pipeline: wr

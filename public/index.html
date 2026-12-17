@@ -26,7 +26,7 @@
 <link rel="stylesheet" href="/css/pipeline.css">
 <link rel="stylesheet" href="/css/metrics.css">
 <link rel="stylesheet" href="/css/metrics-filter.css">
-<link rel="stylesheet" href="/css/jobsources.css">
+<link rel="stylesheet" href="/css/runners.css">
 <link rel="stylesheet" href="/css/connections.css">
 <link rel="stylesheet" href="/css/pins.css">
 </head>
@@ -112,11 +112,11 @@
   </div>
 </dialog>
 
-<dialog id="job-sources" class="dlg">
-  <div class="dlg-head"><h3 id="jobSourceTitle" class="dlg-title">JOB SOURCES</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<dialog id="runners" class="dlg">
+  <div class="dlg-head"><h3 id="runnerTitle" class="dlg-title">Runners</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
-  <div id="jobSourceList" class="dlg-list"></div>
-  <form method="dialog"><button id="jobSourceSave" value="ok" hidden>SAVE</button></form>
+  <div id="runnerList" class="dlg-list"></div>
+  <form method="dialog"><button id="runnerSave" value="ok" hidden>SAVE</button></form>
   </div>
 </dialog>
 
@@ -142,7 +142,7 @@
   </div>
 </dialog>
 
-<dialog id="jobSourceDetails">
+<dialog id="runnerDetails">
   <h3 id="pdTitle" class="dlg-title"></h3>
   <div id="pdBody"></div>
   <form method="dialog"><button value="">CLOSE</button></form>

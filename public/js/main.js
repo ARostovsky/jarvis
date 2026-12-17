@@ -29,7 +29,7 @@ import './panels/checklist.js';
 import './panels/kinds.js';
 import './panels/body.js';
 import './panels/columns.js';
-import './jobsources.js';
+import './runners.js';
 import './connections.js';
 import './ui.js';
 import './title.js';

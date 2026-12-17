@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// jarvis [start|stop|restart|status|logs|voice-setup|job-source-check|pipeline-check]: runs the server in the background and opens the UI.
+// jarvis [start|stop|restart|status|logs|voice-setup|runner-check|pipeline-check]: runs the server in the background and opens the UI.
 import { spawn, execFileSync } from 'node:child_process';
 import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -58,12 +58,12 @@ else if (cmd === 'voice-setup') { // creates the voice venv and downloads the mo
   try { execFileSync('bash', [join(ROOT, 'voice', 'setup.sh'), ...process.argv.slice(3)], { stdio: 'inherit' }); } catch (e) { process.exit(e.status ?? 1); }
 } else if (cmd === 'status') console.log((await up()) ? `running: ${URL} (pid ${pid() || '?'})` : 'stopped');
 else if (cmd === 'logs') execFileSync('tail', ['-n', '50', '-f', LOG], { stdio: 'inherit' });
-else if (cmd === 'job-source-check') {
-  // Validates a job-source folder and runs it as the server would; needs no server. Exit 1 on any failure.
+else if (cmd === 'runner-check') {
+  // Validates a runner-source folder and runs it as the server would; needs no server. Exit 1 on any failure.
   const [folder, ...ids] = process.argv.slice(3);
-  if (!folder) { console.error('usage: jarvis job-source-check <folder> [<id> ...]   (a metric source takes no ids)'); process.exit(2); }
-  const { sourceCheck } = await import(join(ROOT, 'src', 'metrics', 'metrics-check.ts'));
-  const { ok, text } = await sourceCheck(folder, ids);
+  if (!folder || ids.length !== 1) { console.error('usage: jarvis runner-check <folder> <id>   (a runner serves one item: give exactly one id)'); process.exit(2); }
+  const { runnerCheck } = await import(join(ROOT, 'src', 'runners', 'runner-check.ts'));
+  const { ok, text } = await runnerCheck(folder, ids);
   console.log(text);
   process.exit(ok ? 0 : 1);
 } else if (cmd === 'pipeline-check') {
@@ -75,4 +75,4 @@ else if (cmd === 'job-source-check') {
   const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|job-source-check <folder> [<id>...]|pipeline-check <file|name> [--notes <dir>]]');
+} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|pipeline-check <file|name> [--notes <dir>]]');

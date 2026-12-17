@@ -1,10 +1,10 @@
-// Format versions of the two files a user writes: the pipeline spec (`version`) and the job source manifest (`schema`, shared by the kinds "jobs" and "metrics": adding a kind is an optional addition, no version bump). Pure rules plus the changelog table; no imports from jobs/ or pipeline/.
+// Format versions of the two files a user writes: the pipeline spec (`version`) and the runner manifest (`schema`). Pure rules plus the changelog table; no imports from runners/ or pipeline/.
 // Jarvis never rewrites such a file and never migrates it: it reads the version, refuses a file it cannot read, and prints what changed so the user (or an agent) migrates by hand. docs/FORMAT-CHANGES.md holds the same text; a test compares the two.
 import { readFileSync } from 'node:fs';
 
 export type Change = { summary: string; migrate: string[] };
 export type FormatDef = {
-  name: 'pipeline spec' | 'job source manifest'; field: 'version' | 'schema';
+  name: 'pipeline spec' | 'runner manifest'; field: 'version' | 'schema';
   current: number; // the version Jarvis writes in templates and docs
   supported: number[]; // the versions Jarvis reads, always including `current`; an older one only while the author of the bump kept a reader (read in memory, the file is never rewritten)
   changes: Record<number, Change>; // key N: what changed from N-1 to N
@@ -14,7 +14,7 @@ export type Formats = { spec: FormatDef; manifest: FormatDef };
 // Both formats are still at version 1: the optional `checks` key and `fields` output member are additions, not breaking changes.
 const BUILTIN: Formats = {
   spec: { name: 'pipeline spec', field: 'version', current: 1, supported: [1], changes: {} },
-  manifest: { name: 'job source manifest', field: 'schema', current: 1, supported: [1], changes: {} },
+  manifest: { name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} },
 };
 
 // TEST ONLY: JARVIS_FORMATS_FILE names a JSON file `{spec?: {...}, manifest?: {...}}` (current, supported, changes) that replaces the table, so tests can exercise an "older" or "newer" file without a real bump. Read at each call; a bad file throws.
@@ -63,15 +63,15 @@ export function versionNotice(def: FormatDef, version: number, missing = false):
   return [`${def.name} is version ${version}, Jarvis writes ${def.current}. Changes since:`, ...changelog(def, version), ...(missing ? [`  no ${def.field} field: read as 1; add \`${def.field}: 1\` before migrating`] : [])];
 }
 
-// The places in the docs that state the current versions (the table in FORMAT-CHANGES.md, "Jarvis is at `N`" in PIPELINES.md and JOB-SOURCES.md) against `current`. Returns the problems.
-export function currentVersionProblems(docs: { changes: string; pipelines: string; jobSources: string }, f: Formats): string[] {
+// The places in the docs that state the current versions (the table in FORMAT-CHANGES.md, "Jarvis is at `N`" in PIPELINES.md and RUNNERS.md) against `current`. Returns the problems.
+export function currentVersionProblems(docs: { changes: string; pipelines: string; runnerSources: string }, f: Formats): string[] {
   const out: string[] = [], { spec, manifest } = f;
   const row = (md: string, name: string, field: string) => md.match(new RegExp(`^\\| ${name} \\| \`${field}\` \\| (\\d+) \\|`, 'm'))?.[1];
   const check = (where: string, got: string | undefined, want: number) => { if (got !== String(want)) out.push(`${where}: says ${got ?? 'nothing'}, current is ${want}`); };
   check('docs/FORMAT-CHANGES.md, Pipeline spec row', row(docs.changes, 'Pipeline spec', 'version'), spec.current);
-  check('docs/FORMAT-CHANGES.md, Job source manifest row', row(docs.changes, 'Job source manifest', 'schema'), manifest.current);
+  check('docs/FORMAT-CHANGES.md, Runner manifest row', row(docs.changes, 'Runner manifest', 'schema'), manifest.current);
   check('docs/PIPELINES.md, "Jarvis is at"', docs.pipelines.match(/Jarvis is at `(\d+)`/)?.[1], spec.current);
-  check('docs/JOB-SOURCES.md, "Jarvis is at"', docs.jobSources.match(/Jarvis is at `(\d+)`/)?.[1], manifest.current);
+  check('docs/RUNNERS.md, "Jarvis is at"', docs.runnerSources.match(/Jarvis is at `(\d+)`/)?.[1], manifest.current);
   return out;
 }
 

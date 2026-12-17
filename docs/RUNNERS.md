@@ -1,0 +1,151 @@
+# Runners
+
+A runner source is a small program that reads the state of ONE long job (a CI run, a training, a deploy, a pipeline run) and reports it as JSON. For each watched item Jarvis starts one **runner** of that type and shows the result in the Jobs panel above the arbiter chat. No person and no model polls the job.
+
+This page is the contract (manifest schema 1). Field details are not repeated here: [`templates/runner-source/schema.json`](../templates/runner-source/schema.json) describes `manifest.json` (every property has a title, a description and the allowed values), and [`src/runners/runners-config.schema.json`](../src/runners/runners-config.schema.json) describes `runners.json`. Builder agents use [`templates/runner-source/SKILL.md`](../templates/runner-source/SKILL.md), a skeleton program and [examples](../templates/runner-source/examples/README.md). Jarvis is at `1`.
+
+## Terms
+
+- **Runner source** (runner type): an approved folder with `manifest.json` and a program. The manifest `name` equals the folder name.
+- **Runner**: one process, or one oneshot schedule, of a type for one item id in one workspace. A runner serves exactly one item.
+- **runnerId**: `sha256(ws NUL source NUL itemId)`, first 16 hex characters. Stable across restarts, unique per workspace, safe as a folder name. It shows in `GET /api/runners`, `watch_runners`, `runners_status`, the `[runners]` message and the log lines. `cancel_runner` and the UI address a runner by it.
+
+## How it works
+
+1. The user approves the folder once, in the UI. Approval pins the exact files by hash.
+2. The arbiter calls `watch_runners {source, ids}`; the server starts one runner per id (at most `maxIds` per workspace) and returns `[{id, runnerId, state}]`.
+3. The server validates every status object and shows it in the Jobs panel. The arbiter hears of state changes in one batched `[runners]` message per poll round of a source, never one LLM turn per poll (`notify` in the manifest filters them).
+4. A pipeline step of kind `watch` or a [check](PIPELINES.md#checks) can use a runner source. Nothing lets a pipeline approve one.
+
+## Modes
+
+Set `mode` in the manifest. The program is invoked as `command` plus `args`, with `{id}` (exactly once) replaced by the item id. argv only, no shell. cwd is the runner source folder unless `cwd` says otherwise.
+
+- **oneshot.** On each tick (`pollS`) the runner asks the type queue for a turn. On its turn the server starts the program, which prints one JSON object and exits. `timeoutS` kills it. `slow_fields` (oneshot only) name row fields that a slower run refreshes: the same argv plus `--fields <names>`, rows with `id` and only those fields.
+- **daemon.** The program is started once per item and keeps running. It writes its status object to the file named by `JARVIS_RUNNER_STATUS_FILE` (write a temp file, then rename). It fetches fresh data when it gets `SIGUSR1`.
+
+Exit code and output rules: a non-zero exit, a timeout, or output that is not one JSON object fails the run. The error is the last stderr line, capped at 300 characters. Failed oneshot runs back off 1x, 2x, 4x the tick, capped at `limits.backoffMaxS` but never less than one tick.
+
+## Restart policy
+
+Only with `mode: daemon`; `restart_policy` is `kill_on_stop` (default) or `survive`.
+
+- `kill_on_stop`: when Jarvis stops, `SIGTERM` goes to the process group, `SIGKILL` after `limits.killGraceS`. When Jarvis starts, every runner that is not finished is started again.
+- `survive`: the daemon keeps running when Jarvis stops. On start Jarvis re-attaches when the pid file holds a live pid that is the process Jarvis recorded at spawn (same start time); otherwise it removes the pid file and starts a new one. There is never a second copy.
+- An exit of a daemon restarts it with backoff (1x, 2x, 4x the tick). A finished runner, `clear_runners`, a removed workspace, a disabled type or changed files stop its daemon whatever the policy.
+
+## Queue
+
+- One request queue per runner type, shared by all runners of the type in all workspaces. All `github-prs` runners share one queue, so one API is not flooded.
+- The queue lets one request through per tick (`queueTickS`). A runner that already waits is not queued again. A turn is a oneshot run, a daemon start or a daemon signal.
+- `limits.maxProcesses` caps oneshot processes at once, `limits.maxDaemons` caps daemons.
+- Precedence of a value set at several levels: UI override > `queues.<type>.tickS` in `runners.json` > manifest > `defaults` in `runners.json`. `limits` always clamp. The Runners dialog sets the queue tick per type (server-wide, global scope only) and the poll period per runner source ("Poll every", shared by every workspace); the tick of one runner still lives in its row. It writes only `$DATA/runner-settings.json` and the runner row, never `runners.json`.
+
+## Daemon protocol
+
+- State per runner: `$DATA/runners/<runnerId>/{pid,proc.json,lock,status.json,stderr.log}`. The daemon runs in its own process group; stdout and stderr go to `stderr.log` (cut to its newest half at `limits.maxLogBytes` on every tick). An `O_EXCL` `lock` file is held until the pid file is written, so two starts cannot overlap. `proc.json` records the pid, its start time, the argv, the type and the workspace at spawn.
+- Env: `JARVIS_RUNNER_SCHEMA=1`, `JARVIS_RUNNER_ID` (the item id), `JARVIS_RUNNER_STATUS_FILE`.
+- Each tick the server reads the status file (a file read, never queued) and validates it like oneshot output. A status file over `limits.maxOutputBytes` is refused unread. Each tick also asks the queue for a `signal` turn; on dispatch the server sends `SIGUSR1`, only if the pid still passes the pid check. No fresh write within `max(timeoutS, 3 x pollS)` after the signal marks the row stale.
+- Pid check: `kill(pid, 0)` succeeds and the start time in `/proc/<pid>/stat` equals the one in `proc.json`. The cmdline is not compared, so a shebang script or a changed process title works. A reused pid or a foreign process is never adopted or killed, and a pid file of a live daemon that did not die is kept. A stop of a type also finds daemons of the last server life by their `proc.json`, with no manifest needed.
+
+## Output
+
+One JSON object (oneshot: stdout, exit 0; daemon: the status file):
+
+```json
+{"schema": 1, "checked": "2026-11-25T14:05:12Z", "rows": [{"id": "run-42", "label": "nightly-train", "state": "running", "step": "evaluate", "progress": {"done": 3, "total": 7}, "link": "https://dashboard.example/runs/run-42"}]}
+```
+
+- `schema` (integer, required) is the output version; a higher one fails the run. `error` and `errorKind` (`auth`, `network`, `other`) report a failure the program caught itself.
+- One row for the asked id; other rows are dropped with a warning. `id` and `state` are required. `state` is `queued`, `running`, `waiting` (needs a person), `done`, `failed`, `stopped` or `unknown`. Terminal: `done`, `failed`, `stopped`.
+- Optional row fields: `label`, `detail`, `step`, `progress {done, total?}`, `startedAt`, `finishedAt`, `link` (http or https only), `costUsd` (a slow field by convention), `error`, and `fields` (flat key/value cells for pipeline checks: at most 20 keys matching `[a-z][a-z0-9_]{0,23}`, values string up to 200 chars, finite number or boolean).
+- The server validates at this boundary: string caps, unknown `state` becomes `unknown`, a bad `link` is dropped, numbers are finite. An absent field is never filled in. Unknown fields are ignored. Adding an optional field is not a version change.
+- Output is untrusted: the UI shows it as text, the arbiter sees it only in a marked `[runners]` block. It is written to the event log, so never print secrets.
+
+## Cancel (optional)
+
+The manifest member `cancel {command?, args}` (`{id}` once) cancels one job. It runs only on request: `cancel_runner {source, runnerId}` or the Cancel button (`POST /api/runners/cancel`), for the item of that runner only, bypassing the queue. It is refused when the source has no `cancel`, is not approved or enabled, the runnerId is not of that source and workspace, or the job already ended. Output: `{"schema": 1, "id": "run-42", "ok": true, "state": "stopped"}`. Jarvis then logs `runner_cancel_requested` and polls the runner at once.
+
+## Run logs
+
+Every job keeps a log of its run: one run is one job (one `runnerId`) from the moment Jarvis starts watching it until its row ends (`done`, `failed`, `stopped`) or is unwatched. A server start closes the runs that were open when it stopped (ended unknown): a job that still runs continues in a new run, and no run stays "running" forever after a crash.
+
+- Storage: `$DATA/runners/<runner source name>/runs/`, one `<runId>.log` per run (the run id is `<job id>-<start time>`, sanitised) plus `index.json` (the runs, newest first). A source named like a daemon state folder (16 hex characters) gets no logs.
+- Lines (each `HH:MM:SS` plus the text, local time): the job start, the settings (`poll every 30 s, timeout 60 s`), per oneshot tick the redacted argv, the answer row of that job (pretty, at most 40 lines), each stderr line and the outcome (`tick ok, state <state>`, `tick failed: <error>` or `tick skipped: the request was dropped, the next poll asks again`), state changes, cancel requests, the end (`job ended: <state>`). A daemon's stderr lines and status changes go to the current run too.
+- Redaction: every line is cleaned before it is written. The runner's own env values (`env.set` and the passed values, at least 6 characters, with `{id}` masked per job id too) and the common secret shapes (`token`, `secret`, `password`, `api_key`, `Authorization` values, `Bearer` tokens, `ghp_…`, `sk-…`, `xox…` keys) become `••••`. Still, never print secrets you do not want in a local file.
+- Limits: at most 256 KB per run file (older lines are dropped with a marker line), and per runner source at most the Keep logs count of runs (10, 50 or 200) and 5 MB in total; the oldest runs go first, pruned after each run ends and at server start.
+
+## The Jobs and Logs tabs of the detail pane
+
+- **Jobs** (workspace scope only): the jobs of this workspace from this runner source, section "Running now" and "Recent finished" (the last 4). A live row of a source that can cancel has **Cancel job**: the row asks "Stop <id> at the source?" inline (Keep or Cancel job, never a dialog). "Open log" shows the log of the job's newest run. The rows of the Jobs panel are read only: no cancel button, no tick field; the panel only lists the jobs of every runner of the workspace behind the `Runner` filter of its header.
+- **Logs** (both scopes): the run history of the runner source, one row per run (Run, State, When). A click opens the log inside the tab: "Back to runs" returns to the list, the search highlights its matches, "Follow tail" appends the new lines of a live run every 2 s, "Copy" and "Download" save the whole file. The Jobs tab and the Logs tab exist per decision C7 and C14: no second window, no "Last output".
+
+## The Runners dialog
+
+The gear menu opens the global dialog (subtitle "All workspaces"); the **Runners** tab of Workspace setup opens the same view for one workspace (subtitle "Workspace <name>"). The left list holds one row per runner source with its state chip; the right pane shows the detail of the selected one. Save sits in the footer and applies every changed row at once; a changed row shows a fill and an Undo link until then.
+
+- The list: the rows that run first, alphabetical, then the lower sublist. In workspace scope "Not running here" holds disabled here, disabled everywhere, failed and not approved rows, all in grey. In global scope "Disabled everywhere" holds exactly the runner sources turned off everywhere.
+- **Enabled in this workspace** (workspace scope): the switch of the workspace list. Each workspace keeps its own setting; no choice means all approved ones. While the source is turned off everywhere the switch is held and keeps its value.
+- **Disabled everywhere** (global scope): one switch per runner source, stored in `runner-settings.json`. While it is on the source does not run or start in any workspace, whatever each workspace says; the workspace settings are kept unchanged and take effect again once it is turned off.
+- **Poll every**: how often Jarvis asks the source, in seconds, the same in every workspace. Precedence: the tick of one runner (its row), then this override, then the manifest `pollS`. Empty or the manifest value resets the override.
+- **Keep logs**: how many runs of the source keep their log, oldest dropped: 10, 50 (the default) or 200, capped at 256 KB per run and 5 MB per runner.
+- **Queue tick** (global scope only): the pause between two requests of the type, server-wide.
+- Approve sits in the detail pane and stays off until the files are shown; a changed source needs approval again (the detail shows the new files with a warning).
+
+## Config file runners.json
+
+- Location: `$XDG_DATA_HOME/jarvis/runners.json` (`$DATA`, default `~/.local/share/jarvis`). Read once at server start; changes need a restart.
+- Missing: Jarvis writes the must-have settings with defaults ([`runners.example.json`](../templates/runner-source/runners.example.json)), logs `runners config: created <path> with defaults` and starts.
+- Must-have: `version`, `enabled`, `paths.sourcesDir`, `limits.maxProcesses`. Missing or invalid: the server prints a plain message and exits with code 1 before it listens. `enabled: false` turns the feature off (nothing is spawned).
+- Optional (everything else: `limits`, `defaults`, `queues`, `log`, `paths.stateDir`): invalid gives one warning line, the default is used. An unknown key is a warning that names it.
+- Tests write a config with low limits into their throwaway data dir; there are no runner env flags.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `paths.sourcesDir` (example `~/.config/jarvis/runner-sources/`) | Installed runner sources, one folder per name; a copied folder needs approval on each machine |
+| `$DATA/runner-sources.json` | Approvals `{name: {sha256, approvedAt, files}}` |
+| `$DATA/runner-source-staging/<name>-<hash16>/` | Snapshot of a proposal |
+| `$DATA/runner-source-old/<name>-<date>/` | Version a newer approval replaced |
+| `$DATA/runner-settings.json` | Per runner source: the queue tick override, the poll period override, the kept run logs and the global enabled flag |
+| `$DATA/runners/<runnerId>/` | Daemon state |
+| `$DATA/runners/<name>/runs/` | Run logs of runner source `<name>`: `<runId>.log` plus `index.json` |
+
+## Approval
+
+- Folder hash: sha256 over the sorted `path NUL size NUL sha256(file)` of every file. Only regular files and folders: no symlinks, no `.venv`, `node_modules` or `__pycache__`, file count and size capped by `limits`. Dependencies come from a tool cache, e.g. `uv run --with <pkg>==<version>`.
+- The arbiter calls `propose_runner_source {name, dir, report}`; Jarvis snapshots the draft into staging and the card shows manifest, files, hashes, `needs`, `env`, `cwd` warnings and the `runner-check` report. Only the user approves, in the UI (Settings, **Runners…**); no tool approves or installs. Approve stays off until the files are on screen.
+- A hand-placed folder shows as `not approved`; APPROVE pins it as it is (a folder that changed since answers 409).
+- Before every spawn and re-attach the server hashes the folder again. On a mismatch the type stops, rows go stale ("runner source files changed, approve again") and the arbiter is told once.
+- Which approved types a workspace may use: the **Runners** tab of Workspace setup (tab menu). No choice means all.
+- The card says: "Runs every N s with your rights, outside any sandbox."
+
+## Location rules
+
+After `realpath`, the server refuses to install, approve or run a runner source when:
+
+- its folder or a relative `command` file is inside a notes folder, a workspace project folder, `$DATA/worktrees` or `$DATA/workspaces`;
+- its `cwd` is a notes folder, a worktree or inside `$DATA`;
+- an `args` entry breaks the same rules (absolute paths are checked; a relative one that leaves the folder is refused; the part after `=` in `--opt=/abs` is checked);
+- an `env.set` value that is an absolute path is inside a barred folder.
+
+A `cwd` inside a project folder is allowed only with a red warning on the card.
+
+## Security
+
+- The program is deterministic and read-only: no LLM call, no `claude` process (a `claude` command is refused), no change to the job. Only the cancel command, on explicit request, may change it.
+- Env: a minimal base (`PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TZ`, `XDG_*`, `SSL_CERT_FILE`, proxies), the `env.pass` names, `env.set`. `ANTHROPIC_*` and `CLAUDE*` are refused; loader and interpreter variables (`LD_*`, `PYTHONPATH`, `NODE_OPTIONS`, ...) are refused in `env.set`.
+- Interpreters and libraries are trusted like any program on `PATH` and are not pinned. Any process of the user can write the folders; pinning catches mistakes and prompt-steered edits at the next spawn, not a hostile local process. The hash check and the run race is accepted.
+
+## Log lines
+
+Every queue event is one line in `$DATA/server.log` (switch `log.dispatch`, default on): `runner enqueue`, `skip-duplicate`, `drop`, `tick`, `dispatch` (with `wait_ms` and argv), `exit` (`code`, `duration_ms`, `error`), `timeout`, `signal`, `start`, `reattach`, `cancel`. Example: `runner dispatch type=github-prs runner=3f9a0c1d2e4b5a69 kind=fast wait_ms=1840 argv=[...]`. Env is never logged; argv entries that may hold a secret (`env.pass` values, `--token`, `--password`, `--secret`, `--key` prefixes) are written as `***`.
+
+## Testing
+
+```bash
+node bin/jarvis.mjs runner-check <folder> <id>
+```
+
+One id only. It validates the manifest and runs the program once as the server would: a oneshot run (also a slow run when the manifest has `slow_fields`), or, for mode `daemon`, one daemon start in its own process group whose status file is read once before the group is killed. It validates the output and prints rows, warnings and the folder hash. With `cancel` it prints the argv it would run and never runs it.

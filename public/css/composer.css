@@ -278,7 +278,7 @@ button:focus-visible {
   max-height: 260px;
 }
 .q input,
-.ask.job-source input {
+.ask.runner-source input {
   border: var(--rule);
   padding: 6px 10px;
   font-size: 14px;

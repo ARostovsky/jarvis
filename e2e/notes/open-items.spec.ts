@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchJobs, jobsBlock, archivePolling, panelsOf, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchRunners, jobsBlock, archivePolling, panelsOf, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -187,7 +187,7 @@ test('two panels: jobs above items, both scroll inside the shared stack, headers
   const ids = Array.from({ length: 12 }, (_, i) => `t${String(i).padStart(2, '0')}`);
   for (const id of ids) p.set(id, { state: 'running', step: 'step' });
   writeFileSync(file, ids.map((id) => line(`todo ${id}`)).join('\n') + '\n');
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(12);
   await expect(rows(page)).toHaveCount(12);
   const names = await page.locator('#panels section.pn').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.panel));

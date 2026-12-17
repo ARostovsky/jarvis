@@ -5,9 +5,10 @@
 //    and the state of each source. The sample history is shared: all sinks on one log file use one History, so a new workspace shows the full history at once.
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { backoffMs, buildEnv, runProcess } from '../jobs/jobs.ts';
+import { backoffMs } from '../runners/runners.ts';
+import { buildEnv, runProcess } from '../runners/runner-process.ts';
 import type { MetricManifest } from './metric-manifest.ts';
-import type { JobSourceInfo, Registry } from '../jobs/job-sources.ts';
+import type { RunnerSourceInfo, Registry } from '../runners/runner-sources.ts';
 import { metricsOn as on } from './metrics-wiring.ts';
 import { parseMetrics, type Metric } from './metrics-output.ts';
 import { appendSample, downsample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, RETENTION_MS, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metrics-store.ts';
@@ -52,7 +53,7 @@ export function createMetricsHub(o: HubOpts) {
   let seq = 0;
   const subs = new Set<Subscriber>(), st = new Map<string, SourceState>(), scripts = new Map<string, string>();
   let active: Set<string> | undefined; // names wanted at the last tick; undefined before the first tick
-  let timer: ReturnType<typeof setTimeout> | undefined, timerAt = 0, listed: JobSourceInfo[] | undefined, listedAt = 0, dirty = false;
+  let timer: ReturnType<typeof setTimeout> | undefined, timerAt = 0, listed: RunnerSourceInfo[] | undefined, listedAt = 0, dirty = false;
   // The folders, listed again only on rescan (a source was approved or rejected) and after RELIST_MS; a poll checks the hash again itself (registry.use).
   const listing = () => { if (!listed || dirty || mono() - listedAt >= RELIST_MS) { listed = o.registry.list(); listedAt = mono(); dirty = false; } return listed; };
   const state = (n: string): SourceState => st.get(n) ?? (st.set(n, { pollS: 60, next: 0, failures: 0, busy: false }), st.get(n)!);
@@ -61,7 +62,7 @@ export function createMetricsHub(o: HubOpts) {
 
   // Approved (or changed since approval, so the sink can say so) metric sources that at least one subscriber allows.
   // A source whose manifest broke after approval stays wanted (the poll then fails as unavailable, with the reason), so it shows as stale, not gone.
-  const isMetric = (i: JobSourceInfo) => i.manifest ? i.manifest.kind === 'metrics' : i.state === 'invalid' && !!o.registry.approvals()[i.name] && (st.has(i.name) || rawKind(i.folder) === 'metrics');
+  const isMetric = (i: RunnerSourceInfo) => i.manifest ? i.manifest.kind === 'metrics' : i.state === 'invalid' && !!o.registry.approvals()[i.name] && (st.has(i.name) || rawKind(i.folder) === 'metrics');
   const wanted = () => (on() && subs.size ? listing().filter((i) => isMetric(i) && i.state !== 'unapproved' && [...subs].some((s) => allows(s, i.name))) : []);
 
   async function pollSource(name: string, pollS: number) {

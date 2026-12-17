@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, tmp, uniq, say, events, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { test, expect, tmp, uniq, say, events, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 
 // Playwright hides scrollbars by default, which hid this jitter from every test: run with classic scrollbars (and no overlay ones) like a real browser.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar,FluentOverlayScrollbar,FluentScrollbar'] } });
@@ -48,7 +48,7 @@ test('a scrollbar appearing in the Jobs panel when it is dragged below its conte
   const p = await jobsWorkspace(page);
   const ids = ['s1', 's2', 's3', 's4'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, startedAt: new Date(Date.now() - 600_000).toISOString() });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(4);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);

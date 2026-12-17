@@ -1,7 +1,7 @@
 // Manifest of a metric source (kind "metrics"): a program the server runs on a timer that prints the current metrics as JSON.
 // Lives in the job source folder, with the same hash-pinned approval. Pure: no registry, no SDK.
 import { FormatVersionError, formats, readVersion, versionNotice } from '../formats.ts';
-import { checkCommand, clamp, isObj, limits, NAME_RE, num, parseCwd, parseDescription, parseEnv, strList } from '../jobs/manifest-parts.ts';
+import { checkCommand, clamp, isObj, limits, NAME_RE, num, parseCwd, parseDescription, parseEnv, strList } from '../runners/runner-manifest-parts.ts';
 
 export type MetricManifest = {
   schema: number; name: string; kind: 'metrics'; description: string;

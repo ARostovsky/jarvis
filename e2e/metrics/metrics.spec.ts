@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
-import { test, expect, tmp, DATA, events, post, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, panelsOf, metricsBlock, metricCard, type Page } from '../helpers.ts';
+import { test, expect, tmp, DATA, events, post, patch, createWs, open, uniq, fakeMetricSource, metricsCleanup, metricsWorkspace, panelsOf, metricsBlock, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -90,7 +90,7 @@ test('ok, failed (exit 1, bad JSON) and stale (files changed) show on the card; 
   await expect(card.locator('.ms-err')).toContainText('files changed, approve again');
   await expect(blk.locator('.pn-sum .sc-stale')).toHaveText('1 stale');
   await expect(card.locator('.mt', { hasText: 'Running' }).locator('.vl')).toHaveText('41');
-  expect((await post(page, '/job-sources/approve', { name: src.name, hash: (await src.info(page)).hash })).ok()).toBe(true);
+  expect((await post(page, '/api/runner-sources/approve', { name: src.name, hash: (await src.info(page)).hash })).ok()).toBe(true);
   await expect(card).toHaveClass(/st-ok/, { timeout: 15_000 });
 });
 
@@ -209,7 +209,7 @@ test('the global filter: tri-state group, always, search, Show all and Reset, st
   // another workspace has its own key: a choice made here is not seen there
   await page.evaluate(([k, s]) => localStorage.setItem(k, JSON.stringify({ [`${s}/queued`]: false })), [key, src.name]);
   const other = uniq('mo'), ws2 = await createWs(page, other);
-  expect((await post(page, '/workspaces/job-sources', { ws: ws2, jobSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws: ws2, runnerSources: [src.name] })).ok()).toBe(true);
   await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.projectPanels') ?? '{}'), [k]: true })), `ws:${ws2}`);
   await open(page, other);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
@@ -276,10 +276,10 @@ test('a source taken off the workspace job source list leaves the panel; put bac
   const { ws } = await metricsWorkspace(page, src);
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
   const panels = async () => (await (await page.request.get(`/panels?ws=${ws}`)).json()).filter((p: any) => p.panelId === 'metrics');
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: ['not-this-one'] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: ['not-this-one'] })).ok()).toBe(true);
   await expect.poll(async () => (await panels()).length).toBe(0);
   await expect(metricsBlock(page)).toHaveCount(0);
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [src.name] })).ok()).toBe(true);
   await expect.poll(async () => (await panels()).length, { timeout: 15_000 }).toBe(1);
 });
 
@@ -300,7 +300,7 @@ test('an open popover closes when its panel goes away and saves nothing', async 
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
   await metricsBlock(page).locator('.mf').click();
   await expect(pop(page)).toBeVisible();
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: ['not-this-one'] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: ['not-this-one'] })).ok()).toBe(true);
   await expect(metricsBlock(page)).toHaveCount(0);
   await expect(pop(page)).toBeHidden();
   expect(await store(page, `jarvis.metrics.${ws}.metrics`)).toBeNull();
@@ -312,7 +312,7 @@ test('the Metrics panel is off by default and its switch belongs to the project:
   await src.approve(page);
   const p1 = tmp('proj1'), p2 = tmp('proj2'), names = [uniq('pa'), uniq('pb'), uniq('pc')];
   const ids = [await createWs(page, names[0], { project: p1 }), await createWs(page, names[1], { project: p1 }), await createWs(page, names[2], { project: p2 })];
-  for (const ws of ids) { expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true); }
+  for (const ws of ids) { expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [src.name] })).ok()).toBe(true); }
   const toggle = async (on: boolean) => { await page.locator('#pview').click(); const box = page.locator('#viewMenu label', { hasText: 'Metrics' }).locator('input'); await box.setChecked(on); };
   await open(page, names[0]);
   await metricsLoaded(page);
@@ -320,7 +320,7 @@ test('the Metrics panel is off by default and its switch belongs to the project:
   await toggle(true);
   await expect(metricCard(page, src.name)).toBeVisible();
   const later = uniq('pd'), laterId = await createWs(page, later, { project: p1 });
-  expect((await post(page, '/workspaces/job-sources', { ws: laterId, jobSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws: laterId, runnerSources: [src.name] })).ok()).toBe(true);
   await open(page, later);
   await expect(metricCard(page, src.name)).toBeVisible(); // same project, created after the switch
   await open(page, names[1]);
@@ -343,7 +343,7 @@ test('each workspace of a project hides sources of its own: default all, kept ov
   await a.approve(page); await b.approve(page);
   const proj = tmp('projsel'), nA = uniq('sa'), nB = uniq('sb');
   const idA = await createWs(page, nA, { project: proj }), idB = await createWs(page, nB, { project: proj });
-  for (const ws of [idA, idB]) expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name] })).ok()).toBe(true);
+  for (const ws of [idA, idB]) expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [a.name, b.name] })).ok()).toBe(true);
   await page.goto('/');
   await page.evaluate((p) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ [p]: true })), proj);
   const box = (src: string) => page.locator('#viewMenu label[data-src]', { hasText: src }).locator('input');
@@ -363,7 +363,7 @@ test('each workspace of a project hides sources of its own: default all, kept ov
   await expect(metricCard(page, b.name)).toBeVisible();
   await expect(metricCard(page, a.name)).toHaveCount(0); // persisted
   const c = fakeMetricSource(); c.set(METRICS); await c.approve(page);
-  for (const ws of [idA, idB]) expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name, c.name] })).ok()).toBe(true);
+  for (const ws of [idA, idB]) expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [a.name, b.name, c.name] })).ok()).toBe(true);
   await expect(metricCard(page, c.name)).toBeVisible({ timeout: 15_000 }); // a source added later shows by default
   await expect(metricCard(page, a.name)).toHaveCount(0);
 });
@@ -436,7 +436,7 @@ test('a workspace created later shows the full history of a source at once', asy
   await expect.poll(async () => (await hist(a)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
   const before = (await hist(a)).length;
   const wsName = uniq('mx'), b = await createWs(page, wsName);
-  expect((await post(page, '/workspaces/job-sources', { ws: b, jobSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws: b, runnerSources: [src.name] })).ok()).toBe(true);
   // no wait for a poll of its own: the history is the one of the source
   await expect.poll(async () => (await hist(b)).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(before);
   expect((await hist(b)).slice(0, before)).toEqual((await hist(a)).slice(0, before));
@@ -453,7 +453,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await page.setViewportSize({ width: 1400, height: 1800 }); // both cards on screen: no scroll between a hover and the press
   const { ws } = await metricsWorkspace(page, a);
   await b.approve(page);
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [a.name, b.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [a.name, b.name] })).ok()).toBe(true);
   const names = [a.name, b.name].sort(), [first, second] = names;
   const cards = () => page.locator('#panels section.pn[data-panel="metrics"] .ms').evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset.src));
   const labels = () => metricCard(page, a.name).locator('.mt .lb').allTextContents();

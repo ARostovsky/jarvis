@@ -1,6 +1,6 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
 import { join } from 'node:path';
-import { REPO_ROOT } from '../jobs/jobs-wiring.ts';
+import { REPO_ROOT } from '../runners/runners-wiring.ts';
 import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
@@ -36,7 +36,7 @@ export type PipelineDeps = {
   finish?(pid: string, branch: string): string | undefined; // an item ended: its worktree goes when clean, the branch stays; returns why the worktree stayed
   // Watch steps, all optional (a workspace without status sources has none: such a pipeline cannot start).
   checkSource?(source: string): void; // throws a one-line reason when the status source cannot be used here (not approved, not enabled, changed, off)
-  canCancel?(source: string): boolean; // the status source has a cancel command (cancel_job works with it)
+  canCancel?(source: string): boolean; // the status source has a cancel command (cancel_runner works with it)
   watching?(source: string, ref: string): boolean; // a row for the external id exists (a restart or the row cap can lose it)
   watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row); throws when the status source or the id is refused
   // Checks (the spec's `checks`), optional like the watch deps: without them a spec with checks cannot start.
@@ -483,7 +483,7 @@ export function createPipelines(d: PipelineDeps) {
       const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, rerun: a.rerun, refReuse: a.ref_reuse, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       // The external run of an item that leaves by a resolve (escalated at a watch step, or skipped or done after one) may still run: only a hint, nothing is cancelled.
       const wstep = it && a.resolve && it.ref ? (it.state === 'escalated' ? it.step : it.history.at(-1)?.verdict === 'resolve' ? it.history.at(-1)?.step : undefined) : undefined, wsrc = wstep ? st.spec.steps[wstep] : undefined;
-      let cancelHint = it?.ref && wsrc?.kind === 'watch' && wsrc.status_source && d.canCancel?.(wsrc.status_source) ? `external run ${it.ref} may still run: cancel_job(${JSON.stringify({ source: wsrc.status_source, id: it.ref })})` : '';
+      let cancelHint = it?.ref && wsrc?.kind === 'watch' && wsrc.status_source && d.canCancel?.(wsrc.status_source) ? `external run ${it.ref} may still run: cancel_runner with source ${JSON.stringify(wsrc.status_source)} and the runnerId of item ${JSON.stringify(it.ref)} from runners_status` : '';
       let r = advance(st, move, now());
       // An item that would reach done is collected first: a conflict leaves the integration branch as it was and the item escalates instead; a resolve done is refused and the item stays as it was. collect: false (resolve done only) is for an item whose result is not in git.
       let collectNote: string | undefined;

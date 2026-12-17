@@ -1,8 +1,8 @@
 // `jarvis job-source-check <folder>` for a metric source: validates the folder and runs it as the server does (argv, env, cwd, timeout), then prints the metrics by group.
 // For a folder of kind "jobs" it hands over to jobSourceCheck, so one command checks both kinds.
 import { formats } from '../formats.ts';
-import { loadJobSource, type Locations } from '../jobs/job-sources.ts';
-import { jobSourceCheck, type CheckReport } from '../jobs/jobs.ts';
+import { loadRunnerSource, type Locations } from '../runners/runner-sources.ts';
+import { runnerCheck, type CheckReport } from '../runners/runner-check.ts';
 import { runMetricSource } from './metrics.ts';
 import type { Metric } from './metrics-output.ts';
 
@@ -14,9 +14,9 @@ const show = (m: Metric) => {
 
 export async function sourceCheck(folder: string, ids: string[], loc?: Locations): Promise<CheckReport> {
   let l;
-  try { l = loadJobSource(folder, { loc }); } catch (e) { return { ok: false, text: `FAIL ${(e as Error).message}` }; }
+  try { l = loadRunnerSource(folder, { loc }); } catch (e) { return { ok: false, text: `FAIL ${(e as Error).message}` }; }
   const m = l.manifest;
-  if (m.kind !== 'metrics') return jobSourceCheck(folder, ids, loc);
+  if (m.kind !== 'metrics') return runnerCheck(folder, ids, loc);
   const out = [`metric source ${m.name} (${m.description})`, `format version ${m.schema} (current ${formats().manifest.current})`, `folder ${l.folder}`, `hash ${l.sha256}`, `files ${l.files.map((f) => `${f.path} ${f.size}B`).join(', ')}`, `poll every ${m.pollS}s, timeout ${m.timeoutS}s`];
   const warnings = [...l.warnings];
   let ok = true;
