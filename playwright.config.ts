@@ -6,7 +6,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 // The runner starts from a clean slate: a JARVIS_* flag in the caller's shell must not reach the servers or specs (workers inherit the cleaned env; JARVIS_TMP_ROOT is the one value a caller may preset).
 if (!process.env.TEST_PARALLEL_INDEX) for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_') && k !== 'JARVIS_TMP_ROOT') delete process.env[k];
 
-// One root for everything a run creates in the temp dir (data dirs, job sources, spec folders): workers and servers inherit TMPDIR, and the runner removes the root when it exits, pass or fail. A killed run leaves one dir that the server sweep (src/server/tmpguard.ts) removes after a day.
+// One root for everything a run creates in the temp dir (data dirs, runner sources, spec folders): workers and servers inherit TMPDIR, and the runner removes the root when it exits, pass or fail. A killed run leaves one dir that the server sweep (src/server/tmpguard.ts) removes after a day.
 if (!process.env.JARVIS_TMP_ROOT) {
   process.env.JARVIS_TMP_ROOT = mkdtempSync(join(tmpdir(), 'jarvis-tmp-e2e-'));
   const root = process.env.JARVIS_TMP_ROOT;
@@ -16,11 +16,11 @@ process.env.TMPDIR = process.env.JARVIS_TMP_ROOT;
 process.env.JARVIS_TMPGUARD = '0'; // test servers never sweep the real /tmp
 
 // Every worker owns a server (port BASE + STRIDE * worker index) and a data dir, so specs running in parallel never see each other's state.
-// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, arbiter-reset 1100, connections-default 1200, pipeline 1300, pipeline-controls 1500, format-version 1600, notes-claim-race 1800, pipeline-auto-advance 1700, turn-end 1400, health 2000).
+// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, arbiter-reset 1100, connections-default 1200, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-auto-advance 1700, turn-end 1400, health 2000).
 // No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers, i.e. by 10, 20, ... 90 (at most 10 workers). The offsets differ by 1-5 (inside 1000-1005), 95-100 (1100 against 1000-1005), 895-1000 and more (1300 against 1200: 100; against 1100: 200; 1500 against 1400: 100): never by 10-90.
 const BASE = Number(process.env.E2E_PORT || 7798);
 const STRIDE = 10;
-const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1100, 1200, 1300, 1400, 1500, 1600, 1800, 2000];
+const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1100, 1200, 1300, 1400, 1500, 1600, 1800, 1900, 1901, 2000];
 // A 2 vCPU CI runner gets 2 workers; a bigger machine half its CPUs (each worker is a browser plus a server), at most 8.
 const WORKERS = Number(process.env.E2E_WORKERS || (process.env.CI ? 2 : Math.min(8, Math.max(2, availableParallelism() >> 1))));
 if (!Number.isInteger(WORKERS) || WORKERS < 1 || WORKERS > 10) throw new Error(`bad E2E_WORKERS (1-10): ${process.env.E2E_WORKERS}`);
@@ -37,12 +37,10 @@ export const ORIGIN = `http://127.0.0.1:${PORT}`;
 export const DATA_HOME = join(tmpdir(), `jarvis-e2e-data-${PORT}`);
 // The open stub (e2e/fake-open.sh) appends the paths it gets here; the real xdg-open never runs in tests.
 export const OPEN_LOG = join(tmpdir(), `jarvis-e2e-open-${PORT}.log`);
-// Where the job-source specs install copies of e2e/fake-job-source (outside the data folder, as the location rules need); one per worker like the data dir.
+// Where the runner-source specs install copies of e2e/fake-runner-source (outside the data folder, as the location rules need); one per worker like the data dir.
 // connections.json lives under XDG_CONFIG_HOME/jarvis; one config home per worker, never the real ~/.config.
 export const CONFIG_HOME = join(tmpdir(), `jarvis-e2e-config-${PORT}`);
-export const JOB_SOURCES_DIR = join(tmpdir(), `jarvis-e2e-job-sources-${PORT}`);
-// Servers a spec spawns inherit this: none may read the real ~/.config/jarvis/job-sources.
-process.env.JARVIS_JOB_SOURCES_DIR ??= JOB_SOURCES_DIR;
+export const RUNNER_SOURCES_DIR = join(tmpdir(), `jarvis-e2e-runner-sources-${PORT}`);
 process.env.XDG_CONFIG_HOME ??= CONFIG_HOME;
 // Tests never reach the real audio server: PulseAudio/PipeWire clients (wpctl, pw-record, Chromium) find no socket and fail instead of muting or recording.
 process.env.PULSE_SERVER = `unix:${join(process.env.JARVIS_TMP_ROOT, 'no-pulse')}`;
@@ -53,12 +51,12 @@ process.env.JARVIS_ENV_FILE ??= '/dev/null'; // never read the real local env fi
 const server = (i: number) => {
   const port = BASE + STRIDE * i;
   return {
-    // The data dir is wiped on every run; never the real ~/.local/share/jarvis.
-    command: `node -e "for (const d of [process.env.XDG_DATA_HOME, process.env.JARVIS_JOB_SOURCES_DIR, process.env.XDG_CONFIG_HOME]) fs.rmSync(d,{recursive:true,force:true})" && node src/server/server.ts`,
+    // The data dir is wiped on every run and gets a runners.json with low limits (e2e/prepare-data.ts); never the real ~/.local/share/jarvis.
+    command: `node e2e/prepare-data.ts ${JSON.stringify(join(tmpdir(), `jarvis-e2e-runner-sources-${port}`))} && node src/server/server.ts`,
     url: `http://127.0.0.1:${port}/workspaces`,
     // Nothing listens on port 1: the status poll fails fast and no spec touches the network.
     // Agent sessions run on a scripted fake of the SDK: no API calls, no cost.
-    env: { PORT: String(port), XDG_DATA_HOME: join(tmpdir(), `jarvis-e2e-data-${port}`), XDG_CONFIG_HOME: join(tmpdir(), `jarvis-e2e-config-${port}`), JARVIS_FAKE_SDK: join(import.meta.dirname, 'e2e', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_JOB_SOURCES_DIR: join(tmpdir(), `jarvis-e2e-job-sources-${port}`), JARVIS_JOBS_MIN_POLL_S: '1', JARVIS_OPEN_CMD: join(import.meta.dirname, 'e2e', 'fake-open.sh'), JARVIS_OPEN_LOG: join(tmpdir(), `jarvis-e2e-open-${port}.log`) },
+    env: { PORT: String(port), XDG_DATA_HOME: join(tmpdir(), `jarvis-e2e-data-${port}`), XDG_CONFIG_HOME: join(tmpdir(), `jarvis-e2e-config-${port}`), JARVIS_FAKE_SDK: join(import.meta.dirname, 'e2e', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_OPEN_CMD: join(import.meta.dirname, 'e2e', 'fake-open.sh'), JARVIS_OPEN_LOG: join(tmpdir(), `jarvis-e2e-open-${port}.log`) },
     reuseExistingServer: false,
   };
 };

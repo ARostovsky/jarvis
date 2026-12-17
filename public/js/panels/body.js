@@ -3,7 +3,7 @@ import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad
 import { mpop, mpopClose } from './metrics-filter.js';
 import { panelHidden, panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
-import { ARBITER, jobSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
+import { ARBITER, runnerSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
 import { $, h, loadJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
 import { ui } from '../ui.js';
@@ -38,8 +38,8 @@ function gripBody(p) {
 }
 function updateBlock(p, ui) {
   const { panelId, title, data } = p.panel, kind = kindOf(p), status = panelStatus.get(panelId);
-  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data), cid = kind.colsId?.(data, ui, panelId) ?? panelId; // cid: the key of the column state (per job source for Jobs)
-  const sig = JSON.stringify([p.panel, statusSig(status), ui, cid, colsLoad(cid), colsSaved(cid), [...colsHidden(cols, cid)], collapsed, replaying, jobSrcList.map((x) => [x.name, x.status]), kind.deps?.(data, panelId)]);
+  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data), cid = kind.colsId?.(data, ui, panelId) ?? panelId; // cid: the key of the column state (per runner source for Jobs)
+  const sig = JSON.stringify([p.panel, statusSig(status), ui, cid, colsLoad(cid), colsSaved(cid), [...colsHidden(cols, cid)], collapsed, replaying, runnerSrcList.map((x) => [x.name, x.status]), kind.deps?.(data, panelId)]);
   if (sig === p.sig) return;
   p.sig = sig;
   if (!p.el) {
@@ -83,7 +83,7 @@ function updateBlock(p, ui) {
   p.body.style.setProperty('--cnt', `${Math.max(0, ...[...p.body.querySelectorAll('.cnt')].map((c) => c.textContent.length))}ch`); // every counter is as wide as the longest one in the panel: the bars end at one x
   p.body.scrollTop = top;
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();
-  if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another job source tab: the popover shows the old one
+  if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another runner source tab: the popover shows the old one
   kind.after?.(p);
   p.body.parentNode.place?.();
 }

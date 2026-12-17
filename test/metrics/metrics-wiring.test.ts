@@ -5,31 +5,34 @@ import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, realpathSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { approvedNote, metricsOn, metricsPrompt, metricsToolNames } from '../../src/metrics/metrics-wiring.ts';
-import { jobsPrompt } from '../../src/jobs/jobs-wiring.ts';
+import { jobsPrompt } from '../../src/runners/runners-wiring.ts';
+import { getRunnersConfig, setRunnersConfig } from '../../src/runners/runners-config.ts';
 import { validateMetricManifest } from '../../src/metrics/metric-manifest.ts';
 import { parseMetrics } from '../../src/metrics/metrics-output.ts';
 import { sourceCheck } from '../../src/metrics/metrics-check.ts';
 
 const withEnv = (k: string, v: string | undefined, f: () => void) => { const o = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; try { f(); } finally { if (o === undefined) delete process.env[k]; else process.env[k] = o; } };
 
-test('the metrics paragraph and tools exist only with jobs on and JARVIS_METRICS not 0', () => {
+test('the metrics paragraph and tools exist only with the runner feature on and JARVIS_METRICS not 0', () => {
   withEnv('JARVIS_METRICS', undefined, () => {
     assert.equal(metricsOn(), true);
     assert.deepEqual(metricsToolNames(), ['mcp__jarvis__list_metric_sources', 'mcp__jarvis__metrics_status']);
     const withNotes = metricsPrompt('/notes', '/repo');
     assert.match(withNotes, /templates\/metric-source\/SKILL\.md/);
-    assert.match(withNotes, /\/notes\/job-sources\.md/);
+    assert.match(withNotes, /\/notes\/runners\.md/);
     assert.doesNotMatch(metricsPrompt(undefined, '/repo'), /metric-source\/SKILL\.md/, 'no template path without a notes folder');
     assert.match(metricsPrompt(undefined, '/repo'), /needs a notes folder/);
   });
   withEnv('JARVIS_METRICS', '0', () => { assert.deepEqual([metricsOn(), metricsToolNames(), metricsPrompt('/notes')], [false, [], '']); });
-  withEnv('JARVIS_JOBS', '0', () => { assert.deepEqual([metricsOn(), metricsToolNames(), metricsPrompt('/notes'), jobsPrompt('/notes')], [false, [], '', '']); });
+  const on = getRunnersConfig();
+  setRunnersConfig({ ...on, enabled: false });
+  try { assert.deepEqual([metricsOn(), metricsToolNames(), metricsPrompt('/notes'), jobsPrompt('/notes')], [false, [], '', '']); } finally { setRunnersConfig(on); }
 });
 
 test('the approval note names the kind and sends a metric source to the panel, not to watch_jobs', () => {
   assert.match(approvedNote('eu', 'metrics'), /approved metric source eu\. It shows in the Metrics panel/);
   assert.doesNotMatch(approvedNote('eu', 'metrics'), /watch_jobs/);
-  assert.match(approvedNote('ci', 'jobs'), /watch_jobs/);
+  assert.match(approvedNote('ci', 'jobs'), /watch_runners/);
 });
 
 const DIR = new URL('../../templates/metric-source/', import.meta.url).pathname;
@@ -59,7 +62,7 @@ test('job-source-check on a metric source prints the metrics by group and OK; it
   assert.deepEqual([f.ok, /login expired/.test(f.text), /needs: VPN/.test(f.text), f.text.endsWith('FAIL')], [false, true, true, true]);
 });
 
-test('job-source-check on a job source folder still runs the job check', async () => {
-  const r = await sourceCheck(new URL('../../templates/job-source/examples/json-file/', import.meta.url).pathname, ['job-1']);
-  assert.match(r.text, /^job source json-file/);
+test('runner-check on a runner source folder still runs the runner check', async () => {
+  const r = await sourceCheck(new URL('../../templates/runner-source/examples/json-file/', import.meta.url).pathname, ['job-1']);
+  assert.match(r.text, /^runner source json-file/);
 });

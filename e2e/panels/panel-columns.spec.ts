@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 import { setup, block, popover, hiddenKey, setHidden, TIX } from './columns-support.ts';
 import { caller, agentOf } from '../pipeline/panel-support.ts';
 
@@ -124,7 +124,7 @@ for (const P of PANELS) {
       const sp = await spans(blk, 'li.jr', '.err'); expect(sp.left).toBeLessThanOrEqual(24); expect(sp.right).toBeGreaterThanOrEqual(30); // detail hidden: the error takes the row up to the cross
     }
     // every column that can hide, hidden: the essential column (and the cross) stays
-    const all = P.id === 'jobs' ? ['jobSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['status', 'retry', 'prog', 'who', 'title', 'dur'];
+    const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['status', 'retry', 'prog', 'who', 'title', 'dur'];
     await check(JSON.stringify(all), [P.essential], P.id === 'jobs' ? 3 : 2);
   });
 }
@@ -184,7 +184,7 @@ for (const P of PANELS) {
 }
 
 const ALL: Record<string, Record<string, string>> = {
-  jobs: { name: '.lab', jobSource: '.job-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.det:not(.sw)', prog: '.prog', dur: '.dur', cost: '.cost' },
+  jobs: { name: '.lab', runnerSource: '.runner-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.det:not(.sw)', prog: '.prog', dur: '.dur', cost: '.cost' },
   'pipeline:tix': { ticket: '.ptk', status: '.pst', retry: '.prt', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' },
 };
 for (const P of PANELS) {

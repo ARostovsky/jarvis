@@ -40,10 +40,10 @@ test('input row: buttons share size and one spacing, one-line and tall drafts', 
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/input-tall.png`, clip: { x: 0, y: tall.t - 20, width: (await page.viewportSize())!.width, height: tall.b - tall.t + 30 } });
 });
 
-for (const id of ['jobSourceDetails']) {
+for (const id of ['runnerDetails']) {
   test(`dialog ${id}: CLOSE keeps a gap below the list and its label is centred`, async ({ page }) => {
     await page.goto('/');
-    await page.evaluate((d) => { const el = document.getElementById(d) as HTMLDialogElement; if (d === 'jobSourceDetails') document.getElementById('pdBody')!.textContent = 'body text'; el.showModal(); }, id);
+    await page.evaluate((d) => { const el = document.getElementById(d) as HTMLDialogElement; if (d === 'runnerDetails') document.getElementById('pdBody')!.textContent = 'body text'; el.showModal(); }, id);
     const close = `#${id} button[value=""]`;
     const gap = await page.evaluate(([d, c]) => {
       const dl = document.getElementById(d)!, b = dl.querySelector(c)!.getBoundingClientRect(), form = dl.querySelector('form')!.getBoundingClientRect(), prev = dl.querySelector('form')!.previousElementSibling!.getBoundingClientRect();
@@ -73,12 +73,12 @@ test('archived list: a /workspaces poll keeps the rows and the scroll position',
   expect(await page.evaluate(() => document.getElementById('archivedList')!.scrollTop)).toBe(before);
 });
 
-for (const id of ['archived', 'job-sources', 'connections']) {
+for (const id of ['archived', 'runners', 'connections']) {
   test(`dialog ${id}: the X stays in view while a long body scrolls, and closes the dialog`, async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 });
     await page.goto('/');
     const scrolled = await page.evaluate((d) => {
-      const list = document.getElementById({ archived: 'archivedList', 'job-sources': 'jobSourceList', connections: 'connList' }[d]!)!;
+      const list = document.getElementById({ archived: 'archivedList', runners: 'runnerList', connections: 'connList' }[d]!)!;
       list.innerHTML = Array.from({ length: 150 }, (_, i) => `<div>row ${i}</div>`).join('');
       (document.getElementById(d) as HTMLDialogElement).showModal();
       list.scrollTop = list.scrollHeight;

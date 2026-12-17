@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, tmp, open, jobsBlock, jobsWorkspace, watchJobs, showAllColumns, type Page } from '../helpers.ts';
+import { expect, tmp, open, jobsBlock, jobsWorkspace, watchRunners, showAllColumns, type Page } from '../helpers.ts';
 import { caller, agentOf } from '../pipeline/panel-support.ts';
 
 // The Jobs panel with two jobs and the Pipelines panel with three items, shared by the columns spec and scripts/panel-shots.spec.ts.
@@ -27,7 +27,7 @@ export async function setup(page: Page) {
   const p = await jobsWorkspace(page);
   p.set('e1', { state: 'failed', step: 'collect_coverage', detail: 'some detail', error: 'it broke badly', progress: { done: 1, total: 4 } });
   p.set('e2', { state: 'running', step: 'collect_coverage', detail: 'other detail', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['e1', 'e2']);
+  await watchRunners(page, p.ws, p.name, ['e1', 'e2']);
   const call = caller(page, p.ws);
   const f = join(tmp('panelcols'), 'tix.yaml'); writeFileSync(f, TIX);
   await call('pipeline_start', { spec: f });

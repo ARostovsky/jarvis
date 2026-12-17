@@ -2,20 +2,20 @@
 
 A metric source is a small program that prints the current numbers and verdicts of one system (a cluster, a web service, a queue) as JSON. Jarvis runs it on an interval, keeps 24 hours of history and shows one card per source in the Metrics panel above the arbiter chat. No person and no model polls it, and it never wakes the arbiter.
 
-A metric source is a job source folder with `"kind": "metrics"` in its manifest. It lives in the same folder, has the same manifest format version, hash-pinned approval, location rules and security limits as a job source: see [JOB-SOURCES.md](JOB-SOURCES.md). Use a job source for things with ids that start and finish (a CI run); use a metric source for how a system is doing right now. `templates/metric-source/SKILL.md` repeats this page for builder agents: change both together. A skeleton and a runnable example are in [`templates/metric-source/`](../templates/metric-source/).
+A metric source is a runner source folder with `"kind": "metrics"` in its manifest. It lives in the same folder, has the same manifest format version, hash-pinned approval, location rules and security limits as a runner source: see [RUNNERS.md](RUNNERS.md). Use a runner source for things with ids that start and finish (a CI run); use a metric source for how a system is doing right now. `templates/metric-source/SKILL.md` repeats this page for builder agents: change both together. A skeleton and a runnable example are in [`templates/metric-source/`](../templates/metric-source/).
 
 ## How it works
 
-1. The user approves the folder once, in the Jarvis UI (the arbiter proposes it with `propose_job_source`).
+1. The user approves the folder once, in the Jarvis UI (the arbiter proposes it with `propose_runner_source`).
 2. The server runs the program with no arguments, once per `pollS` for the whole server, however many workspaces show it. A source that no workspace allows is not run.
-3. It validates the output and shows the metrics in the Metrics panel of every workspace that allows the source (the same per-workspace list as job sources; empty means all approved). The panel is off until you tick Metrics under Panels in the view menu (the VIEW button) of the Jarvis chat; the switch is kept in the browser per project folder, so every workspace of that project follows it (a workspace without a project folder keeps its own). Under Metrics the menu lists one box per source: it hides or shows that source in the current workspace only (kept in the browser as a list of hidden names, so a source added later is visible by default). With every source hidden the panel stays on and empty.
+3. It validates the output and shows the metrics in the Metrics panel of every workspace that allows the source (the same per-workspace list as runner sources; empty means all approved). The panel is off until you tick Metrics under Panels in the view menu (the VIEW button) of the Jarvis chat; the switch is kept in the browser per project folder, so every workspace of that project follows it (a workspace without a project folder keeps its own). Under Metrics the menu lists one box per source: it hides or shows that source in the current workspace only (kept in the browser as a list of hidden names, so a source added later is visible by default). With every source hidden the panel stays on and empty.
 4. Every good poll adds one line to `metrics-samples.jsonl` in the data dir, one log for the whole server: a source is polled once, so its history is shared by every workspace that shows it, and a new workspace has the full history at once (older per-workspace logs are ignored); lines older than 24 hours are removed (a hourly rewrite that keeps the old file if it fails). After a restart the panel shows the last values, stale, until the first poll answers. The panel itself is never written to the event log.
 
 A card has one of three states. **ok**: the last poll worked and is not older than 3 intervals. **failed**: the last poll failed (non-zero exit, timeout, output that is not valid, no `metrics` array); the last good values stay, dimmed, with the error, and the poll is retried after 1x, 2x, 4x `pollS` (max 5 min). **stale**: no good poll for 3 intervals, or the files changed since the approval (approve again). The tab badge shows `✕N` when a source failed, else `⚠` when one is stale.
 
 ## Manifest
 
-Same fields as a job source for `schema`, `name`, `description`, `command`, `cwd`, `env`, `needs`; `kind` is `metrics`. Differences:
+Same fields as a runner source for `schema`, `name`, `description`, `command`, `cwd`, `env`, `needs`; `kind` is `metrics`. Differences:
 
 | Field | Rule |
 |---|---|
@@ -26,7 +26,7 @@ Same fields as a job source for `schema`, `name`, `description`, `command`, `cwd
 
 ## Output
 
-One JSON object on stdout, exit code 0; a non-zero exit fails the poll and the last stderr line (300 chars) is the error. Max 2 MB. Env: the same minimal base as a job source plus `env.pass`, `env.set` and `JARVIS_STATUS_SCHEMA=1`.
+One JSON object on stdout, exit code 0; a non-zero exit fails the poll and the last stderr line (300 chars) is the error. Max 2 MB. Env: the same minimal base as a runner source plus `env.pass`, `env.set` and `JARVIS_STATUS_SCHEMA=1`.
 
 ```json
 {"schema": 1, "checked": "2026-11-25T14:05:12Z", "metrics": [
@@ -83,4 +83,4 @@ A failed source shows its time in red with the error, a stale one its time in am
 
 ## Check and settings
 
-`node bin/jarvis.mjs job-source-check <folder>` (no ids) validates the manifest, runs the program as the server does and prints the metrics by group with the warnings. `JARVIS_METRICS=0` turns off the Metrics panel, the polling and the arbiter's metrics tools and prompt text; `JARVIS_JOBS=0` turns off metric sources too. The arbiter has `list_metric_sources` and `metrics_status` (current values from memory, no run).
+`node bin/jarvis.mjs runner-check <folder>` (no ids) validates the manifest, runs the program as the server does and prints the metrics by group with the warnings. `JARVIS_METRICS=0` turns off the Metrics panel, the polling and the arbiter's metrics tools and prompt text; `enabled: false` in `runners.json` turns off the runner feature and metric sources with it. The arbiter has `list_metric_sources` and `metrics_status` (current values from memory, no run).

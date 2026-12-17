@@ -11,9 +11,11 @@ import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
 import { startTelegram } from '../telegram/telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
+import { initRunnersConfig } from '../runners/runners-config.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listJobSources, listJobSourceFiles, getJobSourceDetails, getJobSourceScreenshot, approveJobSource, rejectJobSource, setWorkspaceJobSources, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunners, cancelRunner, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
+initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // GETs that read local data (files, screenshots): a foreign page can embed them as <img>/<iframe> and learn from onload/size what exists. Only our own page may read them.
@@ -78,7 +80,6 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/workspaces/rename': (b) => renameWorkspace(String(b.ws), String(b.name ?? '')),
   '/workspaces/reorder': (b) => reorderWorkspaces(Array.isArray(b.ids) ? b.ids.map(String) : []),
   '/workspaces/notes': (b) => setWorkspaceNotes(String(b.ws), b.notes ? String(b.notes) : undefined),
-  '/workspaces/job-sources': (b) => setWorkspaceJobSources(String(b.ws), b.jobSources),
   '/workspaces/ceiling': (b) => setWorkspaceCeiling(String(b.ws), b.ceiling),
   '/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
   '/connections/create': (b) => createConnection(b),
@@ -106,10 +107,18 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/stopall': (b) => ws(b.ws).stopAll(),
   '/config': (b) => ws(b.ws).configure(String(b.id), { model: b.model ? String(b.model) : undefined, effort: b.effort || undefined }),
   '/delete': (b) => ws(b.ws).deleteAgent(String(b.id), b.dirty === 'commit' || b.dirty === 'discard' ? b.dirty : undefined),
-  '/job-sources/approve': (b) => approveJobSource(String(b.name), String(b.hash)),
-  '/job-sources/reject': (b) => rejectJobSource(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
+  '/api/runner-sources/approve': (b) => approveRunnerSource(String(b.name), String(b.hash)),
+  '/api/runner-sources/reject': (b) => rejectRunnerSource(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
+  '/api/runners/cancel': (b) => cancelRunner(b.ws, b.source, b.runnerId),
   '/panels/action': ({ ws: id, panelId, action, ...args }) => ws(id).panels.runAction(String(panelId), String(action), args),
   '/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
+};
+
+// Same checks as `commands`, for PATCH.
+const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
+  '/api/runner-sources/enabled': (b) => setWorkspaceRunnerSources(String(b.ws), b.runnerSources),
+  '/api/runner-sources/settings': (b) => setRunnerSourceSettings(b.name, b.queueTickS),
+  '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
 };
 
 // Voice errors carry their own status (409 busy, 500 no pw-record); anything else is a 400.
@@ -145,15 +154,18 @@ createServer(async (req, res) => {
     if (!w) return void res.writeHead(404).end();
     w.refreshOpenItems(); // re-read the file: the watcher may lag
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(w.panels.panels()));
-  } else if (req.method === 'GET' && (url.pathname === '/job-sources' || url.pathname === '/job-sources/files' || url.pathname === '/job-sources/details')) {
+  } else if (req.method === 'GET' && (url.pathname === '/api/runner-sources' || url.pathname === '/api/runner-sources/files' || url.pathname === '/api/runner-sources/details')) {
     try {
-      const out = url.pathname === '/job-sources' ? listJobSources() : url.pathname === '/job-sources/details' ? getJobSourceDetails(url.searchParams.get('name') ?? '') : listJobSourceFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      const out = url.pathname === '/api/runner-sources' ? listRunnerSources() : url.pathname === '/api/runner-sources/details' ? getRunnerSourceDetails(url.searchParams.get('name') ?? '') : listRunnerSourceFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && url.pathname === '/job-sources/screenshot') {
+  } else if (req.method === 'GET' && url.pathname === '/api/runners') {
+    try { const out = JSON.stringify(listRunners(url.searchParams.get('ws'))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/runner-sources/screenshot') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try {
-      const { type, data } = getJobSourceScreenshot(url.searchParams.get('name') ?? '');
+      const { type, data } = getRunnerSourceScreenshot(url.searchParams.get('name') ?? '');
       res.writeHead(200, { 'content-type': type, 'content-length': data.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'no-cache' }).end(data);
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/local-file') {
@@ -200,14 +212,14 @@ createServer(async (req, res) => {
     w.bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 30_000); // clients such as the Telegram bridge (fetch) drop a stream that is silent for 300 s
     req.on('close', () => { w.bus.off('event', send); clearInterval(ping); });
-  } else if (req.method === 'POST' && commands[url.pathname]) {
+  } else if ((req.method === 'POST' && commands[url.pathname]) || (req.method === 'PATCH' && patches[url.pathname])) {
     // Any website can POST to localhost; agents run tools, so only accept our own page.
     if (!ORIGINS.has(req.headers.origin ?? '') || req.headers['content-type'] !== 'application/json') {
       res.writeHead(403).end();
       return;
     }
     try {
-      const out = await commands[url.pathname](await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
+      const out = await (req.method === 'PATCH' ? patches : commands)[url.pathname](await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
       if (out === undefined) res.writeHead(204).end();
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) {
@@ -220,6 +232,9 @@ createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 }).listen(PORT, '127.0.0.1', () => console.log(`jarvis UI: http://127.0.0.1:${PORT}`));
+
+// A stop signal ends the daemons that must not outlive the server (restart_policy kill_on_stop) before the process exits.
+for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { void stopRunners().catch(() => {}).finally(() => process.exit(0)); });
 
 startLagMonitor();
 loadWorkspaces();

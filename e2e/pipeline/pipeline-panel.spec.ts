@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchJobs, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, say, tmp, uniq, open, panelsOf, jobRows, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, type Page } from '../helpers.ts';
 import { specFile, caller, agentOf, block, line, TIX } from './panel-support.ts';
 
 // Every pipeline is a panel of its own beside Jobs: a header summary, one line per item in flight (escalated first), the finished ones folded into one line. A run an item waits on is shown in the item's line, never as a job.
@@ -124,7 +124,7 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   src.set(RID, { state: 'running', label: 'ab-12345 x Model 1', link: 'https://runs.test/r/8f03', step: 'generate_examples', detail: 'job 7 of 12', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString() });
   expect(await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: RID, agent: agentOf(ws, 'cnt-1') })).toContain('cnt-1 go -> wait');
   src.set('plain-1', { state: 'running', label: 'Nightly build' });
-  await watchJobs(page, ws, src.name, ['plain-1']);
+  await watchRunners(page, ws, src.name, ['plain-1']);
 
   const item = line(page, 'cnt', 'cnt-1');
   const slot = item.locator('.pst');
@@ -222,7 +222,7 @@ test('a pipeline without items says it is idle, and a workspace without pipeline
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
   src.set('only', { state: 'running' });
-  await watchJobs(page, ws, src.name, ['only']);
+  await watchRunners(page, ws, src.name, ['only']);
   expect((await panelsOf(page, ws)).filter((p) => p.kind === 'pipeline')).toEqual([]);
   expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['only']);
   const spec = `pipeline: lazy\nversion: 1\nsource: {kind: agent, prompt: find one}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: w}\n    workdir: none\n    prompt: say hi\n    on: {verified: done}\n`;
@@ -287,7 +287,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['n1', 'n2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['n1', 'n2']);
+  await watchRunners(page, p.ws, p.name, ['n1', 'n2']);
   await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
   const J = jobsBlock(page), P = block(page, 'tix');
   await expect(P.locator('li.pi')).toHaveCount(4);
@@ -309,11 +309,11 @@ test('every column has a handle on its right edge, also an empty one; widths are
     await page.mouse.move(g.x + g.width / 2, g.y + 32);
     await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up();
   };
-  await drag(J, 1, 70); // the job source column has no cells: 0 wide
+  await drag(J, 1, 70); // the runner source column has no cells: 0 wide
   await drag(P, 0, -20);
   const jobs = await colsState(page, p.ws, 'jobs'), pipe = await colsState(page, p.ws, 'pipeline:tix');
-  expect(jobs.jobSource).toBe(70);
-  expect(Object.keys(jobs)).toEqual(['jobSource']);
+  expect(jobs.runnerSource).toBe(70);
+  expect(Object.keys(jobs)).toEqual(['runnerSource']);
   expect(Object.keys(pipe)).toEqual(['ticket']); // each panel keeps its own widths
   // a drag past the room stores the width that fits, not the pointer's
   await drag(J, 3, 3000);
@@ -334,11 +334,11 @@ test('every column has a handle on its right edge, also an empty one; widths are
   const step = (await colsState(page, p.ws, 'jobs')).step;
   await page.reload(); await open(page, p.wsName);
   await expect(J.locator('li.jr')).toHaveCount(2);
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ jobSource: 70, step });
-  expect(await J.locator('.jr .job-source').count()).toBe(0);
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 70, step });
+  expect(await J.locator('.jr .runner-source').count()).toBe(0);
   // double-click removes the key; the last key removes the entry
   await J.locator('.pn-cr').nth(3).dblclick();
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ jobSource: 70 });
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 70 });
   await J.locator('.pn-cr').nth(1).dblclick();
   expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.cols.${p.ws}.jobs`)).toBeNull();
   // junk in storage is ignored
@@ -379,7 +379,7 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['o1', 'o2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['o1', 'o2']);
+  await watchRunners(page, p.ws, p.name, ['o1', 'o2']);
   const J = jobsBlock(page);
   await expect(J.locator('li.jr')).toHaveCount(2);
   await widen(page);
@@ -399,7 +399,7 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
   await expect(J.locator('.pn-cd')).toHaveCount(0);
   expect((await labels(J))[0]).toBe('Step');
   expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'det', 'prog']);
-  expect(JSON.parse((await orderState(page, p.ws, 'jobs'))!).slice(0, 3)).toEqual(['step', 'name', 'jobSource']);
+  expect(JSON.parse((await orderState(page, p.ws, 'jobs'))!).slice(0, 3)).toEqual(['step', 'name', 'runnerSource']);
   // every row has the same x for the moved column, and the header label sits over the cells
   const xs = await J.locator('.jr .step').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
   expect(new Set(xs).size).toBe(1);
@@ -486,7 +486,7 @@ test('a saved column order that is junk, has unknown or repeated names, or lacks
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['e1', 'e2']) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['e1', 'e2']);
+  await watchRunners(page, p.ws, p.name, ['e1', 'e2']);
   await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
   const J = jobsBlock(page), P = block(page, 'tix');
   await expect(P.locator('li.pi')).toHaveCount(4);
@@ -515,7 +515,7 @@ test('the escalation line spans the row also with the wide Title column first; t
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['q1', 'q2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['q1', 'q2']);
+  await watchRunners(page, p.ws, p.name, ['q1', 'q2']);
   await caller(page, p.ws)('pipeline_start', { spec: specFile('tix', TIX) });
   const J = jobsBlock(page), P = block(page, 'tix');
   await expect(P.locator('li.pi')).toHaveCount(4);
@@ -569,7 +569,7 @@ test('the escalation line spans the row also with the wide Title column first; t
   const first = await J.locator('.jr .step').first().boundingBox(), rowJ = (await J.locator('li.jr').first().boundingBox())!;
   expect(first!.x - rowJ.x).toBeLessThanOrEqual(14); // the first place starts at the row's padding
   // labels of columns with no cells: out of the tab order; Alt+Arrow skips them
-  await expect(J.locator('.chc[data-col="jobSource"]')).toHaveAttribute('tabindex', '-1');
+  await expect(J.locator('.chc[data-col="runnerSource"]')).toHaveAttribute('tabindex', '-1');
   await expect(J.locator('.chc[data-col="id"]')).toHaveAttribute('tabindex', '-1');
   await expect(J.locator('.chc[data-col="step"]')).toHaveAttribute('tabindex', '0');
   await J.locator('.chc[data-col="step"]').focus();
@@ -582,7 +582,7 @@ test('Escape before a drag has started is left to the page, after it started it 
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['k1', 'k2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['k1', 'k2']);
+  await watchRunners(page, p.ws, p.name, ['k1', 'k2']);
   const J = jobsBlock(page);
   await expect(J.locator('li.jr')).toHaveCount(2);
   await widen(page);
@@ -670,7 +670,7 @@ test('the Jobs panel keeps every column by default', async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   p.set('d1', { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ['d1']);
+  await watchRunners(page, p.ws, p.name, ['d1']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();

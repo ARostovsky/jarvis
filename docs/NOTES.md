@@ -149,7 +149,7 @@ The notes folder itself has no variable; it is chosen per workspace. Server data
 | `src/notes/openitems.ts`, `src/notes/openitems-wiring.ts` | The `open-items` panel source (reads the file through `parseOpenItems()`, watches it, read-only) and its wiring: the `JARVIS_OPEN_ITEMS` switch, `OPEN_ITEMS_RULES`, the reset-seed lines (`openItemsSeed()`) |
 | `src/server/server.ts` | The endpoints above |
 | `public/js/` (`newws.js`, `menu.js`, `wsops.js`, `panels/`) | New workspace dialog (`#wsNotes`, prefill and hint), tab menu `Notes folder…`, archive confirmation and toasts, RESET confirmation, the panel renderer |
-| `templates/job-source/` | Job source building needs a notes folder: the arbiter records its answer in `job-sources.md` there (see [JOB-SOURCES.md](JOB-SOURCES.md)) |
+| `templates/runner-source/` | Runner source building needs a notes folder: the arbiter records its answer in `runners.md` there (see [RUNNERS.md](RUNNERS.md)) |
 | `e2e/notes/open-items.spec.ts` | UI test of the panel |
 
 ## Known limits

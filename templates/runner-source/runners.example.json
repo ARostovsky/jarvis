@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "enabled": true,
+  "paths": {
+    "sourcesDir": "~/.config/jarvis/runner-sources"
+  },
+  "limits": {
+    "maxProcesses": 4
+  }
+}

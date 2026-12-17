@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tab, uniq, post, addFakeAgent, panelsOf, jobRows, jobsBlock, jobRow, watchJobs, jobsWorkspace, archivePolling, fakeJobSource, tmp, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, tab, uniq, post, addFakeAgent, panelsOf, jobRows, jobsBlock, jobRow, watchRunners, jobsWorkspace, archivePolling, fakeRunnerSource, tmp, type Page } from '../helpers.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const order = (page: Page) => jobsBlock(page).locator('li.jr').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key!.split(':')[1]));
@@ -14,7 +14,7 @@ test('collapse shows the summary with the counts and survives a reload for that 
   const a = await jobsWorkspace(page);
   const b = await createWs(page, uniq('other'));
   a.set('a-run', { state: 'running' }); a.set('a-fail', { state: 'failed', error: 'x' }); a.set('a-done', { state: 'done' });
-  await watchJobs(page, a.ws, a.name, ['a-run', 'a-fail', 'a-done']);
+  await watchRunners(page, a.ws, a.name, ['a-run', 'a-fail', 'a-done']);
   await expect(jobRow(page, a.name, 'a-fail')).toHaveClass(/st-failed/);
   const block = jobsBlock(page);
   await expect(block).not.toHaveClass(/collapsed/);
@@ -34,7 +34,7 @@ test('collapse shows the summary with the counts and survives a reload for that 
 test('the VIEW menu hides the block and brings it back, the tab badge stays', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('h1', { state: 'failed', error: 'x' });
-  await watchJobs(page, p.ws, p.name, ['h1']);
+  await watchRunners(page, p.ws, p.name, ['h1']);
   await expect(jobsBlock(page)).toBeVisible();
   const badge = tabOf(page, p.wsName).locator('.pbadge');
   await expect(badge).toHaveText('✕1');
@@ -53,7 +53,7 @@ test('selecting another agent hides the panels, closing the panel leaves the tab
   await page.reload();
   await tabOf(page, p.wsName).click();
   p.set('g1', { state: 'failed', error: 'x' });
-  await watchJobs(page, p.ws, p.name, ['g1']);
+  await watchRunners(page, p.ws, p.name, ['g1']);
   await expect(jobsBlock(page)).toBeVisible();
   await page.locator('#nodes .node', { hasText: 'helper' }).press('Enter');
   await expect(page.locator('#ptitle')).toContainText('helper');
@@ -79,7 +79,7 @@ test('an unknown kind shows its title and a plain notice, without console errors
 test('GET /panels returns the jobs panel with the rows the page shows', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('q1', { state: 'running', label: 'One' }); p.set('q2', { state: 'done' });
-  await watchJobs(page, p.ws, p.name, ['q1', 'q2']);
+  await watchRunners(page, p.ws, p.name, ['q1', 'q2']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   const panel = (await panelsOf(page, p.ws)).find((x) => x.panelId === 'jobs');
   expect(panel.kind).toBe('jobs');
@@ -94,7 +94,7 @@ test('with 12 rows the stack is capped to leave the log 160 px, scrolls inside, 
   const p = await jobsWorkspace(page);
   const ids = Array.from({ length: 12 }, (_, i) => `m${String(i).padStart(2, '0')}`);
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1.5 });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(12);
   const panel = (await page.locator('#panel').boundingBox())!;
   expect(Math.round(panel.height)).toBe(600);
@@ -115,7 +115,7 @@ test('with 12 rows the stack is capped to leave the log 160 px, scrolls inside, 
 test('an expanded panel with one row is as tall as its content, with no reserved blank space', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('h1', { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1.5 });
-  await watchJobs(page, p.ws, p.name, ['h1']);
+  await watchRunners(page, p.ws, p.name, ['h1']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   const gap = await jobsBlock(page).locator('.pn-body').evaluate((b) => b.clientHeight - b.scrollHeight);
   expect(gap).toBe(0);
@@ -128,7 +128,7 @@ test('dragging the bottom edge sets the body height, it survives a reload, doubl
   const p = await jobsWorkspace(page);
   const ids = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1 });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(6);
   const bodyH = async () => Math.round((await jobsBlock(page).locator('.pn-body').boundingBox())!.height);
   const auto = await bodyH();
@@ -155,7 +155,7 @@ test('dragging the name column edge sets its width for all rows, it survives a r
   const p = await jobsWorkspace(page);
   const ids = ['n1', 'n2', 'n3'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(3);
   const pg = (await page.locator('#pgrip').boundingBox())!; // widen the panel into the one-line layout
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
@@ -187,7 +187,7 @@ test('dragging the step column edge widens it, the width is kept when switching 
   await createWs(page, otherName);
   const ids = ['s1', 's2'];
   for (const id of ids) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
@@ -217,7 +217,7 @@ test('every column starts at the same x in all rows, whatever the text lengths',
     ['idx42-claim-1-long', { step: 'generate_task_42', detail: 'running', progress: { done: 5, total: 8 } }],
   ];
   for (const [id, f] of rows) p.set(id, { state: 'running', startedAt: new Date(Date.now() - 3600_000).toISOString(), ...f });
-  await watchJobs(page, p.ws, p.name, rows.map(([id]) => id));
+  await watchRunners(page, p.ws, p.name, rows.map(([id]) => id));
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(4);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
@@ -238,7 +238,7 @@ test('a dragged panel collapses to its header only, and the dragged height retur
   const p = await jobsWorkspace(page);
   const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1 });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(6);
   const h = async (sel: string) => Math.round((await (sel ? jobsBlock(page).locator(sel) : jobsBlock(page)).boundingBox())!.height);
   const head = await h('.pn-h');
@@ -265,12 +265,12 @@ test('a dragged panel collapses to its header only, and the dragged height retur
 test('rows sort failed, waiting, running, done, newest change first; a quiet poll keeps the order; a failure moves to the top', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('s-done', { state: 'done' }); p.set('s-run1', { state: 'running' });
-  await watchJobs(page, p.ws, p.name, ['s-done']);
-  await watchJobs(page, p.ws, p.name, ['s-run1']);
+  await watchRunners(page, p.ws, p.name, ['s-done']);
+  await watchRunners(page, p.ws, p.name, ['s-run1']);
   await sleep(1100);
   p.set('s-run2', { state: 'running' }); p.set('s-wait', { state: 'waiting' }); p.set('s-fail', { state: 'failed', error: 'x' });
-  await watchJobs(page, p.ws, p.name, ['s-run2']);
-  await watchJobs(page, p.ws, p.name, ['s-wait', 's-fail']);
+  await watchRunners(page, p.ws, p.name, ['s-run2']);
+  await watchRunners(page, p.ws, p.name, ['s-wait', 's-fail']);
   await expect(jobRow(page, p.name, 's-fail')).toHaveClass(/st-failed/);
   const expected = ['s-fail', 's-wait', 's-run2', 's-run1', 's-done'];
   await expect.poll(() => order(page)).toEqual(expected);
@@ -288,9 +288,9 @@ test('drag and drop reorders the rows per workspace; a failure keeps its place a
   }
   // Same ids in both workspaces: the order of one must not leak to the other.
   await tabOf(page, p.wsName).click();
-  await watchJobs(page, p.ws, p.name, ['d-a']); await watchJobs(page, p.ws, p.name, ['d-b']); await watchJobs(page, p.ws, p.name, ['d-c']);
+  await watchRunners(page, p.ws, p.name, ['d-a']); await watchRunners(page, p.ws, p.name, ['d-b']); await watchRunners(page, p.ws, p.name, ['d-c']);
   await tabOf(page, other.wsName).click();
-  await watchJobs(page, other.ws, other.name, ['d-a']); await watchJobs(page, other.ws, other.name, ['d-b']); await watchJobs(page, other.ws, other.name, ['d-c']);
+  await watchRunners(page, other.ws, other.name, ['d-a']); await watchRunners(page, other.ws, other.name, ['d-b']); await watchRunners(page, other.ws, other.name, ['d-c']);
   const sorted = await order(page);
   expect(sorted).toHaveLength(3);
   await tabOf(page, p.wsName).click();
@@ -325,7 +325,7 @@ test('drag and drop reorders the rows per workspace; a failure keeps its place a
 test('two-line rows with the cost on its own line at 440 px, one-line rows above 640 px', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('w1', { state: 'running', step: 'train', progress: { done: 3, total: 6 }, costUsd: 12.4, detail: 'epoch 3' });
-  await watchJobs(page, p.ws, p.name, ['w1'], { w1: 'Wide run' });
+  await watchRunners(page, p.ws, p.name, ['w1'], { w1: 'Wide run' });
   const li = jobRow(page, p.name, 'w1');
   await expect(li.locator('.cost')).toBeVisible();
   const top = async (sel: string) => { let y = NaN; await expect.poll(async () => (y = (await li.locator(sel).first().boundingBox())?.y ?? NaN), { message: `${sel} has a box` }).not.toBeNaN(); return y; }; // a poll re-renders the row: retry while it is detached
@@ -361,7 +361,7 @@ test('Open items shows a static marker per row: no checkbox, no buttons, only co
 test('the reorder handle spans the same height as the row stripe and is a wide hit area', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('g-a', { state: 'running' });
-  await watchJobs(page, p.ws, p.name, ['g-a']);
+  await watchRunners(page, p.ws, p.name, ['g-a']);
   const row = jobRow(page, p.name, 'g-a');
   await expect(row).toBeVisible();
   const m = await row.evaluate((el) => {
@@ -385,7 +385,7 @@ test('two open panels never overlap and every row stays inside its panel, also w
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ jobs: { h: 500 } })), `jarvis.panels.${p.ws}`); // a body height dragged taller than the cap allows
   await page.reload();
   await open(page, p.wsName);
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(5);
   const items = page.locator('#panels section.pn[data-kind="checklist"]');
   await expect(items.locator('li.ci')).toHaveCount(3);
@@ -425,7 +425,7 @@ test('a panel can be dragged far past the old 40% limit, neighbours shrink but s
   writeFileSync(join(notes, 'workspaces', p.ws, 'open-items.md'), ['- [ ] 25-11-2026 First item', '- [ ] 25-11-2026 Second item', ''].join('\n'));
   const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'];
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1 });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(6);
   const items = page.locator('#panels section.pn[data-kind="checklist"]');
   await expect(items.locator('li.ci')).toHaveCount(2);
@@ -476,7 +476,7 @@ test('each panel scrolls its own rows with the wheel: the other panel and the st
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ jobs: { h: 120 }, 'open-items': { h: 120 } })), `jarvis.panels.${p.ws}`);
   await page.reload();
   await open(page, p.wsName);
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   const items = page.locator('#panels section.pn[data-kind="checklist"]');
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(12);
   await expect(items.locator('li.ci')).toHaveCount(12);
@@ -509,7 +509,7 @@ test('in a short window every open panel keeps its header inside the stack, pane
   writeFileSync(join(notes, 'workspaces', p.ws, 'open-items.md'), Array.from({ length: 12 }, (_, i) => `- [ ] 25-11-2026 Item number ${i}`).join('\n') + '\n');
   const ids = Array.from({ length: 12 }, (_, i) => `s${String(i).padStart(2, '0')}`);
   for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1 });
-  await watchJobs(page, p.ws, p.name, ids);
+  await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(12);
   await expect(page.locator('#panels section.pn[data-kind="checklist"] li.ci')).toHaveCount(12);
   // Only two real panels exist: clone the open-items one to get 5 open, and measure in the same tick so a re-render cannot interfere.
@@ -528,7 +528,7 @@ test('in a short window every open panel keeps its header inside the stack, pane
 test('the fold icon is one axis-aligned triangle: same size and centre x in both states, centred on the title', async ({ page }) => {
   const a = await jobsWorkspace(page);
   a.set('c1', { state: 'running' });
-  await watchJobs(page, a.ws, a.name, ['c1']);
+  await watchRunners(page, a.ws, a.name, ['c1']);
   const block = jobsBlock(page), chev = block.locator('.chev');
   await expect(block).not.toHaveClass(/collapsed/);
   const measure = async () => {
@@ -552,7 +552,7 @@ test('the progress column follows its drag: the bar stretches or shrinks and no 
   await page.setViewportSize({ width: 1800, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('g1', { state: 'running', step: 'x', progress: { done: 1, total: 4 } }); p.set('g2', { state: 'running', step: 'x', progress: { done: 12, total: 100 } });
-  await watchJobs(page, p.ws, p.name, ['g1', 'g2']);
+  await watchRunners(page, p.ws, p.name, ['g1', 'g2']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
@@ -575,7 +575,7 @@ test('counters of one length leave no gap between the bar and the digits, and a 
   await page.setViewportSize({ width: 1800, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('u1', { state: 'running', step: 'x', progress: { done: 4, total: 8 } }); p.set('u2', { state: 'running', step: 'x', progress: { done: 1, total: 8 } });
-  await watchJobs(page, p.ws, p.name, ['u1', 'u2']);
+  await watchRunners(page, p.ws, p.name, ['u1', 'u2']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);

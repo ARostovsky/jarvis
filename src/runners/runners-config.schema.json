@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:runners-config:1",
+  "title": "Jarvis runners config ($XDG_DATA_HOME/jarvis/runners.json)",
+  "description": "All settings of the runner feature. Read once when the Jarvis server starts; restart Jarvis after editing. Must-have settings stop the server when missing or invalid; any other invalid setting prints a warning and its default is used.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "enabled",
+    "paths",
+    "limits"
+  ],
+  "properties": {
+    "version": {
+      "title": "config version",
+      "type": "integer",
+      "const": 1,
+      "x-required-group": "must-have",
+      "description": "Version of this file format. Jarvis reads version 1.",
+      "x-allowed": "the number 1"
+    },
+    "enabled": {
+      "title": "runners on",
+      "type": "boolean",
+      "x-required-group": "must-have",
+      "description": "Turns the whole runner feature on or off. Off: no runner is started, the runner tools are not given to the arbiter.",
+      "x-allowed": "true or false"
+    },
+    "paths": {
+      "title": "paths",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourcesDir"
+      ],
+      "x-required-group": "must-have",
+      "description": "Folders the runner feature uses.",
+      "x-allowed": "an object with sourcesDir and optional stateDir",
+      "properties": {
+        "sourcesDir": {
+          "title": "runner sources folder",
+          "type": "string",
+          "minLength": 1,
+          "x-required-group": "must-have",
+          "description": "Folder with the installed runner sources, one subfolder per runner type. Must be outside notes folders, project folders and the Jarvis data folder. A leading ~ means your home folder.",
+          "x-allowed": "an absolute path or a path starting with ~/"
+        },
+        "stateDir": {
+          "title": "runner state folder",
+          "type": "string",
+          "minLength": 1,
+          "default": "<data>/runners",
+          "description": "Where Jarvis keeps one folder per runner: pid file, status file of a daemon, its output log.",
+          "x-allowed": "an absolute path or a path starting with ~/"
+        }
+      }
+    },
+    "limits": {
+      "title": "limits",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxProcesses"
+      ],
+      "x-required-group": "must-have",
+      "description": "Hard bounds. Values from manifests and the Runners dialog are clamped to them.",
+      "x-allowed": "an object with maxProcesses and optional bounds",
+      "properties": {
+        "maxProcesses": {
+          "title": "process cap",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "x-required-group": "must-have",
+          "description": "How many oneshot runner processes may run at the same time across all types and workspaces. Daemons do not count.",
+          "x-allowed": "a whole number from 1 to 64"
+        },
+        "maxDaemons": {
+          "title": "daemon cap",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "default": 50,
+          "description": "How many daemon runners may run at the same time. A runner over the cap waits in its queue.",
+          "x-allowed": "a whole number from 0 to 500"
+        },
+        "minPollS": {
+          "title": "shortest runner tick",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 15,
+          "description": "Lower bound for a runner tick in seconds. Tests set it low.",
+          "x-allowed": "a number of seconds from 1 to 3600"
+        },
+        "maxPollS": {
+          "title": "longest runner tick",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 3600,
+          "description": "Upper bound for a runner tick in seconds.",
+          "x-allowed": "a number of seconds from 1 to 86400"
+        },
+        "minTimeoutS": {
+          "title": "shortest timeout",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 5,
+          "description": "Lower bound for a manifest timeout in seconds.",
+          "x-allowed": "a number of seconds from 1 to 300"
+        },
+        "maxTimeoutS": {
+          "title": "longest timeout",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 300,
+          "description": "Upper bound for a manifest timeout in seconds.",
+          "x-allowed": "a number of seconds from 1 to 3600"
+        },
+        "minSlowS": {
+          "title": "shortest slow interval",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 900,
+          "description": "Lower bound for a slow field interval in seconds.",
+          "x-allowed": "a number of seconds from 1 to 86400"
+        },
+        "maxSlowS": {
+          "title": "longest slow interval",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 3600,
+          "description": "Upper bound for a slow field interval in seconds.",
+          "x-allowed": "a number of seconds from 1 to 86400"
+        },
+        "maxIdsCap": {
+          "title": "runners per workspace cap",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 200,
+          "description": "Upper bound for maxIds of any manifest.",
+          "x-allowed": "a whole number from 1 to 1000"
+        },
+        "maxOutputBytes": {
+          "title": "output cap",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 16777216,
+          "default": 2097152,
+          "description": "Largest status output in bytes a runner may print or write; larger output fails the check.",
+          "x-allowed": "a whole number of bytes from 1024 to 16777216"
+        },
+        "maxLogBytes": {
+          "title": "daemon log cap",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 104857600,
+          "default": 1048576,
+          "description": "Size in bytes at which the output log of a daemon is cut to its newest half.",
+          "x-allowed": "a whole number of bytes from 1024 to 104857600"
+        },
+        "maxFolderFiles": {
+          "title": "files per runner source",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50,
+          "description": "Most files a runner source folder may hold to be approved.",
+          "x-allowed": "a whole number from 1 to 500"
+        },
+        "maxFolderBytes": {
+          "title": "runner source size",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 104857600,
+          "default": 1048576,
+          "description": "Largest total size in bytes of a runner source folder.",
+          "x-allowed": "a whole number of bytes from 1024 to 104857600"
+        },
+        "backoffMaxS": {
+          "title": "longest retry wait",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 300,
+          "description": "After failed checks a runner waits 1, 2, then 4 ticks; never longer than this many seconds.",
+          "x-allowed": "a number of seconds from 1 to 86400"
+        },
+        "unreachableNoticeMin": {
+          "title": "unreachable notice",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10080,
+          "default": 30,
+          "description": "Minutes a runner may fail while its item still runs before the arbiter is told once.",
+          "x-allowed": "a number of minutes from 1 to 10080"
+        },
+        "killGraceS": {
+          "title": "stop grace",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 3,
+          "description": "Seconds between the polite stop signal and the forced kill of a runner.",
+          "x-allowed": "a number of seconds from 0 to 60"
+        }
+      }
+    },
+    "defaults": {
+      "title": "defaults",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Values used when a manifest leaves a setting out.",
+      "x-allowed": "an object with pollS, timeoutS, queueTickS, maxIds",
+      "properties": {
+        "pollS": {
+          "title": "default runner tick",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 60,
+          "description": "Seconds between two status checks of one runner when the manifest has no pollS.",
+          "x-allowed": "a number of seconds from limits.minPollS to limits.maxPollS"
+        },
+        "timeoutS": {
+          "title": "default timeout",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 60,
+          "description": "Timeout in seconds when the manifest has no timeoutS.",
+          "x-allowed": "a number of seconds from limits.minTimeoutS to limits.maxTimeoutS"
+        },
+        "queueTickS": {
+          "title": "default queue tick",
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 3600,
+          "default": 1,
+          "description": "Seconds between two requests of one runner type when neither this file nor the manifest sets a queue tick for it.",
+          "x-allowed": "a number of seconds from 0.1 to 3600"
+        },
+        "maxIds": {
+          "title": "default runners per workspace",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Runners per workspace and type when the manifest has no maxIds.",
+          "x-allowed": "a whole number from 1 to limits.maxIdsCap"
+        }
+      }
+    },
+    "queues": {
+      "title": "queue ticks per type",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+      },
+      "default": {},
+      "description": "Queue tick per runner type, keyed by the runner type name. Wins over the manifest queueTickS; a value set in the Runners dialog wins over this.",
+      "x-allowed": "runner type names (lowercase letters, digits, hyphens) each with an object holding tickS",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tickS"
+        ],
+        "properties": {
+          "tickS": {
+            "title": "queue tick",
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 3600,
+            "description": "Seconds between two requests of this runner type.",
+            "x-allowed": "a number of seconds from 0.1 to 3600"
+          }
+        }
+      }
+    },
+    "log": {
+      "title": "logging",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the runner feature writes to server.log.",
+      "x-allowed": "an object with dispatch and redactArgPrefixes",
+      "properties": {
+        "dispatch": {
+          "title": "log queue dispatch",
+          "type": "boolean",
+          "default": true,
+          "description": "Write one line per queue event (enqueue, skip-duplicate, drop, tick, dispatch, exit, timeout, signal, start, re-attach, cancel) to server.log.",
+          "x-allowed": "true or false"
+        },
+        "redactArgPrefixes": {
+          "title": "hidden arguments",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 40
+          },
+          "default": [
+            "--token",
+            "--password",
+            "--secret",
+            "--key"
+          ],
+          "description": "Arguments starting with one of these are written as *** in log lines.",
+          "x-allowed": "up to 20 texts of 2 to 40 characters"
+        }
+      }
+    }
+  }
+}

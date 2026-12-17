@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DATA_HOME, ORIGIN, JOB_SOURCES_DIR } from '../playwright.config.ts';
+import { DATA_HOME, ORIGIN, RUNNER_SOURCES_DIR } from '../playwright.config.ts';
 
 export { expect, ORIGIN, type Page };
 export const DATA = join(DATA_HOME, 'jarvis');
@@ -28,6 +28,8 @@ export const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), `jarvis-e2e-${
 // Origin and content-type are required by the server on POST.
 export const post = (page: Page, path: string, data: object) =>
   page.request.post(path, { headers: { origin: ORIGIN }, data });
+export const patch = (page: Page, path: string, data: object) =>
+  page.request.patch(path, { headers: { origin: ORIGIN }, data });
 
 // Persisted events of a workspace, oldest first. The server appends while a spec polls, so the text after the last newline may be a half-written line: skip it.
 export const events = (ws: string): any[] => readFileSync(join(DATA, 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
@@ -67,26 +69,26 @@ export async function addFakeAgent(page: Page, ws: string, agentId: string) {
   expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
 }
 
-// A copy of e2e/fake-job-source under a unique name, placed in the job sources folder. `manifest` overrides fields of manifest.json (e.g. slow_fields, notify).
-// Not approved yet: `approve()` does what the Approve button does. `set(id, row)` is the state of a job: the job source prints the row in <jobs dir>/<id>.json.
-export function fakeJobSource(manifest: object = {}, into = JOB_SOURCES_DIR, name = uniq('fp')) {
+// A copy of e2e/fake-runner-source under a unique name, placed in the runner sources folder. `manifest` overrides fields of manifest.json (e.g. slow_fields, notify).
+// Not approved yet: `approve()` does what the Approve button does. `set(id, row)` is the state of a job: the runner source prints the row in <jobs dir>/<id>.json.
+export function fakeRunnerSource(manifest: object = {}, into = RUNNER_SOURCES_DIR, name = uniq('fp')) {
   const dir = join(into, name), jobs = tmp('jobs');
-  cpSync(join(import.meta.dirname, 'fake-job-source'), dir, { recursive: true });
+  cpSync(join(import.meta.dirname, 'fake-runner-source'), dir, { recursive: true });
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_JOBS_DIR: jobs } }, ...manifest }));
   const set = (id: string, row: object) => writeFileSync(join(jobs, `${id}.json`), JSON.stringify(row));
-  const info = async (page: Page) => (await (await page.request.get('/job-sources')).json()).jobSources.find((p: any) => p.name === name);
+  const info = async (page: Page) => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === name);
   const approve = async (page: Page) => {
     const p = await info(page);
     expect(p?.status, p?.error).toBe('not-approved');
-    expect((await post(page, '/job-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
+    expect((await post(page, '/api/runner-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
   };
   return { name, dir, jobs, set, info, approve };
 }
 
 const metricMade: { name: string; dir: string; ws: string[] }[] = [];
-// A copy of e2e/fake-metric-source under a unique name in the job sources folder (a metric source lives there too). `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
-export function fakeMetricSource(manifest: object = {}, into = JOB_SOURCES_DIR, name = uniq('fm')) {
+// A copy of e2e/fake-metric-source under a unique name in the runner sources folder (a metric source lives there too). `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
+export function fakeMetricSource(manifest: object = {}, into = RUNNER_SOURCES_DIR, name = uniq('fm')) {
   const dir = join(into, name), data = tmp('metrics');
   cpSync(join(import.meta.dirname, 'fake-metric-source'), dir, { recursive: true });
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
@@ -95,11 +97,11 @@ export function fakeMetricSource(manifest: object = {}, into = JOB_SOURCES_DIR, 
   const put = (f: string, text: string) => { writeFileSync(join(data, `${f}.tmp`), text); renameSync(join(data, `${f}.tmp`), join(data, f)); };
   const set = (metrics: object[]) => put('out.json', JSON.stringify({ schema: 1, metrics }));
   const mode = (m: string) => put('mode', m);
-  const info = async (page: Page) => (await (await page.request.get('/job-sources')).json()).jobSources.find((p: any) => p.name === name);
+  const info = async (page: Page) => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === name);
   const approve = async (page: Page) => {
     const p = await info(page);
     expect(p?.status, p?.error).toBe('not-approved');
-    expect((await post(page, '/job-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
+    expect((await post(page, '/api/runner-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
   };
   metricMade.push({ name, dir, ws: [] });
   return { name, dir, data, set, mode, info, approve };
@@ -108,14 +110,14 @@ export function fakeMetricSource(manifest: object = {}, into = JOB_SOURCES_DIR, 
 export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricSource>) {
   await src.approve(page);
   const wsName = uniq('mx'), ws = await createWs(page, wsName);
-  expect((await post(page, '/workspaces/job-sources', { ws, jobSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [src.name] })).ok()).toBe(true);
   metricMade.find((m) => m.name === src.name)?.ws.push(ws);
   await page.goto('/'); // the Metrics panel is off by default: switch it on for this workspace (it has no project folder, so its key is `ws:<id>`)
   await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.projectPanels') ?? '{}'), [k]: true })), `ws:${ws}`);
   await open(page, wsName);
   return { ws, wsName };
 }
-// Leaves nothing for the specs after it on the same server: an approved metric source is allowed in every workspace that has no job source list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
+// Leaves nothing for the specs after it on the same server: an approved metric source is allowed in every workspace that has no runner source list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
 export async function metricsCleanup(page: Page) {
   const made = metricMade.splice(0);
   for (const m of made) rmSync(m.dir, { recursive: true, force: true });
@@ -136,18 +138,18 @@ export async function callTool(page: Page, ws: string, name: string, input: obje
   return events(ws).filter((e) => e.type === 'result').at(-1).text as string;
 }
 
-// Selectors of the jobs panel and its rows (a row's key is `<job source>:<id>`).
+// Selectors of the jobs panel and its rows (a row's key is `<runner source>:<id>`).
 export const jobsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="jobs"]');
 export const jobRow = (page: Page, source: string, id: string) => jobsBlock(page).locator(`li.jr[data-key="${source}:${id}"]`);
-export const watchJobs = (page: Page, ws: string, source: string, ids: string[], labels: object = {}) => callTool(page, ws, 'watch_jobs', { source, ids, labels });
+export const watchRunners = (page: Page, ws: string, source: string, ids: string[], labels: object = {}) => callTool(page, ws, 'watch_runners', { source, ids, labels });
 
 // Workspaces with watched jobs keep polling and their badges keep changing, which would shift the tabs of later specs on the same server: archive them after each test.
 const polling: string[] = [];
 export const archivePolling = async (page: Page) => { for (const ws of polling.splice(0)) await post(page, '/workspaces/archive', { ws }); };
 
-// A workspace with an approved fake job source, opened on the arbiter.
+// A workspace with an approved fake runner source, opened on the arbiter.
 export async function jobsWorkspace(page: Page, manifest: object = {}, extra: object = {}, sourceName?: string) {
-  const p = fakeJobSource(manifest, undefined, sourceName);
+  const p = fakeRunnerSource(manifest, undefined, sourceName);
   await p.approve(page);
   const name = uniq('jobs');
   const ws = await createWs(page, name, extra);

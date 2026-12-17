@@ -2,7 +2,7 @@
 // Usage: SHOTS_DIR=<folder> npm run shots:panels   (starts its own fake-SDK server, see scripts/panel-shots.config.ts; E2E_PORT picks the port)
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, post, fakeJobSource, jobsBlock, jobsWorkspace, watchJobs, archivePolling, type Page } from '../e2e/helpers.ts';
+import { test, expect, createWs, open, post, fakeRunnerSource, jobsBlock, jobsWorkspace, watchRunners, archivePolling, type Page } from '../e2e/helpers.ts';
 import { setup, setHidden, popover } from '../e2e/panels/columns-support.ts';
 import { caller, specFile, agentOf, block, line, TIX } from '../e2e/pipeline/panel-support.ts';
 
@@ -21,7 +21,7 @@ async function shootPanels(page: Page, file: string, width: number) {
 test('columns button and popover', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   const s = await setup(page);
-  await setHidden(page, s.ws, 'jobs', '["jobSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
+  await setHidden(page, s.ws, 'jobs', '["runnerSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
   await s.reload();
   await expect(s.J.locator('.ch .cb b')).toHaveText('3');
   await s.J.screenshot({ path: join(dir!, 'hide-cols-jobs.png') });
@@ -48,7 +48,7 @@ test('pipeline panels', async ({ page }) => {
   // plain jobs in the Jobs panel above, to compare the rows
   src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://zenml.test/runs/nightly' });
   src.set('lint-88', { state: 'waiting', label: 'Lint and format', step: 'queue', startedAt: new Date(Date.now() - 300_000).toISOString() });
-  await watchJobs(page, ws, src.name, ['nightly-4127', 'lint-88']);
+  await watchRunners(page, ws, src.name, ['nightly-4127', 'lint-88']);
   // 1: one pipeline, four items running
   await call('pipeline_start', { spec: specFile('ultimate', ultimate) });
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
@@ -84,7 +84,7 @@ test('pipeline panels', async ({ page }) => {
 // A pipeline with two checks (docs image pipeline-checks.png): generic cluster and rollout sources, the columns beside the items.
 test('pipeline checks', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
-  const a = await jobsWorkspace(page), b = fakeJobSource(); await b.approve(page);
+  const a = await jobsWorkspace(page), b = fakeRunnerSource(); await b.approve(page);
   const items = [['api-1', 'Roll out the API service'], ['web-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
   a.set('api-1', { state: 'running', fields: { ready: '3/3', namespace: 'prod-eu' } });
   a.set('web-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });

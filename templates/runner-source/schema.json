@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:runner-manifest:1",
+  "title": "Jarvis runner manifest (manifest.json in a runner source folder)",
+  "description": "Tells Jarvis how to run one small deterministic program that reports the state of ONE item (one job). Jarvis starts one runner per watched item. All runners of the same name share one request queue. The program never runs an LLM and never changes the job, except the optional cancel command.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name",
+    "description",
+    "mode",
+    "command"
+  ],
+  "properties": {
+    "schema": {
+      "title": "format version",
+      "type": "integer",
+      "const": 1,
+      "description": "Version of this manifest format. Jarvis reads version 1.",
+      "x-allowed": "the number 1"
+    },
+    "name": {
+      "title": "runner type name",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "description": "Name of this runner type. Must equal the folder name. Runners of this type share one request queue, so one API is not flooded.",
+      "x-allowed": "only lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
+    },
+    "description": {
+      "title": "description",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+      "description": "One line shown to the user on the approval card and to the arbiter in list_runner_sources.",
+      "x-allowed": "one line of text, 1 to 300 characters"
+    },
+    "mode": {
+      "title": "run mode",
+      "type": "string",
+      "enum": [
+        "oneshot",
+        "daemon"
+      ],
+      "description": "How Jarvis runs the program. oneshot: Jarvis starts it on each tick, it prints one JSON status object and exits. daemon: Jarvis starts it once per item, it keeps running, writes its status to the file named in JARVIS_RUNNER_STATUS_FILE and fetches fresh data when it gets the signal SIGUSR1.",
+      "x-allowed": "\"oneshot\" or \"daemon\""
+    },
+    "restart_policy": {
+      "title": "restart policy",
+      "type": "string",
+      "enum": [
+        "kill_on_stop",
+        "survive"
+      ],
+      "default": "kill_on_stop",
+      "description": "Only for mode daemon: what happens to the daemon when Jarvis stops. kill_on_stop: Jarvis stops it and starts it again when Jarvis starts. survive: it keeps running, and Jarvis finds it again through its pid file, so there is never a second copy.",
+      "x-allowed": "\"kill_on_stop\" or \"survive\", only with mode \"daemon\""
+    },
+    "command": {
+      "title": "command",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "description": "The program and its fixed first arguments, run without a shell. A relative entry is a file in this folder; other entries are found on PATH. Never a claude binary.",
+      "x-allowed": "a list of 1 to 40 non-empty texts, without {id}"
+    },
+    "args": {
+      "title": "arguments",
+      "type": "array",
+      "maxItems": 40,
+      "default": [
+        "{id}"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "description": "Arguments after the command. {id} is replaced by the item id of the runner.",
+      "x-allowed": "a list of up to 40 non-empty texts that holds {id} exactly once"
+    },
+    "cwd": {
+      "title": "working folder",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "Folder the program runs in. Empty means this runner source folder. Never a notes folder, a worktree or the Jarvis data folder.",
+      "x-allowed": "a folder path, or null for this folder"
+    },
+    "pollS": {
+      "title": "runner tick",
+      "type": "number",
+      "default": 60,
+      "description": "Default seconds between two status checks of one runner. oneshot: how often the program runs. daemon: how often Jarvis reads the status file and asks for fresh data. The user can change it per runner in the Runners dialog. Clamped to the limits in runners.json.",
+      "x-allowed": "a number of seconds"
+    },
+    "queueTickS": {
+      "title": "queue tick",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 3600,
+      "default": 1,
+      "description": "Seconds between two requests that the shared queue of this runner type lets through, across all its runners. Raise it for an API with a strict rate limit. runners.json and the Runners dialog can override it.",
+      "x-allowed": "a number of seconds from 0.1 to 3600"
+    },
+    "timeoutS": {
+      "title": "timeout",
+      "type": "number",
+      "default": 60,
+      "description": "oneshot: Jarvis kills the program after this many seconds. daemon: the status counts as stale when it is not rewritten within this time (at least 3 ticks) after a fetch request. Clamped to the limits in runners.json.",
+      "x-allowed": "a number of seconds"
+    },
+    "slow_fields": {
+      "title": "slow fields",
+      "type": [
+        "object",
+        "null"
+      ],
+      "propertyNames": {
+        "enum": [
+          "cost",
+          "costUsd",
+          "label",
+          "detail",
+          "step",
+          "progress",
+          "startedAt",
+          "finishedAt",
+          "link",
+          "error"
+        ]
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?[smh]$"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "const": true
+          }
+        ]
+      },
+      "description": "Only for mode oneshot: status fields that are expensive to read and are refreshed less often, in a separate run with --fields <names>. Key: field name (cost means costUsd). Value: interval like \"30m\"; null or true means 30 minutes.",
+      "x-allowed": "field names cost, costUsd, label, detail, step, progress, startedAt, finishedAt, link, error, each with a time like \"30m\", \"90s\" or \"1h\", or null; only with mode \"oneshot\""
+    },
+    "idPattern": {
+      "title": "item id rule",
+      "type": "string",
+      "maxLength": 300,
+      "description": "A regular expression item ids must match, on top of the Jarvis default rule (no leading hyphen, no spaces, up to 200 characters). It can only make the rule stricter.",
+      "x-allowed": "a valid regular expression, up to 300 characters"
+    },
+    "maxIds": {
+      "title": "runners per workspace",
+      "type": "integer",
+      "minimum": 1,
+      "default": 50,
+      "description": "How many runners of this type one workspace may have at once. Clamped to the limits in runners.json.",
+      "x-allowed": "a whole number"
+    },
+    "env": {
+      "title": "environment",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Environment of the program on top of a small fixed base (PATH, HOME, LANG and a few more).",
+      "x-allowed": "an object with the members pass and set",
+      "properties": {
+        "pass": {
+          "title": "passed variables",
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+          },
+          "description": "Names of variables copied from the Jarvis environment, for example a token. Never ANTHROPIC_ or CLAUDE variables.",
+          "x-allowed": "up to 30 variable names (letters, digits and underscores, not starting with a digit)"
+        },
+        "set": {
+          "title": "fixed variables",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "description": "Fixed values, shown on the approval card, so never secrets. {id} is replaced by the item id. PATH, LD_ and similar loader variables are refused.",
+          "x-allowed": "variable names with text values up to 500 characters"
+        }
+      }
+    },
+    "needs": {
+      "title": "prerequisites",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "description": "Things a person must provide (VPN, a login). Shown next to errors.",
+      "x-allowed": "up to 10 lines of text, each up to 200 characters"
+    },
+    "notify": {
+      "title": "notify",
+      "type": "string",
+      "enum": [
+        "any",
+        "terminal",
+        "failed",
+        "none"
+      ],
+      "default": "any",
+      "description": "When the arbiter hears about a state change. any: every change. terminal: only done, failed, stopped. failed: only failed. none: never.",
+      "x-allowed": "\"any\", \"terminal\", \"failed\" or \"none\""
+    },
+    "cancel": {
+      "title": "cancel command",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "args"
+      ],
+      "description": "Optional command that cancels the item of one runner. Runs only on an explicit request (cancel_runner or the Cancel button), never on a tick.",
+      "x-allowed": "an object with args and an optional command",
+      "properties": {
+        "command": {
+          "title": "cancel program",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "description": "Program for the cancel call; the main command when left out.",
+          "x-allowed": "a list of 1 to 40 non-empty texts"
+        },
+        "args": {
+          "title": "cancel arguments",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "description": "Arguments of the cancel call. {id} is replaced by the item id.",
+          "x-allowed": "a list of 1 to 40 non-empty texts that holds {id} exactly once"
+        }
+      }
+    },
+    "screenshot": {
+      "title": "screenshot",
+      "type": "string",
+      "maxLength": 200,
+      "description": "Relative path of a png, webp or jpg picture in this folder (up to 1 MB), shown in the Runners dialog, never run. An invalid value is ignored with a warning.",
+      "x-allowed": "a relative path to a .png, .webp or .jpg file inside this folder"
+    }
+  }
+}
