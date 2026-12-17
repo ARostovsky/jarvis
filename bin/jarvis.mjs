@@ -75,12 +75,12 @@ else if (cmd === 'runner-check') {
   console.log(text);
   process.exit(ok ? 0 : 1);
 } else if (cmd === 'pipeline-check') {
-  // Validates a pipeline spec with the parser `pipeline_start` uses; needs no server. Exit 0 valid, 1 invalid, 2 usage.
-  const args = process.argv.slice(3), at = args.indexOf('--notes'), notes = at < 0 ? undefined : args[at + 1];
+  // Validates a pipeline spec with the parser `pipeline_start` uses; needs no server. Exit 0 valid, 1 invalid, 2 usage. --data takes the workspace data folder, whose pipelines/ subdir holds the named specs.
+  const args = process.argv.slice(3), at = args.indexOf('--data'), data = at < 0 ? undefined : args[at + 1];
   const rest = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-  if (rest.length !== 1 || (at >= 0 && !notes)) { console.error('usage: jarvis pipeline-check <file|name> [--notes <dir>]'); process.exit(2); }
+  if (rest.length !== 1 || (at >= 0 && !data)) { console.error('usage: jarvis pipeline-check <file|name> [--data <dir>]'); process.exit(2); }
   const { pipelineCheck, SPEC_NAME } = await import(join(ROOT, 'src', 'pipeline', 'pipeline-catalog.ts'));
-  const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
+  const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), data && resolve(data));
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|metric-collector-check <folder>|pipeline-check <file|name> [--notes <dir>]]');
+} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|metric-collector-check <folder>|pipeline-check <file|name> [--data <dir>]]');

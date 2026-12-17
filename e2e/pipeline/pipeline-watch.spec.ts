@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, events, say, tmp, uniq, post, patch, jobRows, panelsOf, jobsWorkspace, fakeRunnerSource, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, say, tmp, uniq, post, patch, jobRows, panelsOf, jobsWorkspace, fakeRunnerSource, archivePolling, watchRunners, type Page } from '../helpers.ts';
 import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 
 // Watch steps: an item waits on the external status of an id (its ref) in an approved status source; the arbiter, not the server, advances it after the line that carries the suggested verdict.
@@ -105,14 +105,14 @@ test('the unmodified module-migration.yaml starts and runs to its goal with a fa
 test('an external status that changes while the item waits: the line carries the mapped verdict even with notify failed, nothing advances by itself, a wrong ref is refused', async ({ page }) => {
   const { ws, ...src } = await jobsWorkspace(page, { notify: 'failed' }); // notify failed alone would hide a done status
   const spec = `pipeline: ext
-version: 1
+version: 2
 source: {kind: list, items: [{id: x1, title: one}, {id: x2, title: two}, {id: x3, title: three}]}
 goal: {done: all}
 pool: 3
 start: go
 steps:
   go:
-    agent: {name: starter}
+    agent: {name: starter, role: coder}
     workdir: none
     prompt: say started {{item.id}}
     on: {verified: wait, failed: escalate}
@@ -161,14 +161,14 @@ steps:
 test('a done item is rerun with rerun: true: the prompt names the earlier ref, the old ref is refused at the watch step and a new one is taken', async ({ page }) => {
   const { ws, ...src } = await jobsWorkspace(page);
   const spec = `pipeline: rer
-version: 1
+version: 2
 source: {kind: list, items: [{id: r1, title: one}, {id: r2, title: two}]}
 goal: {done: all}
 pool: 2
 start: go
 steps:
   go:
-    agent: {name: relauncher}
+    agent: {name: relauncher, role: coder}
     workdir: none
     prompt: say started {{item.id}} rerun {{rerun}} prev {{prev_refs}}
     on: {verified: wait}
@@ -197,14 +197,14 @@ steps:
 test('a status that is final when the watch starts still reaches the arbiter', async ({ page }) => {
   const { ws, ...src } = await jobsWorkspace(page);
   const spec = `pipeline: early
-version: 1
+version: 2
 source: {kind: list, items: [{id: e1, title: one}]}
 goal: {done: all}
 pool: 1
 start: go
 steps:
   go:
-    agent: {name: starter}
+    agent: {name: starter, role: coder}
     workdir: none
     prompt: say started
     on: {verified: wait}
@@ -221,20 +221,142 @@ steps:
   expect(lineOf(events(ws), 'already')[0]).toContain('Suggested verdict failed');
 });
 
+test('an arbiter: false watch step owns its id: non-final and clean final statuses wake nobody, the item moves itself, the jobs row shows the final state', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const spec = `pipeline: quiet
+version: 2
+source: {kind: list, items: [{id: q1, title: one}]}
+goal: {done: all}
+pool: 1
+start: go
+steps:
+  go:
+    agent: {name: starter, role: coder}
+    workdir: none
+    prompt: say started
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ${src.name}
+    arbiter: false
+    on: {verified: done}
+`;
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  src.set('Q-1', { state: 'running' });
+  expect(await call('pipeline_start', { spec: specFile('quiet', spec) })).toContain('started quiet');
+  expect(await call('pipeline_advance', { pipeline: 'quiet', item: 'q1', verdict: 'verified', ref: 'Q-1', agent: inflight(events(ws), 'go').get('q1')!.agent })).toMatch(/^ok: q1 go -> wait\n/);
+  src.set('Q-1', { state: 'waiting' }); // a non-final change while the item waits
+  await sleep(2500); // more than one poll round
+  expect(system(events(ws))).toEqual([]); // no model turn for pipeline-owned news
+  expect(moves(events(ws), 'q1')).toEqual(['wait']);
+  src.set('Q-1', { state: 'done' }); // the final the server applies itself
+  await expect.poll(() => moves(events(ws), 'q1')).toEqual(['wait', 'done']);
+  await sleep(2500); // however many more polls pass
+  expect(system(events(ws))).toEqual([]); // never a wake
+  expect(events(ws).some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'q1' && e.step === 'wait' && e.to === 'done' && e.agent === undefined)).toBe(true);
+  expect((await jobRows(page, ws)).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}`)).toEqual(['Q-1:done']); // the jobs row keeps showing
+  expect(await call('pipeline_status', { pid: 'quiet' })).toMatch(/^quiet \[done\]: done 1 of all/);
+});
+
+test('a batch with a pipeline-owned id and the arbiter\'s own watched ids: one wake per round that lists only the arbiter\'s rows', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const spec = `pipeline: mix
+version: 2
+source: {kind: list, items: [{id: x1, title: one}]}
+goal: {done: all}
+pool: 1
+start: go
+steps:
+  go:
+    agent: {name: starter, role: coder}
+    workdir: none
+    prompt: say started
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ${src.name}
+    arbiter: false
+    on: {verified: done}
+`;
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  src.set('A-1', { state: 'running' }); src.set('A-2', { state: 'running' }); src.set('P-1', { state: 'running' });
+  expect(await call('pipeline_start', { spec: specFile('mix', spec) })).toContain('started mix');
+  expect(await watchRunners(page, ws, src.name, ['A-1', 'A-2'], { 'A-1': 'mine one', 'A-2': 'mine two' })).toContain('A-1');
+  expect(await call('pipeline_advance', { pipeline: 'mix', item: 'x1', verdict: 'verified', ref: 'P-1', agent: inflight(events(ws), 'go').get('x1')!.agent })).toMatch(/^ok: x1 go -> wait\n/);
+  await sleep(2500); // both rows are past their first poll
+  expect(system(events(ws))).toEqual([]);
+  // one round part carries both changes: the arbiter's row wakes, the pipeline-owned one does not
+  src.set('A-1', { state: 'done' });
+  src.set('P-1', { state: 'done' });
+  await expect.poll(() => system(events(ws)).length, { timeout: 5000 }).toBe(1);
+  await sleep(1500); // a later poll round adds nothing
+  const batch = system(events(ws));
+  expect(batch).toHaveLength(1);
+  expect(batch[0]).toContain('[runners] Status from runner source');
+  expect(batch[0]).toContain('A-1');
+  expect(batch[0]).not.toContain('P-1'); // the pipeline-owned row is not the arbiter's news
+  expect(batch[0]).not.toContain('[pipeline'); // no pipeline line, the item moved itself
+  expect(moves(events(ws), 'x1')).toEqual(['wait', 'done']);
+  expect(events(ws).some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'x1')).toBe(true);
+  // the arbiter's own second id changes on its own: exactly one more wake
+  src.set('A-2', { state: 'failed', error: 'it broke' });
+  await expect.poll(() => system(events(ws)).length, { timeout: 5000 }).toBe(2);
+  await sleep(1500);
+  expect(system(events(ws))).toHaveLength(2);
+  expect(system(events(ws))[1]).toContain('A-2');
+  expect(system(events(ws))[1]).toContain('failed');
+  expect(system(events(ws))[1]).not.toContain('[pipeline');
+});
+
+test('an escalated item no longer owns its ref: a change of the ref still wakes the arbiter', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const spec = `pipeline: esc
+version: 2
+source: {kind: list, items: [{id: e1, title: one}]}
+goal: {done: all}
+pool: 1
+start: go
+steps:
+  go:
+    agent: {name: starter, role: coder}
+    workdir: none
+    prompt: say started
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ${src.name}
+    on: {verified: done, failed: escalate}
+`;
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  src.set('E-1', { state: 'running' });
+  expect(await call('pipeline_start', { spec: specFile('esc', spec) })).toContain('started esc');
+  expect(await call('pipeline_advance', { pipeline: 'esc', item: 'e1', verdict: 'verified', ref: 'E-1', agent: inflight(events(ws), 'go').get('e1')!.agent })).toMatch(/^ok: e1 go -> wait\n/);
+  await sleep(1500); // the row is past its first poll: a change of E-1 would be a change, not a first state
+  expect(system(events(ws))).toEqual([]);
+  // the arbiter escalates the item while the run is still going: the ref is pipeline work no more
+  expect(await call('pipeline_advance', { pipeline: 'esc', item: 'e1', verdict: 'failed', ref: 'E-1' })).toContain('ESCALATE: e1 wait');
+  src.set('E-1', { state: 'done' });
+  await expect.poll(() => system(events(ws)).length, { timeout: 5000 }).toBe(1);
+  expect(system(events(ws))[0]).toContain('[runners]');
+  expect(system(events(ws))[0]).toContain('E-1');
+  expect(system(events(ws))[0]).not.toContain('Suggested verdict'); // no item waits on it: no pipeline line, but the wake happens
+  expect(moves(events(ws), 'e1')).toEqual(['wait', 'escalate']);
+});
+
 test('a status source that is not approved or not enabled for the workspace is refused with a clear message, at start and at the move into the watch step', async ({ page }) => {
   const draft = fakeRunnerSource(); // placed, not approved
   const other = fakeRunnerSource();
   await other.approve(page);
   const ws = await createWs(page, uniq('pipesrc'));
   const spec = (name: string) => specFile('gated', `pipeline: gated
-version: 1
+version: 2
 source: {kind: list, items: [{id: g1, title: one}]}
 goal: {done: all}
 pool: 1
 start: go
 steps:
   go:
-    agent: {name: starter}
+    agent: {name: starter, role: coder}
     workdir: none
     prompt: say started
     on: {verified: wait}
@@ -273,14 +395,14 @@ steps:
 test('a pipeline without watch steps starts no polling and puts only its own rows in the jobs panel, even with an approved status source', async ({ page }) => {
   const { ws, ...src } = await jobsWorkspace(page);
   const spec = `pipeline: plain
-version: 1
+version: 2
 source: {kind: list, items: [{id: p1, title: one}, {id: p2, title: two}]}
 goal: {done: all}
 pool: 2
 start: go
 steps:
   go:
-    agent: {name: worker}
+    agent: {name: worker, role: coder}
     workdir: none
     prompt: say work
     on: {verified: done}
@@ -305,24 +427,24 @@ test.describe('restart', () => {
     writeRunnersConfig(data, sources);
     writeCollectorConfig(data, join(data, 'collector-sources'));
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   test.afterEach(stop);
   test.use({ baseURL: URL });
   const rpc = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const mk = async (name: string) => { const ws = (await (await rpc('/workspaces', { name: uniq(name) })).json()).id as string; return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) }; };
+  const mk = async (name: string) => { const ws = (await (await rpc('/api/workspaces', { name: uniq(name) })).json()).id as string; return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) }; };
 
   test('a repeated item id from the intake agent is refused after a restart too, and a new one is taken', async () => {
     await start();
     const { ws, log } = await mk('pipedup');
-    const call = caller((...l) => rpc('/say', { ws, text: l.join('\n') }), log);
+    const call = caller((...l) => rpc('/api/say', { ws, text: l.join('\n') }), log);
     const intake = () => ([...log()].reverse().find((e) => e.type === 'pipeline_source' && e.agent))?.agent as string;
     const spec = specFile('dup', `pipeline: dup
-version: 1
+version: 2
 source:
   kind: agent
-  agent: {name: intake}
+  agent: {name: intake, role: coder}
   prompt: |
     sleep 600000
     say fetch {{seen}}
@@ -331,7 +453,7 @@ pool: 2
 start: go
 steps:
   go:
-    agent: {name: worker}
+    agent: {name: worker, role: coder}
     workdir: none
     prompt: say work
     on: {verified: done}
@@ -356,16 +478,16 @@ steps:
     const info = (await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources.find((x: any) => x.name === draft.name);
     expect((await rpc('/api/runner-sources/approve', { name: draft.name, hash: info.hash })).ok).toBe(true);
     const { ws, log } = await mk('pipewrest');
-    const call = caller((...l) => rpc('/say', { ws, text: l.join('\n') }), log);
+    const call = caller((...l) => rpc('/api/say', { ws, text: l.join('\n') }), log);
     const spec = specFile('wr', `pipeline: wr
-version: 1
+version: 2
 source: {kind: list, items: [{id: w1, title: one}, {id: w2, title: two}]}
 goal: {done: all}
 pool: 2
 start: go
 steps:
   go:
-    agent: {name: starter}
+    agent: {name: starter, role: coder}
     workdir: none
     prompt: say started
     on: {verified: wait}

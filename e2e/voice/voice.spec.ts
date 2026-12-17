@@ -414,7 +414,9 @@ test.describe('voice without pw-record', () => {
     srv.stderr!.on('data', (d) => { log += d; });
     try {
       await expect.poll(() => log, { timeout: 15_000 }).toContain('voice disabled');
-      expect(log.trim().split('\n')).toEqual(['voice disabled: /nonexistent/pw-record not found (install pipewire: PipeWire\'s pw-record captures the microphone)']);
+      // startup also logs default config creation (runners, metric collectors, pipelines); unrelated to voice
+      const lines = log.trim().split('\n').filter((l) => !/^(\S+ )?[\w ]+ config: created \S+ with defaults$/.test(l));
+      expect(lines).toEqual(['voice disabled: /nonexistent/pw-record not found (install pipewire: PipeWire\'s pw-record captures the microphone)']);
       // the log line comes before listen() binds the port
       await expect.poll(() => fetch(`http://127.0.0.1:${P}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => undefined), { timeout: 15_000 }).toBe(false);
       expect((await rpc(`http://127.0.0.1:${P}`, '/voice/start')).status).toBe(404);

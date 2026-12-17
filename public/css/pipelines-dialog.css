@@ -1,0 +1,357 @@
+/* The Pipelines dialog (variant B): one full pipeline view inside, the workspace pipelines on the left.
+   Layout from the approved dialog-b mockup, colors and type from the app tokens. */
+.pl-dlg {
+  width: min(1020px, 96vw);
+  height: min(800px, 92vh);
+  border-color: var(--cyan);
+}
+.pl-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  padding: 0;
+}
+
+/* left rail: the workspace pipelines, then the start affordance at the bottom */
+.pl-rail {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  border-right: var(--rule);
+}
+.pl-cat-head {
+  flex: none;
+  padding: 10px 14px 6px;
+  color: var(--label);
+  font-size: 11px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.pl-cat-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: var(--rule);
+  padding: 8px 14px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 14px;
+  letter-spacing: .06em;
+}
+.pl-cat-item:hover {
+  background: var(--cyan-a08);
+}
+.pl-cat-item.sel {
+  background: var(--cyan-a08);
+  box-shadow: inset 2px 0 0 var(--cyan);
+}
+.pl-cat-item .st {
+  margin-left: auto;
+  color: var(--cyan);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.pl-cat-item.paused .st {
+  color: var(--amber);
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  align-self: center;
+}
+.dot.ok,
+.dot.run {
+  background: var(--cyan);
+}
+.dot.paused,
+.dot.old {
+  background: var(--amber);
+}
+.dot.bad {
+  background: var(--red);
+}
+.pl-starts {
+  margin-top: auto;
+  border-top: var(--rule);
+}
+.pl-start-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-top: var(--rule);
+  padding: 8px 14px;
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: .06em;
+  cursor: pointer;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.pl-start-row:hover:not(:disabled) {
+  background: var(--cyan-a08);
+}
+.pl-start-row:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+.pl-start-row .nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-start-row .v {
+  flex: none;
+  color: var(--label);
+  font: 400 11px var(--font-mono);
+}
+.pl-start-row .btn {
+  flex: none;
+  color: var(--cyan);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.pl-start-row .why {
+  order: 3;
+  flex: none;
+  width: 100%;
+  margin-top: 2px;
+  color: var(--amber);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.pl-empty {
+  padding: 8px 14px;
+  color: var(--cyan-dim);
+  font-size: 13px;
+}
+
+/* right: one full pipeline view */
+.pl-view {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pl-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pl-head h4 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: .1em;
+  font-weight: 600;
+}
+.pl-chip {
+  flex: none;
+  padding: 0 6px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  border: var(--rule);
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.pl-chip.auto {
+  color: var(--cyan);
+  border-color: rgba(79, 216, 255, .45);
+}
+.pl-sum {
+  flex: 1;
+  min-width: 200px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pl-note {
+  flex: none;
+  color: var(--amber);
+  font-size: 12px;
+}
+.pl-lbl {
+  color: var(--label);
+  font-size: 11px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.pl-lbl .pl-soft {
+  color: var(--cyan-dim);
+  letter-spacing: .04em;
+  text-transform: none;
+  font-size: 11px;
+}
+.pl-block {
+  border: var(--rule);
+  padding: 10px 12px;
+}
+.pl-block.atten {
+  border-left: 3px solid var(--amber);
+  background: var(--amber-a12);
+}
+
+/* the passive step overview: nothing here is clickable */
+.pl-flow {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.pl-fstep {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 12px;
+  border: var(--rule);
+  background: var(--cyan-a08);
+  min-width: 92px;
+}
+.pl-fstep .s {
+  font: 600 13px var(--font-mono);
+  color: var(--text);
+}
+.pl-fstep .m {
+  font-size: 11px;
+  color: var(--label);
+}
+.pl-fstep.done {
+  opacity: .65;
+}
+.pl-fstep.done .s {
+  color: var(--cyan-dim);
+}
+.pl-fstep.run {
+  border-color: var(--cyan);
+  box-shadow: inset 0 2px 0 var(--cyan);
+}
+.pl-fstep.run .s {
+  color: var(--cyan);
+}
+.pl-farrow {
+  display: flex;
+  align-items: center;
+  width: 18px;
+  justify-content: center;
+  color: var(--cyan-dim);
+}
+.pl-farrow::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
+/* the queue: ids in order and the add-next control */
+.pl-q {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+.pl-q li {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+.pl-q .id {
+  flex: none;
+  min-width: 4ch;
+  color: var(--cyan);
+  font: 400 12px var(--font-mono);
+}
+.pl-q .ti {
+  color: var(--muted);
+}
+.pl-qact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* the finished group */
+.pl-fin {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 2px 4px 6px;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--cyan-dim);
+  font: 400 13px var(--font-ui);
+  cursor: pointer;
+}
+.pl-fin:hover {
+  color: var(--text);
+}
+
+/* the panel's button style inside a dialog: the dialog's own button rule adds a margin and a wide padding */
+#pipelinesDlg .pn-btn,
+#escalateDlg .pn-btn {
+  margin: 0;
+}
+#pipelinesDlg .rowbtns .pn-btn,
+#escalateDlg .rowbtns .pn-btn {
+  padding: 1px 8px;
+}
+#pipelinesDlg .pn-step-b,
+#escalateDlg .pn-step-b {
+  width: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 400 14px/1 var(--font-mono);
+  cursor: pointer;
+}
+#pipelinesDlg .pn-step-b:hover:not(:disabled),
+#escalateDlg .pn-step-b:hover:not(:disabled) {
+  background: var(--cyan-a12);
+}
+/* an armed control asks again: amber, like the old Reload button did */
+.pn-btn.armed {
+  border-color: var(--amber) !important;
+  color: var(--amber);
+  background: var(--amber-a12);
+}
+
+/* the escalation dialog */
+#escalateDlg {
+  max-width: 560px;
+}
+#escalateDlg .esc-meta {
+  margin: 0 0 8px;
+  color: var(--label);
+  font-size: 12px;
+  letter-spacing: .08em;
+}
+#escalateDlg .esc-q {
+  margin: 0 0 12px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+  max-width: 60ch;
+}
+#escalateDlg input {
+  margin: 0;
+  max-width: 100%;
+}

@@ -14,7 +14,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 
 1. The user approves the folder once, in the UI. Approval pins the exact files by hash.
 2. The arbiter calls `watch_runners {source, ids}`; the server starts one runner per id (at most `maxIds` per workspace) and returns `[{id, runnerId, state}]`.
-3. The server validates every status object and shows it in the Jobs panel. The arbiter hears of state changes in one batched `[runners]` message per poll round of a source, never one LLM turn per poll (`notify` in the manifest filters them).
+3. The server validates every status object and shows it in the Jobs panel. The arbiter hears of state changes in one batched `[runners]` message per poll round of a source, never one LLM turn per poll (`notify` in the manifest filters them). An id a pipeline item waits on at an `arbiter: false` watch step is the exception: the server moves the item itself, so its changes wake nobody and are left out of the message; every other id, one the arbiter watches through `watch_runners` included, is batched as usual. Tradeoff: if the arbiter watches an id itself and a pipeline item later binds it, the arbiter hears nothing about that id while the item waits.
 4. A pipeline step of kind `watch` or a [check](PIPELINES.md#checks) can use a runner source. Nothing lets a pipeline approve one.
 
 ## Modes

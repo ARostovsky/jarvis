@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, events, panelsOf, say, tmp, uniq, open, archivePolling, type Page } from '../helpers.ts';
 
-// A serial step: its items wait in line, one agent works them one at a time, and an escalated item blocks the line.
+// A serial step: its items wait in line, one agent works them one at a time, and an escalated item keeps its place at the head while the step goes on.
 const SPEC = (name: string, extra = '') => `pipeline: ${name}
 version: 1
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
@@ -53,7 +53,7 @@ test('a serial step: one agent, two items in line (amber), and the same agent ta
   await expect(row(page, pid, 'i3').locator('.pst')).toHaveText('In line for a');
 });
 
-test('an escalated item blocks the line; resolve skip gives item 2 an agent', async ({ page }) => {
+test('an escalated item keeps the head of the line; the step works item 2 and a resolve puts item 1 back before item 3', async ({ page }) => {
   const name = uniq('pqb'), ws = await createWs(page, name), pid = 'qb' + name.slice(3, 9);
   const file = join(tmp('pipeq'), 'q.yaml');
   writeFileSync(file, SPEC(pid, 'max_attempts: 1\n    on: {verified: done}'));
@@ -62,16 +62,19 @@ test('an escalated item blocks the line; resolve skip gives item 2 an agent', as
   await call('pipeline_start', { spec: file });
   const first = agentOf(ws, 'i1')!;
   expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'partial', agent: first })).toContain('ESCALATE');
-  for (const id of ['i2', 'i3']) await expect(row(page, pid, id).locator('.pst')).toHaveText('In line for a (blocked by i1)');
-  expect(agents(ws, `${pid}w`)).toHaveLength(1);
-  expect(agentOf(ws, 'i2')).toBeUndefined();
-  await call('pipeline_advance', { pipeline: pid, item: 'i1', resolve: 'skip' });
   const second = agentOf(ws, 'i2');
-  expect(second).toBeTruthy();
+  expect(second).toBeTruthy(); // dispatched behind the escalated head, which no longer blocks the line
   expect(agents(ws, `${pid}w`)).toHaveLength(2);
   await expect(row(page, pid, 'i2')).toHaveClass(/\bst-running\b/);
   await expect(row(page, pid, 'i3').locator('.pst')).toHaveText('In line for a');
   await expect(row(page, pid, 'i3')).toHaveClass(/\bst-queued\b/);
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', resolve: 'step:a' })).toContain('i1 is queued at a (head of the queue)');
+  await expect(row(page, pid, 'i1').locator('.pst')).toHaveText('In line for a'); // the head of the line, before i3
+  await expect.poll(() => events(ws).some((e) => e.type === 'result' && e.agentId === second)).toBe(true); // idle: it may be parked
+  await call('pipeline_advance', { pipeline: pid, item: 'i2', verdict: 'verified', agent: second });
+  expect(agentOf(ws, 'i1')).toBeTruthy(); // item 1 is dispatched before item 3
+  await expect(row(page, pid, 'i1')).toHaveClass(/\bst-running\b/);
+  await expect(row(page, pid, 'i3').locator('.pst')).toHaveText('In line for a');
 });
 
 test('pipeline_status lists the waiting items in start order and what a resume would start', async ({ page }) => {

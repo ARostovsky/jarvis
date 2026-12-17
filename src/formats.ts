@@ -11,7 +11,7 @@ export type FormatDef = {
 };
 export type Formats = { spec: FormatDef; manifest: FormatDef; collector: FormatDef };
 
-// All formats are still at version 1: the optional `checks` key and `fields` output member are additions, not breaking changes.
+// All formats are still at version 1: the optional `checks` key and `fields` output member are additions, not breaking changes; so are the optional pipeline keys `arbiter`, `escalate.to`, `escalate.rules` and `pool_autoscale`, and a spec `pool` that may be left out for the config default.
 const BUILTIN: Formats = {
   spec: { name: 'pipeline spec', field: 'version', current: 1, supported: [1], changes: {} },
   manifest: { name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} },

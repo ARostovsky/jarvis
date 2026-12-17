@@ -128,7 +128,7 @@ test('pipeline queue and controls', async ({ page }) => {
   const name = `shotc${Date.now().toString(36)}`, ws = await createWs(page, name);
   await open(page, name);
   await caller(page, ws)('pipeline_start', { spec: specFile('demo', DEMO()) });
-  const b = block(page, 'demo'), act = (action: string, args: object = {}) => post(page, '/panels/action', { ws, panelId: 'pipeline:demo', action, ...args });
+  const b = block(page, 'demo'), act = (action: string, args: object = {}) => post(page, `/api/pipelines/demo/${action}`, { ws, ...args });
   await expect(b.locator('li.pi')).toHaveCount(3);
   await expect(b.locator('.pn-step-n')).toHaveText('3');
   await shootPanels(page, 'controls-running.png', 560);
@@ -140,21 +140,21 @@ test('pipeline queue and controls', async ({ page }) => {
   await b.getByRole('button', { name: 'Resume pipeline demo' }).click();
   await expect(b).toHaveAttribute('data-status', 'running');
   // a refused request: the server text in the toast (a small window, so the toast and the panel are in one picture)
-  await page.route('**/panels/action', (route) => route.fulfill({ status: 409, body: 'pipeline demo is paused, not running' }));
+  await page.route('**/api/pipelines/demo/pause', (route) => route.fulfill({ status: 409, body: 'pipeline demo is paused, not running' }));
   await page.setViewportSize({ width: 1000, height: 470 });
   await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '560px'));
   await b.getByRole('button', { name: 'Pause pipeline demo' }).click();
   await expect(page.locator('#toast')).toContainText('Could not pause: 409');
   await page.screenshot({ path: join(dir!, 'controls-error.png') });
-  await page.unroute('**/panels/action');
+  await page.unroute('**/api/pipelines/demo/pause');
   await page.locator('#toastClose').click();
-  await act('pool', { pool: 1 });
+  await act('pool', { value: 1 });
   await expect(b.getByRole('button', { name: 'Pool: decrease' })).toBeDisabled();
   await shootPanels(page, 'controls-pool-min.png', 560);
-  await act('pool', { pool: 50 }); // maxPool() is 50
+  await act('pool', { value: 50 }); // maxPool() is 50
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
   await shootPanels(page, 'controls-pool-max.png', 560);
-  await act('pool', { pool: 3 });
+  await act('pool', { value: 3 });
   await expect(b.locator('.pn-step-n')).toHaveText('3');
   await post(page, '/workspaces/archive', { ws });
 });

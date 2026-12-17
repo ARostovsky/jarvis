@@ -153,15 +153,6 @@
   border-color: var(--cyan) !important;
   color: var(--cyan);
 }
-/* Reload asks twice: the armed button warns in amber and keeps the width of "Confirm?" so the head does not move */
-.pn-btn.rl {
-  min-width: 7.5em;
-}
-.pn-btn.rl.armed {
-  border-color: var(--amber) !important;
-  color: var(--amber);
-  background: rgba(255, 181, 71, .12);
-}
 .pn-btn:disabled,
 .pn-step-b:disabled {
   opacity: .45;
@@ -223,6 +214,18 @@
 .pn-step-n.pend {
   opacity: .55;
 }
+/* a manual value on an autoscaled pipeline: the control block turns amber until Auto hands the pool back */
+.pn-step.manual {
+  border-color: rgba(255, 181, 71, .55);
+  background: var(--amber-a12);
+}
+/* action buttons under a row: the escalation answers in a pipeline panel and the Pipelines dialog */
+.rowbtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
 .pn[data-status="paused"] .pn-h {
   box-shadow: inset 2px 0 0 var(--amber);
 }
@@ -234,7 +237,7 @@
     padding-bottom: 6px;
   }
   .pn[data-status]:not(.collapsed) .pn-h .pn-tog {
-    flex: 1 1 100%;
+    flex: 1 1 calc(100% - 32px); /* shares the first row with the chevron; the controls wrap under it */
   }
   .pn[data-status] .pn-h .pn-btn {
     margin-left: 12px;

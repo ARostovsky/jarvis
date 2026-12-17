@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
-export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest';
+export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest' | 'pipeline-config';
 type Node = Record<string, any>;
 export type Problem = { path: (string | number)[]; message: string; mustHave: boolean };
 
@@ -12,6 +12,7 @@ const FILES: Record<SchemaName, URL> = {
   config: new URL('./runners-config.schema.json', import.meta.url),
   'collector-config': new URL('../metric-collectors/metric-collectors-config.schema.json', import.meta.url),
   'collector-manifest': new URL('../../templates/metric-collector/schema.json', import.meta.url),
+  'pipeline-config': new URL('../pipeline/pipelines-config.schema.json', import.meta.url),
 };
 const raws = new Map<SchemaName, Node>(), validators = new Map<SchemaName, z.ZodType>();
 

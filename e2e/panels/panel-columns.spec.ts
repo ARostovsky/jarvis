@@ -24,6 +24,8 @@ const PANELS = [
   { name: 'Jobs', id: 'jobs', block: (p: Page) => jobsBlock(p), essential: 'Job', hide: 'Step', key: 'step', cell: '.step', all: ['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost'] },
   { name: 'Pipelines', id: 'pipeline:tix', block: (p: Page) => block(p, 'pipeline:tix'), essential: 'Ticket', hide: 'Agent / run', key: 'who', cell: '.pwho', all: ['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time'] },
 ];
+// What folds the panel: the head title, the same toggle for every kind.
+const foldSel = (_id: string) => '.pn-tog';
 test.afterEach(({ page }) => archivePolling(page));
 
 for (const P of PANELS) {
@@ -165,9 +167,9 @@ for (const P of PANELS) {
     // a click on the button toggles; a click outside closes
     await btn.click(); await expect(pop).toBeVisible(); await btn.click(); await expect(pop).toBeHidden();
     await btn.click(); await expect(pop).toBeVisible();
-    await blk.locator('.pn-tog').click(); // outside the popover; it also folds the panel, which hides the button
+    await blk.locator(foldSel(P.id)).click(); // outside the popover; it also folds the panel, which hides the button
     await expect(pop).toBeHidden(); await expect(btn).toBeHidden();
-    await blk.locator('.pn-tog').click(); await expect(btn).toBeVisible();
+    await blk.locator(foldSel(P.id)).click(); await expect(btn).toBeVisible();
     await expect(page.locator('.cb[aria-expanded="true"]')).toHaveCount(0);
     // narrowing the panel closes an open popover
     await btn.click(); await expect(pop).toBeVisible();

@@ -3,9 +3,10 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testCollectorConfig, testRunnersConfig } from '../e2e/runners-config-file.ts';
+import { testCollectorConfig, testPipelinesConfig, testRunnersConfig } from '../e2e/runners-config-file.ts';
 import { resolveRunnersConfig, setRunnersConfig } from '../src/runners/runners-config.ts';
 import { resolveCollectorConfig, setCollectorConfig } from '../src/metric-collectors/metric-collectors-config.ts';
+import { resolvePipelinesConfig, setPipelinesConfig } from '../src/pipeline/pipelines-config.ts';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_')) delete process.env[k];
 Object.assign(process.env, {
@@ -21,3 +22,5 @@ setRunnersConfig(resolveRunnersConfig(testRunnersConfig(sourcesDir, { defaults: 
 // The metric collectors config of this process: on, low limits, a collector sources folder of its own.
 const collectorDir = process.env.TMPDIR ? join(process.env.TMPDIR, 'collector-sources') : mkdtempSync(join(tmpdir(), 'jarvis-collector-sources-'));
 setCollectorConfig(resolveCollectorConfig(testCollectorConfig(collectorDir), []));
+// The pipelines config of this process: on, the default limits (a test sets its own with setPipelinesConfig).
+setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), []));

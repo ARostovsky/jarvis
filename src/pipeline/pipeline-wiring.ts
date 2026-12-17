@@ -1,26 +1,28 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { REPO_ROOT } from '../runners/runners-wiring.ts';
 import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
-import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, NO_NOTES, readPlain, resolveSpec } from './pipeline-catalog.ts';
+import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { advance, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, blocker, capHit, apply, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { getPipelinesConfig } from './pipelines-config.ts';
+import { globalEnabledOf } from './pipeline-settings.ts';
 
-export const pipelinesOn = () => process.env.JARVIS_PIPELINES !== '0';
+export const pipelinesOn = () => getPipelinesConfig().enabled;
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
 export const PIPELINE_TOOLS = ['pipeline_start', 'pipeline_advance', 'pipeline_status', 'pipeline_stop', 'pipeline_list'].map((t) => `mcp__jarvis__${t}`);
 export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
 // Last line of a plain pipeline_advance result: the result must not invite a chat reply.
 export const QUIET = 'No reply to the user: end your turn now.';
-export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user (a pipeline with auto_advance moves items with a clean verified report by itself: that report never arrives, so do not wait for it). Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user: no "advanced X to step Y", no verdict, no step or item recap, no waiting message, because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Never use git merge, create a merge commit, push or delete a pipeline branch, and never send_to_agent to an agent that waits in a pipeline pool between items: the server owns it. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
-// With a notes folder (where the specs live) the arbiter also gets the path of the instructions for the agent that writes one.
-export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill. The agent that writes a spec is told: "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
-// The arbiter's pipeline paragraph, or '' with JARVIS_PIPELINES=0.
-export const pipelinePrompt = (notes?: string, root = REPO_ROOT) => (pipelinesOn() ? `\n${PIPELINE_RULES}${notes ? ` ${writeRules(root)}` : ''}` : '');
+export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is work, not news: make the pipeline_advance call it names in the same turn, and never ask or wait for the user (a step marked arbiter: false moves its item on a clean verified report by itself, and that report never arrives, so do not wait for it). Choose the verdict from the report, and copy the ITEM, REF, REPORT and SIGNATURE values the agent wrote into the call; an item at a watch step has no agent, so a line about the external status of its ref suggests the verdict, and you confirm or change it with the call it names. After a pipeline_advance call write NO text to the user (no "advanced X to step Y", no verdict, no step or item recap, no waiting message), because the user reads the pipeline panel; write to the user only for an ESCALATE line and for the final summary when the pipeline ends; any other turn ends silently after the tool call. Escalations the spec routes to the user (escalate.to user or both, or a matching escalate.rules entry with such a to) are answered by the user in the panel, so tell the user once and resolve nothing yourself. Never use git merge, create a merge commit, push or delete a pipeline branch, and never send_to_agent to an agent that waits in a pipeline pool between items: the server owns it. To start, stop, resume or answer an escalation of a pipeline, invoke the skill "jarvis-skills:pipeline" and follow it.`;
+// The path of the instructions for the agent that writes a spec; only with a notes folder, like the runner-source offer text.
+export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill and tell the agent that writes a spec "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
+// The arbiter's pipeline paragraph, or '' when the pipelines config has enabled: false. The spec-writing instructions need a notes folder.
+export const pipelinePrompt = (notes?: string, root = REPO_ROOT) => (pipelinesOn() ? `\n${PIPELINE_RULES} ${notes ? writeRules(root) : ''}` : '');
 
-export type StepSpawn = { name: string; task: string; stepPrompt?: string /* the step's system_prompt as written */; model?: string; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
+export type StepSpawn = { name: string; task: string; stepPrompt?: string /* the step's system_prompt as written */; role?: string /* the squad role the step names; the spawn closure resolves it into connection, model and effort */; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
 export type PipelineDeps = {
   emit(type: string, data: object): void; // persists one event
   changed?(): void; // the state changed: the pipeline panels show it
@@ -48,14 +50,17 @@ export type PipelineDeps = {
   };
   costOf(agentId: string): number | undefined;
   reportsDir(pid: string): string;
-  notes?(): string | undefined; // the workspace's notes folder (absolute), where the spec catalog lives
+  data(): string; // the workspace's data folder (absolute), where the spec catalog lives
   notice(text: string): void; // a chat line from Jarvis: no arbiter turn
+  // Pool autoscale reads the verdict of a metric collector of this workspace, read-only: 'ok', 'warn' or 'bad'. Undefined: the collector is missing, not allowed here or stale. The metric-collectors side never imports pipeline code.
+  collectorVerdict?(name: string): MetricVerdict | undefined;
   elsewhere?(name: string): string[]; // other workspaces with the same notes folder that already work on a pipeline of this name
   now?(): number;
   after?(ms: number, fn: () => void): () => void; // a timer that can be cancelled
 };
 
 const q = (s: string | undefined) => (s === undefined ? '' : JSON.stringify(s)); // item text is untrusted: quoted in prompts
+const DRIFT_MS = 5_000; // how often the spec files of active pipelines are checked for a change (auto-reload)
 
 export function createPipelines(d: PipelineDeps) {
   const now = d.now ?? Date.now;
@@ -86,12 +91,12 @@ export function createPipelines(d: PipelineDeps) {
   };
   // Folds one event into the state (also at restore()).
   const fold = (ev: PipelineEvent) => {
-    if (ev.type === 'pipeline_started') (states.set(ev.pid, apply(undefined, ev)), watchStall());
+    if (ev.type === 'pipeline_started') (states.set(ev.pid, apply(undefined, ev)), watchStall(), watchDrift());
     else { const st = states.get(ev.pid); if (st) apply(st, ev); }
-    if (ev.type === 'pipeline_auto_advanced') autoDone.add(`${ev.pid}\0${ev.item}\0${ev.agent}`);
+    if (ev.type === 'pipeline_advanced') autoDone.add(`${ev.pid}\0${ev.item}\0${ev.agent}`);
   };
   const autoDone = new Set<string>(); // pid, item and agent of every auto-advanced move, rebuilt from the log: a later pipeline_advance for it is answered, not refused
-  const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } syncChecks(); d.changed?.(); };
+  const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } syncChecks(); syncAutoscale(); d.changed?.(); };
 
   // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table.
   function announce(st: PipelineState, was: PipelineState['status'], lines: string[]) {
@@ -112,7 +117,7 @@ export function createPipelines(d: PipelineDeps) {
       last_report: it?.lastReport ?? '', ref: it?.ref ?? '', rerun: String(it?.rerunCount ?? 0), prev_refs: (it?.prevRefs ?? []).join(', ') || 'none', history: (it?.history ?? []).map((h) => `${h.step}:${h.verdict}`).join(', ') || 'none',
     };
     const prompt = (s.prompt ?? '').replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
-    return { name: s.agent?.name ?? step, task: prompt, ...(s.system_prompt && { stepPrompt: s.system_prompt }), model: s.agent?.model, effort: s.agent?.effort, workdir: s.workdir, pid: st.pid, branch };
+    return { name: s.agent?.name ?? step, task: prompt, ...(s.system_prompt && { stepPrompt: s.system_prompt }), role: s.agent?.role, effort: s.agent?.effort, workdir: s.workdir, pid: st.pid, branch };
   }
 
   // Names the pipeline cannot see itself: integration branches, branches of other pipelines and branches git already has.
@@ -125,18 +130,20 @@ export function createPipelines(d: PipelineDeps) {
     const ids = [...Object.keys(st.items), ...st.queue.map((i) => i.id)], shown = ids.slice(-SEEN_CAP);
     const seen = ids.length ? `${shown.map(q).join(', ')}${ids.length > shown.length ? ` (and ${ids.length - shown.length} earlier ones)` : ''}` : 'none';
     const vars: Record<string, string> = { seen, goal: String(st.spec.goal.done) };
-    return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), model: src.agent?.model, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
+    return { name: src.agent?.name ?? 'intake', task: src.prompt.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m)), role: src.agent?.role, effort: src.agent?.effort, workdir: 'none', pid: st.pid, branch: '' };
   }
 
   type Info = NonNullable<ReturnType<NonNullable<PipelineDeps['agentInfo']>>>;
-  type Want = { model?: string; effort?: string; stepPrompt?: string };
-  // The agent was set up for what the step asks now: same model, effort and step system prompt (strict: an agent with the text does not serve a step without it, nor the reverse).
-  const matches = (i: Info, sp: Want) => (!sp.model || i.model === sp.model) && (!sp.effort || i.effort === sp.effort) && (i.stepPrompt ?? '') === (sp.stepPrompt ?? '');
-  const fits = (i: Info, sp: Want) => !!d.send && i.idle && matches(i, sp);
+  type Want = { role?: string; effort?: string; stepPrompt?: string };
+  // The role each step or intake agent of this controller was spawned under; empty for an agent restored from the log, whose role this process never saw.
+  const spawnedAs = new Map<string, string | undefined>();
+  // The agent was set up for what the step asks now: same role, effort and step system prompt (strict: an agent with the text does not serve a step without it, nor the reverse). A restored agent whose role is unknown matches any role, as before the role existed.
+  const matches = (id: string, i: Info, sp: Want) => (!sp.effort || i.effort === sp.effort) && (i.stepPrompt ?? '') === (sp.stepPrompt ?? '') && (!sp.role || !spawnedAs.has(id) || spawnedAs.get(id) === sp.role);
+  const fits = (id: string, i: Info, sp: Want) => !!d.send && i.idle && matches(id, i, sp);
   // True when an idle parked agent that fits could take the item at the step: no new agent would start.
   // `used` holds the agents promised to an earlier item of the same refill: one parked agent serves one item.
   const reusable = (st: PipelineState, step: string, item: string, used?: Set<string>) => {
-    const s = st.spec.steps[step], a = { ...s?.agent, stepPrompt: s?.system_prompt }, id = pick(st, step, item).find((x) => { const i = d.agentInfo?.(x); return !used?.has(x) && !!i && fits(i, a); });
+    const s = st.spec.steps[step], a = { ...s?.agent, stepPrompt: s?.system_prompt }, id = pick(st, step, item).find((x) => { const i = d.agentInfo?.(x); return !used?.has(x) && !!i && fits(x, i, a); });
     if (id) used?.add(id);
     return !!id;
   };
@@ -150,11 +157,13 @@ export function createPipelines(d: PipelineDeps) {
     for (const id of candidates) {
       const i = d.agentInfo?.(id);
       if (!i) { release(st, [id], 'rotated'); continue; }
-      if (!fits(i, sp)) continue;
+      if (!fits(id, i, sp)) continue;
       try { d.send?.(id, `New item. The previous item is closed: do not continue it, and do not read or change its files. Use ${i.cwd || 'your working directory'} as the working directory for repository changes; paths and scripts named in the task or system prompt stay allowed, including the places they write their output.\n\n${sp.task}`); return id; } catch { release(st, [id], 'rotated'); }
     }
     if (candidates.length) { const hit = capHit(st, 1, leaving); if (hit) throw new Error(hit); } // the caps were checked as if a parked agent would take the item: it did not, so a new agent needs room
-    return d.spawn(sp);
+    const id = d.spawn(sp);
+    spawnedAs.set(id, sp.role);
+    return id;
   }
   // Parked agents leave the pool: logged, then stopped (their spend since the last booking goes with the event).
   function release(st: PipelineState, ids: string[], reason: 'rotated' | 'item' | 'reload' | 'ended', stop = true) {
@@ -187,7 +196,7 @@ export function createPipelines(d: PipelineDeps) {
       if (ev.type === 'pipeline_item_added') {
         if (!isSerial(st, st.spec.start)) try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) { // a serial start step queues the item: dispatch gives it an agent
           // Nothing would start the item later: pause with the error as the note, so it shows in the chat and resume tries again.
-          const note = `could not start item ${ev.item.id}: ${(e as Error).message}`;
+          const note = `Paused after a failed start: could not start item ${ev.item.id}: ${(e as Error).message}`;
           commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
           notes.push(`ESCALATE: ${note}`);
           break;
@@ -199,8 +208,8 @@ export function createPipelines(d: PipelineDeps) {
       if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); releaseAll(st, 'ended'); }
     }
     if (r.intake && st.status === 'running' && !st.intake) { // an agent source: one intake agent fetches the next item
-      try { commit([{ type: 'pipeline_source', pid, agent: d.spawn(intakeTask(st)), at: now() }]); } catch (e) {
-        const note = `could not start the intake agent: ${(e as Error).message}`;
+      try { const intake = d.spawn(intakeTask(st)); spawnedAs.set(intake, st.spec.source.kind === 'agent' ? st.spec.source.agent?.role : undefined); commit([{ type: 'pipeline_source', pid, agent: intake, at: now() }]); } catch (e) {
+        const note = `Paused after a failed start: could not start the intake agent: ${(e as Error).message}`;
         commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
         notes.push(`ESCALATE: ${note}`);
       }
@@ -208,9 +217,9 @@ export function createPipelines(d: PipelineDeps) {
     dispatch(st, notes);
     return notes;
   }
-  // Gives the head of each serial step's queue an agent, when the step is free and not blocked. A paused pipeline holds its queue (dispatchPlan is empty). A cap or a failed start pauses, and the resume dispatches again.
+  // Gives the head of each serial step's queue an agent, when the step is free; an escalated item ahead in the line keeps its slot but no agent, so the step goes on. A paused pipeline holds its queue (dispatchPlan is empty). A cap or a failed start pauses, and the resume dispatches again.
   function dispatch(st: PipelineState, notes: string[]) {
-    const pause = (note: string) => { commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); notes.push(`ESCALATE: ${note}`); };
+    const pause = (why: string) => { const note = /^could not start/.test(why) ? `Paused after a failed start: ${why}` : `Paused at ${why}`; commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); notes.push(`ESCALATE: ${note}`); };
     for (const { item, step } of dispatchPlan(st)) {
       const it = itemOf(st, item)!, hit = capHit(st, reusable(st, step, item) ? 0 : 1);
       if (hit) return pause(hit);
@@ -225,7 +234,7 @@ export function createPipelines(d: PipelineDeps) {
 
   // Reads and parses the spec a start names; a file list is read once, here: the snapshot holds the items.
   function load(ref: string) {
-    const r = resolveSpec(ref, d.notes?.()), spec = r.spec;
+    const r = resolveSpec(ref, d.data()), spec = r.spec;
     const file = spec.source.kind === 'list' ? spec.source.file : undefined;
     if (file) {
       const text = readPlain(file, 8 * 1024 * 1024);
@@ -311,8 +320,8 @@ export function createPipelines(d: PipelineDeps) {
     for (const k of told) if (!want.has(k)) told.delete(k);
     for (const p of polls) { try { d.checks.poll(p); } catch {} }
   }
-  // Replaces the snapshot with the spec file as it is now. Refused (409) for an ended pipeline, one without a file, a file that names another pipeline, and a change an item or queue in the way forbids; an unreadable or invalid file throws without a status.
-  function reload(st: PipelineState): string {
+  // Replaces the snapshot with the spec file as it is now. Only the drift tick calls it (reason: 'auto'): the manual reload control is gone. Refused (409) for an ended pipeline, one without a file, a file that names another pipeline, and a change an item or queue in the way forbids; an unreadable or invalid file throws without a status. The tick records such a failure instead of throwing.
+  function reload(st: PipelineState, reason?: 'auto'): string {
     const refuse = (m: string) => Object.assign(new Error(m), { status: 409 });
     if (st.status === 'done' || st.status === 'stopped') throw refuse(`pipeline ${st.pid} is ${st.status}: start it again instead`);
     if (!st.file) throw refuse(`pipeline ${st.pid} has no spec file to reload`);
@@ -329,27 +338,87 @@ export function createPipelines(d: PipelineDeps) {
     }
     if (kind) throw refuse(`cannot reload: step ${kind.step} holds item ${kind.item.id} and the file changes it from ${st.spec.steps[kind.step].kind} to ${spec.steps[kind.step].kind}`);
     const was = st.status, old = st.spec;
-    commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specVersion: spec.version, specHash: hash, at: now() }]);
+    commit([{ type: 'pipeline_reloaded', pid: st.pid, spec, specVersion: spec.version, specHash: hash, ...(reason && { reason }), at: now() }]);
     // Agents parked for a step whose reuse, agent or workdir changed or went: they were set up for the old spec.
-    const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.model, s?.agent?.effort, s?.workdir, s?.system_prompt]) : '');
+    const key = (s?: Spec['steps'][string]) => (reuseOf(s) ? JSON.stringify([s?.agent?.name, s?.agent?.role, s?.agent?.effort, s?.workdir, s?.system_prompt]) : '');
     release(st, Object.entries(st.parked).filter(([step, l]) => l.length && key(spec.steps[step]) !== key(old.steps[step])).flatMap(([, l]) => l), 'reload');
     const notes = settle(st.pid);
     announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
     return [`reloaded ${st.pid} from ${st.file}`, ...versionWarn(loaded.spec, loaded.text), ...notes].join('\n');
   }
+
+  // The drift check: every DRIFT_MS while a pipeline runs or is paused, each active pipeline's spec file is hashed (with a list source's items file); a changed file is applied at once as reload(st, 'auto'). An unreadable, invalid or refused file keeps the running snapshot and the reason sits in `driftFail` (shown by drift()) until the file is fixed or matches again.
+  const driftFail = new Map<string, string>(); // pid -> why the changed spec file was not applied (in memory)
+  function tickDrift() {
+    for (const st of states.values()) {
+      if (st.status !== 'running' && st.status !== 'paused') { driftFail.delete(st.pid); continue; }
+      if (!st.file || !st.specHash) continue;
+      let loaded: ReturnType<typeof load>;
+      try { loaded = load(st.file); } catch (e) { driftFail.set(st.pid, (e as Error).message); continue; }
+      if (loaded.hash === st.specHash || hashOf(loaded.text) === st.specHash) { driftFail.delete(st.pid); continue; } // unchanged; the second hash is the old format: the YAML alone
+      try { reload(st, 'auto'); driftFail.delete(st.pid); } catch (e) { driftFail.set(st.pid, (e as Error).message); }
+    }
+  }
+  let drifting = false;
+  function watchDrift() {
+    if (drifting) return;
+    drifting = true;
+    const next = () => after(DRIFT_MS, () => {
+      tickDrift();
+      if ([...states.values()].some((st) => st.status === 'running' || st.status === 'paused')) next(); else { drifting = false; driftFail.clear(); }
+    });
+    next();
+  }
+
+  // Pool autoscale (spec section pool_autoscale): one timer per running pipeline whose section is active, like the drift tick on `after`. Each tick reads the verdicts of the named metric collectors (read-only) and applies one scale decision as the same pipeline_pool event with source: 'auto', so the effective pool stays the single value everywhere. A manual set suspends autoscale (apply marks it) until setPoolAuto() hands control back.
+  const autoTimers = new Map<string, () => void>(); // pid -> cancel its tick timer
+  const autoFail = new Map<string, string>(); // pid -> why the last tick held the pool (a missing collector, a refused growth): shown by autoNote(), in memory like driftFail
+  function tickAutoscale(pid: string) {
+    const st = states.get(pid);
+    if (!st || st.status !== 'running' || st.autoscale !== 'active' || !st.spec.pool_autoscale) return;
+    const a = st.spec.pool_autoscale;
+    const calls = a.metrics.map((name) => ({ name, verdict: d.collectorVerdict?.(name) }));
+    const r = autoscaleStep(st.spec.pool, a, calls);
+    if (r.missing.length) autoFail.set(pid, `collector ${r.missing.join(', ')} is missing or stale`);
+    else autoFail.delete(pid);
+    if (r.pool === undefined || r.pool === st.spec.pool) return;
+    if (r.pool > st.spec.pool && d.checks) for (const [name, c] of Object.entries(st.spec.checks ?? {})) { // more items at once need more ids of the status source, as setPool checks
+      try { d.checks.check(c.source, { ids: r.pool * Object.values(st.spec.checks ?? {}).filter((o) => o.source === c.source).length }); }
+      catch (e) { autoFail.set(pid, `pool ${r.pool} refused: ${(e as Error).message}`); return; }
+    }
+    const was = st.status;
+    commit([{ type: 'pipeline_pool', pid, pool: r.pool, source: 'auto', at: now() }]);
+    if (was === 'running') announce(st, was, settle(pid).filter((l) => l.startsWith('ESCALATE:'))); // a grown pool starts items at once, as setPool does
+  }
+  // After every logged event (and once after a restore): every pipeline with an active section and a status of running has a timer, no other one does.
+  function syncAutoscale() {
+    for (const st of states.values()) {
+      const want = st.status === 'running' && st.autoscale === 'active' && !!st.spec.pool_autoscale;
+      if (want === autoTimers.has(st.pid)) continue;
+      if (!want) { autoTimers.get(st.pid)!(); autoTimers.delete(st.pid); autoFail.delete(st.pid); continue; }
+      autoTimers.set(st.pid, after(st.spec.pool_autoscale!.every * 1000, () => { autoTimers.delete(st.pid); tickAutoscale(st.pid); syncAutoscale(); }));
+    }
+  }
   // Paused to running again, then refill and dispatch. Shared by pipeline_start {resume} and the panel. Returns the lines for the arbiter. A cap or a failed start that still holds pauses again at once (an ESCALATE line). A budget pause does not: budgetCheck() fires only when spend crosses the limit, so after resume the pipeline runs on until a raised budget is crossed.
   function resume(st: PipelineState): string[] {
     if (st.status !== 'paused') throw Object.assign(new Error(`pipeline ${st.pid} is ${st.status}, not paused`), { status: 409 });
     commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'resumed', at: now() }]);
-    watchStall();
+    watchStall(); watchDrift();
     const notes = settle(st.pid);
     announce(st, 'paused', notes.filter((l) => l.startsWith('ESCALATE:')));
     return [`resumed ${st.pid}`, ...notes];
   }
-  // A line under the status when the spec file differs from the snapshot.
+  // A line under the status when the drift tick could not apply a changed spec file: the running snapshot stays and the reason shows. '' when the file was applied or matches again.
   function drift(st: PipelineState): string {
-    if (!st.file || !st.specHash || st.status === 'done' || st.status === 'stopped') return ''; // an ended pipeline never reloads: skip the file read
-    try { const r = load(st.file); return r.hash === st.specHash || hashOf(r.text) === st.specHash ? '' /* old format: the hash of the YAML alone */ : `\nfile changed since start: ${st.file} (pipeline_start {pid: ${JSON.stringify(st.pid)}, reload: true} applies it)`; } catch (e) { return `\nfile unreadable now: ${(e as Error).message}`; }
+    if (st.status === 'done' || st.status === 'stopped') return '';
+    const bad = driftFail.get(st.pid);
+    return bad ? `\nfile changed but is invalid, running the old snapshot: ${bad}` : '';
+  }
+  // A line under the status when the last autoscale tick held the pool for a reason (a missing or stale collector, a refused growth). '' when the tick scaled or no autoscale runs.
+  function autoNote(st: PipelineState): string {
+    if (st.status === 'done' || st.status === 'stopped' || !st.spec.pool_autoscale || st.autoscale === 'suspended') return '';
+    const bad = autoFail.get(st.pid);
+    return bad ? `\nautoscale holds the pool: ${bad}` : '';
   }
 
   const waiting = (st: PipelineState, it: ItemState) => it.state === 'in_flight' && st.spec.steps[it.step]?.kind === 'watch'; // an item at a watch step waits on its ref
@@ -362,21 +431,35 @@ export function createPipelines(d: PipelineDeps) {
     try { d.watch(source, ref, it.item.title, itemKey(st.pid, it.item.id)); } catch (e) { throw new Error(`step ${step}: status source ${source} refused ${JSON.stringify(ref)}: ${(e as Error).message}`); }
     return ref;
   }
-  // The server line for a status change of an external id that an item waits on: what changed and, for a final status, the verdict it suggests with the exact call that confirms it. The arbiter judges; nothing advances by itself. '' when no item waits on it.
-  function externalLine(c: { source: string; id: string; to: string }): string {
+  // The server verdict for a status change of an external id, tri-state like autoAdvance: false when no item waits on it (not pipeline work: the arbiter may watch the id itself, so the change must still reach it), true when an item waits at an arbiter: false watch step and the arbiter need not hear it (a status that is not final, or a final status the server applied itself, clean), and { line } when the arbiter must be woken with that line: a watch step the arbiter routes (what changed and, for a final status, the verdict it suggests with the exact call that confirms it), or a dirty auto-move (the move would escalate, a spawn on the target fails or pauses, api.advance throws, or the output carries an ESCALATE or budget line). The auto-move itself still happens here, whatever the verdict, so the caller must run every change through this before filtering.
+  function externalLine(c: { source: string; id: string; to: string }): boolean | { line: string } {
     for (const st of states.values()) {
       if (st.status === 'done' || st.status === 'stopped') continue;
       const it = Object.values(st.items).find((i) => waiting(st, i) && i.ref === c.id && st.spec.steps[i.step].status_source === c.source);
       if (!it) continue;
       const v = externalVerdict(c.to), head = `[pipeline ${st.pid}] ${JSON.stringify(it.item.id)} step ${it.step}: external status of ${JSON.stringify(c.id)} is ${JSON.stringify(c.to)}`;
-      return v ? `${head}. Suggested verdict ${v} (done is verified, failed or stopped is failed): check the details above, then confirm with pipeline_advance(pipeline: ${JSON.stringify(st.pid)}, item: ${JSON.stringify(it.item.id)}, verdict: ${JSON.stringify(v)}, ref: ${JSON.stringify(c.id)}).` : `${head}, not final: make no call yet.`;
+      const arbiterLine = () => v ? `${head}. Suggested verdict ${v} (done is verified, failed or stopped is failed): check the details above, then confirm with pipeline_advance(pipeline: ${JSON.stringify(st.pid)}, item: ${JSON.stringify(it.item.id)}, verdict: ${JSON.stringify(v)}, ref: ${JSON.stringify(c.id)}).` : `${head}, not final: make no call yet.`;
+      if (arbiterOf(st.spec, it.step)) return { line: arbiterLine() };
+      if (!v) return true;
+      const from = it.step; // apply() mutates the ItemState in place: capture before the move
+      const dry = advance(st, { item: it.item.id, verdict: v, ref: c.id }, now());
+      if (!dry.ok || dry.to === from || dry.events.length !== 1 || dry.escalations.length || dry.notices.length) return { line: arbiterLine() }; // dirty: the arbiter judges, as with arbiter routing
+      let out = '', threw: string | undefined;
+      const was = st.status; // the move itself may end the pipeline: a clean finish is quiet too
+      try { out = api.advance({ pipeline: st.pid, item: it.item.id, verdict: v, ref: c.id }); } catch (e) { threw = (e as Error).message; }
+      const cur = itemOf(st, it.item.id);
+      const moved = !!cur && (cur.step !== from || cur.state !== 'in_flight' || cur.ref !== c.id);
+      if (moved) commit([{ type: 'pipeline_advanced', pid: st.pid, item: it.item.id, step: from, to: dry.to, source: 'auto', at: now() }]);
+      const after = states.get(st.pid)!.status; // api.advance may have changed it: this very move can end the pipeline
+      if (moved && !threw && !/ESCALATE:|budget:/.test(out) && (after === 'running' || (after === 'done' && was === 'running'))) return true; // 'done': the move finished the pipeline, its end is a chat line, no arbiter turn
+      return { line: `${head}.${threw ? ` ${moved ? 'The server moved the item and then:' : 'The server could not apply the move:'} ${threw}.` : ''}${out ? `\n${out}` : ''}` };
     }
-    return '';
+    return false;
   }
 
   // A step agent could not start (a cap, the workspace cost ceiling, a worktree error): the move itself is not logged (a pool release by begin() may be), so the item stays at its step. Pause with the reason, as settle() does. The move exists only in the arbiter's context, so the note carries the exact call to repeat after resume.
   function pauseOnSpawn(st: PipelineState, was: PipelineState['status'], reason: string, call: object): string {
-    const note = `${reason}; resume the pipeline, then repeat: pipeline_advance(${JSON.stringify(Object.fromEntries(Object.entries(call).filter(([, v]) => v !== undefined)))})`;
+    const note = `Paused after a failed start: ${reason}; resume the pipeline, then repeat: pipeline_advance(${JSON.stringify(Object.fromEntries(Object.entries(call).filter(([, v]) => v !== undefined)))})`;
     commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]);
     announce(st, was, [`ESCALATE: ${note}`]);
     return `ESCALATE: ${note}`;
@@ -393,7 +476,8 @@ export function createPipelines(d: PipelineDeps) {
     commit(r.events);
     const settled = settle(st.pid), head = settled.filter((l) => l.startsWith('ESCALATE:'));
     announce(st, was, head);
-    return [`ok: item ${a.new_item.id} ${itemOf(st, a.new_item.id) ? 'added' : 'queued: it starts when the pool has room'}`, ...settled, ...(!head.length && st.status === 'running' ? [QUIET] : [])].join('\n');
+    const msg = itemOf(st, a.new_item.id) ? 'added' : st.status === 'paused' ? 'queued: starts on resume' : 'queued: it starts when the pool has room';
+    return [`ok: item ${a.new_item.id} ${msg}`, ...settled, ...(!head.length && st.status === 'running' ? [QUIET] : [])].join('\n');
   }
   function advanceSource(a: { pipeline: string; new_item?: Item; exhausted?: boolean; verdict?: Verdict; agent?: string }): string {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
@@ -416,16 +500,15 @@ export function createPipelines(d: PipelineDeps) {
     // Rebuilds state from one logged event (restore()).
     restore: fold,
 
-    start(a: { spec?: string; pid?: string; resume?: boolean; reload?: boolean }): string {
-      if (a.resume && a.reload) throw new Error('resume and reload are separate calls');
-      if (a.resume || a.reload) {
-        if (!a.pid) throw new Error(`${a.resume ? 'resume' : 'reload'} needs the pipeline id (pid)`);
-        const st = get(a.pid);
-        if (a.reload) return reload(st);
-        return resume(st).join('\n');
+    start(a: { spec?: string; pid?: string; resume?: boolean }): string {
+      if (a.resume) {
+        if (!a.pid) throw new Error('resume needs the pipeline id (pid)');
+        return resume(get(a.pid)).join('\n');
       }
-      if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume or reload with pid');
+      if (!a.spec) throw new Error('pipeline_start needs spec (a name from pipeline_list, or the absolute path of a .yaml file) or resume with pid');
       const loaded = load(a.spec), { file, hash, spec } = loaded;
+      const specName = basename(file, '.yaml');
+      if (!globalEnabledOf(specName)) throw Object.assign(new Error(`${specName} is disabled everywhere`), { status: 409 });
       checkSources(spec); checkChecks(spec);
       let pid = spec.pipeline;
       for (let n = 2; states.has(pid); n++) pid = `${spec.pipeline}-${n}`;
@@ -439,17 +522,40 @@ export function createPipelines(d: PipelineDeps) {
       return [`started ${pid}`, ...warn, ...notes, renderStatus(get(pid)).split('\n')[0]].join('\n');
     },
 
-    // The catalog of this workspace's notes folder: what each spec is, whether it is valid, and where it runs here. Starts nothing.
+    // The catalog of this workspace's data folder: what each spec is, whether it is valid, and where it runs here. Starts nothing.
     list(): string {
-      const notes = d.notes?.();
-      if (!notes) throw new Error(NO_NOTES);
-      const { specs, more } = listSpecs(notes), run = [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused');
-      if (!specs.length) return `no specs in ${notes}/pipelines`;
+      const data = d.data();
+      const { specs, more } = listSpecs(data), run = [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused');
+      if (!specs.length) return `no specs in ${data}/pipelines`;
       return [...specs.map((s) => {
         if (s.error) return `${s.name}: invalid: ${s.error}`;
         const here = run.filter((st) => st.file === s.file).map((st) => st.pid);
         return `${s.name}: valid, ${s.steps} steps, source ${s.source}, goal ${s.goal}, pool ${s.pool}${s.outdated ? `, outdated (spec version ${s.version}, current ${formats().spec.current})` : ''}${here.length ? `, running here: ${here.join(', ')}` : ''}${s.description ? ` | ${s.description}` : ''}`;
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
+    },
+
+    // GET /api/pipelines: the same catalog as list() as data (plus the global enabled flag of each spec), and the running pipelines of this workspace with their escalated items and pool limits.
+    overview(): { specs: (SpecInfo & { globalEnabled: boolean })[]; more?: number; pipelines: { pid: string; name: string; paused: boolean; pauseReason?: string; pool: number; poolMax: number; autoscale: { min: number; max: number } | null; escalateTo: Spec['escalate']['to']; counts: PipelineState['counts']; escalated: { item: string; step: string; question?: string; to?: Spec['escalate']['to'] }[] }[] } {
+      const { specs, more } = listSpecs(d.data());
+      const pipelines = [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused').map((st) => ({
+        pid: st.pid, name: st.spec.pipeline, paused: st.status === 'paused', ...(st.pauseNote && { pauseReason: st.pauseNote }), escalateTo: st.spec.escalate.to,
+        pool: st.spec.pool, poolMax: maxPool(), autoscale: st.spec.pool_autoscale ? { min: st.spec.pool_autoscale.min, max: st.spec.pool_autoscale.max } : null, counts: st.counts,
+        escalated: Object.values(st.items).filter((i) => i.state === 'escalated').map((i) => ({ item: i.item.id, step: i.step, ...(i.reason && { question: i.reason }), ...(i.escTo && { to: i.escTo }) })),
+      }));
+      return { specs: specs.map((s) => ({ ...s, globalEnabled: globalEnabledOf(s.name) })), ...(more && { more }), pipelines };
+    },
+
+    // Whether a spec of this name sits in this workspace's catalog (the settings route checks it).
+    hasSpec(name: string): boolean {
+      return listSpecs(d.data()).specs.some((s) => s.name === name);
+    },
+
+    // The escalation route of one pipeline ('arbiter', 'user' or 'both'), or of one escalated item when `item` names one (an escalate.rules match may route it elsewhere): for the resolve endpoint. undefined when no such pipeline exists.
+    escalateTo: (pid: string, item?: string): Spec['escalate']['to'] | undefined => {
+      const st = states.get(pid);
+      if (!st) return undefined;
+      const it = item === undefined ? undefined : itemOf(st, item);
+      return it?.state === 'escalated' && it.escTo ? it.escTo : st.spec.escalate.to;
     },
 
     advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean; rerun?: boolean; ref_reuse?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
@@ -465,14 +571,14 @@ export function createPipelines(d: PipelineDeps) {
         announce(st, was, head);
         return [u.text, ...settled, ...(st.status === 'done' ? [`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`] : []), ...(!head.length && st.status === 'running' ? [QUIET] : [])].join('\n');
       }
-      if (a.agent && it && prev !== a.agent && !a.resolve && autoDone.has(`${st.pid}\0${a.item}\0${a.agent}`)) return `ok: ${a.item} was already advanced by the server (auto_advance), now ${it.state === 'in_flight' ? `at step ${it.step}` : it.state}; nothing changed. ${QUIET}`;
+      if (a.agent && it && prev !== a.agent && !a.resolve && autoDone.has(`${st.pid}\0${a.item}\0${a.agent}`)) return `ok: ${a.item} was already advanced by the server (arbiter: false), now ${it.state === 'in_flight' ? `at step ${it.step}` : it.state}; nothing changed. ${QUIET}`;
       sweep();
       if (a.retry && it && queued(st, it) && (st.status === 'running' || st.status === 'paused')) { // an item in line has no agent to run again: hand the head one, or say why not
         if (a.verdict || a.resolve) throw new Error('retry runs the step again: pass no verdict'); // a queued item has no agent to run again; a verdict or resolve is another call
         if (a.agent) throw new Error(`item ${a.item} is queued at step ${it.step} and has no agent: call retry without agent`);
-        const notes = settle(st.pid), cur = itemOf(st, a.item)!, by = blocker(st, it.step);
+        const notes = settle(st.pid), cur = itemOf(st, a.item)!;
         announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
-        return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}${by ? ` (blocked by ${by.item.id})` : ''}`, ...notes].join('\n');
+        return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}`, ...notes].join('\n');
       }
       if (!inner && (it?.state === 'skipped' || (it?.state === 'done' && a.rerun)) && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
         const q = queueRerun(st, a.item, a.resolve, now(), { ref: a.ref, refReuse: a.ref_reuse });
@@ -500,9 +606,9 @@ export function createPipelines(d: PipelineDeps) {
         else if (!(step.agent?.serial && (a.resolve || r.to !== it.step))) try { // entering a serial step queues the item: dispatch gives it an agent
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
-          ev.agent = a.retry || a.resolve || r.to === it.step ? d.spawn(sp) : begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
+          if (a.retry || a.resolve || r.to === it.step) { const id = d.spawn(sp); spawnedAs.set(id, sp.role); ev.agent = id; } else ev.agent = begin(st, a.item, sp, r.to, it.agent ? 1 : 0); // a retry, a resolved escalation and a step that runs again after it failed start a fresh agent
         } catch (e) {
-          if (inner) { const note = `could not start the rerun of item ${a.item} at step ${r.to}: ${(e as Error).message}; resume the pipeline and the rerun starts again`; commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); return `ESCALATE: ${note}`; }
+          if (inner) { const note = `Paused after a failed start: could not start the rerun of item ${a.item} at step ${r.to}: ${(e as Error).message}; resume the pipeline and the rerun starts again`; commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); return `ESCALATE: ${note}`; }
           return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a);
         }
       }
@@ -511,7 +617,7 @@ export function createPipelines(d: PipelineDeps) {
       if (prev && it && !a.retry && !a.resolve && reuseOf(st.spec.steps[it.step])) {
         const i = d.agentInfo?.(prev), ends = (r.to === 'done' || r.to === 'skip') && st.spec.steps[it.step].workdir === 'item';
         const cur = st.spec.steps[it.step]; // a reload may have changed what the step asks of its agent: such an agent is not parked
-        if (i?.idle && !ends && r.to !== it.step && r.to !== 'escalate') { if (!matches(i, { ...cur.agent, stepPrompt: cur.system_prompt })) (rotated = 'the step changed', gone = 'reload'); else { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; } }
+        if (i?.idle && !ends && r.to !== it.step && r.to !== 'escalate') { if (!matches(prev, i, { ...cur.agent, stepPrompt: cur.system_prompt })) (rotated = 'the step changed', gone = 'reload'); else { rotated = parkLimit(st, it.step, prev, i); if (!rotated) ev.parked = true; } }
       }
       commit(r.events);
       if (prev && rotated) commit([{ type: 'pipeline_agent_released', pid: st.pid, agent: prev, reason: gone, at: now() }]);
@@ -519,7 +625,9 @@ export function createPipelines(d: PipelineDeps) {
       if (it && (r.to === 'done' || r.to === 'skip')) releaseItem(st, a.item);
       const kept = it && (r.to === 'done' || r.to === 'skip') ? d.finish?.(st.pid, it.branch) : undefined;
       const line = a.resolve && isSerial(st, r.to); // a resolve into a serial step: the line is built once dispatch has run
-      const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...(cancelHint ? [cancelHint] : []), ...r.escalations, ...r.notices];
+      const userEsc = r.to === 'escalate' && (it?.escTo ?? st.spec.escalate.to) === 'user'; // the item escalation is answered in the panel, not by the arbiter: the line never reaches the arbiter, the chat notice still reaches the user. The route may come from an escalate.rules match (escTo), not just escalate.to
+      const esc = userEsc ? r.escalations.slice(1) : r.escalations; // caps, same_failure and budget lines follow the item line and always reach the arbiter
+      const out = [line ? '' : a.retry ? `ok: ${a.item} step ${ev.from} runs again, agent ${ev.agent}` : `ok: ${a.item} ${ev.from} -> ${r.to}${ev.agent ? `, agent ${ev.agent}` : ''}`, ...(collectNote ? [collectNote] : []), ...(kept ? [kept] : []), ...(cancelHint ? [cancelHint] : []), ...esc, ...r.notices, ...(userEsc ? [`ok: ${a.item} escalated; this escalation is routed to the user, who answers in the panel`] : [])];
       const settled = !inner && (st.status === 'paused' || st.status === 'running') ? settle(st.pid) : [];
       if (line && inner) out[0] = `ok: ${a.item} ${ev.from} -> ${r.to}, in line`; // dispatch has not run yet: the closing dispatch of settle gives the head of the line its agent
       else if (line) {
@@ -529,20 +637,23 @@ export function createPipelines(d: PipelineDeps) {
       if (inner) return out.filter(Boolean).join('\n');
       out.push(...settled);
       if (st.status === 'done') out.push(`pipeline ${st.pid} finished: ${st.counts.done} done, ${st.counts.skipped} skipped`);
-      const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices];
-      if (!head.length && st.status === 'running') out.push(QUIET);
+      const loud = [...esc, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices]; // what the arbiter must react to
+      const head = [...r.escalations, ...settled.filter((l) => l.startsWith('ESCALATE:')), ...r.notices]; // the chat notice also carries a user-routed escalation to the user
+      if (!loud.length && st.status === 'running') out.push(QUIET);
       announce(st, was, head);
       return out.join('\n');
     },
 
-    // auto_advance: a verified report of an agent step moves its item to the next agent step through advance(), exactly as the arbiter's call would, and the arbiter is not woken. The caller has checked autoEligible. Returns false when nothing changed (anything unclear, or a move that would escalate, pause or hit a cap: the arbiter gets the report as usual), true when the item moved quietly, and { note } when it moved but the arbiter must hear what the move caused (an escalation or pause of another item, a budget line): the caller puts the note into the report, whose own [pipeline] line is empty because the agent is no longer bound.
+    // arbiter: false: a clean verified report of an agent step moves its item through advance(), exactly as the arbiter's call would, and the arbiter is not woken (a target done or skip ends the item quietly; the announce of a finished pipeline is a chat line, no arbiter turn). The caller has checked autoEligible. Returns false when nothing changed (anything unclear, or a move that would escalate, pause or hit a cap: the arbiter gets the report as usual), true when the item moved quietly, and { note } when it moved but the arbiter must hear what the move caused (an escalation or pause of another item, a budget line): the caller puts the note into the report, whose own [pipeline] line is empty because the agent is no longer bound.
     autoAdvance(agentId: string, r: { text: string }): boolean | { note: string } {
       for (const st of states.values()) {
-        if (st.status !== 'running' || !st.spec.auto_advance) continue;
+        if (st.status !== 'running') continue;
         const it = Object.values(st.items).find((i) => i.state === 'in_flight' && i.agent === agentId);
         if (!it || queued(st, it)) continue;
-        const from = it.step, step = st.spec.steps[from], to = step.on.verified;
-        if (step.kind !== 'agent' || !to || to === from || !Object.hasOwn(st.spec.steps, to) || st.spec.steps[to].kind !== 'agent') return false;
+        const from = it.step;
+        if (arbiterOf(st.spec, from)) return false; // the arbiter routes this step: the report is arbiter work
+        const step = st.spec.steps[from], to = step.on.verified;
+        if (step.kind !== 'agent' || !to || to === from) return false; // no target or the same step again: the arbiter judges
         if (reportLines(r.text, 'SIGNATURE').some((s) => sigOf(s))) return false; // a verified report that names a failure class is not unambiguous
         const one = (k: string) => { const v = reportLines(r.text, k).at(-1); return v && !/\s/.test(v) ? v : undefined; };
         const prev = it.agent, costUsd = prev ? unbooked(st, prev, d.costOf(prev)) : undefined; // as advance() books it: a budget crossing shows in the dry run
@@ -554,9 +665,9 @@ export function createPipelines(d: PipelineDeps) {
         const cur = itemOf(st, it.item.id);
         const moved = !!cur && (cur.agent !== agentId || cur.step !== from || cur.state !== 'in_flight'); // a throw after the move was logged leaves the item moved
         if (threw ? !moved : !out.startsWith('ok:')) return false; // not moved: a failed spawn paused the pipeline and the item kept its agent, so the report keeps its [pipeline] line
-        commit([{ type: 'pipeline_auto_advanced', pid: st.pid, item: it.item.id, step: from, to, agent: agentId, at: now() }]);
+        commit([{ type: 'pipeline_advanced', pid: st.pid, item: it.item.id, step: from, to, agent: agentId, source: 'auto', at: now() }]);
         const note = threw ? `pipeline_advance failed after the move: ${threw}; call pipeline_status` : out.replace(QUIET, '').trim();
-        return !threw && st.status === 'running' && cur?.state === 'in_flight' && cur.step === to && !/ESCALATE:|budget:/.test(out) ? true : { note };
+        return !threw && !/ESCALATE:|budget:/.test(out) ? true : { note };
       }
       return false;
     },
@@ -587,7 +698,10 @@ export function createPipelines(d: PipelineDeps) {
         for (const { item, step } of dispatchPlan(st)) out.push(`[pipeline ${st.pid}] step ${step}: ${Object.values(st.items).filter((i) => i.step === step && queued(st, i)).length} items queued and no agent working; call pipeline_advance(pipeline: ${JSON.stringify(st.pid)}, item: ${JSON.stringify(item)}, retry: true).`);
         for (const it of Object.values(st.items)) if (waiting(st, it) && it.ref) { // a final status that came while nobody was told (a restart in between) would wait forever
           const source = st.spec.steps[it.step].status_source!, status = external?.(source, it.ref);
-          if (status && externalVerdict(status)) out.push(externalLine({ source, id: it.ref, to: status }));
+          if (status && externalVerdict(status)) { // externalLine applies an arbiter: false auto-move itself: only a line for the arbiter becomes a note, a quiet verdict none
+            const r = externalLine({ source, id: it.ref, to: status });
+            if (typeof r === 'object') out.push(r.line);
+          }
         } else if (it.state === 'in_flight' && it.agent && interrupted(it.agent)) out.push(`[pipeline ${st.pid}] ${JSON.stringify(it.item.id)} step ${it.step}: agent ${it.agent} interrupted by a restart; call pipeline_advance(${JSON.stringify(st.pid)},${JSON.stringify(it.item.id)}, retry: true, agent: ${JSON.stringify(it.agent)}).`);
       }
       return out;
@@ -596,6 +710,7 @@ export function createPipelines(d: PipelineDeps) {
     tick,
     syncWatches, // after a restore, before the check rows
     syncChecks, // after a restore, once the check rows can be added
+    syncAutoscale, // after a restore: start the autoscale timers of the running pipelines
 
     // True for an agent that waits in a pool: it belongs to the server, and send_to_agent refuses it.
     parked: (id: string) => [...states.values()].some((st) => Object.values(st.parked).some((l) => l.includes(id))),
@@ -619,15 +734,17 @@ export function createPipelines(d: PipelineDeps) {
     views: (interrupted?: (agentId: string) => boolean) => panelViews(states.values(), interrupted),
 
     status(pid?: string): string {
-      if (pid) return renderStatus(get(pid)) + drift(get(pid));
-      return states.size ? [...states.values()].map((st) => renderStatus(st) + drift(st)).join('\n\n') : 'no pipelines in this workspace';
+      const line = (st: PipelineState) => renderStatus(st) + drift(st) + autoNote(st);
+      if (pid) return line(get(pid));
+      return states.size ? [...states.values()].map(line).join('\n\n') : 'no pipelines in this workspace';
     },
 
-    // The panel's controls: the same moves as pipeline_stop {pause} and pipeline_start {resume}, plus the pool size. Errors carry the HTTP status.
-    pause(pid: string): string {
+    // The panel's controls: the same moves as pipeline_stop {pause} and pipeline_start {resume}, plus the pool size. Errors carry the HTTP status. Every pause note names who paused: the panel (no `by`) records "Paused by you", an agent tool passes its id as `by`; a reason that already starts with "Paused" is taken as the whole note.
+    pause(pid: string, reason?: string, by?: string): string {
       const st = get(pid);
       if (st.status !== 'running') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}, not running`), { status: 409 });
-      commit([{ type: 'pipeline_stopped', pid, reason: 'paused', at: now() }]);
+      const note = reason?.startsWith('Paused') ? reason : by ? `Paused by ${by}${reason ? `: ${reason}` : ''}` : reason ? `Paused by you: ${reason}` : 'Paused by you';
+      commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
       return `paused ${pid}`;
     },
     resume(pid: string): { status: PipelineState['status']; note?: string } {
@@ -635,7 +752,7 @@ export function createPipelines(d: PipelineDeps) {
       resume(st);
       return { status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }) };
     },
-    // Sets the pool size as an override of the spec file. Running agents are never stopped: a smaller pool only starts nothing new until the items in flight fall below it. A bigger pool starts items at once.
+    // Sets the pool size as an override of the spec file. Running agents are never stopped: a smaller pool only starts nothing new until the items in flight fall below it. A bigger pool starts items at once. A manual set suspends the autoscale of a spec with a pool_autoscale section (apply marks it) until setPoolAuto hands control back.
     setPool(pid: string, n: unknown): { pool: number } {
       const st = get(pid);
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > maxPool()) throw Object.assign(new Error(`pool must be a whole number from 1 to ${maxPool()}`), { status: 400 });
@@ -651,9 +768,38 @@ export function createPipelines(d: PipelineDeps) {
       return { pool: n };
     },
 
-    // The panel's Reload: the same read of the spec file as pipeline_start {reload}. Refusals are 409 (see reload()); an unknown pid and an invalid file carry no status.
-    reloadSpec(pid: string): string {
-      return reload(get(pid));
+    // The panel's Auto hand-back button: hands the pool to autoscale again after a manual set suspended it. Refused for a spec without a pool_autoscale section and a pipeline that ended; mid-run is fine, the next tick applies.
+    setPoolAuto(pid: string): { autoscale: 'active' } {
+      const st = get(pid);
+      if (!st.spec.pool_autoscale) throw Object.assign(new Error(`pipeline ${pid} has no pool_autoscale section: the pool is manual`), { status: 409 });
+      if (st.status === 'done' || st.status === 'stopped') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}`), { status: 409 });
+      if (st.autoscale !== 'suspended') return { autoscale: 'active' };
+      commit([{ type: 'pipeline_autoscale', pid, on: true, at: now() }]);
+      return { autoscale: 'active' };
+    },
+
+    // The panel's "Add next from queue": force-starts the head of the queue, also while paused (the first step agent starts; a serial start step holds its line until a resume dispatches it). Refusals are 409 (an empty queue, no pool or goal room, a budget or cap pause: the same capHit message the arbiter-driven paths pause with); an unknown pid carries no status.
+    next(pid: string): string {
+      const st = get(pid), head = st.queue[0];
+      if (!head) throw Object.assign(new Error(`the queue of pipeline ${st.pid} is empty: nothing waits to start`), { status: 409 });
+      const r = addItem(st, head, now(), taken, { whilePaused: true });
+      if (!r.ok) throw Object.assign(new Error(r.error), { status: 409 });
+      const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_item_added' }>;
+      if (!isSerial(st, st.spec.start)) {
+        const hit = capHit(st, reusable(st, st.spec.start, ev.item.id) ? 0 : 1); // the same check dispatch makes: a budget or spawn-cap pause answers before a new agent starts, a parked agent that fits needs no room
+        if (hit) throw Object.assign(new Error(hit), { status: 409 });
+        try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the agent starts before the item is logged: a failed spawn changes nothing
+        catch (e) { throw Object.assign(new Error(`could not start item ${ev.item.id}: ${(e as Error).message}`), { status: 409 }); }
+      }
+      const was = st.status;
+      commit(r.events);
+      const notes: string[] = [];
+      if (st.status === 'running') dispatch(st, notes); // a serial start step: its head gets an agent; a paused pipeline holds the line
+      announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
+      // No agent only at a serial start step: a paused pipeline holds the line until resume, a running one only until the step frees up (the item ahead finishes or its escalation is resolved).
+      const got = itemOf(st, ev.item.id)?.agent;
+      const wait = st.status === 'paused' ? ' (in line; it gets an agent on resume)' : ' (in line; it gets an agent when the line moves)';
+      return `ok: item ${ev.item.id} of pipeline ${pid} started${got ? `, agent ${got}` : wait}`;
     },
 
     stop(pid: string, pause?: boolean): string {

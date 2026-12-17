@@ -20,7 +20,7 @@ export const line = (page: Page, pid: string, item: string) => block(page, pid).
 // A ticket-style pipeline: a list source and agent steps only.
 export const TIX = `pipeline: tix
 version: 1
-source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}, {id: t4, title: Update docs}]}
+source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}, {id: t4, title: Update docs for t4}]}
 goal: {done: 4}
 pool: 4
 start: a

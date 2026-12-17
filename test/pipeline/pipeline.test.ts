@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+<<<<<<< /tmp/xm.ours
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+=======
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, resolveRoleSpec, heldSlots, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+>>>>>>> /tmp/xm.theirs
+import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
+import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
 const TEMPLATES = new URL('../../templates/pipelines/', import.meta.url);
 const tpl = (f: string) => readFileSync(new URL(f, TEMPLATES), 'utf8');
@@ -47,9 +53,73 @@ test('defaults: max_attempts 2, escalate rules, branch, base, on_exhausted', () 
   const s = parse(spec());
   assert.equal(s.steps.a.max_attempts, 2);
   assert.equal(s.steps.a.on_exhausted, 'escalate');
-  assert.deepEqual(s.escalate, { same_failure: 3, open_escalations: 2 });
+  assert.deepEqual(s.escalate, { to: 'arbiter', same_failure: 3, open_escalations: 2 });
   assert.equal(s.branch, 'hatari/{{item.slug}}');
   assert.equal(s.base, 'main');
+});
+
+// ---- escalate.rules: per-signature escalation routing ----
+
+const RULES = `source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
+goal: {done: all}
+pool: 2
+escalate:
+  to: arbiter
+  rules:
+    - {signature: rate-limit, to: user}
+    - {signature: "auth-*", to: both}
+    - {signature: "5?x", to: user}`;
+
+test('escalate.rules: parsed with escalate.to, listed by specFields, and a spec without them is unchanged', () => {
+  const s = parse(spec(RULES));
+  assert.equal(s.escalate.to, 'arbiter');
+  assert.deepEqual(s.escalate.rules, [{ signature: 'rate-limit', to: 'user' }, { signature: 'auth-*', to: 'both' }, { signature: '5?x', to: 'user' }]);
+  assert.ok(specFields().includes('escalate.rules[].signature') && specFields().includes('escalate.rules[].to'));
+  const plain = parse(spec());
+  assert.equal(plain.escalate.rules, undefined); // no rules key: exactly the old shape and behavior
+  assert.deepEqual(Object.keys(plain.escalate).sort(), ['open_escalations', 'same_failure', 'to']);
+});
+
+test('escalate.rules: an invalid rule is rejected with a readable error', () => {
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: "rate limit", to: user}]}`)), /escalate\.rules\.0\.signature: must be 1 to 80 chars of a-z A-Z 0-9 _ \. : - and the wildcards \* and \?/);
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: rate-limit, to: nobody}]}`)), /escalate\.rules\.0\.to: /);
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: rate-limit}`)), /escalate\.rules: /);
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate:\n  rules:\n    - {signature: a}`)), /escalate\.rules\.0\.to: /); // to is required, not defaulted
+  const many = Array.from({ length: 21 }, (_, i) => `{signature: s${i}, to: user}`).join(', ');
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [${many}]}`)), /escalate\.rules: /); // at most 20
+});
+
+test('escalate.rules: an empty list is valid and routes nothing', () => {
+  const s = parse(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {to: user, rules: []}`));
+  assert.deepEqual(s.escalate.rules, []);
+  assert.equal(escalateToOf(s, 'rate-limit'), 'user'); // no rule applies: escalate.to
+});
+
+test('escalateToOf: the first matching rule wins, wildcards and case-insensitive; no match, no signature or no rules fall back to escalate.to', () => {
+  const s = parse(spec(RULES));
+  assert.equal(escalateToOf(s, 'rate-limit'), 'user'); // exact match
+  assert.equal(escalateToOf(s, 'RATE-LIMIT'), 'user'); // case-insensitive
+  assert.equal(escalateToOf(s, 'auth-key-expired'), 'both'); // * wildcard
+  assert.equal(escalateToOf(s, '50x'), 'user'); // ? wildcard
+  assert.equal(escalateToOf(s, 'image-missing'), 'arbiter'); // no match: the pipeline's to
+  assert.equal(escalateToOf(s, undefined), 'arbiter'); // no signature: no rule applies
+  assert.equal(escalateToOf(s, 'none'), 'arbiter'); // a no-signature word is no signature
+  assert.equal(escalateToOf(parse(spec()), 'rate-limit'), 'arbiter'); // no escalate block: today's default
+  assert.equal(escalateToOf(parse(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {to: user}`)), 'image-missing'), 'user'); // no rules: escalate.to
+  const over = parse(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate:\n  to: user\n  rules: [{signature: image-missing, to: arbiter}]`));
+  assert.equal(escalateToOf(over, 'image-missing'), 'arbiter'); // a rule may route back to the arbiter
+  assert.equal(escalateToOf(over, 'rate-limit'), 'user');
+});
+
+test('escalate.rules: the escalation records its own route on the item, kept through a resolve and a replay of the log', () => {
+  const p = drive(spec(RULES));
+  const r = p.move({ item: 'i1', verdict: 'failed', signature: 'rate-limit' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.equal(p.st.items.i1.escTo, 'user');
+  assert.equal(reduce(p.events).items.i1.escTo, 'user'); // the route is rebuilt from the events alone
+  assert.equal(p.st.items.i1.reason, 'step a verdict failed: no transition');
+  p.move({ item: 'i1', resolve: 'retry' });
+  assert.equal(p.st.items.i1.escTo, undefined); // back in flight: no route any more
 });
 
 test('validation: unknown keys', () => {
@@ -107,23 +177,13 @@ test('validation: caps (steps, prompt, pool, description) and list source shape'
   assert.match(errs(spec(undefined, many)), /at most 30 steps/);
   assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', `prompt: "${'x'.repeat(8001)}"`))), /steps\.a\.prompt/);
   assert.match(errs(spec().replace('pool: 2', 'pool: 51')), /pool must be at most 50/);
-  process.env.JARVIS_PIPELINE_MAX_POOL = '7';
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { maxPool: 7 } }), []));
   try {
     assert.match(errs(spec().replace('pool: 2', 'pool: 8')), /pool must be at most 7/);
     assert.equal(parse(spec().replace('pool: 2', 'pool: 7')).pool, 7);
     assert.equal(maxPool(), 7);
-  } finally { delete process.env.JARVIS_PIPELINE_MAX_POOL; }
+  } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
   assert.equal(maxPool(), 50);
-  const warn = console.warn, warned: string[] = [];
-  console.warn = (m: string) => { warned.push(m); };
-  try {
-    for (const bad of ['abc', '0', '2.5', '-1', '']) {
-      process.env.JARVIS_PIPELINE_MAX_POOL = bad;
-      assert.equal(maxPool(), 50, JSON.stringify(bad));
-      assert.equal(maxPool(), 50, JSON.stringify(bad));
-    }
-  } finally { console.warn = warn; delete process.env.JARVIS_PIPELINE_MAX_POOL; }
-  assert.equal(warned.length, 4, 'one warning per distinct bad value, none for an empty one');
   assert.match(errs(spec().replace('pool: 2', 'pool: 0')), /pool/);
   assert.match(errs(spec().replace('version: 1', `version: 1\ndescription: ${'d'.repeat(201)}`)), /description/);
   assert.match(errs(spec('source: {kind: list}\ngoal: {done: all}\npool: 1')), /exactly one of items or file/);
@@ -674,7 +734,7 @@ test('renderStatus golden text: progress line and rows', () => {
   p.emit([{ type: 'pipeline_moved', pid: 't', item: 'P-2', from: 'a', to: 'a', verdict: 'partial', attempt: 2, at: 1 }]);
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   assert.equal(renderStatus(p.st), [
-    't: done 1 of all, in progress 2, retrying 1, escalated 1 · $12 of $80',
+    't: done 1 of all, in progress 2, retrying 1, escalated 1, pool 3 · $12 of $80',
     '| item | step | attempt | state | link |',
     '|---|---|---|---|---|',
     '| P-2 | a | 2/2 | retrying |  |',
@@ -699,7 +759,7 @@ test('renderStatus caps rows and shows the item link when there is no report', (
   assert.equal(lines.length, 1 + 2 + 25 + 1);
   assert.equal(lines.filter((l) => / \| done \| \d \| done \|/.test(l)).length, 5);
   assert.equal(lines.at(-1), '+ 2 more done');
-  assert.match(lines[0], /^t: done 7 of 100, in progress 20, retrying 0, escalated 0 · \$0\.00$/);
+  assert.match(lines[0], /^t: done 7 of 100, in progress 20, retrying 0, escalated 0, pool 20 · \$0\.00$/);
   const q = drive(spec('source: {kind: list, items: [{id: "a|b", title: T, link: "http://l/x"}]}\ngoal: {done: all}\npool: 1'));
   assert.match(renderStatus(q.st), /\| a\\\|b \| a \| 1\/2 \| running \| http:\/\/l\/x \|/);
 });
@@ -930,9 +990,9 @@ test('counter source: done 3 with pool 2 creates exactly 3 items, ids <pipeline>
 test('status text of an agent source names the fetch and the end of the source', () => {
   const { p, ask, report } = intakeDrive();
   ask('in-1');
-  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, fetching the next item · /);
+  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, pool 2, fetching the next item · /);
   report({ agent: 'in-1', verdict: 'verified', exhausted: true });
-  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, no more items · /);
+  assert.match(renderStatus(p.st).split('\n')[0], /escalated 0, pool 2, no more items · /);
 });
 
 test('externalVerdict: done is verified, failed and stopped are failed, anything else suggests nothing', () => {
@@ -983,7 +1043,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, done: 1, skipped: 0, queued: 0, total: 4, inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, escalateTo: 'arbiter', done: 1, skipped: 0, queued: 0, total: 4, queueIds: [], flow: [{ name: 'a', at: 3 }, { name: 'b', at: 0 }], inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -1004,7 +1064,39 @@ test('@add refuses an id that is still an unstarted list item, so a removed one 
   const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
   const r = queueItem(p.st, { id: 'a2', title: 'Again' }, 5000);
   assert.ok(!r.ok && /item of the list source that has not started/.test(r.error), JSON.stringify(r));
-  assert.ok(queueItem(p.st, { id: 'a3', title: 'New' }, 5000).ok, 'an id outside the list is fine');
+  const ok = queueItem(p.st, { id: 'a3', title: 'New' }, 5000);
+  assert.ok(ok.ok, 'an id outside the list is fine');
+  p.emit(ok.events);
+  assert.deepEqual(panelViews([p.st])[0].data.queueIds, ['a3'], 'the panel carries the queue ids in order');
+});
+
+test('@add works while paused: the item waits in the queue and starts on resume; done and stopped still refuse', () => {
+  const p = drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 1'));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 400 }]);
+  const q = queueItem(p.st, { id: 'x1', title: 'Extra' }, 5000);
+  assert.ok(q.ok, JSON.stringify(q)); p.emit(q.events);
+  assert.deepEqual(p.st.queue.map((i) => i.id), ['x1']);
+  assert.deepEqual(refill(p.st, 5001).events, [], 'a paused pipeline starts nothing');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 5002 }]);
+  p.fill();
+  assert.deepEqual([p.st.items.x1?.state, p.st.queue.length, p.st.intake], ['in_flight', 0, undefined], 'started on resume, before the source');
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 5003 }]);
+  for (const st of ['done', 'stopped'] as const) {
+    const s = structuredClone(p.st); s.status = st;
+    const r = queueItem(s, { id: 'x2', title: 'Two' }, 5004);
+    assert.ok(!r.ok && new RegExp(`is ${st}: no new item`).test(r.error), JSON.stringify(r));
+  }
+});
+
+test('addItem whilePaused: starts an item on a paused pipeline when a slot, held slots and the goal allow it', () => {
+  const p = drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 1'));
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 400 }]);
+  const one = addItem(p.st, { id: 'x1', title: 'One' }, 5000, undefined, { whilePaused: true });
+  assert.ok(one.ok, JSON.stringify(one)); p.emit(one.events);
+  const full = addItem(p.st, { id: 'x2', title: 'Two' }, 5001, undefined, { whilePaused: true });
+  assert.ok(!full.ok && /pool is full \(1 of 1 slots taken\)/.test(full.error), JSON.stringify(full));
+  const plain = addItem(p.st, { id: 'x2', title: 'Two' }, 5002);
+  assert.ok(!plain.ok && /is paused/.test(plain.error), 'without the option a paused pipeline refuses as before');
 });
 
 test('resolve done is refused when it would reach the goal while other items are in progress', () => {
@@ -1116,13 +1208,16 @@ test('panelViews: an item at a watch step says what it waits on and which run', 
   assert.deepEqual([i.step, i.attempt, i.max, i.run], ['Waiting on zenml-runs', undefined, undefined, { source: 'zenml-runs', ref: 'R1' }]);
 });
 
-test('panelViews: a title that starts with the item id shows the id once, as the ticket; an id without link or lead is left out', () => {
-  const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-30, title: "IDEA-3 not the id"}, {id: IDEA-4, title: "IDEA-4"}]}\ngoal: {done: all}\npool: 4'));
+test('panelViews: a title that starts with the item id shows the id once, as the ticket; an id anywhere else in the title is the ticket without stripping it; no id, no ticket', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-30, title: "IDEA-3 not the id"}, {id: IDEA-4, title: "IDEA-4"}, {id: IDEA-5, title: "Luna IDEA-5 trial 2 EU"}, {id: IDEA-6, title: "not IDEA-60 here"}, {id: IDEA-7, title: "no such word"}]}\ngoal: {done: all}\npool: 7'));
   const by = (id: string) => items(panelViews([p.st])[0]).find((i) => i.id === id)!;
-  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['Spring 7: fix', 'IDEA-1']);
+  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['Spring 7: fix', 'IDEA-1']); // the lead: stripped
   assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['colon', 'IDEA-2']);
-  assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]);
-  assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', undefined]);
+  assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]); // another id's text: never a ticket
+  assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', 'IDEA-4']); // the title is the id alone: a ticket, the title whole
+  assert.deepEqual([by('IDEA-5').title, by('IDEA-5').ticket], ['Luna IDEA-5 trial 2 EU', 'IDEA-5']); // mid-title: a ticket, the title stays whole
+  assert.deepEqual([by('IDEA-6').title, by('IDEA-6').ticket], ['not IDEA-60 here', undefined]); // the hit runs into a word (IDEA-60): no boundary, no ticket
+  assert.deepEqual([by('IDEA-7').title, by('IDEA-7').ticket], ['no such word', undefined]); // no id, no link: no ticket
 });
 
 // ---- Agent reuse (reducer) ----
@@ -1374,21 +1469,21 @@ function blocked() {
   return p;
 }
 
-test('serial: an item escalated at the step blocks it, queued items behind it wait', () => {
+test('serial: an item escalated at the step keeps its place at the head; the step plans the next in line', () => {
   const p = blocked();
   assert.equal(p.st.items.i1.state, 'escalated');
-  assert.deepEqual(dispatchPlan(p.st), []);
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
   assert.equal(blocker(p.st, 'a')?.item.id, 'i1');
   assert.equal(blocker(p.st, 'b'), undefined);
 });
 
-test('serial: a holdDone escalation at the step and a cap escalation on the move out of it block it', () => {
+test('serial: a holdDone escalation at the step and a cap escalation on the move out of it keep the queue; a paused pipeline plans nothing', () => {
   const hold = drive(spec(list(3), serialSteps('max_attempts: 1\n    on: {verified: done}')));
   dispatchAll(hold);
   const r = hold.move({ item: 'i1', verdict: 'verified', agent: ag('i1'), holdDone: 'conflict' });
   assert.ok(r.ok && r.to === 'escalate');
   assert.equal(blocker(hold.st, 'a')?.item.id, 'i1');
-  assert.deepEqual(dispatchPlan(hold.st), []);
+  assert.deepEqual(dispatchPlan(hold.st), [{ item: 'i2', step: 'a' }]);
   const cap = drive(spec(list(3), serialSteps()));
   dispatchAll(cap);
   cap.st.spawned = 1000;
@@ -1396,16 +1491,19 @@ test('serial: a holdDone escalation at the step and a cap escalation on the move
   assert.ok(c.ok && c.to === 'escalate' && /spawn cap/.test(String((c.events[0] as { note?: string }).note)));
   assert.equal(blocker(cap.st, 'a')?.item.id, 'i1');
   assert.equal(cap.st.status, 'paused');
+  assert.deepEqual(dispatchPlan(cap.st), []);
 });
 
-test('serial: skip or a move out of the step takes the head out of the queue and plans the next item', () => {
+test('serial: an escalated head plans the next in line; skip or a move out of the step takes it out of the queue', () => {
   const p = blocked();
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }], 'the step goes on behind the escalated head');
   p.move({ item: 'i1', resolve: 'skip' });
+  assert.equal(queueOf(p.st, 'a').some((i) => i.item.id === 'i1'), false);
   assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
   const q = blocked();
   q.move({ item: 'i1', resolve: 'step:b', nextAgent: 'n' });
-  assert.deepEqual(dispatchPlan(q.st), [{ item: 'i2', step: 'a' }]);
   assert.equal(q.st.items.i1.step, 'b');
+  assert.deepEqual(dispatchPlan(q.st), [{ item: 'i2', step: 'a' }]);
 });
 
 test('serial: resolve retry puts the item before the later ones; a retrying bound item plans nothing', () => {
@@ -1460,15 +1558,16 @@ test('serial: a verdict move back to the same serial step checks the cap; withou
   assert.ok(h.ok && h.to === 'escalate' && /spawn cap/.test(String((h.events[0] as { note?: string }).note)) && c.st.status === 'paused');
 });
 
-test('serial: attempts used up at the step escalate and block it; skip unblocks', () => {
+test('serial: attempts used up at the step escalate it; the step keeps planning the next in line, and a skip drops the escalated item from the queue', () => {
   const p = drive(spec(list(3), serialSteps('max_attempts: 2\n    on: {verified: b, partial: a}')));
   dispatchAll(p);
   p.move({ item: 'i1', verdict: 'partial', agent: ag('i1'), nextAgent: 'f' });
   const r = p.move({ item: 'i1', verdict: 'partial', agent: 'f' });
   assert.ok(r.ok && r.to === 'escalate');
   assert.equal(blocker(p.st, 'a')?.item.id, 'i1');
-  assert.deepEqual(dispatchPlan(p.st), []);
+  assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
   p.move({ item: 'i1', resolve: 'skip' });
+  assert.equal(blocker(p.st, 'a'), undefined);
   assert.deepEqual(dispatchPlan(p.st), [{ item: 'i2', step: 'a' }]);
 });
 
@@ -1483,7 +1582,7 @@ test('serial: an escalated item holds its slot, so a goal of 3 with a pool of 3 
   const p = drive(spec(list(10).replace('goal: {done: all}', 'goal: {done: 3}').replace('pool: 10', 'pool: 3'), serialSteps()));
   dispatchAll(p);
   p.move({ item: 'i1', verdict: 'partial', agent: ag('i1') });
-  assert.deepEqual(refill(p.st, 9).events, [], 'a new item would only wait behind the blocked head');
+  assert.deepEqual(refill(p.st, 9).events, [], 'the held slot and the two in line fill the pool and the goal');
   assert.ok(advance(p.st, { item: 'i1', resolve: 'retry' }, 10).ok);
 });
 
@@ -1492,6 +1591,38 @@ test('serial: an item escalated at a plain step still frees its slot for refill'
   const r = p.move({ item: 'i1', verdict: 'failed' });
   assert.ok(r.ok && r.to === 'escalate');
   assert.ok(p.st.items.i3, 'item 3 took the slot');
+});
+
+// A resolve must count the held serial slots like refill does: an escalated plain item needs a real slot and is
+// refused on a full pool, while an escalated serial item takes back the slot it holds and always fits.
+test('resolve counts held serial slots: an escalated plain item is refused on a full pool, an escalated serial one takes its own slot back', () => {
+  const p = drive(spec(list(3).replace('pool: 3', 'pool: 2') + '\nescalate: {open_escalations: 3}', `start: a\nsteps:\n  a:\n    agent: {name: w, role: coder, serial: true}\n    workdir: none\n    prompt: do a\n    max_attempts: 1\n    on: {verified: b, failed: escalate}\n  b:\n    prompt: do b\n    max_attempts: 1\n    on: {verified: done, failed: escalate}\n`));
+  dispatchAll(p); // i1 works at the serial step, i2 waits in line
+  p.move({ item: 'i1', verdict: 'verified', agent: ag('i1'), nextAgent: 'nb' }); // i1 at the plain step b
+  dispatchAll(p); // i2 works at the serial step
+  p.move({ item: 'i2', verdict: 'failed', agent: ag('i2') }); // escalated at a: holds its serial slot
+  p.move({ item: 'i1', verdict: 'failed', agent: 'nb' }); // escalated at b: holds nothing, i3 enters the line
+  const full = advance(p.st, { item: 'i1', resolve: 'retry' }, 30);
+  assert.ok(!full.ok && /pool is full \(2 of 2 slots taken\)/.test(full.error), JSON.stringify(full));
+  const own = p.move({ item: 'i2', resolve: 'retry' });
+  assert.ok(own.ok && own.to === 'a');
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [2, 1, 0]);
+  assert.equal(queued(p.st, p.st.items.i2), true, 'back at the head of the line, before i3');
+});
+
+// Autoscale can shrink the pool below current usage; a resolve that takes its own held slot back is slot-neutral and must not be refused.
+test('resolve: a serial-escalated head is not pool-refused when autoscale shrank the pool below current usage', () => {
+  const p = drive(spec(list(3) + '\nescalate: {open_escalations: 3}', serialSteps()));
+  dispatchAll(p); // i1 works at the serial step, i2 and i3 wait in line
+  p.move({ item: 'i1', verdict: 'failed', agent: ag('i1') }); // escalated at a: holds its slot
+  dispatchAll(p); // the step works the next in line
+  p.move({ item: 'i2', verdict: 'failed', agent: ag('i2') }); // a second escalated item holds a second slot
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [1, 2], 'i3 in line, two slots held');
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 2, source: 'auto', at: 9010 }]); // autoscale shrank the pool below the usage of 3
+  const r = p.move({ item: 'i1', resolve: 'step:a' });
+  assert.ok(r.ok && r.to === 'a', JSON.stringify(r));
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [2, 1, 1]);
+  assert.equal(queued(p.st, p.st.items.i1), true, 'back at the head of the line, before i3');
 });
 
 test('plain refill stops at the spawn cap within one call; a parked agent per item needs no cap room', () => {
@@ -1504,15 +1635,15 @@ test('plain refill stops at the spawn cap within one call; a parked agent per it
   assert.equal(refill(full, 2, undefined, () => true).events.filter((e) => e.type === 'pipeline_item_added').length, 5);
 });
 
-test('serial panel and status: in line, blocked by, ended, and no retry count for queued items', () => {
+test('serial panel and status: in line, ended, and no retry count for queued items', () => {
   const p = blocked();
   const view = () => panelViews([p.st])[0].data;
   const i2 = view().items.find((i) => i.id === 'i2')!;
-  assert.deepEqual([i2.step, i2.queued, i2.blockedBy, i2.state, i2.agent], ['In line for a (blocked by i1)', true, 'i1', 'running', undefined]);
-  assert.match(renderStatus(p.st), /\| i2 \| a \| 1\/1 \| in line \(blocked by i1\) \|/);
+  assert.deepEqual([i2.step, i2.queued, i2.state, i2.agent], ['In line for a', true, 'running', undefined]);
+  assert.match(renderStatus(p.st), /\| i2 \| a \| 1\/1 \| in line \|/);
   p.move({ item: 'i1', resolve: 'skip' });
   const open = view().items.find((i) => i.id === 'i2')!;
-  assert.deepEqual([open.step, open.queued, 'blockedBy' in open], ['In line for a', true, false]);
+  assert.deepEqual([open.step, open.queued], ['In line for a', true]);
   assert.match(renderStatus(p.st), /\| i2 \| a \| 1\/1 \| in line \|/);
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 99 }]);
   const end = view().items.find((i) => i.id === 'i2')!;
@@ -1540,7 +1671,7 @@ test('system_prompt: kept byte-for-byte, placeholders are errors at line:col, ot
   assert.ok(specFields().includes('steps.<step>.system_prompt'));
 });
 
-test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a reload keeps it and status names the file value', () => {
+test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a reload keeps it and status shows the one effective value', () => {
   const p = drive(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}\ngoal: {done: all}\npool: 2'));
   assert.equal(p.st.counts.inFlight, 2);
   assert.equal(panelViews([p.st])[0].data.pool, 2);
@@ -1553,12 +1684,24 @@ test('pipeline_pool: sets the pool, refill follows it, a shrink stops nothing, a
   p.emit([{ type: 'pipeline_pool', pid: 't', pool: 1, at: 2002 }]);
   assert.deepEqual(refill(p.st, 2003).events, [], 'a shrink starts nothing and stops nothing');
   assert.equal(p.st.counts.inFlight, 4);
-  assert.match(renderStatus(p.st), /pool 1 \(set in UI, file says 2\)/);
+  assert.match(renderStatus(p.st), /, pool 1 ·/);
+  assert.doesNotMatch(renderStatus(p.st), /file says/);
   const file = parse(spec('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}]}\ngoal: {done: all}\npool: 3'));
   p.emit([{ type: 'pipeline_reloaded', pid: 't', spec: file, specHash: 'h', at: 2004 }]);
   assert.equal(p.st.spec.pool, 1, 'the pool set in the panel wins over the reloaded file');
-  assert.match(renderStatus(p.st), /pool 1 \(set in UI, file says 3\)/);
+  assert.match(renderStatus(p.st), /, pool 1 ·/);
   assert.deepEqual(reduce(p.events).spec.pool, 1);
+});
+
+test('pool: a spec without pool starts with defaults.pool, clamped to maxPool; a spec pool is still checked', () => {
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ defaults: { pool: 2 } }), []));
+  try {
+    assert.equal(parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}')).pool, 2);
+    setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { maxPool: 1 } }), []));
+    assert.equal(parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}')).pool, 1, 'clamped in the config: the default never exceeds maxPool');
+  } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
+  assert.equal(parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}')).pool, 1);
+  assert.match(errs(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 51')), /pool must be at most 50/);
 });
 
 // ---- checks ----

@@ -1,0 +1,649 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:pipeline-spec:1",
+  "title": "Jarvis pipeline spec (a yaml file in the workspace pipelines folder)",
+  "description": "Tells Jarvis how to run a pipeline: a queue of items, each item walked through steps by agents. Steps with arbiter false move the item on a clean verified report by themselves; all other step results are routed by the arbiter. Escalations go to the arbiter, the user, or both.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pipeline", "version", "source", "goal", "start", "steps"],
+  "properties": {
+    "pipeline": {
+      "title": "pipeline name",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,40}$",
+      "description": "Name of this pipeline. Shown in the panel title and used in branch names.",
+      "x-allowed": "only lowercase letters, digits and hyphens, up to 40 characters"
+    },
+    "version": {
+      "title": "format version",
+      "type": "integer",
+      "const": 1,
+      "description": "Version of this spec format. Jarvis reads version 1.",
+      "x-allowed": "the number 1"
+    },
+    "description": {
+      "title": "description",
+      "type": "string",
+      "maxLength": 200,
+      "description": "One line shown in the Pipelines dialog.",
+      "x-allowed": "one line of text, at most 200 characters"
+    },
+    "arbiter": {
+      "title": "arbiter routing default (NEW)",
+      "type": "boolean",
+      "default": true,
+      "description": "Default for every step: true means the arbiter routes each finished step; false means Jarvis moves the item itself on a clean verified report, and partial or failed reports still go to the arbiter.",
+      "x-allowed": "true or false"
+    },
+    "source": {
+      "title": "item source",
+      "type": "object",
+      "description": "Where items come from.",
+      "x-allowed": "kind list with items or a file, kind agent, or kind counter",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "items"],
+          "properties": {
+            "kind": {
+              "title": "source kind",
+              "const": "list",
+              "description": "A fixed list of items, inline or read from a JSONL file.",
+              "x-allowed": "the word list"
+            },
+            "items": {
+              "title": "fixed items",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 500,
+              "description": "The items of the pipeline, inline.",
+              "x-allowed": "up to 500 items",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "title"],
+                "properties": {
+                  "id": {
+                    "title": "item id",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Unique id of the item in this pipeline.",
+                    "x-allowed": "text, 1 to 200 characters, unique in the list"
+                  },
+                  "title": {
+                    "title": "item title",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line naming the item.",
+                    "x-allowed": "text, 1 to 200 characters"
+                  },
+                  "link": {
+                    "title": "item link",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "description": "Optional URL of the item.",
+                    "x-allowed": "a URL, at most 2000 characters"
+                  },
+                  "payload": {
+                    "title": "item payload",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "description": "Optional free text the step prompts get as {{item.payload}}.",
+                    "x-allowed": "free text, at most 4000 characters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "file"],
+          "properties": {
+            "kind": {
+              "title": "source kind",
+              "const": "list",
+              "description": "A fixed list of items, inline or read from a JSONL file.",
+              "x-allowed": "the word list"
+            },
+            "file": {
+              "title": "items file",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^/[A-Za-z0-9_./-]+$",
+              "description": "Absolute path of a JSONL file with item objects, read at start and on reload. Items are tracked by id, so a reload starts each new id once and never restarts a known id.",
+              "x-allowed": "an absolute file path of a-z A-Z 0-9 _ . / - without .."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "agent", "prompt"],
+          "properties": {
+            "kind": {
+              "title": "source kind",
+              "const": "agent",
+              "description": "An intake agent fetches the next item whenever the pool has room.",
+              "x-allowed": "the word agent"
+            },
+            "agent": {
+              "title": "intake agent",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "description": "The agent that fetches the next item.",
+              "x-allowed": "an object with name, model and effort",
+              "properties": {
+                "name": {
+                  "title": "agent name",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60,
+                  "description": "Name of the intake agent.",
+                  "x-allowed": "an agent name"
+                },
+                "model": {
+                  "title": "model",
+                  "type": "string",
+                  "enum": ["haiku", "sonnet", "opus"],
+                  "description": "The model of the intake agent.",
+                  "x-allowed": "haiku, sonnet or opus"
+                },
+                "effort": {
+                  "title": "effort",
+                  "type": "string",
+                  "enum": ["low", "medium", "high", "xhigh", "max"],
+                  "description": "How hard the intake agent thinks.",
+                  "x-allowed": "low, medium, high, xhigh or max"
+                }
+              }
+            },
+            "prompt": {
+              "title": "intake prompt",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000,
+              "description": "Prompt for the intake agent. {{seen}} and {{goal}} are filled by Jarvis.",
+              "x-allowed": "text with {{seen}} and {{goal}} placeholders"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "title": "source kind",
+              "const": "counter",
+              "description": "One numbered item is taken whenever the pool has room, until the goal is reached.",
+              "x-allowed": "the word counter"
+            },
+            "title": {
+              "title": "counter title",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Title of the counter items. {{n}} is the number; the item id is <pipeline>-<n>.",
+              "x-allowed": "text with the {{n}} placeholder"
+            }
+          }
+        }
+      ]
+    },
+    "goal": {
+      "title": "goal",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["done"],
+      "description": "When the pipeline ends.",
+      "x-allowed": "an object with done",
+      "properties": {
+        "done": {
+          "title": "done target",
+          "anyOf": [{ "type": "integer", "minimum": 1 }, { "const": "all" }],
+          "description": "How many items must reach done before the pipeline ends. all ends when the source ends and the pool is empty; it needs a source that ends, not a counter.",
+          "x-allowed": "a whole number from 1 up, or \"all\""
+        }
+      }
+    },
+    "pool": {
+      "title": "pool",
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "How many items run at the same time. Initial value; the panel stepper can change it live, autoscale can too, and the effective value is shown everywhere.",
+      "x-allowed": "a whole number from 1 to limits.maxPool of pipelines.json"
+    },
+    "pool_autoscale": {
+      "title": "pool autoscale (NEW)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metrics"],
+      "description": "Scales the pool from the verdicts of metric collectors of this workspace. Worst verdict wins: ok grows the pool by 1 per interval, warn holds, bad drops it to min at once. A manual stepper change suspends autoscale; the panel can hand control back to auto.",
+      "x-allowed": "an object with metrics, every, min, max",
+      "properties": {
+        "metrics": {
+          "title": "metric collectors",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "description": "Metric collector names whose verdicts drive the scaling.",
+          "x-allowed": "up to 10 approved metric collector names"
+        },
+        "every": {
+          "title": "interval",
+          "type": "number",
+          "minimum": 60,
+          "maximum": 86400,
+          "default": 300,
+          "description": "Seconds between two scale decisions.",
+          "x-allowed": "a number of seconds from 60 to 86400"
+        },
+        "min": {
+          "title": "smallest pool",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "The pool never goes below this.",
+          "x-allowed": "a whole number from 1 up"
+        },
+        "max": {
+          "title": "largest pool",
+          "type": "integer",
+          "minimum": 1,
+          "default": 50,
+          "description": "The pool never goes above this. Default is limits.maxPool of pipelines.json.",
+          "x-allowed": "a whole number from 1 to limits.maxPool"
+        }
+      }
+    },
+    "branch": {
+      "title": "branch template",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "default": "hatari/{{item.slug}}",
+      "description": "Git branch per item on the project repo.",
+      "x-allowed": "a branch pattern starting with hatari/ and holding {{item.slug}}"
+    },
+    "base": {
+      "title": "base branch",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "default": "main",
+      "description": "Branch the item branches are cut from.",
+      "x-allowed": "a branch name"
+    },
+    "reports_dir": {
+      "title": "reports folder",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^/[A-Za-z0-9_./-]+$",
+      "description": "Absolute path of the folder for the reports of the step agents. Missing means the default folder.",
+      "x-allowed": "an absolute path of a-z A-Z 0-9 _ . / - without .."
+    },
+    "budget_usd": {
+      "title": "budget",
+      "type": "number",
+      "minimum": 0,
+      "description": "Pause the pipeline when the spend crosses this amount. Leave it out: the user sets it when starting.",
+      "x-allowed": "an amount in dollars"
+    },
+    "escalate": {
+      "title": "escalation rules",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When items wait for the user instead of moving on.",
+      "x-allowed": "an object with to, rules, same_failure and open_escalations",
+      "properties": {
+        "to": {
+          "title": "who answers (NEW)",
+          "type": "string",
+          "enum": ["arbiter", "user", "both"],
+          "default": "arbiter",
+          "description": "arbiter: today's behavior. user: the escalation appears in the Pipelines dialog and the user answers; the arbiter is not asked. both: both see it, the first answer wins.",
+          "x-allowed": "arbiter, user or both"
+        },
+        "rules": {
+          "title": "signature rules (NEW)",
+          "type": "array",
+          "maxItems": 20,
+          "description": "Routes one escalation by the SIGNATURE of the failed step report: the rules are checked in order and the first whose signature matches decides who answers that escalation. Without a match, or without a signature, `to` applies.",
+          "x-allowed": "a list of up to 20 objects with signature and to",
+          "items": { "$ref": "#/$defs/escalateRule" }
+        },
+        "same_failure": {
+          "title": "same failure count",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "The same failure signature on this many items pauses the source.",
+          "x-allowed": "a whole number from 1 up"
+        },
+        "open_escalations": {
+          "title": "open escalations cap",
+          "type": "integer",
+          "minimum": 1,
+          "default": 2,
+          "description": "No new items while this many wait for the user.",
+          "x-allowed": "a whole number from 1 up"
+        }
+      }
+    },
+    "start": {
+      "title": "start step",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+      "description": "Name of the first step. Cannot be a watch step.",
+      "x-allowed": "the name of one step"
+    },
+    "steps": {
+      "title": "steps",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 30,
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$" },
+      "description": "The steps of the pipeline: a map from step name to step. A name is not done, skip or escalate.",
+      "x-allowed": "up to 30 steps named with a-z 0-9 _ -, not starting with a hyphen, keyed by step name",
+      "additionalProperties": { "$ref": "#/$defs/step" }
+    },
+    "checks": {
+      "title": "checks",
+      "type": "object",
+      "maxProperties": 5,
+      "propertyNames": { "pattern": "^[a-z0-9-]{1,40}$" },
+      "description": "Live values of a status source as extra columns of the pipeline panel for every item in some steps. A check only displays: it never moves an item and never tells the arbiter.",
+      "x-allowed": "up to 5 checks named with a-z 0-9 -, keyed by check name",
+      "additionalProperties": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One step of the pipeline: an agent step does work, a watch step waits on an external status.",
+      "properties": {
+        "kind": {
+          "title": "step kind",
+          "type": "string",
+          "enum": ["agent", "watch"],
+          "default": "agent",
+          "description": "agent: an agent does the work. watch: the item waits for an external status.",
+          "x-allowed": "\"agent\" or \"watch\""
+        },
+        "arbiter": {
+          "title": "arbiter routing (NEW)",
+          "type": "boolean",
+          "description": "Overrides the pipeline default for this step. false: Jarvis moves the item itself on a clean verified report.",
+          "x-allowed": "true or false"
+        },
+        "agent": {
+          "title": "agent settings",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "description": "Who does the work of this step. Only with kind agent.",
+          "x-allowed": "an object with name, model, effort, reuse and serial",
+          "properties": {
+            "name": {
+              "title": "agent name",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60,
+              "description": "Name of the step agent.",
+              "x-allowed": "an agent name"
+            },
+            "model": {
+              "title": "model",
+              "type": "string",
+              "enum": ["haiku", "sonnet", "opus"],
+              "description": "The model of the step agent.",
+              "x-allowed": "haiku, sonnet or opus"
+            },
+            "effort": {
+              "title": "effort",
+              "type": "string",
+              "enum": ["low", "medium", "high", "xhigh", "max"],
+              "description": "How hard the step agent thinks.",
+              "x-allowed": "low, medium, high, xhigh or max"
+            },
+            "reuse": {
+              "title": "agent reuse",
+              "anyOf": [
+                { "type": "boolean" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "title": "items served",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100,
+                      "description": "Items one agent serves before it is replaced.",
+                      "x-allowed": "a whole number from 1 to 100"
+                    },
+                    "tokens": {
+                      "title": "context tokens",
+                      "type": "integer",
+                      "minimum": 1000,
+                      "description": "Context size at which the agent is replaced.",
+                      "x-allowed": "a whole number from 1000 up"
+                    },
+                    "usd": {
+                      "title": "spend",
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Spend of one agent at which it is replaced.",
+                      "x-allowed": "an amount in dollars"
+                    }
+                  }
+                }
+              ],
+              "description": "Keep the step agent warm between items. Only with workdir none; never on a review step.",
+              "x-allowed": "true, false, or an object with items, tokens, usd"
+            },
+            "serial": {
+              "title": "serial",
+              "type": "boolean",
+              "description": "Only one item at a time on this step, first in first out.",
+              "x-allowed": "true or false"
+            }
+          }
+        },
+        "prompt": {
+          "title": "prompt",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000,
+          "description": "Task text for the step agent. {{item.id}}, {{item.title}}, {{item.payload}}, {{item.link}}, {{goal}} and {{pid}} are filled. A prompt says what to verify and what to report, because the step ends with the agent's VERDICT.",
+          "x-allowed": "text with the item placeholders"
+        },
+        "system_prompt": {
+          "title": "system prompt",
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Static system prompt appended for this step. No placeholders.",
+          "x-allowed": "plain text"
+        },
+        "workdir": {
+          "title": "working folder",
+          "type": "string",
+          "enum": ["item", "none"],
+          "default": "item",
+          "description": "item: the item worktree on its own branch. none: no folder.",
+          "x-allowed": "\"item\" or \"none\""
+        },
+        "status_source": {
+          "title": "status source (watch only)",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Runner source name whose rows drive this watch step. Only the user approves a status source; pipeline_start refuses one that is not approved and enabled for the workspace.",
+          "x-allowed": "an approved runner source name, only with kind \"watch\""
+        },
+        "on": {
+          "title": "verdict routing",
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where the item goes for each verdict. A missing key means escalate.",
+          "x-allowed": "step names, done, skip or escalate",
+          "properties": {
+            "verified": {
+              "title": "on verified",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "description": "Where the item goes when the verdict is verified.",
+              "x-allowed": "a step name, done, skip or escalate"
+            },
+            "partial": {
+              "title": "on partial",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "description": "Where the item goes when the verdict is partial.",
+              "x-allowed": "a step name, done, skip or escalate"
+            },
+            "failed": {
+              "title": "on failed",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "description": "Where the item goes when the verdict is failed.",
+              "x-allowed": "a step name, done, skip or escalate"
+            }
+          }
+        },
+        "max_attempts": {
+          "title": "attempts",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 2,
+          "description": "How many times a partial or failed result may retry the step.",
+          "x-allowed": "a whole number from 1 to 20"
+        },
+        "on_exhausted": {
+          "title": "after attempts run out",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "default": "escalate",
+          "description": "Where the item goes when the attempts are used up. Not done: only the arbiter can finish an item by hand.",
+          "x-allowed": "escalate, skip or a step name; not done"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "id", "columns"],
+      "description": "One check: a periodic look at a status source for every item in some steps, shown as columns of the pipeline panel.",
+      "properties": {
+        "source": {
+          "title": "status source",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Runner source name that reports the check. Only a name: a spec never holds a command line.",
+          "x-allowed": "an approved runner source name"
+        },
+        "id": {
+          "title": "check id template",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Item id passed to the runner. {{item.id}}, {{item.slug}}, {{pid}} and {{ref}} are filled; with {{ref}} the check starts once the item has one. The id must pass the idPattern of the status source.",
+          "x-allowed": "a template with {{item.id}}, {{item.slug}}, {{pid}}, {{ref}}"
+        },
+        "every": {
+          "title": "interval",
+          "type": "string",
+          "pattern": "^(\\d{1,4}[sm]|1h)$",
+          "description": "Seconds between two checks of one item, like 30s, 5m or 1h.",
+          "x-allowed": "like 30s, 5m or 1h, from 15s to 1h"
+        },
+        "steps": {
+          "title": "steps shown",
+          "type": "array",
+          "maxItems": 30,
+          "items": { "type": "string" },
+          "description": "The check is active while an item is in one of these steps; default every step.",
+          "x-allowed": "step names"
+        },
+        "columns": {
+          "title": "panel columns",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "The extra columns this check adds to the pipeline panel.",
+          "x-allowed": "1 to 8 columns",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "label", "field"],
+            "properties": {
+              "key": {
+                "title": "column key",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,23}$",
+                "description": "Key of the column, unique in the check.",
+                "x-allowed": "lowercase letters, digits and underscores, starting with a letter, at most 24 characters"
+              },
+              "label": {
+                "title": "column label",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24,
+                "description": "The column header.",
+                "x-allowed": "text, 1 to 24 characters"
+              },
+              "field": {
+                "title": "field",
+                "type": "string",
+                "pattern": "^(state|detail|step|progress|costUsd|fields\\.[a-z][a-z0-9_]{0,23})$",
+                "description": "Which part of the check row is shown.",
+                "x-allowed": "state, detail, step, progress, costUsd or fields.<key>"
+              }
+            }
+          }
+        }
+      }
+    },
+    "escalateRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signature", "to"],
+      "description": "One escalation rule: an escalation whose SIGNATURE matches goes to `to` instead of the pipeline's `escalate.to`.",
+      "properties": {
+        "signature": {
+          "title": "signature pattern",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:.?*-]{1,80}$",
+          "description": "The failure class to match, with * and ? as wildcards: rate-limit, image-missing, 5xx*.",
+          "x-allowed": "1 to 80 characters of a-z A-Z 0-9 _ . : - and the wildcards * and ?"
+        },
+        "to": {
+          "title": "who answers",
+          "type": "string",
+          "enum": ["arbiter", "user", "both"],
+          "description": "Who answers an escalation with a matching signature.",
+          "x-allowed": "arbiter, user or both"
+        }
+      }
+    }
+  }
+}

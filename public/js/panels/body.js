@@ -3,6 +3,7 @@ import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad
 import { mpop, mpopClose } from './metrics-filter.js';
 import { panelHidden, panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
+import { pipelinesTick } from '../pipelines-dialog.js';
 import { ARBITER, runnerSrcList, panelMap, panelStatus, replaying, selected } from '../state.js';
 import { $, h, loadJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
@@ -69,10 +70,11 @@ function updateBlock(p, ui) {
   p.body.setAttribute('aria-label', title);
   const act = (action, args) => post('/panels/action', { panelId, action, ...args });
   const ctx = { panelId, colsId: cid, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => { p.sig = ''; renderPanels(); } };
-  const sum = kind.summary(data, status), meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', h('i', 'chev'), h('span', 'pn-title', title), sum && h('span', 'pn-sep', '·'), h('span', 'pn-sum', ...sumParts(sum)), !collapsed && meta && h('span', 'pn-meta', meta));
+  const sum = kind.summary(data, status), meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', ...(kind.open ? [] : [h('i', 'chev')]), h('span', 'pn-title', title), sum && h('span', 'pn-sep', '·'), h('span', 'pn-sum', ...sumParts(sum)), !collapsed && meta && h('span', 'pn-meta', meta));
   tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = kind.tip?.(data, sum) ?? sum;
+  const fold = () => { setPanelUi(panelId, { collapsed: !collapsed }); ctx.rerender(); };
   tog.setAttribute('aria-expanded', String(!collapsed)); tog.setAttribute('aria-controls', p.body.id);
-  tog.onclick = () => { setPanelUi(panelId, { collapsed: !collapsed }); ctx.rerender(); };
+  tog.onclick = fold;
   p.head.replaceChildren(tog, ...(kind.buttons?.(data, status, act, ctx) ?? []));
   p.body.replaceChildren();
   kind.render(p.body, data, status, act, ctx);
@@ -84,6 +86,7 @@ function updateBlock(p, ui) {
   p.body.scrollTop = top;
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();
   if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another runner source tab: the popover shows the old one
+  pipelinesTick(); // an open Pipelines dialog follows the panel data
   kind.after?.(p);
   p.body.parentNode.place?.();
 }
