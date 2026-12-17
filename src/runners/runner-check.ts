@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { formats } from '../formats.ts';
 import { buildArgv, buildEnv, cancelArgv, parseOutput, runRunner, type Row } from './runner-process.ts';
 import { getRunnersConfig } from './runners-config.ts';
-import { idOk, loadRunnerSource, type Locations, type RunnerLoaded, type RunnerManifest } from './runner-sources.ts';
+import { idOk, loadRunnerSource, type Locations, type RunnerManifest } from './runner-sources.ts';
 
 export type CheckReport = { ok: boolean; text: string };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -52,8 +52,7 @@ export async function runnerCheck(folder: string, ids: string[], loc?: Locations
   let ok = true;
   let l;
   try { l = loadRunnerSource(folder, { loc }); } catch (e) { return { ok: false, text: `FAIL ${(e as Error).message}` }; }
-  if (l.manifest.kind !== 'jobs') return { ok: false, text: `FAIL ${folder} holds a metric source (kind "metrics"), not a runner source` };
-  const m = (l as RunnerLoaded).manifest;
+  const m = l.manifest;
   out.push(`runner source ${m.name} (${m.description})`, `format version ${m.schema} (current ${formats().manifest.current})`, `folder ${l.folder}`, `hash ${l.sha256}`, `files ${l.files.map((f) => `${f.path} ${f.size}B`).join(', ')}`);
   const warnings = [...l.warnings];
   const badIds = ids.filter((i) => !idOk(m, i));

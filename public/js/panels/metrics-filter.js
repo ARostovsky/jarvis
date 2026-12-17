@@ -1,27 +1,51 @@
 import { WS } from '../state.js';
+import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
-import { dflt, hiddenCount, isOn, mkey, orderEmpty, readHiddenSrc, readOrder, readOver, shownSources, withOn, withoutOrder, withReset, withSrcHidden } from './metrics-model.js';
+import { dflt, hiddenCount, isOn, mkey, orderEmpty, shownSources, withOn, withoutOrder, withReset, withSrcHidden } from './metrics-model.js';
 
-// Which metrics a panel shows: the overrides against the script's defaults live per workspace in localStorage `jarvis.metrics.<workspace>.<panelId>` as { "<source>/<id>": true | false } (see metrics-model.js). Two entry points open the one popover (mirrors the pipeline's column popover in columns.js, with its own singleton): the dots button in the panel header (every source) and the "N of M shown" link of a card (that source only, placed beside the panel with a notch pointing at the link).
-const okey = (id) => `jarvis.metrics.${WS}.${id}`;
-export const ovRaw = (id) => { try { return localStorage.getItem(okey(id)) ?? ''; } catch { return ''; } };
-export const ovLoad = (id) => readOver(ovRaw(id));
-// Sources this workspace hides in the panel (`jarvis.metricsHidden.<workspace>`, a list of names).
-const hkey = (ws) => `jarvis.metricsHidden.${ws}`;
-export const hiddenRaw = (ws = WS) => { try { return localStorage.getItem(hkey(ws)) ?? ''; } catch { return ''; } };
-export const hiddenSrc = (ws = WS) => readHiddenSrc(hiddenRaw(ws));
-export const setSrcHidden = (name, hide, ws = WS) => { const n = withSrcHidden(hiddenSrc(ws), name, hide); try { n.length ? localStorage.setItem(hkey(ws), JSON.stringify(n)) : localStorage.removeItem(hkey(ws)); } catch {} };
-// The order of the cards and of the tiles in them (`jarvis.metricsOrder.<workspace>`, ids only, see readOrder).
-const rkey = (ws) => `jarvis.metricsOrder.${ws}`;
-export const orderRaw = (ws = WS) => { try { return localStorage.getItem(rkey(ws)) ?? ''; } catch { return ''; } };
-export const orderLoad = (ws = WS) => readOrder(orderRaw(ws));
-export const orderSave = (o, ws = WS) => { try { orderEmpty(o) ? localStorage.removeItem(rkey(ws)) : localStorage.setItem(rkey(ws), JSON.stringify(o)); } catch {} };
-// Group headers in the cards: one global preference, `jarvis.metricsGroups` = "1" shows them (off by default).
-const GKEY = 'jarvis.metricsGroups';
-export const groupsRaw = () => { try { return localStorage.getItem(GKEY) ?? ''; } catch { return ''; } };
-export const groupsOn = () => groupsRaw() === '1';
-export const setGroupsOn = (on) => { try { on ? localStorage.setItem(GKEY, '1') : localStorage.removeItem(GKEY); } catch {} };
-const ovSave = (id, o) => { try { Object.keys(o).length ? localStorage.setItem(okey(id), JSON.stringify(o)) : localStorage.removeItem(okey(id)); } catch {} };
+// Which metrics a panel shows: the layout lives on the server, one metrics-ui.json per workspace (the panel switch, hidden sources, the overrides against the script's defaults, the order, group headers, graphs; the server side is metric-collectors-ui.ts). The client keeps the config of the open workspace in memory and PATCHes it debounced: two open workspaces of one project do not see each other's changes live, a new one gets the latest at open. Two entry points open the one popover (mirrors the pipeline's column popover in columns.js, with its own singleton): the dots button in the panel header (every source) and the "N of M shown" link of a card (that source only, placed beside the panel with a notch pointing at the link).
+const DEFAULTS = { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true };
+let cfg = DEFAULTS, have = ''; // have: the workspace whose config `cfg` is, '' while its GET is in flight or has failed (the next render retries)
+let ver = 0, timer = 0, pending = null; // pending: { ws, ui } of a save the debounce has not sent; `ver` feeds the redraw signature
+export const metricsUi = () => (have !== WS && load(), cfg);
+export const metricsUiSig = () => `${ver}:${JSON.stringify(cfg)}`;
+const send = () => { timer = 0; const p = pending; pending = null; if (p) void fetch('/api/metric-collectors/ui', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), keepalive: true }); };
+addEventListener('pagehide', send); // a reload or a close must not drop a save still in the debounce; keepalive lets the request outlive the page
+function load() {
+  const ws = WS;
+  send(); // a pending save of the workspace just left must not land after its config was dropped
+  have = ws; cfg = DEFAULTS;
+  if (!ws) return;
+  fetch(`/api/metric-collectors/ui?ws=${encodeURIComponent(ws)}`)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((c) => { if (WS === ws) { cfg = { ...DEFAULTS, ...c }; ver++; ui.schedulePanels?.(); } })
+    .catch(() => { if (WS === ws) have = ''; }); // a failed load retries at the next render
+}
+// Every change saves at once; a burst (a drag, filter clicks) shares one PATCH. An edit that changes nothing (a refused drop, a reset of an empty order) sends nothing: the server writes only on a diff anyway.
+// shortcut: an edit before the GET of a just opened workspace resolves is sent as a patch on the defaults and overwrites the server file; the panel renders the defaults until the GET lands, so nothing is clickable that early.
+function edit(fn) {
+  metricsUi();
+  const was = JSON.stringify(cfg);
+  fn();
+  if (JSON.stringify(cfg) === was) return;
+  ver++; pending = { ws: have, ui: cfg };
+  clearTimeout(timer); timer = setTimeout(send, 300);
+}
+export const setPanelOn = (on) => edit(() => { cfg.panel = on; });
+// Sources this workspace hides in the panel: a list of names (not the visible ones, so a new source shows by default).
+export const hiddenSrc = () => metricsUi().hidden;
+export const setSrcHidden = (name, hide) => edit(() => { cfg.hidden = withSrcHidden(cfg.hidden, name, hide); });
+// What the user changed against the script's own defaults: { "<source>/<metric id>": true | false }.
+export const overOf = () => metricsUi().over;
+export const setOver = (o) => edit(() => { cfg.over = o; });
+// The order of the cards and of the tiles in them: { s: [source names], m: { "<source>": [metric ids] } }.
+export const orderLoad = () => metricsUi().order;
+export const orderSave = (o) => edit(() => { cfg.order = o; });
+// Group headers in the cards (off by default) and the sparklines (on by default).
+export const groupsOn = () => metricsUi().groups;
+export const setGroupsOn = (on) => edit(() => { cfg.groups = on; });
+export const graphsOn = () => metricsUi().graphs;
+export const setGraphs = (on) => edit(() => { cfg.graphs = on; });
 
 // id: panel id of the open popover, ctx: the panel's render context (rerender), sources: the latest panel data, sig: what the list shows now.
 export const mpop = { el: null, id: null, ctx: null, sources: [], sig: '' };
@@ -33,7 +57,7 @@ const items = (srcs) => srcs.flatMap((s) => s.metrics.map((m) => [s, m]));
 
 // The dots button of the panel header: a badge counts the hidden metrics (9+ above nine).
 export function mfButton(id, sources, ctx) {
-  const n = hiddenCount(sources, ovLoad(id));
+  const n = hiddenCount(sources, overOf());
   const b = h('button', `mf${n ? ' has' : ''}`, h('i'), Object.assign(h('b', '', n > 9 ? '9+' : String(n)), { hidden: !n }));
   b.type = 'button'; b.dataset.fk = 'mf'; b.title = 'Choose the metrics to show'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', 'mpop');
   b.setAttribute('aria-expanded', String(mpop.id === id)); b.setAttribute('aria-label', n ? `Metrics, ${n} hidden` : 'Metrics');
@@ -51,8 +75,8 @@ function build() {
   reset = h('button', 'rs', 'Reset to defaults'); reset.type = 'button'; reset.dataset.k = '@reset'; reset.title = 'Back to the metrics each script shows by default';
   resetOrd = h('button', 'rs', 'Reset order'); resetOrd.type = 'button'; resetOrd.dataset.k = '@order';
   resetOrd.onclick = () => { if (resetOrd.getAttribute('aria-disabled') !== 'true') { orderSave(withoutOrder(orderLoad())); mpop.ctx.rerender(); } };
-  showAll.onclick = () => commit(withOn(ovLoad(mpop.id), mpop.sources, items(mine()), true));
-  reset.onclick = () => { if (reset.getAttribute('aria-disabled') !== 'true') commit(withReset(ovLoad(mpop.id), mpop.sources, mine())); };
+  showAll.onclick = () => commit(withOn(overOf(), mpop.sources, items(mine()), true));
+  reset.onclick = () => { if (reset.getAttribute('aria-disabled') !== 'true') commit(withReset(overOf(), mpop.sources, mine())); };
   el.append(ttl, srch, lst, h('hr'), showAll, reset, resetOrd); document.body.append(el);
   el.addEventListener('keydown', (ev) => {
     const fs = [...el.querySelectorAll('input:not(:disabled), .rs')], i = fs.indexOf(document.activeElement);
@@ -66,7 +90,7 @@ function build() {
 }
 function commit(next) {
   if (!panelEl()?.isConnected) return mpopClose(false); // the panel is gone or hidden: `sources` are stale, save nothing
-  ovSave(mpop.id, next); mpop.ctx.rerender(); }
+  setOver(next); mpop.ctx.rerender(); }
 // aria-expanded of the dots button.
 function mark(id = mpop.id) {
   panelEl(id)?.querySelector('.mf')?.setAttribute('aria-expanded', String(!!mpop.id));
@@ -108,7 +132,7 @@ function secRow(g, n, ms, set, s) {
 }
 // Rebuilds the list only when what it shows changed (a poll redraw of the panel leaves the boxes alone, so a click is never lost), and puts the focus back on the same control.
 function fill() {
-  const { id } = mpop, over = ovLoad(id), q = srch.value.trim().toLowerCase(), srcs = mine();
+  const { id } = mpop, over = overOf(), q = srch.value.trim().toLowerCase(), srcs = mine();
   const spec = srcs.map((s) => {
     const srcHit = !q || s.name.toLowerCase().includes(q);
     const blocks = [...new Set(s.metrics.map((m) => m.group || ''))].map((g) => {
@@ -124,7 +148,7 @@ function fill() {
   if (sig === mpop.sig) return;
   mpop.sig = sig;
   const focus = mpop.el.contains(document.activeElement) ? document.activeElement.dataset.k : null, top = lst.scrollTop;
-  const set = (its, on) => commit(withOn(ovLoad(id), mpop.sources, its, on));
+  const set = (its, on) => commit(withOn(overOf(), mpop.sources, its, on));
   const rows = spec.flatMap(({ s, blocks }) => [
     h('h3', 'src', s.name, h('span', 'hint', `${s.metrics.filter((m) => isOn(s, m, over)).length} of ${s.metrics.length}`)),
     ...blocks.flatMap(({ g, ms }) => {

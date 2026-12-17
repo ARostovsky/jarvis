@@ -4,7 +4,7 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, tmp, uniq } from '../helpers.ts';
-import { writeRunnersConfig } from '../runners-config-file.ts';
+import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 import { block, specFile, tool } from './panel-support.ts';
 
 // Format versions: a server whose format table (JARVIS_FORMATS_FILE, tests only) says both formats are at version 2 and still reads version 1, so a version 1 file counts as older.
@@ -30,6 +30,7 @@ test.use({ baseURL: URL });
 test.beforeAll(async () => {
   writeFileSync(formatsFile, JSON.stringify({ spec: TABLE, manifest: TABLE }));
   writeRunnersConfig(data, runnerSources);
+  writeCollectorConfig(data, join(data, 'collector-sources'));
   server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FORMATS_FILE: formatsFile, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 });

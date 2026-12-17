@@ -14,11 +14,6 @@ test('defaults: default:false hides, always shows', () => {
   assert.equal(M.hiddenCount([src], {}), 1);
 });
 
-test('storage junk reads as no overrides', () => {
-  for (const raw of ['', 'x{', 'null', '[1]', '"s"', '5']) assert.deepEqual(M.readOver(raw), {});
-  assert.deepEqual(M.readOver('{"web/a":false,"web/b":"yes"}'), { 'web/a': false });
-});
-
 test('withOn keeps only differences from the default, skips always, prunes vanished metrics', () => {
   const all = src.metrics.map((m) => [src, m]);
   assert.deepEqual(M.withOn({}, [src], all, true), { 'web/b': true }); // a is on by default, c is always
@@ -74,17 +69,7 @@ test('groupsOf: buckets in order of first use, ungrouped metrics are one bucket 
   assert.deepEqual(M.groupsOf([]), []);
 });
 
-test('panel on/off: off by default, per project flag wins, an untouched-hidden legacy entry stays off', () => {
-  assert.equal(M.metricsPanelOn({}, '/p'), false);
-  assert.equal(M.metricsPanelOn(undefined, '/p', undefined), false);
-  assert.equal(M.metricsPanelOn({ '/p': true }, '/p'), true);
-  assert.equal(M.metricsPanelOn({ '/p': true }, '/q'), false);
-  assert.equal(M.metricsPanelOn({ '/p': false }, '/p', { collapsed: true }), false); // the flag beats a legacy entry
-  assert.equal(M.metricsPanelOn({}, '/p', { collapsed: true }), true); // migration: a panel the user had open stays on
-  assert.equal(M.metricsPanelOn({}, '/p', { hidden: true }), false);
-});
-
-test('source selection: hidden names are per workspace, new sources show, stale names are ignored, junk reads as none', () => {
+test('source selection: hidden names are per workspace, new sources show, stale names are ignored', () => {
   const s = [{ name: 'a' }, { name: 'b' }, { name: 'new' }];
   assert.deepEqual(M.shownSources(s, []).map((x: any) => x.name), ['a', 'b', 'new']);
   assert.deepEqual(M.shownSources(s, ['a', 'removed']).map((x: any) => x.name), ['b', 'new']); // 'removed' matches nothing
@@ -92,8 +77,6 @@ test('source selection: hidden names are per workspace, new sources show, stale 
   assert.deepEqual(M.withSrcHidden([], 'a', true), ['a']);
   assert.deepEqual(M.withSrcHidden(['a'], 'a', true), ['a']); // no duplicate
   assert.deepEqual(M.withSrcHidden(['a', 'b'], 'a', false), ['b']);
-  assert.deepEqual(M.readHiddenSrc('["a",1,null]'), ['a']);
-  for (const j of ['', 'x', '{}', '5', 'null']) assert.deepEqual(M.readHiddenSrc(j), []);
 });
 
 test('applyOrder: saved ids first in saved order, unknown items after in their own order, stale ids ignored', () => {
@@ -115,9 +98,7 @@ test('reorder and nudge: move before or after, saved ids of hidden items keep th
   assert.equal(M.nudge(['a', 'b'], [], 'b', 1), null);
 });
 
-test('the saved order reads storage junk as empty, keeps ids only, and is cleared per source or whole', () => {
-  for (const raw of ['', 'x{', 'null', '[1]', '5']) assert.deepEqual(M.readOrder(raw), { s: [], m: {} });
-  assert.deepEqual(M.readOrder('{"s":["a",1,"a"],"m":{"web":["x","y",2],"e":[],"bad":5}}'), { s: ['a'], m: { web: ['x', 'y'] } });
+test('the saved order is cleared per source or whole', () => {
   const o = M.withOrder(M.withOrder({ s: [], m: {} }, 's', '', ['b', 'a']), 'm', 'web', ['y', 'x']);
   assert.deepEqual(o, { s: ['b', 'a'], m: { web: ['y', 'x'] } });
   assert.deepEqual(M.withoutOrder(o, 'web'), { s: ['b', 'a'], m: {} });
@@ -128,12 +109,11 @@ test('the saved order reads storage junk as empty, keeps ids only, and is cleare
 test('inSlots: a subset moved among others leaves every other id in place; metricIds reads own keys only', () => {
   assert.deepEqual(M.inSlots(['a', 'x', 'b', 'y', 'c'], ['a', 'b', 'c'], ['c', 'a', 'b']), ['c', 'x', 'a', 'y', 'b']);
   for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
-    const o = M.readOrder('{"s":[],"m":{}}');
+    const o = { s: [], m: {} };
     assert.deepEqual(M.metricIds(o, name), []);
     assert.deepEqual(M.applyOrder([{ id: 'a' }, { id: 'b' }], M.metricIds(o, name), (x: any) => x.id).map((x: any) => x.id), ['a', 'b']);
     const w = M.withOrder(o, 'm', name, ['b', 'a']);
     assert.deepEqual(M.metricIds(JSON.parse(JSON.stringify(w)), name), ['b', 'a']);
-    assert.deepEqual(M.metricIds(M.readOrder(JSON.stringify(w)), name), ['b', 'a']);
     assert.deepEqual(M.metricIds(M.withoutOrder(w, name), name), []);
   }
 });

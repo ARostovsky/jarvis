@@ -35,3 +35,4 @@ export function jobsMessage(changes: Change[]): string {
 }
 
 // What the arbiter is told when the user approves a runner source.
+export const approvedNote = (name: string) => `[runner sources] The user approved runner source ${name}. It is ready: call list_runner_sources, then watch_runners for the jobs in flight, and record it in the notes.`;

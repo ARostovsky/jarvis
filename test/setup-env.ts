@@ -3,8 +3,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testRunnersConfig } from '../e2e/runners-config-file.ts';
+import { testCollectorConfig, testRunnersConfig } from '../e2e/runners-config-file.ts';
 import { resolveRunnersConfig, setRunnersConfig } from '../src/runners/runners-config.ts';
+import { resolveCollectorConfig, setCollectorConfig } from '../src/metric-collectors/metric-collectors-config.ts';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_')) delete process.env[k];
 Object.assign(process.env, {
@@ -17,3 +18,6 @@ Object.assign(process.env, {
 // The runners config of this process: low limits, no dispatch log lines (the log tests switch them on), and a runner sources folder (npm test creates it under its TMPDIR root; a file run directly gets a throwaway dir). A server a test spawns has its own data folder and gets a runners.json from writeRunnersConfig.
 const sourcesDir = process.env.TMPDIR ? join(process.env.TMPDIR, 'runner-sources') : mkdtempSync(join(tmpdir(), 'jarvis-runner-sources-'));
 setRunnersConfig(resolveRunnersConfig(testRunnersConfig(sourcesDir, { defaults: { queueTickS: 0.01 }, log: { dispatch: false } }), [], join(tmpdir(), 'jarvis-runners')));
+// The metric collectors config of this process: on, low limits, a collector sources folder of its own.
+const collectorDir = process.env.TMPDIR ? join(process.env.TMPDIR, 'collector-sources') : mkdtempSync(join(tmpdir(), 'jarvis-collector-sources-'));
+setCollectorConfig(resolveCollectorConfig(testCollectorConfig(collectorDir), []));

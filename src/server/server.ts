@@ -12,10 +12,12 @@ import { startGuard } from './tmpguard.ts';
 import { startTelegram } from '../telegram/telegram-autostart.ts';
 import { createIntent } from './create-intent.ts';
 import { initRunnersConfig } from '../runners/runners-config.ts';
+import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunners, cancelRunner, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, getMetricsUi, setMetricsUi, listRunners, cancelRunner, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
+initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // GETs that read local data (files, screenshots): a foreign page can embed them as <img>/<iframe> and learn from onload/size what exists. Only our own page may read them.
@@ -109,6 +111,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/delete': (b) => ws(b.ws).deleteAgent(String(b.id), b.dirty === 'commit' || b.dirty === 'discard' ? b.dirty : undefined),
   '/api/runner-sources/approve': (b) => approveRunnerSource(String(b.name), String(b.hash)),
   '/api/runner-sources/reject': (b) => rejectRunnerSource(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
+  '/api/metric-collectors/approve': (b) => approveMetricCollector(String(b.name), String(b.hash)),
+  '/api/metric-collectors/reject': (b) => rejectMetricCollector(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/runners/cancel': (b) => cancelRunner(b.ws, b.source, b.runnerId),
   '/panels/action': ({ ws: id, panelId, action, ...args }) => ws(id).panels.runAction(String(panelId), String(action), args),
   '/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
@@ -118,6 +122,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
 const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/runner-sources/enabled': (b) => setWorkspaceRunnerSources(String(b.ws), b.runnerSources),
   '/api/runner-sources/settings': (b) => setRunnerSourceSettings(b.name, b.queueTickS),
+  '/api/metric-collectors/enabled': (b) => setWorkspaceMetricCollectors(String(b.ws), b.metricCollectors),
+  '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
 };
 
@@ -159,6 +165,15 @@ createServer(async (req, res) => {
       const out = url.pathname === '/api/runner-sources' ? listRunnerSources() : url.pathname === '/api/runner-sources/details' ? getRunnerSourceDetails(url.searchParams.get('name') ?? '') : listRunnerSourceFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details')) {
+    try {
+      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors() : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+    } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/ui') {
+    // The layout of the workspace, seeded at its first open (see metric-collectors-ui.ts).
+    try { const out = JSON.stringify(getMetricsUi(url.searchParams.get('ws') ?? '')); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/runners') {
     try { const out = JSON.stringify(listRunners(url.searchParams.get('ws'))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
@@ -166,6 +181,12 @@ createServer(async (req, res) => {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try {
       const { type, data } = getRunnerSourceScreenshot(url.searchParams.get('name') ?? '');
+      res.writeHead(200, { 'content-type': type, 'content-length': data.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'no-cache' }).end(data);
+    } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/screenshot') {
+    if (!ownPage(req)) return void res.writeHead(404).end();
+    try {
+      const { type, data } = getMetricCollectorScreenshot(url.searchParams.get('name') ?? '');
       res.writeHead(200, { 'content-type': type, 'content-length': data.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'no-cache' }).end(data);
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/local-file') {

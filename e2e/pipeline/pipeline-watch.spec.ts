@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, events, say, tmp, uniq, post, patch, jobRows, panelsOf, jobsWorkspace, fakeRunnerSource, archivePolling, type Page } from '../helpers.ts';
-import { writeRunnersConfig } from '../runners-config-file.ts';
+import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 
 // Watch steps: an item waits on the external status of an id (its ref) in an approved status source; the arbiter, not the server, advances it after the line that carries the suggested verdict.
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -303,6 +303,7 @@ test.describe('restart', () => {
   let server: ChildProcess | undefined;
   const start = async () => {
     writeRunnersConfig(data, sources);
+    writeCollectorConfig(data, join(data, 'collector-sources'));
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };

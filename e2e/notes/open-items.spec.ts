@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFile
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchRunners, jobsBlock, archivePolling, panelsOf, type Page } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -222,6 +223,7 @@ test.describe('own server', () => {
   const data = tmp('oi-server');
   let server: ChildProcess | undefined;
   async function start(env: Record<string, string> = {}) {
+    writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), ...env }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }

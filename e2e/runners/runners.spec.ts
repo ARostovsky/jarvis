@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobRows, panelsOf, jobsBlock, jobRow, watchRunners, jobsWorkspace, archivePolling, type Page } from '../helpers.ts';
-import { writeRunnersConfig } from '../runners-config-file.ts';
+import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 
 const block = jobsBlock, row = jobRow, watch = watchRunners, setup = jobsWorkspace;
 const jobsMsgs = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'system' && e.text.startsWith('[runners]')).map((e) => e.text as string);
@@ -415,6 +415,7 @@ test.describe('restart', () => {
   let server: ChildProcess | undefined;
   async function start(runnerSources: string) {
     writeRunnersConfig(data, runnerSources);
+    writeCollectorConfig(data, join(data, 'collector-sources'));
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }

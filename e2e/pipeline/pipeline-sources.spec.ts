@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, events, say, tmp, uniq } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // Runs a tool through the fake SDK and returns its result text. A marker line ends the script.
 type Say = (...lines: string[]) => Promise<unknown>;
@@ -156,6 +157,7 @@ test.describe('restart', () => {
   const PORT = MAIN_PORT + 1300, URL = `http://127.0.0.1:${PORT}`, data = tmp('pipe-src-restart');
   let server: ChildProcess | undefined;
   const start = async () => {
+    writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };

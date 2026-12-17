@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import type { Locator } from '@playwright/test';
 import { test, expect, createWs, events, open, panelsOf, post, tmp, uniq, archivePolling, type Page } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
 // Pause, Resume and the pool stepper in the head of a pipeline panel: panel actions, no turn for the arbiter.
@@ -259,6 +260,7 @@ test.describe('restart', () => {
   const PORT = MAIN_PORT + 1500, URL = `http://127.0.0.1:${PORT}`, dir = tmp('pipe-ctl-restart');
   let server: ChildProcess | undefined;
   const start = async () => {
+    writeServerConfigs(dir); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: dir, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// jarvis [start|stop|restart|status|logs|voice-setup|runner-check|pipeline-check]: runs the server in the background and opens the UI.
+// jarvis [start|stop|restart|status|logs|voice-setup|runner-check|metric-collector-check|pipeline-check]: runs the server in the background and opens the UI.
 import { spawn, execFileSync } from 'node:child_process';
 import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -66,6 +66,14 @@ else if (cmd === 'runner-check') {
   const { ok, text } = await runnerCheck(folder, ids);
   console.log(text);
   process.exit(ok ? 0 : 1);
+} else if (cmd === 'metric-collector-check') {
+  // Validates a metric collector folder and runs it as the server would; needs no server. Exit 1 on any failure.
+  const [folder] = process.argv.slice(3);
+  if (!folder) { console.error('usage: jarvis metric-collector-check <folder>'); process.exit(2); }
+  const { metricCollectorCheck } = await import(join(ROOT, 'src', 'metric-collectors', 'metric-collector-check.ts'));
+  const { ok, text } = await metricCollectorCheck(folder);
+  console.log(text);
+  process.exit(ok ? 0 : 1);
 } else if (cmd === 'pipeline-check') {
   // Validates a pipeline spec with the parser `pipeline_start` uses; needs no server. Exit 0 valid, 1 invalid, 2 usage.
   const args = process.argv.slice(3), at = args.indexOf('--notes'), notes = at < 0 ? undefined : args[at + 1];
@@ -75,4 +83,4 @@ else if (cmd === 'runner-check') {
   const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), notes && resolve(notes));
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|pipeline-check <file|name> [--notes <dir>]]');
+} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|metric-collector-check <folder>|pipeline-check <file|name> [--notes <dir>]]');

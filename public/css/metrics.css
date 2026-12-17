@@ -1,4 +1,4 @@
-/* Metrics panel: one card per metric source, rows of label | sparkline | value. The jobs row language (.jr) with a state edge on the left. */
+/* Metrics panel: one card per metric collector, rows of label | sparkline | value. The jobs row language (.jr) with a state edge on the left. */
 .sc-stale {
   color: var(--amber);
 }
