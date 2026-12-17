@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, tmp, uniq } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // Changing the default connection or a connection's address restarts the sessions of every workspace that follows it. That would stop the agents of other specs on the shared server, so these tests have their own server.
 const PORT = MAIN_PORT + 1200;
@@ -11,6 +12,7 @@ const URL = `http://127.0.0.1:${PORT}`;
 const KEY = 'sk-e2e-default-0123456789abcd';
 let server: ChildProcess | undefined;
 const data = tmp('conn-data'), config = tmp('conn-config');
+writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
 const file = join(config, 'jarvis', 'connections.json');
 test.describe.configure({ mode: 'serial' });
 test.use({ baseURL: URL });

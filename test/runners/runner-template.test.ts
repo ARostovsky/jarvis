@@ -54,7 +54,6 @@ test('every manifest under templates/runner-source passes schema 1 and loads as 
   for (const f of folders) {
     assert.deepEqual(validateAgainst('manifest', JSON.parse(readFileSync(join(f, 'manifest.json'), 'utf8')), 'manifest.json'), [], f);
     const l = loadRunnerSource(f);
-    if (l.manifest.kind !== 'jobs') throw new Error(`expected a runner source: ${f}`);
     assert.equal(l.manifest.mode, 'oneshot', f);
     assert.deepEqual(l.manifest.args.filter((a) => a.includes('{id}')).length, 1, f);
   }

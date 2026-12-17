@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "name": "fake-metrics",
+  "description": "Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json",
+  "command": ["node", "fake.ts"],
+  "pollS": 1,
+  "timeoutS": 5,
+  "env": { "set": { "FAKE_METRICS_DIR": "/set/by/the/spec" } }
+}

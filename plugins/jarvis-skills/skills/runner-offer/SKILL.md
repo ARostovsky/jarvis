@@ -5,8 +5,6 @@ description: Offer the user a runner source for a long job that someone keeps ch
 
 # Offer a runner source
 
-The same steps offer a metric source, when the thing people keep checking is a set of numbers or a verdict about one system with no jobs to track (load, queue depth, hit rate): ask "Shall I build a metric source for it? Then it shows in the Metrics panel with graphs.", record the kind (job or metric) on the line, and in step 6 name the template `templates/metric-source/SKILL.md` from your prompt instead.
-
 The notes folder is the path named in your prompt. Never offer during an urgent task or in the same message as a failure report.
 
 1. Read `<notes>/runners.md` first.

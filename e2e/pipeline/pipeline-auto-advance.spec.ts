@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, tmp, uniq } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // auto_advance: a clean verified report of step a moves the item to step b without a turn of the arbiter; a failed gate or a truncated report goes to the arbiter. Own server: the gate comes from JARVIS_VERIFY_GATE, per project repo.
 const PORT = MAIN_PORT + 1700, URL = `http://127.0.0.1:${PORT}`;
@@ -18,6 +19,7 @@ let server: ChildProcess;
 test.beforeAll(async () => {
   // The gate fails while the flag file exists; it only runs for a turn that changed the worktree.
   const gate = Object.fromEntries(Object.values(repos).map((r) => [r, `test ! -e ${flag}`]));
+  writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
   server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_VERIFY_GATE: JSON.stringify(gate), JARVIS_TELEGRAM: '0' }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 });

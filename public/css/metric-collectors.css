@@ -1,0 +1,66 @@
+/* The metric collectors dialog: the list rules of runners.css with the collector ids, plus the proposal rows. */
+#collectorList small,
+#collectorList .proposal small {
+  display: block;
+  opacity: .7;
+}
+#collectors {
+  min-width: min(480px, 94vw);
+}
+#collectorList > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: var(--rule);
+}
+#collectorList pre {
+  flex: 1 1 100%;
+  order: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* the files view takes its own line under the row; as a plain flex item its text width squeezed the name and status to zero */
+#collectorList .pi {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+#collectorList small {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#collectorList .pthumb {
+  width: 64px;
+  height: 40px;
+  object-fit: cover;
+  border: var(--rule);
+  flex: none;
+}
+#collectorList label {
+  cursor: pointer;
+}
+#collectorList input[type='checkbox'] {
+  width: auto;
+  flex: none;
+  accent-color: var(--cyan);
+  padding: 0;
+  margin-right: 8px;
+}
+#collectorList .proposal {
+  display: block;
+}
+#collectorList .proposal .pi {
+  display: block;
+}
+#collectorList .proposal .warn {
+  color: var(--red);
+}
+#collectorList .proposal pre {
+  max-height: 30vh;
+  overflow: auto;
+}
+#collectorList .proposal input {
+  display: block;
+  margin: 6px 0;
+}

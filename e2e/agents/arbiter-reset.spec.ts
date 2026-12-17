@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, open, post, uniq, tmp, say, events, type Page } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // Default bounds: soft 150k, hard 200k, each at most 60% of the window. The fake reports a 200k window until `window` says otherwise,
 // so a first turn widens it to 1M and waits for the server to know. The reset acts one quiet second after a result.
@@ -155,6 +156,7 @@ test('a second reset happens after real growth, not at once; a session that star
 });
 
 async function startServer(page: Page, port: number, data: string, env: Record<string, string>) {
+  writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
   const url = `http://127.0.0.1:${port}`;
   const server: ChildProcess = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), ...env }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${url}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);

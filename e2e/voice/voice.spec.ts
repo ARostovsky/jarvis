@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, uniq, tmp, tab, type Page } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // Voice is off on the shared server (the default), so the "on" cases run against servers of their own with the stub sidecar and the stub capture command (no PipeWire, no browser microphone).
 const PORT = MAIN_PORT + 1000;
@@ -15,10 +16,14 @@ const rpc = (base: string, path: string, body: object = {}, origin = base, type 
   fetch(`${base}${path}`, { method: 'POST', headers: { ...(origin ? { origin } : {}), 'content-type': type }, body: JSON.stringify(body) });
 const startId = async (base: string) => { const r = await rpc(base, '/voice/start'); expect(r.status).toBe(200); return (await r.json()).id as string; };
 const levelOf = async (base: string, id: string) => (await (await rpc(base, '/voice/level', { id })).json()) as { recording: boolean; level: number };
-const start = (port: number, extra: object) => spawn(process.execPath, ['src/server/server.ts'], {
-  env: { ...process.env, PORT: String(port), XDG_DATA_HOME: tmp('voice'), JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')}`, ...extra },
+const start = (port: number, extra: object) => {
+  const data = tmp('voice');
+  writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
+  return spawn(process.execPath, ['src/server/server.ts'], {
+  env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')}`, ...extra },
   stdio: 'ignore',
 });
+};
 
 test.describe('voice on (autosend off)', () => {
   test.beforeAll(async () => {
@@ -402,8 +407,9 @@ test.describe('voice whose capture command fails', () => {
 
 test.describe('voice without pw-record', () => {
   test('voice stays off and the log has one clear line', async () => {
-    const P = MAIN_PORT + 1003;
-    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: tmp('nopw'), JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    const P = MAIN_PORT + 1003, nopw = tmp('nopw');
+    writeServerConfigs(nopw); // no config-created lines: the test asserts on the whole log
+    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: nopw, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record' }, stdio: ['ignore', 'ignore', 'pipe'] });
     let log = '';
     srv.stderr!.on('data', (d) => { log += d; });
     try {
@@ -421,6 +427,7 @@ test.describe('voice autosend', () => {
   const dir = tmp('voicesend');
   let srv: ChildProcess;
   test.beforeAll(async () => {
+    writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
     srv = start(P, { XDG_DATA_HOME: dir });
     await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
@@ -604,6 +611,7 @@ test.describe('voice autosend guard', () => {
   const dir = tmp('voiceguard');
   let srv: ChildProcess;
   test.beforeAll(async () => {
+    writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
     srv = start(P, { XDG_DATA_HOME: dir });
     await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });

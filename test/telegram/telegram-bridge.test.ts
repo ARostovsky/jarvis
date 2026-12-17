@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, mkdtempSync, symlinkSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { writeRunnersConfig } from '../../e2e/runners-config-file.ts';
+import { writeCollectorConfig, writeRunnersConfig } from '../../e2e/runners-config-file.ts';
 import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../../src/telegram/telegram-bridge.ts';
 
 const TOKEN = '123456:FAKE-token_for-tests';
@@ -417,6 +417,7 @@ test('real server with the fake SDK: the arbiter text of a workspace arrives in 
   const probe = createServer(); const port = await listen(probe); probe.close();
   const data = mkdtempSync(join(tmp, 'data-'));
   writeRunnersConfig(data, join(data, 'providers'));
+  writeCollectorConfig(data, join(data, 'collector-sources'));
   const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_PLAYWRIGHT: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' }, stdio: 'ignore' });
   extras.push(() => server.kill());
   const origin = `http://127.0.0.1:${port}`;

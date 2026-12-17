@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { writeRunnersConfig } from '../../e2e/runners-config-file.ts';
+import { writeCollectorConfig, writeRunnersConfig } from '../../e2e/runners-config-file.ts';
 
 const probe = createServer();
 const port = await new Promise<number>((r) => probe.listen(0, '127.0.0.1', () => r((probe.address() as any).port)));
@@ -13,6 +13,7 @@ probe.close();
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-tmp-test-routes-'));
 Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_PLAYWRIGHT: '0', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', });
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'runner-sources'));
+writeCollectorConfig(join(tmp, 'data'), join(tmp, 'collector-sources'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
 delete process.env.JARVIS_VOICE;
 const { addWorkspace, approveRunnerSource } = await import('../../src/agents/agents.ts');

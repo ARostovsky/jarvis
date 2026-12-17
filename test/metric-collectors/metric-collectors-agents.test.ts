@@ -1,0 +1,105 @@
+// Metric collectors wiring in agents.ts: prompt, arbiter-only tools, approval note, panel from the sink, allow list resync. Fake SDK and a fake metric collector, no API.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { testCollectorConfig, testRunnersConfig } from '../../e2e/runners-config-file.ts';
+import { resolveRunnersConfig, setRunnersConfig } from '../../src/runners/runners-config.ts';
+import { getCollectorConfig, resolveCollectorConfig, setCollectorConfig } from '../../src/metric-collectors/metric-collectors-config.ts';
+
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-collectors-agents-test-')));
+process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
+process.env.XDG_CONFIG_HOME = join(tmp, 'config');
+setRunnersConfig(resolveRunnersConfig(testRunnersConfig(join(tmp, 'runner-sources')), [], join(tmp, 'data')));
+setCollectorConfig(resolveCollectorConfig(testCollectorConfig(join(tmp, 'config', 'jarvis', 'metric-collectors')), [])); // the metric collectors folder comes from the config
+process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
+process.env.JARVIS_PLAYWRIGHT = '0';
+const { addWorkspace, ARBITER, approveMetricCollector, setWorkspaceMetricCollectors } = await import('../../src/agents/agents.ts');
+const { REPO_ROOT } = await import('../../src/runners/runners-wiring.ts');
+
+const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const until = async (f: () => boolean, n = 200) => { for (let i = 0; i < n && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
+const settled = (id: string, before: number) => until(() => log(id).slice(before).some((e) => e.type === 'result' && e.agentId === ARBITER));
+const notes = join(tmp, 'notes');
+const collectorsOff = () => { const on = getCollectorConfig(); setCollectorConfig({ ...on, enabled: false }); return () => setCollectorConfig(on); };
+
+const ctl = join(tmp, 'ctl.json');
+const draft = (name: string) => {
+  const d = join(tmp, 'drafts', name);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name, description: 'fake metrics', command: [process.execPath, 'run.mjs'], pollS: 1, env: { set: { CTL: ctl } } }));
+  writeFileSync(join(d, 'run.mjs'), `import {readFileSync} from 'node:fs';console.log(readFileSync(process.env.CTL,'utf8'));\n`);
+  return d;
+};
+writeFileSync(ctl, JSON.stringify({ schema: 1, metrics: [{ id: 'q', label: 'Queue', group: 'Load', value: 4, unit: 'req' }, { id: 'v', label: 'Verdict', value: 'ok', state: 'ok' }] }));
+
+test('the arbiter prompt carries the metric collectors paragraph; the template path needs a notes folder', () => {
+  const w = addWorkspace('mprompt', undefined, {}, notes), bare = addWorkspace('mprompt bare');
+  const p = w.arbiterPrompt(), b = bare.arbiterPrompt();
+  for (const s of ['list_metric_collectors', 'metric_collector_status', 'Offer to build a metric collector', join(REPO_ROOT, 'templates', 'metric-collector', 'SKILL.md')]) assert.ok(p.includes(s), s);
+  assert.ok(existsSync(join(REPO_ROOT, 'templates', 'metric-collector', 'SKILL.md')));
+  assert.ok(b.includes('metric_collector_status') && !b.includes('metric-collector/SKILL.md'));
+  const restore = collectorsOff();
+  try { assert.ok(!w.arbiterPrompt().includes('metric_collector_status')); } finally { restore(); }
+});
+
+test('only the arbiter gets the metric collector tools, and not with the feature off', async () => {
+  const w = addWorkspace('mtools', undefined, {}, notes), id = w.meta.id;
+  let n = log(id).length;
+  w.tellArbiter('option allowedTools');
+  await settled(id, n);
+  const arb = log(id).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text).join('\n');
+  for (const t of ['list_metric_collectors', 'metric_collector_status']) assert.ok(arb.includes(`mcp__jarvis__${t}`), t);
+  w.tellArbiter('tool mcp__jarvis__spawn_agent {"name":"lead","task":"option allowedTools","lead":true}\nresult');
+  await until(() => log(id).some((e) => e.type === 'text' && e.agentId !== ARBITER && /allowedTools=/.test(e.text)));
+  const sub = log(id).find((e) => e.type === 'text' && e.agentId !== ARBITER && /allowedTools=/.test(e.text)).text;
+  for (const t of ['list_metric_collectors', 'metric_collector_status']) assert.ok(!sub.includes(t), t);
+  const restore = collectorsOff(); // a new session reads it
+  try {
+    const off = addWorkspace('mtools off', undefined, {}, notes);
+    n = log(off.meta.id).length;
+    off.tellArbiter('option allowedTools');
+    await settled(off.meta.id, n);
+    const txt = log(off.meta.id).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text).join('\n');
+    // the collectors config is their own off-switch: the runner tools stay, the collector tools go (board_post is always there)
+    assert.ok(txt.includes('mcp__jarvis__board_post') && txt.includes('mcp__jarvis__watch_runners') && !txt.includes('metric_collector_status'));
+  } finally { restore(); }
+});
+
+test('a metric collector: propose, approve (note), panel from the sink, tools, allow list resync, no panel event in the log', async () => {
+  const w = addWorkspace('mflow', undefined, {}, notes), id = w.meta.id;
+  const call = async (name: string, input: object) => {
+    const n = log(id).length;
+    w.tellArbiter(`tool mcp__jarvis__${name} ${JSON.stringify(input)}\nresult`);
+    await settled(id, n);
+    return log(id).slice(n).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string).join('\n');
+  };
+  assert.match(await call('list_metric_collectors', {}), /no approved metric collector is enabled/);
+  assert.match(await call('propose_metric_collector', { name: 'fakem', dir: draft('fakem'), report: 'metric-collector-check OK' }), /approval card is waiting/);
+  const before = log(id).length;
+  approveMetricCollector('fakem', w.proposals().at(-1).hash);
+  await settled(id, before);
+  const note = log(id).slice(before).find((e) => e.type === 'routed' && /approved metric collector fakem/.test(e.text));
+  assert.ok(note && /Metrics panel/.test(note.text) && !/watch_runners/.test(note.text));
+  // the sink polls it and builds the panel; the panel is never written to the log
+  await until(() => w.panels.panels().some((p) => p.panelId === 'metrics'));
+  const panel = () => w.panels.panels().find((p) => p.panelId === 'metrics') as any;
+  assert.equal(panel().data.sources[0].name, 'fakem');
+  assert.equal(panel().data.sources[0].state, 'ok');
+  assert.deepEqual(panel().data.sources[0].metrics.map((m: any) => m.id), ['q', 'v']);
+  assert.equal(log(id).filter((e) => e.type === 'panel' && e.panelId === 'metrics').length, 0);
+  assert.ok(existsSync(join(tmp, 'data', 'jarvis', 'metric-collector-samples.jsonl')));
+  // the tools: the collector is listed by list_metric_collectors; metric_collector_status reads memory
+  const listed = JSON.parse(await call('list_metric_collectors', {}));
+  assert.deepEqual([listed.length, listed[0].name, listed[0].pollS], [1, 'fakem', 1]);
+  const st = JSON.parse(await call('metric_collector_status', { name: 'fakem' }));
+  assert.deepEqual([st.source, st.state, st.metrics.map((m: any) => [m.id, m.value, m.unit])], ['fakem', 'ok', [['q', 4, 'req'], ['v', 'ok', undefined]]]);
+  // the allow list: another collector only, the panel goes; empty list = all approved, it comes back
+  setWorkspaceMetricCollectors(id, ['other']);
+  await until(() => !panel());
+  assert.match(await call('list_metric_collectors', {}), /no approved metric collector is enabled/);
+  setWorkspaceMetricCollectors(id, []);
+  await until(() => !!panel());
+  assert.equal(panel().data.sources[0].name, 'fakem');
+});

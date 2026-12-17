@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { runnerIdOf } from '../../src/runners/runner-process.ts';
 import { test, expect, tmp, uniq } from '../helpers.ts';
-import { testRunnersConfig } from '../runners-config-file.ts';
+import { testRunnersConfig, writeCollectorConfig } from '../runners-config-file.ts';
 
 const PORT = MAIN_PORT + 1901, URL = `http://127.0.0.1:${PORT}`, ORIGIN = URL;
 test.describe.configure({ mode: 'serial' });
@@ -36,6 +36,7 @@ for (const policy of ['kill_on_stop', 'survive'] as const) {
     const data = tmp(`daemon-${policy}`), sources = join(data, 'sources'), jobs = tmp('daemon-jobs'), name = uniq('dm');
     mkdirSync(join(data, 'jarvis'), { recursive: true });
     writeFileSync(join(data, 'jarvis', 'runners.json'), JSON.stringify(testRunnersConfig(sources, { limits: { killGraceS: 2 } })));
+    writeCollectorConfig(data, join(data, 'collector-sources')); // without it the server creates metric-collectors.json from the template, which points at the real home
     const dir = join(sources, name);
     cpSync(join(import.meta.dirname, '..', 'fake-runner-source'), dir, { recursive: true });
     const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));

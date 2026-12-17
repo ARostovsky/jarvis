@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:metric-collectors-config:1",
+  "title": "Jarvis metric collectors config ($XDG_DATA_HOME/jarvis/metric-collectors.json)",
+  "description": "All settings of the metric collectors feature. Read once when the Jarvis server starts; restart Jarvis after editing. Must-have settings stop the server when missing or invalid; any other invalid setting prints a warning and its default is used.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "enabled", "paths", "limits"],
+  "properties": {
+    "version": { "title": "config version", "type": "integer", "const": 1, "x-required-group": "must-have", "description": "Version of this file format. Jarvis reads version 1.", "x-allowed": "the number 1" },
+    "enabled": { "title": "metric collectors on", "type": "boolean", "x-required-group": "must-have", "description": "Turns the whole feature on or off. Off: no collector is started, the collector tools are not given to the arbiter, the Metrics panel is empty.", "x-allowed": "true or false" },
+    "paths": { "title": "paths", "type": "object", "additionalProperties": false, "required": ["sourcesDir"], "x-required-group": "must-have", "description": "Folders the feature uses.", "x-allowed": "an object with sourcesDir",
+      "properties": {
+        "sourcesDir": { "title": "collector sources folder", "type": "string", "minLength": 1, "x-required-group": "must-have", "description": "Folder with the installed metric collectors, one subfolder per collector. Must be outside notes folders, project folders and the Jarvis data folder. A leading ~ means your home folder.", "x-allowed": "an absolute path or a path starting with ~/" }
+      } },
+    "limits": { "title": "limits", "type": "object", "additionalProperties": false, "required": ["maxConcurrent"], "x-required-group": "must-have", "description": "Hard bounds. Values from manifests are clamped to them.", "x-allowed": "an object with maxConcurrent and optional bounds",
+      "properties": {
+        "maxConcurrent": { "title": "process cap", "type": "integer", "minimum": 1, "maximum": 16, "x-required-group": "must-have", "description": "How many collector programs may run at the same time.", "x-allowed": "a whole number from 1 to 16" },
+        "minPollS": { "title": "shortest tick", "type": "number", "minimum": 1, "maximum": 3600, "default": 15, "description": "Lower bound for a collector tick in seconds. Tests set it low.", "x-allowed": "a number of seconds from 1 to 3600" },
+        "maxPollS": { "title": "longest tick", "type": "number", "minimum": 1, "maximum": 86400, "default": 3600, "description": "Upper bound for a collector tick in seconds.", "x-allowed": "a number of seconds from 1 to 86400" },
+        "minTimeoutS": { "title": "shortest timeout", "type": "number", "minimum": 1, "maximum": 300, "default": 5, "description": "Lower bound for a manifest timeout in seconds.", "x-allowed": "a number of seconds from 1 to 300" },
+        "maxTimeoutS": { "title": "longest timeout", "type": "number", "minimum": 1, "maximum": 3600, "default": 300, "description": "Upper bound for a manifest timeout in seconds.", "x-allowed": "a number of seconds from 1 to 3600" },
+        "maxRows": { "title": "rows per run", "type": "integer", "minimum": 1, "maximum": 1000, "default": 200, "description": "Most metric rows one run may return; more fails the run.", "x-allowed": "a whole number from 1 to 1000" },
+        "retentionHours": { "title": "history length", "type": "number", "minimum": 1, "maximum": 720, "default": 24, "description": "How long sample values are kept for the sparklines.", "x-allowed": "a number of hours from 1 to 720" }
+      } },
+    "defaults": { "title": "defaults", "type": "object", "additionalProperties": false, "description": "Values used when a manifest leaves a setting out.", "x-allowed": "an object with pollS and timeoutS",
+      "properties": {
+        "pollS": { "title": "default tick", "type": "number", "minimum": 1, "maximum": 86400, "default": 60, "description": "Seconds between two runs when the manifest has no pollS.", "x-allowed": "a number of seconds from limits.minPollS to limits.maxPollS" },
+        "timeoutS": { "title": "default timeout", "type": "number", "minimum": 1, "maximum": 3600, "default": 20, "description": "Timeout in seconds when the manifest has no timeoutS.", "x-allowed": "a number of seconds from limits.minTimeoutS to limits.maxTimeoutS" }
+      } }
+  }
+}

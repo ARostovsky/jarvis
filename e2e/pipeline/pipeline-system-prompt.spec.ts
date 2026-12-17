@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, events, say, tmp, uniq, open, archivePolling, type Page } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // A step system_prompt: appended to the step agent's system prompt, never sent in a message, and a reused agent keeps it.
 const TEXT = 'You review one item. Be terse.';
@@ -81,6 +82,7 @@ test.describe('restart', () => {
   const data = tmp('pipesp-restart');
   let server: ChildProcess | undefined;
   const start = async () => {
+    writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };

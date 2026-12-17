@@ -1,4 +1,4 @@
-// A runners.json for tests: low limits (a spec polls every second) and the runner sources folder of the test. Plain node, no Playwright import: test/setup-env.ts uses it too.
+// Test config files: runners.json and metric-collectors.json, both with low limits (a spec polls every second) and the sources folder of the test. Plain node, no Playwright import: test/setup-env.ts uses it too.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -14,4 +14,23 @@ export function writeRunnersConfig(dataHome: string, sourcesDir: string, over: O
   const dir = join(dataHome, 'jarvis');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'runners.json'), JSON.stringify(testRunnersConfig(sourcesDir, over), null, 2));
+}
+
+export const testCollectorConfig = (sourcesDir: string, over: Over = {}) => ({
+  version: 1, enabled: true, paths: { sourcesDir },
+  ...over,
+  limits: { maxConcurrent: 4, minPollS: 1, minTimeoutS: 1, ...over.limits },
+});
+// Writes <dataHome>/jarvis/metric-collectors.json.
+export function writeCollectorConfig(dataHome: string, sourcesDir: string, over: Over = {}) {
+  const dir = join(dataHome, 'jarvis');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'metric-collectors.json'), JSON.stringify(testCollectorConfig(sourcesDir, over), null, 2));
+}
+
+// Both configs of a server a spec spawns with its own data dir: without them the server creates them from the
+// templates, whose paths.sourcesDir points at the real home. The sources folders stay empty; these specs use no sources.
+export function writeServerConfigs(dataHome: string) {
+  writeRunnersConfig(dataHome, join(dataHome, 'runner-sources'));
+  writeCollectorConfig(dataHome, join(dataHome, 'collector-sources'));
 }

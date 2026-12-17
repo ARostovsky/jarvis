@@ -27,6 +27,7 @@
 <link rel="stylesheet" href="/css/metrics.css">
 <link rel="stylesheet" href="/css/metrics-filter.css">
 <link rel="stylesheet" href="/css/runners.css">
+<link rel="stylesheet" href="/css/metric-collectors.css">
 <link rel="stylesheet" href="/css/connections.css">
 <link rel="stylesheet" href="/css/pins.css">
 </head>
@@ -117,6 +118,14 @@
   <div class="dlg-body">
   <div id="runnerList" class="dlg-list"></div>
   <form method="dialog"><button id="runnerSave" value="ok" hidden>SAVE</button></form>
+  </div>
+</dialog>
+
+<dialog id="collectors" class="dlg">
+  <div class="dlg-head"><h3 id="collectorTitle" class="dlg-title">Metric collectors</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body">
+  <div id="collectorList" class="dlg-list"></div>
+  <form method="dialog"><button id="collectorSave" value="ok" hidden>SAVE</button></form>
   </div>
 </dialog>
 

@@ -57,7 +57,7 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 
 - [docs/HARNESS.md](docs/HARNESS.md): agent turn and spend limits, verdict parsing and an optional gate.
 - [docs/RUNNERS.md](docs/RUNNERS.md): runner source contract, with a [skill](templates/runner-source/SKILL.md) and [examples](templates/runner-source/examples/README.md).
-- [docs/METRIC-SOURCES.md](docs/METRIC-SOURCES.md): metric source contract (numbers and verdicts with 24 h history), with a [skill](templates/metric-source/SKILL.md) and an [example](templates/metric-source/examples/README.md).
+- [docs/METRIC-COLLECTORS.md](docs/METRIC-COLLECTORS.md): metric collector contract (numbers and verdicts with 24 h history), with a [skill](templates/metric-collector/SKILL.md) and an [example](templates/metric-collector/examples/README.md).
 - [docs/NOTES.md](docs/NOTES.md): notes folder and open items.
 - [docs/PIPELINES.md](docs/PIPELINES.md): pipelines.
 - [docs/TELEGRAM.md](docs/TELEGRAM.md): Telegram bridge.

@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, uniq, tmp } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 
 // A restart needs a server of its own: the shared one must keep running for the other specs.
 const PORT = MAIN_PORT + 1000;
 const URL = `http://127.0.0.1:${PORT}`;
 const data = tmp('resume');
+writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
 let server: ChildProcess | undefined;
 
 async function start() {

@@ -2,10 +2,12 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DATA_HOME, ORIGIN, RUNNER_SOURCES_DIR } from '../playwright.config.ts';
+import { CONFIG_HOME, DATA_HOME, ORIGIN, RUNNER_SOURCES_DIR } from '../playwright.config.ts';
 
 export { expect, ORIGIN, type Page };
 export const DATA = join(DATA_HOME, 'jarvis');
+// The metric collectors folder of the server under test ($XDG_CONFIG_HOME/jarvis/metric-collectors).
+export const COLLECTOR_SOURCES_DIR = join(CONFIG_HOME, 'jarvis', 'metric-collectors');
 
 // Every test fails on an uncaught page error or a console error.
 export const test = base.extend<{ errors: string[]; cutStream: boolean }>({
@@ -87,40 +89,50 @@ export function fakeRunnerSource(manifest: object = {}, into = RUNNER_SOURCES_DI
 }
 
 const metricMade: { name: string; dir: string; ws: string[] }[] = [];
-// A copy of e2e/fake-metric-source under a unique name in the runner sources folder (a metric source lives there too). `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
-export function fakeMetricSource(manifest: object = {}, into = RUNNER_SOURCES_DIR, name = uniq('fm')) {
+// A copy of e2e/fake-metric-collector under a unique name in the metric collectors folder. `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
+export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOURCES_DIR, name = uniq('fm')) {
   const dir = join(into, name), data = tmp('metrics');
-  cpSync(join(import.meta.dirname, 'fake-metric-source'), dir, { recursive: true });
+  cpSync(join(import.meta.dirname, 'fake-metric-collector'), dir, { recursive: true });
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_METRICS_DIR: data } }, ...manifest }));
-  // written to a temp file and renamed, so the source (polling every second) never reads half a file
+  // written to a temp file and renamed, so the collector (polling every second) never reads half a file
   const put = (f: string, text: string) => { writeFileSync(join(data, `${f}.tmp`), text); renameSync(join(data, `${f}.tmp`), join(data, f)); };
   const set = (metrics: object[]) => put('out.json', JSON.stringify({ schema: 1, metrics }));
   const mode = (m: string) => put('mode', m);
-  const info = async (page: Page) => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === name);
+  const info = async (page: Page) => (await (await page.request.get('/api/metric-collectors')).json()).metricCollectors.find((p: any) => p.name === name);
   const approve = async (page: Page) => {
     const p = await info(page);
     expect(p?.status, p?.error).toBe('not-approved');
-    expect((await post(page, '/api/runner-sources/approve', { name, hash: p.hash })).ok()).toBe(true);
+    expect((await post(page, '/api/metric-collectors/approve', { name, hash: p.hash })).ok()).toBe(true);
   };
   metricMade.push({ name, dir, ws: [] });
   return { name, dir, data, set, mode, info, approve };
 }
-// A workspace that shows only that metric source (the specs on one server share the approved sources), opened on the arbiter.
-export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricSource>) {
+// The Metrics panel layout of a workspace: metrics-ui.json in its data folder, read from the server (the client PATCHes it debounced, so poll after a UI action).
+export const metricsUiFile = (ws: string) => join(DATA, 'workspaces', ws, 'metrics-ui.json');
+export const metricsUiOf = (ws: string) => JSON.parse(readFileSync(metricsUiFile(ws), 'utf8'));
+// Switches the Metrics panel on (and the group headers with `opts.groups`) in the workspace's server-side layout, before the page loads it.
+export async function metricsUiOn(page: Page, ws: string, opts: { groups?: boolean } = {}) {
+  const r = await page.request.get(`/api/metric-collectors/ui?ws=${ws}`);
+  expect(r.ok(), await r.text()).toBe(true);
+  const ui = await r.json();
+  expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, panel: true, ...(opts.groups ? { groups: true } : {}) } })).ok()).toBe(true);
+}
+// A workspace that shows only that metric collector (the specs on one server share the approved collectors), opened on the arbiter.
+export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricCollector>, opts: { groups?: boolean } = {}) {
   await src.approve(page);
   const wsName = uniq('mx'), ws = await createWs(page, wsName);
-  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [src.name] })).ok()).toBe(true);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [src.name] })).ok()).toBe(true);
   metricMade.find((m) => m.name === src.name)?.ws.push(ws);
-  await page.goto('/'); // the Metrics panel is off by default: switch it on for this workspace (it has no project folder, so its key is `ws:<id>`)
-  await page.evaluate((k) => localStorage.setItem('jarvis.projectPanels', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.projectPanels') ?? '{}'), [k]: true })), `ws:${ws}`);
+  await metricsUiOn(page, ws, opts); // the Metrics panel is off by default: switch it on in the server-side layout
   await open(page, wsName);
   return { ws, wsName };
 }
-// Leaves nothing for the specs after it on the same server: an approved metric source is allowed in every workspace that has no runner source list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
+// Leaves nothing for the specs after it on the same server: an approved metric collector is allowed in every workspace that has no collector list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
 export async function metricsCleanup(page: Page) {
   const made = metricMade.splice(0);
-  for (const m of made) rmSync(m.dir, { recursive: true, force: true });
+  // Approve installs a draft into the sources folder: remove that copy too, or it stays approved for the next specs on this server.
+  for (const m of made) { rmSync(m.dir, { recursive: true, force: true }); rmSync(join(COLLECTOR_SOURCES_DIR, m.name), { recursive: true, force: true }); }
   for (const ws of made.flatMap((m) => m.ws)) await expect.poll(async () => (await panelsOf(page, ws)).some((p) => p.panelId === 'metrics'), { timeout: 15_000 }).toBe(false);
 }
 export const metricsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="metrics"]');

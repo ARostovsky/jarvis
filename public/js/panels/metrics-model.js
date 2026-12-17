@@ -1,17 +1,11 @@
 // Pure helpers of the Metrics panel: no DOM, no imports, so node can test them. A source is { name, metrics: [{ id, default?, always?, hist? ... }] } as the server sends it.
 
 // ---- panel on/off ----
-// The Metrics panel is off until switched on, and the switch belongs to the project folder: every workspace of it shows the same state. flags = { "<project>": true | false }. No flag yet: a panel the user already had open (an entry that is not hidden, from before the flag existed) counts as on.
+// The panel id: the Metrics panel is off until switched on, and the switch lives in the per-workspace server config (metrics-ui.json, see metrics-filter.js).
 export const METRICS_PANEL = 'metrics';
-export const metricsPanelOn = (flags, project, legacy) => (typeof flags?.[project] === 'boolean' ? flags[project] : !!legacy && !legacy.hidden);
 
 // ---- source selection ----
 // Inside the panel each workspace hides sources of its own: a list of source names (not the visible ones, so a new source shows by default). Names of removed sources are ignored.
-export const readHiddenSrc = (raw) => {
-  let a = null;
-  try { a = JSON.parse(raw); } catch {}
-  return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [];
-};
 export const shownSources = (sources, hidden) => sources.filter((s) => !hidden.includes(s.name));
 export const withSrcHidden = (hidden, name, hide) => [...hidden.filter((x) => x !== name), ...(hide ? [name] : [])];
 
@@ -19,13 +13,6 @@ export const withSrcHidden = (hidden, name, hide) => [...hidden.filter((x) => x 
 // What the user changed against the script's own defaults is kept as { "<source>/<metric id>": true | false }; a metric the script marks `default: false` is hidden until switched on, `always` never hides.
 export const mkey = (src, m) => `${src.name}/${m.id}`;
 export const dflt = (m) => m.default !== false;
-// Storage junk (not an object, non-boolean values) reads as no overrides.
-export function readOver(raw) {
-  let o = null;
-  try { o = JSON.parse(raw); } catch {}
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
-  return Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'boolean'));
-}
 export const isOn = (src, m, over) => !!m.always || (Object.hasOwn(over, mkey(src, m)) ? over[mkey(src, m)] : dflt(m));
 export const visibleOf = (src, over) => (Array.isArray(src.metrics) ? src.metrics : []).filter((m) => isOn(src, m, over));
 export const hiddenCount = (sources, over) => sources.reduce((n, s) => n + (Array.isArray(s.metrics) ? s.metrics.length : 0) - visibleOf(s, over).length, 0);
@@ -57,14 +44,7 @@ export const groupsOf = (metrics) => {
 };
 
 // ---- order ----
-// The user's order is kept per workspace as ids only: { s: [source names], m: { "<source>": [metric ids] } }. Storage junk reads as no order.
-export function readOrder(raw) {
-  let o = null;
-  try { o = JSON.parse(raw); } catch {}
-  const ids = (a) => (Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === 'string'))] : []);
-  const m = o?.m && typeof o.m === 'object' && !Array.isArray(o.m) ? Object.fromEntries(Object.entries(o.m).map(([k, v]) => [k, ids(v)]).filter(([, v]) => v.length)) : {};
-  return { s: ids(o?.s), m };
-}
+// The user's order is kept per workspace as ids only: { s: [source names], m: { "<source>": [metric ids] } }.
 // The saved ids of one source: own keys only, a source may be named `constructor` or `toString`.
 export const metricIds = (o, src) => (Object.hasOwn(o.m, src) ? o.m[src] : []);
 export const orderEmpty = (o) => !o.s.length && !Object.keys(o.m).length;

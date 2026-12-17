@@ -1,5 +1,6 @@
-import { runnerSrcList, panelMap, replaying, rowSeen, WS, wsNames, wsProject } from '../state.js';
-import { METRICS_PANEL, metricsPanelOn } from './metrics-model.js';
+import { runnerSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
+import { metricsUi, setPanelOn } from './metrics-filter.js';
+import { METRICS_PANEL } from './metrics-model.js';
 import { h, loadJson, saveJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
 
@@ -13,13 +14,11 @@ export function setPanelUi(id, patch) {
   all[id] = v;
   saveJson(panelUiKey(), all);
 }
-const PROJ_KEY = 'jarvis.projectPanels'; // { [project folder]: boolean }: the Metrics panel switch, shared by the workspaces of a project (one without a folder keeps its own)
-const projOf = (ws) => wsProject.get(ws) ?? `ws:${ws}`;
-export const panelHidden = (id, all, ws = WS) => (id === METRICS_PANEL ? !metricsPanelOn(loadJson(PROJ_KEY), projOf(ws), all[id]) : !!all[id]?.hidden);
+// The Metrics panel switch lives in the per-workspace server config (metrics-ui.json, loaded by metrics-filter.js); every other panel keeps its browser-local hidden flag here.
+export const panelHidden = (id, all) => (id === METRICS_PANEL ? !metricsUi().panel : !!all[id]?.hidden);
 export function setPanelHidden(id, hidden) {
   if (id !== METRICS_PANEL) return setPanelUi(id, { hidden });
-  if (!wsNames.has(WS)) return; // the workspace list is not loaded yet: its project is unknown, and a switch must not land under the fallback key
-  const f = loadJson(PROJ_KEY); f[projOf(WS)] = !hidden; saveJson(PROJ_KEY, f);
+  setPanelOn(!hidden);
 }
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
 export const fmtDur = (ms) => { if (ms >= 0 && ms < 60000) return `0m ${String(Math.floor(ms / 1000)).padStart(2, '0')}s`; const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };

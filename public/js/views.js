@@ -63,7 +63,7 @@ function renderViewMenu() {
     const lab = h('label', '', c, p.panel.title);
     if (p.panel.panelId !== METRICS_PANEL || c.checked === false) return [lab];
     const hid = hiddenSrc(), names = (Array.isArray(p.panel.data?.sources) ? p.panel.data.sources : []).map((s) => s?.name).filter((n) => typeof n === 'string');
-    const gb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: groupsOn() }); // one global preference
+    const gb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: groupsOn() }); // per workspace, in the server-side layout config
     gb.dataset.fk = 'groups';
     gb.onchange = () => { setGroupsOn(gb.checked); renderPanels(); renderViewMenu(); };
     const gl = h('label', '', gb, 'Group headers'); gl.style.paddingLeft = '18px'; gl.dataset.opt = 'groups';

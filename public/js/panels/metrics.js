@@ -1,7 +1,7 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
 import { dragItem } from './metrics-drag.js';
-import { groupsOn, groupsRaw, hiddenRaw, hiddenSrc, mfButton, mfTrack, mpopSync, orderLoad, orderRaw, orderSave, ovLoad, ovRaw } from './metrics-filter.js';
+import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, mfButton, mfTrack, mpopSync, orderLoad, orderSave, overOf, setGraphs } from './metrics-filter.js';
 import { agoText, applyOrder, fmtNum, groupsOf, shownSources, metricIds, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
@@ -87,15 +87,15 @@ export const metrics = {
     return [failed && `${failed} failed`, stale && `${stale} stale`, `${s.length} source${s.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   },
   buttons(data, status, act, ctx) {
-    const on = ctx.ui.graphs !== false, b = pnBtn('Graphs', () => { ctx.setUi({ graphs: on ? false : undefined }); ctx.rerender(); });
+    const on = graphsOn(), b = pnBtn('Graphs', () => { setGraphs(!on); ctx.rerender(); });
     b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
     return [b, mfButton(ctx.panelId, shownSources(sources(data), hiddenSrc()), ctx)];
   },
-  deps: (data, id) => ovRaw(id) + hiddenRaw() + groupsRaw() + orderRaw(), // the filter overrides, the hidden sources and the order are part of the redraw signature
+  deps: () => metricsUiSig(), // the workspace config (overrides, hidden sources, order, groups, graphs) is part of the redraw signature
   after: mpopSync,
   render(el, data, status, act, ctx) {
     mfTrack(ctx);
-    const graphs = ctx.ui.graphs !== false, all = applyOrder(shownSources(sources(data), hiddenSrc()), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = ovLoad(ctx.panelId), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    const graphs = graphsOn(), all = applyOrder(shownSources(sources(data), hiddenSrc()), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
     for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));
     el.append(list);
