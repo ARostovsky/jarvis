@@ -10,6 +10,7 @@
     "start": "node src/server/server.ts",
     "e2e": "playwright test",
     "shots:panels": "playwright test -c scripts/panel-shots.config.ts",
+    "shots:ux": "playwright test -c scripts/ux-shots.config.ts",
     "telegram": "node src/telegram/telegram-bridge.ts"
   },
   "keywords": [

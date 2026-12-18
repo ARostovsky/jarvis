@@ -1,153 +1,28 @@
-/* The Pipelines dialog (variant B): one full pipeline view inside, the workspace pipelines on the left.
-   Layout from the approved dialog-b mockup, colors and type from the app tokens. */
-.pl-dlg {
-  width: min(1020px, 96vw);
-  height: min(800px, 92vh);
-  border-color: var(--cyan);
-}
-.pl-body {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  padding: 0;
-}
+/* The Pipelines dialog: a master-detail like the Runners dialog, with a narrower list column.
+   The detail shows one pipeline in full, or one catalog spec with its "Disabled everywhere" switch. */
 
-/* left rail: the workspace pipelines, then the start affordance at the bottom */
-.pl-rail {
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  border-right: var(--rule);
+#pipelinesDlg .md {
+  grid-template-columns: 280px 1fr;
 }
-.pl-cat-head {
-  flex: none;
-  padding: 10px 14px 6px;
-  color: var(--label);
-  font-size: 11px;
-  letter-spacing: .12em;
-  text-transform: uppercase;
+@container dlg (max-width: 900px) {
+  #pipelinesDlg .md {
+    grid-template-columns: 1fr;
+  }
 }
-.pl-cat-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: 0;
-  border-bottom: var(--rule);
-  padding: 8px 14px;
-  cursor: pointer;
-  color: var(--text);
-  font-size: 14px;
-  letter-spacing: .06em;
-}
-.pl-cat-item:hover {
-  background: var(--cyan-a08);
-}
-.pl-cat-item.sel {
-  background: var(--cyan-a08);
-  box-shadow: inset 2px 0 0 var(--cyan);
-}
-.pl-cat-item .st {
-  margin-left: auto;
-  color: var(--cyan);
-  font-size: 10px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-}
-.pl-cat-item.paused .st {
-  color: var(--amber);
-}
-.dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  align-self: center;
-}
-.dot.ok,
-.dot.run {
-  background: var(--cyan);
-}
-.dot.paused,
-.dot.old {
-  background: var(--amber);
-}
-.dot.bad {
-  background: var(--red);
-}
-.pl-starts {
-  margin-top: auto;
-  border-top: var(--rule);
-}
-.pl-start-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: 0;
-  border-top: var(--rule);
-  padding: 8px 14px;
-  color: var(--text);
-  font-size: 13px;
-  letter-spacing: .06em;
-  cursor: pointer;
-  flex-wrap: wrap;
+#pipelinesDlg .md-list .btn.sm {
   margin: 0;
 }
-.pl-start-row:hover:not(:disabled) {
-  background: var(--cyan-a08);
-}
-.pl-start-row:disabled {
-  cursor: not-allowed;
-  opacity: .55;
-}
-.pl-start-row .nm {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pl-start-row .v {
-  flex: none;
-  color: var(--label);
-  font: 400 11px var(--font-mono);
-}
-.pl-start-row .btn {
-  flex: none;
-  color: var(--cyan);
-  font-size: 10px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-}
-.pl-start-row .why {
-  order: 3;
-  flex: none;
-  width: 100%;
-  margin-top: 2px;
-  color: var(--amber);
-  font-size: 11px;
-  letter-spacing: 0;
+#pipelinesDlg .dlg-hint {
+  font-size: var(--fs-small);
+  color: var(--muted);
 }
 .pl-empty {
   padding: 8px 14px;
-  color: var(--cyan-dim);
+  color: var(--muted);
   font-size: 13px;
 }
 
-/* right: one full pipeline view */
-.pl-view {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px 20px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+/* the detail head: pid, state chip, Pause/Resume */
 .pl-head {
   display: flex;
   align-items: center;
@@ -156,136 +31,178 @@
 }
 .pl-head h4 {
   margin: 0;
-  font-size: 18px;
-  letter-spacing: .1em;
-  font-weight: 600;
+  font: 600 26px var(--font-ui);
+  color: var(--text);
 }
-.pl-chip {
-  flex: none;
-  padding: 0 6px;
-  height: 20px;
-  display: inline-flex;
+.pl-head .btn {
+  margin: 0;
+}
+.pl-note {
+  color: var(--warn);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pl-lbl {
+  display: flex;
   align-items: center;
-  border: var(--rule);
-  font-size: 11px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--label);
+  font: 600 13px var(--font-ui);
 }
-.pl-chip.auto {
+
+/* the pool line: auto or manual, the stepper, the Auto toggle, the limits */
+.pl-pool {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.pl-pool-t {
+  font-size: var(--fs-small);
+  color: var(--text);
+}
+.pl-plim {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+/* the step flow: plain names and chevrons, the active steps underlined; nothing clickable, no borders */
+.pl-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.pl-fname {
+  font: 400 15px var(--font-ui);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pl-fname.done {
+  color: var(--text);
+}
+.pl-fname.run {
   color: var(--cyan);
-  border-color: rgba(79, 216, 255, .45);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--cyan);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
-.pl-sum {
-  flex: 1;
-  min-width: 200px;
+svg.pl-farrow {
+  flex: none;
+  width: 10px;
+  height: 12px;
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* needs you: one block per escalated item */
+.esc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.esc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.esc-t {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.esc-id {
+  font: 600 15px var(--font-mono);
+  color: var(--text);
+}
+.esc-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.esc-why {
+  color: var(--warn);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.esc-who {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+/* the answers: five equal columns (two in a narrow dialog), a hint under each button */
+.ans {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px 12px;
+  align-content: start;
+  margin-top: 4px;
+  min-height: 76px;
+}
+.ans-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ans .btn {
+  height: 40px;
+  margin: 0;
+  font-size: 13px;
+}
+.ans-h {
   font-size: 13px;
   color: var(--muted);
 }
-.pl-note {
-  flex: none;
-  color: var(--amber);
-  font-size: 12px;
-}
-.pl-lbl {
-  color: var(--label);
-  font-size: 11px;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  margin-bottom: 6px;
-}
-.pl-lbl .pl-soft {
-  color: var(--cyan-dim);
-  letter-spacing: .04em;
-  text-transform: none;
-  font-size: 11px;
-}
-.pl-block {
-  border: var(--rule);
-  padding: 10px 12px;
-}
-.pl-block.atten {
-  border-left: 3px solid var(--amber);
-  background: var(--amber-a12);
+@container dlg (max-width: 900px) {
+  .ans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-/* the passive step overview: nothing here is clickable */
-.pl-flow {
-  display: flex;
-  align-items: stretch;
-  flex-wrap: wrap;
-}
-.pl-fstep {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  padding: 6px 12px;
-  border: var(--rule);
-  background: var(--cyan-a08);
-  min-width: 92px;
-}
-.pl-fstep .s {
-  font: 600 13px var(--font-mono);
-  color: var(--text);
-}
-.pl-fstep .m {
-  font-size: 11px;
-  color: var(--label);
-}
-.pl-fstep.done {
-  opacity: .65;
-}
-.pl-fstep.done .s {
-  color: var(--cyan-dim);
-}
-.pl-fstep.run {
-  border-color: var(--cyan);
-  box-shadow: inset 0 2px 0 var(--cyan);
-}
-.pl-fstep.run .s {
-  color: var(--cyan);
-}
-.pl-farrow {
+/* the inline move and done boxes: the height of the answers they replace, no jump */
+.ans-move {
   display: flex;
   align-items: center;
-  width: 18px;
-  justify-content: center;
-  color: var(--cyan-dim);
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  min-height: 76px;
 }
-.pl-farrow::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-top: 1px solid currentColor;
-  border-right: 1px solid currentColor;
-  transform: rotate(45deg);
-}
-
-/* the queue: ids in order and the add-next control */
-.pl-q {
-  list-style: none;
-  margin: 0 0 8px;
-  padding: 0;
+.ans-move .btn {
+  height: 40px;
+  margin: 0;
   font-size: 13px;
 }
-.pl-q li {
-  display: flex;
-  gap: 8px;
-  padding: 2px 0;
+.ans-move input {
+  max-width: 100%;
 }
-.pl-q .id {
-  flex: none;
-  min-width: 4ch;
-  color: var(--cyan);
-  font: 400 12px var(--font-mono);
+.ans-l {
+  font-size: var(--fs-small);
+  color: var(--label);
 }
-.pl-q .ti {
+
+/* the queue summary and its add-next control */
+.pl-qsum {
+  margin-bottom: 6px;
+  font-size: var(--fs-small);
   color: var(--muted);
 }
 .pl-qact {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-top: 8px;
 }
 
 /* the finished group */
@@ -297,7 +214,7 @@
   margin: 0;
   border: 0;
   background: none;
-  color: var(--cyan-dim);
+  color: var(--muted);
   font: 400 13px var(--font-ui);
   cursor: pointer;
 }
@@ -305,18 +222,30 @@
   color: var(--text);
 }
 
-/* the panel's button style inside a dialog: the dialog's own button rule adds a margin and a wide padding */
+/* a catalog spec's detail: the invalid reason (file name only) and the description */
+.pl-spec-err {
+  font-size: var(--fs-small);
+  color: var(--fail-text);
+  overflow-wrap: anywhere;
+}
+.pl-desc {
+  margin: 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+
+/* the panel's button style inside the dialogs: no extra margin or padding from the global rules */
 #pipelinesDlg .pn-btn,
 #escalateDlg .pn-btn {
   margin: 0;
 }
 #pipelinesDlg .rowbtns .pn-btn,
 #escalateDlg .rowbtns .pn-btn {
-  padding: 1px 8px;
+  padding: 0 8px;
 }
 #pipelinesDlg .pn-step-b,
 #escalateDlg .pn-step-b {
-  width: 20px;
+  width: var(--stepper-h);
   padding: 0;
   border: 0;
   background: none;
@@ -335,23 +264,59 @@
   background: var(--amber-a12);
 }
 
-/* the escalation dialog */
+/* the item lists: the same wide grid as the panel, keyed to the dialog container */
+@container dlg (min-width: 640px) {
+  #pipelinesDlg .pn-list.pi-list {
+    display: grid;
+    grid-template-columns: var(--tracks);
+  }
+  #pipelinesDlg .pi .ptk {
+    grid-column: var(--g-ticket);
+    max-width: var(--col-ticket, 96px);
+  }
+  #pipelinesDlg .pi .pst {
+    grid-column: var(--g-status);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #pipelinesDlg .pi .prt {
+    grid-column: var(--g-retry);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  #pipelinesDlg .pi .prog {
+    grid-column: var(--g-prog);
+  }
+  #pipelinesDlg .pi .pwho {
+    grid-column: var(--g-who);
+  }
+  #pipelinesDlg .pi .pt {
+    grid-column: var(--g-title);
+  }
+  #pipelinesDlg .pi .dur {
+    grid-column: var(--g-dur);
+    text-align: right;
+  }
+  #pipelinesDlg .pi .err {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-left: 34px;
+  }
+}
+
+/* the escalation dialog: the kit frame, one item, the small Close in the footer */
 #escalateDlg {
-  max-width: 560px;
+  width: min(720px, 94vw);
 }
-#escalateDlg .esc-meta {
+#escalateDlg .dlg-foot .btn {
+  height: var(--btn-h-sm);
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+#escalateDlg .esc-why {
   margin: 0 0 8px;
-  color: var(--label);
-  font-size: 12px;
-  letter-spacing: .08em;
 }
-#escalateDlg .esc-q {
+#escalateDlg .esc-who {
   margin: 0 0 12px;
-  color: var(--amber);
-  overflow-wrap: anywhere;
-  max-width: 60ch;
-}
-#escalateDlg input {
-  margin: 0;
-  max-width: 100%;
 }

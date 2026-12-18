@@ -16,15 +16,14 @@ test('View > Timestamps shows the time of each log line, off by default', async 
   await expect.poll(before).toBe('none');
 });
 
-test('timestamp format: HH:MM today, date and time on another day', async ({ page }) => {
+test('timestamp format: HH:MM today, day and month before the time on another day', async ({ page }) => {
   await page.goto('/');
   const [today, old] = await page.evaluate(() => {
-    const now = new Date(2026, 10, 3, 15, 0).getTime();
-    return [(window as any).fmtTs(new Date(2026, 10, 3, 9, 5).getTime(), now), (window as any).fmtTs(new Date(2026, 10, 1, 9, 5).getTime(), now)];
+    const now = new Date(2026, 11, 3, 15, 0).getTime();
+    return [(window as any).fmtTs(new Date(2026, 11, 3, 9, 5).getTime(), now), (window as any).fmtTs(new Date(2026, 11, 1, 9, 5).getTime(), now)];
   });
   expect(today).toBe('09:05');
-  expect(old).toMatch(/^.+ 09:05$/);
-  expect(old).not.toBe(today);
+  expect(old).toBe('1 Dec 09:05');
 });
 
 test('View > USE AS DEFAULT FOR ALL WORKSPACES applies Jarvis view settings to new workspaces', async ({ page }) => {

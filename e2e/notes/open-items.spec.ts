@@ -57,7 +57,7 @@ test('read and show: four items, header, one you badge sorted first, GET /panels
   const w = await itemsWorkspace(page, [line('first plain'), line('second plain'), line('third plain'), line('only the user can do this', { you: true })]);
   await expect(block(page)).toBeVisible();
   await expect(block(page).locator('.pn-title')).toHaveText('Open items');
-  await expect(block(page).locator('.pn-sum')).toHaveText('4 open · 1 for you');
+  await expect(block(page).locator('.pn-sum .chip')).toHaveText(['1 for you', '4 open']); // the warn chip first
   await expect(rows(page)).toHaveCount(4);
   await expect(block(page).locator('.you')).toHaveCount(1);
   expect(await texts(page)).toEqual(['only the user can do this', 'first plain', 'second plain', 'third plain']);
@@ -75,7 +75,7 @@ test('the file is the source: the arbiter and hand edits update the panel with n
   await expect(rowOf(page, 'gamma by hand')).toBeVisible({ timeout: 3000 });
   writeFileSync(w.file, [line('alpha'), done('beta'), line('gamma by hand')].join('\n') + '\n'); // beta ticked by hand
   await expect(rowOf(page, 'beta')).toHaveClass(/st-done/);
-  await expect(block(page).locator('.pn-sum')).toHaveText('2 open');
+  await expect(block(page).locator('.pn-sum .chip')).toHaveText(['2 open']);
   writeFileSync(w.file, [line('alpha'), done('beta')].join('\n') + '\n'); // a line removed
   await expect(rowOf(page, 'gamma by hand')).toHaveCount(0);
   expect(results(w.ws)).toBe(r);

@@ -4,8 +4,6 @@ export function toast(text) {
   $('toastText').textContent = text;
   $('toast').classList.add('show');
 }
-// Error toasts stay until dismissed, so the text can be read and copied.
-document.querySelectorAll('.dlg-x').forEach((b) => { b.onclick = () => b.closest('dialog').close(); });
 $('toastClose').onclick = () => { document.activeElement?.blur(); $('toast').classList.remove('show'); };
 
 // Brief non-blocking status (success); errors use toast().

@@ -15,7 +15,7 @@ import { initRunnersConfig } from '../runners/runners-config.ts';
 import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
 import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
 import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -128,10 +128,12 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
 // Same checks as `commands`, for PATCH.
 const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/runner-sources/enabled': (b) => setWorkspaceRunnerSources(String(b.ws), b.runnerSources),
-  '/api/runner-sources/settings': (b) => setRunnerSourceSettings(b.name, b.queueTickS),
+  '/api/runner-sources/settings': (b) => setRunnerSourceSettings(b),
   '/api/metric-collectors/enabled': (b) => setWorkspaceMetricCollectors(String(b.ws), b.metricCollectors),
+  '/api/metric-collectors/settings': (b) => setMetricCollectorSettings(b),
   '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
+  '/api/pipelines/settings': (b) => setPipelineSpecSettings(b),
 };
 
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.
@@ -185,9 +187,25 @@ createServer(async (req, res) => {
       const out = url.pathname === '/api/runner-sources' ? listRunnerSources() : url.pathname === '/api/runner-sources/details' ? getRunnerSourceDetails(url.searchParams.get('name') ?? '') : listRunnerSourceFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details')) {
+  } else if (req.method === 'GET' && (url.pathname === '/api/runner-sources/runs' || url.pathname === '/api/runner-sources/runs/log')) {
+    // Run logs read local data: like the screenshots, only our own page may read them.
+    if (!ownPage(req)) return void res.writeHead(404).end();
     try {
-      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors() : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      if (url.pathname === '/api/runner-sources/runs') {
+        const out = JSON.stringify(listRunnerRuns(url.searchParams.get('name'), url.searchParams.get('ws')));
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out);
+      } else if (url.searchParams.get('download') === '1') {
+        const { text } = runnerRunLog(url.searchParams.get('name'), url.searchParams.get('run'), 0);
+        const name = url.searchParams.get('name') ?? '', run = url.searchParams.get('run') ?? '';
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text), 'content-disposition': `attachment; filename="${name}-${run}.log"`, 'x-content-type-options': 'nosniff' }).end(text);
+      } else {
+        const out = JSON.stringify(runnerRunLog(url.searchParams.get('name'), url.searchParams.get('run'), url.searchParams.get('from')));
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out);
+      }
+    } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details' || url.pathname === '/api/metric-collectors/metrics')) {
+    try {
+      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors(url.searchParams.get('ws') ?? '') : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/metrics' ? metricCollectorMetrics(url.searchParams.get('name') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/ui') {

@@ -1,5 +1,5 @@
 import { renderPanels } from './panels/body.js';
-import { groupsOn, hiddenSrc, setGroupsOn, setSrcHidden } from './panels/metrics-filter.js';
+import { groupsOn, hiddenSrc, setGroupsOn, setSrcHidden } from './panels/metrics-ui.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';

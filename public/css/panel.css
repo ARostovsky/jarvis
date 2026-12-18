@@ -57,6 +57,7 @@
 }
 #panel header button {
   cursor: pointer;
+  min-height: 24px; /* one height for the whole row, set by the close button */
 }
 #panel header button:not(#pclose) {
   border-right: var(--rule);
@@ -121,7 +122,7 @@
 }
 #stepprompt {
   font-size: 12px;
-  color: var(--cyan-dim);
+  color: var(--label);
   padding: 4px 12px;
 }
 #stepprompt pre {
@@ -134,7 +135,7 @@
   flex: 0 0 100%;
   font-size: 12px;
   letter-spacing: .1em;
-  color: var(--cyan-dim);
+  color: var(--label);
 }
 #pmeta.full {
   color: var(--amber);
@@ -264,7 +265,7 @@
 #log:not(.hide-ts) [data-ts]::before {
   content: attr(data-ts);
   font-size: 11px;
-  color: var(--cyan-dim);
+  color: var(--label);
   margin-right: 8px;
 }
 #log.hide-user .user,

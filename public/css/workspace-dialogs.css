@@ -1,12 +1,8 @@
-/* New workspace (#newws) and Reasoning ceiling (#ceilDlg) share the form look; #newws adds the combo box and the dropdown */
-#newws,
-#ceilDlg {
-  width: min(480px, 92vw);
-}
+/* New workspace (#newws); it adds the combo box and the dropdown */
 #newws {
   overflow: visible;
 }
-:is(#newws, #ceilDlg) label {
+#newws label {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -15,14 +11,14 @@
   letter-spacing: .15em;
   color: var(--label);
 }
-:is(#newws, #ceilDlg) .hint {
+#newws .hint {
   letter-spacing: .04em;
   font-size: 12px;
   font-style: italic;
-  color: var(--cyan-dim);
+  color: var(--label);
   text-transform: none;
 }
-:is(#newws, #ceilDlg) input,
+#newws input,
 #newws .ddb {
   width: 100%;
   height: 40px;
@@ -36,11 +32,11 @@
   margin: 0;
   transition: border-color var(--t-fast), background var(--t-fast);
 }
-:is(#newws, #ceilDlg) input:hover,
+#newws input:hover,
 #newws .ddb:hover {
-  border-color: var(--cyan-dim);
+  border-color: var(--line-strong);
 }
-:is(#newws, #ceilDlg) input:focus,
+#newws input:focus,
 #newws .ddb:focus-visible,
 #newws .ddb[aria-expanded="true"] {
   outline: none;
@@ -48,12 +44,12 @@
   background: var(--cyan-a07);
   box-shadow: 0 0 0 1px var(--cyan), 0 0 12px var(--line);
 }
-:is(#newws, #ceilDlg) input[aria-invalid="true"],
-:is(#newws, #ceilDlg) input[aria-invalid="true"]:focus {
+#newws input[aria-invalid="true"],
+#newws input[aria-invalid="true"]:focus {
   border-color: var(--red);
   box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(255, 90, 90, .25);
 }
-:is(#newws, #ceilDlg) .err {
+#newws .err {
   margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.35;
@@ -167,11 +163,4 @@
 #newws li[aria-selected="true"]::after {
   content: ' \2713';
   font-size: 12px;
-}
-#ceilDlg .note {
-  margin: 10px 0 0;
-  font-size: 14px;
-  line-height: 1.4;
-  color: var(--text);
-  opacity: .85;
 }

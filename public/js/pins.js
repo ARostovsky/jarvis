@@ -1,4 +1,5 @@
 import { post, wsPost } from './api.js';
+import { openDlg } from './dlgkit.js';
 import { closeMenu, menu } from './menu.js';
 import { agents, ARBITER, nameOf, WS } from './state.js';
 import { $, short } from './util/dom.js';
@@ -96,11 +97,11 @@ const err = (msg) => { $('pinErr').textContent = msg ?? ''; $('pinErr').hidden =
 function openDialog(p = null, side = 'right') {
   editing = p;
   newSide = side;
-  $('pinTitle').textContent = p ? 'EDIT PIN' : 'NEW PIN';
+  $('pinTitle').textContent = p ? 'Edit pin' : 'New pin';
   $('pinText').value = p?.text ?? '';
   $('pinLabel').value = p?.label ?? '';
   err();
-  $('pinDlg').showModal();
+  openDlg($('pinDlg'));
   $('pinText').focus();
 }
 $('pinText').addEventListener('input', () => err());

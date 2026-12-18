@@ -446,9 +446,9 @@ test('same_failure: the same signature on 3 items pauses the source once; items 
   assert.equal(p.st.status, 'running');
   p.move({ item: 't-3', verdict: 'failed', signature: 'other' });
   const r3 = p.move({ item: 't-4', verdict: 'failed', signature: 'oom' });
-  assert.ok(r3.ok && r3.escalations.some((e) => /same failure on 3 items: oom/.test(e)));
+  assert.ok(r3.ok && r3.escalations.some((e) => /Paused after 3 items failed the same way: oom/.test(e)));
   assert.equal(p.st.status, 'paused');
-  assert.match(renderStatus(p.st), /\[paused: same failure/);
+  assert.match(renderStatus(p.st), /\[Paused after 3 items failed the same way/);
   const n = p.st.counts.n;
   p.fill();
   assert.equal(p.st.counts.n, n, 'no new items while paused');
@@ -498,7 +498,7 @@ test('budget: notice at 80%, pause and escalate at 100%, nothing without a limit
   const r4 = p.move({ item: 't-4', verdict: 'verified', costUsd: 2 });
   assert.ok(r4.ok && /^ESCALATE: budget/.test(r4.escalations[0]));
   assert.equal(p.st.status, 'paused');
-  assert.equal(p.st.pauseNote, 'budget');
+  assert.match(p.st.pauseNote ?? '', /^Paused at budget \$10 \(spent/);
   const free = drive(sigSpec());
   const f = free.move({ item: 't-1', verdict: 'verified', costUsd: 1000 });
   assert.ok(f.ok && f.notices.length === 0 && f.escalations.length === 0 && free.st.status === 'running');
@@ -509,12 +509,13 @@ test('budget pause: an item in flight gets no new step agent until resume', () =
   const p = drive(sigSpec('budget_usd: 10'));
   p.move({ item: 't-1', verdict: 'verified' }); // t-1 now at step b
   p.move({ item: 't-2', verdict: 'verified', costUsd: 11 });
-  assert.deepEqual([p.st.status, p.st.pauseNote], ['paused', 'budget']);
+  assert.equal(p.st.status, 'paused');
+  assert.match(p.st.pauseNote ?? '', /^Paused at budget /);
   const spawned = p.st.spawned;
   const r = p.move({ item: 't-3', verdict: 'verified' }); // a -> b would start an agent
   assert.ok(r.ok && r.to === 'escalate' && /budget reached/.test(r.escalations[0]) && r.events.length === 1);
   assert.equal(p.st.spawned, spawned);
-  assert.equal(p.st.pauseNote, 'budget', 'the pause note stays');
+  assert.match(p.st.pauseNote ?? '', /^Paused at budget /, 'the pause note stays');
   assert.ok(p.move({ item: 't-1', verdict: 'verified' }).ok, 'a move that ends the item needs no agent');
   const retry = advance(p.st, { item: 't-3', resolve: 'retry' }, 9);
   assert.ok(!retry.ok && /budget reached/.test(retry.error));
@@ -709,7 +710,7 @@ test('reduce(emitted events) equals the live state across duplicate list entries
   assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2']);
   p.move({ item: 'i1', verdict: 'failed', signature: 'boom' });
   const second = p.move({ item: 'i2', verdict: 'failed', signature: 'boom' }); // the second item with it: advance computes the pause from its next state
-  assert.ok(second.ok && second.events.some((e) => e.type === 'pipeline_stopped' && /same failure/.test(e.note ?? '')));
+  assert.ok(second.ok && second.events.some((e) => e.type === 'pipeline_stopped' && /Paused after 2 items failed the same way/.test(e.note ?? '')));
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 1 }]);
   assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2', 'i3']);
   const spend = p.move({ item: 'i3', verdict: 'verified', costUsd: 6 }); // crosses the budget
@@ -791,8 +792,8 @@ test('a runaway loop stops at the spawn cap (goal x 8), escalates the item and p
   assert.equal(trail.at(-1), 'escalate');
   assert.equal(p.st.spawned, 8);
   assert.deepEqual([p.st.status, p.st.counts.escalated], ['paused', 1]);
-  assert.match(p.st.pauseNote ?? '', /^spawn cap reached/);
-  assert.match(renderStatus(p.st), /\[paused: spawn cap reached/);
+  assert.match(p.st.pauseNote ?? '', /^Paused at spawn cap reached/);
+  assert.match(renderStatus(p.st), /\[Paused at spawn cap reached/);
   const n = p.st.counts.n;
   p.fill();
   assert.equal(p.st.counts.n, n, 'no new items while paused');
@@ -1035,7 +1036,7 @@ const items = (v: ReturnType<typeof panelViews>[number]) => v.data.items;
 
 test('panelViews golden: the counts, items in flight, retrying, escalated first, done and skipped; a panel for a pipeline without items too', () => {
   const empty = panelViews([drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st])[0];
-  assert.deepEqual([empty.panelId, empty.title, empty.data.items, empty.data.finishedCount, empty.badge], ['pipeline:t', 'Pipeline t', [], 0, undefined]);
+  assert.deepEqual([empty.panelId, empty.title, empty.data.items, empty.data.finishedCount, empty.badge], ['pipeline:t', 't', [], 0, undefined]);
   const p = drive(spec('source: {kind: list, items: [{id: P-1, title: One, link: "https://x.test/1"}, {id: P-2, title: Two, link: "javascript:alert(1)"}, {id: P-3, title: Three}, {id: P-4, title: Four}]}\ngoal: {done: 5}\npool: 3\nbudget_usd: 80'));
   p.move({ item: 'P-1', verdict: 'verified', costUsd: 12.4 });
   p.move({ item: 'P-1', verdict: 'verified' }); // P-1 done
@@ -1043,7 +1044,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, escalateTo: 'arbiter', done: 1, skipped: 0, queued: 0, total: 4, queueIds: [], flow: [{ name: 'a', at: 3 }, { name: 'b', at: 0 }], inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, escalateTo: 'arbiter', done: 1, skipped: 0, queued: 0, queuedNext: [], total: 4, queueIds: [], flow: [{ name: 'a', at: 3 }, { name: 'b', at: 0 }], inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -1121,27 +1122,27 @@ test('panelCounts: done, skipped, in progress, needs you and queued items of a l
   p.move({ item: 'q2', verdict: 'failed' }); p.move({ item: 'q2', resolve: 'skip' }); // skipped
   p.move({ item: 'q3', verdict: 'failed' }); // needs you
   const [v] = panelViews([p.st]);
-  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 1, queued: 1, total: 7 }); // q1 done, q2 skipped, q3 needs you (frees its slot), q4 q5 q6 refilled, q7 waits
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 1, queued: 1, queuedNext: ['q7'], total: 7 }); // q1 done, q2 skipped, q3 needs you (frees its slot), q4 q5 q6 refilled, q7 waits
   assert.deepEqual([v.data.done, v.data.skipped, v.data.queued, v.data.total, v.data.inFlight, v.data.escalated, v.data.finishedCount], [1, 1, 1, 7, 3, 1, 2]);
   const c = panelCounts(drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st);
-  assert.deepEqual(c, { done: 0, skipped: 0, queued: 0 });
-  assert.deepEqual(panelCounts(drive(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 2')).st), { done: 0, skipped: 0, queued: 0 }, 'counter');
+  assert.deepEqual(c, { done: 0, skipped: 0, queued: 0, queuedNext: [] });
+  assert.deepEqual(panelCounts(drive(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 2')).st), { done: 0, skipped: 0, queued: 0, queuedNext: [] }, 'counter');
 });
 
 test('panelCounts: an @add item waiting in the queue counts once, also after it starts, and not after resolve skip', () => {
   const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, total: 2 });
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queuedNext: ['a2'], total: 2 });
   const add = queueItem(p.st, { id: 'x1', title: 'Extra' }, 5000);
   assert.ok(add.ok, JSON.stringify(add)); p.emit(add.events); p.fill();
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 2, total: 3 }, 'pool full: x1 waits in the queue');
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 2, queuedNext: ['x1', 'a2'], total: 3 }, 'pool full: x1 waits in the queue');
   const un = unqueue(p.st, 'x1', 5001); assert.ok(un?.ok); p.emit(un.events);
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, total: 2 }, 'removed');
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queuedNext: ['a2'], total: 2 }, 'removed');
   const a2 = queueItem(p.st, { id: 'x2', title: 'Extra' }, 5002); assert.ok(a2.ok); p.emit(a2.events); p.fill();
   p.move({ item: 'a1', verdict: 'verified' }); p.move({ item: 'a1', verdict: 'verified' }); // a1 done: x2 (the queue goes first) takes the slot
   assert.ok(p.st.items.x2 && !p.st.queue.length);
-  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 0, queued: 1, total: 3 }, 'x2 started: counted once, as an item');
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 0, queued: 1, queuedNext: ['a2'], total: 3 }, 'x2 started: counted once, as an item');
   const c = drive(spec('source: {kind: counter}\ngoal: {done: 5}\npool: 1')); const ca = queueItem(c.st, { id: 'x1', title: 'E' }, 5000); assert.ok(ca.ok); c.emit(ca.events);
-  assert.deepEqual(panelCounts(c.st), { done: 0, skipped: 0, queued: 1, total: 2 }, 'counter source: the queue shows');
+  assert.deepEqual(panelCounts(c.st), { done: 0, skipped: 0, queued: 1, queuedNext: ['x1'], total: 2 }, 'counter source: the queue shows');
 });
 
 test('panelCounts: the goal caps the queue and the list together', () => {
@@ -1157,14 +1158,15 @@ test('panelCounts: no queued items once the pipeline ended; a numeric goal caps 
   const list = (n: number) => `{kind: list, items: [${Array.from({ length: n }, (_, i) => `{id: r${i + 1}, title: R${i + 1}}`).join(', ')}]}`;
   const stopped = drive(spec(`source: ${list(10)}\ngoal: {done: all}\npool: 2`));
   stopped.move({ item: 'r1', verdict: 'verified' }); stopped.move({ item: 'r1', verdict: 'verified' });
-  assert.equal(panelCounts(stopped.st).queued, 7, 'running: 10 - 3 added');
+  assert.deepEqual(panelCounts(stopped.st).queuedNext, ['r4', 'r5', 'r6'], 'running: 10 - 3 added');
+  assert.equal(panelCounts(stopped.st).queued, 7);
   stopped.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
-  assert.deepEqual(panelCounts(stopped.st), { done: 1, skipped: 0, queued: 0, total: 10 }, 'stopped after 1 of 10');
+  assert.deepEqual(panelCounts(stopped.st), { done: 1, skipped: 0, queued: 0, queuedNext: [], total: 10 }, 'stopped after 1 of 10');
   const reached = drive(spec(`source: ${list(10)}\ngoal: {done: 1}\npool: 1`));
   reached.move({ item: 'r1', verdict: 'verified' }); reached.move({ item: 'r1', verdict: 'verified' });
   assert.deepEqual([reached.st.status, panelCounts(reached.st).queued], ['done', 0], 'goal reached');
   const capped = drive(spec(`source: ${list(100)}\ngoal: {done: 5}\npool: 2`));
-  assert.deepEqual(panelCounts(capped.st), { done: 0, skipped: 0, queued: 3, total: 100 }, 'goal 5 of 100: 2 running, 3 can still start');
+  assert.deepEqual(panelCounts(capped.st), { done: 0, skipped: 0, queued: 3, queuedNext: ['r3', 'r4', 'r5'], total: 100 }, 'goal 5 of 100: 2 running, 3 can still start');
 });
 
 test('panelViews keeps the items in flight and the last 10 finished of a long pipeline', () => {
@@ -1346,7 +1348,7 @@ test('signature: none, none:none and an empty signature never count as a repeat;
   assert.deepEqual(p.st.signatures, {});
   assert.equal(p.st.status, 'running', 'no pause from a signature that names no failure');
   const a = p.move({ item: 't-10', verdict: 'failed', signature: 'c-infra:none' }), b = p.move({ item: 't-11', verdict: 'failed', signature: 'c-infra:none' });
-  assert.ok(a.ok && b.ok && b.escalations.some((e) => /same failure on 2 items: c-infra:none/.test(e)));
+  assert.ok(a.ok && b.ok && b.escalations.some((e) => /Paused after 2 items failed the same way: c-infra:none/.test(e)));
 });
 
 test('items by id: a line re-added after the cursor passed is started once; started, done and skipped ids never again', () => {

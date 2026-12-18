@@ -23,7 +23,12 @@ test('columns button and popover', async ({ page }) => {
   const s = await setup(page);
   await setHidden(page, s.ws, 'jobs', '["runnerSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
   await s.reload();
+<<<<<<< /tmp/xm.ours
   await expect(s.J.locator('.ch .cb b')).toHaveText('3');
+=======
+  await expect(s.J.locator('.ch .cb-slot b')).toHaveText('3'); // the count is a bare chip
+  await expect(s.J.locator('.ch .cb')).toHaveAttribute('aria-label', 'Columns, 3 hidden'); // the full wording lives in the aria-label
+>>>>>>> /tmp/xm.theirs
   await s.J.screenshot({ path: join(dir!, 'hide-cols-jobs.png') });
   await s.P.screenshot({ path: join(dir!, 'hide-cols-pipelines.png') });
   await s.J.locator('.ch .cb').click();

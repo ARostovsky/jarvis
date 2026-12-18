@@ -1,21 +1,23 @@
-import { postJson } from './api.js';
-import { panelMap, WS } from './state.js';
+import { postJson, wsPost } from './api.js';
+import { chip, mdRow, openDlg, switchRow } from './dlgkit.js';
+import { panelMap, WS, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
-import { autoHandback, busy, poolStepper } from './panels/pipeline.js';
-import { JOB_STATES, checkRow, pnBtn, progCell, watchedRun } from './panels/jobrows.js';
+import { busy, itemCells, poolPendingOf, poolStepper } from './panels/pipeline.js';
+import { colsApply, colsFor, colsLoad } from './panels/columns.js';
+import { pnBtn } from './panels/jobrows.js';
 
-// The Pipelines dialog (variant B): opened by a click on a pipeline panel head. The left rail lists the workspace's
-// pipelines and the spec catalog with Start; the right side shows one pipeline in full: the passive step overview,
-// the escalated items with their answers, the items in progress, the queue with its "add next" control and the
-// finished group. The panel keeps a summary role; the dialog holds the whole pipeline.
-const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @pipelines:<pid>/<item>
+// The Pipelines dialog: a master-detail like Runners. The list holds the running pipelines and the
+// spec catalog (Start per spec, the "Disabled everywhere" switch in a spec's detail); the detail
+// shows one pipeline in full: the passive step flow, the escalated items with their answers, the
+// running and queued rows, the queue control and the finished group. Every action applies at once.
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const OVERVIEW_EVERY_MS = 2000; // the catalog is refetched at most this often while the dialog is open
 const ARM_MS = 3000, ARM_GUARD_MS = 300; // "Add next from queue" asks twice while paused: the first click arms it, a second click within ARM_GUARD_MS of arming is a double click and is ignored
 
-let sel = null; // the pid whose full view is shown
+let sel = null; // the selected pid, or the selected spec name while selIsSpec
+let selIsSpec = false;
 let overview = { specs: [], pipelines: [] }; // GET /api/pipelines: the catalog and the running pipelines
 let overviewAt = 0, overviewBusy = false;
 const armedNext = new Set(), armedNextAt = new Map(); // pids whose add-next button waits for its confirming click (paused only) and when it was armed
@@ -50,112 +52,163 @@ async function control(d, action, args, what, redraw, ok) {
   ok?.();
 }
 
-// The answers of an escalated item, one row of buttons: retry, skip, a move to any step, resolve done with a note, rerun.
+// The who-decides line of an escalated item (C13): the arbiter case means read-only, no buttons.
+const whoText = (d, i) => {
+  const to = i.escTo ?? d.escalateTo;
+  return to === 'user' ? 'Waiting for you' : to === 'both' ? 'Waiting for you or Jarvis (first answer wins)' : 'Waiting for Jarvis (arbiter)';
+};
+
+// The five answers of an escalated item, one shared box for the dialog and the escalation dialog:
+// five equal columns, a hint under each button. Move to a step and Mark done replace the row in
+// place (same height, no jump); Move restores the five answers on Cancel or Escape.
 function answerBox(d, i, redraw, after) {
   if ((i.escTo ?? d.escalateTo) === 'arbiter') return null; // the arbiter answers this one (an escalate.rules match may route items differently): the UI holds no buttons
   const answer = (body) => control(d, 'resolve', { item: i.id, ...body }, `answer item ${i.id} of pipeline ${d.pid}`, redraw, after);
-  const mk = (label, fn, aria) => { const b = pnBtn(label, fn, aria ?? `${label} item ${i.id} of pipeline ${d.pid}`); b.disabled = busy.has(d.pid); return b; };
-  const box = h('div', 'rowbtns',
-    mk('Retry', () => answer({ action: 'retry' })),
-    mk('Skip', () => answer({ action: 'skip' })));
-  // Move to a step: the step picker appears in place of the button
-  const move = mk('Move to a step', () => {
-    const sel_ = h('select');
-    sel_.setAttribute('aria-label', `The step to move item ${i.id} of pipeline ${d.pid} to`);
-    for (const s of d.flow ?? []) sel_.append(Object.assign(document.createElement('option'), { value: s.name, textContent: s.name }));
-    const go = pnBtn('Move', () => answer({ action: 'step', step: sel_.value }), `Move item ${i.id} of pipeline ${d.pid} to a step`);
-    go.disabled = busy.has(d.pid);
-    box.replaceChildren(sel_, go);
-    sel_.focus();
-  });
-  // Resolve done needs a note: the field appears in place of the button
-  const done = mk('Resolve done', () => {
-    const inp = document.createElement('input');
-    inp.placeholder = 'Why this item is done without a step agent';
-    inp.setAttribute('aria-label', `Why item ${i.id} of pipeline ${d.pid} is done`);
-    const go = pnBtn('Done', () => inp.value.trim() ? answer({ action: 'done', note: inp.value.trim() }) : inp.focus(), `Resolve item ${i.id} of pipeline ${d.pid} as done`);
-    go.disabled = busy.has(d.pid);
-    box.replaceChildren(inp, go);
-    inp.focus();
-  });
-  box.append(move, done, mk('Rerun', () => answer({ action: 'rerun' })));
+  const about = `item ${i.id} of pipeline ${d.pid}`;
+  const mk = (label, hint, fn, aria) => {
+    const b = h('button', 'btn', label);
+    b.type = 'button';
+    b.setAttribute('aria-label', aria ?? `${label} ${about}`);
+    b.dataset.fk = `ans:${i.id}:${label}`;
+    b.disabled = busy.has(d.pid);
+    b.onclick = fn;
+    return h('div', 'ans-col', b, h('span', 'ans-h', hint));
+  };
+  const box = h('div', 'ans');
+  const back = (el) => { // back to the five answers, the focus on the control that opened the box
+    const fresh = answerBox(d, i, redraw, after);
+    el.replaceWith(fresh);
+    fresh.querySelector(`[data-fk="${CSS.escape(`ans:${i.id}:Move to a step`)}"]`)?.focus();
+  };
+  box.append(
+    mk('Retry', 'run the failed step again', () => answer({ action: 'retry' })),
+    mk('Skip', 'pass the item on to the next step', () => answer({ action: 'skip' })),
+    mk('Move to a step', 'pick any step to continue from', () => {
+      const sel_ = h('select');
+      sel_.setAttribute('aria-label', 'Move to step');
+      for (const s of d.flow ?? []) sel_.append(Object.assign(document.createElement('option'), { value: s.name, textContent: s.name }));
+      const go = h('button', 'btn pri', 'Move');
+      go.type = 'button'; go.setAttribute('aria-label', `Move ${about} to a step`); go.disabled = busy.has(d.pid);
+      go.onclick = () => answer({ action: 'step', step: sel_.value });
+      const cancel = h('button', 'btn', 'Cancel');
+      cancel.type = 'button'; cancel.setAttribute('aria-label', `Cancel moving ${about} to a step`);
+      const mv = h('div', 'ans-move', h('span', 'ans-l', 'Move to step'), sel_, go, cancel);
+      cancel.onclick = () => back(mv);
+      mv.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); back(mv); } }); // Escape leaves the box, not the dialog
+      box.replaceWith(mv);
+      sel_.focus();
+    }),
+    mk('Mark done', 'close the item as finished', () => {
+      const inp = document.createElement('input');
+      inp.placeholder = 'Why this item is done without a step agent';
+      inp.setAttribute('aria-label', `Why ${about} is done`);
+      const go = h('button', 'btn pri', 'Done');
+      go.type = 'button'; go.setAttribute('aria-label', `Resolve ${about} as done`); go.disabled = busy.has(d.pid);
+      go.onclick = () => (inp.value.trim() ? answer({ action: 'done', note: inp.value.trim() }) : inp.focus());
+      box.replaceWith(h('div', 'ans-move', inp, go));
+      inp.focus();
+    }),
+    mk('Rerun', 'start over from the first step', () => answer({ action: 'rerun' })),
+  );
   return box;
 }
 
-// One item row of the dialog: state, step, attempts, the run it waits on, its checks and its reason. Passive except the answers of an escalated item.
-function itemRow(d, i, redraw) {
-  const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
-  const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running';
-  const li = h('li', `jr pi st-${js}`); li.dataset.item = i.id; li.dataset.state = i.state;
-  let tk;
-  if (i.ticket) {
-    tk = i.link ? Object.assign(h('a', 'ptk', i.ticket), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : h('span', 'ptk', i.ticket);
-    tk.title = i.ticket;
-  } else tk = Object.assign(h('span', 'ptk ptl', i.title), { title: i.title });
-  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-  const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? 'needs you' : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}` : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step;
-  const st = h('span', 'pst', status), l1 = h('div', 'l1', tk, i.ticket ? Object.assign(h('span', 'pt', i.title), { title: i.title }) : h('span', 'pt')), l2 = h('div', 'l2', st);
-  if (i.attempt > 1) l2.append(Object.assign(h('span', 'prt', `attempt ${i.attempt} of ${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
-  if (run) {
-    l2.append(progCell(run.progress) ?? '');
-    const ref = /^https?:\/\//i.test(run.link ?? '') ? Object.assign(h('a', '', i.run.ref), { href: run.link, target: '_blank', rel: 'noopener noreferrer' }) : h('span', '', i.run.ref);
-    ref.title = `${i.run.source}: run ${i.run.ref}`;
-    l2.append(h('span', 'pwho', ref));
-    if (run.state === 'failed' && run.error) l2.append(h('span', 'err', run.error));
-  }
-  for (const c of i.checks ?? []) { // the checks active at this step: their latest row in the jobs panel, as text
-    const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name);
-    l2.append(h('span', 'pck', `${c.name}: ${r && !r.stale ? r.state : 'no result yet'}`));
-  }
-  li.append(l1, l2);
-  if (i.reason) li.append(h('div', 'pneed', i.reason));
-  const answers = i.state === 'escalated' ? answerBox(d, i, redraw) : null;
-  if (answers) li.append(answers);
-  return li;
+// One escalated item of the Needs you section: id, title, the reason, the who-decides line and the answers.
+function escItem(d, i, redraw) {
+  const box = h('div', 'esc-item',
+    h('div', 'esc-t', h('span', 'esc-id', i.id), h('span', 'esc-title', i.title ?? '')),
+    h('div', 'esc-why', i.reason ?? 'no reason given'),
+    h('div', 'esc-who', whoText(d, i)));
+  const answers = answerBox(d, i, redraw);
+  if (answers) box.append(answers);
+  return box;
 }
 
-// The passive step overview: the spec's steps in flow order with how many items sit at each. Nothing here is clickable.
+// The passive step flow: the step names in order, chevrons between them, the active steps underlined.
+// Nothing here is clickable, no borders, no backgrounds.
 function flowView(d) {
   if (!d.flow?.length) return null;
+  const chev = () => {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 8 12');
+    s.setAttribute('class', 'pl-farrow');
+    s.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', 'M1.5 1.5l5 4.5-5 4.5');
+    s.append(p);
+    return s;
+  };
   const firstBusy = d.flow.findIndex((s) => s.at > 0);
   return h('div', 'pl-flow', ...d.flow.flatMap((s, n) => {
     const cls = s.at > 0 ? 'run' : firstBusy >= 0 && n < firstBusy ? 'done' : '';
-    return [...(n ? [h('span', 'pl-farrow')] : []), Object.assign(h('div', `pl-fstep${cls ? ` ${cls}` : ''}`, h('span', 's', s.name), h('span', 'm', s.at > 0 ? `${s.at} in this step` : cls === 'done' ? 'past' : 'waiting')), { title: `Step ${s.name}` })];
+    return [...(n ? [chev()] : []), h('span', `pl-fname${cls ? ` ${cls}` : ''}`, s.name)];
   }));
 }
 
-// The whole right side: one pipeline in full. Empty while no pipeline is selected or its panel data is gone.
+// One item list of the detail pane: the panel's own row builder, the same grid and cuts as the panel.
+function itemList(d, items) {
+  const ul = h('ul', 'pn-list pi-list', ...items.map((i) => itemCells(d, i)));
+  const id = `pipeline:${d.pid}`;
+  colsApply(ul, colsFor('pipeline', d), colsLoad(id), id); // the same track widths the panel uses
+  return ul;
+}
+
+// The whole right side of a running pipeline. The panel data drives it; the overview row carries the pool limits.
 function viewOf(d, redraw) {
-  const paused = d.status === 'paused', lock = busy.has(d.pid);
-  const sum = [d.goal !== 'all' && `goal ${d.goal}`, d.escalated > 0 && `${d.escalated} needs you`, d.inFlight > 0 && `${d.inFlight} in progress`, d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`].filter(Boolean).join(' · ');
-  const verb = paused ? 'Resume' : 'Pause';
-  const head = h('div', 'pl-head',
-    h('h4', '', d.pid),
-    d.autoscale === 'active' && h('span', 'pl-chip auto', 'auto'),
-    h('span', 'pl-sum', sum));
-  if (!ended(d)) {
-    const pause = pnBtn(verb, () => control(d, verb.toLowerCase(), {}, verb.toLowerCase(), redraw), `${verb} pipeline ${d.pid}`);
-    pause.disabled = lock; pause.classList.toggle('pri', paused);
-    head.append(pause, poolStepper(d, lock, redraw));
-    const auto = autoHandback(d, lock, redraw);
-    if (auto) head.append(auto);
+  const paused = d.status === 'paused', lock = busy.has(d.pid), end = ended(d);
+  const ov = overview.pipelines.find((p) => p.pid === d.pid);
+  const head = h('div', 'pl-head', h('h4', '', d.pid), chip(paused ? 'paused' : 'running'));
+  if (!end) {
+    const verb = paused ? 'Resume' : 'Pause';
+    const pause = h('button', `btn${paused ? ' pri' : ''}`, verb);
+    pause.type = 'button';
+    pause.setAttribute('aria-label', `${verb} pipeline ${d.pid}`);
+    pause.dataset.fk = 'b:toggle';
+    pause.disabled = lock;
+    pause.onclick = () => control(d, verb.toLowerCase(), {}, verb.toLowerCase(), redraw);
+    head.append(pause);
   }
-  if (d.note) head.append(h('span', 'pl-note', d.note.split(/[;:]/)[0]));
-  const out = h('div', 'pl-view', head);
-  // the passive step overview
+  const out = h('div', 'md-detail', head);
+  if (d.note) out.append(Object.assign(h('div', 'pl-note', d.note), { title: d.note })); // the full pause reason, who or what paused it
+  if (!end) {
+    const pend = poolPendingOf(d.pid);
+    const manual = !d.autoscale || d.autoscale === 'suspended' || pend != null;
+    const pool = h('div', 'pl-pool',
+      h('span', 'pl-pool-t', `Pool: ${manual ? 'manual' : 'auto'} (${pend ?? d.pool})`),
+      poolStepper(d, lock, redraw, { label: false }));
+    if (d.autoscale) { // a spec with a pool_autoscale section: the toggle is pressed while autoscale owns the pool
+      const auto = h('button', 'btn quiet', 'Auto');
+      auto.type = 'button';
+      auto.setAttribute('aria-pressed', String(d.autoscale === 'active'));
+      auto.setAttribute('aria-label', `Hand the pool of pipeline ${d.pid} back to autoscale`);
+      auto.dataset.fk = 'b:auto';
+      auto.disabled = lock;
+      auto.onclick = async () => {
+        busy.add(d.pid); redraw();
+        const r = await wsPost(`/api/pipelines/${d.pid}/pool`, { ws: WS, auto: true }).catch((e) => ({ ok: false, status: 0, text: e.message }));
+        busy.delete(d.pid); redraw();
+        if (!r.ok) toast(`Could not hand the pool back to autoscale: ${r.status ? `${r.status} ` : ''}${r.text}`);
+      };
+      pool.append(auto);
+    }
+    if (ov) pool.append(h('span', 'pl-plim', ov.autoscale ? `Auto range ${ov.autoscale.min} to ${ov.autoscale.max}, max ${ov.poolMax}` : `Max ${ov.poolMax}`));
+    out.append(pool);
+  }
   const flow = flowView(d);
-  if (flow) out.append(h('div', '', h('div', 'pl-lbl', 'Steps', h('span', 'pl-soft', ' overview only, nothing here is clickable')), flow));
-  // needs you: the escalated items with their question and their answers
+  if (flow) out.append(h('div', '', h('div', 'pl-lbl', 'Steps'), flow));
   const esc = d.items.filter((i) => i.state === 'escalated');
-  if (esc.length) out.append(h('div', 'pl-block atten', h('div', 'pl-lbl', `Needs you (${esc.length})`), h('ul', 'pn-list', ...esc.map((i) => itemRow(d, i, redraw)))));
-  // in progress: what runs now
-  const run = d.items.filter((i) => i.state !== 'escalated');
-  if (run.length) out.append(h('div', '', h('div', 'pl-lbl', 'In progress'), h('ul', 'pn-list', ...run.map((i) => itemRow(d, i, redraw)))));
-  // the queue: ids in order and the add-next control, armed while paused
-  if (!ended(d)) {
-    const q = h('ol', 'pl-q');
-    for (const id of d.queueIds ?? []) q.append(h('li', '', h('span', 'id', id), h('span', 'ti', 'queued by hand, starts when the pool has room')));
-    const box = h('div', 'pl-block', h('div', 'pl-lbl', 'Queue (ids in order)'), q);
+  if (esc.length) out.append(h('div', '', h('div', 'pl-lbl', 'Needs you', chip('warn', String(esc.length))), h('div', 'esc-list', ...esc.map((i) => escItem(d, i, redraw)))));
+  const run = d.items.filter((i) => i.state !== 'escalated' && !i.queued);
+  if (run.length) out.append(h('div', '', h('div', 'pl-lbl', 'Running'), itemList(d, run)));
+  else if (!esc.length && !end) out.append(h('div', 'pl-empty', 'No items in progress.'));
+  if (!end) {
+    const qx = h('div', '', h('div', 'pl-lbl', 'Queued'));
+    const waiting = d.items.filter((i) => i.queued);
+    if (d.queued > 0) {
+      const next = d.queuedNext ?? [], more = d.queued - next.length;
+      qx.append(h('div', 'pl-qsum', `${d.queued} queued: ${next.join(', ')}${more > 0 ? ` and ${more} more` : ''}`));
+    }
+    if (waiting.length) qx.append(itemList(d, waiting));
     if (d.queueIds?.length) {
       const onArmed = () => {
         if (paused && !armedNext.has(d.pid)) { armedNext.add(d.pid); armedNextAt.set(d.pid, Date.now()); setTimeout(() => { armedNext.delete(d.pid); redraw(); }, ARM_MS); redraw(); return; } // armed in place: a redraw would drop the focus
@@ -167,20 +220,19 @@ function viewOf(d, redraw) {
       next.disabled = lock;
       if (paused && armedNext.has(d.pid)) { next.textContent = 'Confirm?'; next.classList.add('armed'); next.setAttribute('aria-label', `Confirm: start the head item of the queue of pipeline ${d.pid}`); next.title = 'Click again to start the head queue item'; }
       else next.title = paused ? 'Starts the head queue item while paused; the first click only arms it' : 'Start the head item of the queue';
-      box.append(h('div', 'pl-qact', next));
-    } else box.append(h('div', 'pl-empty', 'The queue is empty.'));
-    out.append(box);
+      qx.append(h('div', 'pl-qact', next));
+    } else if (!d.queued && !waiting.length) qx.append(h('div', 'pl-empty', 'The queue is empty.'));
+    out.append(qx);
   }
-  // finished: what passed and what fell
   if (d.finishedCount) {
     const open = finOpen.has(d.pid);
-    const headBtn = h('button', 'pl-fin', `${open ? '\u25be' : '\u25b8'} Finished ${d.finishedCount}: ${d.done} done, ${d.skipped} skipped`);
+    const headBtn = h('button', 'pl-fin', `${open ? '\u25be' : '\u25b8'} Done: ${d.finishedCount} (${d.done} done, ${d.skipped} skipped)`);
     headBtn.type = 'button';
     headBtn.setAttribute('aria-expanded', String(open));
     headBtn.onclick = () => { open ? finOpen.delete(d.pid) : finOpen.add(d.pid); redraw(); };
-    const grp = h('div', 'pl-block', headBtn);
+    const grp = h('div', '', headBtn);
     if (open) {
-      const ul = h('ul', 'pn-list', ...d.finished.map((i) => itemRow(d, i, redraw)));
+      const ul = itemList(d, d.finished);
       if (d.finishedCount > d.finished.length) ul.append(h('li', 'pl-empty', `${d.finishedCount - d.finished.length} older not shown`));
       grp.append(ul);
     }
@@ -189,58 +241,193 @@ function viewOf(d, redraw) {
   return out;
 }
 
-// The left rail: the pipelines of the workspace and the compact catalog with Start.
-function railOf(redraw) {
-  const rail = h('div', 'pl-rail', h('div', 'pl-cat-head', 'Pipelines'));
-  for (const p of overview.pipelines) {
-    const b = h('button', `pl-cat-item${p.pid === sel ? ' sel' : ''}${p.paused ? ' paused' : ''}`, h('i', `dot ${p.paused ? 'paused' : 'ok'}`), p.pid, h('span', 'st', p.paused ? 'paused' : 'running'));
-    b.type = 'button'; b.title = `Show pipeline ${p.pid}`;
-    b.onclick = () => { sel = p.pid; redraw(); };
-    rail.append(b);
-  }
-  if (!overview.pipelines.length) rail.append(h('div', 'pl-empty', 'No pipeline is running.'));
-  const starts = h('div', 'pl-starts', h('div', 'pl-cat-head', 'Start a pipeline'));
-  for (const s of overview.specs) {
-    const row = h('button', 'pl-start-row', h('i', `dot ${s.error ? 'bad' : s.outdated ? 'old' : 'ok'}`), h('span', 'nm', s.name), s.outdated && h('span', 'v', `v${s.version}`), h('span', 'btn', 'Start'));
-    row.type = 'button'; row.dataset.spec = s.name;
-    const start = () => {
-      if (starting.has(s.name)) return; // one Start per spec while its request runs
-      starting.add(s.name); redraw();
-      postJson('/api/pipelines/start', { ws: WS, spec: s.name }).then(async (r) => {
-        if (!r.ok) { toast(`Could not start ${s.name}: ${r.status ? `${r.status} ` : ''}${await r.text()}`); return; }
-        const text = await r.text().catch(() => ''), m = /started (\S+)/.exec(text);
-        if (m) sel = m[1];
-        overviewAt = 0;
-        await fetchOverview();
-      }).catch((e) => toast(`Could not start ${s.name}: ${e.message}`)).finally(() => { starting.delete(s.name); redraw(); });
-    };
-    if (s.error) { row.disabled = true; row.title = `Invalid spec: ${s.error}`; row.append(h('span', 'why', s.error)); }
-    else { row.title = `${s.steps} steps · source ${s.source} · goal ${s.goal}${s.description ? ` · ${s.description}` : ''}`; row.onclick = start; }
-    if (starting.has(s.name)) row.disabled = true;
-    starts.append(row);
-  }
-  if (!overview.specs.length) starts.append(h('div', 'pl-empty', 'No specs in the catalog.'));
-  if (overview.more) starts.append(h('div', 'pl-empty', `${overview.more} more not listed`));
-  rail.append(starts);
-  return rail;
+// The base name of a path, for the one-line reason of an invalid spec: the file name only, never the absolute path.
+const baseName = (p) => String(p ?? '').split('/').pop();
+const shortError = (s) => (s.file && s.error ? s.error.split(s.file).join(baseName(s.file)) : s.error ?? '');
+
+// The detail of one catalog spec: its chips, its description and the "Disabled everywhere" switch,
+// which applies at once (the footer hint says so).
+function specDetail(s, redraw) {
+  const head = h('div', 'pl-head', h('h4', '', s.name), ...(s.error ? [chip('invalid')] : s.outdated ? [chip('n', `v${s.version}`)] : []));
+  const out = h('div', 'md-detail', head);
+  if (s.error) out.append(Object.assign(h('div', 'pl-spec-err', shortError(s)), { title: s.error }));
+  if (s.description) out.append(h('p', 'pl-desc', s.description));
+  const sw = switchRow({
+    on: s.globalEnabled === false,
+    label: 'Disabled everywhere',
+    hintOn: 'On: cannot be started in any workspace. Running pipelines keep running.',
+    hintOff: 'Off: can be started in every workspace.',
+    onChange: async (next) => {
+      const r = await postJson('/api/pipelines/settings', { name: s.name, globalEnabled: !next }, 'PATCH').catch((e) => e);
+      if (r instanceof Error || !r.ok) {
+        toast(`Could not save the setting: ${r instanceof Error ? r.message : `${r.status ? `${r.status} ` : ''}${await r.text()}`}`);
+        overviewAt = 0; void fetchOverview().then(render);
+        return;
+      }
+      note('Saved');
+      overviewAt = 0;
+      await fetchOverview();
+      render();
+    },
+  });
+  sw.querySelector('button')?.setAttribute('data-fk', 'sw:disabled');
+  out.append(sw);
+  return out;
 }
 
-// Rebuilds the open dialog. The focused control keeps the focus: the redraws are frequent.
+// One catalog row of the list: the spec, its chips, its Start button. A div, not a button, so Start
+// can be a real button inside. An invalid spec sorts after all valid ones; a spec disabled
+// everywhere sits in the lower sublist with its Start off.
+function catRow(s, redraw) {
+  const dis = s.globalEnabled === false, bad = !!s.error;
+  const row = h('div', `md-row${dis ? ' dis' : ''}${sel === s.name && selIsSpec ? ' sel' : ''}`);
+  row.dataset.name = s.name;
+  if (dis) row.dataset.down = '1';
+  if (bad) row.dataset.bad = '1';
+  row.append(h('span', 'md-top', h('span', 'md-name', s.name), h('span', 'md-chips', ...(bad ? [chip('invalid')] : s.outdated ? [chip('n', `v${s.version}`)] : []))));
+  const sub = h('div', 'md-sub');
+  sub.textContent = bad ? shortError(s) : s.description ?? '';
+  sub.title = bad ? s.error : s.description ?? '';
+  row.append(sub);
+  const start = h('button', 'btn sm', 'Start');
+  start.type = 'button';
+  start.dataset.fk = `start:${s.name}`;
+  start.setAttribute('aria-label', `Start pipeline ${s.name}`);
+  if (bad) { start.disabled = true; start.title = 'Invalid spec'; }
+  else if (dis) { start.disabled = true; start.title = 'Disabled everywhere. Turn it off to start this pipeline.'; }
+  else start.onclick = (ev) => { ev.stopPropagation(); void startSpec(s); };
+  if (starting.has(s.name)) start.disabled = true;
+  row.append(h('span', 'md-side', start));
+  row.onclick = () => { sel = s.name; selIsSpec = true; redraw(); };
+  return row;
+}
+
+// Starts a spec from the list. The answer is JSON (a plain string): the started id is read from it,
+// never from the raw response text, and the started pipeline is selected.
+async function startSpec(s) {
+  if (starting.has(s.name)) return; // one Start per spec while its request runs
+  starting.add(s.name); render();
+  try {
+    const r = await postJson('/api/pipelines/start', { ws: WS, spec: s.name });
+    if (!r.ok) { toast(`Could not start ${s.name}: ${r.status ? `${r.status} ` : ''}${await r.text()}`); return; }
+    const out = await r.json().catch(() => null);
+    const m = /started (\S+)/.exec(typeof out === 'string' ? out : out?.text ?? '');
+    if (m) { sel = m[1]; selIsSpec = false; }
+    overviewAt = 0;
+    await fetchOverview();
+  } catch (e) {
+    toast(`Could not start ${s.name}: ${e.message}`);
+  } finally {
+    starting.delete(s.name);
+    render();
+  }
+}
+
+// The left column: the running pipelines, then the catalog. Rows that run first, invalid specs after
+// the valid ones, the "Disabled everywhere" sublist last (C10).
+function railOf(redraw) {
+  const list = h('div', 'md-list', h('div', 'md-cap', 'Pipelines'));
+  const runRows = overview.pipelines.map((p) => mdRow({
+    key: p.pid, name: p.pid,
+    chips: [chip(p.paused ? 'paused' : 'running'), ...(p.escalated.length ? [chip('needs-you', `${p.escalated.length} need you`)] : [])],
+    selected: sel === p.pid && !selIsSpec,
+    onSelect: () => { sel = p.pid; selIsSpec = false; redraw(); },
+  }));
+  if (runRows.length) list.append(...runRows);
+  else list.append(h('div', 'pl-empty', 'No pipeline is running.'));
+  list.append(h('div', 'md-cap', 'Start a pipeline'));
+  const rows = overview.specs.map((s) => catRow(s, redraw));
+  const by = (a, b) => String(a.dataset.name ?? '').localeCompare(String(b.dataset.name ?? ''));
+  const ok = rows.filter((r) => !r.dataset.down && !r.dataset.bad).sort(by);
+  const bad = rows.filter((r) => !r.dataset.down && r.dataset.bad).sort(by); // an invalid spec sorts after all valid ones
+  const off = rows.filter((r) => r.dataset.down).sort(by);
+  if (ok.length) list.append(...ok);
+  if (bad.length) list.append(...bad);
+  if (off.length) list.append(h('div', 'md-cap', 'Disabled everywhere', h('span', 'chip n', String(off.length))), ...off);
+  if (!rows.length) list.append(h('div', 'pl-empty', 'No specs in the catalog.'));
+  if (overview.more) list.append(h('div', 'pl-empty', `${overview.more} more not listed`));
+  return list;
+}
+
+const emptyDetail = (text) => h('div', 'md-detail', h('div', 'pl-empty', text));
+
+// While the dialog is open it also polls on its own: the panel events can go quiet (a pipeline that
+// ends, a workspace without runners) and a stale catalog would never refresh otherwise.
+let pollTimer = null;
+function ensurePoll() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => { if ($('pipelinesDlg').open) { overviewAt = 0; void fetchOverview().then(render); } }, OVERVIEW_EVERY_MS);
+}
+
+// The rebuild keeps where the reader was: the poll and every panel tick redraw the dialog, and the
+// whole body is replaced, so the scroll of the list, the rail and the folded pane is carried by
+// hand or the view jumps to the top on every tick. The item list anchors to its first row at or
+// below the box top, so a tick that starts or finishes items above keeps the view on the same row;
+// a new selection (another pipeline, another spec, a fresh open) starts at the top instead.
+let scrollSig = null;
+const carryScroll = (dlg) => {
+  const grab = (name) => { const el = dlg.querySelector(name); return el ? { top: el.scrollTop, left: el.scrollLeft } : null; };
+  const el = dlg.querySelector('.pl-scroll');
+  let list = null;
+  if (el) {
+    const boxTop = el.getBoundingClientRect().top;
+    let anchor = null, off = 0;
+    for (const r of el.querySelectorAll('.pl-trow')) {
+      const top = r.getBoundingClientRect().top - boxTop;
+      if (top >= -1) { anchor = r.dataset.item; off = top; break; }
+    }
+    list = { top: el.scrollTop, left: el.scrollLeft, anchor, off };
+  }
+  return { list, rail: grab('.md-list'), pane: grab('.md-detail') };
+};
+const applyCarry = (dlg, carry) => {
+  const el = dlg.querySelector('.pl-scroll');
+  if (el && carry.list) {
+    const row = carry.list.anchor ? el.querySelector(`.pl-trow[data-item="${CSS.escape(carry.list.anchor)}"]`) : null;
+    if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - carry.list.off;
+    else el.scrollTop = carry.list.top;
+    el.scrollLeft = carry.list.left;
+  }
+  for (const [name, s] of [['.md-list', carry.rail], ['.md-detail', carry.pane]]) {
+    const to = dlg.querySelector(name);
+    if (to && s) { to.scrollTop = s.top; to.scrollLeft = s.left; }
+  }
+};
+// Rebuilds the open dialog. The focused control keeps the focus: the redraws are frequent. An input
+// or select of the dialog that holds the focus is left alone: a redraw would drop its edit.
 function render() {
   const dlg = $('pipelinesDlg');
   if (!dlg.open) return;
-  const body = $('pipelinesBody');
+  const ae = document.activeElement;
+  if (ae && dlg.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) return;
   const fk = dlg.querySelector(':focus')?.dataset?.fk;
   const redraw = render;
-  const d = sel ? dataOf(sel) : null;
-  body.replaceChildren(railOf(redraw), d ? viewOf(d, redraw) : h('div', 'pl-view', h('div', 'pl-empty', sel ? `Pipeline ${sel} is not running here any more.` : 'Pick a pipeline on the left, or start one below.')));
+  const sig = `${sel}\u0000${selIsSpec}`;
+  const carry = scrollSig === sig ? carryScroll(dlg) : null;
+  scrollSig = sig;
+  let detail;
+  if (selIsSpec) {
+    const s = overview.specs.find((x) => x.name === sel);
+    detail = s ? specDetail(s, redraw) : emptyDetail('Pick a pipeline or a spec on the left.');
+  } else {
+    const d = sel ? dataOf(sel) : null;
+    if (d) detail = viewOf(d, redraw);
+    else if (sel && overview.pipelines.some((p) => p.pid === sel)) detail = emptyDetail(`Loading ${sel}...`); // started from the list: the panel data is on its way
+    else if (sel) detail = emptyDetail(`${sel} has ended. Start it again from the list.`);
+    else detail = emptyDetail('Pick a pipeline or a spec on the left.');
+  }
+  $('pipelinesBody').replaceChildren(h('div', 'md', railOf(redraw), detail));
+  if (carry) applyCarry(dlg, carry);
   if (fk) dlg.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
 }
 
 export function openPipelines(pid = null) {
-  if (pid) sel = pid;
+  if (pid) { sel = pid; selIsSpec = false; }
   const dlg = $('pipelinesDlg');
-  if (!dlg.open) dlg.showModal();
+  const name = wsNames.get(WS);
+  $('plSub').textContent = name ? `Workspace ${name}` : '';
+  openDlg(dlg);
+  ensurePoll();
   void fetchOverview().then(render);
   render();
 }
@@ -252,7 +439,9 @@ export function pipelinesTick() {
   render();
 }
 
-// The escalation dialog of one item: the question text and the allowed answers, each one POST to /resolve. First answer wins: the buttons lock while a request runs.
+// The escalation dialog of one item, opened by the panel's Decide button: the reason, the
+// who-decides line and the same answers. After it closes the focus goes back to that row's Decide,
+// or to the section header when the row is gone (P6).
 export function escalateItem(pid, item) {
   const d = dataOf(pid);
   if (!d) return;
@@ -261,14 +450,32 @@ export function escalateItem(pid, item) {
   const dlg = $('escalateDlg');
   const redraw = () => { if (dlg.open) fill(); else ui.schedulePanels(); };
   const fill = () => {
-    $('escTitle').textContent = `ESCALATION: ${item}`;
-    const body = $('escBody');
+    $('escTitle').textContent = `${item} needs you`;
+    $('escSub').textContent = `pipeline ${d.pid}, step ${i.step}`;
     const fk = dlg.querySelector(':focus')?.dataset?.fk;
-    body.replaceChildren(h('p', 'esc-meta', `pipeline ${d.pid} · step ${i.step}`), h('p', 'esc-q', i.reason ?? 'no reason given'), answerBox(d, i, redraw, () => dlg.close()));
+    $('escBody').replaceChildren(h('p', 'esc-why', i.reason ?? 'no reason given'), h('p', 'esc-who', whoText(d, i)), answerBox(d, i, redraw, () => dlg.close()) ?? '');
     if (fk) dlg.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
   };
   fill();
-  if (!dlg.open) dlg.showModal();
+  openDlg(dlg);
+  dlg.addEventListener('close', () => {
+    // The focus goes back to that row's Decide while it is still escalated, or to the section
+    // header when the answer removed the row (P6). The panel update lands a moment later, so the
+    // check repeats briefly: a focus on a row the re-render is about to drop would be lost.
+    const panel = `#panels section.pn[data-panel="pipeline:${CSS.escape(pid)}"]`;
+    let n = 0;
+    const step = () => {
+      const dec = document.querySelector(`${panel} li.pi[data-item="${CSS.escape(item)}"] .pdecide`);
+      if (dec) {
+        if (document.activeElement !== dec) dec.focus();
+        if (++n < 15) return void setTimeout(step, 100); // the row is still shown: the update is on its way
+      }
+      document.querySelector(`${panel} .pn-tog`)?.focus(); // the row is gone: the section header
+    };
+    step();
+  }, { once: true });
 }
+
+$('escClose').onclick = () => $('escalateDlg').close();
 
 Object.assign(ui, { openPipelines, escalateItem });

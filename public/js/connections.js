@@ -1,4 +1,5 @@
 import { postJson, wsPost } from './api.js';
+import { openDlg } from './dlgkit.js';
 import { connList, setConnList, WS, wsConn, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { choose } from './util/choose.js';
@@ -99,7 +100,7 @@ $('cfDelete').onclick = async () => {
 $('cfCancel').onclick = closeConnForm;
 $('connAdd').onclick = () => editConnection(null);
 $('connections').addEventListener('close', closeConnForm);
-export async function openConnections() { await loadConnections(); renderConnections(); closeConnForm(); $('connections').showModal(); }
+export async function openConnections() { await loadConnections(); renderConnections(); closeConnForm(); openDlg($('connections')); }
 // Changing it ends every session of the workspace: a transcript must not continue under another provider.
 export async function connectionWs(id) {
   await loadConnections();

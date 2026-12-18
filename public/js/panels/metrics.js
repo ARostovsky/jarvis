@@ -1,15 +1,19 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
 import { dragItem } from './metrics-drag.js';
-import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, mfButton, mfTrack, mpopSync, orderLoad, orderSave, overOf, setGraphs } from './metrics-filter.js';
-import { agoText, applyOrder, fmtNum, groupsOf, shownSources, metricIds, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
+import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, orderLoad, orderSave, overOf, setGraphs } from './metrics-ui.js';
+import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSources, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
+import { fmtMoment } from '../util/time.js';
+import { WS, wsNames } from '../state.js';
+import { openWsSetup } from '../wssetup.js';
 
-// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; the left edge shows its state. Everything is built with textContent (the values come from scripts).
+// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; a failed collector has no card, it lives on in the header chip that opens it in Workspace setup. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, a = {}) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
-const clock = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const sources = (data) => arr(data?.sources).filter((s) => s && typeof s.name === 'string').map((s) => ({ ...s, metrics: arr(s.metrics).filter((m) => m && typeof m.id === 'string') }));
 const stateOf = (s) => (s.state === 'stale' || s.state === 'failed' ? s.state : 'ok');
+// The workspace of the open panels, as Workspace setup wants it. Panels render only under a live workspace, so the name is known by then.
+const wsOf = () => ({ id: WS, name: wsNames.get(WS) ?? WS });
 
 let gid = 0;
 // Line and area under it (the area fades out downwards); the end point is an HTML dot because the viewBox is stretched.
@@ -23,10 +27,24 @@ function sparkBox(m) {
   s.append(defs, sv('path', { d: d.area, fill: `url(#${id})` }), sv('path', { d: d.line, class: 'ln' }));
   const dot = h('i', 'dot'); dot.style.top = `${d.y / 26 * 100}%`;
   box.append(s, dot);
+  // The tooltip of the plot: the nearest point's value and time, plus a thin guide line at its x.
+  const pts = (Array.isArray(m.hist) ? m.hist : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  let tip = null, guide = null;
+  box.addEventListener('pointermove', (ev) => {
+    const r = box.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 100;
+    let bi = 0;
+    for (let i = 1; i < d.pts.length; i++) if (Math.abs(d.pts[i][0] - x) < Math.abs(d.pts[bi][0] - x)) bi = i;
+    const p = pts[bi], at = pointTime(pts, bi, m.pollS);
+    if (!tip) { tip = h('span', 'sp-tip'); guide = h('i', 'sp-guide'); box.append(guide, tip); }
+    guide.style.left = `${d.pts[bi][0]}%`;
+    tip.textContent = `${fmtNum(p[1])}${m.unit ? ` ${m.unit}` : ''}${Number.isFinite(at) ? ` at ${fmtMoment(at)}` : ''}`;
+    tip.style.left = `${Math.min(Math.max(d.pts[bi][0] / 100 * r.width - tip.offsetWidth / 2, 0), Math.max(r.width - tip.offsetWidth, 0))}px`;
+  });
+  box.addEventListener('pointerleave', () => { tip?.remove(); guide?.remove(); tip = guide = null; });
   return box;
 }
-// The level word for the title and the screen reader: the colour is the only visible signal.
-const LEVEL = { ok: 'ok', warn: 'warn', bad: 'crit' };
+// The level word for the title and the screen reader: the colour is the only visible signal besides the tint.
+const LEVEL = { ok: 'ok', warn: 'Warning', bad: 'Critical' };
 // st: the card state; a card that is not fresh shows no level on its numbers.
 function row(m, st = 'ok') {
   const r = h('div', 'mt'), v = m.value, state = ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
@@ -37,31 +55,30 @@ function row(m, st = 'ok') {
     if (state && st === 'ok') r.classList.add(`lv-${state}`);
     r.append(sparkBox(m));
     r.append(h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
-  } else r.append(h('span', 'sp'), h('span', 'vl nil', '-'));
+  } else {
+    const nd = h('span', 'vl nil', 'no data');
+    nd.title = 'No value in the last poll';
+    r.append(h('span', 'sp'), nd);
+  }
   const shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
   const level = r.className.includes('lv-') ? LEVEL[state] : '';
-  if (level) { r.setAttribute('role', 'group'); r.setAttribute('aria-label', `${m.label ?? m.id}: ${shown}, ${level}`); }
-  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${level ? ` (${level})` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
+  if (level) { r.setAttribute('role', 'group'); r.setAttribute('aria-label', `${m.label ?? m.id}${shown ? `: ${shown}` : ''}, ${level}${typeof m.hint === 'string' && m.hint ? `, ${m.hint}` : ''}`); }
+  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${level ? `, ${level}` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
   return r;
 }
-// The line under the card title: why the values are not fresh.
-function note(s, st) {
-  if (st === 'ok') return '';
-  const why = String(s.err ?? '').replace(/[.\s]+$/, ''), tail = s.metrics.length ? ' Showing last values.' : '';
-  return st === 'failed' ? `Poll failed${why ? `: ${why}` : ''}.${tail}` : `${why || 'No fresh poll'}.${tail}`;
-}
+// The collectors the panel shows as cards: the ones this workspace hides are gone, and so is a failed one (its values are not trusted to be current).
+const cardSources = (data) => shownSources(sources(data), hiddenSrc()).filter((s) => s.state !== 'failed');
 function card(s, graphs, over, groups, ctx, names) {
   const st = stateOf(s), vis = applyOrder(visibleOf(s, over), metricIds(orderLoad(), s.name), (m) => m.id), c = h('div', `ms st-${st}`), live = Number.isFinite(s.at);
   c.dataset.src = s.name;
-  const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(Date.now() - s.at)}`) : null;
+  const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
   const nm = h('span', 'ms-name', s.name); if (s.script) nm.title = String(s.script); // the script file is only a tooltip
-  const hd = h('div', 'ms-h', nm, live && h('span', 'ms-time', clock.format(s.at), ago));
+  const tm = live && h('span', 'ms-time', fmtMoment(s.at), ago);
+  if (st === 'stale' && tm) tm.title = 'Showing last values';
+  const hd = h('div', 'ms-h', nm, tm);
   c.append(hd);
   hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
-  const n = note(s, st);
-  if (n) c.append(h('div', 'ms-err', n));
-  if (!vis.length) c.append(h('div', 'ms-empty', 'No metric shown'));
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
   const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order, a move stays inside its group
   const tile = (m) => {
@@ -75,29 +92,93 @@ function card(s, graphs, over, groups, ctx, names) {
       for (const m of ms) c.append(tile(m));
     }
   } else for (const m of vis) c.append(tile(m)); // no headers: the metrics in the saved order, else the script's own
-  if (graphs && vis.some((m) => arr(m.hist).length > 1)) c.append(h('div', 'ft', h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now'))));
+  if (graphs && vis.some((m) => spark(m.hist, m.range))) c.append(h('div', 'ft', h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now'))));
   return c;
 }
-setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Date.now() - Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
+setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
+
+// The MORE popover of a cut text tile: one popover for the whole page, closed by an outside press or Escape.
+const pop = { el: null, btn: null };
+function popEnsure() {
+  if (pop.el) return;
+  const el = pop.el = h('div', 'ms-pop');
+  el.setAttribute('role', 'dialog'); el.hidden = true; document.body.append(el);
+  addEventListener('pointerdown', (ev) => { if (!el.hidden && !el.contains(ev.target) && !pop.btn?.contains(ev.target)) popClose(false); }, true); // the trigger's own press is left to its click, so the button toggles instead of reopening
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !el.hidden) { ev.stopPropagation(); popClose(true); } }, true); // capture: the page's own Escape (leave the agent) must not also fire
+  addEventListener('resize', () => { if (!el.hidden) popPlace(); });
+}
+function popClose(refocus) { pop.el.hidden = true; const b = pop.btn; pop.btn = null; if (refocus && b?.isConnected) b.focus(); }
+function popPlace() {
+  const r = pop.btn.getBoundingClientRect(), el = pop.el;
+  el.style.left = `${Math.max(4, Math.min(r.left, innerWidth - el.offsetWidth - 4))}px`;
+  el.style.top = `${Math.max(4, r.bottom + 4 + el.offsetHeight > innerHeight - 4 ? r.top - 4 - el.offsetHeight : r.bottom + 4)}px`; // 4px gap under the trigger
+}
+function popOpen(btn, text) {
+  popEnsure();
+  pop.btn = btn;
+  pop.el.replaceChildren(h('p', '', text));
+  pop.el.hidden = false;
+  popPlace();
+  btn.focus();
+}
+// The summary of the section head: failed and stale collectors, metrics above their threshold, and the collectors that are fine. The failed chip opens the collector in Workspace setup.
+function summaryParts(data) {
+  const shown = shownSources(sources(data), hiddenSrc());
+  const failed = shown.filter((x) => x.state === 'failed'), live = shown.filter((x) => x.state !== 'failed');
+  const vis = live.filter((x) => x.state === 'ok').map((s) => visibleOf(s, overOf()));
+  const crit = vis.flat().filter((m) => m.state === 'bad').length, warn = vis.flat().filter((m) => m.state === 'warn').length, ok = live.filter((x) => x.state === 'ok').length;
+  const parts = [];
+  if (failed.length) parts.push({ n: failed.length, word: 'failed', sev: 'crit', act: () => openWsSetup(wsOf(), 'collectors', failed[0].name) });
+  if (crit) parts.push({ n: crit, word: 'critical', sev: 'crit' });
+  const stale = live.filter((x) => x.state === 'stale').length;
+  if (stale) parts.push({ n: stale, word: 'stale', sev: 'warn' });
+  if (warn) parts.push({ n: warn, word: 'warning', sev: 'warn' });
+  if (parts.length && ok) parts.push({ n: ok, word: 'ok', sev: 'ok' });
+  if (!parts.length) parts.push({ n: shown.length, word: shown.length === 1 ? 'collector' : 'collectors', sev: 'n' });
+  return parts;
+}
 
 export const metrics = {
   rank: 12,
-  summary(data) {
-    const s = shownSources(sources(data), hiddenSrc()), failed = s.filter((x) => x.state === 'failed').length, stale = s.filter((x) => x.state === 'stale').length;
-    return [failed && `${failed} failed`, stale && `${stale} stale`, `${s.length} source${s.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+  // The zone snaps to the card titles, the metric rows (tiles of one grid row share a bottom), the group lines and the axis.
+  rowSel: '.ms-h, .mt, .grp, .ft',
+  // The auto height: two tile rows in tile mode (the 640px container), ten rows in list mode; the full content when there is less.
+  zoneRows(body, cands) {
+    const list = body.querySelector('.ms-list'), cont = document.getElementById('panels');
+    if (!list || !cont || cont.clientWidth < 640) return cands.length > 10 ? cands[9] : null; // the container, not the list: the scrollbar gutter does not shift the breakpoint
+    const bt = body.getBoundingClientRect().top, st = body.scrollTop;
+    const tr = [...new Set([...body.querySelectorAll('.mt')].map((m) => { const b = m.getBoundingClientRect(); return b.height > 0 ? Math.round(b.bottom - bt + st) : 0; }))].filter((y) => y > 0).sort((a, b) => a - b);
+    return tr.length > 2 ? tr[1] : null;
   },
+  sumNarrow: true, // below a 520px container the count chips collapse into one "N issues" chip (C5)
+  summary(data) { return summaryParts(data); },
   buttons(data, status, act, ctx) {
-    const on = graphsOn(), b = pnBtn('Graphs', () => { setGraphs(!on); ctx.rerender(); });
-    b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
-    return [b, mfButton(ctx.panelId, shownSources(sources(data), hiddenSrc()), ctx)];
+    const w = wsOf(), out = [];
+    if (!ctx.collapsed) { // a folded section is its header row: no controls in it
+      const on = graphsOn(), b = pnBtn('Graphs', () => { setGraphs(!on); ctx.rerender(); });
+      b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
+      out.push(b);
+      const st = pnBtn('Settings', () => openWsSetup(w, 'metrics'));
+      st.title = 'Metrics settings';
+      out.push(st);
+    }
+    return out;
   },
   deps: () => metricsUiSig(), // the workspace config (overrides, hidden sources, order, groups, graphs) is part of the redraw signature
-  after: mpopSync,
   render(el, data, status, act, ctx) {
-    mfTrack(ctx);
-    const graphs = graphsOn(), all = applyOrder(shownSources(sources(data), hiddenSrc()), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    const graphs = graphsOn(), all = applyOrder(cardSources(data), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
     for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));
     el.append(list);
+  },
+  after(p) { // a text tile cut by the two-line clamp gets a MORE button with the full text in a popover
+    if (p.el.classList.contains('collapsed')) return;
+    for (const t of p.body.querySelectorAll('.ms .txt')) {
+      if (t.scrollHeight <= t.clientHeight + 1 || t.parentElement.querySelector('.more')) continue;
+      const b = h('button', 'btn sm quiet more', 'More');
+      b.type = 'button'; b.title = 'Show the full text';
+      b.onclick = () => (pop.el && !pop.el.hidden && pop.btn === b ? popClose(true) : popOpen(b, t.textContent));
+      t.parentElement.append(b);
+    }
   },
 };

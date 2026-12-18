@@ -1,151 +1,142 @@
-import { loadRunnerSources, openRunnerSources } from '../runners.js';
-import { menu } from '../menu.js';
 import { colHead, COLS } from './columns.js';
-import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pdrag, pnBtn, setPdrag } from './jobrows.js';
+import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pnBtn, pdrag, setPdrag } from './jobrows.js';
 import { hotRows, runnerSrcList, replaying, rowSeen, WS, wsRunnerSources } from '../state.js';
-import { $, arr, h } from '../util/dom.js';
+import { h } from '../util/dom.js';
 
-// The runner source tabs of the panel: names in tab order, the visible ones, the open one. Shared by render() and colsId().
-function jobTabs(rows, ui) {
-    const rowNames = new Set(rows.map((r) => r.source)), approved = new Set(runnerSrcList.filter((p) => p.status === 'approved').map((p) => p.name));
-    const added = arr(ui.added).filter((n) => !runnerSrcList.length || approved.has(n) || rowNames.has(n)); // a runner source that lost approval or is gone drops out (not before /runner-sources has loaded)
-    const names = [...new Set([...rowNames, ...added])].sort(), saved = arr(ui.tabOrder).filter((n) => names.includes(n)), runnerSrcs = [...saved, ...names.filter((n) => !saved.includes(n))], tabbed = runnerSrcs.length > 1;
-    // Closing a tab only hides it (`closedTabs`): the runner source is still polled and watched. `added` = tabs of approved runner sources without rows here, opened with "+".
-    const hid = arr(ui.closedTabs).filter((n) => runnerSrcs.includes(n)), vis = runnerSrcs.filter((n) => !hid.includes(n)).length ? runnerSrcs.filter((n) => !hid.includes(n)) : runnerSrcs; // never nothing visible
-    const sel = vis.includes(ui.tab) ? ui.tab : vis[0];
-  return { rowNames, added, runnerSrcs, tabbed, hid, vis, sel };
+// The runner filter of the Jobs header: one popover for the whole page, opened by the section's
+// `button.jf`. Every render stores the current items; while it is open the popover follows its
+// button through redraws and rebuilds its list only when what it shows changed.
+const jf = { el: null, btn: null, panel: null, sig: '', ctx: null, items: null, sel: null };
+function jfEnsure() {
+  if (jf.el) return;
+  const el = jf.el = h('div', 'jf-pop');
+  el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', 'Runners'); el.hidden = true;
+  document.body.append(el);
+  el.addEventListener('keydown', (ev) => {
+    const bs = [...el.querySelectorAll('button')], i = bs.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (d !== undefined && bs.length) { ev.preventDefault(); bs[(i + d + bs.length) % bs.length].focus(); }
+  });
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && jf.panel) { ev.stopPropagation(); jfClose(true); } }, true); // capture: the page's own Escape (leave the agent) must not also fire
+  addEventListener('pointerdown', (ev) => { if (jf.panel && !el.contains(ev.target) && !jf.btn?.contains(ev.target)) jfClose(false); }, true);
+  addEventListener('resize', () => { if (jf.panel) jfPlace(); });
 }
+function jfPlace() {
+  const r = jf.btn.getBoundingClientRect(), el = jf.el;
+  el.style.left = `${Math.max(4, Math.min(r.left, innerWidth - el.offsetWidth - 4))}px`;
+  el.style.top = `${Math.max(4, r.bottom + 4 + el.offsetHeight > innerHeight - 4 ? r.top - 4 - el.offsetHeight : r.bottom + 4)}px`; // 4px gap under the trigger
+}
+function jfClose(refocus) {
+  if (!jf.panel) return;
+  const btn = jf.btn;
+  jf.el.hidden = true; jf.panel = null; jf.btn = null; jf.sig = '';
+  btn?.setAttribute('aria-expanded', 'false'); if (refocus) btn?.focus();
+}
+function jfBuild(focus) {
+  const { ctx, items, sel } = jf;
+  jf.el.replaceChildren(...items.map((it) => {
+    const b = h('button', 'jf-it', h('span', 'jf-name', it.label), ...it.chips.map(([t, c]) => h('span', `chip ${c}`, t)), h('span', 'jf-sub', it.sub));
+    b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String((it.name ?? null) === sel));
+    b.onclick = () => { jfClose(false); ctx.setUi({ runner: it.name ?? undefined }); ctx.rerender(); };
+    return b;
+  }));
+  jf.el.hidden = false;
+  jf.sig = JSON.stringify([sel, items]);
+  (focus !== null ? [...jf.el.querySelectorAll('button')][focus] : jf.el.querySelector('button'))?.focus();
+  jfPlace();
+}
+// Called by every render with the fresh items; the button passes itself so an open popover can re-bind.
+function jfSync(ctx, items, sel, btn) {
+  jfEnsure();
+  Object.assign(jf, { ctx, items, sel });
+  const open = jf.panel === ctx.panelId;
+  if (!btn) return open ? jfClose(false) : undefined;
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const focus = jf.el.contains(document.activeElement) ? [...jf.el.querySelectorAll('button')].indexOf(document.activeElement) : null;
+  if (jf.btn !== btn) { const old = jf.btn; jf.btn = btn; old?.setAttribute('aria-expanded', 'false'); }
+  const sig = JSON.stringify([sel, items]);
+  if (sig !== jf.sig) { jf.sig = sig; jfBuild(focus); } else jfPlace();
+}
+// The state of one runner for the filter list: chips and the muted "mode, N jobs" tail.
+function jfItem(name, rows, st, status) {
+  const mine = rows.filter((r) => r.source === name), nf = mine.filter((r) => r.state === 'failed').length;
+  const p = runnerSrcList.find((x) => x.name === name);
+  const chips = [];
+  if (st.bad.has(name) || st.changed.has(name) || st.marked.has(name)) chips.push(['stale', 'warn']);
+  if (nf) chips.push([`${nf} failed`, 'crit']);
+  if (!status) chips.push(['not checked', 'n']);
+  if (st.changed.has(name) || /changed/.test(st.marked.get(name) ?? '')) chips.push(['changed', 'n']);
+  if (Array.isArray(status?.detail) && status.detail.some((d) => d?.source === name && d.outdated)) chips.push(['outdated', 'n']);
+  return { name, label: runnerSrcLabel(name), chips, sub: `${p?.mode ?? 'oneshot'}, ${mine.length} ${mine.length === 1 ? 'job' : 'jobs'}` };
+}
+// Runners offered by the filter: the ones enabled in this workspace plus any runner that still has rows here, alphabetical.
+function runnerNames(rows) {
+  const allow = wsRunnerSources.get(WS);
+  const enabled = runnerSrcList.filter((p) => (p.status === 'approved' || p.status === 'changed') && (!allow?.length || allow.includes(p.name))).map((p) => p.name);
+  return [...new Set([...enabled, ...rows.map((r) => r.source)])].sort();
+}
+const jobsOf = (rows, sel) => (sel ? rows.filter((r) => r.source === sel).length : rows.length);
+
 export const jobs = {
   rank: 10,
-  // Column widths, order and hidden columns are kept per runner source: with tabs the open source has its own key, a single source keeps the panel's.
-  colsId(data, ui, panelId) { const t = jobTabs(jobRows(data), ui); return t.tabbed ? `${panelId}@${t.sel}` : panelId; },
+  rowSel: 'li.jr',
+  zoneRows: 8, // the auto height of the zone: 8 rows, else the content
+  colsId: () => 'jobs', // one column state per workspace: the list is flat, the runner is a column
   summary(data, status) {
-    const rows = jobRows(data), n = (f) => rows.filter(f).length, st = jobStale(data, status);
-    const parts = [[n((r) => r.state === 'running' || r.state === 'queued'), 'running'], [n((r) => r.state === 'waiting'), 'waiting'], [n((r) => r.state === 'failed'), 'failed'], [n((r) => r.pending), 'checking'], [n((r) => r.state === 'unknown' && !r.pending), 'unknown'], [n((r) => r.state === 'done' || r.state === 'stopped'), 'done']].filter(([c]) => c).map(([c, l]) => `${c} ${l}`);
-    if (st.bad.size || st.all || st.changed.size || st.marked.size) parts.push('stale');
-    return parts.join(' · ') || 'no jobs';
+    const rows = jobRows(data), n = (f) => rows.filter(f).length;
+    const parts = [
+      [n((r) => r.state === 'failed'), 'failed', 'crit'],
+      [n((r) => r.state === 'waiting'), 'waiting', 'warn'],
+      [n((r) => r.state === 'running' || r.state === 'queued'), 'running', 'ok'],
+      [n((r) => r.pending), 'checking', 'n'],
+      [n((r) => r.state === 'unknown' && !r.pending), 'unknown', 'n'],
+      [n((r) => r.state === 'done' || r.state === 'stopped'), 'done', 'n'],
+    ].filter(([c]) => c).map(([c, w, s]) => ({ n: c, word: w, sev: s }));
+    if (parts.length) return parts;
+    return [rows.length ? { n: rows.length, word: rows.length === 1 ? 'job' : 'jobs', sev: 'n' } : { n: 0, word: 'no jobs', sev: 'n' }];
   },
-  meta(data, status) { // runner source name (when exactly one) and the last check time, shown while expanded
-    const names = new Set([...jobRows(data).map((r) => r.source), ...(Array.isArray(status?.detail) ? status.detail.map((d) => d?.source) : [])].filter(Boolean));
-    return [names.size === 1 && [...names][0], hm(status?.at) && `checked ${hm(status.at)}`].filter(Boolean).join(' · ');
-  },
+  meta: (data, status) => (hm(status?.at) ? `checked ${hm(status.at)}` : ''), // the last check time, shown while expanded
   collapsed: (data) => !jobRows(data).some((r) => !JOB_END.has(r.state) || r.state === 'failed'), // anything running, waiting or failed keeps it open
   stale(data, status) { const s = jobStale(data, status); return !!(s.bad.size || s.all || s.changed.size || s.marked.size); },
   buttons(data, status, act, ctx) {
+    const rows = jobRows(data), names = runnerNames(rows), sel = names.includes(ctx.ui.runner) ? ctx.ui.runner : null, total = jobsOf(rows, sel);
+    const label = sel ? `${runnerSrcLabel(sel)}, ${runnerSrcList.find((p) => p.name === sel)?.mode ?? 'oneshot'}` : 'All runners';
+    const jfBtn = h('button', 'jf', `Runner: ${label}, ${total} ${total === 1 ? 'job' : 'jobs'}`);
+    jfBtn.type = 'button'; jfBtn.dataset.fk = 'jf'; jfBtn.title = jfBtn.textContent;
+    jfBtn.setAttribute('aria-haspopup', 'listbox');
+    jfBtn.onclick = () => (jf.panel === ctx.panelId ? jfClose(true) : ((jf.panel = ctx.panelId), (jf.btn = jfBtn), jfBuild(null), jfBtn.setAttribute('aria-expanded', 'true')));
     return [
       !ctx.collapsed && ctx.ui.order?.length && pnBtn('Reset order', () => { hotRows.clear(); ctx.setUi({ order: undefined }); ctx.rerender(); }),
-      pnBtn('↻', () => act('refresh'), 'Check now'),
-      !ctx.collapsed && jobRows(data).some((r) => JOB_END.has(r.state) && !r.source.startsWith('@')) && pnBtn('Clear done', () => act('clear')),
+      jfBtn,
+      !ctx.collapsed && pnBtn('↻', () => act('refresh'), 'Check now'),
+      !ctx.collapsed && rows.some((r) => JOB_END.has(r.state) && !r.source.startsWith('@')) && pnBtn('Clear done', () => act('clear')),
     ].filter(Boolean);
   },
   render(el, data, status, act, ctx) {
     const rows = jobRows(data), st = jobStale(data, status);
-    const notes = [];
-    for (const [name, d] of st.bad) {
-      const needs = [].concat(runnerSrcList.find((p) => p.name === name)?.needs ?? []).filter(Boolean);
-      notes.push(h('div', 'pn-note', `${name} stale since ${hm(d.at)}${d.error ? `: ${d.error}.` : '.'}${needs.length && ['auth', 'network'].includes(d.errorKind) ? ` Needs: ${needs.join(', ')}.` : ''}`));
-    }
-    for (const [name, why] of st.marked) notes.push(h('div', 'pn-note', `${name}: ${why}`));
-    for (const d of Array.isArray(status?.detail) ? status.detail : []) if (d?.outdated) notes.push(h('div', 'pn-note', `${d.source}: ${d.outdated}`));
-    if (st.all) notes.push(h('div', 'pn-note', `Check failed${status.error ? `: ${status.error}` : ''}`));
-    for (const name of st.changed) { const n = h('div', 'pn-note', `${name} files changed.`); n.append(pnBtn('Approve again', () => openRunnerSources())); notes.push(n); }
-    if (!status && !replaying && rows.length) notes.push(h('div', 'pn-note', 'Not checked since restart'));
+    const names = runnerNames(rows), sel = names.includes(ctx.ui.runner) ? ctx.ui.runner : null;
     const keys = () => ordered.map(jobKey), ordered = jobOrder(rows, st, ctx.ui.order);
-    // One sub-tab per runner source when there are several. Rows are only filtered: the order, the drop keys and CLEAR DONE stay panel-wide.
-    const { added, runnerSrcs, tabbed, hid, vis, sel } = jobTabs(rows, ctx.ui);
-    let shown = ordered, host = el;
-    const last = (n) => Math.max(0, ...rows.filter((r) => r.source === n).map((r) => Date.parse(r.changedAt) || 0)); // newest server-stamped state change of that runner source (no local clock: it would beat `seen` on every reload)
-    const seen = Object.fromEntries(runnerSrcs.filter((n) => ctx.ui.seen?.[n] !== undefined).map((n) => [n, ctx.ui.seen[n]])); // runner sources that are gone drop out
-    for (const n of runnerSrcs) if (seen[n] === undefined || n === sel) seen[n] = last(n); // first sight and the open tab count as seen, also in the single-runner-source view
-    const patch = {};
-    $('tip').hidden = true; // the redraw replaces the "+" a tip may belong to
-    if (runnerSrcs.length && JSON.stringify(seen) !== JSON.stringify(ctx.ui.seen ?? {})) patch.seen = seen;
-    if (ctx.ui.tabOrder && JSON.stringify(runnerSrcs) !== JSON.stringify(arr(ctx.ui.tabOrder))) patch.tabOrder = runnerSrcs; // vanished runner sources drop out, new ones sit at the end
-    if (ctx.ui.closedTabs && JSON.stringify(hid) !== JSON.stringify(ctx.ui.closedTabs)) patch.closedTabs = hid;
-    if (ctx.ui.added && JSON.stringify(added) !== JSON.stringify(ctx.ui.added)) patch.added = added;
-    if (tabbed && sel !== ctx.ui.tab) patch.tab = sel; // the saved tab is gone: keep what is shown
-    if (Object.keys(patch).length) ctx.setUi(patch);
-    if (tabbed) {
-      const pick = (n) => { ctx.setUi({ tab: n, seen: { ...seen, [n]: last(n) } }); ctx.rerender(); };
-      const bar = h('div', 'jt-bar'), tl = h('div', 'jt-tabs'); tl.setAttribute('role', 'tablist'); tl.setAttribute('aria-label', 'Runner sources');
-      tl.addEventListener('wheel', (ev) => { if (!ev.deltaY || tl.scrollWidth <= tl.clientWidth) return; ev.preventDefault(); tl.scrollLeft += ev.deltaY; }, { passive: false }); // the strip has no scrollbar: the wheel scrolls it sideways like the workspace tabs
-      const closeTab = (n) => {
-        if (vis.length < 2) return;
-        const i = vis.indexOf(n), next = n === sel ? vis[i + 1] ?? vis[i - 1] : sel; // the neighbour takes over; an unseen change in the closed tab stays unseen (the "+" keeps its dot) until it is opened again
-        ctx.setUi({ closedTabs: [...hid, n], tab: next, seen: { ...seen, [next]: last(next) } }); ctx.rerender();
-      };
-      const tabMenu = (ev, n) => menu(ev, [vis.length < 2 ? ['Close tab (last one)', null, false, 'The last open tab cannot be closed'] : ['Close tab', () => { closeTab(n); el.querySelector('.jt.on')?.focus(); }]]);
-      for (const n of vis) {
-        const mine = rows.filter((r) => r.source === n), nf = mine.filter((r) => r.state === 'failed').length, nr = mine.filter((r) => r.state === 'running' || r.state === 'queued').length;
-        const hot = n !== sel && last(n) > (ctx.ui.seen?.[n] ?? Infinity);
-        const b = h('button', `jt${n === sel ? ' on' : ''}${hot ? ' chg' : ''}`, h('span', 'jt-n', runnerSrcLabel(n)), nf > 0 && h('span', 'jt-f', `✕${nf}`), nr > 0 && h('span', 'jt-r', `▶${nr}`));
-        b.type = 'button'; b.dataset.fk = `t:${n}`; b.dataset.tab = n; b.id = `jt-${runnerSrcs.indexOf(n)}`; b.setAttribute('aria-controls', 'jt-panel');
-        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(n === sel)); b.tabIndex = n === sel ? 0 : -1;
-        b.setAttribute('aria-label', `${runnerSrcLabel(n)}${nf ? `, ${nf} failed` : ''}${nr ? `, ${nr} running` : ''}${hot ? ', changed' : ''}`);
-        b.onclick = () => pick(n);
-        const move = (ks, from, to) => { const o = ks.filter((k) => k !== from); o.splice(to, 0, from); return o; };
-        b.draggable = true; // a drag is no click: the open tab stays as it is
-        b.ondragstart = (ev) => { setPdrag({ key: n, panelId: ctx.panelId, tab: true }); ev.dataTransfer.setData('text/plain', n); ev.dataTransfer.effectAllowed = 'move'; };
-        b.ondragover = (ev) => {
-          if (!pdrag?.tab || pdrag.panelId !== ctx.panelId || pdrag.key === n) return;
-          ev.preventDefault(); bar.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
-          b.classList.add(ev.clientX > b.getBoundingClientRect().left + b.offsetWidth / 2 ? 'drop-after' : 'drop-before');
-        };
-        b.ondrop = (ev) => {
-          ev.preventDefault();
-          if (!pdrag?.tab || pdrag.key === n) return;
-          const from = pdrag.key, o = runnerSrcs.filter((k) => k !== from), after = ev.clientX > b.getBoundingClientRect().left + b.offsetWidth / 2;
-          o.splice(o.indexOf(n) + (after ? 1 : 0), 0, from);
-          setPdrag(null); ctx.setUi({ tabOrder: o }); ctx.rerender();
-        };
-        b.ondragend = () => { setPdrag(null); ctx.rerender(); };
-        b.oncontextmenu = (ev) => tabMenu(ev, n);
-        b.onkeydown = (ev) => {
-          if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) { const r = b.getBoundingClientRect(); tabMenu({ preventDefault() { ev.preventDefault(); }, stopPropagation() {}, clientX: r.left, clientY: r.bottom }, n); return; }
-          if (ev.key === 'Delete') { ev.preventDefault(); closeTab(n); el.querySelector('.jt.on')?.focus(); return; }
-          if (ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { // Alt+Arrow moves the tab among the visible ones, focus stays on it
-            ev.preventDefault();
-            const i = vis.indexOf(n), j = i + (ev.key === 'ArrowLeft' ? -1 : 1);
-            if (j < 0 || j >= vis.length) return;
-            ctx.setUi({ tabOrder: move(runnerSrcs, n, runnerSrcs.indexOf(vis[j])) }); ctx.rerender(); el.querySelector(`[data-tab="${CSS.escape(n)}"]`)?.focus();
-            return;
-          }
-          const i = vis.indexOf(n), j = { ArrowRight: (i + 1) % vis.length, ArrowLeft: (i + vis.length - 1) % vis.length, Home: 0, End: vis.length - 1 }[ev.key];
-          if (j === undefined) return;
-          ev.preventDefault(); pick(vis[j]); el.querySelector(`[data-tab="${CSS.escape(vis[j])}"]`)?.focus(); // the redraw moved focus off the tab that was pressed: put it on the new one
-        };
-        tl.append(b);
-      }
-      // "+" lists approved runner sources (and any with rows here) that have no open tab; a dot says a hidden one changed.
-      const allow = wsRunnerSources.get(WS), cands = () => [...new Set([...runnerSrcList.filter((p) => p.status === 'approved' && (!allow?.length || allow.includes(p.name))).map((p) => p.name), ...runnerSrcs])].filter((n) => !vis.includes(n)).sort();
-      const dot = cands().some((n) => hid.includes(n) && last(n) > (ctx.ui.seen?.[n] ?? Infinity)); // same test as `lit` below
-      const none = !cands().length, add = h('button', `jt-add${dot ? ' chg' : ''}`, '+'); add.type = 'button'; add.dataset.fk = 'jt-add'; add.setAttribute('aria-haspopup', 'menu');
-      const TIP_NONE = 'No other runner sources to add. Ask the agent to create one.';
-      if (none) { add.setAttribute('aria-disabled', 'true'); add.dataset.tip = TIP_NONE;
-        const tipShow = () => { const t = $('tip'), r = add.getBoundingClientRect(); t.textContent = TIP_NONE; t.hidden = false; t.style.left = `${Math.max(8, Math.min(r.right - 230, innerWidth - 238))}px`; t.style.top = `${r.bottom + 6}px`; }, tipHide = () => { $('tip').hidden = true; };
-        add.onmouseenter = add.onfocus = tipShow; add.onmouseleave = add.onblur = tipHide; add.setAttribute('aria-label', `Add runner source tab. ${TIP_NONE}`); } // aria-disabled keeps it focusable, so the tip shows on focus too; the tip is a fixed `#tip` element, a panel body would clip a CSS one
-      else { add.title = 'Add runner source tab'; add.setAttribute('aria-label', `Add runner source tab${dot ? ', a hidden one changed' : ''}`); }
-      const lit = (n) => hid.includes(n) && last(n) > (ctx.ui.seen?.[n] ?? Infinity);
-      const addTab = (n) => { ctx.setUi({ closedTabs: hid.filter((x) => x !== n), added: [...new Set([...added, n])], tab: n, seen: { ...seen, [n]: last(n) } }); ctx.rerender(); el.querySelector('.jt.on')?.focus(); };
-      add.onclick = async () => {
-        if (none) return;
-        const r = add.getBoundingClientRect(); await loadRunnerSources(); // a fresh list: the cached one can be 30 s old
-        const cand = cands();
-        menu({ preventDefault() {}, stopPropagation() {}, clientX: r.right - 200, clientY: r.bottom }, cand.length ? cand.map((n) => [runnerSrcLabel(n) + (lit(n) ? ' ●' : ''), () => addTab(n)]) : [['No other runner sources', null, false, 'Approve a runner source to add it here']]);
-      };
-      bar.append(tl, add);
-      el.append(bar); // moved below the notes at the end
-      shown = ordered.filter((r) => r.source === sel);
-      host = h('div', 'jt-panel'); host.id = 'jt-panel'; host.setAttribute('role', 'tabpanel'); host.setAttribute('aria-labelledby', `jt-${runnerSrcs.indexOf(sel)}`);
-      if (!shown.length) host.append(h('div', 'pn-note jt-empty', `No jobs from ${runnerSrcLabel(sel)} yet.`));
+    // Lines above the list: a banner for the selected stale or failed runner, and the notes that belong to no single runner.
+    const staleOf = (name) => (st.bad.has(name) ? `stale since ${hm(st.bad.get(name).at)}${st.bad.get(name).error ? `: ${st.bad.get(name).error}` : ''}` : st.marked.has(name) ? `stale: ${st.marked.get(name)}` : st.changed.has(name) ? 'stale: files changed, approve again' : '');
+    if (sel && staleOf(sel)) {
+      const b = h('div', 'jb warn', staleOf(sel));
+      b.title = staleOf(sel);
+      b.append(pnBtn('Refresh', () => act('refresh'), 'Check now'));
+      el.append(b);
+    } else if (sel) {
+      const nf = rows.filter((r) => r.source === sel && r.state === 'failed').length;
+      if (nf) { const t = `${nf} ${nf === 1 ? 'job' : 'jobs'} failed`; el.append(Object.assign(h('div', 'jb crit', t), { title: t })); }
     }
+    if (st.all) el.append(Object.assign(h('div', 'jb warn', `Check failed${status.error ? `: ${status.error}` : ''}`), { title: `Check failed${status.error ? `: ${status.error}` : ''}` }));
+    if (!status && !replaying && rows.length) el.append(Object.assign(h('div', 'jb warn', 'Not checked since restart'), { title: 'Not checked since restart' }));
+    const shown = sel ? ordered.filter((r) => r.source === sel) : ordered;
     const ul = h('ul', 'pn-list');
     const clear = () => ul.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
     const stale = (r) => st.bad.has(r.source) || st.changed.has(r.source) || st.marked.has(r.source) || st.all;
     for (const r of shown) {
       const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key));
       if (sn.turned) { sn.turned = false; if (manual && r.state === 'failed' && sn.fresh) hotRows.add(`${key}@${sn.t}`); } // only a live turn to failed, not an old failure seen after a reload
-      const li = jobRow(r, { key, multi: false, act, stale: stale(r), hot: manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`) });
+      const li = jobRow(r, { key, act, stale: stale(r), hot: manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`) });
       if (!sn.shown) { sn.shown = true; if (!replaying && sn.fresh) li.classList.add('new'); }
       li.ondragstart = (ev) => { if (ev.target !== li) return; setPdrag({ key, panelId: ctx.panelId }); ev.dataTransfer.setData('text/plain', key); ev.dataTransfer.effectAllowed = 'move'; };
       li.ondragover = (ev) => {
@@ -166,8 +157,15 @@ export const jobs = {
       li.ondragend = () => { setPdrag(null); clear(); ctx.rerender(); };
       ul.append(li);
     }
-    host.append(ul);
-    el.append(...notes, ...(tabbed ? [el.querySelector('.jt-bar'), host] : [ul]));
+    if (shown.length) el.append(ul);
+    else el.append(h('div', 'pn-empty', sel ? `No jobs from ${runnerSrcLabel(sel)} yet.` : 'No jobs yet.'));
+    // C4: the column defaults (an empty column hides) and the "N hidden" badge count every row of every runner of the
+    // workspace, whatever the filter shows. While a filter is active the hidden rows live in a detached list the column
+    // code measures against; the shown ones are already in the DOM, and a hidden column's cells stay in it either way.
+    ctx.measure = sel
+      ? h('ul', 'pn-list', ...ordered.map((r) => jobRow(r, { key: jobKey(r), act, stale: stale(r), hot: false })))
+      : el;
+    jfSync(ctx, [{ name: null, label: 'All runners', chips: [], sub: `${rows.length} ${rows.length === 1 ? 'job' : 'jobs'}` }, ...names.map((n) => jfItem(n, rows, st, status))], sel, el.closest('.pn')?.querySelector('.jf') ?? null);
     colHead(el, ctx, COLS.jobs);
   },
 };

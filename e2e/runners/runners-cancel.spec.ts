@@ -1,7 +1,8 @@
-// Optional cancel of a runner source: the approval card line and the warning on the APPROVE AGAIN row of the Runner sources list.
+// Optional cancel of a runner source: the approval card line and the Can cancel fact of the Runners dialog detail.
+// The Cancel job action itself moves into the Jobs tab of the runner detail (phase 4); the panel rows are read only.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobsWorkspace, archivePolling } from '../helpers.ts';
+import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobsWorkspace, jobsBlock, watchRunners, archivePolling } from '../helpers.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
 
@@ -23,7 +24,7 @@ test('the approval card says the runner source can cancel jobs and shows the arg
   await card.screenshot({ path: shot('job-cancel-card.png') });
 });
 
-test('the Runner sources list warns about cancel on the APPROVE AGAIN row of a changed runner source that can cancel', async ({ page }) => {
+test('the Runners dialog states Can cancel in the facts of the detail pane, for a changed runner source that can cancel', async ({ page }) => {
   const withCancel = fakeRunnerSource(CANCEL), plain = fakeRunnerSource({});
   for (const d of [withCancel, plain]) await d.approve(page);
   for (const d of [withCancel, plain]) appendFileSync(join(d.dir, 'fake.ts'), '\n// edited\n');
@@ -33,11 +34,21 @@ test('the Runner sources list warns about cancel on the APPROVE AGAIN row of a c
   await open(page, wsName);
   await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
   await page.evaluate(() => (window as any).openRunnerSources());
-  const row = (name: string) => page.locator('#runnerList > div', { hasText: name });
-  await expect(row(withCancel.name).getByRole('button', { name: 'APPROVE AGAIN' })).toBeVisible();
-  await expect(row(withCancel.name).locator('.warn')).toHaveText('Can cancel jobs (only when you or Jarvis ask)');
-  await expect(row(plain.name).getByRole('button', { name: 'APPROVE AGAIN' })).toBeVisible();
-  await expect(row(plain.name).locator('.warn')).toHaveCount(0);
+  const canCancel = () => page.locator('#runners .md-detail .fact', { has: page.locator('.fact-l', { hasText: 'Can cancel' }) }).locator('.fact-v');
+  await page.locator(`#runners .md-row[data-name="${withCancel.name}"]`).click();
+  await expect(canCancel()).toHaveText('yes');
+  await page.locator(`#runners .md-row[data-name="${plain.name}"]`).click();
+  await expect(canCancel()).toHaveText('no');
+});
+
+test('a runner source that can cancel still gets read-only panel rows: CANCEL JOB lives in the runner detail, not in the panel', async ({ page }) => {
+  const p = await jobsWorkspace(page, CANCEL);
+  p.set('x1', { state: 'running', label: 'Cancellable' });
+  await watchRunners(page, p.ws, p.name, ['x1']);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
+  await expect(jobsBlock(page).getByRole('button', { name: 'Cancel job' })).toHaveCount(0);
+  await expect(jobsBlock(page).locator('li.jr input')).toHaveCount(0);
+  await expect(jobsBlock(page).getByRole('button', { name: /^Remove/ })).toHaveCount(0); // a running row has no remove button either
 });
 
 test('cancel by runnerId: cancel_runner and POST /api/runners/cancel run the command for that runner only; a runnerId of another source or workspace is refused and nothing runs', async ({ page }) => {
@@ -72,19 +83,4 @@ test('cancel by runnerId: cancel_runner and POST /api/runners/cancel run the com
   await expect.poll(oks).toBeGreaterThan(had);
   expect(cancelled(a)).toEqual(['x1', 'x2']);
   expect([cancelled(mine), cancelled(other)]).toEqual([[], []]);
-});
-
-test('Runners dialog from a workspace tab: a runner line has Cancel only when its type can cancel, and Cancel runs the command', async ({ page }) => {
-  const a = await jobsWorkspace(page, CANCEL), plain = fakeRunnerSource();
-  await plain.approve(page);
-  await callTool(page, a.ws, 'watch_runners', { source: a.name, ids: ['c1'] });
-  await callTool(page, a.ws, 'watch_runners', { source: plain.name, ids: ['p1'] });
-  await page.goto('/');
-  await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
-  await page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, a.ws);
-  const lines = page.locator('#runnerList .runner-line');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.filter({ hasText: 'p1' }).locator('button[data-cancel]')).toHaveCount(0);
-  await lines.filter({ hasText: 'c1' }).locator('button[data-cancel]').click();
-  await expect.poll(() => { const f = join(a.jobs, 'cancelled.log'); return existsSync(f) ? readFileSync(f, 'utf8').trim() : ''; }).toContain('c1');
 });

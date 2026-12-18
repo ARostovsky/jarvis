@@ -80,8 +80,9 @@ test('a runner source with an older manifest is marked in the dialog, keeps its 
   await open(page, name);
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
-  const row = page.locator('#runnerList > div', { hasText: src });
-  await expect(row).toContainText('manifest v1, outdated');
+  const row = page.locator(`#runners .md-row[data-name="${src}"]`);
+  await row.click();
+  await expect(page.locator('#runners .md-detail')).toContainText('v1, outdated');
   expect((await send('/api/runner-sources/approve', { name: src, hash: (await info()).hash })).ok).toBe(true);
   expect(JSON.parse(readFileSync(join(data, 'jarvis', 'runner-sources.json'), 'utf8'))[src].manifestVersion).toBe(1);
   expect(await info()).toMatchObject({ status: 'approved', outdated: true });

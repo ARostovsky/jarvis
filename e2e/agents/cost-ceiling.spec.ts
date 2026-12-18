@@ -40,17 +40,21 @@ test('the create dialog and the cost ceiling dialog set the ceiling and reject a
   // Another workspace stays without a badge.
   await expect(tab(page, other).locator('.tcost')).toHaveCount(0);
 
-  // Raise it in the dialog: the badge goes away at once.
+  // Raise it in the Cost ceiling tab of Workspace setup: applied by the Save tab of its tab, the badge goes away at once.
   await tab(page, name).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Cost ceiling…' }).click();
-  await page.locator('#ceilVal').fill('abc');
-  await page.getByRole('button', { name: 'SAVE' }).click();
-  await expect(page.locator('#ceilErr')).toHaveText('Must be a number >= 0 (0 = no ceiling); leave empty for the default.');
-  await page.locator('#ceilVal').fill('100');
-  await page.getByRole('button', { name: 'SAVE' }).click();
+  await page.getByRole('menuitem', { name: 'Workspace setup…' }).click();
+  await page.getByRole('tab', { name: 'Cost ceiling' }).click();
+  const ceil = page.locator('#wsSetup input[aria-label="Cost ceiling"]');
+  await ceil.fill('abc');
+  await page.getByRole('button', { name: 'Save tab' }).click();
+  await expect(page.locator('#wsSetup .ceil-err')).toHaveText('Must be a number >= 0 (0 = no ceiling); leave empty for the default.');
+  await expect((await info(page, id)).ceiling).toBe(20); // a bad value saves nothing
+  await ceil.fill('100');
+  await page.getByRole('button', { name: 'Save tab' }).click();
   await expect(tab(page, name).locator('.tcost')).toHaveCount(0);
   expect((await info(page, id)).ceiling).toBe(100);
   expect(events(id).filter((e) => e.type === 'ceiling').map((e) => e.usd)).toEqual([20, 100]);
+  await page.keyboard.press('Escape'); // clean since the save: it closes at once
 });
 
 test('a tab at the ceiling shows a red 100% badge, a long name gives way to it', async ({ page }) => {

@@ -1,66 +1,65 @@
-/* The metric collectors dialog: the list rules of runners.css with the collector ids, plus the proposal rows. */
-#collectorList small,
-#collectorList .proposal small {
-  display: block;
-  opacity: .7;
+/* The Metric collectors dialog: the master-detail view of the Runners dialog (dlgkit.css, runners.css) plus the failure
+   box of a failed collector and the three-segment show mode switch of one metric. */
+.fail-box {
+  border-left: 3px solid var(--crit-fg);
+  background: var(--crit-bg);
+  padding: 9px 14px;
 }
-#collectors {
-  min-width: min(480px, 94vw);
-}
-#collectorList > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: var(--rule);
-}
-#collectorList pre {
-  flex: 1 1 100%;
-  order: 1;
-  min-width: 0;
-  margin: 0;
-}
-/* the files view takes its own line under the row; as a plain flex item its text width squeezed the name and status to zero */
-#collectorList .pi {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-#collectorList small {
+.fail-box .fail-at {
+  font-weight: 600;
+  font-size: 13.5px;
   color: var(--text);
+}
+.fail-box .fail-err {
+  font: 12.5px/1.5 var(--font-mono);
+  color: var(--fail-text);
   overflow-wrap: anywhere;
 }
-#collectorList .pthumb {
-  width: 64px;
-  height: 40px;
-  object-fit: cover;
-  border: var(--rule);
+
+/* one metric row of the Show mode tab: the name and its description, the segments at the right */
+.sm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sm-row .sm-txt {
+  min-width: 0;
+}
+.sm-row .sm-name {
+  font-weight: 600;
+  font-size: 15.5px;
+  color: var(--text);
+}
+.sm-row .sm-desc {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* the three-segment switch: Always shown | Default | Off by default (C12) */
+.seg {
+  display: inline-flex;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
   flex: none;
 }
-#collectorList label {
-  cursor: pointer;
+.seg .seg-b {
+  padding: 0 13px;
+  font: 600 13px var(--font-ui);
+  letter-spacing: 0;
+  color: var(--muted);
+  background: var(--bg);
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
 }
-#collectorList input[type='checkbox'] {
-  width: auto;
-  flex: none;
-  accent-color: var(--cyan);
-  padding: 0;
-  margin-right: 8px;
+.seg .seg-b:last-child {
+  border-right: 0;
 }
-#collectorList .proposal {
-  display: block;
-}
-#collectorList .proposal .pi {
-  display: block;
-}
-#collectorList .proposal .warn {
-  color: var(--red);
-}
-#collectorList .proposal pre {
-  max-height: 30vh;
-  overflow: auto;
-}
-#collectorList .proposal input {
-  display: block;
-  margin: 6px 0;
+.seg .seg-b.on {
+  background: rgba(79, 216, 255, 0.18);
+  color: var(--cyan);
 }

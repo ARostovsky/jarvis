@@ -48,13 +48,20 @@ One JSON object on stdout, exit 0; logs go to stderr:
 | `$DATA/metric-collector-staging/<name>-<hash16>/` | Snapshot of a proposal |
 | `$DATA/metric-collector-old/<name>-<date>/` | Version a newer approval replaced |
 | `$DATA/metric-collector-samples.jsonl` | One line per good poll, shared by all workspaces, pruned by safe rewrite (not the event log) |
+| `$DATA/metric-collector-settings.json` | Per collector, each map only when non-empty: the show mode of each metric and the global enabled flag (only `false` is stored) |
 | `$DATA/workspaces/<ws>/metrics-ui.json` | The Metrics panel layout of one workspace (the panel switch, hidden sources, per-metric visibility, order, groups, graphs) |
 
 ## Approval
 
 - Same flow and safety rules as a runner source ([RUNNERS.md](RUNNERS.md)): the folder hash pins every file, the card shows manifest, files, hashes and warnings, and only the user approves. The arbiter offers a finished folder with `propose_metric_collector` (needs a notes folder, the decision is recorded in `metric-collectors.md` there); a hand-placed folder shows as `not approved` and APPROVE in the dialog pins it as it is (a folder that changed since answers 409).
 - Before every poll the server hashes the folder again. On a mismatch the collector stops, its card goes stale ("collector files changed, approve again") and the arbiter is told once.
-- Which approved collectors a workspace may use: tab menu, **Metric collectors…**. No choice means all. The dialog (gear menu, **Metric collectors…**) lists every collector with its state, the pending proposals and a details view.
+- Which approved collectors a workspace may use: the **Enabled in this workspace** switch of each collector in the **Metric collectors** tab of Workspace setup (right-click the workspace tab). No choice means all. The view (gear menu **Metric collectors…** globally, that tab in one workspace) is one master-detail list: every collector with its state chip, the pending proposals, and a detail pane with the facts, the code before an approval, the failure box of a failed collector and the **Show mode** tab.
+- **Disabled everywhere** (global scope switch) turns a collector off in every workspace at once. The per-workspace choices are kept and take effect again when it comes back.
+- **Show mode** (per metric, in the detail pane): **Always shown** puts the metric on the card even when the panel layout hides it, **Off by default** hides it until you show it, **Default** follows the collector's own `always` and `default` words.
+- Which metrics the panel shows is a per-workspace choice in the **Metrics** tab of Workspace setup: one checkbox per metric (**Always shown** metrics have no checkbox), the order of the cards and their tiles by drag, graphs on by default. The tab saves the whole layout (`metrics-ui.json`) with its **Save tab**; the panel's own Graphs button still toggles the graphs at once.
+- The Metrics panel header counts what is wrong: **N failed** (a failed collector, a link that opens the collector in the **Metric collectors** tab), **N critical** and **N warning** (metrics above their threshold), **N stale**; with nothing wrong it shows the neutral **N collectors**. Under a 520px panel the counts collapse into one **N issues** chip whose tooltip lists the parts. The **N hidden** link and the Settings button open the **Metrics** tab; a folded section keeps only the header row.
+- A failed collector has no card: its values are not trusted to be current, it lives on the header chip. A stale one keeps its card with its last values, the time coloured and the tooltip "Showing last values". A metric above its threshold tints its whole row or tile (amber or red) and its tooltip names the level (Warning or Critical); a null value shows the words "no data".
+- The panel lays the cards out as tiles from 640px up (each tile at least 240px, at most five per row); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button that shows the full text.
 - The program runs with your rights, outside any sandbox. Approve only what you read.
 
 ## Location rules and security

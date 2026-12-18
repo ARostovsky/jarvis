@@ -1,16 +1,16 @@
 import { wsPost } from './api.js';
 import { openArchived, renderArchived } from './archived.js';
-import { ceilingWs } from './ceiling.js';
 import { connectionWs, openConnections, renderVia } from './connections.js';
 import { loadRunnerSources, openRunnerSources, pendingProps, renderRunnerSources } from './runners.js';
-import { loadMetricCollectors, metricCollectorsAt, metricCollectorList, openMetricCollectors, renderMetricCollectors } from './metric-collectors.js';
+import { loadMetricCollectors, metricCollectorsAt, openMetricCollectors, renderMetricCollectors } from './metric-collectors.js';
+import { openWsSetup, syncWsSetup } from './wssetup.js';
 import { closeMenu, menu } from './menu.js';
 import { openNewWs } from './newws.js';
 import { select } from './select.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey } from './panels/jobrows.js';
 import { renderPanels } from './panels/body.js';
-import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
+import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsMetricCollectors, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
 import { $, loadJson } from './util/dom.js';
@@ -37,8 +37,8 @@ export async function refreshTabs() {
   if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
   const proj = wsProject.get(WS);
   wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsConn.clear();
-  wsNotes.clear(); wsLive.clear();
-  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  wsNotes.clear(); wsLive.clear(); wsMetricCollectors.clear();
+  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.metricCollectors?.length && wsMetricCollectors.set(w.id, w.metricCollectors), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
   if (wsProject.get(WS) !== proj) renderPanels(); // the Metrics switch is per project: the panel drew with the fallback before the project was known
   renderTitle();
   renderVia(); // the label of the open workspace, also at load before the first connections answer
@@ -57,7 +57,7 @@ export async function refreshTabs() {
   $('emptyArchive').hidden = !archived.length;
   archivedCount = archived.length;
   const pend = pendingProps().length;
-  $('gear').title = pend ? `Settings, ${pend} runner sources waiting for approval` : 'Settings';
+  $('gear').title = pend ? `Settings, ${pend} runner${pend === 1 ? '' : 's'} waiting for approval` : 'Settings';
   $('gear').classList.toggle('pending', !!pend);
   // Rebuilding every poll would swallow a click whose mousedown and mouseup straddle the rebuild.
   const metricsOff = (w) => panelHidden(METRICS_PANEL, loadJson(panelUiKey(w.id))); // its tab badge shows only while the panel does (the Metrics switch of the open workspace, the one config the client holds)
@@ -73,10 +73,12 @@ export async function refreshTabs() {
     const pct = w.ceiling > 0 ? Math.floor((w.costUsd ?? 0) / w.ceiling * 100) : 0;
     if (pct >= 80) b.classList.add('hasc');
     if (pct >= 80) b.append(Object.assign(document.createElement('span'), { className: `tcost ${pct >= 100 ? 'full' : 'warn'}`, textContent: `${pct}%` }));
-    if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you` }));
-    else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running` }));
+    if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you`, ariaLabel: 'agent waiting' }));
+    else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running`, ariaLabel: 'agent running' }));
     if (w.intercom) b.append(Object.assign(document.createElement('span'), { className: 'mail', textContent: w.intercom, title: `${w.intercom} unread message(s) from other workspaces` }));
-    for (const p of w.panels ?? []) if (p.badge?.text && !(p.panelId === METRICS_PANEL && metricsOff(w))) b.append(Object.assign(document.createElement('span'), { className: `pbadge ${p.badge.level}`, textContent: p.badge.text, title: `${p.panelId === 'jobs' ? 'Jobs' : p.panelId}: ${p.badge.text}` }));
+    // the badge glyphs say their meaning in words to assistive tech: the title text with the glyph replaced
+    const badgeAria = (panelId, text) => `${panelId === 'jobs' ? 'Jobs' : panelId}: ${text.replace(/◐\s*(\d+)/, '$1 need you').replace(/▶\s*(\d+)/, '$1 running').replace(/✕\s*(\d+)/, '$1 failed')}`;
+    for (const p of w.panels ?? []) if (p.badge?.text && !(p.panelId === METRICS_PANEL && metricsOff(w))) b.append(Object.assign(document.createElement('span'), { className: `pbadge ${p.badge.level}`, textContent: p.badge.text, title: `${p.panelId === 'jobs' ? 'Jobs' : p.panelId}: ${p.badge.text}`, ariaLabel: badgeAria(p.panelId, p.badge.text) }));
     b.onclick = () => switchTo(w.id);
     b.draggable = true;
     b.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', w.id); ev.dataTransfer.effectAllowed = 'move'; dragId = w.id; };
@@ -98,18 +100,18 @@ export async function refreshTabs() {
     b.ondblclick = () => renameWs(w);
     b.oncontextmenu = (ev) => menu(ev, [
       ['Rename', () => renameWs(w)],
+      ['Workspace setup…', () => openWsSetup(w)],
       ['Notes folder…', () => notesWs(w)],
       ['Connection…', () => connectionWs(w.id)],
-      ['Cost ceiling…', () => ceilingWs(w)],
-      ...(runnerSrcList.length ? [['Runners…', () => openRunnerSources(w)]] : []),
-      ...(metricCollectorList().length ? [['Metric collectors…', () => openMetricCollectors(w)]] : []),
       ['Stop all agents', () => stopAllWs(w.id)],
+      ['-'],
       [archiving.has(w.id) ? 'Archiving…' : 'Archive workspace', archiving.has(w.id) ? null : () => archiveWs(w), true, archiving.has(w.id) ? 'an archive of this workspace is running' : undefined],
-    ]);
+    ], null, b); // anchored to the tab: the menu opens below it, never over it
     return b;
   }), Object.assign(document.createElement('button'), { textContent: '+', title: 'New workspace', onclick: openNewWs }));
   if ($('runners').open) renderRunnerSources();
   if ($('collectors').open) renderMetricCollectors();
+  syncWsSetup(list); // Workspace setup follows the workspace it was opened for (and closes when it disappears)
   $('tabs').scrollLeft = keepScroll;
   if (shownWs !== WS) $('tabs').querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shownWs = WS;
@@ -136,15 +138,12 @@ function openLoading() {
 }
 
 // The settings menu behind the gear: the dialogs that are not about one workspace.
-$('gear').onclick = (ev) => {
-  const r = ev.currentTarget.getBoundingClientRect();
-  menu({ preventDefault() {}, stopPropagation() {}, clientX: r.right, clientY: r.bottom + 4 }, [
-    ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces'],
-    ['Runners…', () => openRunnerSources()],
-    ['Metric collectors…', () => openMetricCollectors()],
-    ['Connections…', openConnections],
-  ]);
-};
+$('gear').onclick = (ev) => menu(ev, [
+  ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces', archivedCount ? undefined : 'No archived workspaces'],
+  ['Runners…', () => openRunnerSources()],
+  ['Metric collectors…', () => openMetricCollectors()],
+  ['Connections…', openConnections],
+], null, ev.currentTarget);
 Object.assign(ui, { refreshTabs, switchTo });
 
 // Vertical wheel scrolls the tab strip sideways.

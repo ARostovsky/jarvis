@@ -1,10 +1,13 @@
 import { post, postJson } from './api.js';
-import { runnerSrcAt, runnerSrcList, setRunnerSrcAt, setRunnerSrcList } from './state.js';
+import { chip, emptyState, factsGrid, guardDlg, mdRow, openDlg, sortSublists, switchRow, tabsRow, warnBar } from './dlgkit.js';
+import { codeView } from './codeview.js';
+import { agents, ARBITER, runnerSrcAt, runnerSrcList, setRunnerSrcAt, setRunnerSrcList, wsRunnerSources } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
-import { toast } from './util/toast.js';
+import { note, toast } from './util/toast.js';
+import { fmtAge, fmtFull, fmtMoment } from './util/time.js';
 
-// ---- runner sources: approval card, runner sources dialog, per-workspace choice ----
+// ---- runner sources: approval card, Runners dialog (master-detail, global and workspace scope) ----
 export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source]')].map((c) => c.dataset.runnerSource);
 // Fetch a runner source's files into a <pre>; resolves true once shown. Approving stays off until then.
 async function loadRunnerSourceFiles(name, hash, view) {
@@ -30,7 +33,7 @@ export function showProposal(e) {
   approve.disabled = true; // the files must be on screen before Approve works
   loadRunnerSourceFiles(e.name, e.hash, view).then((ok) => { approve.disabled = !ok; });
   card.append(...[
-    h('div', '', `New runner source: ${e.name}`), h('small', '', [m.kind ?? 'jobs', m.description].filter(Boolean).join(' · ')), e.note && h('small', '', e.note),
+    h('div', '', `New runner: ${e.name}`), h('small', '', [m.kind ?? 'jobs', m.description].filter(Boolean).join(' · ')), e.note && h('small', '', e.note),
     ...(e.warnings ?? []).map((w) => h('div', 'warn', String(w))),
     h('div', 'warn', `Runs${poll ? ` every ${poll} s` : ' on a timer'} with your rights, outside any sandbox.`),
     m.cwd && h('div', 'warn', `Runs in ${m.cwd}`),
@@ -44,101 +47,704 @@ export function showProposal(e) {
   $('asks').append(card);
   if ($('runners').open) renderRunnerSources();
 }
-const runnerSrcSel = new Map(), runnerSrcSeen = new Map(); // unsaved checkbox choices and runner source hashes whose files were shown; they survive re-renders
-let runnerSrcFor = null; // workspace summary while choosing its runner sources, else null (manage list)
-let runnerRows = []; // rows of GET /api/runners?ws=<id> while the dialog is open from a workspace tab
-const tickEdit = new Map(); // unsaved tick fields (key q:<type> or r:<runnerId>); they survive re-renders
-// One number field + Save; empty + Save resets the override (null). Errors go to the toast through post().
-function tickField(key, label, over, eff, save) {
-  const inp = Object.assign(document.createElement('input'), { type: 'number', step: 'any', min: '0', value: tickEdit.get(key) ?? over ?? '', placeholder: eff ?? '' });
-  inp.setAttribute('aria-label', label); inp.dataset.tick = key; inp.oninput = () => tickEdit.set(key, inp.value);
-  const b = h('button', '', 'Save'); b.type = 'button'; b.dataset.tickSave = key;
-  b.onclick = async () => { const v = inp.value.trim(); if (await save(v === '' ? null : Number(v))) { tickEdit.delete(key); await loadRunnerSources(); } };
-  return h('label', 'tick', `${label} `, inp, b);
+
+// ---- dialog state (survives re-renders) ----
+const runnerEdits = new Map(); // runner name -> { enabled?, globalEnabled?, pollS?, queueTickS?, keepLogs? }: the unsaved fields, a row with any edit counts once
+const runnerSrcSeen = new Map(); // hash -> true once its files were shown; Approve stays off until then
+const detailCache = new Map(); // `${name}:${hash}` -> GET /api/runner-sources/details answer
+const filesCache = new Map(); // `${name}:${hash}` -> GET /api/runner-sources/files answer
+let runnerProps = []; // proposals of GET /api/runner-sources, minus the cards the dialog does not need
+let runnerSrcDir = ''; // paths.sourcesDir of the server, for the empty state
+let runnerSrcFor = null; // workspace summary while the dialog shows its scope, else null (global)
+let runnerPanel = null; // /panels?ws= of runnerSrcFor: { rows, status } for the running counts and the failed checks
+let runnerSel = null; // selected runner name
+let runnerTab = 'settings'; // detail tab: settings | jobs | logs
+let runnerHost = null; // the host of the open view: #runnerBody of the standalone dialog, or the Runners tab of Workspace setup
+let runnerInSetup = false; // the view is hosted by the Workspace setup dialog
+let runnerDirty = null; // the Workspace setup footer redraw while the view is embedded there
+let runnerSig = ''; // what the open view was built from: a poll rebuilds only when it changed
+
+const approvedNames = () => runnerSrcList.filter((p) => p.status === 'approved').map((p) => p.name);
+// The saved "Enabled in this workspace" value: the workspace list, unset or empty = all approved.
+const savedEnabled = (name) => { const l = wsRunnerSources.get(runnerSrcFor?.id ?? ''); return !l || l.includes(name); };
+const editOf = (name) => runnerEdits.get(name) ?? {};
+const rowsOf = (name) => (runnerPanel?.rows ?? []).filter((r) => r.source === name && !r.check);
+const runningCount = (name) => rowsOf(name).filter((r) => r.state === 'running' || r.state === 'queued').length;
+const failedCheck = (name) => (runnerPanel?.status?.detail ?? []).find((d) => d?.source === name && d.ok === false);
+
+// Records one unsaved field; `undefined` drops the key, and a runner with no key left is clean again.
+function setEdit(name, k, v) {
+  const e = { ...runnerEdits.get(name) };
+  if (v === undefined) delete e[k]; else e[k] = v;
+  if (Object.keys(e).length) runnerEdits.set(name, e); else runnerEdits.delete(name);
+  refreshFoot();
+  markRowChanged(name);
 }
-async function cancelRunner(w, source, runnerId) {
-  const r = await postJson('/api/runners/cancel', { ws: w.id, source, runnerId }).catch((e) => e);
-  if (r instanceof Error) return toast(`cancel failed: ${r.message}`);
-  if (!r.ok) toast(`cancel failed: ${(await r.text()) || r.status}`);
-  else { const j = await r.json().catch(() => ({})); if (j.ok === false) toast(`cancel failed: ${j.error ?? 'refused'}`); }
-  await loadRunnerSources();
+// The changed fill and the Undo link of a row, without a rebuild (the rebuild would take the focus of an open input).
+function markRowChanged(name) {
+  const row = runnerHost?.querySelector(`.md-row[data-name="${CSS.escape(name)}"]`);
+  if (!row) return;
+  const changed = runnerEdits.has(name);
+  row.classList.toggle('chg', changed);
+  const side = row.querySelector(':scope > .md-side, :scope > .md-undo');
+  if (changed && side?.classList.contains('md-side')) side.replaceWith(undoLink(name));
+  if (!changed && side?.classList.contains('md-undo')) side.replaceWith(h('span', 'md-side'));
 }
-async function loadRunners() {
-  const w = runnerSrcFor;
-  if (!w || !$('runners').open) { runnerRows = []; return; }
-  try { const r = await fetch(`/api/runners?ws=${encodeURIComponent(w.id)}`); runnerRows = r.ok ? await r.json() : []; } catch { return; }
-}
-export function renderRunnerSources() {
-  const w = runnerSrcFor, list = runnerSrcList.filter((p) => p.name);
-  $('runnerTitle').textContent = w ? `Runners FOR ${w.name.toUpperCase()}` : 'Runners';
-  $('runnerSave').hidden = !w;
-  const boxes = [], pend = pendingProps().filter((n) => !list.some((p) => p.name === n && p.status === 'approved'));
-  $('runnerList').replaceChildren(...(pend.length ? [h('p', 'warn', `${pend.length} waiting for approval: ${pend.join(', ')} (see the cards above the chat)`)] : []), ...(list.length ? list.map((p) => {
-    const row = h('div'), info = h('span', 'pi', p.name, h('small', '', [p.status, p.outdated && `manifest v${p.manifestVersion}, outdated`, p.description, p.error].filter(Boolean).join(' · ')));
-    if (p.screenshot) { const t = h('img', 'pthumb'); t.alt = `${p.name} screenshot`; t.loading = 'lazy'; t.src = `/api/runner-sources/screenshot?name=${encodeURIComponent(p.name)}&v=${p.hash ?? ''}`; t.onerror = () => t.remove(); row.append(t); }
-    if (w) {
-      const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: runnerSrcSel.get(p.name) ?? (!w.runnerSources?.length || w.runnerSources.includes(p.name)), disabled: p.status !== 'approved' });
-      c.dataset.name = p.name; c.onchange = () => runnerSrcSel.set(p.name, c.checked); boxes.push(c);
-      row.append(h('label', '', c, info));
-    } else {
-      row.append(info);
-      if (p.status === 'not-approved' || p.status === 'changed') {
-        const b = h('button', '', p.status === 'changed' ? 'APPROVE AGAIN' : 'APPROVE'); b.type = 'button';
-        const view = h('pre'); view.hidden = !runnerSrcSeen.has(p.hash);
-        const show = h('button', '', 'FILES'); show.type = 'button';
-        const load = async () => { const ok = await loadRunnerSourceFiles(p.name, p.hash, view); b.disabled = !ok; if (ok) runnerSrcSeen.set(p.hash, true); };
-        show.onclick = load; b.disabled = true; b.title = 'Approve is enabled once the files are shown'; load(); // the files load by themselves: a disabled button with no visible reason looked like a dead click
-        b.onclick = async () => { if (await post('/api/runner-sources/approve', { name: p.name, hash: p.hash })) { await loadRunnerSources(); ui.refreshTabs(); } };
-        row.append(...(p.canCancel ? [h('div', 'warn', 'Can cancel jobs (only when you or Jarvis ask)')] : []), show, b, view);
-      }
-    }
-    if (p.status === 'approved') row.append(tickField(`q:${p.name}`, 'Queue tick (s)', p.queueTickOverride, p.queueTickS, (v) => post('/api/runner-sources/settings', { name: p.name, queueTickS: v }, 'PATCH')));
-    const det = h('button', 'pdet', 'DETAILS'); det.type = 'button'; det.title = 'Show the manifest and approval state (read-only)'; det.dataset.name = p.name; det.onclick = () => showRunnerSourceDetails(p.name);
-    row.append(det);
-    return row;
-  }) : [h('p', '', 'No runner sources yet.')]));
-  if (w && runnerRows.length) {
-    const typeOf = (n) => list.find((p) => p.name === n);
-    $('runnerList').append(h('div', 'runner-lines', ...runnerRows.map((r) => {
-      const line = h('div', 'runner-line', h('span', '', `${r.id} `), h('small', '', r.state));
-      line.dataset.runnerId = r.runnerId; line.dataset.source = r.source;
-      line.append(tickField(`r:${r.runnerId}`, 'Tick (s)', r.pollSOverride, r.pollS, (v) => post('/api/runners', { ws: w.id, runnerId: r.runnerId, pollS: v }, 'PATCH')));
-      if (typeOf(r.source)?.canCancel) { const c = h('button', 'deny', 'Cancel'); c.type = 'button'; c.dataset.cancel = r.runnerId; c.onclick = () => cancelRunner(w, r.source, r.runnerId); line.append(c); }
-      return line;
-    })));
-  }
-  $('runnerSave').onclick = async (ev) => {
-    ev.preventDefault();
-    const on = boxes.filter((c) => c.checked && !c.disabled).map((c) => c.dataset.name);
-    if (!on.length) return toast('Pick at least one runner source');
-    if (await post('/api/runner-sources/enabled', { ws: w.id, runnerSources: on.length === boxes.filter((c) => !c.disabled).length ? [] : on }, 'PATCH')) { $('runners').close(); ui.refreshTabs(); }
+const undoLink = (name) => {
+  const u = h('span', 'md-undo', 'Undo');
+  u.setAttribute('role', 'button');
+  u.tabIndex = 0;
+  u.title = 'Revert this row';
+  const undo = (ev) => { ev.stopPropagation(); runnerEdits.delete(name); buildRunners(); refreshFoot(); };
+  u.onclick = undo;
+  u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
+  return u;
+};
+const viewOpen = () => $('runners').open || (runnerInSetup && $('wsSetup').open);
+function refreshFoot() { if (runnerHost && $('runners').open) guardDlg($('runners'), runnerModel()); runnerDirty?.(); }
+
+// ---- the dirty model of the footer guard ----
+function runnerModel() {
+  return {
+    count: () => runnerEdits.size,
+    discard: () => { runnerEdits.clear(); buildRunners(); },
+    next: () => {
+      const names = [...runnerEdits.keys()];
+      if (!names.length || !runnerHost) return;
+      const order = [...runnerHost.querySelectorAll('.md-row')].map((r) => r.dataset.name).filter((n) => names.includes(n));
+      if (!order.length) return;
+      runnerSel = order[(order.indexOf(runnerSel) + 1) % order.length];
+      buildRunners();
+      runnerHost.querySelector(`.md-row[data-name="${CSS.escape(runnerSel)}"]`)?.scrollIntoView({ block: 'nearest' });
+    },
+    save: () => saveRunners(),
   };
 }
+// SAVE: the Enabled values of the workspace (one PATCH of the list, [] keeps meaning "all approved") and one settings
+// PATCH per runner with changed fields. Rows move between the sublists only after this succeeds.
+async function saveRunners() {
+  const w = runnerSrcFor;
+  if (w && [...runnerEdits.values()].some((e) => 'enabled' in e)) {
+    const base = approvedNames();
+    const on = base.filter((n) => editOf(n).enabled ?? savedEnabled(n));
+    if (!on.length) { toast('Pick at least one runner'); return false; }
+    const all = on.length === base.length;
+    if (!(await post('/api/runner-sources/enabled', { ws: w.id, runnerSources: all ? [] : on }, 'PATCH'))) return false;
+    if (all) wsRunnerSources.delete(w.id); else wsRunnerSources.set(w.id, on); // the server stores exactly this
+  }
+  for (const [name, e] of [...runnerEdits.entries()]) {
+    const p = runnerSrcList.find((x) => x.name === name);
+    if (!p) continue;
+    const body = {};
+    if (e.pollS !== undefined) { const n = e.pollS === '' ? null : Number(e.pollS); body.pollS = n !== null && n === p.pollS ? null : n; }
+    if (e.queueTickS !== undefined) body.queueTickS = e.queueTickS === '' ? null : Number(e.queueTickS);
+    if (e.keepLogs !== undefined) body.keepLogs = e.keepLogs;
+    if (e.globalEnabled !== undefined) body.globalEnabled = e.globalEnabled;
+    if (Object.keys(body).length && !(await post('/api/runner-sources/settings', { name, ...body }, 'PATCH'))) return false;
+  }
+  runnerEdits.clear();
+  await loadRunnerSources();
+  buildRunners();
+  return true;
+}
 
-function shotLink(name, v) {
-  const a = h('a'), img = h('img'); a.href = `/api/runner-sources/screenshot?name=${encodeURIComponent(name)}&v=${v ?? ''}`; a.target = '_blank'; a.rel = 'noopener';
-  img.alt = `${name} screenshot`; img.src = a.href; a.append(img); return a;
+// ---- the list ----
+// C9: in workspace scope the lower sublist holds disabled here, disabled everywhere, failed and not approved rows.
+// C10: in global scope it holds exactly the rows whose globalEnabled is false.
+function listRow(p, w) {
+  let dis = '', failText = '';
+  if (w) {
+    if (p.status !== 'approved') failText = 'Approve it first, then it can be enabled';
+    else if (p.globalEnabled === false) dis = 'Disabled everywhere'; // it wins over the workspace setting (C10)
+    else if (!savedEnabled(p.name)) dis = 'Disabled here';
+    else if (failedCheck(p.name)) failText = `Last run failed: ${failedCheck(p.name).error ?? 'unreachable'}`;
+  } else if (p.globalEnabled === false) dis = 'Disabled everywhere';
+  const chips = [chip(p.status)];
+  if (w) { const n = runningCount(p.name); if (n) chips.push(chip('n', `${n} running`)); }
+  const row = mdRow({
+    key: p.name, name: p.name, chips, sub: p.description ?? '', subTitle: p.description ?? '',
+    dis, failText, changed: runnerEdits.has(p.name), onUndo: () => { runnerEdits.delete(p.name); buildRunners(); refreshFoot(); },
+    selected: runnerSel === p.name, onSelect: () => { if (logView && logView.name !== p.name) closeLogView(); runnerSel = p.name; buildRunners(); },
+  });
+  if (dis || failText) row.dataset.down = '1';
+  return row;
 }
-// Read-only details of one source: manifest (env values masked by the server), files, approval state and hashes.
-async function showRunnerSourceDetails(name) {
-  $('pdTitle').textContent = `RUNNER SOURCE ${name}`; $('pdBody').replaceChildren(h('p', '', 'Loading…'));
-  if (!$('runnerDetails').open) $('runnerDetails').showModal();
+// A proposal (a card above the chat) that is not installed yet: its own row, approved in the detail pane.
+function propRow(e) {
+  const row = mdRow({
+    key: e.name, name: e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '', subTitle: e.manifest?.description ?? '',
+    failText: 'Approve it first, then it can be enabled',
+    selected: runnerSel === e.name, onSelect: () => { closeLogView(); runnerSel = e.name; buildRunners(); },
+  });
+  if (runnerSrcFor) row.dataset.down = '1'; // a proposal is never approved, so it does not run here (C9)
+  return row;
+}
+
+// ---- the detail pane ----
+const selKey = () => {
+  const p = runnerSrcList.find((x) => x.name === runnerSel), e = p ? undefined : runnerProps.find((x) => x.name === runnerSel);
+  return `${runnerSel}:${p?.hash ?? e?.hash ?? ''}`;
+};
+function detailPane(w) {
+  const d = h('div', 'md-detail');
+  const p = runnerSrcList.find((x) => x.name === runnerSel);
+  const e = p ? undefined : runnerProps.find((x) => x.name === runnerSel);
+  if (e) { d.append(...proposalDetail(e)); return d; }
+  if (!p) return d;
+  const notApproved = p.status === 'not-approved' || p.status === 'changed';
+  const head = h('h4', 'rd-title', h('span', 'rd-name', p.name), chip(p.status), chip('n', p.mode ?? 'oneshot'));
+  if (notApproved) {
+    const ap = h('button', 'btn pri', 'Approve');
+    ap.type = 'button';
+    ap.disabled = !runnerSrcSeen.get(p.hash);
+    ap.title = 'Approve is enabled once the files are shown';
+    ap.onclick = () => approveRunner(p.name, p.hash);
+    head.append(ap);
+  }
+  d.append(head);
+  if (p.description) d.append(h('p', 'rd-desc', p.description));
+  if (w) {
+    const on = editOf(p.name).enabled ?? savedEnabled(p.name);
+    const hint = notApproved ? 'Approve it first'
+      : p.globalEnabled === false ? 'Disabled everywhere. Turn it off in Runners (gear menu) to use this setting.'
+        : on ? `Runs in ${w.name} only. Other workspaces keep their own setting.`
+          : `Off: does not run in ${w.name}. Other workspaces keep their own setting.`;
+    d.append(switchRow({
+      on, disabled: notApproved || p.globalEnabled === false, label: 'Enabled in this workspace',
+      hintOn: `Runs in ${w.name} only. Other workspaces keep their own setting.`,
+      hintOff: `Off: does not run in ${w.name}. Other workspaces keep their own setting.`,
+      hintDisabled: hint,
+      onChange: (next) => setEdit(p.name, 'enabled', next === savedEnabled(p.name) ? undefined : next),
+    }));
+  } else {
+    const ge = editOf(p.name).globalEnabled ?? p.globalEnabled ?? true;
+    d.append(switchRow({
+      on: !ge, label: 'Disabled everywhere',
+      hintOn: 'On: does not run in any workspace, whatever each workspace says. Their own toggles are kept and have no effect until this is turned off.',
+      hintOff: 'Off: each workspace decides with its own Enabled setting.',
+      onChange: (next) => setEdit(p.name, 'globalEnabled', !next === p.globalEnabled ? undefined : !next),
+    }));
+  }
+  if (p.status === 'not-approved') d.append(warnBar('This runner stays off until you approve it. Read both files, then approve.'));
+  else if (p.status === 'changed') d.append(warnBar('This runner changed since you approved it. Read both files, then approve again.'));
+  const nRun = w ? runningCount(p.name) : 0;
+  d.append(tabsRow([
+    { id: 'settings', label: 'Settings' },
+    ...(w ? [{ id: 'jobs', label: 'Jobs', ...(nRun ? { count: nRun } : {}) }] : []),
+    { id: 'logs', label: 'Logs' },
+  ], runnerTab, (id) => { runnerTab = id; if (id !== 'logs') closeLogView(); buildRunners(); }));
+  d.append(tabBody(p, w, notApproved));
+  return d;
+}
+function tabBody(p, w, notApproved) {
+  if (runnerTab === 'settings') return settingsTab(p, w, notApproved);
+  if (runnerTab === 'jobs' && w) return jobsTab(p, w);
+  return logsTab(p, w);
+}
+
+// ---- the Jobs tab (workspace scope): the only place with Cancel job (C2); the rows of the Jobs panel are read only ----
+const END = new Set(['done', 'failed', 'stopped']);
+const at = (r, k) => { const t = r[k] ? Date.parse(r[k]) : null; return Number.isFinite(t) ? t : null; }; // a malformed stamp reads as no stamp, never as NaN
+// The sub-line of a job row: the start of a live one, the end of a finished one.
+function jrSub(r) {
+  if (r.state === 'waiting') return 'waiting for review';
+  const s = at(r, 'startedAt') ?? at(r, 'changedAt'), f = at(r, 'finishedAt') ?? at(r, 'changedAt');
+  if (END.has(r.state)) return f != null ? `finished ${fmtMoment(f)}, ran ${fmtAge(f - (s ?? f))}` : 'finished';
+  return s != null ? `started ${fmtMoment(s)}` : '';
+}
+// CANCEL JOB with its inline confirmation (never a modal): the row's buttons are replaced by the question.
+function cancelJobInline(rowEl, o) {
+  const btns = rowEl.querySelector('.jr-btns');
+  if (!btns) return;
+  const keep = h('button', 'btn sm', 'Keep'), stop = h('button', 'btn sm warn', 'Cancel job');
+  keep.type = stop.type = 'button';
+  keep.onclick = () => buildRunners();
+  stop.onclick = async () => {
+    const r = await postJson('/api/runners/cancel', { ws: o.ws, source: o.source, runnerId: o.runnerId }).catch(() => null);
+    if (r?.ok) note(`Cancel sent for ${o.id}`);
+    else if (r) toast(`cancel failed: ${(await r.text()) || r.status}`);
+    buildRunners();
+  };
+  btns.replaceChildren(h('span', 'jr-ask', `Stop ${o.id} at the source?`), keep, stop);
+  stop.focus();
+}
+function jrRow(p, w, r, { cancel = false } = {}) {
+  const row = h('div', 'jr-tab');
+  row.dataset.job = r.id;
+  row.dataset.runnerId = r.runnerId ?? '';
+  row.append(h('div', 'jr-main', h('div', 'jr-line', h('span', 'jr-id', r.id), chip(r.state)), h('div', 'jr-sub', jrSub(r))));
+  const btns = h('div', 'jr-btns');
+  if (cancel && p.canCancel && !END.has(r.state)) {
+    const c = h('button', 'btn sm', 'Cancel job');
+    c.type = 'button';
+    c.onclick = () => cancelJobInline(row, { ws: w.id, source: p.name, runnerId: r.runnerId, id: r.id });
+    btns.append(c);
+  }
+  const openLog = h('button', 'btn sm quiet', 'Open log');
+  openLog.type = 'button';
+  openLog.onclick = () => openLogOf(p, w, r.id);
+  btns.append(openLog);
+  row.append(btns);
+  if (END.has(r.state) && r.error) row.append(h('div', 'jr-err', r.error));
+  return row;
+}
+function jobsTab(p, w) {
+  const rows = rowsOf(p.name);
+  if (!rows.length) return h('div', 'rd-tab', h('p', 'rd-empty', `No jobs from ${p.name} in this workspace yet.`));
+  const live = rows.filter((r) => !END.has(r.state));
+  const done = rows.filter((r) => END.has(r.state))
+    .sort((a, b) => (at(b, 'finishedAt') ?? at(b, 'changedAt') ?? 0) - (at(a, 'finishedAt') ?? at(a, 'changedAt') ?? 0))
+    .slice(0, 4);
+  const t = h('div', 'rd-tab');
+  if (live.length) {
+    t.append(h('h5', 'rd-h5', 'Running now', h('small', '', `${live.length} ${live.length === 1 ? 'job' : 'jobs'}`)));
+    t.append(...live.map((r) => jrRow(p, w, r, { cancel: true })));
+  }
+  if (done.length) {
+    t.append(h('h5', 'rd-h5', 'Recent finished', h('small', '', 'last 4')));
+    t.append(...done.map((r) => jrRow(p, w, r)));
+  }
+  return t;
+}
+
+// ---- the Logs tab (both scopes): the run history; a click opens the log inside this tab (C7) ----
+let runsCache = null; // { key, at, keepLogs, runs } of GET /api/runner-sources/runs
+let logView = null;   // the open log view: { name, wsId, run, text, size, live, follow, listScroll, preScroll, search }
+let logTimer = 0;
+let logBackScroll = 0; // the scroll of the run list, restored when the log view goes back
+async function fetchRuns(name, wsId) {
+  const key = `${name}\0${wsId ?? ''}`;
+  if (runsCache?.key === key && Date.now() - runsCache.at < 2000) return runsCache;
+  const keep = { key, at: Date.now(), keepLogs: 50, runs: [] };
   try {
-    const r = await fetch(`/api/runner-sources/details?name=${encodeURIComponent(name)}`);
-    if (!r.ok) throw new Error(await r.text() || r.statusText);
-    const d = await r.json(), ST = { approved: ['Approved', 'good'], 'not-approved': ['Not approved', 'bad'], changed: ['Changed since approval, needs re-approval', 'bad'], invalid: ['Invalid', 'bad'] }[d.status] ?? [d.status, ''];
-    // replaceChildren renders undefined/null/0 as text, so drop the empty slots (h() does this for its own children only)
-    $('pdBody').replaceChildren(...[
-      h('div', 'pd-state ' + ST[1], d.status === 'approved' && d.approvedAt ? `${ST[0]} · ${new Date(d.approvedAt).toLocaleString()}` : ST[0]), d.error && h('div', 'bad', d.error),
-      ...(d.warnings ?? []).map((x) => h('div', 'pd-warn', `Warning: ${x}`)),
-      d.screenshot ? h('div', 'pd-shot', h('small', '', 'Screenshot (click for full size)'), shotLink(name, d.currentHash)) : null,
-      h('small', '', 'Folder'), h('div', 'pd-folder', d.folder),
-      h('small', '', 'Manifest (env values are masked; args are shown as written)'), h('pre', 'pd-manifest', d.manifestText ?? d.manifestError ?? ''),
-      h('small', '', 'Files'), h('div', 'pd-files', (d.files ?? []).length ? d.files.join(', ') : 'none'),
-      d.docs.length && h('small', '', `Docs: ${d.docs.join(', ')}`)].filter(Boolean));
-  } catch (e) { $('pdBody').replaceChildren(h('p', 'bad', `Cannot load: ${e.message}`)); }
+    const q = `name=${encodeURIComponent(name)}${wsId ? `&ws=${encodeURIComponent(wsId)}` : ''}`;
+    const r = await fetch(`/api/runner-sources/runs?${q}`);
+    if (r.ok) { const j = await r.json(); keep.keepLogs = j.keepLogs ?? 50; keep.runs = Array.isArray(j.runs) ? j.runs : []; }
+  } catch { /* offline: the empty list */ }
+  return (runsCache = keep);
 }
-export function openRunnerSources(w = null) { if (!$('runners').open) { runnerSrcSel.clear(); tickEdit.clear(); } runnerSrcFor = w; renderRunnerSources(); if (!$('runners').open) $('runners').showModal(); loadRunnerSources(); }
+function runsRowEl(p, w, e) {
+  const b = h('button', 'runs-row');
+  b.type = 'button';
+  b.dataset.run = e.runId;
+  b.append(
+    h('span', 'runs-id', e.job),
+    chip(e.endedAt === undefined ? 'running' : (e.state ?? 'done')),
+    h('span', 'runs-when', e.endedAt === undefined
+      ? `started ${fmtMoment(e.startedAt)}, ran ${fmtAge(Date.now() - e.startedAt)}`
+      : `finished ${fmtMoment(e.endedAt)}, ran ${fmtAge(e.endedAt - e.startedAt)}`),
+    h('span', 'runs-chev', '›'),
+  );
+  b.title = `${e.job}, run ${e.runId}`;
+  b.onclick = () => showLogView(p, w, e);
+  return b;
+}
+let logBackFocus = ''; // the run whose row gets the focus when the run list comes back
+// Fills the run list: the rows, the retention note, the saved scroll and the focus of a Back to runs return.
+function fillRunsList(p, w, list, box, c) {
+  if (!c.runs.length) { box.textContent = 'No runs logged yet.'; return; }
+  list.append(...c.runs.map((e) => runsRowEl(p, w, e)));
+  box.textContent = `Keeping the last ${c.keepLogs} runs of ${p.name}. Change it in Settings.`;
+  list.scrollTop = logBackScroll;
+  if (logBackFocus) { const run = logBackFocus; logBackFocus = ''; setTimeout(() => runnerHost?.querySelector(`.runs-row[data-run="${CSS.escape(run)}"]`)?.focus(), 0); } // the list is in the document by then
+}
+function logsTab(p, w) {
+  const t = h('div', 'rd-tab');
+  if (/^[0-9a-f]{16}$/.test(p.name)) return h('div', 'rd-tab', h('p', 'rd-empty', 'Logs are off for this runner name.'));
+  t.append(h('h5', 'rd-h5', 'Run history', h('small', '', 'click a run to read its log')));
+  if (logView && logView.name === p.name) return logViewDom(); // the log replaces the run list (C7)
+  const list = h('div', 'runs-list');
+  list.append(h('div', 'runs-head', h('span', '', 'Run'), h('span', '', 'State'), h('span', '', 'When')));
+  t.append(list);
+  const box = h('div', 'runs-note', 'Loading…');
+  t.append(box);
+  const wsId = w?.id ?? null;
+  const fresh = runsCache?.key === `${p.name}\0${wsId}` && Date.now() - runsCache.at < 2000 ? runsCache : null;
+  if (fresh) fillRunsList(p, w, list, box, fresh);
+  else fetchRuns(p.name, wsId).then((c) => { if (runnerTab === 'logs' && runnerSel === p.name && !logView) fillRunsList(p, w, list, box, c); });
+  return t;
+}
+// OPEN LOG (Jobs tab): the newest run of that job, inside the Logs tab.
+async function openLogOf(p, w, id) {
+  const c = await fetchRuns(p.name, w?.id ?? null);
+  runnerTab = 'logs';
+  const run = c.runs.find((e) => e.job === id);
+  if (run) showLogView(p, w, run);
+  else { closeLogView(); buildRunners(); }
+}
+function stopLogFollow() { if (logTimer) { clearInterval(logTimer); logTimer = 0; } }
+function closeLogView() { stopLogFollow(); logView = null; }
+async function showLogView(p, w, run) {
+  stopLogFollow();
+  runnerTab = 'logs';
+  logView = { name: p.name, wsId: w?.id ?? null, run, text: '', size: 0, live: !run.endedAt, follow: !run.endedAt, listScroll: runnerHost?.querySelector('.runs-list')?.scrollTop ?? 0, preScroll: null, search: '' };
+  buildRunners();
+  try {
+    const q = `name=${encodeURIComponent(p.name)}&run=${encodeURIComponent(run.runId)}`;
+    const r = await fetch(`/api/runner-sources/runs/log?${q}`);
+    const j = r.ok ? await r.json() : null;
+    if (!j || logView?.run.runId !== run.runId) return;
+    Object.assign(logView, { text: j.text ?? '', size: j.size ?? 0, live: !!j.live });
+  } catch { return; }
+  fillLogDom();
+  startLogFollow();
+}
+// The follow tail: every 2 s the new bytes of a live run, appended and scrolled to the bottom.
+function startLogFollow() {
+  stopLogFollow();
+  if (!logView?.live || !logView.follow) return;
+  logTimer = setInterval(async () => {
+    const v = logView;
+    if (!v || !viewOpen() || runnerTab !== 'logs') return closeLogView();
+    try {
+      const q = `name=${encodeURIComponent(v.name)}&run=${encodeURIComponent(v.run.runId)}&from=${v.size}`;
+      const r = await fetch(`/api/runner-sources/runs/log?${q}`);
+      if (!r.ok) return;
+      const j = await r.json();
+      if (logView !== v) return;
+      if (j.size > v.size) { v.text += j.text ?? ''; v.size = j.size; }
+      if (!j.live) { v.live = false; stopLogFollow(); }
+      fillLogDom();
+    } catch { /* the next tick tries again */ }
+  }, 2000);
+}
+function logSub(v) {
+  const e = v.run;
+  if (e.endedAt === undefined) return `running since ${fmtMoment(e.startedAt)}`;
+  const ran = fmtAge(e.endedAt - e.startedAt);
+  return e.state === 'failed' ? `ran ${ran}, failed ${fmtMoment(e.endedAt)}` : `ran ${ran}, finished ${fmtMoment(e.endedAt)}`;
+}
+// One log line: the time in its own column, the classes e (failed, error, exit code) and w (warn).
+function logLineEl(line, q) {
+  const m = /^(\d\d:\d\d:\d\d) (.*)$/.exec(line);
+  const el = h('div', `log-line${/failed|error|exit code/i.test(line) ? ' e' : /warn/i.test(line) ? ' w' : ''}`,
+    h('span', 'log-t', m ? m[1] : ''), h('span', 'log-x'));
+  const text = m ? m[2] : line;
+  const span = el.querySelector('.log-x');
+  if (q) {
+    const low = text.toLowerCase(), needle = q.toLowerCase();
+    let i = 0;
+    for (let f = low.indexOf(needle); f >= 0; f = low.indexOf(needle, i)) {
+      span.append(text.slice(i, f));
+      span.append(h('mark', '', text.slice(f, f + q.length)));
+      i = f + q.length;
+    }
+    span.append(text.slice(i));
+  } else span.textContent = text;
+  return el;
+}
+function logMatches(text, q) {
+  if (!q) return 0;
+  const low = text.toLowerCase();
+  let n = 0;
+  for (let f = low.indexOf(q); f >= 0; f = low.indexOf(q, f + q.length)) n++;
+  return n;
+}
+// Fills (or refills) the body of the open log view from its state. The first error line is in view when the run failed;
+// a live log with follow on sits at the bottom; anything else keeps the saved scroll position.
+function fillLogDom() {
+  const v = logView;
+  const host = runnerHost?.querySelector('.log-view');
+  if (!v || !host) return;
+  const pre = host.querySelector('.log-pre');
+  const lines = v.text.replace(/\n$/, '').split('\n').filter((l) => l !== '');
+  pre.replaceChildren(...lines.map((l) => logLineEl(l, v.search)));
+  const kb = Math.max(1, Math.round(v.size / 1024));
+  host.querySelector('.log-status').textContent = `${v.live ? 'live, ' : ''}${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, ${kb} KB`;
+  const matches = host.querySelector('.log-matches');
+  matches.textContent = v.search ? `${logMatches(v.text, v.search)} ${logMatches(v.text, v.search) === 1 ? 'match' : 'matches'}` : '';
+  host.querySelector('.log-sub').textContent = logSub(v);
+  const followBtn = host.querySelector('.log-follow');
+  if (followBtn) followBtn.setAttribute('aria-pressed', String(!!v.follow));
+  if (v.follow && v.live) pre.scrollTop = pre.scrollHeight;
+  else if (v.preScroll != null) pre.scrollTop = v.preScroll;
+  else if (v.run.state === 'failed') pre.querySelector('.log-line.e')?.scrollIntoView({ block: 'center' });
+}
+function logViewDom() {
+  const v = logView;
+  const head = h('div', 'log-head');
+  const back = h('button', 'log-back', 'Back to runs');
+  back.type = 'button';
+  back.onclick = () => {
+    logBackScroll = v.listScroll;
+    logBackFocus = v.run.runId;
+    closeLogView();
+    buildRunners();
+  };
+  head.append(back, h('span', 'log-title', `Log of ${v.run.job}`), h('span', 'log-sub', logSub(v)));
+  const tools = h('div', 'log-tools');
+  const search = Object.assign(document.createElement('input'), { type: 'search', placeholder: 'Search', value: v.search, className: 'log-search' });
+  search.setAttribute('aria-label', 'Search');
+  search.oninput = () => { v.search = search.value.trim(); fillLogDom(); };
+  tools.append(search, h('span', 'log-matches'));
+  if (v.live) {
+    const follow = h('button', 'btn sm quiet log-follow', 'Follow tail');
+    follow.type = 'button';
+    follow.setAttribute('aria-pressed', String(!!v.follow));
+    follow.onclick = () => { v.follow = !v.follow; if (v.follow) startLogFollow(); else stopLogFollow(); fillLogDom(); };
+    tools.append(follow);
+  }
+  const copy = h('button', 'btn sm quiet', 'Copy');
+  copy.type = 'button';
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(v.text); note('Copied'); } catch { toast('copy failed'); }
+  };
+  const dl = h('a', 'btn sm quiet', 'Download');
+  dl.href = `/api/runner-sources/runs/log?name=${encodeURIComponent(v.name)}&run=${encodeURIComponent(v.run.runId)}&download=1`;
+  dl.download = `${v.name}-${v.run.runId}.log`;
+  tools.append(copy, dl);
+  const pre = h('pre', 'log-pre');
+  pre.setAttribute('role', 'log');
+  pre.onscroll = () => { v.preScroll = pre.scrollTop; };
+  const view = h('div', 'log-view', head, tools, pre, h('div', 'log-status', ''));
+  view.dataset.run = v.run.runId;
+  fillLogDomSoon();
+  return h('div', 'rd-tab log-host', view);
+}
+// A rebuild replaces the elements, so the fill runs when the element is in the document.
+function fillLogDomSoon() { setTimeout(fillLogDom, 0); }
+// One box row of the Settings tab: the label with a hint on the left, the control on the right.
+const sbox = (label, hint, ...ctl) => h('div', 'sbox', h('div', 'sb-txt', h('div', 'sb-l', label), h('div', 'sb-hint', hint)), h('div', 'sb-ctl', ...ctl));
+function settingsTab(p, w, notApproved) {
+  const t = h('div', 'rd-tab');
+  t.append(h('h5', 'rd-h5', 'Runner', h('small', '', 'same in every workspace')));
+  const shown = String(p.pollSOverride ?? p.pollS ?? '');
+  const pollIn = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: editOf(p.name).pollS ?? shown });
+  pollIn.setAttribute('aria-label', 'Poll every');
+  pollIn.oninput = () => { const v = pollIn.value.trim(); setEdit(p.name, 'pollS', v === shown ? undefined : v); };
+  t.append(sbox('Poll every', 'how often Jarvis asks the source', pollIn, h('span', 'sb-unit', 's')));
+  if (!w) {
+    const qtIn = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: editOf(p.name).queueTickS ?? p.queueTickOverride ?? '', placeholder: String(p.queueTickS ?? '') });
+    qtIn.setAttribute('aria-label', 'Queue tick');
+    qtIn.oninput = () => { const v = qtIn.value.trim(); const was = p.queueTickOverride != null ? String(p.queueTickOverride) : ''; setEdit(p.name, 'queueTickS', v === was ? undefined : v); };
+    t.append(sbox('Queue tick', 'pause between two requests of this runner type', qtIn, h('span', 'sb-unit', 's')));
+  }
+  const keep = editOf(p.name).keepLogs ?? p.keepLogs ?? 50;
+  const sel = document.createElement('select');
+  for (const n of [10, 50, 200]) sel.append(Object.assign(document.createElement('option'), { value: String(n), textContent: `${n} runs`, selected: n === keep }));
+  sel.setAttribute('aria-label', 'Keep logs');
+  sel.onchange = () => setEdit(p.name, 'keepLogs', Number(sel.value) === (p.keepLogs ?? 50) ? undefined : Number(sel.value));
+  t.append(sbox('Keep logs', 'how many runs keep their log, oldest are dropped', h('div', 'sb-stack', sel, h('div', 'sb-note', 'Up to 256 KB per run and 5 MB per runner.'))));
+  const key = selKey();
+  const det = detailCache.get(key);
+  if (det) {
+    let manifest;
+    try { manifest = JSON.parse(det.manifestText ?? 'null'); } catch { manifest = null; }
+    const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
+    t.append(factsGrid([
+      { label: 'Mode', value: p.mode ?? 'oneshot' },
+      { label: 'Timeout', value: manifest?.timeoutS != null ? `${manifest.timeoutS} s` : '-' },
+      { label: 'Restart', value: p.mode !== 'daemon' ? '-' : ({ kill_on_stop: 'on failure', survive: 'survives a restart' }[p.restartPolicy ?? 'kill_on_stop'] ?? p.restartPolicy) },
+      { label: 'Can cancel', value: p.canCancel ? 'yes' : 'no' },
+      { label: 'Approved', value: at != null ? fmtMoment(at) : 'never', ...(at != null && { title: fmtFull(at) }) },
+      ...(p.outdated ? [{ label: 'Manifest', value: `v${p.manifestVersion}, outdated` }] : []),
+      { label: 'Folder', value: det.folder ?? '', wide: true },
+    ]));
+    if (det.screenshot) t.append(shotLink(p.name, det.currentHash));
+  } else {
+    t.append(h('p', 'rd-empty', 'Loading…'));
+    loadDetails(p.name);
+  }
+  const files = filesCache.get(key);
+  if (files) t.append(codeView(files, { warn: notApproved ? 'Read both files before you approve' : '' }));
+  else { t.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); }
+  return t;
+}
+// A proposal: the files, Approve (off until the files are shown) and a quiet Reject with the reason input.
+function proposalDetail(e) {
+  const head = h('h4', 'rd-title', h('span', 'rd-name', e.name), chip('not-approved'));
+  const ap = h('button', 'btn pri', 'Approve');
+  ap.type = 'button';
+  ap.disabled = true;
+  ap.title = 'Approve is enabled once the files are shown';
+  ap.onclick = () => approveRunner(e.name, e.hash);
+  head.append(ap);
+  const reason = Object.assign(document.createElement('input'), { placeholder: 'Reason (optional)', className: 'rd-reason' });
+  const rj = h('button', 'btn quiet', 'Reject');
+  rj.type = 'button';
+  rj.onclick = async () => { if (await post('/api/runner-sources/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { runnerProps = runnerProps.filter((x) => x.name !== e.name); buildRunners(); } };
+  const box = h('div', 'rd-tab', head, e.manifest?.description && h('p', 'rd-desc', e.manifest.description), warnBar('This runner stays off until you approve it. Read both files, then approve.'));
+  const files = filesCache.get(`${e.name}:${e.hash}`);
+  if (files) box.append(codeView(files, { warn: 'Read both files before you approve' }));
+  else { box.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(e.name, e.hash); }
+  box.append(h('div', 'rd-acts', reason, rj));
+  return [box];
+}
+// One Approve click: the note says it worked, a 409 (the files changed since) reloads the files.
+async function approveRunner(name, hash) {
+  const r = await postJson('/api/runner-sources/approve', { name, hash }).catch((e) => e);
+  if (r instanceof Error) return toast(`approve failed: ${r.message}`);
+  if (r.ok) {
+    note(`Approved ${name}`);
+    filesCache.delete(`${name}:${hash}`);
+    detailCache.delete(`${name}:${hash}`);
+    await loadRunnerSources();
+    ui.refreshTabs?.();
+    buildRunners();
+    return;
+  }
+  if (r.status === 409) {
+    toast('The files changed. Read them again.');
+    filesCache.delete(`${name}:${hash}`);
+    detailCache.delete(`${name}:${hash}`);
+    await loadRunnerSources();
+    buildRunners();
+    return;
+  }
+  toast(`approve failed: ${(await r.text()) || r.status}`);
+}
+function shotLink(name, v) {
+  const a = h('a', 'rd-shot'), img = h('img');
+  a.href = `/api/runner-sources/screenshot?name=${encodeURIComponent(name)}&v=${v ?? ''}`;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  img.alt = `${name} screenshot`;
+  img.src = a.href;
+  a.append(img);
+  return a;
+}
+const detailsInFlight = new Set(); // a details fetch on its way: the cache only ever holds real answers, so the rebuild sig flips when one arrives and a failed fetch can retry
+function loadDetails(name) {
+  const key = selKey();
+  if (detailCache.has(key) || detailsInFlight.has(key)) return;
+  detailsInFlight.add(key);
+  fetch(`/api/runner-sources/details?name=${encodeURIComponent(name)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d) detailCache.set(key, d); })
+    .catch(() => {})
+    .finally(() => { detailsInFlight.delete(key); renderRunnerSources(); });
+}
+async function loadFiles(name, hash) {
+  const key = `${name}:${hash}`;
+  if (filesCache.has(key)) return;
+  try {
+    const r = await fetch(`/api/runner-sources/files?name=${encodeURIComponent(name)}&hash=${encodeURIComponent(hash ?? '')}`);
+    const list = r.ok ? await r.json() : [];
+    filesCache.set(key, Array.isArray(list) ? list : []);
+    if (list.length) runnerSrcSeen.set(hash, true);
+  } catch { filesCache.set(key, []); }
+  renderRunnerSources();
+}
+
+// ---- the empty state (no runners and no proposals) ----
+function emptyBox() {
+  const box = emptyState({
+    title: 'No runners yet',
+    lines: [
+      'A runner is a small script that Jarvis polls. Its rows appear in the Jobs panel: CI runs, deploys, pull requests.',
+      'Ask Jarvis in the chat:',
+      '"Create a runner that lists my open pull requests"',
+      'Jarvis writes the runner into this folder:',
+    ],
+    ...(runnerSrcDir && { path: runnerSrcDir }),
+    askText: 'Ask Jarvis to create one',
+    onAsk: askJarvis,
+  });
+  box.insertBefore(h('p', 'es-line', 'Open it here, read the code, click Approve.'), box.querySelector('.es-acts'));
+  const guide = h('button', 'btn quiet', 'Runner guide (docs)');
+  guide.type = 'button';
+  guide.onclick = () => note('See docs/RUNNERS.md in the Jarvis folder');
+  box.querySelector('.es-acts')?.append(guide);
+  return box;
+}
+function askJarvis() {
+  ui.closeDlg?.(runnerInSetup ? $('wsSetup') : $('runners')); // the view may be the Runners tab of Workspace setup: the guard decides, a clean dialog closes, a dirty one asks
+  if (agents.has(ARBITER)) ui.select?.(ARBITER);
+  const di = $('dinput');
+  di.value = 'Create a runner that lists my open pull requests and shows them in the Jobs panel.';
+  di.oninput?.();
+  di.focus();
+}
+
+// ---- build ----
+function sigOf() {
+  const w = runnerSrcFor, key = selKey();
+  return JSON.stringify([
+    w?.id ?? null, w?.name ?? '',
+    runnerSrcList.map((p) => [p.name, p.status, p.hash, p.globalEnabled]),
+    runnerProps.map((e) => [e.name, e.hash]),
+    w ? wsRunnerSources.get(w.id) ?? null : null,
+    w ? (runnerPanel?.rows ?? []).map((r) => [r.source, r.id, r.state, r.error]) : null,
+    w ? (runnerPanel?.status?.detail ?? []).map((d) => [d?.source, d?.ok, d?.error]) : null,
+    runnerSel, runnerTab, detailCache.has(key), filesCache.has(key),
+    runsCache?.key ?? null, runsCache?.runs.length ?? 0,
+    logView ? [logView.name, logView.run.runId] : null,
+  ]);
+}
+function buildRunners() {
+  if (!runnerHost) return;
+  const w = runnerSrcFor;
+  $('runnerTitle').textContent = 'Runners';
+  $('runnerSub').textContent = w ? `Workspace ${w.name}` : 'All workspaces';
+  const list = runnerSrcList.filter((p) => p.name);
+  const props = runnerProps.filter((e) => e?.name && !list.some((p) => p.name === e.name && p.status === 'approved'));
+  if (!list.length && !props.length) { runnerHost.replaceChildren(emptyBox()); runnerSig = sigOf(); return; }
+  const rows = [...list.map((p) => listRow(p, w)), ...props.map((e) => propRow(e))];
+  if (!rows.some((r) => r.dataset.name === runnerSel)) runnerSel = rows[0]?.dataset.name ?? null;
+  const md = h('div', 'md',
+    h('div', 'md-list', h('div', 'md-cap', 'Runner'), ...sortSublists(rows, (r) => r.dataset.down === '1', w ? 'Not running here' : 'Disabled everywhere')),
+    detailPane(w));
+  runnerHost.replaceChildren(md);
+  runnerSig = sigOf();
+}
+// Rebuild only when the data changed, and never while an input of the dialog holds the focus (its edits live in the
+// model; the next poll after the focus leaves rebuilds the view).
+export function renderRunnerSources() {
+  if (!viewOpen() || !runnerHost) return;
+  const sig = sigOf();
+  if (sig === runnerSig) return;
+  const ae = document.activeElement;
+  if (ae && runnerHost.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) return;
+  buildRunners();
+}
+// Builds the master-detail view into `host`; `ws` null = global scope, else the workspace summary. Exported for the
+// Runners tab of Workspace setup, which reuses this view with its own footer (per-tab saving).
+export function runnersView(host, { ws = null, onDirty = null, inSetup = null } = {}) {
+  runnerSrcFor = ws;
+  runnerHost = host;
+  // the host is not in the dialog yet when Workspace setup builds its tabs, so the caller says it (host.closest would be null here)
+  runnerInSetup = inSetup ?? !!host.closest('#wsSetup');
+  runnerDirty = onDirty ?? null;
+  if (ws) setTimeout(() => loadRunners().then(() => renderRunnerSources()), 0); // after openDlg (viewOpen): the Jobs tab reads the panel rows, and in Workspace setup no event fetches them while the jobs are quiet
+  buildRunners();
+  return { model: runnerModel(), build: buildRunners };
+}
+// Workspace setup re-reads its workspace on every refreshTabs: the bound summary stays fresh (a rename shows), without a rebuild that would take the focus of an open input (M4).
+export function syncRunnersView(w) {
+  if (!runnerHost || !runnerInSetup || runnerSrcFor?.id !== w.id) return;
+  runnerSrcFor = w;
+  renderRunnerSources();
+}
+export function openRunnerSources(w = null) {
+  if (!$('runners').open || (runnerSrcFor?.id ?? null) !== (w?.id ?? null)) { runnerEdits.clear(); runnerSel = null; runnerTab = 'settings'; closeLogView(); }
+  openDlg($('runners'));
+  runnersView($('runnerBody'), { ws: w });
+  guardDlg($('runners'), runnerModel());
+  loadRunners().then(() => renderRunnerSources());
+  loadRunnerSources();
+}
+// Closing the dialog ends the log view and its follow polling.
+$('runners').addEventListener('close', () => { closeLogView(); runsCache = null; });
+// The jobs panel of the dialog scope changed: fetch it again while the dialog is open (the Jobs tab shows live rows),
+// at most once per 2 s like runnerSrcSoon: a jobs event per poll would fetch /panels once per tick otherwise.
+let runnerPanelTimer = 0, runnerPanelAt = 0;
+export const runnerPanelSoon = () => {
+  if (!viewOpen() || !runnerSrcFor || runnerPanelTimer) return;
+  runnerPanelTimer = setTimeout(() => { runnerPanelTimer = 0; runnerPanelAt = Date.now(); loadRunners().then(() => renderRunnerSources()); }, Math.max(0, 2000 - (Date.now() - runnerPanelAt)));
+};
+
+// ---- the workspace data of the dialog: the jobs panel of the scope (running counts, failed checks) ----
+async function loadRunners() {
+  const w = runnerSrcFor;
+  if (!w || !viewOpen()) { runnerPanel = null; return; }
+  try {
+    const r = await fetch(`/panels?ws=${encodeURIComponent(w.id)}`);
+    if (!r.ok) { runnerPanel = null; return; }
+    const panels = await r.json();
+    const jobs = panels.find((p) => p.panelId === 'jobs');
+    runnerPanel = { rows: (Array.isArray(jobs?.data?.rows) ? jobs.data.rows : []).filter((r0) => !r0?.check), status: jobs?.status };
+  } catch { return; }
+}
 
 // ---- the runner source list: fetched from /api/runner-sources, shared through state.js ----
 let runnerSrcTimer = 0;
@@ -148,8 +754,11 @@ export async function loadRunnerSources() {
   try {
     await loadRunners();
     const r = await fetch('/api/runner-sources'); if (!r.ok) return;
-    const j = await r.json(); setRunnerSrcList((Array.isArray(j) ? j : j.runnerSources ?? []).filter((p) => p?.name));
+    const j = await r.json();
+    runnerProps = (Array.isArray(j) ? [] : j.proposals ?? []).filter((e) => e?.name);
+    if (typeof j?.sourcesDir === 'string') runnerSrcDir = j.sourcesDir;
+    setRunnerSrcList((Array.isArray(j) ? j : j.runnerSources ?? []).filter((p) => p?.name));
   } catch { return; }
-  if ($('runners').open) renderRunnerSources();
+  if (viewOpen()) renderRunnerSources();
   ui.schedulePanels();
 }

@@ -1,6 +1,8 @@
-/* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, status, retry, steps, agent or run, then the title, dim and cut first, and the time last. Narrow, as a job: ticket, title and time, then a small line with the rest. */
+/* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, step, retry, steps, agent or run, then the dim title, and the time last. Narrow, as a job: the ticket (or nothing without one), the title and the time, then a small line with the rest. */
 .pi .ptk,
 .pi .pt,
+.pi .prt,
+.pi .pwho,
 .pi .pwho > a,
 .pi .pwho > span {
   min-width: 0;
@@ -24,8 +26,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* an escalated row names its step in the Step cell (never the words "needs you"): small and muted, the amber bar and the reason line say the rest */
 .pi.st-waiting .pst {
-  color: var(--amber);
+  font: 400 13px var(--font-ui);
+  color: var(--muted);
 }
 .pi.st-failed .pst {
   color: var(--red);
@@ -60,8 +64,7 @@
   text-decoration: underline;
 }
 .pi a:focus-visible,
-.pi .pa:focus-visible,
-.pd:focus-visible {
+.pi .pa:focus-visible {
   outline: var(--focus);
   outline-offset: 2px;
 }
@@ -74,64 +77,46 @@
 /* narrow layout has no header row: each cell names itself */
 .pi .pck::before {
   content: attr(data-label) ": ";
-  color: var(--cyan-dim);
+  color: var(--label);
 }
-@container (min-width: 640px) {
+@container panels (min-width: 640px) {
   .pi .pck::before {
     content: none;
   }
 }
-.pi .pck.ck-failed {
-  color: var(--red);
+/* a check cell keeps its word, but the state colour lives in the Step cell only (W10); numbers sit on the right */
+.pi .pck.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-.pi .pck.ck-waiting,
-.pi .pck.ck-queued {
-  color: var(--amber);
-}
-.pi .pck.ck-done,
-.pi .pck.ck-stopped,
-.pi .pck.ck-unknown {
-  color: var(--muted); /* not the label's cyan-dim: in the narrow layout "Rollout: done" must read as a label and a value */
-}
-.pi .pneed {
-  margin-top: 2px;
-  color: var(--amber);
-  overflow-wrap: anywhere;
-}
-/* the ids of the items waiting in the queue, in order */
-.pn-q {
-  padding: 2px 4px 6px 23px;
-  color: var(--amber);
-  font: 400 12px var(--font-ui);
-}
-.pd {
+/* the reason of an escalated item: the second line of the Title cell, one left edge with it (W11) */
+.pi .pwhy {
   display: block;
-  width: 100%;
-  text-align: left;
-  padding: 3px 4px 3px 23px;
-  margin: 2px 0 6px;
-  border: 0;
-  color: var(--cyan-dim);
-  font: 400 13px var(--font-ui);
-  cursor: pointer;
+  margin-top: 1px;
+  color: var(--warn);
+  font: 400 13.5px/1.3 var(--font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.pd:hover {
-  color: var(--text);
+/* the DECIDE button of an escalated item: the actions track at the row's right end */
+.pi .pdecide {
+  margin: 2px 0 2px 23px;
 }
 .pn-empty {
   padding: 6px 12px 8px 23px;
-  color: var(--cyan-dim);
+  color: var(--muted);
   font-size: 14px;
 }
-@container (min-width: 640px) {
+@container panels (min-width: 640px) {
   .pn-list.pi-list {
     display: grid;
     grid-template-columns: var(--tracks);
   }
-  /* the ticket is as wide as its text up to 32ch (its max-width), the status as its longest text, or the width the user dragged; a column nobody fills is 0 wide; the title gets the rest */
+  /* fixed widths by default (96px ticket and so on), a drag or a stored width overrides them; the title keeps its 240px minimum and takes the rest */
   .pi .ptk {
     grid-column: var(--g-ticket);
-    max-width: var(--col-ticket, 32ch);
+    max-width: var(--col-ticket, 96px);
   }
   .pi .pst {
     grid-column: var(--g-status);
@@ -141,6 +126,8 @@
   }
   .pi .prt {
     grid-column: var(--g-retry);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .pi .prog {
     grid-column: var(--g-prog);
@@ -155,18 +142,23 @@
     grid-column: var(--g-dur);
     text-align: right;
   }
-  .pi .pneed,
   .pi .err {
     grid-column: 1 / -1;
     grid-row: 2;
     padding-left: 34px;
   }
-  .pi .rowbtns {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    padding-left: 34px;
+  .pi .pdecide {
+    grid-column: var(--g-act);
+    grid-row: 1;
+    align-self: center;
+    justify-self: end;
+    margin: 0;
   }
-  /* the whole row whatever the column order; the text starts 47px in (13px row padding, 34px), 24px right of the first cell's text */
+}
+/* a paused pipeline dims the progress bars of its in-progress items (P16), narrow or wide */
+.pn[data-status='paused'] .pi .prog .bar i {
+  background: var(--muted);
+  opacity: .6;
 }
 .ci {
   display: flex;

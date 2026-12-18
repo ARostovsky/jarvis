@@ -6,23 +6,25 @@
   --panel-b: 16px;
 
   /* palette */
-  --bg: #03080f;
+  --bg: #0a1118;
   --cyan: #4fd8ff;
   --cyan-dim: #1b5f7a;
-  --amber: #ffb547;
+  --amber: #f0b45a;
+  --warn: var(--amber);
   --violet: #c58bff;
-  --red: #ff5a5a;
+  --red: #f27878;
+  --crit-fg: var(--red);
   --red-soft: #ff9a9a;
   --rec: #ff4d4d;
-  --ok: #4be38a;
+  --ok: #5fd39a;
   --crit: #a01818;
   --gray: #4a5a66;
   --away: #888;
-  --muted: #8fb8cc;
-  --text: #cfefff;
+  --muted: #93a9b9;
+  --text: #d6e6f0;
   --code: #e8d2a8;
-  --label: #5fa6c2;
-  --placeholder: #3d6e84;
+  --label: #8aa3b5;
+  --placeholder: #7d93a4;
   --font-ui: Rajdhani, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
 
@@ -40,16 +42,55 @@
   --amber-a12: rgba(255, 181, 71, .12);
 
   /* surfaces and rules */
-  --panel: rgba(6, 20, 32, .88);
-  --panel-solid: #061420;
-  --pop-bg: #06141f;
-  --line: rgba(79, 216, 255, .25);
+  --surface: #0e1721;
+  --raised: #131e2a;
+  --selected: #192735;
+  --panel: rgba(14, 23, 33, .92);
+  --panel-solid: #0e1721;
+  --pop-bg: #131e2a;
+  --line: #22364a;
+  --line-strong: #3a5a78;
+  --frame: rgba(79, 216, 255, .42);
   --rule: 1px solid var(--line);
-  --focus: 1px solid var(--cyan);
+  --focus: 2px solid var(--cyan);
+  --ring: rgba(79, 216, 255, .3);
   --ch-bg: #091c29;
   --ch-fg: #5e9ab3;
   --ch-rule: rgba(79, 216, 255, .16);
   --ch-tick: var(--cyan-a22);
+
+  /* state colours and backgrounds */
+  --ok-bg: #12302a;
+  --warn-bg: #33290f;
+  --crit-bg: #3a1b20;
+  --chg-fill: rgba(255, 181, 71, .11);
+  --fail-text: #ff9d9d;
+  --dis-name: #9db2c2;
+  --dis-sub: #8fa5b6;
+  --dis-word: #b0c2d0;
+  --ink: #03141c;
+  --chip-n-fg: #a9bccb;
+  --chip-n-border: #3a5266;
+  --switch-border: #4a7590;
+  --switch-knob: #7f95a6;
+
+  /* type, size and space */
+  --fs-display: 22px;
+  --fs-heading: 16px;
+  --fs-body: 15px;
+  --fs-small: 13.5px;
+  --fs-label: 12.5px;
+  --fs-mono: 12.5px;
+  --fs-min: 11px;
+  --btn-h: 30px;
+  --btn-h-sm: 26px;
+  --btn-h-lg: 38px;
+  --ctl-min: 24px;
+  --stepper-h: 28px;
+  --radius: 2px;
+  --gap: 8px;
+  --pad: 14px;
+  --scroll-w: 10px;
 
   /* motion */
   --t-fast: .12s;

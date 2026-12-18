@@ -1,10 +1,11 @@
-/* Metrics panel: one card per metric collector, rows of label | sparkline | value. The jobs row language (.jr) with a state edge on the left. */
-.sc-stale {
-  color: var(--amber);
-}
+/* Metrics panel: one card per metric collector, rows of label | sparkline | value; a wide panel lays the rows out as a grid of tiles. */
 .ms-list {
   padding: 6px 6px 8px;
-  container-type: inline-size;
+  --mt-cols: minmax(120px, 2fr) minmax(60px, 3fr) minmax(96px, auto);
+}
+.ms-list.no-spark,
+.no-spark .ms-list {
+  --mt-cols: minmax(120px, 1fr) auto;
 }
 .ms {
   --e: var(--cyan);
@@ -20,10 +21,6 @@
   --e: var(--amber);
   --sp: var(--amber);
 }
-.ms.st-failed {
-  --e: var(--red);
-  --sp: var(--red-soft);
-}
 .ms-h {
   display: flex;
   align-items: baseline;
@@ -31,8 +28,7 @@
   font: 400 14px/1.35 var(--font-ui);
 }
 .ms-name {
-  font-weight: 600;
-  letter-spacing: .06em;
+  font: 600 14px var(--font-ui);
 }
 .ms-time {
   flex: none;
@@ -42,57 +38,34 @@
   opacity: .85;
 }
 .st-stale .ms-time {
-  color: var(--amber);
+  color: var(--warn);
   opacity: 1;
 }
-.st-failed .ms-time {
-  color: var(--red);
-  opacity: 1;
-}
-.ms-err {
-  margin: 3px 0 2px;
-  font: 400 12px/1.4 var(--font-mono);
-  color: var(--red);
-  overflow-wrap: anywhere;
-}
-.st-stale .ms-err {
-  color: var(--amber);
-}
-.ms-empty {
-  padding: 8px 0 4px;
-  font: 400 12px var(--font-mono);
-  color: var(--label);
-}
-/* group header: a label and a rule */
+/* group heading */
 .ms .grp {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 0 0;
-  font: 600 12px var(--font-ui);
-  letter-spacing: .08em;
-  color: var(--label);
+  margin: 12px 0 0;
+  font: 600 12.5px var(--font-ui);
+  color: var(--muted);
 }
 .ms .grp::after {
   content: '';
   flex: 1;
   border-top: 1px solid rgba(79, 216, 255, .16);
 }
-.ms-h + .grp {
-  margin-top: 4px;
-}
-/* a metric row: label, sparkline, value. The value column is at least 118px and grows for a longer value, which narrows the sparkline of that row only: the footer axis below keeps 118px, so it sits off by the difference under such a row */
+/* a metric row: label, sparkline, value; the same tracks as the axis under the card */
 .ms .mt {
   position: relative;
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) minmax(118px, auto);
+  grid-template-columns: var(--mt-cols);
   column-gap: 12px;
   align-items: center;
   padding: 5px 0;
   border-top: 1px solid rgba(79, 216, 255, .1);
 }
 .ms-h + .mt,
-.ms-err + .mt,
 .ms .grp + .mt {
   border-top: 0;
 }
@@ -143,7 +116,27 @@
 }
 .ms .sp .nodata {
   font: 400 11px var(--font-mono);
-  color: var(--gray);
+  color: var(--label);
+}
+/* the tooltip and the guide line of a hovered sparkline */
+.ms .sp .sp-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--cyan);
+  pointer-events: none;
+}
+.ms .sp .sp-tip {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  padding: 4px 10px;
+  border-radius: 2px;
+  background: #e8f8ff;
+  color: #03121a;
+  font: 600 14px var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
 }
 .ms .vl {
   text-align: right;
@@ -159,17 +152,18 @@
   letter-spacing: 0;
 }
 .ms .vl.warn {
-  color: var(--amber);
+  color: var(--warn);
 }
 .ms .vl.bad {
-  color: var(--red);
+  color: var(--crit-fg);
 }
 .ms .vl.nil {
-  opacity: .5;
+  font: 400 13px var(--font-ui);
+  color: var(--muted);
 }
 .ms .txt {
   grid-column: 2 / -1;
-  text-align: right;
+  text-align: left;
   font: 400 12px var(--font-mono);
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -188,58 +182,50 @@
   background: rgba(75, 227, 138, .08);
 }
 .ms .chip.warn {
-  color: var(--amber);
-  border-color: var(--amber);
+  color: var(--warn);
+  border-color: var(--warn);
   background: rgba(255, 181, 71, .1);
 }
 .ms .chip.bad {
-  color: var(--red);
-  border-color: var(--red);
+  color: var(--crit-fg);
+  border-color: var(--crit-fg);
   background: rgba(255, 90, 90, .1);
 }
-/* numeric metric with a state from the script: number and sparkline in the level colour, a bar on the tile in a wide panel (CRIT also tints the tile); only on a fresh card */
+/* a metric above its threshold: the whole row carries the tint, the value keeps its level colour; one rule for warn and crit, no stripes, no glyphs (Q13 B). Only on a fresh card. */
 .ms .mt.lv-ok {
-  --lv: var(--ok);
-  --lv-tint: transparent;
+  --sp: var(--ok);
 }
 .ms .mt.lv-warn {
-  --lv: var(--amber);
-  --lv-tint: transparent;
+  --sp: var(--warn);
+  background: var(--warn-bg);
+}
+.ms .mt.lv-warn .vl {
+  color: var(--warn);
 }
 .ms .mt.lv-bad {
-  --lv: var(--red);
-  --lv-tint: rgba(255, 90, 90, .12);
-}
-.ms .mt[class*='lv-'] {
-  --sp: var(--lv);
-}
-.ms .mt[class*='lv-'] .vl {
-  color: var(--lv);
+  --sp: var(--crit-fg);
+  background: var(--crit-bg);
 }
 .ms .mt.lv-bad .vl {
-  text-shadow: 0 0 10px rgba(255, 90, 90, .45);
+  color: var(--crit-fg);
 }
 /* a card that is not fresh: values dimmed, sparklines in the state colour */
-.st-stale .vl,
-.st-failed .vl {
+.st-stale .vl {
   opacity: .45;
 }
-.st-stale .sp,
-.st-failed .sp {
+.st-stale .sp {
   opacity: .35;
 }
-.st-stale .chip,
-.st-failed .chip {
+.st-stale .chip {
   opacity: .5;
 }
-.st-stale .sp .dot,
-.st-failed .sp .dot {
+.st-stale .sp .dot {
   box-shadow: none;
 }
-/* footer: the time axis under the sparklines */
+/* footer: the time axis under the sparklines, on the row tracks */
 .ms .ft {
   display: grid;
-  grid-template-columns: 96px 1fr 118px;
+  grid-template-columns: var(--mt-cols);
   column-gap: 12px;
   align-items: center;
   min-height: 18px;
@@ -249,16 +235,15 @@
   display: flex;
   justify-content: space-between;
   min-width: 0;
-  font: 400 10px var(--font-mono);
-  color: var(--label);
-  opacity: .7;
+  font: 400 11px var(--font-mono);
+  color: var(--placeholder);
 }
 /* Graphs off: no sparkline column, no axis */
 .no-spark .ms .sp {
   display: none;
 }
 .no-spark .ms .mt {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: var(--mt-cols);
 }
 /* Reordering. The grips sit in the gutter left of the cards (the column between the state edge and the rows): a dotted handle on every card header, one on a row while it is hovered or focused. A wide tile has its grip on the top border instead. The drop mark is a glowing cyan line where the item lands. */
 .ms .mo {
@@ -268,7 +253,7 @@
   height: 15px;
   padding: 0;
   border: 0;
-  color: var(--cyan-dim);
+  color: var(--muted);
   background: radial-gradient(circle, currentColor 1.1px, transparent 1.5px) 0 0 / 5px 5px;
   cursor: grab;
   opacity: 0;
@@ -340,37 +325,39 @@
 .ms .mt.mo-after::after {
   bottom: -1px;
 }
-/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); headers, notes and the footer span the full width. */
-@container (min-width: 600px) {
+/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); headers, group lines and the footer span the full width. Min tile 240px, at most 5 columns, the last row left aligned. */
+@container panels (min-width: 640px) {
   .ms {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(max(240px, calc((100% - 32px) / 5)), 1fr));
     gap: 8px;
     align-items: stretch;
   }
   .ms > .ms-h,
-  .ms > .ms-err,
-  .ms > .ms-empty,
   .ms > .grp,
   .ms > .ft {
     grid-column: 1 / -1;
   }
-  .ms > .ms-h + .grp,
-  .ms > .grp {
-    margin: 6px 0 0;
-  }
   .ms .mt,
   .ms .ms-h + .mt,
-  .ms .grp + .mt,
-  .ms .ms-err + .mt {
+  .ms .grp + .mt {
     grid-template-columns: minmax(3em, 1fr) minmax(0, auto);
     grid-template-areas: 'lb vl' 'sp sp';
     row-gap: 6px;
     margin: 0;
-    padding: 8px 10px 9px;
-    border: 1px solid rgba(79, 216, 255, .14);
-    border-left: 2px solid rgba(79, 216, 255, .4);
-    background: var(--lv-tint, transparent); /* same as the tiles with a state, which set --lv-tint */
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: var(--raised);
+  }
+  .ms .mt.lv-warn {
+    background: var(--warn-bg);
+  }
+  .ms .mt.lv-bad {
+    background: var(--crit-bg);
+  }
+  .ms .mt:has(> .txt) {
+    grid-column: span 2;
   }
   .ms .mt .mo {
     left: 50%;
@@ -396,35 +383,14 @@
   .ms .mt.mo-after::after {
     right: -5px;
   }
-  .ms .mt:not([class*='lv-']):has(.vl.warn) {
-    border-left-color: var(--amber);
-  }
-  .ms .mt:not([class*='lv-']):has(.vl.bad) {
-    border-left-color: var(--red);
-  }
-  .ms .mt[class*='lv-'],
-  .ms .ms-h + .mt[class*='lv-'],
-  .ms .grp + .mt[class*='lv-'],
-  .ms .ms-err + .mt[class*='lv-'] {
-    border-left-color: rgba(79, 216, 255, .14);
-    background: var(--lv-tint);
-  }
-  .ms .mt[class*='lv-']::before {
-    content: '';
-    position: absolute;
-    left: -1px;
-    top: -1px;
-    bottom: -1px;
-    width: 4px;
-    background: var(--lv);
-    box-shadow: 0 0 6px var(--lv);
-  }
   .ms .lb {
     grid-area: lb;
-    font-size: 13px;
+    font: 400 12px var(--font-ui);
+    color: var(--muted);
   }
   .ms .vl {
     grid-area: vl;
+    font-size: 22px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -432,6 +398,7 @@
   .ms .sp {
     grid-area: sp;
     height: 30px;
+    min-height: 30px;
     margin-right: 3px;
   }
   .ms .sp:empty {
@@ -439,7 +406,16 @@
   }
   .ms .txt {
     grid-area: sp;
-    text-align: left;
+    font: 600 20px/1.3 var(--font-mono);
+    color: var(--text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .ms .mt .more {
+    justify-self: start;
+    margin-top: 2px;
   }
   .ms .mt:has(> .sp:empty) {
     grid-template-areas: 'lb vl';
@@ -455,6 +431,23 @@
   .ms .ft {
     display: none; /* the time axis is only for the list: an empty row would leave a gap under the last tile */
   }
+}
+/* the MORE popover of a cut text tile */
+.ms-pop {
+  position: fixed;
+  z-index: 6;
+  max-width: 480px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--pop-bg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .7);
+  color: var(--text);
+  font: 400 14px/1.45 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.ms-pop p {
+  margin: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .st-ok .sp .dot {

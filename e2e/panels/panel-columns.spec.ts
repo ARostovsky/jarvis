@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, type Page } from '../helpers.ts';
+import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, fakeRunnerSource, onlyRunnerSources, type Page } from '../helpers.ts';
 import { setup, block, popover, hiddenKey, setHidden, TIX } from './columns-support.ts';
 import { caller, agentOf } from '../pipeline/panel-support.ts';
 
@@ -18,11 +18,11 @@ const over = (blk: ReturnType<typeof block>, cells: Record<string, string>) => b
   const row = el.querySelector('li.jr')!;
   return [...el.querySelectorAll('.ch > .chc')].filter((c) => (c as HTMLElement).offsetWidth).map((c) => { const k = (c as HTMLElement).dataset.col!, cell = row.querySelector(m[k]) as HTMLElement | null; return cell && cell.offsetWidth ? Math.round(c.getBoundingClientRect().left - cell.getBoundingClientRect().left) : 0; });
 }, cells);
-const JOB = { name: '.lab', step: '.step', det: '.det', prog: '.prog', dur: '.dur' };
+const JOB = { name: '.lab', runnerSource: '.runner-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.det', prog: '.prog', dur: '.dur', cost: '.cost' };
 const PIPE = { ticket: '.ptk', status: '.pst', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' };
 const PANELS = [
-  { name: 'Jobs', id: 'jobs', block: (p: Page) => jobsBlock(p), essential: 'Job', hide: 'Step', key: 'step', cell: '.step', all: ['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost'] },
-  { name: 'Pipelines', id: 'pipeline:tix', block: (p: Page) => block(p, 'pipeline:tix'), essential: 'Ticket', hide: 'Agent / run', key: 'who', cell: '.pwho', all: ['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time'] },
+  { name: 'Jobs', id: 'jobs', block: (p: Page) => jobsBlock(p), essential: 'Job', hide: 'Step', key: 'step', cell: '.step', all: ['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost'] },
+  { name: 'Pipelines', id: 'pipeline:tix', block: (p: Page) => block(p, 'pipeline:tix'), essential: 'Ticket', hide: 'Agent / run', key: 'who', cell: '.pwho', all: ['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time'] },
 ];
 // What folds the panel: the head title, the same toggle for every kind.
 const foldSel = (_id: string) => '.pn-tog';
@@ -32,7 +32,7 @@ for (const P of PANELS) {
   test(`${P.name}: the columns popover hides and shows a column in the header and every row, keeps the others in place, counts them on the button and survives a reload; Reset brings everything back`, async ({ page }) => {
     const s = await setup(page), blk = P.block(page), btn = blk.locator('.ch .cb');
     await expect(btn).toHaveAttribute('aria-label', 'Columns');
-    await expect(btn.locator('b')).toBeHidden();
+    await expect(blk.locator('.cb-slot b')).toBeHidden();
     const base = await geometry(blk);
     const handles = await blk.locator('.pn-cr:visible').count(); // one per column
     await btn.click();
@@ -44,12 +44,10 @@ for (const P of PANELS) {
     const ess = popover(page).locator('label', { hasText: P.essential }).first();
     await expect(ess.locator('input')).toBeDisabled(); await expect(ess.locator('input')).toBeChecked(); await expect(ess.locator('.hint')).toHaveText('always');
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'true');
-    // the button takes no room: the layout is the same with the button and its fade taken out of the header
-    const bare = await blk.evaluate((el) => {
-      const m = () => ({ tracks: getComputedStyle(el.querySelector('.pn-list')!).gridTemplateColumns, xs: [...el.querySelectorAll('.ch > .chc, li.jr .l1 > *, li.jr .l2 > *')].map((c) => { const b = c.getBoundingClientRect(); return [c.className, b.x, b.width]; }), h: el.querySelector('.ch')!.getBoundingClientRect().height });
-      const ch = el.querySelector('.ch')!, nodes = [...ch.querySelectorAll('.cb-fade, .cb')], a = m(); nodes.forEach((n) => n.remove()); const b = m(); ch.append(...nodes); return { a, b, pos: nodes.map((n) => getComputedStyle(n).position) };
-    });
-    expect(bare.a).toEqual(bare.b); expect(bare.pos).toEqual(['absolute', 'absolute']);
+    // the button sits in the pinned last track, a labeled control inside the 22px header row: no column gives way for it
+    const slot = await blk.evaluate((el) => { const tracks = getComputedStyle(el.querySelector('.pn-list')!).gridTemplateColumns.split(' ').map(parseFloat); return { last: tracks.at(-1)!, btn: el.querySelector('.cb')!.getBoundingClientRect() }; });
+    expect(slot.last).toBeGreaterThanOrEqual(28);
+    expect(Math.round(slot.btn.width)).toBeGreaterThanOrEqual(40); expect(Math.round(slot.btn.height)).toBe(20);
     // opening the popover moves nothing
     expect(await geometry(blk)).toEqual(base);
     // hide: one click, the popover stays open and keeps the focus
@@ -61,8 +59,8 @@ for (const P of PANELS) {
     const after = await geometry(blk);
     expect(after.tracks).toBe(base.tracks - 1);
     await expect(blk.locator('.pn-cr:visible')).toHaveCount(handles - 1); await expect(blk.locator(`.pn-cr[data-col="${P.key}"]`)).toBeHidden();
-    expect(after.btn).toEqual(base.btn); expect(after.head).toEqual(base.head); // the badge appears in a fixed slot
-    await expect(btn.locator('b')).toHaveText('1'); await expect(btn).toHaveAttribute('aria-label', 'Columns, 1 hidden');
+    expect(after.head).toEqual(base.head); expect(after.btn![1]).toBe(base.btn![1]); // the badge widens the last track: only the button moves
+    await expect(blk.locator('.cb-slot b')).toHaveText('1'); await expect(btn).toHaveAttribute('aria-label', 'Columns, 1 hidden');
     await expect(blk.locator(`li.jr ${P.cell}`).first()).toBeHidden();
     // the header labels still sit over their cells
     expect((await over(blk, P.id === 'jobs' ? JOB : PIPE)).every((d) => d === 0)).toBe(true);
@@ -70,14 +68,15 @@ for (const P of PANELS) {
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'false');
     // the badge counts two, then one again; the button never moves
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').uncheck();
-    await expect(btn.locator('b')).toHaveText('2');
-    expect((await geometry(blk)).btn).toEqual(base.btn);
+    // the badge counts only hidden columns some row fills: an empty hidden column (the pipeline's Time) does not count
+    await expect(blk.locator('.cb-slot b')).toHaveText(P.id === 'jobs' ? '2' : '1');
+    expect((await geometry(blk)).btn![1]).toBe(base.btn![1]);
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').check();
-    await expect(btn.locator('b')).toHaveText('1');
+    await expect(blk.locator('.cb-slot b')).toHaveText('1');
     // reload: still hidden, the popover reads it
     await s.reload();
     await expect(blk.locator(`.ch > .chc[data-col="${P.key}"]`)).toHaveCount(0);
-    await expect(blk.locator('.ch .cb b')).toHaveText('1');
+    await expect(blk.locator('.ch .cb-slot b')).toHaveText('1');
     await blk.locator('.ch .cb').click();
     await expect(popover(page).locator('label', { hasText: P.hide }).locator('input')).not.toBeChecked();
     // Reset: hidden, order and widths of this panel only
@@ -87,7 +86,7 @@ for (const P of PANELS) {
     expect(await labels(blk)).toEqual(P.all);
     expect(await geometry(blk)).toEqual(base);
     for (const k of [hiddenKey(s.ws, P.id), `jarvis.colorder.${s.ws}.${P.id}`, `jarvis.cols.${s.ws}.${P.id}`]) expect(await store(page, k)).toBeNull();
-    await expect(blk.locator('.ch .cb b')).toBeHidden();
+    await expect(blk.locator('.ch .cb-slot b')).toBeHidden();
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'true');
   });
 }
@@ -111,7 +110,7 @@ for (const P of PANELS) {
     for (const junk of ['{"a":1}', '"str"', '[1,', '7', 'null', '[null, 5, "bogus"]', `["${essKey}", "x"]`]) await check(junk, P.all, total);
     await check(`["${essKey}", "bogus", 5, "${P.key}"]`, P.all.filter((l) => l !== P.hide), total - 1);
     // a hidden column that is first in the order, one that is last, one next to the essential column
-    const first = P.id === 'jobs' ? 'step' : 'status', last = P.id === 'jobs' ? 'cost' : 'dur', firstLabel = P.id === 'jobs' ? 'Step' : 'Status', lastLabel = P.id === 'jobs' ? 'Cost' : 'Time';
+    const first = P.id === 'jobs' ? 'step' : 'status', last = P.id === 'jobs' ? 'cost' : 'dur', firstLabel = 'Step', lastLabel = P.id === 'jobs' ? 'Cost' : 'Time';
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`jarvis.colorder.${s.ws}.${P.id}`, JSON.stringify([first])]);
     await check(`["${first}"]`, P.all.filter((l) => l !== firstLabel), total - 1);
     await page.evaluate((k) => localStorage.removeItem(k), `jarvis.colorder.${s.ws}.${P.id}`);
@@ -119,15 +118,16 @@ for (const P of PANELS) {
     await check(`["${P.key}"]`, P.all.filter((l) => l !== P.hide), total - 1);
     // the spanning line: the reason of an escalated item, the error of a job
     if (P.id !== 'jobs') {
-      const sp = await spans(blk, 'li.pi[data-item="t2"]', '.pneed'); expect(sp.left).toBeLessThanOrEqual(48); expect(sp.right).toBeLessThanOrEqual(4);
+      const one = await blk.evaluate((el) => { const li = el.querySelector('li.pi[data-item="t2"]')!, pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, pt.bottom, why.left, why.top]; });
+      expect(Math.abs(one[3] - one[0] - 10)).toBeLessThanOrEqual(1); expect(one[4]).toBeGreaterThanOrEqual(one[1] - 1); // the reason is the second line of the Title cell: one left edge behind the same 10px air
     } else {
       expect((await spans(blk, 'li.jr', '.err')).left).toBeGreaterThan(150); // beside the detail column
-      await check('["det"]', P.all.filter((l) => l !== 'Detail'), total); // no flexible column left: one filler track takes the room
-      const sp = await spans(blk, 'li.jr', '.err'); expect(sp.left).toBeLessThanOrEqual(24); expect(sp.right).toBeGreaterThanOrEqual(30); // detail hidden: the error takes the row up to the cross
+      await check('["det"]', P.all.filter((l) => l !== 'Detail'), total - 1); // the Job column is flexible: no filler track, the freed room goes into it
+      const sp = await spans(blk, 'li.jr', '.err'); expect(sp.left).toBeLessThanOrEqual(24); expect(sp.right).toBeGreaterThanOrEqual(26); // detail hidden: the error takes the row up to the 28px cross slot
     }
     // every column that can hide, hidden: the essential column (and the cross) stays
     const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['status', 'retry', 'prog', 'who', 'title', 'dur'];
-    await check(JSON.stringify(all), [P.essential], P.id === 'jobs' ? 3 : 2);
+    await check(JSON.stringify(all), [P.essential], P.id === 'jobs' ? 3 : 4);
   });
 }
 
@@ -144,12 +144,12 @@ for (const P of PANELS) {
     // ArrowDown steps over the disabled box, wraps through Reset; Space toggles
     await page.keyboard.press('ArrowDown'); await expect(boxes.nth(1)).toBeFocused();
     await page.keyboard.press('Space'); await expect(boxes.nth(1)).not.toBeChecked();
-    await expect(btn.locator('b')).toHaveText('1');
+    await (P.id === 'jobs' ? expect(blk.locator('.cb-slot b')).toHaveText('1') : expect(blk.locator('.cb-slot b')).toBeHidden()); // an empty hidden column gives no badge
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await expect(pop.locator('.rs')).toBeFocused();
     await page.keyboard.press('ArrowDown'); await expect(boxes.first()).toBeFocused();
     // Reset by keyboard
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
-    await expect(btn.locator('b')).toBeHidden();
+    await expect(blk.locator('.cb-slot b')).toBeHidden();
     await expect(boxes.nth(1)).toBeChecked();
     // an inert Reset (nothing changed) does nothing and stays open
     await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'true');
@@ -191,7 +191,7 @@ const ALL: Record<string, Record<string, string>> = {
 };
 for (const P of PANELS) {
   const flex = P.id === 'jobs' ? { key: 'det', label: 'Detail' } : { key: 'title', label: 'Title' };
-  test(`${P.name}: hiding the flexible column (${flex.label}) leaves the empty columns 0 wide and the freed room at the end; a spanning line stops before the cross`, async ({ page }) => {
+  test(`${P.name}: hiding the flexible column (${flex.label}) leaves the empty columns their width and the freed room at the end; a spanning line stops before the cross`, async ({ page }) => {
     const s = await setup(page), blk = P.block(page);
     await setHidden(page, s.ws, P.id, JSON.stringify([flex.key])); await s.reload();
     await expect(blk.locator(`.ch > .chc[data-col="${flex.key}"]`)).toHaveCount(0);
@@ -199,14 +199,20 @@ for (const P of PANELS) {
       const rows = [...el.querySelectorAll('li.jr')], map = m as Record<string, string>;
       const cs = Object.entries(map).map(([k, sel]) => ({ k, filled: rows.some((row) => [...row.querySelectorAll(sel)].some((c) => (c.textContent ?? '').trim() || c.children.length)), w: (el.querySelector(`.ch > .chc[data-col="${k}"]`) as HTMLElement | null)?.offsetWidth ?? null }));
       const row = rows[0], rr = row.getBoundingClientRect(), last = [...row.querySelectorAll('.l1 > *, .l2 > *')].filter((c) => (c as HTMLElement).offsetWidth && !c.matches('.x, .err, .det')).map((c) => c.getBoundingClientRect().right).sort((a, b) => a - b).at(-1)!;
-      const x = el.querySelector('li.jr .x') as HTMLElement | null, lines = [...el.querySelectorAll('li.jr .err, li.jr .det.sw, li.pi .pneed, li.pi .err')].map((e) => { const b = e.getBoundingClientRect(), row = e.closest('li')!.getBoundingClientRect(), xr = e.closest('li')!.querySelector('.x')?.getBoundingClientRect(); return { right: b.right, row: row.right, x: xr ? xr.left : null, w: b.width }; });
+      const x = el.querySelector('li.jr .x') as HTMLElement | null, lines = [...el.querySelectorAll('li.jr .err, li.jr .det.sw, li.pi .pwhy, li.pi .err')].map((e) => { const b = e.getBoundingClientRect(), row = e.closest('li')!.getBoundingClientRect(), xr = e.closest('li')!.querySelector('.x')?.getBoundingClientRect(); return { right: b.right, row: row.right, x: xr ? xr.left : null, w: b.width }; });
       return { cs, last: last - rr.left, rowW: rr.width, lines, hasX: !!x };
     }, [ALL[P.id]]);
-    for (const c of r.cs) if (!c.filled && c.w !== null) expect(c.w, `${c.k} is empty`).toBe(0);
-    expect(r.cs.some((c) => !c.filled)).toBe(true);
-    expect(r.last).toBeLessThan(r.rowW * 0.8); // the rest of the row is free room, not spread over the columns
+    if (P.id === 'jobs') {
+      // the Job column is the flexible one: it takes the freed room, every other column keeps its width
+      for (const c of r.cs) if (c.w !== null && c.k !== 'name') expect(c.w, `${c.k} keeps its width`).toBeGreaterThan(0);
+      expect(r.cs.find((c) => c.k === 'name')!.w).toBeGreaterThan(400);
+    } else {
+      for (const c of r.cs) if (!c.filled && c.w !== null) expect(c.w, `${c.k} keeps its width`).toBeGreaterThan(0);
+      expect(r.cs.some((c) => !c.filled)).toBe(true);
+      expect(r.last).toBeLessThan(r.rowW * 0.8); // the rest of the row is free room, not spread over the columns
+    }
     expect(r.lines.length).toBeGreaterThan(0);
-    for (const l of r.lines) { expect(l.w).toBeGreaterThan(200); if (l.x !== null) expect(l.right).toBeLessThanOrEqual(l.x + 0.5); else expect(l.right).toBeLessThanOrEqual(l.row + 0.5); }
+    for (const l of r.lines.filter((x) => x.w > 0)) { expect(l.w).toBeGreaterThan(200); if (l.x !== null) expect(l.right).toBeLessThanOrEqual(l.x + 0.5); else expect(l.right).toBeLessThanOrEqual(l.row + 0.5); } // the pipeline's reason sits in the hidden Title cell here: width 0, nothing spans
     if (P.id === 'jobs') expect(r.hasX).toBe(true);
   });
 
@@ -238,25 +244,33 @@ test('the Reset button keeps the focus through a redraw, and Tab out of it still
   await page.keyboard.press('Tab'); await expect(pop).toBeHidden(); await expect(blk.locator('.ch .cb')).toBeFocused();
   // after Reset the focus stays in the popover on Reset
   await blk.locator('.ch .cb').click(); await pop.locator('.rs').click();
-  await expect(blk.locator('.ch .cb b')).toBeHidden();
+  await expect(blk.locator('.ch .cb-slot b')).toBeHidden();
   await expect(pop.locator('.rs')).toBeFocused();
   await page.keyboard.press('Tab'); await expect(pop).toBeHidden();
 });
 
 for (const P of PANELS) {
   const flex = P.id === 'jobs' ? 'det' : 'title';
-  test(`${P.name}: a saved width on the flexible column keeps the empty columns 0 wide at any panel width`, async ({ page }) => {
+  test(`${P.name}: a saved width on the flexible column keeps the empty columns their width at any panel width`, async ({ page }) => {
     const s = await setup(page), blk = P.block(page);
     await page.evaluate(([k, key]) => localStorage.setItem(k, JSON.stringify({ [key]: 200 })), [`jarvis.cols.${s.ws}.${P.id}`, flex]);
     await s.reload();
     const empties = () => blk.evaluate((el, [m]) => {
       const rows = [...el.querySelectorAll('li.jr')], map = m as Record<string, string>;
-      return Object.entries(map).filter(([, sel]) => !rows.some((row) => [...row.querySelectorAll(sel)].some((c) => (c.textContent ?? '').trim() || c.children.length))).map(([k]) => [k, (el.querySelector(`.ch > .chc[data-col="${k}"]`) as HTMLElement).offsetWidth]);
+      return Object.entries(map).filter(([, sel]) => !rows.some((row) => [...row.querySelectorAll(sel)].some((c) => (c.textContent ?? '').trim() || c.children.length))).map(([k]) => [k, (el.querySelector(`.ch > .chc[data-col="${k}"]`) as HTMLElement | null)?.offsetWidth ?? null]);
     }, [ALL[P.id]]);
     for (const w of [1750, 1100]) {
       await expect.poll(async () => { await page.evaluate((v) => document.documentElement.style.setProperty('--panel-w', `${v}px`), w); return Math.abs((await page.locator('#panels').boundingBox())!.width - w); }).toBeLessThan(40);
-      await expect.poll(async () => { const e = await empties(); return e.length > 0 && e.every(([, x]) => x === 0); }, `empty columns at ${w}`).toBe(true);
-      expect(await blk.locator(`.ch > .chc[data-col="${flex}"]`).evaluate((e) => (e as HTMLElement).offsetWidth)).toBe(200);
+      if (P.id === 'jobs') {
+        // every Jobs column has a value here: the saved Detail width holds, the flexible Job column takes the rest
+        const e = await empties();
+        expect(e.every(([, x]) => x === null)).toBe(true); // nothing empty is on screen
+        expect(await blk.locator(`.ch > .chc[data-col="${flex}"]`).evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(200);
+        expect(await blk.locator('.pn-list').evaluate((el) => parseFloat(getComputedStyle(el).gridTemplateColumns.split(' ')[0]))).toBeGreaterThanOrEqual(253); // the flexible Job column keeps its min and takes the rest
+      } else {
+        await expect.poll(async () => { const e = await empties(); return e.length > 0 && e.every(([, x]) => x !== null && (x as number) > 0); }, `empty columns at ${w}`).toBe(true);
+        expect(await blk.locator(`.ch > .chc[data-col="${flex}"]`).evaluate((e) => (e as HTMLElement).offsetWidth)).toBe(200);
+      }
     }
   });
 
@@ -288,4 +302,46 @@ test('the columns button and popover announce themselves as a dialog', async ({ 
   await expect(page.locator(`#${id}`)).toHaveAttribute('aria-label', 'Columns');
   await expect(page.locator(`#${id}`)).toBeVisible();
   void s;
+});
+
+// C4: the runner filter changes what the list shows, never the column defaults. A column only another
+// runner fills stays visible under the filter, a hand-hidden one keeps its badge, and the picker never
+// calls it empty while any row of the workspace fills it.
+test('the runner filter leaves the column defaults alone: a column only another runner fills stays visible, a hand-hidden column keeps its badge', async ({ page }) => {
+  const a = await jobsWorkspace(page);
+  const b = fakeRunnerSource();
+  await b.approve(page);
+  await onlyRunnerSources(page, () => [a.name, b.name]);
+  a.set('fa-1', { state: 'running', label: 'Runner A job', startedAt: new Date().toISOString(), progress: { done: 1, total: 4 } });
+  b.set('fb-1', { state: 'running', label: 'Runner B job', startedAt: new Date().toISOString(), step: 'deploy', detail: 'B fills the extra columns', progress: { done: 2, total: 4 }, costUsd: 9.5 });
+  await watchRunners(page, a.ws, a.name, ['fa-1']);
+  await watchRunners(page, a.ws, b.name, ['fb-1']);
+  await page.evaluate(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 1100 })));
+  await page.reload();
+  await open(page, a.wsName);
+  const blk = jobsBlock(page);
+  await expect(blk.locator('li.jr')).toHaveCount(2);
+  const LABELS: Record<string, string> = { step: 'Step', det: 'Detail', cost: 'Cost' };
+  for (const [col, label] of Object.entries(LABELS)) await expect(blk.locator(`.ch > .chc[data-col="${col}"]`)).toHaveText(label); // B fills them: no default hiding
+  // filter to A: the rows of B leave the list, the columns they fill stay
+  await blk.locator('button.jf').click();
+  await page.locator('.jf-pop .jf-it').filter({ has: page.locator('.jf-name', { hasText: new RegExp(`^${a.name}$`) }) }).click();
+  await expect(blk.locator('li.jr')).toHaveCount(1);
+  await expect(blk.locator('li.jr .runner-source')).toHaveText(a.name);
+  for (const [col, label] of Object.entries(LABELS)) await expect(blk.locator(`.ch > .chc[data-col="${col}"]`)).toHaveText(label);
+  // hand-hide Step (only B fills it): the badge stays while the filter is on, and the picker does not mark it empty
+  await blk.locator('.ch .cb').click();
+  await expect(popover(page)).toBeVisible();
+  const step = popover(page).locator('label', { hasText: 'Step' });
+  await expect(step.locator('.hint')).toHaveCount(0);
+  await step.locator('input').uncheck();
+  await expect(blk.locator('.cb-slot b')).toHaveText('1');
+  await expect(blk.locator('.ch > .chc[data-col="step"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // back to All runners: the badge still counts the hidden column its row fills
+  await blk.locator('button.jf').click();
+  await page.locator('.jf-pop .jf-it').first().click();
+  await expect(blk.locator('li.jr')).toHaveCount(2);
+  await expect(blk.locator('.cb-slot b')).toHaveText('1');
+  expect(await page.evaluate((k) => localStorage.getItem(k), hiddenKey(a.ws, 'jobs'))).toBe(JSON.stringify(['step']));
 });

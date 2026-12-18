@@ -129,7 +129,7 @@ test('an intake agent that fails pauses the pipeline; resume fetches again', asy
   await call('pipeline_start', { spec: specFile('tk', INTAKE) });
   await expect.poll(() => intakeAgent(events(ws))).toBeTruthy();
   expect(await call('pipeline_advance', { pipeline: 'tk', item: '@source', verdict: 'failed', agent: intakeAgent(events(ws)) })).toContain('ESCALATE: the intake agent failed');
-  expect(await call('pipeline_status', { pid: 'tk' })).toMatch(/^tk \[paused/);
+  expect(await call('pipeline_status', { pid: 'tk' })).toMatch(/^tk \[Paused after the intake agent failed/);
   expect(named(events(ws), 'intake')).toHaveLength(1);
   expect(await call('pipeline_start', { pid: 'tk', resume: true })).toContain('resumed tk');
   expect(named(events(ws), 'intake')).toHaveLength(2);

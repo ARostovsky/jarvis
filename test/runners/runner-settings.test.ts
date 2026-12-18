@@ -11,7 +11,7 @@ process.env.XDG_DATA_HOME = join(tmp, 'data');
 const { getRunnersConfig, resolveRunnersConfig, setRunnersConfig } = await import('../../src/runners/runners-config.ts');
 const config = (over: object = {}) => setRunnersConfig(resolveRunnersConfig(testRunnersConfig('/x', { limits: { minPollS: 1 }, log: { dispatch: false }, ...over }), [], tmp));
 config();
-const { applyRunnerSettings, effectiveQueueTickS, pollSProblem, queueTickOverride, queueTickProblem, setQueueTickOverride } = await import('../../src/runners/runner-settings.ts');
+const { applyRunnerSettings, effectiveQueueTickS, globalEnabledOf, keepLogsOf, pollSOverrideOf, pollSProblem, queueTickOverride, queueTickProblem, setGlobalEnabled, setKeepLogs, setPollSOverride, setQueueTickOverride } = await import('../../src/runners/runner-settings.ts');
 const { createRunnerQueue } = await import('../../src/runners/runner-queue.ts');
 const { createJobs } = await import('../../src/runners/runners.ts');
 const { createRegistry, hashFolder } = await import('../../src/runners/runner-sources.ts');
@@ -76,6 +76,58 @@ test('precedence: override, then queues.<type>.tickS, then the manifest value', 
   setQueueTickOverride('man', null, createRunnerQueue());
   assert.equal(effectiveQueueTickS('cfg', 2), 4);
   setRunnersConfig(on);
+});
+
+test('poll override: stored per runner source, validated, null removes it', () => {
+  assert.equal(pollSOverrideOf('gh'), undefined);
+  setPollSOverride('gh', 30);
+  assert.equal(pollSOverrideOf('gh'), 30);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).pollS, { gh: 30 });
+  assert.throws(() => setPollSOverride('gh', 0.2), /pollS \(runner tick\) is 0\.2/);
+  setPollSOverride('gh', null);
+  assert.equal(pollSOverrideOf('gh'), undefined);
+  assert.equal('pollS' in JSON.parse(readFileSync(file, 'utf8')), false);
+});
+
+test('keepLogs: 10, 50 or 200 runs, default 50, null resets, other values are refused', () => {
+  assert.equal(keepLogsOf('gh'), 50);
+  setKeepLogs('gh', 10);
+  assert.equal(keepLogsOf('gh'), 10);
+  setKeepLogs('gh', 200);
+  assert.equal(keepLogsOf('gh'), 200);
+  assert.throws(() => setKeepLogs('gh', 30 as any), /keepLogs is 30\. Allowed: 10, 50 or 200 runs, or null\./);
+  setKeepLogs('gh', null);
+  assert.equal(keepLogsOf('gh'), 50);
+  assert.equal('keepLogs' in JSON.parse(readFileSync(file, 'utf8')), false);
+});
+
+test('globalEnabled: default true, only false is stored, true removes the key', () => {
+  assert.equal(globalEnabledOf('gh'), true);
+  setGlobalEnabled('gh', false);
+  assert.equal(globalEnabledOf('gh'), false);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).globalEnabled, { gh: false });
+  assert.throws(() => setGlobalEnabled('gh', 'no' as any), /globalEnabled is "no"\. Allowed: true or false\./);
+  setGlobalEnabled('gh', true);
+  assert.equal(globalEnabledOf('gh'), true);
+  assert.equal('globalEnabled' in JSON.parse(readFileSync(file, 'utf8')), false);
+});
+
+test('an old file (queue tick overrides only) reads as before; bad hand-edited values of the new keys are ignored', () => {
+  setQueueTickOverride('old', 6, createRunnerQueue());
+  writeFileSync(file, JSON.stringify({ queueTickS: { old: 6 } }));
+  return import(`../../src/runners/runner-settings.ts?old=${Date.now()}`).then((m) => {
+    assert.equal(m.queueTickOverride('old'), 6);
+    assert.equal(m.pollSOverrideOf('old'), undefined);
+    assert.equal(m.keepLogsOf('old'), 50);
+    assert.equal(m.globalEnabledOf('old'), true);
+    writeFileSync(file, JSON.stringify({ queueTickS: { old: 6 }, pollS: { bad: 'x' }, keepLogs: { bad: 30 }, globalEnabled: { bad: true, off: false } }));
+    return import(`../../src/runners/runner-settings.ts?bad=${Date.now()}`).then((m2) => {
+      assert.equal(m2.pollSOverrideOf('bad'), undefined);
+      assert.equal(m2.keepLogsOf('bad'), 50);
+      assert.equal(m2.globalEnabledOf('bad'), true); // a hand-written true reads as absent
+      assert.equal(m2.globalEnabledOf('off'), false);
+    });
+  });
 });
 
 test('stored overrides come back after a restart; a bad hand-edited value is ignored', () => {

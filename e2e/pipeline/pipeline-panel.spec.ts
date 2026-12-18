@@ -5,7 +5,7 @@ import { specFile, caller, agentOf, block, line, TIX } from './panel-support.ts'
 
 // Every pipeline is a panel of its own beside Jobs: a header summary, one line per item in flight (escalated first), the finished ones folded into one line. A run an item waits on is shown in the item's line, never as a job.
 const colsState = (page: Page, ws: string, id: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.cols.${ws}.${id}`);
-const sum = (page: Page, pid: string) => block(page, pid).locator('.pn-sum');
+const chips = (page: Page, pid: string) => block(page, pid).locator('.pn-sum .chip');
 
 const counter = (source: string) => `pipeline: cnt
 version: 1
@@ -36,22 +36,22 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
   const b = block(page, 'tix');
   await expect(b).toBeVisible();
-  await expect(b.locator('.pn-title')).toHaveText('Pipeline tix');
-  await expect(sum(page, 'tix')).toHaveText('4 in progress · 4 total'); // every number has its words
+  await expect(b.locator('.pn-title')).toHaveText('tix'); // the panel title is the pipeline id, no prefix
+  await expect(chips(page, 'tix')).toHaveText(['4 running', '4 total']); // every chip renders while the row has room (fitSum folds by width, never by count); the title holds the full text
   await expect(b.locator('li.pi')).toHaveCount(4);
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't1', verdict: 'verified', agent: agentOf(ws, 't1') })).toContain('t1 a -> done');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(ws, 't2') })).toContain('ESCALATE');
   expect(await call('pipeline_advance', { pipeline: 'tix', item: 't3', verdict: 'partial', agent: agentOf(ws, 't3') })).toContain('t3 a -> a');
 
-  await expect(sum(page, 'tix')).toHaveText('2 in progress · 1 needs you · 1 done · 4 total');
+  await expect(chips(page, 'tix')).toHaveText(['1 needs you', '2 running', '1 done', '4 total']); // needs you first, whatever the rest
   // in flight and escalated items only, the escalated one first, no group row
   await expect(b.locator('li.pi')).toHaveCount(3);
   await expect(b.locator('li.pi').evaluateAll((l) => l.map((x) => (x as HTMLElement).dataset.item))).resolves.toEqual(['t2', 't3', 't4']);
   const t2 = line(page, 'tix', 't2');
   await expect(t2).toHaveAttribute('data-state', 'escalated');
   await expect(t2).toHaveClass(/\bjr\b.*st-waiting/); // a Jobs row with the amber bar of a waiting job
-  await expect(t2.locator('.pneed')).toHaveText('step a verdict failed: no transition');
-  await expect(t2.locator('.pst')).toHaveText('needs you');
+  await expect(t2.locator('.pwhy')).toHaveText('step a verdict failed: no transition'); // the reason: the second line of the Title cell
+  await expect(t2.locator('.pst')).toHaveText('a'); // the Step cell keeps the step name, never the words "needs you"
   // the id sits mid-title (no link): the ticket cell carries it, the title stays whole in the Title column, not dim
   const t4 = line(page, 'tix', 't4');
   await expect(t4.locator('.ptk')).toHaveText('t4');
@@ -84,33 +84,23 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   expect((await colsState(page, ws, 'pipeline:tix')).status).toBe(auto + 60);
   await edge.dblclick();
   expect(await status()).toBe(auto);
-  // finished ones: one line, a click lists them with the tracker link
-  const done = b.locator('button.pd');
-  await expect(done).toHaveText('▸ 1 done');
+  // finished ones: no fold and no row, the zone holds the in-flight items only (the detail lives in the Pipelines dialog)
+  await expect(b.locator('button.pd')).toHaveCount(0);
   await expect(b.locator('li.pi[data-item="t1"]')).toHaveCount(0);
-  await done.click();
-  await expect(done).toHaveText('▾ 1 done');
-  await expect(line(page, 'tix', 't1')).toHaveClass(/st-done/);
-  await expect(line(page, 'tix', 't1').locator('a')).toHaveAttribute('href', 'https://tracker.test/t1'); // the ticket is the only link
-  await expect(line(page, 'tix', 't1').locator('a')).toHaveCount(1);
-  await expect(line(page, 'tix', 't1').locator('a')).toHaveClass('ptk');
-  await expect(line(page, 'tix', 't1').locator('.pa')).toHaveCount(0);
-  // the choice survives a reload, and pipelines are not in the Jobs panel
-  await page.reload();
-  await open(page, name);
-  await expect(block(page, 'tix').locator('button.pd')).toHaveText('▾ 1 done');
+  await expect(b.locator('.pn-q')).toHaveCount(0); // no queue line either
+  // pipelines are not in the Jobs panel
   await expect(jobsBlock(page)).toHaveCount(0);
   expect(await jobRows(page, ws)).toEqual([]);
   // the panel snapshot of the server, with the tab badge
   const p = (await panelsOf(page, ws)).find((x) => x.panelId === 'pipeline:tix')!;
-  expect(p).toMatchObject({ kind: 'pipeline', title: 'Pipeline tix', badge: { text: '◐1', level: 'warn' } });
+  expect(p).toMatchObject({ kind: 'pipeline', title: 'tix', badge: { text: '◐1', level: 'warn' } });
   expect(p.data.items.map((i: any) => i.id)).toEqual(['t2', 't3', 't4']);
   // the section folds like Jobs and Open items: the whole head title is the fold toggle, the Pipelines button opens the dialog
   await block(page, 'tix').locator('.pn-tog').click();
   await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
   await block(page, 'tix').locator('.pn-tog').click();
   await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true');
-  // the agent link opens that agent
+  // the agent link opens that agent (the chat header shows the name; the id is only in its tooltip)
   await line(page, 'tix', 't4').locator('.pa').click();
   await expect(page.locator('#ptitle')).toContainText(agentOf(ws, 't4'));
 });
@@ -133,12 +123,14 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(slot).toHaveText(src.name);
   await expect(slot.locator('a')).toHaveCount(0);
   await expect(item).toHaveClass(/st-running/);
-  await expect(item.locator('.prog .cnt')).toHaveText('0/8');
-  await expect(item.locator('.prog .bar i')).toHaveCount(8);
-  await expect(item.locator('.dur')).toHaveText(/^0h 0[34]m$/);
+  await expect(item.locator('.prog')).toHaveText(''); // no text in the cell
+  await expect(item.locator('.prog .bar')).toHaveAttribute('title', '0 of 8 Running');
+  await expect(item.locator('.prog .bar i')).toHaveCount(1);
+  await expect(item.locator('.dur')).toHaveText(/^running [34]m$/);
   // the duration is the last column; one measurement inside the page (the time is redrawn every second, so a box read in two steps can find it briefly absent), retried until the cell is there
   await expect.poll(() => item.evaluate((li) => { const d = li.querySelector('.dur')?.getBoundingClientRect(); if (!d) return null; return Math.round(Math.max(...[...li.querySelectorAll('.l1 > *, .l2 > *')].map((e) => e.getBoundingClientRect().right)) - d.right); })).toBeLessThanOrEqual(1);
-  expect(await page.evaluate('[fmtDur(42000), fmtDur(0), fmtDur(185000)]')).toEqual(['0m 42s', '0m 00s', '0h 03m']); // seconds only under a minute
+  expect(await page.evaluate('[fmtRunning(42000), fmtRunning(0), fmtRunning(185000)]')).toEqual(['running 42s', 'running 0s', 'running 3m']); // seconds only under a minute
+  expect(await page.evaluate('[fmtAge(120000), fmtAge(3 * 3600000)]')).toEqual(['2 min', '3 h']);
   await expect(item.locator('.prt')).toHaveCount(0); // the first attempt is not named
   await expect(item.locator('.pwho a')).toHaveText(RID); // the whole id, not cut
   await expect(item.locator('.pwho a')).toHaveAttribute('href', 'https://runs.test/r/8f03');
@@ -150,11 +142,17 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   await expect(jobsBlock(page).getByRole('tab')).toHaveCount(0);
   await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running');
-  await expect(sum(page, 'cnt')).toHaveText('2 in progress · goal 4');
+  await expect(chips(page, 'cnt')).toHaveText(['2 running', 'goal 4']); // the goal renders too; a counter source has no total
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'jobs')!.badge)).toMatchObject({ text: '▶1' });
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'pipeline:cnt')!.badge)).toMatchObject({ text: '▶2' });
   // the snapshot keeps the parent of the watched run
   expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === RID)).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
+  // a paused pipeline dims the progress bars of its in-progress items (P16)
+  await call('pipeline_stop', { pid: 'cnt', pause: true });
+  await expect(item.locator('.prog .bar i')).toHaveCSS('background-color', 'rgb(147, 169, 185)');
+  await expect(item.locator('.prog .bar i')).toHaveCSS('opacity', '0.6');
+  await call('pipeline_start', { pid: 'cnt', resume: true });
+  await expect(item.locator('.prog .bar i')).toHaveCSS('background-color', 'rgb(79, 216, 255)');
   // a failed run shows in its item line
   src.set(RID, { state: 'failed', error: 'tests failed', step: 'generate_examples' });
   await expect(slot).toHaveText('Run failed');
@@ -194,7 +192,7 @@ steps:
   for (const id of ['T-1', 'T-2', 'T-3', 'PROJ-12']) await expect(line(page, 'lab', id).locator('.pwho')).toContainText(`run-${id}`), await expect(line(page, 'lab', id).locator('.plab')).toHaveCount(0);
   // a run of a few seconds shows its seconds and they move without waiting for the 30 s tick
   const dur = line(page, 'lab', 'T-4').locator('.dur');
-  await expect(dur).toHaveText(/^0m \d\ds$/);
+  await expect(dur).toHaveText(/^running \d+s$/);
   const first = await dur.textContent();
   await expect.poll(() => dur.textContent(), { timeout: 4000 }).not.toBe(first);
 });
@@ -209,7 +207,7 @@ test('the status column dragged wider, the mouse on its resize line: the progres
   await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', ref: 'r1', agent: agentOf(ws, 'cnt-1') });
   await call('pipeline_advance', { pipeline: 'cnt', item: 'cnt-2', verdict: 'partial', agent: agentOf(ws, 'cnt-2') });
   await expect(line(page, 'cnt', 'cnt-2').locator('.prt')).toHaveText('retry 2/2');
-  await expect(line(page, 'cnt', 'cnt-1').locator('.prog .cnt')).toHaveText('0/8');
+  await expect(line(page, 'cnt', 'cnt-1').locator('.prog .bar')).toHaveAttribute('title', '0 of 8 Running');
   const edge = block(page, 'cnt').locator('.pn-cr').nth(1);
   await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1400px')); return edge.isVisible(); }).toBe(true); // a late resize may reset the width: set it on every try
   const g = (await edge.boundingBox())!;
@@ -233,7 +231,7 @@ test('a pipeline without items says it is idle, and a workspace without pipeline
   expect((await panelsOf(page, ws)).find((p) => p.panelId === 'jobs')!.badge).toMatchObject({ text: '▶1' });
 });
 
-test('finished items are counted as done and skipped, in the header and in the group, with the total of the list', async ({ page }) => {
+test('finished items are counted as done and skipped, in the header, with the total of the list', async ({ page }) => {
   const name = uniq('pipeskip'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
@@ -242,8 +240,42 @@ test('finished items are counted as done and skipped, in the header and in the g
   await adv('t1', { verdict: 'verified' });
   await adv('t2', { verdict: 'failed' });
   await call('pipeline_advance', { pipeline: 'tix', item: 't2', resolve: 'skip' });
-  await expect(sum(page, 'tix')).toHaveText('2 in progress · 1 done · 1 skipped · 4 total');
-  await expect(block(page, 'tix').locator('button.pd')).toHaveText('▸ 2 finished (1 done, 1 skipped)');
+  await expect(chips(page, 'tix')).toHaveText(['2 running', '1 done', '1 skipped', '4 total']);
+  await expect(block(page, 'tix').locator('button.pd')).toHaveCount(0); // the finished items live in the Pipelines dialog, not the panel zone
+});
+
+// The fold is width-driven: at real proportions (running and queued beside the totals) every chip renders in a row with room, and no "+"-prefixed chip exists; skipped and paused join them, still unfolded.
+test('the header summary folds by width only: running, queued, done, paused, skipped, total and goal all render while the row has room, with no "+" chip', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  const name = uniq('pipefit'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const spec = `pipeline: big
+version: 2
+source: {kind: list, items: [{id: b1, title: One}, {id: b2, title: Two}, {id: b3, title: Three}, {id: b4, title: Four}, {id: b5, title: Five}, {id: b6, title: Six}]}
+goal: {done: 4}
+pool: 3
+start: a
+steps:
+  a:
+    agent: {name: coder, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, failed: escalate}
+`;
+  await call('pipeline_start', { spec: specFile('big', spec) });
+  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '900px')); return block(page, 'big').isVisible(); }).toBe(true); // a late resize may reset the width: set it on every try
+  await expect(chips(page, 'big')).toHaveText(['3 running', '1 queued', '6 total', 'goal 4']); // the proportions of the report: running and queued beside the totals, nothing folds
+  await expect(chips(page, 'big').filter({ hasText: /^\+/ })).toHaveCount(0); // no "+"-prefixed chip while everything fits
+  await call('pipeline_advance', { pipeline: 'big', item: 'b1', verdict: 'verified', agent: agentOf(ws, 'b1') });
+  await call('pipeline_advance', { pipeline: 'big', item: 'b2', verdict: 'failed', agent: agentOf(ws, 'b2') });
+  await expect(chips(page, 'big')).toHaveText(['1 needs you', '3 running', '1 done', '6 total', 'goal 4']); // needs you first, the pool refilled behind the done one
+  await call('pipeline_advance', { pipeline: 'big', item: 'b2', resolve: 'skip' });
+  await expect(chips(page, 'big')).toHaveText(['3 running', '1 done', '1 skipped', '6 total', 'goal 4']);
+  await call('pipeline_stop', { pid: 'big', pause: true });
+  await expect(chips(page, 'big')).toHaveText(['3 running', '1 done', 'paused', '1 skipped', '6 total', 'goal 4']); // paused slots in after the counts, still unfolded
+  await expect(chips(page, 'big').filter({ hasText: /^\+/ })).toHaveCount(0);
 });
 
 test('several pipelines are several sections, folded until opened', async ({ page }) => {
@@ -251,12 +283,12 @@ test('several pipelines are several sections, folded until opened', async ({ pag
   await open(page, name);
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('tix', TIX) });
-  await expect(block(page, 'tix').locator('.pn-chev')).toHaveAttribute('aria-expanded', 'true'); // one pipeline: open
+  await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true'); // one pipeline: open
   await call('pipeline_start', { spec: specFile('tix', TIX) }); // the same name again starts tix-2
   await expect(block(page, 'tix-2')).toBeVisible();
-  for (const pid of ['tix', 'tix-2']) await expect(block(page, pid).locator('.pn-chev')).toHaveAttribute('aria-expanded', 'false');
-  await expect(sum(page, 'tix-2')).toHaveText('4 in progress · 4 total');
-  await block(page, 'tix-2').locator('.pn-chev').click();
+  for (const pid of ['tix', 'tix-2']) await expect(block(page, pid).locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
+  await expect(chips(page, 'tix-2')).toHaveText(['4 running', '4 total']);
+  await block(page, 'tix-2').locator('.pn-tog').click();
   await expect(block(page, 'tix-2').locator('li.pi')).toHaveCount(4);
 });
 
@@ -269,7 +301,7 @@ test('an ended pipeline: its items show as stopped without agent, it folds itsel
   await call('pipeline_stop', { pid: 'tix' });
   const tog = block(page, 'tix').locator('.pn-tog');
   await expect(tog).toHaveAttribute('aria-expanded', 'false'); // nothing runs any more
-  await expect(sum(page, 'tix')).toHaveText('stopped · 4 total');
+  await expect(chips(page, 'tix')).toHaveText(['stopped', '4 total']);
   await tog.click();
   await expect(block(page, 'tix').locator('li.pi')).toHaveCount(4);
   await expect(block(page, 'tix').locator('li.pi.st-stopped')).toHaveCount(4);
@@ -296,7 +328,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
   await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
-  await expect(J.locator('.pn-cr:visible')).toHaveCount(9);
+  await expect(J.locator('.pn-cr:visible')).toHaveCount(8); // one per movable column: the pinned cross and columns button have none
   await expect(P.locator('.pn-cr:visible')).toHaveCount(7);
   // a handle sits on the right edge of its column (the first cell of the column)
   const atEdge = async (blk: ReturnType<typeof block>, handle: number, cell: string) => {
@@ -310,22 +342,22 @@ test('every column has a handle on its right edge, also an empty one; widths are
     await page.mouse.move(g.x + g.width / 2, g.y + 32);
     await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up();
   };
-  await drag(J, 1, 70); // the runner source column has no cells: 0 wide
+  await drag(J, 1, 70); // the Runner column is 120 px by default
   await drag(P, 0, -20);
   const jobs = await colsState(page, p.ws, 'jobs'), pipe = await colsState(page, p.ws, 'pipeline:tix');
-  expect(jobs.runnerSource).toBe(70);
+  expect(jobs.runnerSource).toBe(190); // 120 px default plus the 70 px drag
   expect(Object.keys(jobs)).toEqual(['runnerSource']);
   expect(Object.keys(pipe)).toEqual(['ticket']); // each panel keeps its own widths
-  // a drag past the room stores the width that fits, not the pointer's
+  // a drag past the visible room keeps the width: the columns are fixed and the zone scrolls sideways (C4)
   await drag(J, 3, 3000);
-  const shown = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width)), capped = (await colsState(page, p.ws, 'jobs')).step;
-  expect(capped).toBeLessThan(3000);
-  expect(Math.abs(capped - shown)).toBeLessThanOrEqual(1);
+  const shown = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width)), wide = (await colsState(page, p.ws, 'jobs')).step;
+  expect(wide).toBeGreaterThan(1000);
+  expect(Math.abs(wide - shown)).toBeLessThanOrEqual(1);
   await J.locator('.pn-cr').nth(3).dblclick();
-  // the ticket column dragged far past the room: the list does not overflow, the stored width is the rendered one
+  // the ticket column dragged far past the room: the zone scrolls, the stored width is the rendered one
   await drag(P, 0, 3000);
   const list = await P.locator('.pn-body').evaluate((e) => [e.scrollWidth, e.clientWidth]), tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns))); // the first track
-  expect(list[0]).toBeLessThanOrEqual(list[1]);
+  expect(list[0]).toBeGreaterThan(list[1]); // the zone scrolls sideways instead of squeezing
   expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - (tk - 13))).toBeLessThanOrEqual(1); // the first track also holds the row's 13px left padding
   await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk - 13));
   await P.locator('.pn-cr').nth(0).dblclick();
@@ -335,11 +367,11 @@ test('every column has a handle on its right edge, also an empty one; widths are
   const step = (await colsState(page, p.ws, 'jobs')).step;
   await page.reload(); await open(page, p.wsName);
   await expect(J.locator('li.jr')).toHaveCount(2);
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 70, step });
-  expect(await J.locator('.jr .runner-source').count()).toBe(0);
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 190, step });
+  expect(await J.locator('.jr .runner-source').count()).toBe(2); // the Runner column exists in every row
   // double-click removes the key; the last key removes the entry
   await J.locator('.pn-cr').nth(3).dblclick();
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 70 });
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 190 });
   await J.locator('.pn-cr').nth(1).dblclick();
   expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.cols.${p.ws}.jobs`)).toBeNull();
   // junk in storage is ignored
@@ -347,13 +379,13 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await page.reload(); await open(page, p.wsName);
   await expect(J.locator('li.jr')).toHaveCount(2);
   await expect(P.locator('li.pi')).toHaveCount(4);
-  await expect(J.locator('.pn-cr:visible')).toHaveCount(9);
+  await expect(J.locator('.pn-cr:visible')).toHaveCount(8); // one per movable column: the pinned cross and columns button have none
 });
 
 // Column order: the header row of a grid panel (Jobs and Pipelines share the code) lets a column be dragged by its label.
 const orderState = (page: Page, ws: string, id: string) => page.evaluate((k) => localStorage.getItem(k), `jarvis.colorder.${ws}.${id}`);
 const labels = (blk: ReturnType<typeof block>) => blk.locator('.ch > .chc').allTextContents();
-// A cell class per column (a column nobody fills has no label to grab: its track is 0 wide); the keys of the order are read off the cells' x positions of the first row.
+// A cell class per column; the keys of the order are read off the x positions of the first row's cells.
 const cellOrder = (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>) => blk.locator(row).first().evaluate((r, m) => Object.entries(m).map(([k, sel]) => [k, (r.querySelector(sel as string) as HTMLElement | null)?.getBoundingClientRect().x ?? NaN] as const).filter(([, x]) => !Number.isNaN(x)).sort((a, b) => a[1] - b[1]).map(([k]) => k), cells);
 const widen = async (page: Page) => {
   const pg = (await page.locator('#pgrip').boundingBox())!;
@@ -377,6 +409,7 @@ const JOB_CELLS = { name: '.lab', step: '.step', det: '.det', prog: '.prog' };
 const PIPE_CELLS = { ticket: '.ptk', status: '.pst', retry: '.prt', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' };
 
 test('dragging a header label moves the whole column in the Jobs panel: header and every row, a drop line shows while dragging, it survives a reload, resizing still works, Escape cancels, double-click restores', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['o1', 'o2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
@@ -385,7 +418,7 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
   await expect(J.locator('li.jr')).toHaveCount(2);
   await widen(page);
   await expect(J.locator('.ch > .chc').first()).toBeVisible();
-  expect(await labels(J)).toEqual(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']); // the pinned cross column has no label
+  expect(await labels(J)).toEqual(['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']); // the pinned cross column has no label
   expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['name', 'step', 'det', 'prog']);
   // Escape cancels a drag in progress
   let drop = await dragCol(page, J, 'step', 'name');
@@ -415,7 +448,7 @@ test('dragging a header label moves the whole column in the Jobs panel: header a
   expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'prog', 'det']);
   // resizing still works on a moved column: the handle sits on the column's right edge and sets its width
   const hs = J.locator('.pn-cr:visible');
-  await expect(hs).toHaveCount(9);
+  await expect(hs).toHaveCount(8);
   const stepCell = (await J.locator('.jr .step').first().boundingBox())!, h0 = (await hs.and(page.locator('[data-col="step"]')).boundingBox())!;
   expect(Math.abs(h0.x + h0.width / 2 - (stepCell.x + stepCell.width))).toBeLessThanOrEqual(1); // the Step handle follows its column to the first track
   await page.mouse.move(h0.x + h0.width / 2, h0.y + 32);
@@ -439,21 +472,23 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   const call = caller(page, p.ws), P = block(page, 'tix');
   await expect(P.locator('li.pi')).toHaveCount(4);
   await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
-  await expect(line(page, 'tix', 't2').locator('.pneed')).toBeVisible();
+  await expect(line(page, 'tix', 't2').locator('.pwhy')).toBeVisible();
   await widen(page);
   await expect(P.locator('.ch > .chc').first()).toBeVisible();
-  expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  expect(await labels(P)).toEqual(['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
   // Agent to the front, Title before Status
   let drop = await dragCol(page, P, 'who', 'ticket'); await drop();
-  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Status', 'Retry', 'Steps', 'Title', 'Time']);
+  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Step', 'Retry', 'Steps', 'Title', 'Time']);
   drop = await dragCol(page, P, 'title', 'status'); await drop();
-  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Title', 'Status', 'Retry', 'Steps', 'Time']);
+  expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Title', 'Step', 'Retry', 'Steps', 'Time']);
   const row = P.locator('li.pi[data-item="t3"]');
-  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']);
-  // the escalation line spans the whole row, whatever the order
-  const t2row = line(page, 'tix', 't2'), need = (await t2row.locator('.pneed').boundingBox())!, lr = (await t2row.boundingBox())!;
-  expect(need.x).toBeLessThanOrEqual(lr.x + 14);
-  expect(need.x + need.width).toBeGreaterThan(lr.x + lr.width - 20);
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']); // t3 has no ticket: its row keeps the ticket cell under the header, empty
+  await expect(row.locator('.ptk')).toHaveText(''); // the ticket column shows nothing readable
+  await expect(row.locator('.pt')).toHaveClass('pt ptl'); // the ticketless title is the main text of the Title column, at full strength, not dim
+  // the reason stays the second line of the Title cell, whatever the order
+  const t2row = line(page, 'tix', 't2'), edges = await t2row.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
+  expect(Math.abs(edges[2] - edges[0] - 10)).toBeLessThanOrEqual(1); // the cell's 10px air, then one left edge with the title text
+  expect(edges[3]).toBeGreaterThanOrEqual(edges[1] - 1); // the reason sits inside the Title cell (its second line when the item has a ticket; t2 has none, so the cell holds the title and the reason)
   // Title is the 1fr column wherever it is: it still takes the free room
   const title = await row.locator('.pt').evaluate((e) => e.getBoundingClientRect().width);
   expect(title).toBeGreaterThan(150);
@@ -478,7 +513,7 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   }).toBeLessThanOrEqual(1);
   // double-click on a label restores the default order
   await P.locator('.chc[data-col="who"]').dblclick();
-  expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  expect(await labels(P)).toEqual(['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
   expect(await orderState(page, p.ws, 'pipeline:tix')).toBeNull();
 });
 
@@ -495,15 +530,15 @@ test('a saved column order that is junk, has unknown or repeated names, or lacks
   const set = async (jobs: string, pipe: string) => { await page.evaluate(([a, b, ws]) => { localStorage.setItem(`jarvis.colorder.${ws}.jobs`, a); localStorage.setItem(`jarvis.colorder.${ws}.pipeline:tix`, b); }, [jobs, pipe, p.ws]); await page.reload(); await open(page, p.wsName); await expect(P.locator('li.pi')).toHaveCount(4); await expect(J.locator('li.jr')).toHaveCount(2); };
   // unknown and repeated names and non-strings are ignored; columns the list lacks follow in default order; the pinned cross stays last
   await set('["bogus","dur","x",5,null,"dur","name"]', '["title","gone","title","ticket"]');
-  expect(await labels(J)).toEqual(['Time', 'Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Cost']);
-  expect(await labels(P)).toEqual(['Title', 'Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Time']);
+  expect(await labels(J)).toEqual(['Time', 'Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Cost']);
+  expect(await labels(P)).toEqual(['Title', 'Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Time']);
   // rows still fill their cells in that order
-  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['title', 'ticket', 'status', 'who']);
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['title', 'ticket', 'status', 'who']); // t3 has no ticket: the cell stays in its place, empty
   // junk values read as the default order
   for (const junk of ['{"a":1}', '"str"', '[1,', '7']) {
     await set(junk, junk);
-    expect(await labels(J)).toEqual(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
-    expect(await labels(P)).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+    expect(await labels(J)).toEqual(['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
+    expect(await labels(P)).toEqual(['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
   }
   // an order that equals the default is not stored after a move back
   await set('["step","name"]', '[]');
@@ -512,7 +547,8 @@ test('a saved column order that is junk, has unknown or repeated names, or lacks
   expect(await orderState(page, p.ws, 'jobs')).toBeNull();
 });
 
-test('the escalation line spans the row also with the wide Title column first; the first place holds the row padding, not a column: widths keep their size and labels line up with the cells wherever a column sits; labels of empty columns are out of the tab order and Alt+Arrow steps over them', async ({ page }) => {
+test('the reason keeps its place in the Title cell also with the wide Title column first; the first place holds the row padding, not a column: widths keep their size and labels line up with the cells wherever a column sits; every label is in the tab order and Alt+Arrow swaps with the next visible column', async ({ page }) => {
+  await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
   for (const id of ['q1', 'q2']) p.set(id, { state: 'running', step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 } });
@@ -522,15 +558,11 @@ test('the escalation line spans the row also with the wide Title column first; t
   await expect(P.locator('li.pi')).toHaveCount(4);
   await caller(page, p.ws)('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
   await widen(page);
-  // Title (1fr) to the first place: the reason line is still as wide as the row
+  // Title (1fr) to the first place: the reason keeps its place on the Title cell's second line, one left edge
   const drop = await dragCol(page, P, 'title', 'ticket'); await drop();
   expect((await labels(P))[0]).toBe('Title');
-  const t2 = line(page, 'tix', 't2'), need = (await t2.locator('.pneed').boundingBox())!, row = (await t2.boundingBox())!;
-  expect(need.x).toBeLessThanOrEqual(row.x + 14);
-  expect(need.x + need.width).toBeGreaterThan(row.x + row.width - 20);
-  expect(need.width).toBeGreaterThan(row.width * 0.9);
-  const reasonX = await t2.locator('.pneed').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; });
-  expect(Math.round(reasonX - row.x)).toBe(47); // 13px row padding + 34px indent
+  const t2 = line(page, 'tix', 't2'), edges = await t2.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
+  expect(edges[3]).toBeGreaterThanOrEqual(edges[1] - 1); // the reason stays inside the Title cell wherever the column sits (the shared left edge is covered by the drag test above)
   // header labels sit exactly over their cells, the first place included
   const over = async (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>) => {
     for (const [k, sel] of Object.entries(cells)) {
@@ -550,8 +582,8 @@ test('the escalation line spans the row also with the wide Title column first; t
   const w = await wName(), saved = (await colsState(page, p.ws, 'jobs')).name;
   let d = await dragCol(page, J, 'step', 'name'); await d();
   d = await dragCol(page, J, 'name', 'det'); await d(); // Job before Detail: Step, Source, Id, Job, Detail
-  expect((await labels(J)).slice(0, 5)).toEqual(['Step', 'Source', 'Id', 'Job', 'Detail']);
-  expect(Math.abs((await wName()) - w)).toBeLessThanOrEqual(1); // its width did not jump when it left the first place
+  expect((await labels(J)).slice(0, 5)).toEqual(['Step', 'Runner', 'Id', 'Job', 'Detail']);
+  expect(Math.abs((await wName()) - w)).toBeLessThanOrEqual(5); // its width did not jump when it left the first place (the 13px row padding moves with the first track)
   expect((await colsState(page, p.ws, 'jobs')).name).toBe(saved);
   await over(J, 'li.jr', JOB_CELLS);
   // a width saved for the first column is its own: the cell has exactly that width, also after a reload
@@ -569,14 +601,14 @@ test('the escalation line spans the row also with the wide Title column first; t
   await page.keyboard.press('Escape'); await prog();
   const first = await J.locator('.jr .step').first().boundingBox(), rowJ = (await J.locator('li.jr').first().boundingBox())!;
   expect(first!.x - rowJ.x).toBeLessThanOrEqual(14); // the first place starts at the row's padding
-  // labels of columns with no cells: out of the tab order; Alt+Arrow skips them
-  await expect(J.locator('.chc[data-col="runnerSource"]')).toHaveAttribute('tabindex', '-1');
-  await expect(J.locator('.chc[data-col="id"]')).toHaveAttribute('tabindex', '-1');
+  // every label is in the tab order: a fixed width keeps an empty column on screen too; Alt+Arrow swaps with the next visible one
+  await expect(J.locator('.chc[data-col="runnerSource"]')).toHaveAttribute('tabindex', '0');
+  await expect(J.locator('.chc[data-col="id"]')).toHaveAttribute('tabindex', '0');
   await expect(J.locator('.chc[data-col="step"]')).toHaveAttribute('tabindex', '0');
   await J.locator('.chc[data-col="step"]').focus();
-  await page.keyboard.press('Alt+ArrowRight'); // Step steps over Source and Id: it lands after Job
-  expect((await labels(J)).slice(0, 5)).toEqual(['Source', 'Id', 'Job', 'Step', 'Detail']);
-  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['name', 'step', 'det', 'prog']);
+  await page.keyboard.press('Alt+ArrowRight'); // Step swaps with Runner: it lands second
+  expect((await labels(J)).slice(0, 5)).toEqual(['Runner', 'Step', 'Id', 'Job', 'Detail']);
+  expect(await cellOrder(J, 'li.jr', JOB_CELLS)).toEqual(['step', 'name', 'det', 'prog']);
 });
 
 test('Escape before a drag has started is left to the page, after it started it only cancels the drag', async ({ page }) => {
@@ -606,16 +638,16 @@ test('a new pipeline panel starts with its empty columns unchecked; a column the
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
   const b = block(page, 'tix'), heads = () => b.locator('.ch > .chc').allTextContents();
   await expect(b.locator('li.pi')).not.toHaveCount(0);
-  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Agent / run', 'Title']); // Retry, Steps and Time have no value in any item yet
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Agent / run', 'Title']); // Retry, Steps and Time have no value in any item yet
   const key = `jarvis.colhidden.${ws}.pipeline:tix`;
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull(); // the default is not a saved choice
   await b.locator('.ch .cb').click();
   const pop = page.locator('.cpop');
   await expect(pop.locator('label', { hasText: 'Retry' }).locator('input')).not.toBeChecked();
   await pop.locator('label', { hasText: 'Retry' }).locator('input').check();
-  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Agent / run', 'Title']);
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title']);
   await page.reload(); await open(page, name);
-  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Agent / run', 'Title']); // the choice stays, Steps and Time stay unchecked
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title']); // the choice stays, Steps and Time stay unchecked
 });
 
 // A wide, untouched pipeline panel of the TIX spec: its header labels and the columns popover.
@@ -663,21 +695,63 @@ test('ticking every empty column of an untouched pipeline panel keeps Reset enab
   const pop = page.locator('.cpop');
   await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'true');
   for (const l of ['Retry', 'Steps', 'Time']) await pop.locator('label', { hasText: l }).locator('input').check();
-  await expect.poll(heads).toEqual(['Ticket', 'Status', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time']);
   await expect(pop.locator('.rs')).toHaveAttribute('aria-disabled', 'false'); // the saved list may be [] but it is a choice
 });
 
 test('the Jobs panel keeps every column by default', async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   const p = await jobsWorkspace(page);
-  p.set('d1', { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
+  p.set('d1', { state: 'running', label: 'Nightly build', step: 'collect_coverage', detail: 'job 7 of 12', progress: { done: 1, total: 4 }, startedAt: new Date(Date.now() - 600_000).toISOString(), costUsd: 0.5 }); // every column has a value, so none hides by default
   await watchRunners(page, p.ws, p.name, ['d1']);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   const pg = (await page.locator('#pgrip').boundingBox())!;
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
-  await expect(jobsBlock(page).locator('.ch > .chc')).toHaveText(['Job', 'Source', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
+  await expect(jobsBlock(page).locator('.ch > .chc')).toHaveText(['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost']);
   await jobsBlock(page).locator('.ch .cb').click();
   await expect(page.locator('.cpop input:not(:disabled)')).toHaveCount(7);
   for (const c of await page.locator('.cpop input:not(:disabled)').all()) await expect(c).toBeChecked();
   await expect(jobsBlock(page).locator('.ch .cb')).toHaveAttribute('aria-label', 'Columns');
+});
+
+// The shared pipeline table (phase 10): fixed widths with sideways scroll, nothing sticky, no overprint, one DECIDE per escalated row.
+const USER_TIX = TIX
+  .replace('pool: 4', 'pool: 2')
+  .replace('version: 1', 'version: 1\nescalate: {to: user}');
+
+test('the pipeline table: no queue line in the zone, at panel 700 the Title keeps its 240px and the zone scrolls sideways with nothing sticky, no cell paints over its neighbour, and a user-routed escalation gets one DECIDE button in its row', async ({ page }) => {
+  await showAllColumns(page);
+  const name = uniq('pipetable'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec: specFile('tix', USER_TIX) })).toContain('started tix');
+  const b = block(page, 'tix'), body = b.locator('.pn-body');
+  await expect(b.locator('li.pi')).toHaveCount(2);
+  const p = (await panelsOf(page, ws)).find((x) => x.panelId === 'pipeline:tix')!;
+  expect(p.data.queued).toBe(2);
+  expect(p.data.queuedNext).toEqual(['t3', 't4']); // the queue itself lives in the Pipelines dialog, not the panel zone
+  await expect(b.locator('.pn-q')).toHaveCount(0);
+  // the wide layout at panel width 700: the fixed columns do not squeeze, the zone scrolls sideways
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1400);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(0))));
+  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '700px')); return await body.evaluate((el) => el.scrollWidth - el.clientWidth); }).toBeGreaterThan(100);
+  const t1 = line(page, 'tix', 't1');
+  expect(await t1.locator('.pt').evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBeGreaterThanOrEqual(240); // W4: the title has a min width and wins
+  // nothing sticky (C4): the whole row and its header move with the scroll
+  const at = () => b.evaluate((el) => { const r = (q: string) => el.querySelector(q)!.getBoundingClientRect(); return [r('li.pi .ptk').x, r('li.pi .pt').x, r('.chc[data-col="ticket"]')!.x]; });
+  const before = await at();
+  const room = await body.evaluate((el) => { el.scrollLeft = el.scrollWidth; return el.scrollLeft; }); // to the end
+  const after = await at();
+  for (let i = 0; i < 3; i++) expect(Math.abs(before[i] - after[i] - room), `cell ${i}`).toBeLessThanOrEqual(1); // the row and its header move as one, nothing pinned (C4)
+  // no cell paints over its neighbour (W4): every pair of adjacent cells keeps a gap
+  const gaps = await b.evaluate((el) => { const row = el.querySelector('li.pi')!, cells = [...row.querySelectorAll('.l1 > *, .l2 > *')].filter((c) => (c as HTMLElement).offsetWidth).map((c) => c.getBoundingClientRect()).sort((a, c) => a.left - c.left); return cells.slice(1).map((c, i) => Math.round((c.left - cells[i].right) * 10) / 10); }); // one row: cells of different rows share an x
+  expect(gaps.every((d) => d >= -0.5)).toBe(true);
+  // a user-routed escalation: one DECIDE button in its row, the row stays two text lines high
+  await call('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(ws, 't2') });
+  const t2 = line(page, 'tix', 't2');
+  await expect(t2.locator('.pdecide')).toHaveCount(1);
+  await expect(t2.locator('.pdecide')).toHaveAttribute('aria-label', 'Decide on t2 of tix');
+  expect(await t2.evaluate((li) => li.getBoundingClientRect().height)).toBeLessThanOrEqual(60);
+  await expect(b.locator('.pdecide')).toHaveCount(1);
 });

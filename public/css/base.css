@@ -1,18 +1,21 @@
+:root {
+  color-scheme: dark;
+}
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: var(--cyan-dim) transparent;
+  scrollbar-color: var(--line-strong) var(--raised);
 }
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--scroll-w);
+  height: var(--scroll-w);
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--raised);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--cyan-dim);
-  border-radius: 4px;
+  background: var(--line-strong);
+  border-radius: 2px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--cyan);
@@ -27,7 +30,7 @@ body {
   overflow: hidden;
 }
 body {
-  background: radial-gradient(ellipse at center, #08243a 0%, var(--bg) 70%);
+  background: radial-gradient(ellipse at center, #0f1c28 0%, var(--bg) 70%);
 }
 #grid {
   position: fixed;
@@ -48,4 +51,46 @@ svg {
 }
 svg.panning {
   cursor: grabbing;
+}
+/* one focus ring everywhere */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible,
+summary:focus-visible,
+.chc:focus-visible {
+  outline: var(--focus);
+  outline-offset: 2px;
+}
+/* text and number inputs: one box */
+input:where(:not([type]), [type='text'], [type='search'], [type='password'], [type='number'], [type='url'], [type='email']) {
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13.5px var(--font-mono);
+  padding: 0 10px;
+}
+input:where(:not([type]), [type='text'], [type='search'], [type='password'], [type='number'], [type='url'], [type='email']):focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px var(--ring);
+  outline: none;
+}
+select {
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13.5px var(--font-mono);
+  padding: 0 28px 0 10px;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2393a9b9' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+select:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px var(--ring);
+  outline: none;
 }

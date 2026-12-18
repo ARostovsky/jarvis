@@ -1,0 +1,128 @@
+import { test, expect, createWs, open, uniq, addFakeAgent, jobsWorkspace, watchRunners, archivePolling, type Page } from '../helpers.ts';
+import { specFile, caller, block, TIX } from '../pipeline/panel-support.ts';
+import { parseColor, box } from '../ux-support.ts';
+
+// Phase 1 style tokens: the token values the whole UI is built on, opaque dialogs, one focus
+// ring, the 11px text floor and the panel control sizes.
+
+test.afterEach(({ page }) => archivePolling(page));
+
+test('the design tokens hold their documented values', async ({ page }) => {
+  await page.goto('/');
+  const vals = await page.evaluate(() => {
+    const s = getComputedStyle(document.documentElement);
+    const v = (n: string) => s.getPropertyValue(`--${n}`).trim();
+    return { bg: v('bg'), surface: v('surface'), raised: v('raised'), selected: v('selected'), line: v('line'), text: v('text'), muted: v('muted'), label: v('label') };
+  });
+  expect(vals).toEqual({
+    bg: '#0a1118',
+    surface: '#0e1721',
+    raised: '#131e2a',
+    selected: '#192735',
+    line: '#22364a',
+    text: '#d6e6f0',
+    muted: '#93a9b9',
+    label: '#8aa3b5',
+  });
+});
+
+test('a dialog is an opaque surface', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#gear').click();
+  await page.getByRole('menuitem', { name: 'Connections…' }).click();
+  const dlg = page.locator('#connections');
+  await expect(dlg).toBeVisible();
+  const bg = await dlg.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(parseColor(bg).a).toBe(1);
+});
+
+test('a keyboard-focused button shows the one cyan ring', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('Tab');
+  const ring = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    const s = getComputedStyle(el);
+    return { tag: el.tagName, style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor };
+  });
+  expect(ring.tag).toBe('BUTTON');
+  expect(ring.style).toBe('solid');
+  expect(ring.width).toBe('2px');
+  expect(parseColor(ring.color)).toEqual({ r: 79, g: 216, b: 255, a: 1 });
+});
+
+test('no visible text in the panel or a dialog is smaller than 11px', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  p.set('f1', { state: 'running', step: 'step', detail: 'detail line', progress: { done: 1, total: 4 }, costUsd: 1.5 });
+  await watchRunners(page, p.ws, p.name, ['f1']);
+  await expect(page.locator('#panels section.pn[data-panel="jobs"] li.jr')).toHaveCount(1);
+  const floor = (root: string) => page.evaluate((sel) => {
+    const out: string[] = [];
+    const leafText = (n: Element) => [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent!.trim());
+    for (const n of document.querySelectorAll(`${sel} *`)) {
+      if (!leafText(n) || n.getAttribute('aria-hidden') === 'true') continue;
+      if (n.getAttribute('aria-label')) continue; // the accessible name is the label, the text is decorative (e.g. the cross buttons)
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || !n.getClientRects().length) continue;
+      if (parseFloat(s.fontSize) < 11) out.push(`${n.tagName}.${(n as HTMLElement).className}: ${s.fontSize}`);
+    }
+    return out;
+  }, root);
+  expect(await floor('#panel'), (await floor('#panel')).join('\n')).toEqual([]);
+  await page.locator('#gear').click();
+  await page.getByRole('menuitem', { name: 'Connections…' }).click();
+  await expect(page.locator('#connections')).toBeVisible();
+  expect(await floor('#connections'), (await floor('#connections')).join('\n')).toEqual([]);
+});
+
+test('a focused graph node has no browser outline, its ring turns cyan', async ({ page }) => {
+  const name = uniq('nodefocus'), ws = await createWs(page, name);
+  await open(page, name);
+  await addFakeAgent(page, ws, 'helper');
+  await page.reload();
+  await open(page, name);
+  const node = page.locator('#nodes .node', { hasText: 'helper' });
+  await expect(node).toBeVisible();
+  for (let i = 0; i < 30 && !(await node.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+  const state = await node.evaluate((el) => ({
+    focused: el === document.activeElement,
+    outline: getComputedStyle(el).outlineStyle,
+    ring: getComputedStyle(el.querySelector('.ring')!).stroke,
+  }));
+  expect(state.focused).toBe(true);
+  expect(state.outline).toBe('none');
+  expect(state.ring).toBe('rgb(79, 216, 255)');
+});
+
+test('panel controls keep their sizes: buttons 24px, stepper buttons 28x28', async ({ page }) => {
+  const name = uniq('ctlsize'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
+  const b = block(page, 'tix');
+  await expect(b).toBeVisible();
+  const btn = await box(b.locator('.pn-btn').first());
+  expect(btn.height).toBeGreaterThanOrEqual(24);
+  const step = await box(b.locator('.pn-step-b').first());
+  expect(step.width).toBe(28);
+  expect(step.height).toBe(28);
+});
+
+test('the stepper label reads Pool size in sentence case', async ({ page }) => {
+  const name = uniq('steplbl'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
+  const b = block(page, 'tix');
+  await expect(b).toBeVisible();
+  await expect(b.locator('.pn-step-l')).toHaveText('Pool size');
+  await expect(b.locator('.pn-step-l')).toHaveCSS('text-transform', 'none');
+});
+
+test('the tab badges say their meaning in words', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  p.set('b1', { state: 'failed', error: 'x' });
+  await watchRunners(page, p.ws, p.name, ['b1']);
+  const badge = page.locator('#tabs button', { hasText: p.wsName }).locator('.pbadge');
+  await expect(badge).toHaveText('✕1');
+  await expect(badge).toHaveAttribute('aria-label', 'Jobs: 1 failed');
+});

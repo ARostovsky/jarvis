@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { writeCollectorConfig } from '../runners-config-file.ts';
-import { test, expect, tmp, uniq, patch, createWs, open, tab, fakeMetricCollector, metricsCleanup, metricsUiFile, metricsUiOf, metricsUiOn, metricCard, metricsBlock, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
+import { test, expect, tmp, uniq, patch, createWs, open, tab, fakeMetricCollector, metricsCleanup, metricsUiFile, metricsUiOf, metricsUiOn, metricCard, metricsBlock, openSetup, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
 
 // The layout of the Metrics panel lives server side, one metrics-ui.json per workspace: this spec covers the save flow (debounced, diff only), the silence on close, the independent copies of two workspaces and the survival of a server restart plus a fresh browser profile.
 test.afterEach(({ page }) => metricsCleanup(page));
@@ -29,9 +29,15 @@ test('every change saves at once, an identical PATCH writes nothing, close write
   }
   await open(page, nA);
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
-  // hide one metric: the debounced PATCH lands in the file at once
-  await metricsBlock(page).locator('.mf').click();
-  await page.locator(`.mpop input[data-k="${src.name}/queued"]`).uncheck();
+  // hide one metric in the Metrics tab of Workspace setup: the Save tab writes the file
+  const hide = async (ws: string, id: string) => {
+    await openSetup(page, ws, 'metrics');
+    const dlg = page.locator('#wsSetup');
+    await dlg.locator(`.mt-mrow[data-k="${src.name}/${id}"] input`).uncheck();
+    await dlg.getByRole('button', { name: 'Save tab' }).click();
+    await expect(page.locator('#note')).toHaveText('Saved');
+  };
+  await hide(wsA, 'queued');
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
   await expect.poll(() => metricsUiOf(wsA).over).toEqual({ [`${src.name}/queued`]: false });
   // an identical PATCH (the same payload the file already holds) writes nothing: the mtime stays
@@ -42,16 +48,17 @@ test('every change saves at once, an identical PATCH writes nothing, close write
   // the other workspace: its own copy, the choice of A is not there
   await open(page, nB);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
-  await metricsBlock(page).locator('.mf').click();
-  await page.locator(`.mpop input[data-k="${src.name}/cused"]`).uncheck();
+  await hide(wsB, 'cused');
   await expect.poll(() => metricsUiOf(wsB).over).toEqual({ [`${src.name}/cused`]: false });
   const aBefore = metricsUiOf(wsA);
-  // back to A: its own live copy is unchanged (no sync between the two) and close wrote nothing
+  // back to A: its own copy is unchanged (no sync between the two) and closing the dialog without saving wrote nothing
   await open(page, nA);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Cache used' })).toHaveCount(1);
   expect(metricsUiOf(wsA)).toEqual(aBefore);
   const closed = mtime(wsA);
+  await openSetup(page, wsA, 'metrics'); // open the Metrics tab and close it with the cross, unsaved
+  await page.locator('#wsSetup .dlg-x').click();
   await open(page, nB);
   await open(page, nA);
   expect(mtime(wsA)).toBe(closed); // opening and closing write nothing (only a first open seeds an absent file)
@@ -98,9 +105,11 @@ test.describe('server restart', () => {
     const uiOf = () => JSON.parse(readFileSync(join(data, 'jarvis', 'workspaces', ws, 'metrics-ui.json'), 'utf8')); // this workspace lives in the data dir of the extra server, not the worker's
     await open(page, wsName);
     await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
-    await metricsBlock(page).locator('.mf').click();
-    await page.locator(`.mpop input[data-k="${src.name}/queued"]`).uncheck();
+    await openSetup(page, ws, 'metrics');
+    await page.locator(`#wsSetup .mt-mrow[data-k="${src.name}/queued"] input`).uncheck();
+    await page.locator('#wsSetup').getByRole('button', { name: 'Save tab' }).click();
     await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
+    await page.keyboard.press('Escape'); // clean since the save: it closes at once
     await metricsBlock(page).getByRole('button', { name: 'Graphs' }).click();
     await expect(metricsBlock(page).getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(() => uiOf().over).toEqual({ [`${src.name}/queued`]: false });
