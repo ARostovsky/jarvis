@@ -1,5 +1,6 @@
 import { postJson } from './api.js';
 import { openArchived } from './archived.js';
+import { openDlg } from './dlgkit.js';
 import { ceilShow, ceilText } from './ceiling.js';
 import { loadConnections } from './connections.js';
 import { ceilingDefault } from './state.js';
@@ -97,7 +98,7 @@ export async function openNewWs() {
   syncNewWs();
   $('wsCeil').placeholder = `default (${ceilingDefault > 0 ? ceilingDefault : 'none'})`;
   ceilShow($('wsCeil'), $('wsCeilErr'));
-  $('newws').showModal();
+  openDlg($('newws'));
 }
 
 let prefillSeq = 0; // the server normalizes the typed path; only the newest answer counts

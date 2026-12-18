@@ -1,7 +1,8 @@
-// Pure helpers of the Metrics panel: no DOM, no imports, so node can test them. A source is { name, metrics: [{ id, default?, always?, hist? ... }] } as the server sends it.
+// Pure helpers of the Metrics panel: no DOM (only the pure time helpers), so node can test them. A source is { name, metrics: [{ id, default?, always?, hist? ... }] } as the server sends it.
+import { fmtAge, fmtMoment } from '../util/time.js';
 
 // ---- panel on/off ----
-// The panel id: the Metrics panel is off until switched on, and the switch lives in the per-workspace server config (metrics-ui.json, see metrics-filter.js).
+// The panel id: the Metrics panel is off until switched on, and the switch lives in the per-workspace server config (metrics-ui.json, see metrics-ui.js).
 export const METRICS_PANEL = 'metrics';
 
 // ---- source selection ----
@@ -15,7 +16,6 @@ export const mkey = (src, m) => `${src.name}/${m.id}`;
 export const dflt = (m) => m.default !== false;
 export const isOn = (src, m, over) => !!m.always || (Object.hasOwn(over, mkey(src, m)) ? over[mkey(src, m)] : dflt(m));
 export const visibleOf = (src, over) => (Array.isArray(src.metrics) ? src.metrics : []).filter((m) => isOn(src, m, over));
-export const hiddenCount = (sources, over) => sources.reduce((n, s) => n + (Array.isArray(s.metrics) ? s.metrics.length : 0) - visibleOf(s, over).length, 0);
 export const knownKeys = (sources) => new Set(sources.flatMap((s) => (Array.isArray(s.metrics) ? s.metrics : []).map((m) => mkey(s, m))));
 // The overrides without the keys of metrics a source no longer has. A source that is absent or has no metrics at all (a failed poll, a restart) keeps its keys: the metrics come back.
 export function pruneOver(over, sources) {
@@ -82,15 +82,20 @@ export const fmtNum = (v) => nf.format(v);
 
 // ---- sparkline ----
 export const VW = 100, VH = 26, PAD = 3;
-// The drawing of one metric: { line, area, y } in the 100 x 26 box, or null when it has fewer than two usable points. hist = [[atMs, value], ...]; x follows the time (the older points are bucket averages, not evenly spaced), y the metric's `range` when it has one, else the min and max of the points (a flat series sits on the bottom line).
+// The drawing of one metric: { line, area, y, pts } in the 100 x 26 box, or null when it has fewer than two usable points. hist = [[atMs, value], ...]; x follows the time (the older points are bucket averages, not evenly spaced), y the metric's `range` when it has one, else the min and max of the points; a series with no spread sits in the vertical middle, not on the bottom line (pts: the drawn points, for the tooltip).
 export function spark(hist, range) {
   const pts = (Array.isArray(hist) ? hist : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
   if (pts.length < 2) return null;
   const t0 = pts[0][0], dt = pts.at(-1)[0] - t0 || 1, vs = pts.map((p) => p[1]);
-  const min = range ? range[0] : Math.min(...vs), max = range ? range[1] : Math.max(...vs), r = max - min || 1;
-  const xy = pts.map((p) => [(p[0] - t0) / dt * VW, VH - PAD - Math.min(Math.max((p[1] - min) / r, 0), 1) * (VH - 2 * PAD)]);
+  const min = range ? range[0] : Math.min(...vs), max = range ? range[1] : Math.max(...vs), r = max - min || 1, flat = max === min;
+  const xy = pts.map((p) => [(p[0] - t0) / dt * VW, flat ? VH / 2 : VH - PAD - Math.min(Math.max((p[1] - min) / r, 0), 1) * (VH - 2 * PAD)]);
   const line = xy.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(' ');
-  return { line, area: `${line} L${VW} ${VH} L0 ${VH} Z`, y: xy.at(-1)[1] };
+  return { line, area: `${line} L${VW} ${VH} L0 ${VH} Z`, y: xy.at(-1)[1], pts: xy };
+}
+// The time of point i for the sparkline tooltip: the sample's own time when the history holds it, else one poll period per step back from the last sample.
+export function pointTime(hist, i, pollS = 60) {
+  const pts = Array.isArray(hist) ? hist : [], at = pts[i]?.[0], last = pts.at(-1)?.[0];
+  return Number.isFinite(at) ? at : Number.isFinite(last) ? last - (pts.length - 1 - i) * pollS * 1000 : NaN;
 }
 // The axis label at the left end: the real span of the longest history of the source, "-30 min" or "-6 h".
 export function spanLabel(src) {
@@ -98,4 +103,11 @@ export function spanLabel(src) {
   const min = Math.round(Math.max(0, ...t) / 60000);
   return min < 120 ? `-${Math.max(min, 1)} min` : `-${Math.round(min / 60)} h`;
 }
-export const agoText = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 1 ? 'just now' : m < 120 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`; };
+// The card time of a sample: "just now" and "N min ago" on today's samples, the moment itself on older days.
+export const agoText = (at, now = Date.now()) => {
+  const t = typeof at === 'number' ? at : Date.parse(at);
+  if (!Number.isFinite(t)) return '';
+  if (new Date(t).toDateString() !== new Date(now).toDateString()) return fmtMoment(t, now);
+  const s = Math.floor((now - t) / 1000);
+  return s < 60 ? 'just now' : `${fmtAge(now - t)} ago`;
+};

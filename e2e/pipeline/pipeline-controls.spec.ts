@@ -61,8 +61,8 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await open(page, name);
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('ctl', SPEC(2)) });
-  const b = block(page, 'ctl'), sum = b.locator('.pn-sum'), pause = b.getByRole('button', { name: 'Pause pipeline ctl' });
-  await expect(sum).toHaveText('2 in progress · 3 queued · 5 total');
+  const b = block(page, 'ctl'), sum = b.locator('.pn-sum .chip'), pause = b.getByRole('button', { name: 'Pause pipeline ctl' });
+  await expect(sum).toHaveText(['2 running', '3 queued', '5 total']);
   await expect(b.locator('.pn-step-n')).toHaveText('2');
   await expect(b).toHaveAttribute('data-status', 'running');
   // keyboard: Tab to Pause, Enter pauses and the focus stays on the toggle button
@@ -71,8 +71,8 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(b).toHaveAttribute('data-status', 'paused');
   const resume = b.getByRole('button', { name: 'Resume pipeline ctl' });
   await expect(resume).toBeFocused();
-  await expect(sum).toHaveText('paused · 2 in progress · 3 queued · 5 total');
-  await expect(sum.locator('.sc-open')).toHaveText('paused');
+  await expect(b.locator('.pn-note')).toHaveText('Paused by you'); // the pause note names who paused
+  await expect(sum).toHaveText(['2 running', '3 queued', 'paused', '5 total']); // paused after the counts, the totals render too
   // an item ends while paused: no new item starts, the other agent keeps running
   await call('pipeline_advance', { pipeline: 'ctl', item: 'c1', verdict: 'verified', agent: agentOf(ws, 'c1') });
   await expect(running(page)).toHaveCount(1);
@@ -103,7 +103,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await expect(num).toHaveText('1');
   await expect(down).toBeDisabled();
   await expect(down).toHaveAttribute('title', 'At the minimum (1)');
-  await expect(sum).not.toContainText('pool'); // the stepper carries the value, the summary does not
+  await expect(b.locator('.pn-sum')).not.toContainText('pool'); // the stepper carries the value, the summary does not
   await expect(b.locator('.pn-step')).toHaveAttribute('title', /4 running now, draining to 1/);
   await applied();
   await expect(running(page)).toHaveCount(4);
@@ -122,14 +122,14 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await b.locator('.pn-tog').click();
   await expect(b.locator('.pn-step')).toHaveCount(0);
   await expect(b.getByRole('button', { name: 'Pause pipeline ctl' })).toBeVisible();
-  await expect(sum).not.toContainText('pool');
+  await expect(b.locator('.pn-sum')).not.toContainText('pool');
   await b.locator('.pn-tog').click();
   // ended: no controls, no pool in the summary
   await call('pipeline_stop', { pid: 'ctl' });
   await expect(b).toHaveAttribute('data-status', 'stopped');
   await expect(b.locator('.pn-btn, .pn-step')).toHaveCount(0);
-  await expect(sum).toHaveText(/^stopped/);
-  await expect(sum).not.toContainText('pool');
+  await expect(b.locator('.pn-sum')).toHaveText(/^stopped/);
+  await expect(b.locator('.pn-sum')).not.toContainText('pool');
 });
 
 test('auto-reload applies a changed spec file within one tick, logs pipeline_reloaded with reason auto and wakes no arbiter', async ({ page }) => {

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobRows, panelsOf, jobsBlock, jobRow, watchRunners, jobsWorkspace, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobRows, panelsOf, jobsBlock, jobRow, watchRunners, jobsWorkspace, onlyRunnerSources, archivePolling, type Page } from '../helpers.ts';
 import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 
 const block = jobsBlock, row = jobRow, watch = watchRunners, setup = jobsWorkspace;
@@ -52,10 +52,10 @@ test('propose_runner_source shows the card, Approve installs it and the arbiter 
   await expect(card).toBeVisible();
   expect(await draft.info(page)).toBeUndefined(); // nothing installed before the click
   await expect(card.locator('pre', { hasText: '── manifest.json' })).toContainText('manifest.json'); // the files are on the card before Approve works
-  await expect(page.getByRole('button', { name: 'Settings' })).toHaveAttribute('title', 'Settings, 1 runner sources waiting for approval');
+  await expect(page.getByRole('button', { name: 'Settings' })).toHaveAttribute('title', 'Settings, 1 runner waiting for approval');
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
-  await expect(page.locator('#runnerList')).toContainText(`${draft.name}`); // pending proposals are listed in the dialog
+  await expect(page.locator('#runners .md-list')).toContainText(`${draft.name}`); // pending proposals are listed in the dialog
   await page.locator('#runners').getByRole('button', { name: 'Close' }).click();
   await card.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(card).toHaveCount(0);
@@ -63,23 +63,28 @@ test('propose_runner_source shows the card, Approve installs it and the arbiter 
   await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === 'system' && e.text.startsWith(`[runner sources] The user approved runner source ${draft.name}`))).toBe(true);
 });
 
-test('runner sources dialog keeps unsaved boxes over a refresh and saves [] when all are ticked', async ({ page }) => {
+test('Runners dialog keeps unsaved switch changes over a refresh and an all-on save stores []', async ({ page }) => {
   const name = uniq('dlg');
   const ws = await createWs(page, name);
   const [a, b] = [fakeRunnerSource(), fakeRunnerSource()];
   await a.approve(page); await b.approve(page);
   await open(page, name);
-  await page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, ws);
-  const box = page.locator(`#runnerList input[data-name="${a.name}"]`);
-  await expect(box).toBeChecked();
-  await box.uncheck();
+  const openDlg = async () => page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, ws);
+  await openDlg();
+  const row = page.locator(`#runners .md-row[data-name="${a.name}"]`);
+  const sw = page.locator('#runners .md-detail [role=switch]');
+  await row.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await sw.click();
+  await expect(row).toHaveClass(/chg/);
   await page.evaluate(() => (window as any).loadRunnerSources()); // a refresh while the dialog is open
-  await expect(box).not.toBeChecked();
-  await box.check();
-  await page.locator('#runnerSave').click();
-  await expect(page.locator('#runners')).not.toHaveAttribute('open', '');
+  await expect(row).toHaveClass(/chg/); // the edit survives the rebuild
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await sw.click(); // everything back on
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible();
   const w = (await (await page.request.get('/workspaces')).json()).workspaces.find((x: any) => x.id === ws);
-  expect(w.runnerSources ?? []).toEqual([]);
+  expect(w.runnerSources ?? []).toEqual([]); // no list stored: all approved, the empty-list meaning is kept
 });
 
 test('Reject sends the reason to the arbiter and installs nothing', async ({ page }) => {
@@ -120,13 +125,13 @@ test('watch_runners pins the jobs panel above the chat, a failure gives one batc
   expect(box!.y).toBeLessThan(log!.y); // above the chat log
   const r1 = row(page, p.name, 'r1');
   await expect(r1).toContainText('Nightly train');
-  await expect(r1.locator('a')).toHaveAttribute('href', link);
-  await expect(r1.locator('.cnt')).toHaveText('2/8');
+  await expect(r1.locator('a.id')).toHaveAttribute('href', link);
+  await expect(r1.locator('.prog .bar')).toHaveAttribute('title', '2 of 8 Running');
 
   // Polls without a state change: rows move, the arbiter gets no turn and no message.
   const results = arbiterResults(p.ws);
   p.set('r1', { state: 'running', step: 'train', progress: { done: 5, total: 8 }, link });
-  await expect(r1.locator('.cnt')).toHaveText('5/8');
+  await expect(r1.locator('.prog .bar')).toHaveAttribute('title', '5 of 8 Running');
   await sleep(2500); // at least two more polls
   expect(jobsMsgs(p.ws)).toEqual([]);
   expect(arbiterResults(p.ws)).toBe(results);
@@ -172,28 +177,33 @@ test('rows whose ids share a long prefix: labels stay visible, the id is whole i
   await widen(700);
   await expect(page.locator('#panels')).toHaveCSS('display', 'flex');
   await expect.poll(async () => (await page.locator('#panels').boundingBox())!.width).toBeGreaterThan(640); // widened: the columns layout
-  expect(await cut()).toBe(false); // the whole id shows
+  expect(await cut()).toBe(true); // the fixed 110px Id column cuts it, the title holds the whole id
   // as dragged by the column handle. A redraw of the panel (every poll) resets a width that is not stored, so set it and measure in one step, retried until a measurement saw it
   await expect.poll(() => a.evaluate((el) => { el.closest<HTMLElement>('.pn-body')!.style.setProperty('--col-id', '80px'); return el.scrollWidth > el.clientWidth; })).toBe(true);
   await expect(a).toHaveText(ids[0]);
 });
 
-test('a failing runner source makes the rows stale with the error and keeps them', async ({ page }) => {
+test('a failing runner source: a stale chip on its filter item, the error in the banner of the selected runner', async ({ page }) => {
   const p = await setup(page);
   p.set('ok-1', { state: 'running' });
   await watch(page, p.ws, p.name, ['ok-1']);
   await expect(row(page, p.name, 'ok-1')).toHaveClass(/st-running/);
   await watch(page, p.ws, p.name, ['fail-1']);
   await expect(block(page)).toHaveClass(/\bstale\b/);
-  await expect(block(page).locator('.pn-note')).toContainText('backend refused the request');
-  await expect(row(page, p.name, 'ok-1')).toBeVisible();
+  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources()); // the shared server holds other tests' sources
+  await expect(block(page).locator('.pn-note, .jb')).toHaveCount(0); // All runners: the state lives in the filter item
+  await block(page).locator('button.jf').click();
+  const item = page.locator('.jf-pop .jf-it', { hasText: p.name });
+  await expect(item.locator('.chip.warn')).toHaveText('stale');
+  await item.click();
+  await expect(block(page).locator('.jb')).toContainText('backend refused the request');
   await expect(row(page, p.name, 'fail-1')).toBeVisible();
   const status = (await panelsOf(page, p.ws)).find((x) => x.panelId === 'jobs').status;
   expect(status.ok).toBe(false);
   expect(status.error).toContain('backend refused');
 });
 
-test('unknown fields are ignored; a schema 2 runner source shows its error', async ({ page }) => {
+test('unknown fields are ignored; a schema 2 runner source shows its error in the banner of the selected runner', async ({ page }) => {
   const p = await setup(page);
   p.set('extra-1', { state: 'running', label: 'Has extras' });
   await watch(page, p.ws, p.name, ['extra-1']);
@@ -201,8 +211,11 @@ test('unknown fields are ignored; a schema 2 runner source shows its error', asy
   await expect(block(page)).not.toHaveClass(/\bstale\b/);
   expect(Object.keys((await jobRows(page, p.ws))[0]).sort()).not.toContain('flavour');
   await watch(page, p.ws, p.name, ['v2-1']);
-  await expect(block(page).locator('.pn-note')).toContainText('schema 2');
   await expect(block(page)).toHaveClass(/\bstale\b/);
+  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources());
+  await block(page).locator('button.jf').click();
+  await page.locator('.jf-pop .jf-it', { hasText: p.name }).click();
+  await expect(block(page).locator('.jb')).toContainText('schema 2');
 });
 
 test('runner sources dialog: Approve again of a changed runner source works with one click and shows a rejection', async ({ page }) => {
@@ -212,19 +225,22 @@ test('runner sources dialog: Approve again of a changed runner source works with
   await page.goto('/');
   await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
   await page.evaluate(() => (window as any).openRunnerSources());
-  const row = page.locator('#runnerList > div', { hasText: p.name });
-  await expect(row.getByRole('button', { name: 'APPROVE AGAIN' })).toBeEnabled(); // no FILES click first
+  const row = page.locator(`#runners .md-row[data-name="${p.name}"]`);
+  await expect(row.locator('.chip')).toHaveText('Changed');
+  await row.click();
+  const ap = page.locator('#runners .md-detail').getByRole('button', { name: 'Approve' });
+  await expect(ap).toBeEnabled(); // no FILES click first: the files load with the row
   // the first approve carries a hash that matches nothing: the server refuses. Editing the files instead raced with the list refresh, which could swap in a button with the new hash
   let sent = 0;
-  await page.route('**/runner-sources/approve', (r) => r.continue(sent++ ? undefined : { postData: JSON.stringify({ ...r.request().postDataJSON(), hash: 'stale' }) }));
-  await row.getByRole('button', { name: 'APPROVE AGAIN' }).click();
-  await expect(page.locator('#toast')).toContainText('runner-sources/approve failed');
+  await page.route('**/runner-sources/approve', (r) => r.continue(sent++ ? undefined : { postData: JSON.stringify({ ...r.request().postDataJSON(), hash: '0'.repeat(64) }) }));
+  await ap.click();
+  await expect(page.locator('#toast')).toContainText('The files changed. Read them again.');
   await page.evaluate(() => (window as any).loadRunnerSources());
-  await row.getByRole('button', { name: 'APPROVE AGAIN' }).click();
+  await ap.click();
   await expect.poll(async () => (await p.info(page)).status).toBe('approved');
 });
 
-test('runner sources dialog: a changed runner source with files, screenshot and a long status keeps its name and status line readable', async ({ page }) => {
+test('runner sources dialog: a changed runner source with files, screenshot and a long description keeps its row readable', async ({ page }) => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
   const p = await setup(page);
   const m = JSON.parse(readFileSync(join(p.dir, 'manifest.json'), 'utf8'));
@@ -236,11 +252,15 @@ test('runner sources dialog: a changed runner source with files, screenshot and 
   await page.goto('/');
   await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
   await page.evaluate(() => (window as any).openRunnerSources());
-  const row = page.locator('#runnerList > div', { hasText: p.name });
-  await expect(row.getByRole('button', { name: 'APPROVE AGAIN' })).toBeEnabled(); // the files are shown
-  const b = (await row.locator('small').boundingBox())!;
-  expect(b.width).toBeGreaterThan(200);
-  expect(b.height).toBeLessThan(150); // a few lines (about 7 in the 640px dialog), not one character per line
+  const row = page.locator(`#runners .md-row[data-name="${p.name}"]`);
+  await expect(row.locator('.chip')).toHaveText('Changed');
+  await expect(row.locator('.md-sub')).toHaveCSS('text-overflow', 'ellipsis'); // one line, the full text in the title
+  await expect(row.locator('.md-sub')).toHaveAttribute('title', /ZenML pipeline runs/);
+  await row.click();
+  const pre = page.locator('#runners .md-detail .code-pre');
+  await page.locator('#runners .md-detail .code-tab', { hasText: 'long.ts' }).click();
+  await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeGreaterThan(0); // the wide line scrolls, nothing wraps
+  await expect(page.locator('#runners .md-detail a.rd-shot img')).toBeVisible();
 });
 
 test('editing an installed runner source file asks for approval again and stops polling until then', async ({ page }) => {
@@ -250,8 +270,11 @@ test('editing an installed runner source file asks for approval again and stops 
   await expect(row(page, p.name, 'c1')).toHaveClass(/st-running/);
   appendFileSync(join(p.dir, 'fake.ts'), '\n// edited\n');
   p.set('c1', { state: 'failed', error: 'late' });
-  await expect(block(page).locator('.pn-note', { hasText: 'runner source files changed, approve again' })).toBeVisible(); // a second note, files changed, shows up with the next poll
-  await expect(block(page).getByRole('button', { name: 'Approve again' })).toBeVisible();
+  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources());
+  await block(page).locator('button.jf').click();
+  await page.locator('.jf-pop .jf-it', { hasText: p.name }).click();
+  await expect(block(page).locator('.jb')).toContainText('files changed, approve again'); // the banner of the selected runner names the reason
+  await expect(block(page).getByRole('button', { name: 'Approve again' })).toHaveCount(0); // the panel rows are read only: approval lives in the Runners dialog
   await expect.poll(async () => (await p.info(page)).status).toBe('changed');
   await expect.poll(() => jobsMsgs(p.ws).some((m) => m.includes('files changed'))).toBe(true);
   await sleep(2500);
@@ -260,7 +283,7 @@ test('editing an installed runner source file asks for approval again and stops 
   expect((await post(page, '/api/runner-sources/approve', { name: p.name, hash: info.hash })).ok()).toBe(true);
   await act(page, p.ws, 'refresh');
   await expect(row(page, p.name, 'c1')).toHaveClass(/st-failed/);
-  await expect(block(page).locator('.pn-note')).toHaveCount(0);
+  await expect(block(page).locator('.jb')).toContainText('1 job failed'); // the stale banner is gone, the selected runner's failed job counts
 });
 
 test('× and Clear done remove rows, and a reload keeps what is left', async ({ page }) => {
@@ -268,10 +291,11 @@ test('× and Clear done remove rows, and a reload keeps what is left', async ({ 
   p.set('d1', { state: 'done' }); p.set('d2', { state: 'failed', error: 'x' }); p.set('d3', { state: 'running' });
   await watch(page, p.ws, p.name, ['d1', 'd2', 'd3']);
   await expect(row(page, p.name, 'd2')).toHaveClass(/st-failed/);
-  for (const id of ['d1', 'd2']) { // the plate spans the row (status bar inset 2px) and stays inside it
-    const rb = (await row(page, p.name, id).boundingBox())!, xb = (await row(page, p.name, id).getByRole('button', { name: /^Remove/ }).boundingBox())!;
-    expect(xb.height).toBeGreaterThanOrEqual(rb.height - 4 - 0.5);
-    expect(xb.y).toBeGreaterThanOrEqual(rb.y); expect(xb.y + xb.height).toBeLessThanOrEqual(rb.y + rb.height + 0.5);
+  for (const id of ['d1', 'd2', 'd3']) { // every row reserves the 28px cross slot, ended rows carry the button in it
+    const slot = (await row(page, p.name, id).locator('.x').boundingBox())!;
+    expect(Math.abs(slot.width - 28)).toBeLessThanOrEqual(1);
+    const rb = (await row(page, p.name, id).boundingBox())!;
+    expect(slot.y).toBeGreaterThanOrEqual(rb.y - 0.5); expect(slot.y + slot.height).toBeLessThanOrEqual(rb.y + rb.height + 0.5);
   }
   await row(page, p.name, 'd1').getByRole('button', { name: /^Remove/ }).click();
   await expect(row(page, p.name, 'd1')).toHaveCount(0);
@@ -292,7 +316,9 @@ test('a slow field shows no value, then the value with its fetch time; fast poll
   await expect(row(page, p.name, 's1')).toHaveClass(/st-running/);
   await expect(row(page, p.name, 's1').locator('.cost')).toHaveCount(0);
   p.set('s1', { state: 'running', costUsd: 12.4 });
-  await expect(row(page, p.name, 's1').locator('.cost')).toHaveText(/^\$12\.40 \(as of \d\d:\d\d\)$/, { timeout: 15_000 });
+  const cost = row(page, p.name, 's1').locator('.cost');
+  await expect(cost).toHaveText('$12.40', { timeout: 15_000 }); // the fetch time moved into the title
+  await expect(cost).toHaveAttribute('title', /^Cost as of \d\d:\d\d$/);
 });
 
 test('with a long slow interval fast polls never touch the slow value', async ({ page }) => {
@@ -300,12 +326,13 @@ test('with a long slow interval fast polls never touch the slow value', async ({
   p.set('s2', { state: 'running', costUsd: 12.4 });
   await watch(page, p.ws, p.name, ['s2']);
   const cost = row(page, p.name, 's2').locator('.cost');
-  await expect(cost).toHaveText(/^\$12\.40 \(as of \d\d:\d\d\)$/);
+  await expect(cost).toHaveText('$12.40');
+  await expect(cost).toHaveAttribute('title', /^Cost as of \d\d:\d\d$/);
   const asOf = (await jobRows(page, p.ws))[0].asOf;
   p.set('s2', { state: 'running', costUsd: 99, step: 'later' });
   await expect(row(page, p.name, 's2').locator('.step')).toHaveText('later'); // a fast poll ran
   await sleep(1500);
-  await expect(cost).toHaveText(/^\$12\.40 /);
+  await expect(cost).toHaveText('$12.40');
   expect((await jobRows(page, p.ws))[0].asOf).toEqual(asOf);
 });
 
@@ -314,13 +341,14 @@ test('absent fields are not in the DOM at all', async ({ page }) => {
   p.set('bare-1', { state: 'running' });
   p.set('full-1', { state: 'running', step: 'eval', progress: { done: 1, total: 4 }, costUsd: 3.5, link: 'https://example.test/x', error: 'warn text' });
   await watch(page, p.ws, p.name, ['bare-1', 'full-1']);
-  await expect(row(page, p.name, 'full-1').locator('.cost')).toHaveText('$3.50'); // no slow field: no "as of"
-  for (const sel of ['.cost', '.bar', '.cnt', '.step', 'a', '.err']) await expect(row(page, p.name, 'full-1').locator(sel)).toHaveCount(1);
-  for (const sel of ['.cost', '.asof', '.bar', '.cnt', '.step', 'a', '.err']) await expect(row(page, p.name, 'bare-1').locator(sel)).toHaveCount(0);
-  await expect(row(page, p.name, 'bare-1').locator('.l2 > *')).toHaveCount(0); // the id is on the first line, nothing else to show
+  await expect(row(page, p.name, 'full-1').locator('.cost')).toHaveText('$3.50'); // no slow field: no "as of" title
+  for (const sel of ['.cost', '.bar', '.step', 'a.id', '.err']) await expect(row(page, p.name, 'full-1').locator(sel)).toHaveCount(1);
+  for (const sel of ['.cost', '.asof', '.bar', '.cnt', '.step', 'a', '.err', 'button']) await expect(row(page, p.name, 'bare-1').locator(sel)).toHaveCount(0);
+  await expect(row(page, p.name, 'bare-1').locator('.l2 > *')).toHaveCount(1); // the runner column only: the id is on the first line
+  await expect(row(page, p.name, 'bare-1').locator('.runner-source')).toHaveText(p.name);
 });
 
-test('the progress bar and counter are vertically centered with the row text', async ({ page }) => {
+test('the progress bar is vertically centered with the row text', async ({ page }) => {
   const p = await setup(page);
   p.set('c-1', { state: 'running', step: 'eval', progress: { done: 1, total: 8 } });
   p.set('c-2', { state: 'running', step: 'eval', progress: { done: 4, total: 8 } });
@@ -329,9 +357,7 @@ test('the progress bar and counter are vertically centered with the row text', a
   for (const id of ['c-1', 'c-2']) {
     const r = row(page, p.name, id);
     const bar = (await r.locator('.bar').boundingBox())!;
-    const cnt = (await r.locator('.cnt').boundingBox())!;
     const lab = (await r.locator('.lab').boundingBox())!;
-    expect(Math.abs(mid(bar) - mid(cnt))).toBeLessThanOrEqual(1);
     if ((await r.boundingBox())!.width >= 640) expect(Math.abs(mid(bar) - mid(lab))).toBeLessThanOrEqual(1); // one-line layout: same line as the name
   }
 });
@@ -361,20 +387,22 @@ test('the × button is vertically centered in every row variant, wide and narrow
   }
 });
 
-test('progress bars have one width and the counters one x whatever the step total', async ({ page }) => {
+test('progress bars have one width and no text whatever the step total', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   const p = await setup(page);
   const totals: [string, number, number][] = [['t1', 1, 1], ['t6', 3, 6], ['t8', 5, 8], ['t12', 7, 12], ['t20', 9, 20], ['t50', 25, 50], ['t0', 0, 8]];
   for (const [id, done, total] of totals) p.set(id, { state: 'running', step: 'eval', progress: { done, total } });
   await watch(page, p.ws, p.name, totals.map(([id]) => id));
-  const boxes = [];
-  for (const [id] of totals) boxes.push({ bar: (await row(page, p.name, id).locator('.bar').boundingBox())!, cnt: (await row(page, p.name, id).locator('.cnt').boundingBox())! });
-  for (const b of boxes) {
-    expect(b.bar.width).toBeCloseTo(boxes[0].bar.width, 1);
-    expect(b.cnt.x).toBeCloseTo(boxes[0].cnt.x, 1);
+  for (const [id, done, total] of totals) {
+    const r = row(page, p.name, id);
+    const bar = (await r.locator('.bar').boundingBox())!;
+    expect(Math.round(bar.width)).toBe(56); // one thin bar, its fill is the share of the total
+    expect(Math.round(bar.height)).toBe(4);
+    await expect(r.locator('.prog')).toHaveText(''); // no text in the cell
+    await expect(r.locator('.bar')).toHaveAttribute('title', `${done} of ${total} Running`);
+    const fill = (await r.locator('.bar i').boundingBox())!;
+    expect(Math.abs(fill.width - 56 * done / total)).toBeLessThanOrEqual(1);
   }
-  // the panel redraws on every poll, so measure the live segments again until they settle
-  await expect.poll(async () => { const w = await row(page, p.name, 't50').locator('.bar i').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width)); return w.length > 0 ? Math.min(...w) : 0; }).toBeGreaterThanOrEqual(2);
 });
 
 test('clear_runners keepCurrent leaves only the unfinished rows; agents never get watch_runners or clear_runners', async ({ page }) => {
@@ -457,38 +485,33 @@ test.describe('restart', () => {
 
 test('runner source details: manifest with masked env, approval state, changed manifest, traversal rejected', async ({ page }) => {
   const p = fakeRunnerSource({ args: ['{id}', '--flag'], env: { pass: ['HOME'], set: { FAKE_JOBS_DIR: '/tmp/x', MY_SECRET: 'hunter2' } } });
-  await page.goto('/');
-  const open = async () => {
-    await page.evaluate(() => (window as any).openRunnerSources());
-    await page.locator(`#runnerList button.pdet[data-name="${p.name}"]`).click();
-  };
   await p.approve(page);
-  await open();
-  const body = page.locator('#pdBody');
-  await expect(body.locator('.pd-state')).toHaveText(/^Approved · \S/);
-  await expect(body).not.toContainText(/Approved.*Approved/s);
-  // no error, warning, screenshot or docs: no stray "undefined", "null" or "0" text next to the state line
-  await expect(body.locator('.pd-state + small')).toHaveText('Folder');
-  await expect(body.locator('.pd-manifest')).toContainText('"--flag"');
-  await expect(body.locator('.pd-manifest')).toContainText('"node"');
-  await expect(body.locator('.pd-manifest')).toContainText('"MY_SECRET": "••••"');
-  await expect(body.locator('.pd-manifest')).not.toContainText('hunter2');
-  const hash = (await p.info(page)).hash;
-  await expect(body).not.toContainText(hash);
-  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  const det = async (n: string) => (await (await page.request.get(`/api/runner-sources/details?name=${encodeURIComponent(n)}`)).json());
+  let d = await det(p.name);
+  expect(d.status).toBe('approved');
+  expect(d.approvedHash).toBe((await p.info(page)).hash);
+  expect(d.manifestText).toContain('"--flag"');
+  expect(d.manifestText).toContain('"node"');
+  expect(d.manifestText).toContain('"MY_SECRET": "••••"'); // env values are masked in the details answer
+  expect(d.manifestText).not.toContain('hunter2');
+  // the detail pane shows the folder and the approval time, never a raw hash
+  await page.goto('/');
+  await page.evaluate(() => (window as any).openRunnerSources());
+  await page.locator(`#runners .md-row[data-name="${p.name}"]`).click();
+  const body = page.locator('#runners .md-detail');
+  await expect(body).toContainText(d.folder);
+  await expect(body).not.toContainText((await p.info(page)).hash); // the raw hash never shows, only the folder and the approval time
+  await page.keyboard.press('Escape');
   writeFileSync(join(p.dir, 'README.md'), 'changed');
-  await open();
-  await expect(body.locator('.pd-state')).toHaveText('Changed since approval, needs re-approval');
-  await expect(body.locator('.pd-state')).toHaveClass(/bad/);
-  await expect(body).not.toContainText(/[0-9a-f]{64}/);
-  await expect(body.locator('.pd-files')).toContainText('README.md');
+  d = await det(p.name);
+  expect(d.status).toBe('changed');
+  expect(d.files).toContain('README.md');
   for (const n of ['../x', '..%2Fx', 'nope']) expect((await page.request.get(`/api/runner-sources/details?name=${n}`)).status()).toBe(404);
 });
 
-test('runner source screenshot: thumbnail in the list, image in the details, approval kept, traversal and bad field handled', async ({ page }) => {
+test('runner source screenshot: image in the detail pane, approval kept, traversal and bad field handled', async ({ page }) => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
   const p = fakeRunnerSource(), bare = fakeRunnerSource();
-  await page.goto('/');
   const m = JSON.parse(readFileSync(join(p.dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(p.dir, 'screenshot.png'), PNG);
   writeFileSync(join(p.dir, 'manifest.json'), JSON.stringify({ ...m, screenshot: 'screenshot.png' }));
@@ -500,15 +523,16 @@ test('runner source screenshot: thumbnail in the list, image in the details, app
   expect((await r.body()).equals(PNG)).toBe(true);
   for (const n of ['../x', '..%2Fx', 'nope', bare.name]) expect((await page.request.get(`/api/runner-sources/screenshot?name=${n}`)).status()).toBe(404);
 
+  await page.goto('/');
   await page.evaluate(() => (window as any).openRunnerSources());
-  await expect(page.locator(`#runnerList img.pthumb[alt="${p.name} screenshot"]`)).toBeVisible();
-  await expect(page.locator(`#runnerList img.pthumb[alt="${bare.name} screenshot"]`)).toHaveCount(0);
-  await page.locator(`#runnerList button.pdet[data-name="${p.name}"]`).click();
-  const img = page.locator('#pdBody .pd-shot img');
+  await page.locator(`#runners .md-row[data-name="${p.name}"]`).click();
+  const img = page.locator('#runners .md-detail a.rd-shot img');
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(1);
-  await expect(page.locator('#pdBody .pd-shot a')).toHaveAttribute('target', '_blank');
-  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await expect(page.locator('#runners .md-detail a.rd-shot')).toHaveAttribute('target', '_blank');
+  await page.locator(`#runners .md-row[data-name="${bare.name}"]`).click(); // no screenshot member: no image in its detail
+  await expect(page.locator('#runners .md-detail a.rd-shot')).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   // the picture is part of the approval: changing it needs a new approval
   writeFileSync(join(p.dir, 'screenshot.png'), Buffer.concat([PNG, Buffer.from('x')]));
@@ -516,12 +540,8 @@ test('runner source screenshot: thumbnail in the list, image in the details, app
   writeFileSync(join(p.dir, 'screenshot.png'), PNG);
   expect((await p.info(page)).status).toBe('approved');
 
-  // a bad field: warning in the details, no image (the member is not hashed and the file is unchanged, so still approved)
+  // a bad field: no image from the endpoint (the member is not hashed and the file is unchanged, so still approved)
   writeFileSync(join(p.dir, 'manifest.json'), JSON.stringify({ ...m, screenshot: '../x.png' }));
   expect((await p.info(page)).status).toBe('approved');
   expect((await page.request.get(`/api/runner-sources/screenshot?name=${p.name}`)).status()).toBe(404);
-  await page.evaluate(() => (window as any).openRunnerSources());
-  await page.locator(`#runnerList button.pdet[data-name="${p.name}"]`).click();
-  await expect(page.locator('#pdBody .pd-warn')).toContainText('screenshot ignored');
-  await expect(page.locator('#pdBody .pd-shot')).toHaveCount(0);
 });

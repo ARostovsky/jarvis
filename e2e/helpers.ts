@@ -77,7 +77,9 @@ export function fakeRunnerSource(manifest: object = {}, into = RUNNER_SOURCES_DI
   const dir = join(into, name), jobs = tmp('jobs');
   cpSync(join(import.meta.dirname, 'fake-runner-source'), dir, { recursive: true });
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_JOBS_DIR: jobs } }, ...manifest }));
+  // env.set values merge (a manifest may add one, e.g. API_TOKEN for the run log redaction spec); FAKE_JOBS_DIR always points at the jobs dir.
+  const envSet = { ...(base.env?.set ?? {}), FAKE_JOBS_DIR: jobs, ...((manifest as { env?: { set?: object } })?.env?.set ?? {}) };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, ...manifest, name, env: { set: envSet } }));
   const set = (id: string, row: object) => writeFileSync(join(jobs, `${id}.json`), JSON.stringify(row));
   const info = async (page: Page) => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === name);
   const approve = async (page: Page) => {
@@ -150,10 +152,23 @@ export async function callTool(page: Page, ws: string, name: string, input: obje
   return events(ws).filter((e) => e.type === 'result').at(-1).text as string;
 }
 
+// The worker server is shared with parallel specs: show one page only the runner sources its own test created
+// (the Jobs runner filter lists every runner the workspace may use, which is every approved source on the server).
+export const onlyRunnerSources = (page: Page, names: () => string[]) => page.route(/\/runner-sources$/, async (route) => {
+  const res = await route.fetch(), j = await res.json();
+  await route.fulfill({ response: res, json: { ...j, runnerSources: j.runnerSources.filter((p: any) => names().includes(p.name)) } });
+});
+
 // Selectors of the jobs panel and its rows (a row's key is `<runner source>:<id>`).
 export const jobsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="jobs"]');
 export const jobRow = (page: Page, source: string, id: string) => jobsBlock(page).locator(`li.jr[data-key="${source}:${id}"]`);
 export const watchRunners = (page: Page, ws: string, source: string, ids: string[], labels: object = {}) => callTool(page, ws, 'watch_runners', { source, ids, labels });
+
+// Opens the Workspace setup dialog of a workspace by id, on one of its tabs (runners | collectors | metrics | ceiling).
+export const openSetup = (page: Page, ws: string, tab = 'runners') => page.evaluate(async ([id, t]) => {
+  const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+  (window as any).openWsSetup(w, t);
+}, [ws, tab]);
 
 // Workspaces with watched jobs keep polling and their badges keep changing, which would shift the tabs of later specs on the same server: archive them after each test.
 const polling: string[] = [];
@@ -170,8 +185,8 @@ export async function jobsWorkspace(page: Page, manifest: object = {}, extra: ob
   return { ...p, ws, wsName: name };
 }
 
-// For specs about column layout that expect every pipeline column on screen: a pipeline panel nobody has touched hides its empty columns, so the page reads a missing hidden-columns key of a pipeline panel as an explicit "none hidden" (`in localStorage` still says untouched). Call before the page loads. `__rawGet` is the real getItem, for asserting on storage.
+// For specs about column layout that expect every column on screen: a panel nobody has touched hides its empty columns, so the page reads a missing hidden-columns key of a Jobs or pipeline panel as an explicit "none hidden" (`in localStorage` still says untouched). Call before the page loads. `__rawGet` is the real getItem, for asserting on storage.
 export const showAllColumns = (page: Page) => page.addInitScript(() => {
   const get = Storage.prototype.getItem; (window as any).__rawGet = get;
-  Storage.prototype.getItem = function (k: string) { const v = get.call(this, k); return v === null && /^jarvis\.colhidden\..*\.pipeline:/.test(k) ? '[]' : v; };
+  Storage.prototype.getItem = function (k: string) { const v = get.call(this, k); return v === null && /^jarvis\.colhidden\..*\.(pipeline:|jobs)/.test(k) ? '[]' : v; };
 });

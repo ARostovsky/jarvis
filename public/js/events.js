@@ -1,7 +1,7 @@
 import { showAsk } from './ask.js';
 import { autoFold, override, saveOverride } from './fold.js';
 import { layout } from './graph.js';
-import { runnerSrcSoon, showProposal } from './runners.js';
+import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
 import { appendLog, logEvent, showLog } from './log.js';
 import { atBottom } from './markdown.js';
 import { addAgent, pulse, removeAgent, setStatus } from './nodes.js';
@@ -110,7 +110,7 @@ export const handlers = {
   answered: (e) => document.querySelector(`[data-req="${CSS.escape(e.reqId)}"]`)?.remove(),
 };
 Object.assign(handlers, {
-  panel: (e) => { if (!replaying && (jobRows(e.data).some((r) => r.stale) || runnerSrcList.some((p) => p.status === 'changed'))) runnerSrcSoon(); const old = panelMap.get(e.panelId); panelMap.set(e.panelId, { panel: { panelId: e.panelId, kind: e.kind, title: e.title, data: e.data, badge: e.badge }, el: old?.el, head: old?.head, body: old?.body, sig: '' }); if (e.kind === 'jobs') for (const q of panelMap.values()) if (q.panel.kind === 'pipeline') q.sig = ''; schedulePanels(); }, // a pipeline's lines show the runs of the jobs panel
+  panel: (e) => { if (!replaying && (jobRows(e.data).some((r) => r.stale) || runnerSrcList.some((p) => p.status === 'changed'))) runnerSrcSoon(); if (e.kind === 'jobs') runnerPanelSoon(); const old = panelMap.get(e.panelId); panelMap.set(e.panelId, { panel: { panelId: e.panelId, kind: e.kind, title: e.title, data: e.data, badge: e.badge }, el: old?.el, head: old?.head, body: old?.body, grip: old?.grip, sig: '' }); if (e.kind === 'jobs') for (const q of panelMap.values()) if (q.panel.kind === 'pipeline') q.sig = ''; schedulePanels(); }, // a pipeline's lines show the runs of the jobs panel
   panel_removed: (e) => { if (cpop.id === e.panelId) cpopClose(false); panelMap.get(e.panelId)?.el?.remove(); panelMap.delete(e.panelId); schedulePanels(); },
   panel_status: (e) => { if (!replaying && Array.isArray(e.detail) && e.detail.some((d) => d?.ok === false)) runnerSrcSoon(); panelStatus.set(e.panelId, e); schedulePanels(); },
   runner_source_proposed: (e) => { showProposal(e); runnerSrcSoon(); },

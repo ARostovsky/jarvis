@@ -40,22 +40,6 @@ test('input row: buttons share size and one spacing, one-line and tall drafts', 
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/input-tall.png`, clip: { x: 0, y: tall.t - 20, width: (await page.viewportSize())!.width, height: tall.b - tall.t + 30 } });
 });
 
-for (const id of ['runnerDetails']) {
-  test(`dialog ${id}: CLOSE keeps a gap below the list and its label is centred`, async ({ page }) => {
-    await page.goto('/');
-    await page.evaluate((d) => { const el = document.getElementById(d) as HTMLDialogElement; if (d === 'runnerDetails') document.getElementById('pdBody')!.textContent = 'body text'; el.showModal(); }, id);
-    const close = `#${id} button[value=""]`;
-    const gap = await page.evaluate(([d, c]) => {
-      const dl = document.getElementById(d)!, b = dl.querySelector(c)!.getBoundingClientRect(), form = dl.querySelector('form')!.getBoundingClientRect(), prev = dl.querySelector('form')!.previousElementSibling!.getBoundingClientRect();
-      return { top: b.top - prev.bottom, bottom: dl.getBoundingClientRect().bottom - b.bottom, formTop: form.top - prev.bottom };
-    }, [id, close]);
-    expect(gap.top).toBeGreaterThanOrEqual(8);
-    expect(gap.bottom).toBeGreaterThanOrEqual(8);
-    expect(Math.abs(await labelOff(page, close))).toBeLessThanOrEqual(2);
-    if (process.env.SHOT_DIR) await page.locator(`#${id}`).screenshot({ path: `${process.env.SHOT_DIR}/dialog-${id}.png` });
-  });
-}
-
 test('archived list: a /workspaces poll keeps the rows and the scroll position', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 800 });
   await page.goto('/');
@@ -78,7 +62,15 @@ for (const id of ['archived', 'runners', 'connections']) {
     await page.setViewportSize({ width: 1400, height: 800 });
     await page.goto('/');
     const scrolled = await page.evaluate((d) => {
-      const list = document.getElementById({ archived: 'archivedList', runners: 'runnerList', connections: 'connList' }[d]!)!;
+      // the Runners dialog is a master-detail now: give it its scrollable list, the rest scrolls nothing
+      let list;
+      if (d === 'runners') {
+        const host = document.getElementById('runnerBody')!;
+        host.innerHTML = '<div class="md"><div class="md-list"></div><div class="md-detail"></div></div>';
+        list = host.querySelector('.md-list')!;
+      } else {
+        list = document.getElementById(d === 'archived' ? 'archivedList' : 'connList')!;
+      }
       list.innerHTML = Array.from({ length: 150 }, (_, i) => `<div>row ${i}</div>`).join('');
       (document.getElementById(d) as HTMLDialogElement).showModal();
       list.scrollTop = list.scrollHeight;

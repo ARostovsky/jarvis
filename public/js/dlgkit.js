@@ -1,0 +1,288 @@
+import { ui } from './ui.js';
+import { $, h } from './util/dom.js';
+import { note } from './util/toast.js';
+
+// The dialog frame kit: one head, one close cross, a guarded footer, master-detail list rows, the
+// state chip map and the small builders (switch, facts grid, warning bar, detail tabs, empty state).
+// Low layer: imports only util/ and ui.js, so every dialog module may import it.
+
+// ---- state chips: one look per state, the text always says the state ----
+const CHIPS = {
+  approved: ['Approved', 'ok'],
+  'not-approved': ['Not approved', 'warn'],
+  changed: ['Changed', 'warn'],
+  invalid: ['Invalid', 'crit'],
+  failed: ['Failed', 'crit'],
+  running: ['Running', 'ok'],
+  waiting: ['Waiting', 'warn'],
+  queued: ['Queued', 'n'],
+  done: ['Done', 'n'],
+  stopped: ['Stopped', 'n'],
+  unknown: ['Unknown', 'n'],
+  'needs-you': ['Needs you', 'warn'],
+  paused: ['Paused', 'warn'],
+  idle: ['Idle', 'n'],
+};
+export function chip(state, text) {
+  const [label, cls] = CHIPS[state] ?? [String(state), 'n'];
+  return h('span', `chip ${cls}`, text ?? label);
+}
+// The word of a state chip without the element, for titles and aria-labels.
+export const chipLabel = (state) => (CHIPS[state] ?? [String(state), 'n'])[0];
+
+// ---- list rows ----
+// One master-detail row: name and chips on line 1, one sub-line under it, the Undo link in its own
+// right column. `dis` is the sub-line word of a grey row ("Disabled here", "Disabled everywhere"),
+// or true for grey without a word; `failText` replaces the sub-line with the failure text.
+/**
+ * @param {{ key?: string, name: string, chips?: Element[], sub?: string, subTitle?: string, dis?: string | boolean, failText?: string, changed?: boolean, onUndo?: () => void, selected?: boolean, onSelect?: () => void }} o
+ */
+export function mdRow({ key, name, chips = [], sub = '', subTitle = '', dis = false, failText = '', changed = false, onUndo, selected = false, onSelect }) {
+  const row = h('button', `md-row${dis || failText ? ' dis' : ''}${selected ? ' sel' : ''}${changed ? ' chg' : ''}`);
+  row.type = 'button';
+  if (key != null) row.dataset.name = key;
+  const nm = h('span', 'md-name', name); nm.title = name; // the row clips a long name: the title carries it in full
+  row.append(h('span', 'md-top', nm, h('span', 'md-chips', ...chips)));
+  const s = h('div', 'md-sub');
+  if (failText) {
+    s.textContent = failText;
+    s.title = subTitle || failText;
+  } else if (dis) {
+    if (dis !== true) s.append(h('b', '', dis), ' · ');
+    s.append(sub);
+    s.title = subTitle || sub;
+  } else {
+    s.textContent = sub;
+    s.title = subTitle || sub;
+  }
+  row.append(s);
+  if (changed && onUndo) {
+    const u = h('span', 'md-undo', 'Undo');
+    u.setAttribute('role', 'button');
+    u.tabIndex = 0;
+    u.title = 'Revert this row';
+    const undo = (ev) => { ev.stopPropagation(); onUndo(); };
+    u.onclick = undo;
+    u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
+    row.append(u);
+  } else row.append(h('span', 'md-side'));
+  if (onSelect) row.onclick = () => onSelect();
+  return row;
+}
+
+// Rows that run first, then the lower sublist, each alphabetical by name (dataset.name). The lower
+// sublist gets its heading (with a neutral count chip) only when it has rows.
+export function sortSublists(rows, isDown, lowerTitle) {
+  const by = (a, b) => String(a.dataset.name ?? '').localeCompare(String(b.dataset.name ?? ''));
+  const down = rows.filter(isDown).sort(by), up = rows.filter((r) => !isDown(r)).sort(by);
+  const out = [...up];
+  if (down.length) out.push(h('div', 'md-cap', lowerTitle, h('span', 'chip n', String(down.length))), ...down);
+  return out;
+}
+
+// ---- small builders ----
+// The "Enabled in this workspace" / "Disabled everywhere" switch: label and a hint under it, the
+// knob on the right. `on` is the checked state; the caller owns what the check means.
+export function switchRow({ on, disabled = false, label, hintOn = '', hintOff = '', hintDisabled = '', onChange }) {
+  const sw = h('button', 'sw', h('i', 'sw-knob'));
+  sw.type = 'button';
+  sw.setAttribute('role', 'switch');
+  sw.setAttribute('aria-checked', String(!!on));
+  sw.disabled = !!disabled;
+  sw.onclick = () => {
+    const next = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', String(next));
+    onChange?.(next);
+  };
+  return h('div', 'sw-row', h('div', 'sw-txt', h('div', 'sw-l', label), h('div', 'sw-hint', disabled ? hintDisabled : on ? hintOn : hintOff)), sw);
+}
+
+// Summary grid: the label above the value, 4 columns (2 in a narrow dialog), `wide` items span all.
+export function factsGrid(items) {
+  const g = h('div', 'facts');
+  for (const it of items ?? []) {
+    const cell = h('div', `fact${it.wide ? ' wide' : ''}`, h('span', 'fact-l', it.label), h('span', 'fact-v', it.value ?? ''));
+    if (it.title) cell.title = it.title;
+    g.append(cell);
+  }
+  return g;
+}
+
+export const warnBar = (text) => h('div', 'warnbar', text);
+
+// Detail tabs: click only (plain Tab order, no roving). tabs = [{ id?, label, count? }], `on` is the
+// active id (or label); the panel itself is the caller's element with role=tabpanel.
+export function tabsRow(tabs, on, onSelect) {
+  const row = h('div', 'dtabs');
+  row.setAttribute('role', 'tablist');
+  for (const t of tabs ?? []) {
+    const id = t.id ?? t.label, on_ = id === on;
+    const b = h('button', `dtab${on_ ? ' on' : ''}`, t.label);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(on_));
+    b.dataset.tab = id;
+    if (t.count != null) b.append(h('span', 'dtab-n', String(t.count)));
+    b.onclick = () => onSelect?.(id);
+    row.append(b);
+  }
+  return row;
+}
+
+// Dashed centred box: title, muted lines, an optional mono path, an ask button and a docs link.
+export function emptyState({ title, lines = [], path = '', docsHref = '', askText = '', onAsk }) {
+  const box = h('div', 'empty-state', h('div', 'es-title', title));
+  for (const l of lines) box.append(h('p', 'es-line', l));
+  if (path) box.append(h('p', 'es-path', path));
+  const acts = h('div', 'es-acts');
+  if (docsHref) {
+    const a = h('a', 'btn quiet', 'Docs');
+    a.href = docsHref;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    acts.append(a);
+  }
+  if (askText) {
+    const b = h('button', 'btn pri', askText);
+    b.type = 'button';
+    b.onclick = () => onAsk?.();
+    acts.append(b);
+  }
+  if (acts.childNodes.length) box.append(acts);
+  return box;
+}
+
+// ---- the frame: opener memory, focus return, guards ----
+const openers = new WeakMap(); // dialog -> { el, fk, panel } of what opened it
+const guards = new WeakMap(); // dialog -> { model } | { tabs, active }
+const framed = new WeakSet(); // dialogs whose listeners are wired
+
+const countOf = (dlg) => {
+  const g = guards.get(dlg);
+  if (!g) return 0;
+  if (g.tabs) return g.tabs.reduce((n, t) => n + (t.model.count?.() ?? 0), 0);
+  return g.model?.count?.() ?? 0;
+};
+
+function refocus(dlg) {
+  const o = openers.get(dlg);
+  if (o?.el?.isConnected) return void o.el.focus();
+  if (o?.fk && o.panel != null) document.querySelector(`section.pn[data-panel="${CSS.escape(o.panel)}"] [data-fk="${CSS.escape(o.fk)}"]`)?.focus();
+  else $('dinput').focus();
+}
+
+function footOf(dlg) {
+  let f = dlg.querySelector(':scope > .dlg-foot');
+  if (!f) {
+    f = h('div', 'dlg-foot');
+    dlg.append(f);
+  }
+  return f;
+}
+
+const nextBtn = (model) => {
+  const b = h('button', 'dlg-next', 'Next change');
+  b.type = 'button';
+  b.onclick = () => model.next?.();
+  return b;
+};
+
+// The normal footer: the change counter and "Next change" on the left, CANCEL and SAVE on the right.
+function renderFoot(dlg) {
+  const g = guards.get(dlg), f = footOf(dlg);
+  if (!g) return; // no guard: the dialog keeps the footer it built itself
+  const left = h('div', 'dlg-left');
+  const countText = (n) => (n === 1 ? '1 unsaved change' : `${n} unsaved changes`);
+  if (g.tabs) {
+    const t = g.tabs[g.active ?? 0], n = t?.model.count?.() ?? 0;
+    if (n) left.append(h('span', 'dlg-count', `${t.label}: ${countText(n)}`), nextBtn(t.model));
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save tab');
+    cancel.type = save.type = 'button';
+    cancel.onclick = () => { t.model.discard?.(); renderFoot(dlg); };
+    save.onclick = async () => { if (await t.model.save()) { note('Saved'); renderFoot(dlg); } };
+    f.replaceChildren(left, h('div', 'dlg-right', cancel, save));
+  } else {
+    const n = g.model?.count?.() ?? 0;
+    if (n) left.append(h('span', 'dlg-count', countText(n)), nextBtn(g.model));
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save');
+    cancel.type = save.type = 'button';
+    cancel.onclick = () => { g.model.discard?.(); dlg.close(); };
+    save.onclick = async () => { if (await g.model.save()) { dlg.close(); note('Saved'); } };
+    f.replaceChildren(left, h('div', 'dlg-right', cancel, save));
+  }
+}
+
+// The dirty close bar: closing a dirty dialog (X, Escape, backdrop) shows it instead of closing.
+function dirtyBar(dlg) {
+  const g = guards.get(dlg), f = footOf(dlg), n = countOf(dlg);
+  const labels = g.tabs ? g.tabs.filter((t) => (t.model.count?.() ?? 0) > 0).map((t) => t.label) : [];
+  const head = labels.length
+    ? `Unsaved changes in ${labels.length < 2 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`}.`
+    : 'Unsaved changes.';
+  const discard = h('button', 'btn warn', 'Discard'), keep = h('button', 'btn pri', 'Keep editing');
+  discard.type = keep.type = 'button';
+  discard.onclick = () => {
+    if (g.tabs) for (const t of g.tabs) t.model.discard?.();
+    else g.model?.discard?.();
+    dlg.close();
+  };
+  keep.onclick = () => renderFoot(dlg);
+  f.replaceChildren(
+    h('div', 'dlg-left', h('strong', 'dlg-dirty-t', head), h('span', 'dlg-dirty-n', ` ${n === 1 ? '1 change' : `${n} changes`} will be lost if you close now`)),
+    h('div', 'dlg-right', discard, keep),
+  );
+}
+
+// Opens the dialog and remembers the opener for the focus return (P6). Default opener: what has the
+// focus now (a menu item hands the focus back before its action runs, so this is the gear or the
+// clicked control).
+export function openDlg(dlg, { opener } = /** @type {{ opener?: Element | null }} */ ({})) {
+  const op = opener ?? document.activeElement;
+  openers.set(dlg, { el: op, fk: op?.dataset?.fk ?? '', panel: op?.closest?.('section.pn')?.dataset?.panel ?? '' });
+  if (!framed.has(dlg)) {
+    framed.add(dlg);
+    dlg.addEventListener('close', () => { renderFoot(dlg); refocus(dlg); });
+    dlg.addEventListener('cancel', (ev) => { if (countOf(dlg) > 0) { ev.preventDefault(); dirtyBar(dlg); } });
+    dlg.addEventListener('pointerdown', (ev) => { // a click on the backdrop: close a clean guarded dialog, hold a dirty one
+      if (ev.target !== dlg) return;
+      const r = dlg.getBoundingClientRect();
+      if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) return;
+      if (!guards.has(dlg)) return;
+      if (countOf(dlg) > 0) dirtyBar(dlg);
+      else dlg.close();
+    });
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+// Closes the dialog, or holds it open with the dirty close bar when a guard sees changes.
+function closeDlg(dlg) {
+  if (countOf(dlg) > 0) return dirtyBar(dlg);
+  dlg.close();
+}
+
+// One form, one footer (the standalone global dialogs). model = { count(), discard(), save(), next() }.
+export function guardDlg(dlg, model) {
+  guards.set(dlg, { model });
+  renderFoot(dlg);
+}
+
+// Per-tab saving (Workspace setup, C8). tabs = [{ label, model }]; the returned controller sets the
+// active tab and redraws the footer.
+export function guardTabs(dlg, tabs) {
+  const g = { tabs, active: 0 };
+  guards.set(dlg, g);
+  renderFoot(dlg);
+  return {
+    setActive(i) {
+      g.active = i;
+      renderFoot(dlg);
+    },
+    redraw: () => renderFoot(dlg),
+  };
+}
+
+Object.assign(ui, { closeDlg });
+// The close cross of every dialog: closeDlg consults the dirty guard. The wiring lives here, not in
+// toast.js, because util/ must not import upward (the import-cycles test).
+document.querySelectorAll('.dlg-x').forEach((b) => { b.onclick = () => closeDlg(b.closest('dialog')); });

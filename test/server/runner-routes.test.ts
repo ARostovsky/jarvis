@@ -31,7 +31,7 @@ test('the runner source endpoints answer under /api/', async () => {
   }
   const list = await fetch(base + '/api/runner-sources');
   assert.equal(list.status, 200);
-  assert.deepEqual(Object.keys(await list.json()).sort(), ['proposals', 'runnerSources']);
+  assert.deepEqual(Object.keys(await list.json()).sort(), ['proposals', 'runnerSources', 'sourcesDir']);
   assert.equal((await call('POST', '/api/runner-sources/approve', { name: 'nope', hash: 'x' })).status, 400); // a command: refused by the handler, not by routing
   assert.equal((await call('POST', '/api/runner-sources/reject', { name: 'nope', hash: 'x' })).status, 400);
 });
@@ -87,11 +87,26 @@ test('PATCH /api/runner-sources/settings: 204 and visible in GET, null resets, 4
   assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'data', 'jarvis', 'runner-settings.json'), 'utf8')), { queueTickS: { tk: 5 } });
   assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'tk', queueTickS: null })).status, 204);
   assert.deepEqual([(await entry()).queueTickS, (await entry()).queueTickOverride], [0.1, null]);
-  for (const v of [0, 0.01, 4000, 'fast', undefined]) {
+  for (const v of [0, 0.01, 4000, 'fast']) {
     const r = await call('PATCH', '/api/runner-sources/settings', { name: 'tk', queueTickS: v });
     assert.equal(r.status, 400, String(v));
     assert.match(await r.text(), /^runner settings: queueTickS \(queue tick\) is .*Allowed: a number of seconds from 0\.1 to 3600\.$/);
   }
+  const bare = await call('PATCH', '/api/runner-sources/settings', { name: 'tk', queueTickS: undefined });
+  assert.equal(bare.status, 400, 'no key to set');
+  assert.match(await bare.text(), /^runner settings: nothing to set\. Allowed: queueTickS, pollS, keepLogs, globalEnabled\.$/);
+  // the new keys: pollS ("Poll every"), keepLogs and globalEnabled ("Disabled everywhere"), through the same route
+  const rowOf = async (n: string) => (await (await fetch(base + '/api/runner-sources')).json()).runnerSources.find((x: any) => x.name === n);
+  assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'tk', pollS: 45, keepLogs: 200 })).status, 204);
+  assert.deepEqual([(await rowOf('tk')).pollS, (await rowOf('tk')).pollSOverride, (await rowOf('tk')).pollSEffective, (await rowOf('tk')).keepLogs, (await rowOf('tk')).globalEnabled], [30, 45, 45, 200, true]);
+  assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'tk', pollS: null, keepLogs: null })).status, 204);
+  assert.deepEqual([(await rowOf('tk')).pollSOverride, (await rowOf('tk')).pollSEffective, (await rowOf('tk')).keepLogs], [null, 30, 50]);
+  for (const b of [{ pollS: 0.5 }, { keepLogs: 30 }, { globalEnabled: 'no' }]) {
+    const r = await call('PATCH', '/api/runner-sources/settings', { name: 'tk', ...b });
+    assert.equal(r.status, 400, JSON.stringify(b));
+  }
+  assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'tkoff', globalEnabled: false })).status, 204); // the only key: allowed for a source that is not approved
+  assert.equal((await rowOf('tkoff')).globalEnabled, false);
   assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'nope', queueTickS: 2 })).status, 404);
   assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'tkoff', queueTickS: 2 })).status, 409);
   assert.equal((await call('PATCH', '/api/runner-sources/settings', { name: 'Bad Name', queueTickS: 2 })).status, 400);

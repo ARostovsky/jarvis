@@ -20,7 +20,7 @@ test('collapse shows the summary with the counts and survives a reload for that 
   await expect(block).not.toHaveClass(/collapsed/);
   await block.locator('.pn-tog').click();
   await expect(block).toHaveClass(/collapsed/);
-  await expect(block.locator('.pn-sum')).toHaveText('1 running · 1 failed · 1 done');
+  await expect(block.locator('.pn-sum .chip')).toHaveText(['1 failed', '1 running', '1 done']); // chips, the failed one first
   await expect(block.locator('.pn-tog')).toHaveAttribute('aria-expanded', 'false');
   await page.reload();
   await tabOf(page, a.wsName).click();
@@ -154,7 +154,7 @@ test('dragging the name column edge sets its width for all rows, it survives a r
   await page.setViewportSize({ width: 1800, height: 900 });
   const p = await jobsWorkspace(page);
   const ids = ['n1', 'n2', 'n3'];
-  for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 } });
+  for (const id of ids) p.set(id, { state: 'running', label: `Run ${id}`, startedAt: new Date().toISOString(), step: 'step', detail: 'some detail', progress: { done: 1, total: 4 }, costUsd: 1 });
   await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(3);
   const pg = (await page.locator('#pgrip').boundingBox())!; // widen the panel into the one-line layout
@@ -186,7 +186,7 @@ test('dragging the step column edge widens it, the width is kept when switching 
   const otherName = uniq('other');
   await createWs(page, otherName);
   const ids = ['s1', 's2'];
-  for (const id of ids) p.set(id, { state: 'running', step: 'collect_coverage', progress: { done: 1, total: 4 } });
+  for (const id of ids) p.set(id, { state: 'running', label: `Run ${id}`, startedAt: new Date().toISOString(), step: 'collect_coverage', detail: 'some detail', progress: { done: 1, total: 4 }, costUsd: 1 });
   await watchRunners(page, p.ws, p.name, ids);
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
   const pg = (await page.locator('#pgrip').boundingBox())!;
@@ -262,7 +262,7 @@ test('a dragged panel collapses to its header only, and the dragged height retur
   await expect.poll(() => h('.pn-wrap')).toBe(wrapOpen);
 });
 
-test('rows sort failed, waiting, running, done, newest change first; a quiet poll keeps the order; a failure moves to the top', async ({ page }) => {
+test('rows sort failed, running, waiting, done, newest change first; a quiet poll keeps the order; a failure moves to the top', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('s-done', { state: 'done' }); p.set('s-run1', { state: 'running' });
   await watchRunners(page, p.ws, p.name, ['s-done']);
@@ -272,12 +272,12 @@ test('rows sort failed, waiting, running, done, newest change first; a quiet pol
   await watchRunners(page, p.ws, p.name, ['s-run2']);
   await watchRunners(page, p.ws, p.name, ['s-wait', 's-fail']);
   await expect(jobRow(page, p.name, 's-fail')).toHaveClass(/st-failed/);
-  const expected = ['s-fail', 's-wait', 's-run2', 's-run1', 's-done'];
+  const expected = ['s-fail', 's-run2', 's-run1', 's-wait', 's-done'];
   await expect.poll(() => order(page)).toEqual(expected);
   await sleep(2500); // polls without a change
   expect(await order(page)).toEqual(expected);
   p.set('s-run1', { state: 'failed', error: 'late' });
-  await expect.poll(() => order(page)).toEqual(['s-run1', 's-fail', 's-wait', 's-run2', 's-done']);
+  await expect.poll(() => order(page)).toEqual(['s-run1', 's-fail', 's-run2', 's-wait', 's-done']);
 });
 
 test('drag and drop reorders the rows per workspace; a failure keeps its place and is highlighted; Reset order restores the sort', async ({ page }) => {
@@ -351,7 +351,7 @@ test('Open items shows a static marker per row: no checkbox, no buttons, only co
   await page.waitForFunction('es.readyState === 1 && !replaying');
   const block = page.locator('#panels section.pn[data-kind="checklist"]');
   await expect(block.locator('li.ci')).toHaveCount(4);
-  await expect(block.locator('.pn-sum')).toHaveText('3 open · 1 for you');
+  await expect(block.locator('.pn-sum .chip')).toHaveText(['1 for you', '3 open']); // the warn chip first
   await expect(block.locator('li.ci .mk')).toHaveText(['☐', '~', '☐', '✓']); // (you) first, then file order, done last
   await expect(block.locator('li.ci').first().locator('.you')).toHaveText('you');
   await expect(block.locator('input, li.ci button, .pn-btn')).toHaveCount(0);
@@ -548,7 +548,7 @@ test('the fold icon is one axis-aligned triangle: same size and centre x in both
   expect(open.dy).toBeLessThanOrEqual(2); expect(shut.dy).toBeLessThanOrEqual(2);
 });
 
-test('the progress column follows its drag: the bar stretches or shrinks and no gap is left between the count and the column edge', async ({ page }) => {
+test('the progress bar keeps its exact 56 x 4 px whatever the column width, the counts live in the title', async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('g1', { state: 'running', step: 'x', progress: { done: 1, total: 4 } }); p.set('g2', { state: 'running', step: 'x', progress: { done: 12, total: 100 } });
@@ -558,32 +558,41 @@ test('the progress column follows its drag: the bar stretches or shrinks and no 
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
   await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
   const handle = jobsBlock(page).locator('.pn-cr').nth(5);
-  const measure = () => jobsBlock(page).locator('li.jr').evaluateAll((rows, hx) => rows.map((r) => ({ gap: Math.round(hx - r.querySelector('.cnt')!.getBoundingClientRect().right), bar: Math.round(r.querySelector('.bar')!.getBoundingClientRect().width) })), 0);
-  const gaps = async () => { const h = (await handle.boundingBox())!, hx = h.x + h.width / 2; return (await measure()).map((m) => ({ ...m, gap: m.gap + Math.round(hx) })); };
+  const bars = () => jobsBlock(page).locator('li.jr .bar').evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; }));
   const drag = async (dx: number) => { const g = (await handle.boundingBox())!; await page.mouse.move(g.x + g.width / 2, g.y + 32); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up(); await page.mouse.move(0, 0); };
-  const before = await gaps();
-  for (const r of before) expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); // the cell's own 10px of air, nothing more
+  for (const b of await bars()) expect(b).toEqual([56, 4]);
+  await expect(jobsBlock(page).locator('li.jr .prog')).toHaveText(['', '']); // no text in the cells
   await drag(120);
-  const wide = await gaps();
-  for (const [i, r] of wide.entries()) { expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); expect(r.bar).toBeGreaterThan(before[i].bar + 100); }
-  await drag(-110);
-  const narrow = await gaps();
-  for (const [i, r] of narrow.entries()) { expect(Math.abs(r.gap - 10)).toBeLessThanOrEqual(1); expect(r.bar).toBeLessThan(wide[i].bar - 80); }
+  for (const b of await bars()) expect(b).toEqual([56, 4]); // the bar does not stretch with the column
+  await drag(-60);
+  for (const b of await bars()) expect(b).toEqual([56, 4]);
+  await expect(jobRow(page, p.name, 'g1').locator('.bar')).toHaveAttribute('title', '1 of 4 Running');
+  await expect(jobRow(page, p.name, 'g2').locator('.bar')).toHaveAttribute('title', '12 of 100 Running');
 });
 
-test('counters of one length leave no gap between the bar and the digits, and a bar ends right before them', async ({ page }) => {
-  await page.setViewportSize({ width: 1800, height: 900 });
+// A tight head shrinks the summary after the meta is gone: the chips ellipsize inside the toggle,
+// never a raw mid-glyph cut at the Runner button's edge; the wide table's Time cell takes the room
+// it needs for its whole text before any ellipsis.
+test('a tight jobs head ellipsizes its chips and the time cell uses the free width', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   const p = await jobsWorkspace(page);
-  p.set('u1', { state: 'running', step: 'x', progress: { done: 4, total: 8 } }); p.set('u2', { state: 'running', step: 'x', progress: { done: 1, total: 8 } });
-  await watchRunners(page, p.ws, p.name, ['u1', 'u2']);
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2);
-  const pg = (await page.locator('#pgrip').boundingBox())!;
-  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
-  await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
-  await expect(jobsBlock(page).locator('.pn-cr:visible')).toHaveCount(9);
-  const gaps = () => jobsBlock(page).locator('li.jr').evaluateAll((rows) => rows.map((r) => { const rg = document.createRange(); rg.selectNodeContents(r.querySelector('.cnt')!); return Math.round(rg.getBoundingClientRect().left - r.querySelector('.bar')!.getBoundingClientRect().right); }));
-  for (const g of await gaps()) expect(g).toBeLessThanOrEqual(8);
-  const g = (await jobsBlock(page).locator('.pn-cr').nth(5).boundingBox())!;
-  await page.mouse.move(g.x + g.width / 2, g.y + 32); await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + 80, g.y + 32, { steps: 5 }); await page.mouse.up();
-  for (const x of await gaps()) expect(x).toBeLessThanOrEqual(8);
+  p.set('t1', { state: 'running', step: 'compile', startedAt: new Date(Date.now() - 8_400_000).toISOString() }); // "running 2h 20m": longer than the old fixed 90px
+  await watchRunners(page, p.ws, p.name, ['t1']);
+  const block = jobsBlock(page);
+  await expect(block.locator('li.jr')).toHaveCount(1);
+  const width = (v: number) => expect.poll(async () => { await page.evaluate((x) => document.documentElement.style.setProperty('--panel-w', `${x}px`), v); return Math.round((await page.locator('#panels').boundingBox())!.width); }).toBeLessThan(v + 30); // a late resize clamps the panel: set it on every try
+  // narrow: the chip stays inside the toggle and its text cuts with an ellipsis, not a raw clip
+  await width(340);
+  const tight = await block.evaluate((el) => {
+    const tog = el.querySelector('.pn-tog')!, chip = el.querySelector('.pn-sum-w .chip')!, span = chip.querySelector('span')!;
+    return { sumR: (chip.parentElement!.parentElement as HTMLElement).getBoundingClientRect().right, togR: tog.getBoundingClientRect().right, ell: getComputedStyle(span).textOverflow, cut: span.scrollWidth > span.clientWidth };
+  });
+  expect(tight.sumR).toBeLessThanOrEqual(tight.togR + 1); // nothing of the chips reaches past the toggle's edge
+  expect(tight.ell).toBe('ellipsis');
+  expect(tight.cut).toBe(true); // the pressure really reached the chip: the ellipsis is what shows, the full text stays in the title
+  // wide: the Time cell keeps its whole text, the free width of the table is its to take
+  await width(900);
+  await expect(block.locator('.jr .dur')).toHaveText(/running 2h/);
+  const dur = await block.locator('.jr .dur').evaluate((e) => ({ cw: e.clientWidth, sw: e.scrollWidth }));
+  expect(dur.sw).toBeLessThanOrEqual(dur.cw); // the whole text fits: no ellipsis while the table has room
 });

@@ -1,4 +1,5 @@
 import { wsPost } from './api.js';
+import { openDlg } from './dlgkit.js';
 import { ui } from './ui.js';
 import { $ } from './util/dom.js';
 import { toast } from './util/toast.js';
@@ -66,5 +67,5 @@ $('archSearch').oninput = drawArchived;
 export function openArchived() { // a query from the last visit must not hide rows
   $('archSearch').value = '';
   drawArchived();
-  $('archived').showModal();
+  openDlg($('archived'));
 }

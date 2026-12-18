@@ -1,8 +1,9 @@
 import { runnerSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
-import { metricsUi, setPanelOn } from './metrics-filter.js';
+import { metricsUi, setPanelOn } from './metrics-ui.js';
 import { METRICS_PANEL } from './metrics-model.js';
+import { chip, chipLabel } from '../dlgkit.js';
 import { h, loadJson, saveJson } from '../util/dom.js';
-import { fmtTs } from '../util/time.js';
+import { fmtFull, fmtRunning, fmtTs } from '../util/time.js';
 
 // ---- panels: live blocks pinned at the top of the arbiter chat. A kind is one PANEL_KINDS entry; the server seam knows nothing of kinds. ----
 // Kind: { rank, summary(data, status) -> string, render(el, data, status, act, ctx), buttons?, collapsed?, stale? }. act(action, args) posts /panels/action. All text goes through textContent.
@@ -14,18 +15,18 @@ export function setPanelUi(id, patch) {
   all[id] = v;
   saveJson(panelUiKey(), all);
 }
-// The Metrics panel switch lives in the per-workspace server config (metrics-ui.json, loaded by metrics-filter.js); every other panel keeps its browser-local hidden flag here.
+// The Metrics panel switch lives in the per-workspace server config (metrics-ui.json, loaded by metrics-ui.js); every other panel keeps its browser-local hidden flag here.
 export const panelHidden = (id, all) => (id === METRICS_PANEL ? !metricsUi().panel : !!all[id]?.hidden);
 export function setPanelHidden(id, hidden) {
   if (id !== METRICS_PANEL) return setPanelUi(id, { hidden });
   setPanelOn(!hidden);
 }
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
-export const fmtDur = (ms) => { if (ms >= 0 && ms < 60000) return `0m ${String(Math.floor(ms / 1000)).padStart(2, '0')}s`; const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
-export const tickDur = (s) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = fmtDur(b - a); };
+// The run time of a job: "running 44m" while it runs, "finished 20:12, ran 3 min" once it ended.
+export const tickDur = (s) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = s.dataset.f ? `finished ${fmtTs(b)}` : fmtRunning(b - a); };
 let durTick = 0; // seconds show under a minute: those tick every second, the rest every 30 s
-setInterval(() => { durTick++; document.querySelectorAll('#panels .dur').forEach((s) => { if (!s.dataset.f && (durTick % 30 === 0 || s.textContent.startsWith('0m'))) tickDur(s); }); }, 1000);
-export const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`; b.onclick = fn; return b; };
+setInterval(() => { durTick++; document.querySelectorAll('#panels .dur').forEach((s) => { if (!s.dataset.f && (durTick % 30 === 0 || s.textContent.endsWith('s'))) tickDur(s); }); }, 1000);
+export const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', label); b.type = 'button'; b.setAttribute('aria-label', aria); if (aria !== label) b.title = aria; b.dataset.fk = `b:${aria}`; b.onclick = fn; return b; };
 
 export const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);
 export const jobRows = (data) => (Array.isArray(data?.rows) ? data.rows : []).filter((r) => !r?.parent); // a run watched for a pipeline item shows in that pipeline's panel
@@ -42,56 +43,74 @@ export function jobStale(data, status) {
   const marked = new Map(jobRows(data).filter((r) => r.stale && !bad.has(r.source) && !changed.has(r.source)).map((r) => [r.source, r.stale])); // the server marks rows it cannot poll (disabled, not approved)
   return { bad, changed, marked, all: status?.ok === false && !bad.size };
 }
-const jobSev = (r, st) => (r.state === 'failed' ? 0 : r.pending ? 2 : st.all || r.stale || st.bad.has(r.source) || st.changed.has(r.source) || r.error || r.state === 'waiting' || r.state === 'unknown' ? 1 : r.state === 'running' || r.state === 'queued' ? 2 : 3);
+const jobRank = (r) => (r.state === 'failed' ? 0 : r.state === 'running' || r.pending ? 1 : r.state === 'waiting' ? 2 : r.state === 'queued' ? 3 : r.state === 'unknown' ? 4 : JOB_END.has(r.state) ? 5 : 4);
 export function jobChangeTime(r) {
   const k = jobKey(r);
   let s = rowSeen.get(k);
   if (!s || s.state !== r.state) rowSeen.set(k, s = { turned: !!s, state: r.state, t: Date.parse(r.changedAt) || (replaying ? Date.parse(r.finishedAt) || Date.parse(r.startedAt) || 0 : Date.now()), fresh: !replaying });
   return Date.parse(r.changedAt) || s.t;
 }
-// Severity sort, newest change first, stable between polls (the time is kept per state, a tick of the clock moves nothing). A manual order wins; rows not in it go on top.
+// Failed first, then running, waiting, queued, the ended ones last; inside each group the newest change first, stable between polls (the time is kept per state, a tick of the clock moves nothing). A manual order wins; rows not in it go on top.
 export function jobOrder(rows, st, order) {
-  const sev = [...rows].sort((a, b) => jobSev(a, st) - jobSev(b, st) || jobChangeTime(b) - jobChangeTime(a) || (jobKey(a) < jobKey(b) ? -1 : 1));
+  const sev = [...rows].sort((a, b) => jobRank(a) - jobRank(b) || jobChangeTime(b) - jobChangeTime(a) || (jobKey(a) < jobKey(b) ? -1 : 1));
   if (!order?.length) return sev;
   const idx = new Map(order.map((k, i) => [k, i]));
   return [...sev.filter((r) => !idx.has(jobKey(r))), ...rows.filter((r) => idx.has(jobKey(r))).sort((a, b) => idx.get(jobKey(a)) - idx.get(jobKey(b)))];
 }
-// The progress of a job: a bar of at most 20 segments and the count, or the count alone without a total. Also used by pipeline items for the run they wait on.
-export function progCell(pr) {
+// The progress of a job: a thin 56 x 4 bar only, no text in the cell; the counts live in the title and aria-label. Also used by pipeline items for the run they wait on.
+export function progCell(pr, state = 'running') {
   if (!pr || !Number.isFinite(pr.done)) return null;
-  if (!(Number.isFinite(pr.total) && pr.total > 0)) return h('span', 'prog', h('span', 'cnt', String(pr.done)));
-  const n = pr.total <= 20 ? pr.total : 20, on = pr.total <= 20 ? pr.done : Math.round((pr.done / pr.total) * 20);
-  const bar = h('span', 'bar', ...Array.from({ length: n }, (_, i) => h('i', i < on ? 'on' : '')));
-  bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', pr.done); bar.setAttribute('aria-valuemax', pr.total); bar.setAttribute('aria-label', 'Progress');
-  return h('span', 'prog', bar, h('span', 'cnt', `${pr.done}/${pr.total}`));
+  const word = chipLabel(state), cell = h('span', 'prog');
+  if (!(Number.isFinite(pr.total) && pr.total > 0)) { cell.title = `${word}, no total`; return cell; }
+  const bar = h('span', `bar${state === 'failed' || state === 'stopped' ? ' muted' : ''}`, h('i'));
+  bar.firstChild.style.width = `${Math.max(0, Math.min(100, (pr.done / pr.total) * 100))}%`;
+  bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(pr.done)); bar.setAttribute('aria-valuemax', String(pr.total));
+  bar.setAttribute('aria-label', `${pr.done} of ${pr.total} ${word}`); bar.title = `${pr.done} of ${pr.total} ${word}`;
+  cell.append(bar);
+  return cell;
 }
 export function jobRow(r, o) {
   const state = JOB_STATES.has(r.state) ? r.state : 'unknown', end = JOB_END.has(state), t = jobChangeTime(r);
   const li = h('li', `jr st-${state}${o.stale ? ' stale' : ''}${o.hot ? ' hot' : ''}${rowSeen.get(o.key)?.fresh && Date.now() - t < 1500 ? ' chg' : ''}`);
   li.dataset.key = o.key; li.draggable = true;
-  li.title = [state, Date.parse(r.startedAt) ? `started ${fmtTs(Date.parse(r.startedAt))}` : ''].filter(Boolean).join(' · ');
+  if (Date.parse(r.startedAt)) li.title = `started ${fmtFull(Date.parse(r.startedAt))}`;
   const sid = r.id; // the id shows once: under the label, or as the label when there is none; CSS cuts it with an ellipsis at the end of a narrow column
   let idEl;
-  if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', '', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
+  if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', 'id', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
   else idEl = h('span', 'id', sid);
   idEl.title = r.id;
   const label = r.label || '';
-  const l1 = h('div', 'l1', h('span', 'lab', label || idEl), o.multi && h('span', 'runner-source', r.source));
+  const l1 = h('div', 'l1', h('span', 'lab', label || idEl));
   if (Date.parse(r.startedAt) && (!end || Date.parse(r.finishedAt))) {
     const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt; tickDur(d); l1.append(d);
   }
-  if (end && !r.source.startsWith('@')) { const x = h('button', 'x xg', '×'); x.type = 'button'; x.setAttribute('aria-label', `Remove ${r.label || r.id}`); x.dataset.fk = `x:${o.key}`; x.onclick = () => o.act('unwatch', { ids: [r.id], source: r.source }); l1.append(x); }
-  const l2 = h('div', 'l2');
+  // The cross slot exists in every row (ended rows carry the remove button in it), so the columns line up.
+  const slot = h('span', 'x');
+  if (end && !r.source.startsWith('@')) {
+    const x = h('button', 'xb', '×'); x.type = 'button'; x.setAttribute('aria-label', `Remove ${r.id} from the list`); x.dataset.fk = `x:${o.key}`;
+    x.onclick = () => o.act('unwatch', { ids: [r.id], source: r.source });
+    slot.append(x);
+  }
+  l1.append(slot);
+  const l2 = h('div', 'l2', Object.assign(h('span', 'runner-source', r.source), { title: r.source }));
   if (label) l2.append(idEl);
   if (r.step) l2.append(h('span', 'step', r.step));
-  if (r.detail) l2.append(h('span', 'det', r.detail));
-  l2.append(progCell(r.progress) ?? '');
+  if (r.detail) l2.append(Object.assign(h('span', 'det', r.detail), { title: r.detail }));
+  l2.append(progCell(r.progress, state) ?? '');
   if (Number.isFinite(r.costUsd)) {
-    const at = typeof r.asOf === 'string' ? r.asOf : r.asOf?.costUsd ?? r.asOf?.cost;
-    l2.append(h('span', 'cost', `$${r.costUsd.toFixed(2)}`, hm(at) && h('span', 'asof', ` (as of ${hm(at)})`)));
+    const at = typeof r.asOf === 'string' ? r.asOf : r.asOf?.costUsd ?? r.asOf?.cost, c = h('span', 'cost', `$${r.costUsd.toFixed(2)}`);
+    if (hm(at)) c.title = `Cost as of ${hm(at)}`;
+    l2.append(c);
   }
-  if (r.error) l2.append(h('span', 'err', r.error));
-  if (r.stale) l2.append(h('span', 'det sw', r.stale));
+  // The row's second-line extras share one flex line: as grid cells of the Detail column they all
+  // landed in the same cell and drew over each other. The error leads (the spanning line starts at
+  // the cell's left edge), the failed chip closes it; the error grows to fill what is left.
+  const jx = [];
+  if (r.error) jx.push(Object.assign(h('span', 'err', r.error), { title: r.error }));
+  if (state === 'failed') jx.push(chip('failed'));
+  if (state === 'unknown') jx.push(h('span', 'stword', 'unknown'));
+  if (r.stale) jx.push(h('span', 'det sw', r.stale));
+  if (jx.length) l2.append(h('span', 'jx', ...jx));
   li.append(h('span', 'dgrip', '⋮⋮'), l1, l2);
   li.querySelector('.dgrip').setAttribute('aria-hidden', 'true');
   return li;

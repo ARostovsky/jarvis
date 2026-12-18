@@ -1,4 +1,4 @@
-@container (min-width: 640px) {
+@container panels (min-width: 640px) {
   .ch {
     display: grid;
     grid-column: 1 / -1;
@@ -25,27 +25,20 @@
   contain: inline-size;
   text-indent: 10px;
   min-width: 0;
-  /* no padding on a header cell: it would count in the column's width */
+  /* the containment keeps the padding out of the column's width: the right air keeps a full label
+     off the next column's edge, where the columns button sits with no gap of its own */
+  padding-right: 10px;
+  /* no left padding on a header cell: the text-indent plays it, so a right-aligned label meets the cells' air */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 600 12px/22px var(--font-ui);
-  letter-spacing: .06em;
   color: var(--ch-fg);
   cursor: grab;
   user-select: none;
   touch-action: none;
   outline: none;
   transition: color var(--t-fast), background-color var(--t-fast);
-}
-.chc:not(.first)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 1px;
-  background: var(--ch-tick);
 }
 .chc::after {
   content: '';
@@ -74,48 +67,38 @@
   outline: var(--focus);
   outline-offset: -1px;
 }
+/* the header of a numeric check column: right like its cells, the padding air on its right (W10) */
+.chc.num {
+  text-indent: 0;
+  text-align: right;
+}
 .chc.dragging {
   cursor: grabbing;
   color: var(--cyan);
   background: var(--cyan-a14);
 }
-.chc.dragging::before {
-  display: none;
-}
-.cb-fade {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 44px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--ch-bg) 60%);
-}
-/* hides the tail of a long last label under the button */
-#panels .cb {
-  position: absolute;
-  right: 2px;
-  top: 1px;
-  width: 30px;
-  height: 20px;
-  padding: 0 9px 0 0;
-  border: 0;
-  z-index: 1;
-  display: flex;
+/* the pinned last track holds the columns button; the hidden count is a chip inside the button, so one control carries both */
+.cb-slot {
+  grid-column: var(--g-cb);
+  display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
-  color: var(--ch-fg);
-  letter-spacing: normal;
-  transition: color var(--t-fast), background-color var(--t-fast);
+  min-width: max-content; /* the slot's floor: the track never shrinks below the button, or the button would overdraw its neighbour */
+  white-space: nowrap;
 }
-/* a fixed slot: a badge never moves anything */
-.cb i {
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 -4px 0 currentColor, 0 4px 0 currentColor;
+#panels .cb {
+  margin: 0;
+  padding: 0 8px;
+  height: 20px; /* the .ch row is 22px tall: the button stays inside it, nothing crosses the header's bottom rule */
+  border: var(--rule);
+  border-radius: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ch-fg);
+  font: 600 12px var(--font-ui);
+  letter-spacing: .04em;
+  transition: color var(--t-fast), background-color var(--t-fast);
 }
 #panels .cb:hover,
 #panels .cb[aria-expanded="true"] {
@@ -125,16 +108,13 @@
 .cb.has {
   color: var(--cyan);
 }
+/* the badge counts the hidden columns some row fills (C4); no such column, no badge */
 .cb b {
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: rgba(79, 216, 255, .2);
-  color: var(--cyan);
-  font: 400 10px/13px var(--font-mono);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--selected);
+  color: var(--text);
+  font: 400 11px/16px var(--font-ui);
 }
 .cb b[hidden] {
   display: none;
@@ -157,7 +137,7 @@
   margin: 0;
   padding: 3px 12px 5px;
   font: 400 11px var(--font-mono);
-  color: var(--cyan-dim);
+  color: var(--label);
 }
 .cpop label {
   display: flex;
@@ -217,8 +197,8 @@
 }
 .cpop .hint {
   margin-left: auto;
-  font: 400 10px var(--font-mono);
-  color: var(--cyan-dim);
+  font: 400 11px var(--font-mono);
+  color: var(--label);
   letter-spacing: 0;
   font-weight: 400;
 }
@@ -246,7 +226,7 @@
   outline-offset: -1px;
 }
 .cpop .rs[aria-disabled="true"] {
-  color: var(--cyan-dim);
+  color: var(--muted);
   cursor: default;
   background: none;
 }

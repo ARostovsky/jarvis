@@ -151,8 +151,8 @@ checks:
   await expect(c('deploy-cost')).toHaveText('$0.50');
   await expect(c('deploy-det')).toHaveText('rolling out');
   await expect(c('deploy-stp')).toHaveText('wave 2');
-  await expect(c('deploy-gone')).toHaveText('—');
-  await expect(c('pods-zone')).toHaveText('—');
+  await expect(c('deploy-gone')).toHaveText('-');
+  await expect(c('pods-zone')).toHaveText('-');
   await expect(c('pods-st')).toHaveText('done');
   await expect(block(page, 'multi').locator('.ch > .chc').evaluateAll((e) => e.map((x) => x.textContent))).resolves.toEqual(expect.arrayContaining(['Image', 'Rollout', 'Spend', 'Note', 'Phase', 'Absent', 'Zone', 'Pods']));
   expect(await block(page, 'multi').evaluate((el) => { const r = el.querySelector('.pn-list')!.getBoundingClientRect(); return [...el.querySelectorAll('[data-ck]')].every((x) => x.getBoundingClientRect().right <= r.right + 1); })).toBe(true);
@@ -194,22 +194,22 @@ test('check cells stay under their headers after a column is dragged and for an 
   // an escalated item: no agent cell, a reason line
   await call('pipeline_advance', { pipeline: 'chk', item: 'c2', verdict: 'failed', agent: agentOf(ws, 'c2') });
   await expect(line(page, 'chk', 'c2').locator('.pa')).toHaveCount(0);
-  await expect(b.locator('.pneed')).toHaveCount(1);
+  await expect(b.locator('.pwhy')).toHaveCount(1);
   await expect(cell(line(page, 'chk', 'c2'), POD)).toHaveText('c2/3');
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
   // a width the user chose may be narrower than the label: dragged live (no reload), then restored from storage
-  const label = (await box(b.locator(`.chc[data-col="${POD}"]`))).width;
+  const label = await b.locator(`.chc[data-col="${POD}"]`).evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().width); }); // the header text, not the cell
   const handle = await box(b.locator(`.pn-cr[data-col="${POD}"]`));
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2); await page.mouse.down();
-  await page.mouse.move(handle.x - (label - 30), handle.y + handle.height / 2, { steps: 8 }); // leaves about 30 px, narrower than the label
+  await page.mouse.move(handle.x - (label - 30), handle.y + handle.height / 2, { steps: 8 }); // asks for about 30 px: the clamp holds the header text plus 20 px
   await expect.poll(() => overhang(page, 'chk', POD)).toBeLessThanOrEqual(1); // while the button is still down: no redraw has run yet
   await page.mouse.up();
-  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())?.width ?? 999).toBeLessThan(Math.min(label, 45));
+  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())?.width ?? 999).toBeGreaterThanOrEqual(label + 19); // a column never goes below its header text plus 20 px
   await expect.poll(() => overhang(page, 'chk', POD)).toBeLessThanOrEqual(1);
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`jarvis.cols.${ws}.pipeline:chk`, JSON.stringify({ [POD]: 30 })]);
   await page.reload(); await open(page, wsName);
-  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())?.width ?? 999).toBeLessThan(Math.min(label, 45));
+  await expect.poll(async () => (await b.locator(`.chc[data-col="${POD}"]`).boundingBox())?.width ?? 999).toBeLessThan(45); // a stored width is applied as stored, narrower than the label
   await expect.poll(() => overhang(page, 'chk', POD)).toBeLessThanOrEqual(1);
   await expect.poll(() => aligned(page, 'chk', 6)).toBe(0);
 });

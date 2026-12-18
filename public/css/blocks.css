@@ -7,7 +7,7 @@
   min-height: 0;
   overflow: hidden;
   border-bottom: var(--rule);
-  container-type: inline-size;
+  container: panels / inline-size;
 }
 #panels[hidden] {
   display: none;
@@ -18,21 +18,38 @@
   display: flex;
   flex-direction: column;
   position: relative;
+  background: var(--surface);
 }
+/* the divider under a zone: five dots at rest invisible, the whole strip lights up on hover and while dragging */
 .pn-grip {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex: none;
+  position: relative;
   height: 6px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
   cursor: ns-resize;
-  z-index: 1;
   touch-action: none;
 }
-/* sits on the list's bottom padding, so it adds no height */
+.pn-grip::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 39px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  background-image: repeating-linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 9px);
+  opacity: 0;
+}
 .pn-grip:hover,
 .pn-grip.dragging {
-  background: linear-gradient(180deg, transparent 2px, var(--cyan) 2px, var(--cyan) 4px, transparent 4px);
+  background: rgba(79, 216, 255, .22);
+  border-top-color: var(--cyan);
+  border-bottom: 1px solid var(--cyan);
+}
+.pn-grip:hover::before,
+.pn-grip.dragging::before {
+  opacity: 1;
 }
 .pn.collapsed .pn-grip {
   display: none;
@@ -57,13 +74,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-right: 8px;
-  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .06));
+  padding-right: 12px; /* symmetric with the toggle's 12px text inset: the last button ends as far from the edge as the title begins */
+  background: var(--surface);
   clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
 }
 #panels button {
   border-left: 0;
-  letter-spacing: normal;
 }
 #panels button:focus-visible,
 #panels a:focus-visible {
@@ -74,14 +90,22 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 4px 8px 4px 12px;
+  padding: 3px 8px 3px 12px;
   text-align: left;
   overflow: hidden;
   color: var(--text);
-  font: 600 14px var(--font-ui);
-  letter-spacing: .08em !important;
+  font: 600 17px var(--font-ui);
+}
+/* the whole header row takes the hover fill, the fold toggle itself stays transparent (M14) */
+.pn-h:hover {
+  background: var(--cyan-a12);
+}
+#panels .pn-tog,
+#panels .pn-tog:hover,
+#panels .pn-tog:focus-visible {
+  background: transparent;
 }
 .pn-tog .chev {
   flex: none;
@@ -99,54 +123,87 @@
 }
 .pn-title {
   flex: none;
+  line-height: 1;
 }
 .pn-sum {
+  flex: 0 1 auto; /* it shrinks after the meta is gone, so the chips ellipsize instead of the toggle's edge cutting them raw */
+  min-width: 0;
+  display: inline-flex;
+  gap: 6px;
+  overflow: hidden;
+}
+.pn-sum-w {
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+/* the section head summary: count chips, colour plus text; a chip with an action is a button-like span (it sits inside the fold toggle) */
+.pn-sum .chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 21px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+/* a tight head shrinks the chips and ellipsizes their text, never a hard cut at the toggle's edge */
+.pn-sum .chip > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 400;
-  letter-spacing: 0;
-  opacity: .75;
 }
-.pn-sep {
-  flex: none;
-  opacity: .5;
-  margin-left: -2px;
+.pn-sum .chip[role='button'] {
+  cursor: pointer;
 }
-.sc-running {
-  color: var(--cyan);
+/* a narrow panel collapses the count chips into one "N issues" chip (C5); the neutral total stays as it is */
+@container panels (max-width: 519px) {
+  .pn-sum:has(> .pn-sum-1) > .pn-sum-w {
+    display: none;
+  }
 }
-.sc-open {
-  color: var(--amber);
-}
-.sc-failed {
-  color: var(--red);
+@container panels (min-width: 520px) {
+  .pn-sum-1 {
+    display: none;
+  }
 }
 .pn-meta {
-  flex: none;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* a tight head cuts the last-check time with an ellipsis, never a hard mid-word clip */
+  text-overflow: ellipsis;
   font: 400 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
-  opacity: .75;
+  color: var(--muted);
   white-space: nowrap;
 }
-.pn.stale .pn-meta,
-.pn.stale .pn-sum {
+.pn.stale .pn-meta {
   color: var(--amber);
-  opacity: 1;
+}
+/* a short head gives the meta's room to the title and the chips */
+@container (max-width: 519px) {
+  .pn-meta {
+    display: none;
+  }
 }
 .pn-btn,
 .pn-note button {
   border: var(--rule) !important;
-  font-size: 11px;
-  letter-spacing: .1em !important;
+  font: 600 11.5px var(--font-ui);
+  letter-spacing: .08em;
 }
 .pn-btn {
   flex: none;
-  padding: 1px 8px;
+  height: 24px;
+  min-height: var(--ctl-min);
+  padding: 0 8px;
+  border-radius: 2px;
   text-transform: uppercase;
-  line-height: 16px;
+}
+.pn-btn[aria-pressed='true'] {
+  background: rgba(79, 216, 255, .18);
+  color: var(--cyan);
+  border-color: var(--cyan) !important;
 }
 /* controls of a pipeline panel: Resume is the next action (cyan outline); the pool stepper is one bordered control as high as .pn-btn */
 .pn-btn.pri {
@@ -162,11 +219,15 @@
 .pn-step-b:disabled:hover {
   background: transparent;
 }
+/* the Jobs runner filter sits between the chips and the controls; the first control after it keeps its gap */
+.pn-h .jf + .pn-btn {
+  margin-left: 8px;
+}
 .pn-step {
   flex: none;
   display: inline-flex;
   align-items: stretch;
-  height: 20px;
+  height: calc(var(--stepper-h) + 2px); /* the 1px frame adds to the 28px stepper buttons */
   border: var(--rule);
   font-size: 11px;
 }
@@ -185,12 +246,9 @@
   align-items: center;
   padding: 0 7px;
   color: var(--label);
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  border-right: var(--rule);
 }
 #panels .pn-step-b {
-  width: 20px;
+  width: var(--stepper-h);
   padding: 0;
   border: 0;
   color: var(--text);
@@ -254,12 +312,14 @@
   width: 10px;
   margin-left: -5px;
   cursor: col-resize;
-  z-index: 1;
+  z-index: 3;
   touch-action: none;
   outline: none;
 }
-/* under the sticky header row (z-index 2: the handles of empty columns stack in a few pixels, and over the header they would cover the labels), so a handle works on the rows only; a column's right edge, wide layout only: invisible at rest, the 10px strip is the hit area */
-@container (min-width: 640px) {
+/* above the sticky header row (z-index 2) so the at-rest marker (bounded to the header height) paints
+   over its background; the 10px strip over the header covers only the labels' right air, never their
+   text (10px indent and padding); a column's right edge, wide layout only: invisible at rest, the 10px strip is the hit area */
+@container panels (min-width: 640px) {
   .pn-cr {
     display: block;
   }
@@ -267,6 +327,26 @@
     display: none;
   }
 }
+/* a resize line shows on header hover, handle hover, focus and drag (W9); at rest a short marker inside
+   the header row says the edges are draggable, or the handles read as decoration at best; --cr-top
+   (set per handle) is where the header row sits in the wrap, so the marker never crosses a pause
+   note row above the list or the table body */
+.pn-cr::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: var(--cr-top, 0);
+  width: 2px;
+  height: 22px;
+  background: var(--cyan);
+  opacity: .3;
+}
+/* the header row scrolled above the wrap (a scrolling header, not a sticky one): the wrap does not
+   clip, so the marker hides instead of painting over the panels above */
+.pn-cr.off::after {
+  display: none;
+}
+.pn-wrap:has(.ch:hover) .pn-cr,
 .pn-cr:hover,
 .pn-cr:focus-visible,
 .pn-cr.dragging {
@@ -278,7 +358,7 @@
 .ch {
   display: none;
 }
-/* column header row: first row of a grid list, wide layout only; its cells add no width (contain), so an empty column stays 0 wide; the columns button and its fade are absolute, not grid tracks */
+/* column header row: first row of a grid list, wide layout only; its cells add no width (contain); the columns button sits in the pinned last track */
 .pn:not(.collapsed) {
   min-height: 29px;
 }
@@ -295,7 +375,29 @@
   scrollbar-gutter: stable;
   overscroll-behavior: auto;
 }
-/* the gutter is always reserved, so a scrollbar appearing when the panel is dragged below its content does not shrink the width and shift the columns; the wheel scrolls this body only; max-height keeps a dragged height inside a squeezed panel */
+/* the gutter is always reserved, so a scrollbar appearing when a zone holds more rows than it shows does not shrink the width and shift the columns; the wheel scrolls this body only; max-height keeps a dragged height inside a squeezed panel */
+.pn-wrap.more::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 24px;
+  background: linear-gradient(transparent, var(--surface));
+  pointer-events: none;
+}
+/* the fade at the bottom of a zone, only while more rows are below the fold */
+.pn-tip {
+  position: fixed;
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 2px;
+  background: #e8f8ff;
+  color: #03121a;
+  font: 600 15px var(--font-ui);
+  pointer-events: none;
+}
+/* the row count beside the pointer while a divider is dragged */
 .pn.collapsed .pn-body {
   visibility: hidden;
   overflow: hidden;
@@ -306,7 +408,13 @@
   padding: 4px 12px;
   font-size: 13px;
   color: var(--amber);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* the pipeline's pause note sits at the items' text x: the list inset, the row's padding and the cell's air (both layouts add up to 35px) */
+.pn[data-kind='pipeline'] .pn-note {
+  padding-left: 35px;
 }
 .pn-note button {
   margin-left: 8px;

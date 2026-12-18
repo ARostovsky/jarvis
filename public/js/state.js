@@ -1,5 +1,6 @@
 export const ARBITER = 'arbiter', R = 300; // internal id, shown as Jarvis
 export const wsRunnerSources = new Map(); // workspace id -> its runner source allow-list (empty or unset = all approved)
+export const wsMetricCollectors = new Map(); // workspace id -> its metric collector allow-list (empty or unset = all approved)
 export const wsProject = new Map(); // workspace id -> project folder
 export const wsNames = new Map(); // workspace id -> name, for messages between workspaces
 export const wsConn = new Map(); // workspace id -> its own connection id (none = the default)

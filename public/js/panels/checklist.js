@@ -2,9 +2,13 @@ import { h } from '../util/dom.js';
 
 export const checklist = {
   rank: 20,
+  rowSel: '.ci',
   summary(data) {
     const it = Array.isArray(data?.items) ? data.items : [], open = it.filter((i) => i.kind !== 'done'), you = open.filter((i) => i.you).length;
-    return open.length ? `${open.length} open${you ? ` · ${you} for you` : ''}` : `all done (${it.length})`;
+    if (!open.length) return [it.length ? { n: it.length, word: it.length === 1 ? 'item' : 'items', sev: 'n' } : { n: 0, word: '0 items', sev: 'n' }]; // zero items still says its count: the chip text keeps the 0 (sumChips drops a count of 0)
+    const parts = [{ n: open.length, word: 'open', sev: 'n' }];
+    if (you) parts.unshift({ n: you, word: 'for you', sev: 'warn' });
+    return parts;
   },
   collapsed: (data) => !(Array.isArray(data?.items) ? data.items : []).some((i) => i.kind !== 'done'),
   render(el, data) {

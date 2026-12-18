@@ -10,6 +10,9 @@ import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../s
 import { getCollectorConfig, resolveCollectorConfig, setCollectorConfig } from '../../src/metric-collectors/metric-collectors-config.ts';
 import { testCollectorConfig } from '../../e2e/runners-config-file.ts';
 
+// The settings module writes $XDG_DATA_HOME/jarvis/metric-collector-settings.json: keep this test away from the real data dir.
+process.env.XDG_DATA_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-coll-settings-')));
+
 // The metric collectors config of these tests: on, with the low limits of the test config (minPollS 1).
 const cfgDir = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-collectors-test-')));
 setCollectorConfig(resolveCollectorConfig(testCollectorConfig(join(cfgDir, 'src')), []));
@@ -459,4 +462,28 @@ test('at most limits.maxConcurrent collector programs run at the same time', asy
     assert.deepEqual([f.runs(), lines.length], [3, 6]);
     assert.ok(lines.every((l, i) => l === (i % 2 === 0 ? 'run' : 'done')), lines.join(','));
   } finally { setCollectorConfig(on); }
+});
+
+test('the show mode override and the fail time are published; a collector turned off everywhere leaves the views (C10)', async () => {
+  const { setShowMode, setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a', ['m1']);
+  s.m.start(); await hub.tick();
+  f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 1 }, { id: 'hid', label: 'Hid', value: 2, always: true }] });
+  f.clock.add(60_000); await hub.tick();
+  let v = one(s.m);
+  assert.deepEqual(v.metrics.map((m) => [m.id, m.always, m.default]), [['up', undefined, undefined], ['hid', true, undefined]]);
+  setShowMode('m1', { up: 'always', hid: 'off' }); // the user's override beats the collector's own words
+  v = one(s.m);
+  assert.deepEqual(v.metrics.map((m) => [m.id, m.always, m.default]), [['up', true, undefined], ['hid', false, false]]);
+  setShowMode('m1', { up: 'default', hid: 'default' });
+  v = one(s.m);
+  assert.deepEqual(v.metrics.map((m) => [m.id, m.always, m.default]), [['up', undefined, undefined], ['hid', true, undefined]]);
+  f.ctl({ mode: 'exit' }); f.clock.add(60_000); await hub.tick();
+  v = one(s.m);
+  assert.equal(v.state, 'failed');
+  assert.equal(typeof v.failAt, 'number'); // M6: the time of the failing poll is published next to the error
+  setGlobalEnabled('m1', false); // disabled everywhere: the workspace list is unchanged, the views drop the collector (C10)
+  assert.deepEqual(s.m.views(), []);
+  setGlobalEnabled('m1', true); // checked live: nothing was lost, the state is back at once
+  assert.equal(one(s.m).state, 'failed');
 });

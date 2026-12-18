@@ -1,6 +1,5 @@
 import { post } from '../api.js';
-import { colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopClose, cpopSync } from './columns.js';
-import { mpop, mpopClose } from './metrics-filter.js';
+import { cdClean, colResize, colsFor, colsApply, colsDef, colsEmpty, colsHidden, colsLoad, colsSaved, colsTouched, cpop, cpopClose, cpopSync } from './columns.js';
 import { panelHidden, panelUiKey, pdrag, setPanelUi } from './jobrows.js';
 import { PANEL_KINDS } from './kinds.js';
 import { pipelinesTick } from '../pipelines-dialog.js';
@@ -9,37 +8,172 @@ import { $, h, loadJson } from '../util/dom.js';
 import { fmtTs } from '../util/time.js';
 import { ui } from '../ui.js';
 
-const UNKNOWN_KIND = { rank: 90, summary: () => '', render: (el) => el.append(h('div', 'pn-note', 'This Jarvis version cannot show this panel')) };
+const UNKNOWN_KIND = { rank: 90, summary: () => [], render: (el) => el.append(h('div', 'pn-note', 'This Jarvis version cannot show this panel')) };
 const kindOf = (p) => PANEL_KINDS[p.panel.kind] ?? UNKNOWN_KIND;
 const statusSig = (s) => s && [s.ok, s.error, s.at && fmtTs(s.at), s.detail?.map?.((d) => [d.source, d.ok, d.error, d.errorKind, d.at && fmtTs(d.at)])];
 
-// Counts in colour as in the mockup: running and open counts, and the whole failed or stale part. The text stays the plain summary.
-function sumParts(sum) {
-  return sum.split(' · ').flatMap((t, i) => {
-    const m = /^(\d+)( running| failed| open| stale)(.*)$/.exec(t), n = m?.[2].trim();
-    return [i ? ' · ' : null, t === 'paused' ? h('span', 'sc-open', t) : !m ? t : n === 'failed' || n === 'stale' ? h('span', `sc-${n}`, t) : [h('span', `sc-${n}`, m[1]), m[2] + m[3]]].flat();
-  });
+// The section head summary as count chips: kind.summary() returns [{n, word, sev, act?}] (sev: crit, warn, ok, n), at most three chips ordered crit, warn, ok, n; the rest folds into one "+N" chip. The full text goes into the title. A kind with sumKeepOrder keeps the order its summary() returns (the pipeline: "N needs you" first, whatever the severity) and may show more chips (sumMax). A kind with sumFit has no count cap: every chip renders, and fitSum folds the tail by the measured row width once the section is placed. A part with `act` renders its chip as a button-like span (the chips sit inside the fold toggle, so a nested button is out) that runs the action instead of the fold. A kind with sumNarrow also gets one "N issues" chip that replaces the count chips below a 520px container (C5).
+const SEV = { crit: 0, warn: 1, ok: 2, n: 3 };
+function sumChips(parts, kind) {
+  if (!parts?.length) return null;
+  const ordered = kind?.sumKeepOrder ? parts : [...parts].sort((a, b) => SEV[a.sev] - SEV[b.sev]), text = (p) => (p.n ? `${p.n} ${p.word}` : p.word);
+  const box = h('span', 'pn-sum');
+  box.title = ordered.map(text).join(', ');
+  const asBtn = (el, act) => {
+    el.setAttribute('role', 'button'); el.tabIndex = 0;
+    el.onclick = (ev) => { ev.stopPropagation(); act(); };
+    el.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); act(); } };
+  };
+<<<<<<< /tmp/xm.ours
+  const chips = ordered.map((p) => { const c = h('span', `chip ${p.sev}`, text(p)); if (p.act) asBtn(c, p.act); return c; });
+=======
+  // The chip text sits in its own span, so a tight head can shrink the chip and ellipsize the text
+  // instead of cutting it mid-glyph at the toggle's edge (the full text stays in the title).
+  const ct = (t) => h('span', '', t);
+  const chips = ordered.map((p) => { const c = h('span', `chip ${p.sev}`, ct(text(p))); if (p.act) asBtn(c, p.act); if (p.title) c.title = p.title; return c; });
+>>>>>>> /tmp/xm.theirs
+  let row;
+  if (kind?.sumFit) {
+    row = chips; // every chip renders; fitSum folds the tail into "+N" once the row is placed and its width measurable
+    box._chips = chips;
+  } else {
+    const max = kind?.sumMax ?? 3;
+    row = chips.length > max ? [...chips.slice(0, max), h('span', 'chip more', ct(`+${chips.length - max}`))] : chips;
+  }
+  box.append(h('span', 'pn-sum-w', ...row));
+  if (kind?.sumNarrow) {
+    const bad = ordered.filter((p) => p.sev === 'crit' || p.sev === 'warn'), withAct = bad.find((p) => p.act);
+    if (bad.length) {
+      const n = bad.reduce((a, p) => a + (p.n || 0), 0), one = h('span', `chip pn-sum-1 ${ordered.some((p) => p.sev === 'crit') ? 'crit' : 'warn'}`, ct(`${n} ${n === 1 ? 'issue' : 'issues'}`));
+      one.title = box.title;
+      if (withAct?.act) asBtn(one, withAct.act);
+      box.append(one);
+    }
+  }
+  return box;
 }
-// Drag the bottom edge to set the body height (one row .. 60% of the window); double-click returns to content height. Kept per panel with the other panel prefs.
+// The width-driven fold of a sumFit kind (the pipeline): every summary chip shows while the head row has room; the tail folds into one "+N" chip whose title holds the folded text. Runs after the section is placed and on every resize, because chip widths only exist in the laid-out tree. Cutting at the row edge is enough: the worst case is one "+N" chip, and the row clips (overflow: hidden) what still does not fit.
+function fitSum(p) {
+  const box = p.head?.querySelector('.pn-sum');
+  if (!box?._chips || !box.isConnected) return;
+  const tog = box.parentElement, cs = getComputedStyle(tog);
+  const avail = tog.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (box.previousElementSibling?.getBoundingClientRect().width ?? 0) - 8; // the room right of the title in the fold toggle
+  const w = box.querySelector('.pn-sum-w'), chips = box._chips;
+  const put = (n) => w.replaceChildren(...chips.slice(0, n), ...(n < chips.length ? [Object.assign(h('span', 'chip more', `+${chips.length - n}`), { title: chips.slice(n).map((c) => c.textContent).join(', ') })] : []));
+  let n = chips.length;
+  put(n);
+  while (w.getBoundingClientRect().width > avail && n > 0) { n--; put(n); }
+}
+// ---- zones: every expanded section is a zone with its own scroll area, and zone heights snap to whole rows ----
+
+// The snap rows of a zone: bottom offsets of the kind's rows in content coordinates from the body top. Tiles of one grid row share a bottom, so they collapse into one offset.
+function rowCands(kind, body) {
+  const sel = typeof kind.rowSel === 'function' ? kind.rowSel(body) : kind.rowSel;
+  if (!sel) return [];
+  const bt = body.getBoundingClientRect().top, st = body.scrollTop;
+  return [...new Set([...body.querySelectorAll(sel)].map((r) => { const b = r.getBoundingClientRect(); return b.height > 0 ? Math.round(b.bottom - bt + st) : 0; }))].filter((y) => y > 0).sort((a, b) => a - b);
+}
+// Whole rows only: the greatest row bottom at or below px, never less than the first row. Above the last row the height is free: the extra room sits below the content, no row is cut.
+function snapPx(cands, px) {
+  if (!cands.length || px >= cands[cands.length - 1]) return Math.round(px);
+  const below = cands.filter((y) => y <= px);
+  return below.length ? below[below.length - 1] : cands[0];
+}
+const snapH = (kind, body, px) => snapPx(rowCands(kind, body), px);
+// The height of a zone body: a stored height (snapped) wins, else the content up to the kind's row maximum (snapped when it caps).
+function zoneH(p, ui, cands) {
+  const kind = kindOf(p);
+  if (ui.h) return `${snapPx(cands, ui.h)}px`;
+  const cap = typeof kind.zoneRows === 'function' ? kind.zoneRows(p.body, cands) : kind.zoneRows && cands.length > kind.zoneRows ? cands[kind.zoneRows - 1] : null;
+  return cap == null ? '' : `${cap}px`;
+}
+// The fade at the bottom of a zone shows only while more rows are below the fold.
+function fadeSync(p) {
+  const b = p.body;
+  b.parentElement.classList.toggle('more', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
+}
+// The stack cap leaves the log its room; what does not fit shrinks the bottom-most zone first, never below two rows.
+const stackCap = (stack) => Math.max(150, stack.parentElement.clientHeight - 380); // the CSS max-height of #panels: calc(100% - 380px)
+function fitZones() {
+  const stack = $('panels');
+  if (!stack || stack.hidden || stack.querySelector('.dragging')) return;
+  const cap = stackCap(stack), zones = [];
+  let total = 0;
+  for (const el of stack.children) {
+    const p = panelMap.get(el.dataset.panel);
+    if (!p) continue;
+    fitSum(p);
+    const head = p.head.getBoundingClientRect().height;
+    if (el.classList.contains('collapsed')) { total += head; continue; }
+    const want = p.body.style.height ? parseFloat(p.body.style.height) : p.body.scrollHeight; // scrollHeight: the natural content, whatever a squeeze did to the box
+    total += head + want + 6; // 6: the divider below the zone
+    zones.push({ p, want });
+  }
+  let deficit = total - cap;
+  for (let i = zones.length - 1; i >= 0 && deficit > 0; i--) {
+    const z = zones[i], cands = rowCands(kindOf(z.p), z.p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
+    const h = Math.max(min, snapPx(cands, z.want - deficit));
+    if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; fadeSync(z.p); }
+  }
+}
+// The window or the panel resized and rows rewrapped: every zone height is computed again.
+function refitZones() {
+  const stack = $('panels');
+  if (!stack || stack.hidden || stack.querySelector('.dragging')) return;
+  const all = loadJson(panelUiKey());
+  for (const el of stack.children) {
+    const p = panelMap.get(el.dataset.panel);
+    if (!p || el.classList.contains('collapsed')) continue;
+    p.body.style.height = zoneH(p, all[p.panel.panelId] ?? {}, rowCands(kindOf(p), p.body));
+    fadeSync(p);
+  }
+  fitZones();
+}
+new ResizeObserver(refitZones).observe($('panels'));
+// Drag the divider under a zone to set its height in whole rows; a tooltip counts the rows; double-click returns to the auto height. Kept per panel with the other panel prefs. The drag is capped at the dock room (the stack cap minus the other zones): a zone never takes the log's 380px and never squeezes a neighbour out of sight, so the stored height always fits and no later redraw or data refresh snaps it back. The chat's scroll position is held for the whole drag: the box resizes under it, the view does not move.
 function gripBody(p) {
   const id = () => p.panel.panelId;
   p.grip.addEventListener('pointerdown', (ev) => {
     if (ev.button) return;
     ev.preventDefault();
-    const h0 = p.body.getBoundingClientRect().height, y0 = ev.clientY, lo = p.body.querySelector('li:not(.ch)')?.offsetHeight ?? 32;
-    let h = h0;
+    document.querySelectorAll('.pn-tip').forEach((e) => e.remove()); // a tip from an earlier drag must not linger over this one
+    const kind = kindOf(p), h0 = p.body.getBoundingClientRect().height, y0 = ev.clientY, st = $('panels');
+    const chrome = p.el.getBoundingClientRect().height - h0; // the head, the grip and the borders around the body
+    const log = $('log'), top0 = log.scrollTop;
+    let ht = h0;
     p.grip.setPointerCapture(ev.pointerId);
     p.grip.classList.add('dragging'); p.el.classList.add('dragging');
-    const move = (e) => { h = Math.round(Math.max(h0 + e.clientY - y0, lo)); p.body.style.height = `${h}px`; const st = $('panels'), ex = st.scrollHeight - st.clientHeight; if (ex > 0) { h = Math.max(h - ex, lo); p.body.style.height = `${h}px`; } };
+    const tip = h('div', 'pn-tip'); document.body.append(tip);
+    const move = (e) => {
+      ht = snapH(kind, p.body, h0 + e.clientY - y0);
+      const room = stackCap(st) - chrome - [...st.children].filter((el) => el !== p.el).reduce((a, el) => a + el.getBoundingClientRect().height, 0) - 1; // what the cap holds besides this zone: the log keeps its room
+      if (ht > room) {
+        const cands = rowCands(kind, p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
+        ht = Math.max(room, min); // the drag stops at the dock edge, never below the two-row floor
+      }
+      p.body.style.height = `${ht}px`;
+      fadeSync(p);
+      log.scrollTop = top0; // the chat box resizes with the dock: its view stays where it was
+      const n = rowCands(kind, p.body).filter((y) => y <= ht + 1).length; // the rows this zone really shows at the height it really has
+      tip.textContent = n === 1 ? '1 row' : `${n} rows`;
+      tip.style.left = `${Math.min(e.clientX + 14, innerWidth - 70)}px`;
+      tip.style.top = `${e.clientY - 30}px`;
+    };
     p.grip.addEventListener('pointermove', move);
-    const end = () => { p.grip.removeEventListener('pointermove', move); p.grip.removeEventListener('pointerup', end); p.grip.removeEventListener('lostpointercapture', end); p.grip.classList.remove('dragging'); p.el.classList.remove('dragging'); h = Math.round(p.body.getBoundingClientRect().height); setPanelUi(id(), { h }); p.sig = ''; };
+    const end = () => {
+      p.grip.removeEventListener('pointermove', move); p.grip.removeEventListener('pointerup', end); p.grip.removeEventListener('lostpointercapture', end);
+      p.grip.classList.remove('dragging'); p.el.classList.remove('dragging'); tip.remove();
+      setPanelUi(id(), { h: Math.round(p.body.getBoundingClientRect().height) });
+      p.sig = ''; renderPanels();
+      log.scrollTop = top0; // the rerender refits the stack: the chat view still does not move
+    };
     p.grip.addEventListener('pointerup', end); p.grip.addEventListener('lostpointercapture', end);
   });
-  p.grip.addEventListener('dblclick', () => { setPanelUi(id(), { h: undefined }); p.sig = ''; p.body.style.height = ''; });
+  p.grip.addEventListener('dblclick', () => { setPanelUi(id(), { h: undefined }); p.sig = ''; p.body.style.height = ''; renderPanels(); });
 }
 function updateBlock(p, ui) {
   const { panelId, title, data } = p.panel, kind = kindOf(p), status = panelStatus.get(panelId);
-  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data), cid = kind.colsId?.(data, ui, panelId) ?? panelId; // cid: the key of the column state (per runner source for Jobs)
+  const collapsed = ui.collapsed ?? kind.collapsed?.(data, status) ?? false, cols = colsFor(p.panel.kind, data), cid = kind.colsId?.(data, ui, panelId) ?? panelId; // cid: the key of the column state (one per workspace for Jobs)
   const sig = JSON.stringify([p.panel, statusSig(status), ui, cid, colsLoad(cid), colsSaved(cid), [...colsHidden(cols, cid)], collapsed, replaying, runnerSrcList.map((x) => [x.name, x.status]), kind.deps?.(data, panelId)]);
   if (sig === p.sig) return;
   p.sig = sig;
@@ -47,11 +181,11 @@ function updateBlock(p, ui) {
     p.el = h('section', 'pn'); p.el.dataset.panel = panelId; p.el.dataset.kind = p.panel.kind;
     p.head = h('div', 'pn-h'); p.body = h('div', 'pn-body'); p.body.id = `pnb-${panelId}`;
     p.body.setAttribute('role', 'region');
-    p.grip = h('div', 'pn-grip'); p.grip.title = 'Drag to resize · double-click to reset';
+    p.grip = h('div', 'pn-grip'); p.grip.setAttribute('role', 'separator'); p.grip.setAttribute('aria-orientation', 'horizontal'); p.grip.title = 'Drag to resize, double-click to reset';
     const wrap = h('div', 'pn-wrap', p.body);
     p.el.append(p.head, wrap, p.grip);
     gripBody(p);
-    p.body.addEventListener('scroll', () => p.body.classList.toggle('scrolled', p.body.scrollTop > 0), { passive: true }); // a soft shadow under the sticky column header
+    p.body.addEventListener('scroll', () => { p.body.classList.toggle('scrolled', p.body.scrollTop > 0); fadeSync(p); p.body.parentNode.place?.(); }, { passive: true }); // a soft shadow under the sticky column header, the bottom fade, and the handle markers follow the header row
   }
   const ck = cols.map((c) => c.key).join(' '); // the resize handles follow the columns (they change with the pipeline spec)
   if (p.colKeys !== `${ck}|${cid}` && !p.body.parentElement.querySelector('.pn-cr.dragging')) {
@@ -60,7 +194,6 @@ function updateBlock(p, ui) {
     p.colKeys = `${ck}|${cid}`;
   }
   if (!p.el.classList.contains('dragging') && !p.body.parentElement.querySelector('.pn-cr.dragging')) { // a re-render mid-drag must not overwrite the unsaved size
-    p.body.style.height = ui.h ? `${ui.h}px` : '';
     colsApply(p.body, cols, colsLoad(cid), cid);
   }
   const fk = p.el.contains(document.activeElement) ? document.activeElement.dataset?.fk : null, top = p.body.scrollTop;
@@ -70,24 +203,31 @@ function updateBlock(p, ui) {
   p.body.setAttribute('aria-label', title);
   const act = (action, args) => post('/panels/action', { panelId, action, ...args });
   const ctx = { panelId, colsId: cid, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => { p.sig = ''; renderPanels(); } };
-  const sum = kind.summary(data, status), meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', ...(kind.open ? [] : [h('i', 'chev')]), h('span', 'pn-title', title), sum && h('span', 'pn-sep', '·'), h('span', 'pn-sum', ...sumParts(sum)), !collapsed && meta && h('span', 'pn-meta', meta));
-  tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = kind.tip?.(data, sum) ?? sum;
+  const parts = kind.summary(data, status) ?? [], sumText = parts.map((x) => (x.n ? `${x.n} ${x.word}` : x.word)).join(', ');
+  const meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', h('i', 'chev'), h('span', 'pn-title', title), sumChips(parts, kind), !collapsed && meta && h('span', 'pn-meta', meta));
+  tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = kind.tip?.(data, sumText) ?? sumText;
   const fold = () => { setPanelUi(panelId, { collapsed: !collapsed }); ctx.rerender(); };
   tog.setAttribute('aria-expanded', String(!collapsed)); tog.setAttribute('aria-controls', p.body.id);
   tog.onclick = fold;
   p.head.replaceChildren(tog, ...(kind.buttons?.(data, status, act, ctx) ?? []));
+  cdClean(p.body.parentElement, cid); // a drop line a column drag left behind never survives a redraw
   p.body.replaceChildren();
   kind.render(p.body, data, status, act, ctx);
-  if (p.panel.kind === 'pipeline') { // a new pipeline view starts with its empty columns unchecked; an explicit choice (even all checked) keeps the saved list
-    const cs = cols, def = colsTouched(cid) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.body, c)).map((c) => c.key);
+  p.measure = ctx.measure ?? p.body; // a kind may render a detached list to measure against (Jobs under a runner filter)
+  p.grip.setAttribute('aria-label', `Resize ${title}`);
+  if (!p.el.classList.contains('dragging') && !p.body.parentElement.querySelector('.pn-cr.dragging')) { // a re-render mid-drag must not overwrite the unsaved size
+    p.body.style.height = zoneH(p, ui, rowCands(kind, p.body));
+    fadeSync(p);
+  }
+  if (cols.length) { // a column nobody fills starts hidden; an explicit choice in the picker (even all checked) keeps the saved list
+    const cs = cols, def = colsTouched(cid) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.measure, c)).map((c) => c.key);
     if (def.join() !== [...(colsDef.get(cid) ?? [])].join()) { colsDef.set(cid, new Set(def)); ctx.rerender(); } // shortcut: one redraw; the cells stay in the DOM when hidden, so the second pass finds the same set
   }
-  p.body.style.setProperty('--cnt', `${Math.max(0, ...[...p.body.querySelectorAll('.cnt')].map((c) => c.textContent.length))}ch`); // every counter is as wide as the longest one in the panel: the bars end at one x
   p.body.scrollTop = top;
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();
   if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another runner source tab: the popover shows the old one
   pipelinesTick(); // an open Pipelines dialog follows the panel data
-  kind.after?.(p);
+  p.after = true; // kind.after runs from renderPanels, once the section is placed: on the first render the tree is detached here and cannot be measured
   p.body.parentNode.place?.();
 }
 // Shown only with the arbiter selected and at least one panel not hidden by hand.
@@ -99,8 +239,9 @@ export function renderPanels() {
   if (pdrag) return;
   for (const p of vis) updateBlock(p, all[p.panel.panelId] ?? {});
   [...box.children].filter((c) => !vis.some((p) => p.el === c)).forEach((c) => c.remove());
-  if (mpop.id && !vis.some((p) => p.panel.panelId === mpop.id)) mpopClose(false); // its panel was removed or hidden
   vis.forEach((p, i) => { if (box.children[i] !== p.el) box.insertBefore(p.el, box.children[i] ?? null); });
+  fitZones(); // after placement: a section created this pass has its real height, or it would count as 0
+  for (const p of vis) if (p.after) { p.after = false; kindOf(p).after?.(p); fitSum(p); } // the tree is attached: measurements see real sizes
 }
 let panelTimer = 0; // replay delivers many events at once: render after the burst
 export const schedulePanels = () => { if (!panelTimer) panelTimer = setTimeout(() => { panelTimer = 0; renderPanels(); }, 0); };

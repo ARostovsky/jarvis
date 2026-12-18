@@ -2,7 +2,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formats } from '../formats.ts';
-import { effectiveQueueTickS, queueTickOverride } from './runner-settings.ts';
+import { effectiveQueueTickS, globalEnabledOf, keepLogsOf, pollSOverrideOf, queueTickOverride } from './runner-settings.ts';
 import { checkScreenshot, hashFolder, limits, NAME_RE, type Registry, type SourceManifest } from './runner-sources.ts';
 
 export const HASH_RE = /^[0-9a-f]{64}$/;
@@ -13,13 +13,14 @@ export function runnerSourceList(reg: Registry) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
     name: i.name, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
-    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, mode: i.manifest?.mode, restartPolicy: i.manifest?.restartPolicy, maxIds: i.manifest?.maxIds, queueTickS: i.manifest && effectiveQueueTickS(i.name, i.manifest.queueTickS), queueTickOverride: (i.manifest && queueTickOverride(i.name)) ?? null, needs: i.manifest?.needs ?? [], idPattern: i.manifest?.idPattern, canCancel: !!i.manifest?.cancel, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
+    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, mode: i.manifest?.mode, restartPolicy: i.manifest?.restartPolicy, maxIds: i.manifest?.maxIds, queueTickS: i.manifest && effectiveQueueTickS(i.name, i.manifest.queueTickS), queueTickOverride: (i.manifest && queueTickOverride(i.name)) ?? null, pollSOverride: (i.manifest && pollSOverrideOf(i.name)) ?? null, pollSEffective: i.manifest ? pollSOverrideOf(i.name) ?? i.manifest.pollS : null, keepLogs: keepLogsOf(i.name), globalEnabled: globalEnabledOf(i.name), needs: i.manifest?.needs ?? [], idPattern: i.manifest?.idPattern, canCancel: !!i.manifest?.cancel, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
   }));
 }
 
 // The approved sources a workspace may use (`allowed` unset = all approved): what list_runner_sources and list_metric_collectors show.
-export const usableSources = <P extends { name: string; status: string }>(list: P[], allowed?: string[]): P[] =>
-  list.filter((p) => p.status === 'approved' && (!allowed || allowed.includes(p.name)));
+// `active` is the runner "Disabled everywhere" gate: only the runner callers pass it, the collectors get their own flag in a later phase.
+export const usableSources = <P extends { name: string; status: string }>(list: P[], allowed?: string[], active: (name: string) => boolean = () => true): P[] =>
+  list.filter((p) => p.status === 'approved' && active(p.name) && (!allowed || allowed.includes(p.name)));
 
 // Texts for the card: the staged copy of that hash, or the installed folder when it has exactly that hash. 409 when neither matches.
 // At most 400 lines and 64 KB per file; `truncated` says so. A file with a NUL byte is not shown.

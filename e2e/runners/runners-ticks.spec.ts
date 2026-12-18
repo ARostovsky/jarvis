@@ -1,4 +1,4 @@
-// Editable ticks: the queue tick of a runner type (server-wide) and the tick of one runner, through the endpoints the Runners dialog uses.
+// Editable ticks: the queue tick of a runner type (server-wide) and the tick of one runner, through the endpoints behind the Runners dialog (the dialog itself is covered by runners-dialog.spec.ts).
 import { test, expect, post, patch, callTool, jobsWorkspace, archivePolling, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
@@ -51,35 +51,4 @@ test('runner tick: listed with its shape, set, reset, refused for bad values and
   expect((await set(null)).status()).toBe(204);
   expect((await runners(page, p.ws))[0]).toMatchObject({ pollS: 5, pollSOverride: null, pid: row.pid });
   expect((await post(page, '/api/runners', { ws: p.ws, runnerId: row.runnerId, pollS: 5 })).status()).toBe(404); // PATCH only
-});
-
-test('Runners dialog: queue tick and runner tick fields save, show again on reopen, empty + Save resets, errors toast', async ({ page }) => {
-  const p = await jobsWorkspace(page, { pollS: 5 });
-  await callTool(page, p.ws, 'watch_runners', { source: p.name, ids: ['t1'] });
-  await expect.poll(async () => (await runners(page, p.ws)).length).toBe(1);
-  await page.goto('/');
-  await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
-  const open = () => page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, p.ws);
-  await open();
-  const q = page.locator(`#runnerList > div`, { hasText: p.name }).locator('input[data-tick]');
-  await q.fill('2.5');
-  await page.locator(`#runnerList button[data-tick-save="q:${p.name}"]`).click();
-  await expect.poll(async () => (await typeInfo(page, p.name)).queueTickOverride).toBe(2.5);
-  const line = page.locator('#runnerList .runner-line');
-  await expect(line).toHaveCount(1);
-  await expect(line).toContainText('t1');
-  await line.locator('input[data-tick]').fill('9');
-  await line.locator('button[data-tick-save]').click();
-  await expect.poll(async () => (await runners(page, p.ws))[0].pollSOverride).toBe(9);
-  await page.locator('#runners .dlg-x').click();
-  await open();
-  await expect(page.locator(`#runnerList > div`, { hasText: p.name }).locator('input[data-tick]')).toHaveValue('2.5');
-  await expect(page.locator('#runnerList .runner-line input[data-tick]')).toHaveValue('9');
-  await page.locator('#runnerList .runner-line input[data-tick]').fill('');
-  await page.locator('#runnerList .runner-line button[data-tick-save]').click();
-  await expect.poll(async () => (await runners(page, p.ws))[0].pollSOverride).toBe(null);
-  await page.locator(`#runnerList > div`, { hasText: p.name }).locator('input[data-tick]').fill('0');
-  await page.locator(`#runnerList button[data-tick-save="q:${p.name}"]`).click();
-  await expect(page.locator('#toastText')).toContainText('queueTickS');
-  await patch(page, '/api/runner-sources/settings', { name: p.name, queueTickS: null });
 });

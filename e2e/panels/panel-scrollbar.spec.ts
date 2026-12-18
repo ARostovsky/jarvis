@@ -57,6 +57,45 @@ test('a scrollbar appearing in the Jobs panel when it is dragged below its conte
   await crossesContentHeight(page, 'jobs');
 });
 
+// The at-rest markers of the column handles: their top is the header row's place in the wrap, and a
+// header scrolled out of the wrap (the Jobs and pipeline headers are not sticky) hides them, because
+// the wrap does not clip and they would paint over the panels above (thin cyan bars over the tiles).
+const markersOf = (page: Page, panel: string) => page.evaluate((sel) => {
+  const wrap = document.querySelector(sel)!;
+  const wt = wrap.getBoundingClientRect().top;
+  const ch = wrap.querySelector('.pn-list .ch')!;
+  const headTop = Math.round(ch.getBoundingClientRect().top - wt);
+  return [...wrap.querySelectorAll('.pn-cr')].filter((e) => !((e as HTMLElement).hidden)).map((e) => ({ top: parseFloat((e as HTMLElement).style.getPropertyValue('--cr-top')), off: e.classList.contains('off'), headTop }));
+}, `#panels section.pn[data-panel="${panel}"] .pn-wrap`);
+
+test('scrolling the Jobs list out of the wrap hides the at-rest handle markers instead of painting bars above the panel', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  const ids = Array.from({ length: 12 }, (_, i) => `s${i + 1}`);
+  for (const id of ids) p.set(id, { state: 'running', step: 'step', progress: { done: 1, total: 4 }, startedAt: new Date(Date.now() - 600_000).toISOString() });
+  await watchRunners(page, p.ws, p.name, ids);
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(ids.length);
+  const body = jobsBlock(page).locator('.pn-body');
+  await expect.poll(() => body.evaluate((b) => b.scrollHeight > b.clientHeight)).toBe(true); // the zone caps the body at 8 rows
+  const pg = (await page.locator('#pgrip').boundingBox())!; // wide dock: the handles need the 640px layout
+  await page.mouse.move(pg.x + pg.width / 2, pg.y + 100);
+  await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(jobsBlock(page).locator('.pn-cr:visible').first()).toBeVisible();
+  // at rest: the marker sits at the header row inside the wrap, nothing is off
+  const atRest = await markersOf(page, 'jobs');
+  expect(atRest.length).toBeGreaterThan(0);
+  for (const m of atRest) { expect(m.headTop).toBeGreaterThan(0); expect(m.top).toBe(m.headTop); expect(m.off).toBe(false); }
+  // scrolled: the header leaves the wrap, every marker hides and no negative top is written
+  await body.evaluate((b) => { b.scrollTop = b.scrollHeight; });
+  await expect.poll(async () => (await markersOf(page, 'jobs')).every((m) => m.off)).toBe(true);
+  for (const m of await markersOf(page, 'jobs')) { expect(m.top).toBe(0); expect(m.off).toBe(true); }
+  // back up: the markers return where the header row sits
+  await body.evaluate((b) => { b.scrollTop = 0; });
+  await expect.poll(async () => (await markersOf(page, 'jobs')).every((m) => !m.off)).toBe(true);
+  const back = await markersOf(page, 'jobs');
+  for (const m of back) { expect(m.top).toBe(m.headTop); expect(m.top).toBeGreaterThan(0); }
+});
+
 test('a scrollbar appearing in a Pipelines panel when it is dragged below its content does not move the columns or handles', async ({ page }) => {
   await showAllColumns(page);
   await page.setViewportSize({ width: 1800, height: 1000 });

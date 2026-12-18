@@ -35,7 +35,15 @@ if (statusFile) {
   await new Promise(() => {});
 }
 
-if (ids.some((i) => i.startsWith('fail-'))) { console.error('fake runner source: backend refused the request'); process.exit(1); }
+// fail-: exits 1 with a stderr line, unless the spec wrote a row file for the id (then the stderr line is still printed
+// but the row answers normally, so the job reaches its failed state). leak-: prints the API_TOKEN env value to stderr,
+// so a spec can see the run log redact it.
+const failing = ids.find((i) => i.startsWith('fail-'));
+if (failing) {
+  console.error('fake runner source: backend refused the request');
+  if (!existsSync(join(process.env.FAKE_JOBS_DIR ?? '.', `${failing}.json`))) process.exit(1);
+}
+if (ids.some((i) => i.startsWith('leak-'))) console.error(String(process.env.API_TOKEN ?? ''));
 if (ids.some((i) => i.startsWith('hang-'))) await new Promise((r) => setTimeout(r, 120_000));
 
 // While $FAKE_JOBS_DIR/.hold exists the call waits (at most 1.5 s), so a spec can change several jobs and have one poll see all of them.

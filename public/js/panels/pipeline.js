@@ -11,9 +11,11 @@ const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
 const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
 export const busy = new Set(); // pipelines with a control request in flight: their controls stay disabled until it answers (the state comes only from the next panel update)
+// The pool value the user chose and the panel data does not show yet, null when none: the Pipelines dialog reads it for its "Pool: auto|manual" line.
+export const poolPendingOf = (pid) => pending.get(pid)?.value ?? null;
 
-// The pool stepper, shared by the panel head and the Pipelines dialog. Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale. A manual value on an autoscaled pipeline turns the block amber (Auto hands it back).
-export function poolStepper(d, lock, redraw) {
+// The pool stepper, shared by the panel head and the Pipelines dialog. Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale. A manual value on an autoscaled pipeline turns the block amber (Auto hands it back). `label` false drops the "Pool size" text (the dialog writes its own pool line).
+export function poolStepper(d, lock, redraw, { label = true } = {}) {
   const pend = pending.get(d.pid);
   if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
   const shown = pending.get(d.pid)?.value ?? d.pool;
@@ -38,7 +40,7 @@ export function poolStepper(d, lock, redraw) {
     return b;
   };
   const manual = !!d.autoscale && (d.autoscale === 'suspended' || pending.has(d.pid));
-  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, h('span', 'pn-step-l', 'pool'), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size')] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
   if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
   else if (d.autoscale) box.title = manual ? 'A manual value suspended autoscale: Auto hands the pool back' : 'Autoscale owns the pool';
@@ -61,11 +63,25 @@ export function autoHandback(d, lock, redraw) {
 // One panel per pipeline, beside Jobs. Item lines come from the server (src/pipeline/pipeline.ts panelViews); the run an item waits on is the row the jobs panel holds for it.
 export const pipeline = {
   rank: 15,
+  rowSel: 'li.jr',
+  zoneRows: 6, // the auto height of the zone: 6 rows, else the content
+  sumKeepOrder: true, // the summary order is the one summary() returns: "N needs you" first, "paused" after the counts
+  sumFit: true, // every summary chip renders while the head row has room; the tail folds into "+N" by measured width (fitSum), never by count
   summary(d) {
-    return [ended(d) ? d.status : d.status === 'paused' && 'paused', d.inFlight > 0 && `${d.inFlight} in progress`, d.escalated > 0 && `${d.escalated} needs you`,
-      d.done > 0 && `${d.done} done`, d.skipped > 0 && `${d.skipped} skipped`, d.queued > 0 && `${d.queued} queued`, d.total > 0 && `${d.total} total`, d.goal !== 'all' && d.goal !== d.total && `goal ${d.goal}`, d.status === 'paused' && d.note && d.note.split(/[;:]/)[0]].filter(Boolean).join(' · '); // the reason last: a narrow head cuts it first
+    const parts = [];
+    if (ended(d)) parts.push({ n: 0, word: d.status, sev: 'n' });
+    if (d.escalated > 0) parts.push({ n: d.escalated, word: 'needs you', sev: 'warn' });
+    if (d.inFlight > 0) parts.push({ n: d.inFlight, word: 'running', sev: 'ok' });
+    if (d.queued > 0) parts.push({ n: d.queued, word: 'queued', sev: 'n' });
+    if (d.done > 0) parts.push({ n: d.done, word: 'done', sev: 'n' });
+    if (d.status === 'paused') parts.push({ n: 0, word: 'paused', sev: 'warn' });
+    if (d.skipped > 0) parts.push({ n: d.skipped, word: 'skipped', sev: 'n' });
+    if (d.total > 0) parts.push({ n: d.total, word: 'total', sev: 'n' });
+    if (d.goal !== 'all' && d.goal !== d.total) parts.push({ n: 0, word: `goal ${d.goal}`, sev: 'n' });
+    if (!parts.length) parts.push({ n: 0, word: d.status, sev: d.status === 'running' ? 'ok' : 'n' });
+    return parts;
   },
-  deps: (d) => (d.columns?.length ? [...d.items, ...d.finished].flatMap((i) => (i.checks ?? []).map((c) => { const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name); return r && [r.state, r.stale, r.error, r.fields, r.progress, r.costUsd, r.detail, r.step]; })) : undefined), // the cells read the check rows of the jobs panel: a change in what they show redraws this panel (not asOf or changedAt, which move every poll)
+  deps: (d) => (d.columns?.length ? d.items.flatMap((i) => (i.checks ?? []).map((c) => { const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name); return r && [r.state, r.stale, r.error, r.fields, r.progress, r.costUsd, r.detail, r.step]; })) : undefined), // the cells read the check rows of the jobs panel: a change in what they show redraws this panel (not asOf or changedAt, which move every poll)
   tip: (d, sum) => (d.status === 'paused' && d.note ? `${sum}\n${d.note}` : sum), // the whole reason, also for a folded panel
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
   // Pause or Resume, and the pool stepper (expanded only). Each request goes to /api/pipelines/<pid>/<action>; errors show as a toast.
@@ -92,65 +108,64 @@ export const pipeline = {
     return [...chip, main, poolStepper(d, lock, redraw), ...(auto ? [auto] : []), dlg];
   },
   render(el, d, status, act, ctx) {
-    if (d.status === 'paused' && d.note) el.append(h('div', 'pn-note', d.note));
-    const cols = colsFor('pipeline', d).filter((c) => c.check), short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
-    // One row in the cells of a job row: ticket (the only link besides the run id), status, retry, steps, agent or run, dim title, time (last). The status bar takes the colour of the matching job state.
-    // The cell of one check column: the field of the item's check row as text. No row yet, a stale row or a missing field shows a dash, the title says why.
-    const checkCell = (i, col) => {
-      if (!i.checks?.some((c) => c.name === col.check)) return null; // the check is not active at this step: no cell
-      const row = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, col.check), f = col.field, pr = row?.progress;
-      const v = !row || row.stale ? undefined : f.startsWith('fields.') ? row.fields?.[f.slice(7)] : f === 'progress' ? (Number.isFinite(pr?.done) ? (Number.isFinite(pr.total) ? `${pr.done}/${pr.total}` : String(pr.done)) : undefined) : f === 'costUsd' ? (Number.isFinite(row.costUsd) ? `$${row.costUsd.toFixed(2)}` : undefined) : row[f];
-      const td = h('span', `pck${f === 'state' && JOB_STATES.has(v) ? ` ck-${v}` : ''}`, v === undefined || v === '' ? '—' : String(v)); // text only: the script's text is never markup
-      td.dataset.ck = col.key; td.dataset.label = col.label;
-      td.style.minWidth = `var(--ckmin-${col.key}, calc(${col.label.length}ch + 20px))`; // an unsized column is as wide as its label (the header cuts a label wider than the values); colsApply zeroes this once the user sizes the column
-      td.style.gridColumn = `var(--g-${col.key})`; // the cell sits under its header: same track whatever the order, hidden columns and missing cells
-      td.title = !row ? `${col.label}: no result yet` : row.stale ? `${col.label}: ${row.stale}` : row.error ? `${col.label}: ${row.error}` : v === undefined ? `${col.label}: no value` : `${col.label}: ${v}`;
-      return td;
-    };
-    const item = (i) => {
-      const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
-      const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, amber (the header's `queued` counts list items not added yet and `@add` items waiting)
-      const li = h('li', `jr pi st-${js}`); li.dataset.item = i.id; li.dataset.key = `${d.pid}/${i.id}`; li.dataset.state = i.state;
-      const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-      let tk;
-      if (i.ticket) { tk = i.link ? Object.assign(h('a', '', short(i.ticket, 18)), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', short(i.ticket, 18)); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; }
-      else tk = Object.assign(h('span', 'ptk ptl', i.title), { title: i.title });
-      const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? 'needs you' : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}`
-        : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: the cell names only the step or the watched source
-      const st = cell('pst', status), l1 = h('div', 'l1', tk, i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : cell('pt')), l2 = h('div', 'l2', st);
-      if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
-      if (run) {
-        st.title = `${i.run.source}: run ${i.run.ref}${run.step ? ` · ${run.step}` : ''}`;
-        l2.append(progCell(run.progress) ?? '');
-        if (Date.parse(run.startedAt)) { const t = h('span', 'dur'); t.dataset.s = run.startedAt; if (run.finishedAt) t.dataset.f = run.finishedAt; tickDur(t); l1.append(t); }
-        const sid = i.run.ref, ln = /^https?:\/\//i.test(run.link ?? '') ? run.link : '';
-        const ref = ln ? Object.assign(h('a', '', sid), { href: ln, target: '_blank', rel: 'noopener noreferrer' }) : h('span', '', sid);
-        ref.title = `${i.run.source}: run ${i.run.ref}`; if (ln) ref.dataset.fk = `r:${i.id}`;
-        const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
-        if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
-      } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
-      for (const col of cols) l2.append(checkCell(i, col) ?? '');
-      li.append(l1, l2);
-      if (i.reason) li.append(h('div', 'pneed', i.reason));
-      if (i.state === 'escalated' && (i.escTo ?? d.escalateTo) !== 'arbiter') { // this escalation is routed to the user too (an escalate.rules match may differ per item): the answer dialog is one click away
-        const b = h('button', 'pans', 'Answer'); b.type = 'button'; b.dataset.fk = `n:${i.id}`;
-        b.setAttribute('aria-label', 'Answer this escalation');
-        b.title = 'Answer this escalation'; b.onclick = () => ui.escalateItem(d.pid, i.id);
-        li.append(h('div', 'rowbtns', b));
-      }
-      return li;
-    };
-    if (!d.items.length && !d.finishedCount && !d.queueIds?.length) { el.append(h('div', 'pn-empty', d.status === 'done' || d.status === 'stopped' ? 'No items.' : 'No items yet. Pipeline is idle.')); return; }
+    if (d.status === 'paused' && d.note) el.append(Object.assign(h('div', 'pn-note', d.note), { title: d.note })); // the full pause reason, who or what paused it
+    const item = (i) => itemCells(d, i, { onDecide: () => ui.escalateItem(d.pid, i.id) });
+    if (!d.items.length) { el.append(h('div', 'pn-empty', d.status === 'done' || d.status === 'stopped' ? 'No items.' : 'No items yet. Pipeline is idle.')); return; } // the queue and the finished items live in the Pipelines dialog, not here
     const ul = h('ul', 'pn-list pi-list'); ul.setAttribute('aria-label', `Pipeline ${d.pid}`);
     ul.append(...d.items.map(item)); // the server sends the escalated ones first
-    if (ul.children.length) el.append(ul);
-    if (!ended(d) && d.queueIds?.length) el.append(h('div', 'pn-q', `Queue: ${d.queueIds.join(' · ')}`)); // ids in order: what waits to start
-    if (d.finishedCount) {
-      const open = !!ctx.ui.doneOpen, b = h('button', 'pd', `${open ? '▾' : '▸'} ${d.skipped > 0 ? `${d.finishedCount} finished (${d.done} done, ${d.skipped} skipped)` : `${d.finishedCount} done`}`); b.type = 'button'; b.dataset.fk = 'done'; b.setAttribute('aria-expanded', String(open));
-      b.onclick = () => { ctx.setUi({ doneOpen: !open }); ctx.rerender(); };
-      el.append(b);
-      if (open) { const dl = h('ul', 'pn-list pi-list'); dl.append(...d.finished.map(item)); if (d.finishedCount > d.finished.length) dl.append(h('li', 'pn-empty', `${d.finishedCount - d.finished.length} older not shown`)); el.append(dl); }
-    }
+    el.append(ul);
     colHead(el, ctx, colsFor('pipeline', d));
   },
 };
+
+// One row of the pipeline table: ticket, step, retry, steps, agent or run, title (with the reason of an escalated item on its second line), time, and the DECIDE button of an escalation in the actions track. Shared by the panel and the Pipelines dialog (the same grid). `o.onDecide` overrides what DECIDE runs.
+export function itemCells(d, i, o = {}) {
+  const cols = colsFor('pipeline', d).filter((c) => c.check), short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
+  const checkCell = (col) => {
+    if (!i.checks?.some((c) => c.name === col.check)) return null; // the check is not active at this step: no cell
+    const row = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, col.check), f = col.field, pr = row?.progress;
+    const v = !row || row.stale ? undefined : f.startsWith('fields.') ? row.fields?.[f.slice(7)] : f === 'progress' ? (Number.isFinite(pr?.done) ? (Number.isFinite(pr.total) ? `${pr.done}/${pr.total}` : String(pr.done)) : undefined) : f === 'costUsd' ? (Number.isFinite(row.costUsd) ? `$${row.costUsd.toFixed(2)}` : undefined) : row[f];
+    const num = f !== 'state' && v !== undefined && v !== '' && /^-?[$\d]/.test(String(v)); // numbers and money sit on the right (W10)
+    const td = h('span', `pck${num ? ' num' : ''}${f === 'state' && JOB_STATES.has(v) ? ` ck-${v}` : ''}`, v === undefined || v === '' ? '-' : String(v)); // text only: the script's text is never markup
+    td.dataset.ck = col.key; td.dataset.label = col.label;
+    td.style.minWidth = `var(--ckmin-${col.key}, 0px)`; // colsApply zeroes this too once the user sizes the column
+    td.style.gridColumn = `var(--g-${col.key})`; // the cell sits under its header: same track whatever the order, hidden columns and missing cells
+    td.title = !row ? `${col.label}: no result yet` : row.stale ? `${col.label}: ${row.stale}` : row.error ? `${col.label}: ${row.error}` : v === undefined ? `${col.label}: no value` : `${col.label}: ${v}`;
+    return td;
+  };
+  const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
+  const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, amber (the header's `queued` counts list items not added yet and `@add` items waiting)
+  const li = h('li', `jr pi st-${js}`); li.dataset.item = i.id; li.dataset.key = `${d.pid}/${i.id}`; li.dataset.state = i.state;
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  let tk = null;
+  if (i.ticket) { tk = i.link ? Object.assign(h('a', '', short(i.ticket, 18)), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', short(i.ticket, 18)); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; }
+  else tk = Object.assign(h('span', 'ptk ptl', i.title), { title: i.title });
+  const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? i.step : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}`
+    : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: an escalated row names its step, never the words "needs you" (P5)
+<<<<<<< /tmp/xm.ours
+  const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : cell('pt'), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
+=======
+  const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : Object.assign(cell('pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
+  st.style.minWidth = 'var(--ckmin-status, 0px)'; // the content-sized Step column keeps its header label readable, like a check column
+>>>>>>> /tmp/xm.theirs
+  if (i.reason) pt.append(Object.assign(h('div', 'pwhy', i.reason), { title: i.reason })); // the reason of an escalated item: the second line of the Title cell, one left edge (W11)
+  if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
+  if (run) {
+    st.title = `${i.run.source}: run ${i.run.ref}${run.step ? ` · ${run.step}` : ''}`;
+    l2.append(progCell(run.progress, JOB_STATES.has(run.state) ? run.state : js) ?? '');
+    if (Date.parse(run.startedAt)) { const t = h('span', 'dur'); t.dataset.s = run.startedAt; if (run.finishedAt) t.dataset.f = run.finishedAt; tickDur(t); l1.append(t); }
+    const sid = i.run.ref, ln = /^https?:\/\//i.test(run.link ?? '') ? run.link : '';
+    const ref = ln ? Object.assign(h('a', '', sid), { href: ln, target: '_blank', rel: 'noopener noreferrer' }) : h('span', '', sid);
+    ref.title = `${i.run.source}: run ${i.run.ref}`; if (ln) ref.dataset.fk = `r:${i.id}`;
+    const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
+    if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
+  } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
+  for (const col of cols) l2.append(checkCell(col) ?? '');
+  li.append(l1, l2);
+  if (i.state === 'escalated' && (i.escTo ?? d.escalateTo) !== 'arbiter') { // this escalation is routed to the user too (an escalate.rules match may differ per item): the answer dialog is one click away
+    const b = pnBtn('Decide', () => (o.onDecide ?? (() => ui.escalateItem(d.pid, i.id)))(), `Decide on ${i.id} of ${d.pid}`);
+    b.classList.add('pdecide');
+    li.append(b);
+  }
+  return li;
+}

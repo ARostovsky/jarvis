@@ -1,25 +1,20 @@
 dialog {
-  background: var(--panel);
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--amber);
+  border: 1px solid var(--frame);
+  border-radius: 2px;
   padding: 20px 24px;
-  max-width: 640px;
 }
-#archived,
-#runners,
-#connections,
-#runnerDetails,
-#newws,
-#ceilDlg {
-  border-color: var(--cyan);
+/* amber is a warning, not the default frame */
+dialog.warn {
+  border-color: var(--amber);
 }
 dialog::backdrop {
   background: var(--black-a60);
 }
 dialog h3 {
   margin: 0 0 8px;
-  letter-spacing: .15em;
-  color: var(--amber);
+  color: var(--text);
 }
 dialog pre {
   font-size: 12px;
@@ -29,49 +24,11 @@ dialog pre {
 }
 dialog button {
   border: var(--rule);
-  padding: 8px 14px 8px calc(14px + .15em);
+  padding: 8px 14px;
   margin-right: 6px;
 }
-/* Archived / Runner sources / Connections: title bar, intro and actions stay fixed; only the .dlg-list of entries scrolls (its scrollbar spans just the rows) */
-dialog.dlg[open] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-}
-.dlg-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 20px 24px 12px;
-  border-bottom: var(--rule);
-}
-.dlg-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  padding: 12px 24px 20px;
-}
-/* intro and actions stay put; the overflow is only a fallback for a tall form in a short window */
-.dlg-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-.dlg-head h3 {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* square icon buttons: the gear (Settings) and the dialogs' close cross */
-#gear,
-dialog button.dlg-x {
+/* the gear shares the square icon button look with the dialogs' close cross (dlgkit.css) */
+#gear {
   width: 32px;
   height: 32px;
   padding: 0;
@@ -82,12 +39,7 @@ dialog button.dlg-x {
   border: 1px solid var(--cyan);
   background: var(--cyan-a08);
 }
-dialog button.dlg-x {
-  flex: none;
-  margin: 0;
-}
-#gear svg,
-dialog button.dlg-x svg {
+#gear svg {
   position: static;
   fill: none;
   stroke: currentColor;
@@ -95,28 +47,13 @@ dialog button.dlg-x svg {
   stroke-linecap: round;
   pointer-events: none;
 }
-dialog button.dlg-x svg {
-  width: 18px;
-  height: 18px;
-}
-.dlg-x:focus-visible {
-  outline: var(--focus);
-  outline-offset: 2px;
-}
-#gear:hover,
-.dlg-x:hover {
+#gear:hover {
   background: var(--cyan-a22);
 }
-.dlg-x:active {
-  background: var(--cyan-a42);
-}
-dialog form[method="dialog"]:not(#newwsForm) {
+dialog form[method="dialog"]:not(.dlg-body) {
   margin-top: 14px;
 }
 /* air between the list or text above and the CLOSE / footer buttons */
-.dlg-title {
-  color: var(--cyan);
-}
 .dlg-actions {
   margin-top: 16px;
 }

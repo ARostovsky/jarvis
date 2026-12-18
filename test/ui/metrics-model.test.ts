@@ -11,7 +11,6 @@ const ids = (over: object) => M.visibleOf(src, over).map((m: any) => m.id);
 test('defaults: default:false hides, always shows', () => {
   assert.deepEqual(ids({}), ['a', 'c']);
   assert.deepEqual(ids({ 'web/a': false, 'web/b': true, 'web/c': false }), ['b', 'c']);
-  assert.equal(M.hiddenCount([src], {}), 1);
 });
 
 test('withOn keeps only differences from the default, skips always, prunes vanished metrics', () => {
@@ -35,14 +34,22 @@ test('number format: thousands separator, at most one decimal', () => {
   assert.equal(M.fmtNum(0), '0');
 });
 
-test('spark: time based x, flat series on the bottom line, range clamps, too few points give null', () => {
+test('spark: time based x, flat series in the vertical middle, range clamps, too few points give null', () => {
   assert.equal(M.spark([[0, 1]]), null);
   assert.equal(M.spark(undefined), null);
   const flat = M.spark([[0, 5], [10, 5], [20, 5]]);
-  assert.match(flat.line, /^M0\.0 23\.0 L50\.0 23\.0 L100\.0 23\.0$/);
+  assert.match(flat.line, /^M0\.0 13\.0 L50\.0 13\.0 L100\.0 13\.0$/);
+  assert.equal(flat.y, 13);
+  assert.equal(flat.pts.length, 3);
   const up = M.spark([[0, 0], [90, 100], [100, 200]], [0, 100]); // 200 is clamped to the top
   assert.match(up.line, /^M0\.0 23\.0 L90\.0 3\.0 L100\.0 3\.0$/);
   assert.equal(up.y, 3);
+});
+
+test('point time: the sample time, else one poll period per step back from the last', () => {
+  assert.equal(M.pointTime([[1000, 1], [2000, 2], [3000, 3]], 1), 2000);
+  assert.equal(M.pointTime([[undefined, 1], [3_000_000, 3]], 0, 30), 2_970_000);
+  assert.ok(Number.isNaN(M.pointTime([], 0)));
 });
 
 test('axis label follows the real span of the history', () => {
@@ -50,8 +57,16 @@ test('axis label follows the real span of the history', () => {
   assert.equal(M.spanLabel({ metrics: [{ hist: hist(30) }] }), '-30 min');
   assert.equal(M.spanLabel({ metrics: [{ hist: hist(1440) }] }), '-24 h');
   assert.equal(M.spanLabel({ metrics: [{}] }), '-1 min');
-  assert.equal(M.agoText(14 * 60000), '14 min ago');
-  assert.equal(M.agoText(5000), 'just now');
+});
+
+test('the card time: just now and ages today, the moment itself on older days', () => {
+  const now = new Date(2026, 11, 3, 15, 0).getTime();
+  const at = (h: number, mi: number, se = 0) => new Date(2026, 11, 3, h, mi, se).getTime();
+  assert.equal(M.agoText(at(14, 46), now), '14 min ago');
+  assert.equal(M.agoText(at(14, 0), now), '1 h ago');
+  assert.equal(M.agoText(at(14, 59, 30), now), 'just now');
+  assert.equal(M.agoText(new Date(2026, 11, 1, 9, 5).getTime(), now), '1 Dec 09:05');
+  assert.equal(M.agoText('not a date', now), '');
 });
 
 test('overrides of an absent source or one with no metrics survive withOn and withReset; a present source loses only its vanished keys', () => {

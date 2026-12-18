@@ -4,8 +4,8 @@ import { inSlots, nudge, reorder } from './metrics-model.js';
 
 // Drag and keyboard reordering of the Metrics panel, the pattern of the job rows (jobs.js): the module-wide `pdrag` also makes renderPanels() hold back every redraw until the drop, so a poll never drops the dragged element.
 // With a `group` (headers on) shown() holds only the ids of that group, a drop from another group is refused and full() is the whole saved order: the moved ids go back into their own slots, so the groups keep their order.
-// kind 's': a source card, dragged by its header; 'm': a metric tile or row, dragged as a whole. scope: the source name for metrics. shown() / saved(): the ids on screen in order and the saved ids; save(ids) stores the new list and redraws.
-export function dragItem({ kind, box, grab, key, scope, group, label, shown, saved, full, save, ctx }) {
+// kind 's': a source card, dragged by its header; 'm': a metric tile or row, dragged as a whole. scope: the source name for metrics. shown() / saved(): the ids on screen in order and the saved ids; save(ids) stores the new list and redraws. keys false (the Metrics tab of Workspace setup): no Alt+Arrow keyboard move; cls/title/aria restyle the handle; hold false there: its body draws only from user actions, and the hold's pointerup rerender would eat a click on a control inside the row.
+export function dragItem({ kind, box, grab, key, scope, group, label, shown, saved, full, save, ctx, keys = true, cls = 'mo', title = '', aria = '', hold = true }) {
   const fk = `mo:${kind}:${scope ?? ''}/${key}`, list = () => box.closest('.ms-list');
   const mine = (d) => d?.mo && d.panelId === ctx.panelId && d.kind === kind && d.scope === scope && d.group === group;
   const put = (moved) => (moved && full ? inSlots(full(), shown(), moved) : moved); // moved: shown() reordered
@@ -13,9 +13,11 @@ export function dragItem({ kind, box, grab, key, scope, group, label, shown, sav
   // tiles of a wide card sit in a grid: the half is left/right there, top/bottom in a single column
   const after = (ev) => { const r = box.getBoundingClientRect(); return kind === 'm' && getComputedStyle(box.parentElement).display === 'grid' ? ev.clientX > r.left + r.width / 2 : ev.clientY > r.top + r.height / 2; };
   grab.draggable = true;
-  // a poll that redraws between the press and dragstart would drop the pressed element and the drag would never start: hold the redraws from the press (pdrag is set for real at dragstart)
-  grab.addEventListener('pointerdown', (ev) => {
+  // a poll that redraws between the press and dragstart would drop the pressed element and the drag would never start: hold the redraws from the press (pdrag is set for real at dragstart). A press on a control inside the row (not on the grip) starts no drag: the hold's pointerup rerender would eat the control's own click.
+  if (hold) grab.addEventListener('pointerdown', (ev) => {
     if (ev.button || pdrag) return;
+    const b = ev.target instanceof Element ? ev.target.closest('button') : null;
+    if (b && !b.classList.contains('mo')) return;
     const hold = {};
     setPdrag(hold);
     document.addEventListener('pointerup', () => { if (pdrag === hold) { setPdrag(null); ctx.rerender(); } }, { once: true });
@@ -42,10 +44,10 @@ export function dragItem({ kind, box, grab, key, scope, group, label, shown, sav
     setPdrag(null);
     if (ids) save(ids); else ctx.rerender();
   };
-  const handle = h('button', 'mo');
-  handle.type = 'button'; handle.dataset.fk = fk; handle.title = 'Drag to reorder, or press Alt and an arrow key';
-  handle.setAttribute('aria-label', `Move ${label}: Alt and an arrow key`);
-  handle.onkeydown = (ev) => {
+  const handle = h('button', cls);
+  handle.type = 'button'; handle.dataset.fk = fk; handle.title = title || 'Drag to reorder, or press Alt and an arrow key';
+  handle.setAttribute('aria-label', aria || `Move ${label}: Alt and an arrow key`);
+  if (keys) handle.onkeydown = (ev) => {
     const dir = !ev.altKey ? 0 : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : 0;
     if (!dir) return;
     ev.preventDefault(); ev.stopPropagation();

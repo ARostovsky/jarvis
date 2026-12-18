@@ -12,10 +12,15 @@ import type { Registry, SourceInfo } from '../runners/runner-sources.ts';
 import { metricCollectorsOn as on } from './metric-collectors-wiring.ts';
 import { getCollectorConfig, retentionMs } from './metric-collectors-config.ts';
 import { parseMetrics, type Metric, type MetricState } from './metric-collector-output.ts';
+import { globalEnabledOf, showModeOf } from './metric-collector-settings.ts';
 import { appendSample, downsample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metric-collector-store.ts';
 
 export const RELIST_MS = 60_000; // how long the hub trusts its list of collector folders (listing hashes every folder)
 export const STALE_AFTER = 3; // a collector is stale when it has had no good poll for this many intervals
+
+// A collector is active in a workspace only when it is not turned off everywhere and the workspace allows it
+// (the existing `metricCollectors` list; unset or empty = all approved). Checked live, so a settings change acts at once.
+export const activeIn = (name: string, ws?: string[]): boolean => globalEnabledOf(name) && (!ws || ws.includes(name));
 
 // What one poll of a collector answered. `unavailable`: the collector could not be run at all (files changed, no longer approved); not a failure of the script.
 export type PollResult = { source: string; at: number; pollS: number; seq: number } & (
@@ -55,7 +60,7 @@ export function createMetricCollectorsHub(o: HubOpts) {
   // The folders, listed again only on rescan (a collector was approved or rejected) and after RELIST_MS; a poll checks the hash again itself (registry.use).
   const listing = () => { if (!listed || dirty || mono() - listedAt >= RELIST_MS) { listed = o.registry.list(); listedAt = mono(); dirty = false; } return listed; };
   const state = (n: string): SourceState => st.get(n) ?? (st.set(n, { pollS: 60, next: 0, failures: 0, busy: false }), st.get(n)!);
-  const allows = (s: Subscriber, name: string) => { const a = s.allowed(); return !a || a.includes(name); };
+  const allows = (s: Subscriber, name: string) => activeIn(name, s.allowed());
   const deliver = (r: PollResult) => { for (const s of subs) if (allows(s, r.source)) try { s.onResult(r); } catch {} };
 
   // Approved (or changed since approval, so the sink can say so) metric collectors that at least one subscriber allows.
@@ -118,14 +123,14 @@ export function createMetricCollectorsHub(o: HubOpts) {
   const rescan = () => { dirty = true; return resync(); };
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
   // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card.
-  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active, script: (name: string) => scripts.get(name) };
+  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active, script: (name: string) => scripts.get(name), last: (name: string) => st.get(name)?.last };
 }
 export type MetricCollectorsHub = ReturnType<typeof createMetricCollectorsHub>;
 
 // ---- the sink of one workspace ----
 export type SourceState_ = 'ok' | 'stale' | 'failed';
 export type SourceView = {
-  name: string; state: SourceState_; at?: number; err?: string;
+  name: string; state: SourceState_; at?: number; err?: string; failAt?: number;
   metrics: Metric[]; warnings: string[]; pollS: number;
   restored?: boolean; // the values come from the sample log: not polled since the start, labels are the ids
 };
@@ -180,17 +185,28 @@ export function createMetricCollectors(o: SinkOpts) {
 
   function viewOf(name: string, r: Rec): SourceView {
     const t = now(), at = r.good?.at ?? r.restored?.at;
-    const base = { name, at, pollS: r.pollS, metrics: r.good?.metrics ?? Object.entries(r.restored?.v ?? {}).map(([id, value]) => ({ id, label: id, value })), warnings: r.good?.warnings ?? [], ...(!r.good && r.restored && { restored: true }) };
-    // Last poll failed (the script ran and failed): failed. Could not run it at all, or no good poll for STALE_AFTER intervals: stale, with the reason.
-    if (r.fail && !r.fail.unavailable) return { ...base, state: 'failed', err: r.fail.error };
-    if (r.fail?.unavailable) return { ...base, state: 'stale', err: r.fail.error };
+    // The show mode the user set in the Metric collectors dialog is applied where the output becomes panel data:
+    // "always" forces a metric on the card, "off" hides it until the user shows it (the collector's own words lose).
+    const modes = showModeOf(name);
+    const out: Metric[] = r.good?.metrics ?? Object.entries(r.restored?.v ?? {}).map(([id, value]) => ({ id, label: id, value }));
+    const base = { name, at, pollS: r.pollS, warnings: r.good?.warnings ?? [], ...(!r.good && r.restored && { restored: true }),
+      metrics: out.map((m) => {
+        const mode = modes[m.id];
+        if (!mode) return m;
+        const c = { ...m };
+        if (mode === 'always') { c.always = true; delete c.default; } else { c.default = false; c.always = false; }
+        return c;
+      }) };
+    // Last poll failed (the script ran and failed): failed, with the time of the failing poll. Could not run it at all, or no good poll for STALE_AFTER intervals: stale, with the reason.
+    if (r.fail && !r.fail.unavailable) return { ...base, state: 'failed', err: r.fail.error, failAt: r.fail.at };
+    if (r.fail?.unavailable) return { ...base, state: 'stale', err: r.fail.error, failAt: r.fail.at };
     if (!r.good || t - r.good.at > STALE_AFTER * r.pollS * 1000) return { ...base, state: 'stale' };
     return { ...base, state: 'ok' };
   }
-  // Only collectors that are still approved here and allowed for this workspace; before the hub's first tick the restored ones show (stale).
+  // Only collectors that are still approved here and not turned off everywhere and allowed for this workspace; before the hub's first tick the restored ones show (stale).
   const views = () => {
     const a = o.allowed?.(), known = o.hub.known();
-    return [...recs].filter(([n]) => (!a || a.includes(n)) && (!known || known.has(n))).map(([n, r]) => viewOf(n, r)).sort((x, y) => (x.name < y.name ? -1 : 1));
+    return [...recs].filter(([n]) => activeIn(n, a) && (!known || known.has(n))).map(([n, r]) => viewOf(n, r)).sort((x, y) => (x.name < y.name ? -1 : 1));
   };
   // Panel data: the collectors with their metrics and a history (at most 60 points) for each metric that has numbers.
   function publish(v: SourceView[]) {
@@ -199,7 +215,7 @@ export function createMetricCollectors(o: SinkOpts) {
     if (!on() || !v.length) return p.removePanel(PANEL_ID, { persist: false });
     const t = now();
     const sources = v.map((x) => { const hs = seriesAll(bySource.get(x.name) ?? []); return {
-      name: x.name, script: o.hub.script(x.name), state: x.state, at: x.at, ...(x.err && { err: x.err }),
+      name: x.name, script: o.hub.script(x.name), state: x.state, at: x.at, ...(x.err && { err: x.err }), ...(x.failAt && { failAt: x.failAt }),
       metrics: x.metrics.map((m) => { const h = downsample(hs.get(m.id) ?? [], t); return { ...m, ...(typeof m.value === 'number' || h.length ? { hist: h } : {}) }; }),
     }; });
     const failed = v.filter((x) => x.state === 'failed').length, stale = v.filter((x) => x.state === 'stale').length;
@@ -207,7 +223,7 @@ export function createMetricCollectors(o: SinkOpts) {
     p.setPanelStatus({ panelId: PANEL_ID, at: t, ok: !failed, error: v.find((x) => x.state === 'failed')?.err, detail: v.filter((x) => x.warnings.length).map((x) => ({ source: x.name, warnings: x.warnings })) });
   }
   const emit = (force = false) => {
-    const v = views(), sig = JSON.stringify(v.map((x) => [x.name, x.state, x.err, x.at, x.warnings]));
+    const v = views(), sig = JSON.stringify(v.map((x) => [x.name, x.state, x.err, x.failAt, x.at, x.warnings]));
     if (force || sig !== lastSig) { lastSig = sig; publish(v); o.onChange?.(v); }
   };
 
@@ -251,7 +267,7 @@ export function createMetricCollectors(o: SinkOpts) {
     return lastSig !== before;
   }
   return {
-    start, stop, tick, views, resync: () => (emit(), o.hub.resync()),
+    start, stop, tick, views, resync: () => (emit(true), o.hub.resync()), // forced: a show mode change alters only the metrics, which the change sig does not carry
     // [at, value] pairs of one metric over the retained window, numbers only, oldest first.
     hist: (source: string, id: string) => series(bySource.get(source) ?? [], source, id),
     samples: all,

@@ -1,0 +1,244 @@
+import { post } from './api.js';
+import { ceilingTab } from './ceiling.js';
+import { runnerSrcList } from './state.js';
+import { guardTabs, openDlg, tabsRow } from './dlgkit.js';
+import { metricCollectorList, collectorsView, renderMetricCollectors, selectCollector, syncCollectorsView } from './metric-collectors.js';
+import { runnersView, syncRunnersView } from './runners.js';
+import { applyMetricsUi, flushMetricsUi } from './panels/metrics-ui.js';
+import { dragItem } from './panels/metrics-drag.js';
+import { applyOrder, isOn, mkey, metricIds, shownSources, visibleOf, withOn, withOrder, withReset, withoutOrder } from './panels/metrics-model.js';
+import { $, arr, h } from './util/dom.js';
+import { fmtMoment } from './util/time.js';
+
+// Workspace setup: one dialog, four tabs (Runners, Metric collectors, Metrics, Cost ceiling), each with its own
+// Cancel and Save tab (C8). The Runners and Metric collectors tabs reuse the master-detail views of their
+// dialogs; the Metrics tab replaces the old filter popover (which metrics show, the order of the cards and
+// their tiles, graphs by default); the Cost ceiling tab replaces the old #ceilDlg. The dialog stays bound to
+// the workspace that opened it: syncWsSetup() re-reads its summary on every refreshTabs (M4).
+const TABS = [
+  { id: 'runners', label: 'Runners', when: () => runnerSrcList.length > 0 },
+  { id: 'collectors', label: 'Metric collectors', when: () => metricCollectorList().length > 0 },
+  { id: 'metrics', label: 'Metrics', when: () => true },
+  { id: 'ceiling', label: 'Cost ceiling', when: () => true },
+];
+let setupId = null; // the workspace the dialog is bound to (its id, not a snapshot: M4)
+let active = 'metrics';
+let tabRow = null; // the .dtabs row of the current open
+let ctrl = null; // the guardTabs controller of the current open
+let tabs = []; // [{ id, label, model }] in tab order, the models wrapped to redraw the footer and the dots
+
+const count = (t) => t.model.count?.() ?? 0;
+function drawDots() {
+  for (const t of tabs) {
+    const b = tabRow?.querySelector(`.dtab[data-tab="${CSS.escape(t.id)}"]`);
+    if (!b) continue;
+    b.querySelector('.wsdot')?.remove();
+    if (count(t)) b.append(Object.assign(h('span', 'wsdot'), { ariaLabel: 'has unsaved changes' }));
+  }
+}
+const redraw = () => { ctrl?.redraw(); drawDots(); };
+// A model of a tab: the view's model, wrapped so every change redraws the footer counter and the tab dots.
+const wrap = (m) => ({
+  count: () => m.count?.() ?? 0,
+  discard: () => { m.discard?.(); redraw(); },
+  next: () => m.next?.(),
+  save: async () => { const ok = await m.save(); redraw(); return ok; },
+});
+
+export function openWsSetup(w, tab = 'runners', select) {
+  const dlg = $('wsSetup');
+  if (dlg.open && setupId === w.id) { // already open for this workspace: just switch, and a named collector still preselects
+    if (tab === 'collectors' && select) { selectCollector(select); renderMetricCollectors(); }
+    return setActive(tab);
+  }
+  setupId = w.id;
+  $('wsSetupSub').textContent = `Workspace ${w.name}`;
+  const avail = TABS.filter((t) => t.when());
+  const hosts = {};
+  tabs = avail.map((t) => {
+    const host = h('div', `ws-host${t.id === (avail.some((x) => x.id === tab) ? tab : avail[0].id) ? '' : ' off'}`);
+    hosts[t.id] = host;
+    let model;
+    if (t.id === 'runners') model = runnersView(host, { ws: w, onDirty: redraw, inSetup: true }).model;
+    else if (t.id === 'collectors') { if (select) selectCollector(select); model = collectorsView(host, { ws: w, onDirty: redraw, inSetup: true }).model; }
+    else if (t.id === 'ceiling') model = ceilingTab(host, { ws: w, onDirty: redraw }).model;
+    else model = metricsTab(host, { ws: w, onDirty: redraw });
+    return { id: t.id, label: t.label, model: wrap(model), host };
+  });
+  active = avail.some((x) => x.id === tab) ? tab : avail[0].id;
+  tabRow = tabsRow(tabs.map((t) => ({ id: t.id, label: t.label })), active, (id) => setActive(id));
+  $('wsSetupBody').replaceChildren(h('div', 'ws-tabs', tabRow), ...tabs.map((t) => t.host));
+  ctrl = guardTabs(dlg, tabs);
+  ctrl.setActive(tabs.findIndex((t) => t.id === active)); // the footer starts on the opening tab, not on the first
+  drawDots();
+  openDlg(dlg);
+}
+function setActive(id) {
+  if (!tabs.some((t) => t.id === id)) return;
+  active = id;
+  for (const t of tabs) {
+    t.host.classList.toggle('off', t.id !== id);
+    tabRow?.querySelector(`.dtab[data-tab="${CSS.escape(t.id)}"]`)?.classList.toggle('on', t.id === id);
+    tabRow?.querySelector(`.dtab[data-tab="${CSS.escape(t.id)}"]`)?.setAttribute('aria-selected', String(t.id === id));
+  }
+  ctrl?.setActive(tabs.findIndex((t) => t.id === id));
+  drawDots();
+}
+// refreshTabs calls this: the dialog follows its workspace (a rename shows at once) and closes without asking
+// when the workspace disappears (archived or deleted, M4).
+export function syncWsSetup(list) {
+  const dlg = $('wsSetup');
+  if (!dlg.open) return;
+  const w = list.find((x) => x.id === setupId);
+  if (!w) return void dlg.close();
+  $('wsSetupSub').textContent = `Workspace ${w.name}`;
+  syncRunnersView(w);
+  syncCollectorsView(w);
+}
+
+// ---- the Metrics tab (C1): which metrics show, the order of the cards and their tiles, graphs by default ----
+const UI_DEFAULTS = { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true };
+const deep = (o) => JSON.parse(JSON.stringify(o));
+const srcOf = (data) => arr(data?.sources).filter((s) => s && typeof s.name === 'string').map((s) => ({ ...s, metrics: arr(s.metrics).filter((m) => m && typeof m.id === 'string') }));
+
+function metricsTab(host, { ws, onDirty = null }) {
+  let base = UI_DEFAULTS, work = UI_DEFAULTS, sources = [], sel = null, q = '';
+  const body = h('div', 'mt-body');
+  const changed = () => { draw(); onDirty?.(); };
+  const leftRows = () => applyOrder(shownSources(sources, work.hidden), work.order.s, (x) => x.name);
+  const matches = (s) => (q ? s.metrics.filter((m) => `${m.label ?? m.id} ${m.id} ${m.group ?? ''}`.toLowerCase().includes(q.toLowerCase())) : s.metrics);
+  const overChanged = (s, m) => isOn(s, m, work.over) !== isOn(s, m, base.over);
+  const ctx = { panelId: 'wsSetupMetrics', rerender: () => draw() };
+
+  // the top bar: search, graphs by default, the three reset buttons
+  const search = Object.assign(document.createElement('input'), { type: 'search', className: 'mt-search', placeholder: 'Find a metric' });
+  search.setAttribute('aria-label', 'Find a metric');
+  const clear = h('button', 'mt-clear', '×');
+  clear.type = 'button';
+  clear.setAttribute('aria-label', 'Clear search');
+  clear.hidden = true;
+  search.oninput = () => { q = search.value.trim(); clear.hidden = !q; draw(); };
+  clear.onclick = () => { q = ''; search.value = ''; clear.hidden = true; draw(); search.focus(); };
+  const graphs = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!work.graphs });
+  graphs.addEventListener('change', () => { work.graphs = graphs.checked; changed(); });
+  const graphsRow = h('label', 'mt-graphs', graphs, h('span', '', 'Graphs on by default'), h('span', 'mt-note', '(the Graphs button in the panel still toggles it)'));
+  const btn = (label, run, title) => { const b = h('button', 'btn quiet', label); b.type = 'button'; if (title) b.title = title; b.onclick = run; return b; };
+  const allItems = () => sources.flatMap((s) => s.metrics.map((m) => [s, m]));
+  const acts = h('div', 'mt-acts',
+    btn('Show all', () => { work.over = withOn(work.over, sources, allItems(), true); changed(); }, 'Show every metric of every collector'),
+    btn('Reset defaults', () => { work.over = withReset(work.over, sources, sources); changed(); }, 'Back to the metrics each collector shows by default'),
+    btn('Reset order', () => { work.order = withoutOrder(work.order); changed(); }, 'Back to the order of the collectors for the cards and their metrics'));
+  host.append(h('div', 'mt-top', h('div', 'mt-find', search, clear), graphsRow, acts), body);
+
+  const model = {
+    count: () => sources.reduce((n, s) => n + s.metrics.filter((m) => overChanged(s, m)).length, 0)
+      + (JSON.stringify(work.order) !== JSON.stringify(base.order) ? 1 : 0)
+      + (work.graphs !== base.graphs ? 1 : 0),
+    discard: () => { work = deep(base); graphs.checked = !!work.graphs; q = ''; search.value = ''; clear.hidden = true; draw(); },
+    next: () => { body.querySelector('.mt-mrow.chg')?.scrollIntoView({ block: 'center' }); body.querySelector('.mt-mrow.chg input, .mt-mrow.chg .mt-grip')?.focus(); },
+    save: async () => {
+      if (!(await post('/api/metric-collectors/ui', { ws: ws.id, ui: work }, 'PATCH'))) return false;
+      base = deep(work);
+      applyMetricsUi(ws.id, work); // the panel of the open workspace redraws at once
+      return true;
+    },
+  };
+
+  function draw() {
+    if (!sources.length) {
+      body.replaceChildren(h('div', 'mt-left', h('div', 'md-cap', 'Collectors, in panel order')), h('div', 'mt-right', h('p', 'mt-none', 'No metric collectors in this workspace. Enable them in the Metric collectors tab.')));
+      return;
+    }
+    const left = h('div', 'mt-left', h('div', 'md-cap', 'Collectors, in panel order'));
+    const right = h('div', 'mt-right');
+    const rows = leftRows();
+    if (!rows.some((s) => s.name === sel)) sel = rows[0]?.name ?? null;
+    for (const s of rows) left.append(leftRow(s, rows));
+    const s = sources.find((x) => x.name === sel);
+    if (s) right.append(rightPane(s));
+    body.replaceChildren(left, right);
+  }
+  // One collector row of the left list: the drag handle, the name, the shown count (or the search count).
+  function leftRow(s, rows) {
+    const vis = visibleOf(s, work.over).length, n = matches(s).length;
+    const sub = s.state === 'failed'
+      ? `failed ${s.failAt || s.at ? fmtMoment(s.failAt ?? s.at) : ''}${s.metrics.length ? '' : ', no metrics yet'}`
+      : q ? (n ? `${n} ${n === 1 ? 'match' : 'matches'}` : 'no match')
+        : `${vis} of ${s.metrics.length} shown`;
+    const row = h('div', `mt-crow${s.name === sel ? ' sel' : ''}`);
+    row.dataset.name = s.name;
+    row.onclick = () => { sel = s.name; draw(); };
+    row.append(dragItem({
+      kind: 's', box: row, grab: row, key: s.name, scope: undefined, group: undefined, label: s.name,
+      shown: () => rows.map((x) => x.name), saved: () => work.order.s, full: undefined,
+      save: (ids) => { work.order = withOrder(work.order, 's', '', ids); changed(); },
+      ctx, keys: false, hold: false, cls: 'mt-grip', title: 'Drag to reorder', aria: `Move ${s.name}`,
+    }), h('div', 'mt-ctxt', h('div', 'mt-cname', s.name), h('span', `mt-csub${s.state === 'failed' ? ' fail' : ''}`, sub)));
+    return row;
+  }
+  // The right pane: with a search, the matching rows of every collector, each under its collector name; else the
+  // metrics (also the hidden ones) of the selected collector, in the panel order.
+  function rightPane(s) {
+    const pane = h('div', 'mt-rpane');
+    const ordered = (x, ms) => applyOrder(ms, metricIds(work.order, x.name), (m) => m.id);
+    if (q) {
+      const total = sources.reduce((n, x) => n + matches(x).length, 0);
+      pane.append(h('div', 'mt-rhead', h('span', 'mt-rname', `${total} ${total === 1 ? 'metric' : 'metrics'} match "${q}"`)));
+      if (!total) { pane.append(h('div', 'mt-nomatch', h('p', '', 'No metric matches'), h('p', 'mt-sub', 'Clear the search to see all groups again'))); return pane; }
+      pane.append(h('div', 'mt-cols', h('span', '', 'Metric'), h('span', '', 'Shown')));
+      for (const x of leftRows()) {
+        const ms = matches(x);
+        if (!ms.length) continue;
+        pane.append(h('div', 'mt-src', x.name));
+        const on = ordered(x, ms);
+        for (const m of on) pane.append(metricRow(x, m, on));
+      }
+      return pane;
+    }
+    const on = ordered(s, s.metrics);
+    pane.append(h('div', 'mt-rhead', h('span', 'mt-rname', s.name), h('small', '', `${s.metrics.length} ${s.metrics.length === 1 ? 'metric' : 'metrics'}`), h('span', 'mt-rorder', 'Order here is the order in the panel')));
+    pane.append(h('div', 'mt-cols', h('span', '', 'Metric'), h('span', '', 'Shown')));
+    for (const m of on) pane.append(metricRow(s, m, on));
+    return pane;
+  }
+  function metricRow(s, m, onScreen) {
+    const chg = overChanged(s, m);
+    const row = h('div', `mt-mrow${chg ? ' chg' : ''}`);
+    row.dataset.k = mkey(s, m);
+    const desc = h('div', 'mt-mdesc');
+    if (m.hint) { desc.append(h('span', 'mt-mhint', String(m.hint))); desc.title = String(m.hint); }
+    if (!m.always && m.default === false) desc.append(h('span', 'mt-moff', 'the collector says off'));
+    if (m.always) row.title = 'Always shown, set in Metric collectors';
+    row.append(dragItem({
+      kind: 'm', box: row, grab: row, key: m.id, scope: s.name, group: undefined, label: String(m.label ?? m.id),
+      shown: () => onScreen.map((x) => x.id), saved: () => metricIds(work.order, s.name), full: undefined,
+      save: (ids) => { work.order = withOrder(work.order, 'm', s.name, ids); changed(); },
+      ctx, keys: false, hold: false, cls: 'mt-grip', title: 'Drag to reorder', aria: `Move ${m.label ?? m.id}`,
+    }), h('div', 'mt-mtxt', h('div', 'mt-mname', String(m.label ?? m.id)), desc));
+    if (!m.always) {
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: isOn(s, m, work.over) });
+      box.dataset.k = mkey(s, m);
+      box.setAttribute('aria-label', `Show ${m.label ?? m.id}`);
+      box.onchange = () => { work.over = withOn(work.over, sources, [[s, m]], box.checked); changed(); body.querySelector(`.mt-mrow[data-k="${CSS.escape(mkey(s, m))}"] input`)?.focus(); };
+      row.append(h('div', 'mt-mbox', box));
+    } else row.append(h('div', 'mt-mbox'));
+    return row;
+  }
+
+  // built once per open: the layout and the panel data of this workspace (also of a background one)
+  (async () => {
+    try {
+      await flushMetricsUi(); // the panel's debounced save lands before the tab reads the file
+      const r = await fetch(`/api/metric-collectors/ui?ws=${encodeURIComponent(ws.id)}`);
+      if (r.ok) base = { ...UI_DEFAULTS, ...(await r.json()) };
+    } catch { /* the defaults */ }
+    work = deep(base);
+    graphs.checked = !!work.graphs;
+    try {
+      const r = await fetch(`/panels?ws=${encodeURIComponent(ws.id)}`);
+      if (r.ok) sources = srcOf((await r.json()).find((p) => p.panelId === 'metrics')?.data);
+    } catch { /* the empty list */ }
+    draw();
+  })();
+  return model;
+}

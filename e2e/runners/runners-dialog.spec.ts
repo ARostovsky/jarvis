@@ -1,0 +1,254 @@
+// The Runners dialog as a master-detail, in the global scope (gear menu) and the workspace scope (tab menu):
+// list rows with state chips, sublists per C9 and C10, the detail pane with facts, code viewer and switches, the dirty
+// guard, Poll every and the empty state.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { RUNNER_SOURCES_DIR } from '../../playwright.config.ts';
+import { test, expect, createWs, open, uniq, patch, fakeRunnerSource, jobsWorkspace, archivePolling, type Page } from '../helpers.ts';
+import { expectNoHOverflow } from '../ux-support.ts';
+
+test.afterEach(({ page }) => archivePolling(page));
+
+const row = (page: Page, name: string) => page.locator(`#runners .md-list .md-row[data-name="${name}"]`);
+const cap = (page: Page, text: string) => page.locator('#runners .md-list .md-cap', { hasText: text });
+const detail = (page: Page) => page.locator('#runners .md-detail');
+const sources = async (page: Page) => (await (await page.request.get('/api/runner-sources')).json()).runnerSources;
+const src = async (page: Page, name: string) => (await sources(page)).find((p: any) => p.name === name);
+
+const openGlobal = async (page: Page) => {
+  const name = uniq('dlg');
+  await createWs(page, name);
+  await open(page, name); // the page must be on a workspace: the event stream is what makes the app live
+  await page.evaluate(() => (window as any).openRunnerSources());
+};
+const openWs = async (page: Page, ws: string) => {
+  await page.evaluate(async (id) => {
+    const W = window as any;
+    const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+    W.openRunnerSources(w);
+  }, ws);
+};
+const wsSummary = async (page: Page, ws: string) => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+// The dialog rebuilds its list on every data change, which briefly detaches the rows: a one-shot boundingBox can hit
+// that moment, so position checks poll until both boxes exist and keep their distance.
+const rowBelow = (page: Page, name: string, capText: string) => expect.poll(async () => {
+  const r = await row(page, name).boundingBox(), c = await cap(page, capText).boundingBox();
+  return r && c ? r.y - c.y : NaN;
+}).toBeGreaterThan(0);
+const rowAbove = (page: Page, name: string, capText: string) => expect.poll(async () => {
+  const r = await row(page, name).boundingBox(), c = await cap(page, capText).boundingBox();
+  return r && c ? r.y - c.y : NaN;
+}).toBeLessThan(0);
+
+test('global scope: frame and list rows, detail facts and code tabs, dialog geometry, no horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const p = fakeRunnerSource();
+  writeFileSync(join(p.dir, 'longline.ts'), `const long = '${'x'.repeat(400)}';\n`); // an unbreakable wide line, before the approval so it is part of the hash
+  await p.approve(page);
+  await openGlobal(page);
+  await expect(page.locator('#runners')).toHaveClass('dlg wide');
+  const r = row(page, p.name);
+  await expect(r).toBeVisible();
+  await expect(r.locator('.chip')).toHaveText('Approved');
+  await expect(r.locator('.md-sub')).toContainText('Deterministic test runner source');
+  await r.click();
+  await expect(detail(page).locator('h4 .rd-name')).toHaveText(p.name);
+  await expect(detail(page).locator('.chip').first()).toHaveText('Approved');
+  await expect(detail(page).getByRole('tab', { name: 'Settings' })).toBeVisible();
+  await expect(detail(page).getByRole('tab', { name: 'Logs' })).toBeVisible();
+  await expect(detail(page).getByRole('tab', { name: 'Jobs' })).toHaveCount(0); // C14: jobs belong to a workspace
+  for (const f of ['Mode', 'Timeout', 'Restart', 'Can cancel', 'Approved', 'Folder']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'fake.ts' })).toBeVisible();
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible();
+  await detail(page).locator('.code .code-tab', { hasText: 'longline.ts' }).click();
+  const pre = detail(page).locator('.code-pre');
+  await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeGreaterThan(0); // a wide line scrolls sideways
+  await expect(pre).toHaveCSS('overflow', 'auto');
+  // W20: the wide dialog and the list column
+  expect((await page.locator('#runners').boundingBox())!.width).toBeCloseTo(1204, -1); // 1204 +-4
+  await expect.poll(async () => (await page.locator('#runners .md-list').boundingBox())?.width ?? NaN).toBeGreaterThanOrEqual(300);
+  await expect.poll(async () => (await page.locator('#runners .md-list').boundingBox())?.width ?? NaN).toBeLessThanOrEqual(400);
+  await expectNoHOverflow(page.locator('#runners'));
+});
+
+test('not approved: the row sits below the cap, Approve is off until the files load, one click approves with a note', async ({ page }) => {
+  const p = fakeRunnerSource();
+  let slowFiles = true; // hold the files back, so the disabled state of Approve is observable
+  await page.route('**/api/runner-sources/files*', async (r) => { if (slowFiles) await new Promise((res) => setTimeout(res, 600)); await r.continue(); });
+  await openGlobal(page);
+  const r = row(page, p.name);
+  await expect(r.locator('.chip')).toHaveText('Not approved');
+  await r.click();
+  const ap = detail(page).getByRole('button', { name: 'Approve' });
+  await expect(ap).toBeVisible();
+  await expect(ap).toBeDisabled();
+  await expect(detail(page).locator('.warnbar')).toHaveText('This runner stays off until you approve it. Read both files, then approve.');
+  slowFiles = false;
+  await expect(ap).toBeEnabled(); // the files load with the row
+  await ap.click();
+  await expect(page.locator('#note')).toHaveText(`Approved ${p.name}`);
+  await expect(r.locator('.chip')).toHaveText('Approved');
+  await expect(page.locator('dialog[open]')).toHaveCount(1); // no second dialog anywhere
+  await expect.poll(async () => (await src(page, p.name))?.status).toBe('approved');
+});
+
+test('workspace scope: the Enabled switch, the Not running here sublist and the save', async ({ page }) => {
+  const name = uniq('dlg');
+  const [a, b] = [fakeRunnerSource(), fakeRunnerSource()], c = fakeRunnerSource();
+  await a.approve(page); await b.approve(page);
+  const ws = await createWs(page, name);
+  await open(page, name);
+  await openWs(page, ws);
+
+  // the unapproved row: grey chip under "Not running here", the switch refuses with the hint (C9, M5)
+  await expect(row(page, c.name).locator('.chip')).toHaveText('Not approved');
+  await expect(row(page, c.name).locator('.chip')).toHaveCSS('color', 'rgb(143, 165, 182)'); // var(--dis-sub), no amber
+  await rowBelow(page, c.name, 'Not running here');
+  await row(page, c.name).click();
+  await expect(detail(page).locator('[role=switch]')).toBeDisabled();
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Approve it first');
+
+  // the approved row: the switch is on, a change fills the row and counts in the footer, and moves only after SAVE
+  await row(page, a.name).click();
+  const sw = detail(page).locator('[role=switch]');
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await expect(detail(page).locator('.sw-hint')).toContainText(`Runs in ${name} only`);
+  await sw.click();
+  await expect(row(page, a.name)).toHaveClass(/chg/);
+  await expect(page.locator('#runners .dlg-foot .dlg-count')).toHaveText('1 unsaved change');
+  await rowAbove(page, a.name, 'Not running here'); // still in the upper list
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  const list = (await wsSummary(page, ws)).runnerSources ?? []; // other specs leave approved sources on this server, so only membership is stable
+  expect(list).toContain(b.name);
+  expect(list).not.toContain(a.name); // a went off, the empty-list meaning is kept for the rest
+  await openWs(page, ws);
+  await expect(row(page, a.name)).toBeVisible();
+  await rowBelow(page, a.name, 'Not running here'); // C9: it moves after the save
+});
+
+test('Disabled everywhere: the global switch stores the flag, the workspace keeps its own value (C10)', async ({ page }) => {
+  const name = uniq('c10');
+  const p = await jobsWorkspace(page); // approved, and its workspace enables it
+  expect((await patch(page, '/api/runner-sources/enabled', { ws: p.ws, runnerSources: [p.name] })).status()).toBe(204);
+  await openGlobal(page);
+  await row(page, p.name).click();
+  const sw = detail(page).locator('[role=switch]');
+  await expect(sw).toHaveAttribute('aria-checked', 'false'); // off: each workspace decides
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Off: each workspace decides with its own Enabled setting.');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  await expect.poll(async () => (await src(page, p.name))?.globalEnabled).toBe(false);
+  await openGlobal(page);
+  await expect(row(page, p.name).locator('.md-sub')).toHaveText(new RegExp(`^Disabled everywhere`));
+  await rowBelow(page, p.name, 'Disabled everywhere');
+
+  // the workspace that enables it keeps its list and shows the row as not running here, the switch is held (C10)
+  expect((await wsSummary(page, p.ws)).runnerSources).toEqual([p.name]);
+  await openWs(page, p.ws);
+  await rowBelow(page, p.name, 'Not running here');
+  await row(page, p.name).click();
+  await expect(detail(page).locator('[role=switch]')).toBeDisabled();
+  await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true'); // the stored value is kept
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Disabled everywhere. Turn it off in Runners (gear menu) to use this setting.');
+  await page.locator('#runners .dlg-x').click();
+
+  // back on: the workspace value takes effect again
+  await openGlobal(page);
+  await row(page, p.name).click();
+  await detail(page).locator('[role=switch]').click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  await expect.poll(async () => (await src(page, p.name))?.globalEnabled).toBe(true);
+  await expect((await wsSummary(page, p.ws)).runnerSources).toEqual([p.name]); // untouched all along
+});
+
+test('the dirty close bar: Escape keeps the dialog open, Discard closes, the old value is back', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  await openWs(page, p.ws);
+  await row(page, p.name).click();
+  await detail(page).locator('[role=switch]').click();
+  await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#runners')).toBeVisible(); // held open
+  await expect(page.locator('#runners .dlg-dirty-t')).toHaveText('Unsaved changes.');
+  await expect(page.locator('#runners .dlg-dirty-n')).toContainText('1 change will be lost if you close now');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Discard' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible();
+  expect((await wsSummary(page, p.ws)).runnerSources ?? []).toEqual([]); // nothing was saved
+  await openWs(page, p.ws);
+  await row(page, p.name).click();
+  await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true');
+});
+
+test('Poll every saves through the footer save and shows in the list', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  await openWs(page, p.ws);
+  await row(page, p.name).click();
+  const inp = detail(page).getByLabel('Poll every');
+  await expect(inp).toHaveValue('1'); // the manifest value
+  await inp.fill('60');
+  await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  await expect.poll(async () => (await src(page, p.name))?.pollSOverride).toBe(60);
+  await openWs(page, p.ws);
+  await row(page, p.name).click();
+  await expect(detail(page).getByLabel('Poll every')).toHaveValue('60');
+});
+
+test('Queue tick lives in the global scope only: the field edits, saves through the footer save and reads back', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  await openGlobal(page);
+  await row(page, p.name).click();
+  const inp = detail(page).getByLabel('Queue tick');
+  await expect(inp).toHaveValue(''); // no override yet
+  await inp.fill('30');
+  await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  await expect.poll(async () => (await src(page, p.name))?.queueTickOverride).toBe(30);
+  await openGlobal(page);
+  await row(page, p.name).click();
+  await expect(detail(page).getByLabel('Queue tick')).toHaveValue('30');
+  // the workspace scope has no Queue tick field: the tick is per runner type, not per workspace
+  await openWs(page, p.ws);
+  await row(page, p.name).click();
+  await expect(detail(page).getByLabel('Queue tick')).toHaveCount(0);
+  await expect(detail(page).getByLabel('Poll every')).toBeVisible();
+});
+
+test('900 x 700: the list is a horizontal strip above the detail', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  const p = await jobsWorkspace(page);
+  await openWs(page, p.ws);
+  await expect(page.locator('#runners .md-list .md-row').first()).toBeVisible();
+  await expect.poll(async () => { // a rebuild can detach the list for a moment, so poll until both boxes exist
+    const l = await page.locator('#runners .md-list').boundingBox();
+    const d = await page.locator('#runners .md-detail').boundingBox();
+    return l && d ? [l.y < d.y, l.height < 80] : null;
+  }).toEqual([true, true]);
+});
+
+test('the empty state: no runners yet, the folder, and Ask Jarvis fills the composer', async ({ page }) => {
+  const name = uniq('empty');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  await page.route('**/api/runner-sources', (r) => r.fulfill({ json: { runnerSources: [], proposals: [], sourcesDir: RUNNER_SOURCES_DIR } }));
+  await openWs(page, ws);
+  const box = page.locator('#runners .empty-state');
+  await expect(box).toBeVisible();
+  await expect(box.locator('.es-title')).toHaveText('No runners yet');
+  await expect(box).toContainText('A runner is a small script that Jarvis polls. Its rows appear in the Jobs panel: CI runs, deploys, pull requests.');
+  await expect(box).toContainText('Ask Jarvis in the chat:');
+  await expect(box).toContainText('"Create a runner that lists my open pull requests"');
+  await expect(box).toContainText('Jarvis writes the runner into this folder:');
+  await expect(box.locator('.es-path')).toHaveText(RUNNER_SOURCES_DIR);
+  await expect(box).toContainText('Open it here, read the code, click Approve.');
+  await box.getByRole('button', { name: 'Ask Jarvis to create one' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible();
+  await expect(page.locator('#dinput')).toHaveValue('Create a runner that lists my open pull requests and shows them in the Jobs panel.');
+  await expect(page.locator('#dinput')).toBeFocused();
+});

@@ -29,14 +29,14 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  color: var(--cyan-dim);
+  color: var(--label);
   font-size: 14px;
   letter-spacing: .08em;
   transition: color .15s, background .15s, border-color .15s;
 }
 #tabs button:hover {
   color: var(--text);
-  border-bottom-color: var(--cyan-dim);
+  border-bottom-color: var(--line-strong);
   background: var(--cyan-a10);
 }
 #tabs button.active {
@@ -87,7 +87,7 @@
   background: rgba(255, 90, 90, .18);
 }
 #tabs .mail {
-  font-size: 10px;
+  font-size: 11px;
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 8px;

@@ -16,7 +16,7 @@
 }
 #empty p {
   margin: 0 0 12px;
-  color: var(--cyan-dim);
+  color: var(--muted);
 }
 #empty button {
   border: var(--rule);

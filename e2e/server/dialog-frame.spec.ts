@@ -1,0 +1,50 @@
+import { test, expect, createWs, uniq, post, type Page } from '../helpers.ts';
+import { parseColor } from '../ux-support.ts';
+
+// The dialog frame kit: every dialog shares one head (62 px, a 22 px sentence-case title, one close
+// cross), an opaque surface with the neutral cyan frame, and returns the focus to its opener.
+
+async function openFromMenu(page: Page, item: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+async function assertFrame(page: Page, id: string, title: string) {
+  const dlg = page.locator(`#${id}`);
+  await expect(dlg).toBeVisible();
+  const head = dlg.locator('.dlg-head');
+  await expect(head).toHaveCount(1);
+  expect(Math.abs((await head.boundingBox())!.height - 62)).toBeLessThanOrEqual(1);
+  const t = dlg.locator('.dlg-title');
+  expect(await t.textContent()).toBe(title);
+  const style = await t.evaluate((el) => ({ size: getComputedStyle(el).fontSize, transform: getComputedStyle(el).textTransform }));
+  expect(style.size).toBe('22px');
+  expect(style.transform).toBe('none');
+  await expect(dlg.locator('.dlg-x')).toHaveCount(1);
+  // a dialog with a footer CANCEL has no extra CLOSE button
+  const close = dlg.getByRole('button', { name: 'Close' });
+  if (await dlg.locator('.dlg-foot, form[method="dialog"] button[value=""], .dlg-actions').count()) await expect(close).toHaveCount(0);
+  const s = await dlg.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, border: getComputedStyle(el).borderTopColor }));
+  expect(parseColor(s.bg).a).toBe(1);
+  expect(parseColor(s.border)).toEqual({ r: 79, g: 216, b: 255, a: 0.42 });
+}
+
+test('the frame of Connections, and the X returns the focus to the gear', async ({ page }) => {
+  await openFromMenu(page, 'Connections…');
+  await assertFrame(page, 'connections', 'Connections');
+  await page.locator('#connections .dlg-x').click();
+  await expect(page.locator('#connections')).not.toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('gear');
+});
+
+test('the frame of Archived workspaces', async ({ page }) => {
+  const tag = uniq('frame');
+  const ws = await createWs(page, `arch-${tag}`, {});
+  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  await openFromMenu(page, 'Archived workspaces…');
+  await assertFrame(page, 'archived', 'Archived workspaces');
+  await page.locator('#archived .dlg-x').click();
+  await expect(page.locator('#archived')).not.toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('gear');
+});

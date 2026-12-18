@@ -67,12 +67,16 @@ body.panel-open svg {
 #core {
   cursor: pointer;
 }
+.node:focus {
+  outline: none;
+}
 #core:focus {
   outline: none;
 }
 /* the selection reticle marks the node; a browser box would only add noise */
 .node:focus-visible .ring {
-  stroke: var(--text);
+  stroke: var(--cyan);
+  stroke-width: 2;
 }
 #core:focus-visible .a1 {
   stroke: var(--text);
@@ -149,13 +153,11 @@ body.panel-open svg {
 }
 .node .sub {
   fill: var(--c, var(--cyan-dim));
-  font-size: 11px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
+  font-size: 12px;
 }
 .node .act {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--font-mono);
 }
 .running {

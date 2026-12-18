@@ -23,9 +23,13 @@
 }
 #note {
   bottom: 16px;
-  border: var(--rule);
-  padding: 6px 12px;
-  font-size: 13px;
+  background: var(--raised);
+  border: 1px solid var(--ok);
+  border-left-width: 4px;
+  border-radius: 2px;
+  padding: 10px 18px;
+  font-size: 15px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
   pointer-events: none;
 }
 #note.show {
@@ -53,7 +57,7 @@
   left: 16px;
   font-size: 11px;
   letter-spacing: .2em;
-  color: var(--cyan-dim);
+  color: var(--label);
   opacity: .6;
   pointer-events: none;
   white-space: nowrap;
@@ -106,7 +110,7 @@
 #conn {
   font-size: 12px;
   letter-spacing: .2em;
-  color: var(--cyan-dim);
+  color: var(--label);
 }
 #status {
   position: fixed;
@@ -119,7 +123,7 @@
 #via {
   font-size: 12px;
   letter-spacing: .12em;
-  color: var(--cyan-dim);
+  color: var(--label);
   cursor: pointer;
   max-width: 40vw;
   overflow: hidden;

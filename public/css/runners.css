@@ -10,7 +10,7 @@
   color: var(--cyan);
 }
 .pbadge.ok {
-  color: var(--cyan-dim);
+  color: var(--muted);
 }
 .pbadge.warn {
   color: var(--amber);
@@ -22,8 +22,6 @@
   color: var(--red);
 }
 #connList small,
-#runnerList small,
-#pdBody small,
 .ask.runner-source small {
   display: block;
   opacity: .7;
@@ -34,75 +32,301 @@
 .ask.runner-source input {
   margin: 6px 0;
 }
-#runners {
-  min-width: min(480px, 94vw);
-}
-#runnerDetails {
-  min-width: 480px;
-  max-width: min(720px, 94vw);
-}
-#runnerList > div {
+
+/* The Runners dialog: the master-detail view (the frame, the list rows, the switch and the facts grid are in dlgkit.css).
+   The .rd-* rules are shared by the Metric collectors dialog. */
+.md-detail h4.rd-title {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: var(--rule);
-}
-#runnerList pre {
-  flex: 1 1 100%;
-  order: 1;
-  min-width: 0;
+  gap: 10px;
   margin: 0;
+  min-width: 0;
+  font: 600 26px var(--font-ui);
+  color: var(--text);
 }
-/* the files view takes its own line under the row; as a plain flex item its text width squeezed the name and status to zero */
-#runnerList .pi {
-  flex: 1 1 200px;
+.rd-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rd-title .btn {
+  flex: none;
+  margin-left: auto;
+}
+.rd-desc {
+  margin: 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+.rd-h5 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font: 600 var(--fs-heading) var(--font-ui);
+  color: var(--text);
+}
+.rd-h5 small {
+  font: 400 var(--fs-small) var(--font-ui);
+  color: var(--label);
+}
+.rd-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   min-width: 0;
 }
-#runnerList small {
+.rd-empty {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--muted);
+}
+.sbox {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 54px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.sbox .sb-txt {
+  flex: 1;
+  min-width: 0;
+}
+.sbox .sb-l {
+  font: 600 var(--fs-small) var(--font-ui);
+  color: var(--text);
+}
+.sbox .sb-hint {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.sbox .sb-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sbox .sb-stack {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.sbox input[type='number'] {
+  width: 104px;
+}
+.sb-unit {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.sb-note {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.rd-shot {
+  display: block;
+}
+.rd-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  border: 1px solid var(--line);
+}
+.rd-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rd-reason {
+  flex: 1;
+  min-width: 0;
+}
+.jr-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.jr-tab .jr-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.jr-tab .jr-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.jr-tab .jr-id {
+  font: 600 var(--fs-body) var(--font-mono);
   color: var(--text);
   overflow-wrap: anywhere;
 }
-#pdBody small {
-  margin-top: 8px;
+.jr-tab .jr-sub {
+  font-size: var(--fs-small);
+  color: var(--muted);
 }
-#pdBody div {
+.jr-tab .jr-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jr-tab .jr-ask {
+  font-size: var(--fs-small);
+  color: var(--text);
+  margin-right: 2px;
+}
+.jr-tab .jr-err {
+  grid-column: 1 / -1;
+  font: 12.5px var(--font-mono);
+  color: var(--fail-text);
+  background: var(--crit-bg);
+  padding: 6px 10px;
   overflow-wrap: anywhere;
 }
-#pdBody pre {
-  max-height: 40vh;
-  overflow: auto;
-  margin: 4px 0;
+
+/* The Logs tab: the run history list and the log view that replaces it (C7) */
+.runs-list {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  max-height: 420px;
+  overflow-y: scroll;
 }
-#pdBody .pd-shot img {
-  max-width: 100%;
-  max-height: 40vh;
-  display: block;
-  border: var(--rule);
-  margin-top: 4px;
+.runs-head,
+.runs-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px minmax(120px, auto) 14px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
 }
-#runnerList .pthumb {
-  width: 64px;
-  height: 40px;
-  object-fit: cover;
-  border: var(--rule);
-  flex: none;
+.runs-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+  font: 600 var(--fs-label) var(--font-ui);
+  color: var(--label);
 }
-#pdBody .bad,
-#pdBody .pd-warn {
-  color: var(--red);
+.runs-row {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: 400 var(--fs-small) var(--font-ui);
 }
-#pdBody .good {
+.runs-row:hover {
+  background: var(--raised);
+}
+.runs-row .runs-id {
+  font: 600 var(--fs-small) var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.runs-row .runs-when {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.runs-row .runs-chev {
+  color: var(--muted);
+  text-align: right;
+}
+.runs-note {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.rd-tab.log-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.log-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.log-back {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: 600 14px var(--font-ui);
   color: var(--cyan);
-}
-#runnerList label {
   cursor: pointer;
 }
-#runnerList input {
-  width: auto;
-  flex: none;
-  accent-color: var(--cyan);
-  padding: 0;
-  margin-right: 8px;
+.log-back::before {
+  content: '← ';
+}
+.log-title {
+  font: 600 17px var(--font-ui);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.log-sub {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.log-search {
+  width: 160px;
+}
+.log-matches {
+  font-size: var(--fs-small);
+  color: var(--muted);
+  margin-right: auto;
+}
+.log-pre {
+  flex: 1;
+  min-height: 240px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre;
+  font: 12.5px/1.6 var(--font-mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+}
+.log-line {
+  min-width: max-content;
+}
+.log-line .log-t {
+  color: var(--label);
+  margin-right: 10px;
+  user-select: none;
+}
+.log-line.e {
+  color: var(--crit-fg);
+}
+.log-line.w {
+  color: var(--warn);
+}
+.log-line mark {
+  background: var(--selected);
+  color: var(--cyan);
+}
+.log-status {
+  font-size: var(--fs-small);
+  color: var(--muted);
 }

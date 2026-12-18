@@ -78,7 +78,7 @@ test('resolve done finishes an escalated item of a paused pipeline by hand: no a
   expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', resolve: 'done', note: 'already has results' })).toContain('ok: i1 a -> done');
   expect(events(ws).filter((e) => e.type === 'spawned')).toHaveLength(spawned);
   const status = await call('pipeline_status', { pid: 'demo' });
-  expect(status).toMatch(/^demo \[paused\]: done 1 of all, in progress 2, retrying 0, escalated 0/);
+  expect(status).toMatch(/^demo \[Paused by arbiter\]: done 1 of all, in progress 2, retrying 0, escalated 0/); // the agent tool paused it: the note names who
   expect(status).toContain('| i1 | done | 1 | done | by hand: already has results |');
 });
 
