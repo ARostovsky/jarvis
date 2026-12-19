@@ -46,13 +46,6 @@
   margin: 0;
 }
 
-/* Letter-spaced caps sit 1-2 px right of centre: the letter-space after the last glyph pads the right
-   side. The buttons the mockup centres drop that much from their right padding; CANCEL, CLOSE and
-   ADD MODEL measure fine as they are, so they keep the plain .btn padding. */
-#connDetail .cf-mcap .btn {
-  padding-right: calc(14px - .08em);
-}
-
 /* DELETE CONNECTION is a 22 px footer button, so it trims the 22 px family, not the 14 px one. */
 #connections .cf-del {
   padding-right: calc(22px - .08em);
@@ -78,10 +71,8 @@
   background: var(--selected);
   box-shadow: inset 3px 0 var(--cyan);
 }
-#connList .cd-row.login {
-  cursor: default;
-}
-#connList .cd-row:hover:not(.sel):not(.login) {
+/* the login row opens its pane (Q52 B), so it hovers and points like every other row */
+#connList .cd-row:hover:not(.sel) {
   background: var(--raised);
 }
 .hdot {
@@ -148,11 +139,18 @@
   background: var(--cyan-a08);
 }
 #connList .cd-add:disabled {
-  opacity: .38; /* the mockup dim: unmistakably off, not a grey lookalike of the enabled fill */
-  color: var(--muted);
-  border: var(--rule);
+  /* a form is open: the button waits in its own colours, dimmed, so it does not read broken (Q24 B) */
+  opacity: .55;
+  color: var(--cyan);
+  border-color: var(--cyan);
   background: transparent;
   cursor: not-allowed;
+}
+/* the legend of the row dots, at the sidebar bottom (Q24 B) */
+.cd-legend {
+  margin: 0 16px 12px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 /* ---- the right form ---- */
@@ -190,29 +188,139 @@
   padding: 0 10px;
   font-family: var(--font-ui);
 }
-#connDetail .cf-f {
+/* the Squads General section pattern (Q24 B), scoped to this dialog: the section title and its
+   purpose in a left column, label-left field-right rows with dividers in the right column */
+#connDetail .se-sec {
+  display: flex;
+  gap: 24px;
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+#connDetail .se-sec-h {
+  flex: none;
+  width: 200px;
+}
+#connDetail .se-sec-t {
+  margin: 0;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#connDetail .se-sec-c {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+#connDetail .se-sec-b {
+  flex: 1;
+  min-width: 0;
+  margin-top: -6px;
+}
+#connDetail .se-sec-b > :last-child {
+  border-bottom: none; /* the section's own rule closes it, the last row drops its border */
+}
+#connDetail .se-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+#connDetail .se-sec .se-l {
+  flex: none;
+  width: 150px;
+  font-size: 13.5px;
+  letter-spacing: 0;
+  color: var(--label);
+  white-space: nowrap;
+}
+#connDetail .se-f {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#connDetail .se-f input,
+#connDetail .se-f select,
+#connDetail .se-f textarea {
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+}
+#connDetail .se-f input:focus,
+#connDetail .se-f select:focus,
+#connDetail .se-f textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
+#connDetail .se-f input:not([type='checkbox']) {
+  flex: 1 1 200px;
+  min-width: 120px;
+}
+#connDetail .se-f input::placeholder {
+  color: var(--placeholder);
+}
+#connDetail .se-f .cf-w140 {
+  flex: none;
+  width: 140px;
   min-width: 0;
 }
-#connDetail .cf-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+/* Harness is read-only text (Q24 B): no one-choice select */
+#connDetail .cf-ro {
+  font: 400 13.5px var(--font-ui);
+  color: var(--text);
 }
-#connDetail .cf-mcap {
+#connDetail .cf-ro-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+/* the Base URL stand-in: the middle-truncated value over the unfocused overflowing field, the full
+   value in its tooltip; a click hands the real input back (Q24 B) */
+#connDetail .cf-urlhost {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+#connDetail .cf-urlsnap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font: 400 13px var(--font-mono);
+  color: var(--text);
+  background: var(--bg);
+  border: var(--rule);
+  cursor: text;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#connDetail .cf-urlsnap[hidden] { /* the flex display above would beat the hidden attribute */
+  display: none;
+}
+/* the inline answer of TEST CONNECTION, next to the button (Q24 B) */
+#connDetail .cf-tres {
+  font-size: 13px;
+  color: var(--muted);
+}
+#connDetail .cf-tres.good {
+  color: var(--ok);
+}
+#connDetail .cf-tres.part {
+  color: var(--amber);
+}
+/* the Tested line and ADD MODEL share one row under the model cards */
+.cf-mfoot {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 6px;
-}
-#connDetail .cf-mcap .cf-l {
-  margin: 0;
-  font-weight: 600;
-  font-size: 16px;
-  color: var(--text);
-}
-.cf-mnote {
-  font-size: 13px;
-  color: var(--muted);
+  padding: 8px 4px 2px;
 }
 .cf-sp {
   flex: 1;
@@ -234,16 +342,20 @@
   background: transparent;
 }
 
-/* one-line model rows: id, vision, context window, prices; the chevron expands the reset percents */
+/* one-line model rows: id, vision, context window, prices; the labeled Context limits expander under
+   the row opens the reset percents */
 .cf-cols,
 .cf-grid {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 52px 92px 74px 74px 90px 32px;
+  grid-template-columns: minmax(0, 1fr) 36px 80px 64px 72px 84px 32px;
   gap: 8px;
   align-items: center;
 }
 .cf-cols .cf-l {
   font-size: 12.5px;
+  white-space: nowrap; /* a header never wraps onto two lines */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cf-cols .c-r {
   text-align: right;
@@ -278,11 +390,13 @@
   font-size: 13px;
   text-align: right; /* the value sits under its right-aligned column header (mockup F1) */
 }
-/* one-line model rows: the narrow fields take 8 px side padding so the placeholders fit (mockup F1) */
+/* one-line model rows: the narrow fields take 8 px side padding so the placeholders fit (mockup F1);
+   a value wider than its column ellipsises, the full text sits in the title tooltip */
 #connDetail .cf-grid input {
   padding: 0 8px;
+  text-overflow: ellipsis;
 }
-#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the 74 px price fields */
+#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 84 px cache field fits its "optional" placeholder whole */
   font-size: 12px;
 }
 .cf-vis {
@@ -350,46 +464,48 @@
 #connections .btn.rm:focus-visible {
   background: var(--red);
 }
-/* the chevron toggle: a CSS triangle, no font glyph to render as tofu */
-.cf-chev {
-  position: relative;
-  width: 22px;
-  height: 30px;
-  margin: 0;
+/* the labeled Context limits expander (Q24 B): a CSS triangle, no font glyph to render as tofu; the
+   caption names the effect of the two percents, live */
+.cf-xp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 0 12px;
   padding: 0;
-  border: var(--rule);
-  background: transparent;
+  border: 0;
+  background: none;
+  font: 600 12.5px var(--font-ui);
   color: var(--muted);
   cursor: pointer;
 }
-.cf-chev::after {
+.cf-xp::before {
   content: '';
-  position: absolute;
-  left: 8px;
-  top: 10px; /* the 8 px triangle centred in the 30 px box: the 1 px border above it shifts the ink 1 px low, so top is 10 inside the padding box */
+  flex: none;
   border-left: 5px solid currentColor;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
 }
-.cf-chev.open {
+.cf-xp .cf-xp-c {
+  font-weight: 400;
+}
+.cf-xp:hover,
+.cf-xp.open {
   color: var(--cyan);
 }
-.cf-chev.open::after {
-  left: 6px;
-  top: 11px;
+.cf-xp.open::before {
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
   border-top: 5px solid currentColor;
   border-bottom: none;
 }
 
-/* the inline test result and the reset summary share one line under the row */
+/* the inline test result under the row */
 .cf-resline {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 0 2px 0 30px;
+  padding: 0 2px;
   font-size: 13px;
 }
 .cf-mres {
@@ -401,10 +517,6 @@
 .cf-mres.bad {
   color: var(--red);
   overflow-wrap: anywhere;
-}
-.cf-msum {
-  color: var(--muted);
-  white-space: nowrap;
 }
 
 /* the cache tooltip: a painted card under the hovered row (mockup F1-tooltip), not a native title.
@@ -450,9 +562,9 @@
   font: 400 13px var(--font-mono);
 }
 
-/* the reset panel: compact, under the model id, with the percent inputs, chips and live token counts */
+/* the reset panel: compact, under the expander, with the percent inputs, chips and live token counts */
 .cf-rx {
-  margin: 2px 2px 2px 30px;
+  margin: 2px 2px 2px 12px;
   padding: 8px 14px;
   border-left: 2px solid var(--cyan);
   background: var(--cyan-a03);
@@ -503,6 +615,15 @@
   pointer-events: none;
   white-space: nowrap;
 }
+/* the preset chips travel as one group: either all four sit on the row or the whole group wraps */
+.cf-chips {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.cf-chips .cf-chip {
+  padding: 2px 7px; /* tighter than the base chip, so four of them fit the expander row */
+}
 .cf-chip {
   margin: 0;
   padding: 2px 9px;
@@ -528,16 +649,11 @@
   white-space: nowrap;
 }
 
-/* the effortMap row: always visible, three inputs */
-.cf-eff {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-@media (max-width: 900px) {
-  .cf-eff {
-    grid-template-columns: 1fr;
-  }
+/* the effort map example line under the three sends rows (Q24 B) */
+.cf-ex {
+  margin: 6px 4px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .cf-fq {
@@ -557,4 +673,28 @@
 }
 .cf-result.good {
   color: var(--cyan);
+}
+
+/* ---- the Anthropic login pane (Q52 B): read-only identity rows + the editable Settings block ---- */
+/* the title row above the sections: the login's own health dot (outcomes sit under the '' key) and the Built in chip */
+.lg-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 0 10px;
+}
+.lg-name {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+/* the per-model limit rows: the fixed mono id, the window input and the Context limits expander on one line;
+   the reset panel below is the stored rows' own .cf-rx */
+.lg-grid {
+  grid-template-columns: 90px 150px minmax(0, 1fr);
+}
+.lg-models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 10px;
 }

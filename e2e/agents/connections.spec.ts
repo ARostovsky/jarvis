@@ -133,3 +133,27 @@ test('a workspace gets the gateway env in env and settings.env; switching its co
     expect(events(ws).filter((e) => e.type === 'session' && e.agentId === id).at(-1).sessionId).not.toBe(first);
   } finally { writeConnections([]); } // leave nothing for the specs after this one on the same server
 });
+
+// The login settings record (Q52 B) at work under no connection: the effort map reaches the arbiter's SDK
+// options, the per-model context limits drive the arbiter reset, and the record never becomes a connection.
+test('the login record applies under no connection: the effort map reaches the session, the context limits drive the reset', async ({ page }) => {
+  writeConnections([], { login: { effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } }] } });
+  const ws = await createWs(page, uniq('lg'));
+  try {
+    // the arbiter of a connection-less workspace runs at medium: the login map sends 'high'
+    await say(page, ws, 'option effort');
+    await expect.poll(() => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text).find((t) => t.startsWith('effort='))).toBe('effort="high"');
+    // the login record's sonnet entry: window 100000, soft 40 percent, hard 90 percent; usage 95000 crosses the
+    // hard bound (the plain defaults of the reported window would sit at 500k / 600k and never trip)
+    await say(page, ws, 'window 1000000', 'say warm');
+    await expect.poll(() => events(ws).some((e) => e.type === 'context' && e.agentId === 'arbiter' && e.max === 1_000_000)).toBe(true);
+    await say(page, ws, 'usage 95000', 'say over');
+    await expect.poll(() => events(ws).filter((e) => e.type === 'compacted' && e.trigger === 'reset').length, { timeout: 10_000 }).toBe(1);
+    const api = await (await page.request.get('/api/connections')).json();
+    expect(api.connections).toEqual([]); // the record is served as login, never among the connections
+    expect(api.login).toEqual({ effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } }] });
+  } finally {
+    await post(page, '/api/workspaces/archive', { ws });
+    writeConnections([]);
+  }
+});

@@ -4,20 +4,23 @@ import { panelMap, WS, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
-import { busy, itemCells, poolPendingOf, poolStepper } from './panels/pipeline.js';
-import { colsApply, colsFor, colsLoad } from './panels/columns.js';
-import { pnBtn } from './panels/jobrows.js';
+import { busy, poolPendingOf, poolStepper } from './panels/pipeline.js';
+import { pnBtn, tickDur, watchedRun } from './panels/jobrows.js';
 
 // The Pipelines dialog: a master-detail like Runners. The list holds the running pipelines and the
 // spec catalog (Start per spec, the "Disabled everywhere" switch in a spec's detail); the detail
-// shows one pipeline in full: the passive step flow, the escalated items with their answers, the
-// running and queued rows, the queue control and the finished group. Every action applies at once.
+// shows one pipeline in full: the step tabs that filter the item list, the escalated items with
+// their answers, the one scrollable item list with its Running and Queued sections, and the
+// finished group. Every action applies at once.
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const OVERVIEW_EVERY_MS = 2000; // the catalog is refetched at most this often while the dialog is open
 const ARM_MS = 3000, ARM_GUARD_MS = 300; // "Add next from queue" asks twice while paused: the first click arms it, a second click within ARM_GUARD_MS of arming is a double click and is ignored
+const QUEUE_HEAD = 6; // the queue rows already visible before "Show all" unfolds the rest (Q41 A)
 
 let sel = null; // the selected pid, or the selected spec name while selIsSpec
 let selIsSpec = false;
+const plTab = new Map(); // pid -> the step name a tab filters the list to; no entry = All
+const queueOpen = new Set(); // pids whose queue section is unfolded to every row
 let overview = { specs: [], pipelines: [] }; // GET /api/pipelines: the catalog and the running pipelines
 let overviewAt = 0, overviewBusy = false;
 const armedNext = new Set(), armedNextAt = new Map(); // pids whose add-next button waits for its confirming click (paused only) and when it was armed
@@ -124,33 +127,62 @@ function escItem(d, i, redraw) {
   return box;
 }
 
-// The passive step flow: the step names in order, chevrons between them, the active steps underlined.
-// Nothing here is clickable, no borders, no backgrounds.
-function flowView(d) {
-  if (!d.flow?.length) return null;
-  const chev = () => {
-    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', '0 0 8 12');
-    s.setAttribute('class', 'pl-farrow');
-    s.setAttribute('aria-hidden', 'true');
-    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    p.setAttribute('d', 'M1.5 1.5l5 4.5-5 4.5');
-    s.append(p);
-    return s;
-  };
-  const firstBusy = d.flow.findIndex((s) => s.at > 0);
-  return h('div', 'pl-flow', ...d.flow.flatMap((s, n) => {
-    const cls = s.at > 0 ? 'run' : firstBusy >= 0 && n < firstBusy ? 'done' : '';
-    return [...(n ? [chev()] : []), h('span', `pl-fname${cls ? ` ${cls}` : ''}`, s.name)];
-  }));
+// The passive step flow is gone: the steps are real tabs now (the Q42 B decision), in the app tab
+// style of public/css/tabs.css. The item list is the dialog's own vertical table list (the Q40 A
+// decision): the panel's grid and its check columns are not reused here, the panels stay as they are.
+
+// The step a row really sits at: wait and watch rows carry the raw step in stepName, their display
+// step says what they wait on instead.
+const stepOf = (i) => i.stepName ?? i.step;
+// A long id keeps its head and tail, the cut sits in the middle; the title holds the whole id.
+const midTrunc = (t, n = 26) => (t.length > n ? `${t.slice(0, n - 10)}\u2026${t.slice(-9)}` : t);
+
+// One row of the dialog's table list (Q40 A): a flat 2px status bar on the left edge, the mono cyan
+// id, the step, the title, the elapsed time right-aligned. No glow, no card chrome; a queued row
+// (an item waiting for a pool slot or in line at a serial step) shows dashes where nothing runs yet.
+function tableRow(item, { state = '', step = '', time = null, title = '-' } = {}) {
+  const row = h('div', `pl-trow${state ? ` ${state}` : ''}`);
+  row.dataset.item = item.id;
+  let idEl;
+  if (item.link) { idEl = Object.assign(h('a', 'pl-tid', midTrunc(item.id)), { href: item.link, target: '_blank', rel: 'noopener noreferrer' }); }
+  else idEl = h('span', 'pl-tid', midTrunc(item.id));
+  idEl.title = item.id;
+  row.append(idEl, h('span', 'pl-tstep', step), h('span', 'pl-ttitle', title));
+  if (time) { const t = h('span', 'pl-ttime dur'); t.dataset.s = time; tickDur(t); row.append(t); }
+  else row.append(h('span', 'pl-ttime', '-'));
+  return row;
 }
 
-// One item list of the detail pane: the panel's own row builder, the same grid and cuts as the panel.
-function itemList(d, items) {
-  const ul = h('ul', 'pn-list pi-list', ...items.map((i) => itemCells(d, i)));
-  const id = `pipeline:${d.pid}`;
-  colsApply(ul, colsFor('pipeline', d), colsLoad(id), id); // the same track widths the panel uses
-  return ul;
+// The row of one item of the pipeline: the step column carries the waiting words, a retry appends
+// its attempt, the time column counts from the watched run's start.
+function itemRow(i) {
+  const run = i.state === 'running' && !i.cut && i.run ? watchedRun(i.run.source, i.run.ref) : null;
+  const st = i.queued ? 'q' : i.state === 'running' ? 'run' : i.state === 'escalated' ? 'esc' : 'done';
+  const step = `${i.step}${i.attempt > 1 ? ` (retry ${i.attempt}/${i.max})` : ''}`;
+  return tableRow(i, { state: st, step, time: run && Date.parse(run.startedAt) ? run.startedAt : null, title: i.title ?? '-' });
+}
+
+// The sticky column header of the list (Q40 A): the committed columns Item / Step / Title / Time.
+const THEAD = () => h('div', 'pl-thead', h('span', '', 'Item'), h('span', '', 'Step'), h('span', '', 'Title'), h('span', '', 'Time'));
+
+// The step tabs (Q42 B): one tab per flow step in the app tab style, the count in parentheses of the
+// rows the tab shows (a zero hides the count), "All (N)" counting the queue in, and a cyan dot before
+// the label of the current step (the first one holding items). Clicking a tab filters the list.
+function stepTabs(d, counts, all, filter, redraw) {
+  const bar = h('div', 'pl-tabs');
+  const cur = d.flow?.find((s) => s.at > 0)?.name;
+  const mk = (label, name, count, dot) => {
+    const b = h('button', `pl-tab${filter === name ? ' active' : ''}`,
+      ...(dot ? [h('span', 'dot run')] : []), `${label}${count > 0 ? ` (${count})` : ''}`);
+    b.type = 'button';
+    b.dataset.fk = `tab:${name}`;
+    b.setAttribute('aria-label', `Show the items in ${label}`);
+    b.onclick = () => { if (filter === name) return; name ? plTab.set(d.pid, name) : plTab.delete(d.pid); redraw(); };
+    return b;
+  };
+  bar.append(mk('All', '', all, false));
+  for (const s of d.flow ?? []) bar.append(mk(s.name, s.name, counts.get(s.name) ?? 0, s.name === cur));
+  return bar;
 }
 
 // The whole right side of a running pipeline. The panel data drives it; the overview row carries the pool limits.
@@ -174,7 +206,7 @@ function viewOf(d, redraw) {
     const pend = poolPendingOf(d.pid);
     const manual = !d.autoscale || d.autoscale === 'suspended' || pend != null;
     const pool = h('div', 'pl-pool',
-      h('span', 'pl-pool-t', `Pool: ${manual ? 'manual' : 'auto'} (${pend ?? d.pool})`),
+      h('span', 'pl-pool-t', `Pool: ${manual ? 'manual' : 'auto'}`), // no count here: the stepper beside it is the one number carrier, in every mode
       poolStepper(d, lock, redraw, { label: false }));
     if (d.autoscale) { // a spec with a pool_autoscale section: the toggle is pressed while autoscale owns the pool
       const auto = h('button', 'btn quiet', 'Auto');
@@ -194,21 +226,31 @@ function viewOf(d, redraw) {
     if (ov) pool.append(h('span', 'pl-plim', ov.autoscale ? `Auto range ${ov.autoscale.min} to ${ov.autoscale.max}, max ${ov.poolMax}` : `Max ${ov.poolMax}`));
     out.append(pool);
   }
-  const flow = flowView(d);
-  if (flow) out.append(h('div', '', h('div', 'pl-lbl', 'Steps'), flow));
+  // The steps as real tabs (Q42 B) and the one scrollable item list below them (Q40 A + Q41 A): the
+  // tab filter narrows the list, "All" shows the Running and the Queued sections of one structure.
+  const runRows = d.items.filter((i) => i.state !== 'escalated');
   const esc = d.items.filter((i) => i.state === 'escalated');
-  if (esc.length) out.append(h('div', '', h('div', 'pl-lbl', 'Needs you', chip('warn', String(esc.length))), h('div', 'esc-list', ...esc.map((i) => escItem(d, i, redraw)))));
-  const run = d.items.filter((i) => i.state !== 'escalated' && !i.queued);
-  if (run.length) out.append(h('div', '', h('div', 'pl-lbl', 'Running'), itemList(d, run)));
-  else if (!esc.length && !end) out.append(h('div', 'pl-empty', 'No items in progress.'));
-  if (!end) {
-    const qx = h('div', '', h('div', 'pl-lbl', 'Queued'));
-    const waiting = d.items.filter((i) => i.queued);
-    if (d.queued > 0) {
-      const next = d.queuedNext ?? [], more = d.queued - next.length;
-      qx.append(h('div', 'pl-qsum', `${d.queued} queued: ${next.join(', ')}${more > 0 ? ` and ${more} more` : ''}`));
+  const filter = end ? '' : plTab.get(d.pid) ?? '';
+  const shown = filter ? runRows.filter((i) => stepOf(i) === filter) : runRows;
+  const counts = new Map(d.flow?.map((s) => [s.name, 0]));
+  for (const i of runRows) counts.set(stepOf(i), (counts.get(stepOf(i)) ?? 0) + 1);
+  const all = runRows.length + (end ? 0 : d.queued);
+  if (d.flow?.length) {
+    out.append(h('div', '', h('div', 'pl-lbl', 'Steps'), stepTabs(d, counts, all, filter, redraw)));
+    if (filter) {
+      const n = shown.length;
+      const clear = h('button', 'pl-clear', 'clear');
+      clear.type = 'button';
+      clear.onclick = () => { plTab.delete(d.pid); redraw(); };
+      out.append(h('div', 'pl-filter', `Showing the ${n} item${n === 1 ? '' : 's'} in step ${filter}`, clear));
     }
-    if (waiting.length) qx.append(itemList(d, waiting));
+  }
+  if (esc.length) out.append(h('div', '', h('div', 'pl-lbl', 'Needs you', chip('warn', String(esc.length))), h('div', 'esc-list', ...esc.map((i) => escItem(d, i, redraw)))));
+  // the list owns the remaining height and scrolls on its own; the headers stick to its top
+  const list = h('div', 'pl-scroll', THEAD());
+  const secHead = (title, ...side) => h('div', 'pl-sec', h('span', 'pl-sec-t', title), ...side);
+  if (!end && !filter) {
+    const head = secHead(`Running ${shown.length}`);
     if (d.queueIds?.length) {
       const onArmed = () => {
         if (paused && !armedNext.has(d.pid)) { armedNext.add(d.pid); armedNextAt.set(d.pid, Date.now()); setTimeout(() => { armedNext.delete(d.pid); redraw(); }, ARM_MS); redraw(); return; } // armed in place: a redraw would drop the focus
@@ -220,10 +262,33 @@ function viewOf(d, redraw) {
       next.disabled = lock;
       if (paused && armedNext.has(d.pid)) { next.textContent = 'Confirm?'; next.classList.add('armed'); next.setAttribute('aria-label', `Confirm: start the head item of the queue of pipeline ${d.pid}`); next.title = 'Click again to start the head queue item'; }
       else next.title = paused ? 'Starts the head queue item while paused; the first click only arms it' : 'Start the head item of the queue';
-      qx.append(h('div', 'pl-qact', next));
-    } else if (!d.queued && !waiting.length) qx.append(h('div', 'pl-empty', 'The queue is empty.'));
-    out.append(qx);
+      head.append(next);
+    }
+    list.append(head);
+  } else if (filter) list.append(secHead(`Items in ${filter} (${shown.length})`));
+  if (shown.length) list.append(...shown.map(itemRow));
+  else if (!esc.length) list.append(h('div', 'pl-empty', end ? 'No items.' : 'No items in progress.'));
+  if (!end && !filter) {
+    // the queue as a real section of the same list (Q41 A): the head rows visible, "Show all"
+    // expands the whole queue into it (every waiting id, the hand queue and the unstarted list items)
+    const ids = d.queueAll ?? d.queueIds ?? [];
+    const open = queueOpen.has(d.pid);
+    const head = secHead(`Queued ${d.queued}`, h('span', 'pl-qhint', 'the pool starts the next one when a slot frees'));
+    if (ids.length > QUEUE_HEAD) {
+      const show = h('button', 'pl-showall', open ? 'Show less' : 'Show all');
+      show.type = 'button';
+      show.setAttribute('aria-label', open ? `Fold the queue of pipeline ${d.pid} back to its head` : `Show the whole queue of pipeline ${d.pid}`);
+      show.onclick = () => { open ? queueOpen.delete(d.pid) : queueOpen.add(d.pid); redraw(); };
+      head.append(show);
+    }
+    list.append(head);
+    const rows = open ? ids : ids.slice(0, QUEUE_HEAD);
+    list.append(...rows.map((id) => tableRow({ id }, { state: 'q', step: 'queued', title: '-' })));
+    const more = ids.length - rows.length;
+    if (more > 0) list.append(h('div', 'pl-more', `and ${more} more`));
+    if (!ids.length && !d.queued) list.append(h('div', 'pl-empty', 'The queue is empty.'));
   }
+  out.append(list);
   if (d.finishedCount) {
     const open = finOpen.has(d.pid);
     const headBtn = h('button', 'pl-fin', `${open ? '\u25be' : '\u25b8'} Done: ${d.finishedCount} (${d.done} done, ${d.skipped} skipped)`);
@@ -232,9 +297,10 @@ function viewOf(d, redraw) {
     headBtn.onclick = () => { open ? finOpen.delete(d.pid) : finOpen.add(d.pid); redraw(); };
     const grp = h('div', '', headBtn);
     if (open) {
-      const ul = itemList(d, d.finished);
-      if (d.finishedCount > d.finished.length) ul.append(h('li', 'pl-empty', `${d.finishedCount - d.finished.length} older not shown`));
-      grp.append(ul);
+      const box = h('div', 'pl-finlist');
+      box.append(...d.finished.map((i) => itemRow(i)));
+      if (d.finishedCount > d.finished.length) box.append(h('div', 'pl-empty', `${d.finishedCount - d.finished.length} older not shown`));
+      grp.append(box);
     }
     out.append(grp);
   }
@@ -393,6 +459,7 @@ const applyCarry = (dlg, carry) => {
     if (to && s) { to.scrollTop = s.top; to.scrollLeft = s.left; }
   }
 };
+
 // Rebuilds the open dialog. The focused control keeps the focus: the redraws are frequent. An input
 // or select of the dialog that holds the focus is left alone: a redraw would drop its edit.
 function render() {
@@ -421,14 +488,32 @@ function render() {
   if (fk) dlg.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
 }
 
+// The auto-selection of an open (Q41 A): the pipeline with items in flight, else the first running
+// one, else the first startable spec, so the detail pane never opens blank. The panel entry keeps
+// its own pid: a pipeline opened from its panel stays on it.
+function autoPick() {
+  const pids = overview.pipelines.map((p) => p.pid);
+  if (pids.length) {
+    sel = pids.find((pid) => (dataOf(pid)?.items ?? []).length > 0) ?? pids[0];
+    selIsSpec = false;
+    return;
+  }
+  const s = overview.specs.find((x) => !x.error && x.globalEnabled !== false) ?? overview.specs[0];
+  sel = s?.name ?? null;
+  selIsSpec = !!s;
+}
+
 export function openPipelines(pid = null) {
+  scrollSig = null; // a fresh open starts at the top, the last session's carry must not resume
   if (pid) { sel = pid; selIsSpec = false; }
+  else autoPick(); // the stale overview picks at once, the fresh one re-picks when it lands
   const dlg = $('pipelinesDlg');
   const name = wsNames.get(WS);
   $('plSub').textContent = name ? `Workspace ${name}` : '';
   openDlg(dlg);
   ensurePoll();
-  void fetchOverview().then(render);
+  overviewAt = 0; // the auto-pick decides on the live catalog, never on the throttled cache
+  void fetchOverview().then(() => { if (!pid && !(sel && overview.pipelines.some((p) => p.pid === sel))) autoPick(); render(); });
   render();
 }
 

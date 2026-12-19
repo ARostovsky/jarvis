@@ -786,15 +786,16 @@ const PANEL_ACTIVE = () => Math.max(50, maxPool()), PANEL_FINISHED = 10, PANEL_E
 const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.test(l) && /^https?:\/\/\S/i.test(l) ? l : undefined);
 
 export type PanelItem = {
-  id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; attempt?: number; max?: number;
+  id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; stepName?: string; attempt?: number; max?: number;
   link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo)
   checks?: { name: string; source: string; ref: string }[]; // the checks active for this item now: the id each asks `source` for; the row is in the jobs panel with parent = itemKey(pid, id) and check = name
 };
 export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; queuedNext: string[]; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: a list source knows its items in advance; any source shows them while an @add item waits; queuedNext: the first ids that wait to start, in start order
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number; escalateTo: Spec['escalate']['to']; // the pipeline's default route; an escalated item's own escTo decides its action buttons (an escalate.rules match)
-  queueIds?: string[]; // the items waiting in the queue, in order; only while the pipeline has not ended (rendering is the Pipelines dialog)
-  flow?: { name: string; at: number }[]; // the spec's steps in flow order from start, each with how many items sit at it now: the Pipelines dialog shows them as a passive overview
+  queueIds?: string[]; // the hand-added items waiting in st.queue, in order; only while the pipeline has not ended (rendering is the Pipelines dialog)
+  queueAll?: string[]; // every id that waits to start, goal-capped like `queued`: the queue section of the Pipelines dialog (queueIds misses the unstarted list items)
+  flow?: { name: string; at: number }[]; // the spec's steps in flow order from start, each with how many items sit at it now: the Pipelines dialog shows them as the step tabs
   autoscale?: 'active' | 'suspended'; // only a spec with a pool_autoscale section: who owns the pool now (a manual set suspends autoscale until the panel hands it back)
   specVersion?: { started: number; current: number }; // only when the run started with an older spec format version than Jarvis writes now
   columns?: { key: string; label: string; check: string; field: string }[]; // the spec's check columns in order; only while the pipeline has not ended. field: state | detail | step | progress | costUsd | fields.<key>
@@ -802,13 +803,13 @@ export type PipelinePanel = {
 export type PipelineView = { panelId: string; title: string; data: PipelinePanel; badge?: { text: string; level: 'active' | 'warn' } };
 
 // The counts of the panel, one place for the header and the group of finished items. `total` is every item of a list source (added or still queued; never below the items known, which an id removed or renamed by a reload leaves in the state); other sources do not know it. `queuedNext` holds the first three ids that wait to start, in start order (hand-added queue first, then the unstarted list items), capped by the goal like `queued`.
-export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'queuedNext' | 'total'> {
+export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'skipped' | 'queued' | 'queueAll' | 'queuedNext' | 'total'> {
   const c = st.counts, goal = st.spec.goal.done, list = st.spec.source.kind === 'list', ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
   const ids = new Set(list ? listItems(st.spec).map((it) => it.id) : []), hand = ended ? 0 : st.queue.filter((q) => !ids.has(q.id)).length; // items added by hand wait in st.queue (an id of the list is already counted as a list item)
   const total = list ? Math.max(ids.size + Object.keys(st.items).filter((id) => !ids.has(id)).length, Object.keys(st.items).length) + hand : hand ? hand + Object.keys(st.items).length : undefined;
   const waiting = [...(ended ? [] : st.queue.filter((q) => !ids.has(q.id)).map((q) => q.id)), ...(list && !ended ? listItems(st.spec).filter((it) => !itemOf(st, it.id)).map((it) => it.id) : [])]; // the queue and the list together: refill() takes the queue first
   const queued = total === undefined || ended ? 0 : Math.min(waiting.length, goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight)); // the goal caps both
-  return { done: c.done, skipped: c.skipped, queued, queuedNext: ended ? [] : waiting.slice(0, Math.min(3, queued)), ...(total !== undefined && { total }) };
+  return { done: c.done, skipped: c.skipped, queued, queueAll: waiting.slice(0, queued), queuedNext: ended ? [] : waiting.slice(0, Math.min(3, queued)), ...(total !== undefined && { total }) };
 }
 
 // The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
@@ -838,9 +839,10 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
       const whole = (s: string) => { let k = s.indexOf(id); while (k >= 0) { if ((k === 0 || !/\w/.test(s[k - 1])) && (k + id.length >= s.length || !/\w/.test(s[k + id.length]))) return true; k = s.indexOf(id, k + 1); } return false; }; // the id as a whole word anywhere in the title: carry it as the ticket, but never strip a mid-title hit
       const mid = !led && whole(title);
       return {
-        id, title: led ? rest.replace(/^[\s:\u2014-]+/, '') : title, ...((led || mid || httpLink(i.item.link)) && { ticket: id }),
+        id, title: led ? rest.replace(/^[\s:\u2013\u2014-]+/, '') : title, ...((led || mid || httpLink(i.item.link)) && { ticket: id }),
         state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
         step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}` : i.step,
+        ...((watch || wait) && { stepName: i.step }), // the raw step behind the wait/watch wording: the Pipelines dialog's step tabs group by it
         ...(!fin && !wait && n > 1 && { attempt: n, max: stepMax(st, i.step) }), // only a retry carries it
         ...(wait && { queued: true as const }),
         ...(httpLink(i.item.link) && { link: i.item.link }),

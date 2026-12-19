@@ -14,26 +14,28 @@ export const connectionsConfigFile = () => join(process.env.XDG_CONFIG_HOME || j
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const show = (v: unknown) => { const t = JSON.stringify(v) ?? 'undefined'; return t.length > 60 ? `${t.slice(0, 57)}...` : t; };
 
-// All problems of a parsed connections.json: the schema faults plus the cross-field rule of the model `reset` block.
-// `mustHave` marks what stops the boot; every other fault is one warning line. Pure, no file access.
+// All problems of a parsed connections.json: the schema faults plus the cross-field rule of the model `reset` block
+// (stored connections and the login record alike). `mustHave` marks what stops the boot; every other fault is one
+// warning line. Pure, no file access.
 export function connectionsProblems(raw: unknown): Problem[] {
   const problems = validateAgainst('connections', raw, CONNECTIONS_FILE);
   const cross: Problem[] = [];
-  const conns = isObj(raw) && Array.isArray(raw.connections) ? raw.connections : [];
-  conns.forEach((c, ci) => {
-    if (!isObj(c) || !Array.isArray(c.models)) return;
-    c.models.forEach((m, mi) => {
+  const resetProblems = (models: any, path: (string | number)[]) => {
+    if (!Array.isArray(models)) return;
+    models.forEach((m, mi) => {
       if (!isObj(m) || !isObj(m.reset)) return;
       const { softPercent, hardPercent } = m.reset;
       if (Number.isInteger(softPercent) && Number.isInteger(hardPercent) && softPercent >= hardPercent) {
-        const path = ['connections', ci, 'models', mi, 'reset'];
         cross.push({
-          path, mustHave: true,
-          message: fieldMessage('connections', CONNECTIONS_FILE, path, `has softPercent ${show(softPercent)} and hardPercent ${show(hardPercent)}`, 'a soft percent lower than the hard percent'),
+          path: [...path, mi, 'reset'], mustHave: true,
+          message: fieldMessage('connections', CONNECTIONS_FILE, [...path, mi, 'reset'], `has softPercent ${show(softPercent)} and hardPercent ${show(hardPercent)}`, 'a soft percent lower than the hard percent'),
         });
       }
     });
-  });
+  };
+  const conns = isObj(raw) && Array.isArray(raw.connections) ? raw.connections : [];
+  conns.forEach((c, ci) => { if (isObj(c)) resetProblems(c.models, ['connections', ci, 'models']); });
+  if (isObj(raw) && isObj((raw as any).login)) resetProblems((raw as any).login.models, ['login', 'models']);
   return [...problems, ...cross];
 }
 

@@ -19,6 +19,15 @@ export const squadOf = (wsId) => squadList().find((s) => s.id === wsSquad.get(ws
 // The connection a squad's arbiter runs through: its record, or undefined for the Anthropic login.
 export const arbiterConn = (s) => connList.connections.find((c) => c.id === s?.arbiter?.connection);
 export const connName = (c) => c?.name ?? 'Anthropic login';
+// '' (the Anthropic login) resolves to a pseudo-connection built from the login settings record, so
+// the effort-map surfaces see the saved login map; without a login record it stays undefined and maps
+// nothing (mirrors effortFor of src/agents/agents-roles.ts, which applies the login map the same way).
+const connById = (id) => id === ''
+  ? (connList.login ? { id: '', name: 'Anthropic login', effortMap: connList.login.effortMap } : undefined)
+  : arr(connList.connections).find((c) => c.id === id);
+// The effort word the connection actually receives (Q26): its effortMap rewrites the word, a
+// missing map or entry passes it through (mirrors effortFor of src/agents/agents-roles.ts).
+export const mapEffort = (conn, word) => (word ? (conn?.effortMap?.[word] ?? word) : word);
 
 export function renderVia() {
   $('via').hidden = !WS;
@@ -217,6 +226,47 @@ const hint = (t) => h('p', 'se-hint', t);
 // sits above the rule that closes it.
 const limitRow = (label, box, chips, text) => h('div', 'se-lr', rowOf(label, box, chips), hint(text));
 
+// The Effort select with the effort map built in (Q26 A+B): every option label carries the sent
+// word ("medium -> 'high'", pass-throughs included), the permanent effect line under the select
+// states it as a sentence, and a hover/focus popover shows the whole map with a link into the
+// Connections dialog. `where` picks the popover side: 'above' on General (the panel holds the Squad
+// and Arbiter rows above), 'below' in the role and logist forms, whose grids sit too close to the
+// panel top for an upward popover.
+/**
+ * @param {string} connId
+ * @param {string} value
+ * @param {{ label?: string, allowEmpty?: boolean, emptyText?: string, where?: string }} [o]
+ */
+function effortSelect(connId, value, { label = '', allowEmpty = false, emptyText = 'default', where = 'below' } = {}) {
+  const conn = connById(connId);
+  const name = connName(conn);
+  const sel = select(value, ['low', 'medium', 'high'].map((w) => ({ value: w, label: `${w} -> '${mapEffort(conn, w)}'` })), { label, allowEmpty, emptyText });
+  sel.classList.add('se-effsel');
+  const line = h('p', 'se-effline');
+  const link = h('button', 'se-efflink', 'Connections');
+  link.type = 'button';
+  link.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep the select focused, or the blur would close the popover before the click lands
+  link.onclick = () => ui.openConnections?.();
+  const pop = h('div', `se-effpop ${where}`);
+  const paint = () => {
+    const w = sel.value || 'medium'; // an unset arbiter effort: the server sends medium
+    line.replaceChildren(`${sel.value ? w : `default (${w})`} sends `, h('span', 'se-sent', `'${mapEffort(conn, w)}'`), ` to ${name}`);
+    pop.replaceChildren(
+      h('h4', '', `${name}, effort map`),
+      ...['low', 'medium', 'high'].map((k) => h('div', `se-effrow${k === w ? ' cur' : ''}`, `${k} -> '${mapEffort(conn, k)}'`)),
+      h('p', 'se-effnote', 'edited in the ', link, ' dialog'));
+  };
+  paint();
+  const wrap = h('span', 'se-effwrap', sel, line, pop);
+  const open = () => { paint(); pop.classList.add('open'); };
+  const close = () => pop.classList.remove('open');
+  sel.addEventListener('focus', open); // hover-only would leave keyboard users without the map
+  wrap.addEventListener('focusout', (ev) => { if (!wrap.contains(ev.relatedTarget)) close(); });
+  wrap.addEventListener('pointerenter', open);
+  wrap.addEventListener('pointerleave', close);
+  return { sel, wrap, paint };
+}
+
 export function openSquadEdit(squad) {
   seId = squad?.id ?? null;
   seName = squad?.name ?? 'New squad';
@@ -370,11 +420,29 @@ function drawGeneral(panel) {
   arbConn.classList.add('se-w220');
   const arbModel = select(seDraft.arbModel, modelOptions(seDraft.arbConn), { label: 'Arbiter model', allowEmpty: false });
   arbModel.classList.add('se-w180');
-  const arbEffort = select(seDraft.arbEffort, ['low', 'medium', 'high'], { label: 'Arbiter effort', emptyText: 'default' });
-  arbEffort.classList.add('se-w130');
+  const arbEffort = effortSelect(seDraft.arbConn, seDraft.arbEffort, { label: 'Arbiter effort', allowEmpty: true, where: 'above' });
   arbConn.onchange = () => { seDraft.arbConn = arbConn.value; seDraft.arbModel = ''; seDirty = true; renderSquadEdit(); };
   arbModel.onchange = () => { seDraft.arbModel = arbModel.value; seDirty = true; };
-  arbEffort.onchange = () => { seDraft.arbEffort = arbEffort.value; seDirty = true; };
+  // The "Effective efforts" summary (Q26 C): one read-only row per arbiter, role and logist of the
+  // draft, pass-throughs and no-map connections included. The whole block repaints on a re-render;
+  // the arbiter row also follows the Effort select without one.
+  const effSum = h('div', 'se-effsum', h('h4', '', 'Effective efforts'), h('p', 'se-effsum-c', 'What each effort word sends to its connection.'));
+  const effRow = (who, connId, word) => {
+    const conn = connById(connId);
+    const row = h('div', 'se-effsum-r');
+    const paint = () => {
+      const w = word() || 'medium';
+      row.replaceChildren(h('span', 'se-effsum-w', `${who}: `),
+        h('span', 'se-effsum-m', `${w} sends '${mapEffort(conn, w)}' to ${connName(conn)}${conn?.effortMap ? '' : ' (no map: sent as-is)'}`));
+    };
+    paint();
+    effSum.append(row);
+    return paint;
+  };
+  const arbEffRow = effRow('arbiter', seDraft.arbConn, () => seDraft.arbEffort);
+  for (const r of seDraft.roles) effRow(r.id, r.connection ?? '', () => r.effort);
+  for (const l of seDraft.logists) effRow(l.id, l.connection ?? '', () => l.effort);
+  arbEffort.sel.onchange = () => { seDraft.arbEffort = arbEffort.sel.value; seDirty = true; arbEffort.paint(); arbEffRow(); };
   const turns = inText(seDraft.maxTurns, { label: 'Max turns', numeric: true });
   turns.placeholder = '1000';
   const turnsChips = chipRow([100, 250, 500, 1000, 2000].map((v) => ({ v, t: String(v) })), seDraft.maxTurns, (v) => (seDraft.maxTurns = v));
@@ -390,10 +458,11 @@ function drawGeneral(panel) {
     group('Arbiter', 'Routes work for the whole squad.',
       rowOf('Connection', arbConn),
       rowOf('Model', arbModel),
-      rowOf('Effort', arbEffort)),
+      rowOf('Effort', arbEffort.wrap)),
     group('Limits', 'Caps per agent and saving.',
       limitRow('Max turns', unitBox(turns, 'turns', 'se-w150'), turnsChips, 'Stops an agent after this many conversation turns.'),
-      limitRow('Max budget per agent', unitBox(budget, 'USD', 'se-w150'), budgetChips, 'Most one agent may spend in a run, in USD.')));
+      limitRow('Max budget per agent', unitBox(budget, 'USD', 'se-w150'), budgetChips, 'Most one agent may spend in a run, in USD.')),
+    effSum);
   return panel;
 }
 
@@ -417,9 +486,16 @@ function drawRoles(panel) {
     const row = h('div', `se-item${open ? ' open' : ''}`);
     if (!open) {
       const editRole = () => { seRoleOpen = r.id; renderSquadEdit(); };
+      const rConn = connById(r.connection ?? '');
+      const eff = r.effort ?? 'medium';
+      const sent = mapEffort(rConn, eff);
+      // The sent word joins the meta line only where the map changes it (Q26 A, exception-driven
+      // like the chips), in mono and brighter than the muted line.
       const sum = h('div', 'se-sum',
         h('div', 'se-top', h('span', 'se-id', r.id), ...(r.label ? [h('span', 'se-lab', r.label)] : []), h('span', 'se-dim', r.description)),
-        h('div', 'se-dim', `${connName(arr(connList.connections).find((c) => c.id === r.connection))}, ${r.model}, effort ${r.effort ?? 'medium'}${r.base ? `, base ${r.base}` : ''}`));
+        h('div', 'se-dim', `${connName(rConn)}, ${r.model}, effort ${eff}`,
+          ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
+          r.base ? `, base ${r.base}` : ''));
       sum.onclick = editRole; // the text block stays clickable as a convenience; EDIT is the visible way in
       const edit = h('button', 'btn sm', 'EDIT');
       edit.type = 'button';
@@ -448,8 +524,8 @@ function roleForm(r) {
   const model = select(r.model, modelOptions(r.connection ?? ''), { label: 'Role model', allowEmpty: false });
   conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
   model.onchange = () => { r.model = model.value; seDirty = true; };
-  const effort = select(r.effort ?? 'medium', ['low', 'medium', 'high'], { label: 'Role effort', allowEmpty: false });
-  effort.onchange = () => { r.effort = effort.value; seDirty = true; };
+  const effort = effortSelect(r.connection ?? '', r.effort ?? 'medium', { label: 'Role effort' });
+  effort.sel.onchange = () => { r.effort = effort.sel.value; seDirty = true; effort.paint(); };
   const desc = area(r.description, 'Role description');
   desc.oninput = () => { r.description = desc.value; seDirty = true; };
   const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
@@ -463,7 +539,7 @@ function roleForm(r) {
     h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)),
     h('div', 'se-rgrid',
       field('Id', id), field('Label', label), field('Base', base),
-      field('Connection', conn), field('Model', model), field('Effort', effort)),
+      field('Connection', conn), field('Model', model), field('Effort', effort.wrap)),
     field('Description', desc));
   return box;
 }
@@ -521,12 +597,12 @@ function logistForm(l) {
   const model = select(l.model, modelOptions(l.connection ?? ''), { label: 'Logist model', allowEmpty: false });
   conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
   model.onchange = () => { l.model = model.value; seDirty = true; };
-  const effort = select(l.effort ?? 'medium', ['low', 'medium', 'high'], { label: 'Logist effort', allowEmpty: false });
-  effort.onchange = () => { l.effort = effort.value; seDirty = true; };
+  const effort = effortSelect(l.connection ?? '', l.effort ?? 'medium', { label: 'Logist effort' });
+  effort.sel.onchange = () => { l.effort = effort.sel.value; seDirty = true; effort.paint(); };
   const remove = h('button', 'btn sm quiet', 'REMOVE');
   remove.type = 'button';
   remove.onclick = () => { seDirty = true; seDraft.logists = seDraft.logists.filter((x) => x !== l); renderSquadEdit(); };
-  box.append(h('div', 'se-lgrid', id, label, conn, model, effort, remove));
+  box.append(h('div', 'se-lgrid', id, label, conn, model, effort.wrap, remove));
   const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
   scope.onchange = () => { l.scope = scope.value; seDirty = true; };
   const always = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!l.alwaysOn });

@@ -44,6 +44,13 @@ test('the new /api routes answer with their method', async () => {
   expect('arbiterModel' in wsBody).toBe(false); // the old top-level fields died with the squad move
   expect('ceilingDefault' in wsBody).toBe(false);
   expect((await get('/api/connections')).status).toBe(200);
+  // The login settings record has its own route (Q52 B): a save answers with the record, an empty save clears it.
+  expect((await post('/api/connections/login/update', { effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000 }] })).status).toBe(200);
+  expect((await (await get('/api/connections')).json()).login).toEqual({ effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000 }] });
+  expect((await post('/api/connections/login/update', {})).status).toBe(204);
+  const loginAfter = await (await get('/api/connections')).json();
+  expect(loginAfter.login).toBeUndefined();
+  expect(loginAfter.connections).toEqual([]);
   const squads = await (await get('/api/squads')).json();
   expect(squads.version).toBe(1); // the missing squads.json is created from the example at boot
   expect(squads.squads.length).toBeGreaterThan(0);

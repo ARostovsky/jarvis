@@ -2,6 +2,7 @@ import { spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { test, expect, tmp, uniq, createWs, open, post, writeConnections, type Page } from '../helpers.ts';
+import { expectNoHOverflow } from '../ux-support.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 
 // The squad UI of plan 3.12: the Squads list dialog (the Default radio column, the dirty NEW DEFAULT
@@ -326,6 +327,125 @@ test.describe('#health', () => {
     await expect(pop.locator('.hcur .hlines i').first()).toContainText('Last run ');
     await expect(pop.locator('.hcur .hlines i').last()).toHaveText('Click to test now.');
   });
+});
+
+// Q26: the effort map of a connection shows on the squads side. One mapped connection (medium ->
+// 'high', high -> 'max', low passes through) and one without a map: the effect line under every
+// Effort select, the sent word in the select labels, the hover/focus popover with its Connections
+// link, the role meta suffix only where the map changes the word, and the Effective efforts summary.
+test('the effort map: effect line, select suffix, popover with link, role meta suffix, Effective efforts summary', async ({ page }) => {
+  writeConnections([
+    { id: 'ui-gw', name: 'UI gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-ui-gw-0123456789', harness: 'claude-code', models: [{ id: 'qwen2.5-72b', capabilities: { vision: true } }], effortMap: { medium: 'high', high: 'max' } },
+    { id: 'plain-gw', name: 'Plain gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-plain-0123456789', harness: 'claude-code', models: [{ id: 'qwen-flash', capabilities: { vision: false } }] },
+  ], { login: { effortMap: { medium: 'high' } } }); // the login record's map applies to connectionless sessions (effortFor), so the dialog must show it too
+  try {
+    const r = await post(page, '/api/squads/create', {
+      name: uiName,
+      arbiter: { connection: 'ui-gw', model: 'qwen2.5-72b', effort: 'medium' },
+      roles: [
+        { id: 'coder', description: 'Writes and edits code.', model: 'qwen2.5-72b', connection: 'ui-gw', effort: 'medium', base: 'coder' },
+        { id: 'searcher', description: 'Lookups and quick checks.', model: 'qwen-flash', connection: 'plain-gw', effort: 'low', base: 'searcher' },
+        { id: 'loner', description: 'Runs on the login.', model: 'haiku', effort: 'medium' },
+      ],
+      logists: [{ id: 'git-ops', description: 'Git operations.', model: 'qwen2.5-72b', connection: 'ui-gw', effort: 'low', scope: 'workspace' }],
+    });
+    uiId = ((await r.json()) as any).id;
+    await openSquadsUi(page);
+    await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+    const g = editDlg(page);
+    await expect(g).toBeVisible();
+    // A: the permanent effect line under the Effort select states the sent word as a sentence
+    const effLine = g.locator('.se-effline');
+    await expect(effLine).toHaveText("medium sends 'high' to UI gateway");
+    // B: every option label carries the sent word, the pass-through ('low') included
+    const arbSel = g.getByLabel('Arbiter effort');
+    for (const t of ["low -> 'low'", "medium -> 'high'", "high -> 'max'"]) await expect(arbSel.locator('option', { hasText: t })).toHaveCount(1);
+    // the line updates live on an Effort change, no reload, and the summary row follows
+    await arbSel.selectOption('high');
+    await expect(effLine).toHaveText("high sends 'max' to UI gateway");
+    await expect(g.locator('.se-effsum-r').first()).toHaveText("arbiter: high sends 'max' to UI gateway");
+    await arbSel.selectOption('medium');
+    // the line updates on a Connection change too: the plain gateway has no map, the word passes as-is
+    await g.getByLabel('Arbiter connection').selectOption('plain-gw');
+    await expect(effLine).toHaveText("medium sends 'medium' to Plain gateway");
+    await g.getByLabel('Arbiter connection').selectOption('ui-gw');
+    await expect(effLine).toHaveText("medium sends 'high' to UI gateway");
+    // the login record's map applies on the no-connection path too: the server sends it (effortFor
+    // with the login map), so the line must not claim a pass-through
+    await g.getByLabel('Arbiter connection').selectOption('');
+    await expect(effLine).toHaveText("medium sends 'high' to Anthropic login");
+    await g.getByLabel('Arbiter connection').selectOption('ui-gw');
+    await expect(effLine).toHaveText("medium sends 'high' to UI gateway");
+    // B: the popover opens on focus, shows the whole map with the current row lit and the link
+    const pop = g.locator('.se-effpop');
+    await expect(pop).toBeHidden();
+    await arbSel.focus();
+    await expect(pop).toBeVisible();
+    // the popover floats above the select, fully inside the dialog, and the wider select and the
+    // effect line stay inside the field column
+    const popGeo = await g.evaluate((d) => {
+      const p = d.querySelector('.se-effpop')!.getBoundingClientRect();
+      const s = d.querySelector('.se-effsel')!.getBoundingClientRect();
+      const dl = d.getBoundingClientRect();
+      return { inside: p.top >= dl.top && p.left >= dl.left && p.right <= dl.right && p.bottom <= dl.bottom, above: p.bottom <= s.top + 1 };
+    });
+    expect(popGeo).toEqual({ inside: true, above: true });
+    await expectNoHOverflow(g);
+    await expect(pop.locator('h4')).toHaveText('UI gateway, effort map');
+    await expect(pop.locator('.se-effrow')).toHaveText(["low -> 'low'", "medium -> 'high'", "high -> 'max'"]);
+    await expect(pop.locator('.se-effrow.cur')).toHaveText("medium -> 'high'");
+    await pop.getByRole('button', { name: 'Connections' }).click();
+    await expect(page.locator('#connections')).toBeVisible(); // the link opens the dialog on top
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#connections')).not.toBeVisible();
+    await expect(g).toBeVisible();
+    // C: the Effective efforts summary lists arbiter, roles and logists, pass-throughs and the
+    // no-map connection included
+    const rows = g.locator('.se-effsum-r');
+    await expect(rows).toHaveCount(5);
+    await expect(rows.nth(0)).toHaveText("arbiter: medium sends 'high' to UI gateway");
+    await expect(rows.nth(1)).toHaveText("coder: medium sends 'high' to UI gateway");
+    await expect(rows.nth(2)).toHaveText("searcher: low sends 'low' to Plain gateway (no map: sent as-is)");
+    await expect(rows.nth(3)).toHaveText("loner: medium sends 'high' to Anthropic login"); // the login record's map, not a pass-through claim
+    await expect(rows.nth(4)).toHaveText("git-ops: low sends 'low' to UI gateway"); // a pass-through on a mapped connection: no note
+    // A: the role meta line gains the sent word only where the map changes it
+    await g.getByRole('tab', { name: 'Roles' }).click();
+    const coder = g.locator('.se-sum', { hasText: 'coder' });
+    await expect(coder.locator('.se-dim').last()).toHaveText("UI gateway, qwen2.5-72b, effort medium, sends 'high', base coder");
+    await expect(coder.locator('.se-send')).toHaveText(", sends 'high'");
+    const searcher = g.locator('.se-sum', { hasText: 'searcher' });
+    await expect(searcher.locator('.se-dim').last()).toHaveText('Plain gateway, qwen-flash, effort low, base searcher');
+    await expect(searcher.locator('.se-send')).toHaveCount(0);
+    // the login record's map changes the word on the role meta line too
+    const loner = g.locator('.se-sum', { hasText: 'loner' });
+    await expect(loner.locator('.se-dim').last()).toHaveText("Anthropic login, haiku, effort medium, sends 'high'");
+    // B + A inside the open role form: the same select suffix and effect line
+    await coder.click();
+    const form = g.locator('.se-form');
+    await expect(form.getByLabel('Role effort')).toHaveValue('medium');
+    await expect(form.locator('option', { hasText: "medium -> 'high'" })).toHaveCount(1);
+    await expect(form.locator('.se-effline')).toHaveText("medium sends 'high' to UI gateway");
+    // the same popover in the role form, opening below the select (the grid sits too close to the panel top)
+    await form.getByLabel('Role effort').focus();
+    const fpop = form.locator('.se-effpop');
+    await expect(fpop).toBeVisible();
+    const fGeo = await g.evaluate((d) => {
+      const p = d.querySelector('.se-form .se-effpop')!.getBoundingClientRect();
+      const s = d.querySelector('.se-form .se-effsel')!.getBoundingClientRect();
+      const dl = d.getBoundingClientRect();
+      return { inside: p.left >= dl.left && p.right <= dl.right && p.bottom <= dl.bottom, below: p.top >= s.bottom - 1 };
+    });
+    expect(fGeo).toEqual({ inside: true, below: true });
+    await form.getByLabel('Role effort').blur();
+    // the logist form carries the same affordances
+    await g.getByRole('tab', { name: 'Logists and catalog' }).click();
+    const logist = g.locator('.se-lform').first();
+    await expect(logist.getByLabel('Logist effort')).toHaveValue('low');
+    await expect(logist.locator('.se-effline')).toHaveText("low sends 'low' to UI gateway");
+    await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+    await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click(); // the edits ask before they go
+    await expect(g).not.toBeVisible();
+  } finally { writeConnections([]); }
 });
 
 test('the sidebar pickers: the models of the agent connection in their own case, efforts low/medium/high only', async ({ page }) => {

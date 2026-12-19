@@ -33,7 +33,7 @@ export function showProposal(e) {
   approve.disabled = true; // the files must be on screen before Approve works
   loadRunnerSourceFiles(e.name, e.hash, view).then((ok) => { approve.disabled = !ok; });
   card.append(...[
-    h('div', '', `New runner: ${e.name}`), h('small', '', [m.kind ?? 'jobs', m.description].filter(Boolean).join(' · ')), e.note && h('small', '', e.note),
+    h('div', '', `New runner: ${m.label || e.name}`), h('small', '', [m.kind ?? 'jobs', m.description].filter(Boolean).join(' · ')), e.note && h('small', '', e.note),
     ...(e.warnings ?? []).map((w) => h('div', 'warn', String(w))),
     h('div', 'warn', `Runs${poll ? ` every ${poll} s` : ' on a timer'} with your rights, outside any sandbox.`),
     m.cwd && h('div', 'warn', `Runs in ${m.cwd}`),
@@ -135,6 +135,7 @@ async function saveRunners() {
   for (const [name, e] of [...runnerEdits.entries()]) {
     const p = runnerSrcList.find((x) => x.name === name);
     if (!p) continue;
+    if (e.label !== undefined && !(await post('/api/runner-sources/config', { name, label: e.label === '' ? null : e.label }, 'PATCH'))) return false;
     const body = {};
     if (e.pollS !== undefined) { const n = e.pollS === '' ? null : Number(e.pollS); body.pollS = n !== null && n === p.pollS ? null : n; }
     if (e.queueTickS !== undefined) body.queueTickS = e.queueTickS === '' ? null : Number(e.queueTickS);
@@ -162,25 +163,30 @@ function listRow(p, w) {
   const chips = [chip(p.status)];
   if (w) { const n = runningCount(p.name); if (n) chips.push(chip('n', `${n} running`)); }
   const row = mdRow({
-    key: p.name, name: p.name, chips, sub: p.description ?? '', subTitle: p.description ?? '',
+    key: p.name, name: srcLabel(p), chips, sub: p.description ?? '', subTitle: p.description ?? '',
     dis, failText, changed: runnerEdits.has(p.name), onUndo: () => { runnerEdits.delete(p.name); buildRunners(); refreshFoot(); },
     selected: runnerSel === p.name, onSelect: () => { if (logView && logView.name !== p.name) closeLogView(); runnerSel = p.name; buildRunners(); },
   });
+  row.querySelector('.md-name').title = p.name; // the label replaces the id on the row, the id sits in the tooltip
   if (dis || failText) row.dataset.down = '1';
   return row;
 }
 // A proposal (a card above the chat) that is not installed yet: its own row, approved in the detail pane.
 function propRow(e) {
   const row = mdRow({
-    key: e.name, name: e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '', subTitle: e.manifest?.description ?? '',
+    key: e.name, name: propLabel(e), chips: [chip('not-approved')], sub: e.manifest?.description ?? '', subTitle: e.manifest?.description ?? '',
     failText: 'Approve it first, then it can be enabled',
     selected: runnerSel === e.name, onSelect: () => { closeLogView(); runnerSel = e.name; buildRunners(); },
   });
+  row.querySelector('.md-name').title = e.name;
   if (runnerSrcFor) row.dataset.down = '1'; // a proposal is never approved, so it does not run here (C9)
   return row;
 }
 
 // ---- the detail pane ----
+// The display label of a source: the manifest label, else the id. The id stays the key everywhere.
+const srcLabel = (p) => p?.label || (p?.name ?? '');
+const propLabel = (e) => e?.manifest?.label || (e?.name ?? '');
 const selKey = () => {
   const p = runnerSrcList.find((x) => x.name === runnerSel), e = p ? undefined : runnerProps.find((x) => x.name === runnerSel);
   return `${runnerSel}:${p?.hash ?? e?.hash ?? ''}`;
@@ -192,7 +198,9 @@ function detailPane(w) {
   if (e) { d.append(...proposalDetail(e)); return d; }
   if (!p) return d;
   const notApproved = p.status === 'not-approved' || p.status === 'changed';
-  const head = h('h4', 'rd-title', h('span', 'rd-name', p.name), chip(p.status), chip('n', p.mode ?? 'oneshot'));
+  const name = h('span', 'rd-name', srcLabel(p));
+  name.title = p.name; // the id sits in the tooltip when the label replaces it
+  const head = h('h4', 'rd-title', name, chip(p.status), chip('n', p.mode ?? 'oneshot'));
   if (notApproved) {
     const ap = h('button', 'btn pri', 'Approve');
     ap.type = 'button';
@@ -227,19 +235,30 @@ function detailPane(w) {
   }
   if (p.status === 'not-approved') d.append(warnBar('This runner stays off until you approve it. Read both files, then approve.'));
   else if (p.status === 'changed') d.append(warnBar('This runner changed since you approved it. Read both files, then approve again.'));
+  if (notApproved) loadFiles(p.name, p.hash); // the files load with the row: Approve is enabled once they are shown, whatever tab is open
   const nRun = w ? runningCount(p.name) : 0;
   d.append(tabsRow([
     { id: 'settings', label: 'Settings' },
     ...(w ? [{ id: 'jobs', label: 'Jobs', ...(nRun ? { count: nRun } : {}) }] : []),
     { id: 'logs', label: 'Logs' },
+    { id: 'files', label: 'Files' },
   ], runnerTab, (id) => { runnerTab = id; if (id !== 'logs') closeLogView(); buildRunners(); }));
   d.append(tabBody(p, w, notApproved));
   return d;
 }
 function tabBody(p, w, notApproved) {
-  if (runnerTab === 'settings') return settingsTab(p, w, notApproved);
+  if (runnerTab === 'settings') return settingsTab(p, w);
   if (runnerTab === 'jobs' && w) return jobsTab(p, w);
+  if (runnerTab === 'files') return filesTab(p, notApproved);
   return logsTab(p, w);
+}
+// The Files tab: the code viewer alone, filling every remaining pixel of the pane height.
+function filesTab(p, notApproved) {
+  const t = h('div', 'rd-tab file-host');
+  const files = filesCache.get(selKey());
+  if (files) t.append(codeView(files, { warn: notApproved ? 'Read both files before you approve' : '' }));
+  else { t.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); }
+  return t;
 }
 
 // ---- the Jobs tab (workspace scope): the only place with Cancel job (C2); the rows of the Jobs panel are read only ----
@@ -505,9 +524,14 @@ function logViewDom() {
 function fillLogDomSoon() { setTimeout(fillLogDom, 0); }
 // One box row of the Settings tab: the label with a hint on the left, the control on the right.
 const sbox = (label, hint, ...ctl) => h('div', 'sbox', h('div', 'sb-txt', h('div', 'sb-l', label), h('div', 'sb-hint', hint)), h('div', 'sb-ctl', ...ctl));
-function settingsTab(p, w, notApproved) {
+function settingsTab(p, w) {
   const t = h('div', 'rd-tab');
   t.append(h('h5', 'rd-h5', 'Runner', h('small', '', 'same in every workspace')));
+  const shownLbl = p.label ?? '';
+  const lblIn = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).label ?? shownLbl, placeholder: p.name });
+  lblIn.setAttribute('aria-label', 'Label');
+  lblIn.oninput = () => { const v = lblIn.value.trim(); setEdit(p.name, 'label', v === shownLbl ? undefined : v); };
+  t.append(sbox('Label', 'shown instead of the id; the id stays the key everywhere', lblIn));
   const shown = String(p.pollSOverride ?? p.pollS ?? '');
   const pollIn = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: editOf(p.name).pollS ?? shown });
   pollIn.setAttribute('aria-label', 'Poll every');
@@ -545,14 +569,13 @@ function settingsTab(p, w, notApproved) {
     t.append(h('p', 'rd-empty', 'Loading…'));
     loadDetails(p.name);
   }
-  const files = filesCache.get(key);
-  if (files) t.append(codeView(files, { warn: notApproved ? 'Read both files before you approve' : '' }));
-  else { t.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); }
   return t;
 }
 // A proposal: the files, Approve (off until the files are shown) and a quiet Reject with the reason input.
 function proposalDetail(e) {
-  const head = h('h4', 'rd-title', h('span', 'rd-name', e.name), chip('not-approved'));
+  const name = h('span', 'rd-name', propLabel(e));
+  name.title = e.name;
+  const head = h('h4', 'rd-title', name, chip('not-approved'));
   const ap = h('button', 'btn pri', 'Approve');
   ap.type = 'button';
   ap.disabled = true;
@@ -661,7 +684,7 @@ function sigOf() {
   const w = runnerSrcFor, key = selKey();
   return JSON.stringify([
     w?.id ?? null, w?.name ?? '',
-    runnerSrcList.map((p) => [p.name, p.status, p.hash, p.globalEnabled]),
+    runnerSrcList.map((p) => [p.name, p.status, p.hash, p.globalEnabled, p.label]),
     runnerProps.map((e) => [e.name, e.hash]),
     w ? wsRunnerSources.get(w.id) ?? null : null,
     w ? (runnerPanel?.rows ?? []).map((r) => [r.source, r.id, r.state, r.error]) : null,

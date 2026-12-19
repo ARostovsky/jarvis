@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync }
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, HARNESS } from '../../src/agents/connections.ts';
+import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, updateLoginSettings, loginEffortMap, loginModelEntry, HARNESS } from '../../src/agents/connections.ts';
+import { effortFor } from '../../src/agents/agents-roles.ts';
+import { resetBounds } from '../../src/agents/reset.ts';
 
 const KEY = 'sk-secret-1234567890abcd';
 function home() { const d = mkdtempSync(join(tmpdir(), 'jarvis-conn-test-')); process.env.XDG_CONFIG_HOME = d; return d; }
@@ -239,4 +241,53 @@ test('the test request reads at most a few KB of an error body', async () => {
     assert.equal(r.ok, false);
     assert.ok(r.results.every((x) => x.error!.length <= 300));
   } finally { srv.closeAllConnections(); srv.close(); rmSync(d, { recursive: true, force: true }); }
+});
+
+// The login settings record (Q52 B): the editable Settings block of the built-in Anthropic login. It carries
+// only the effort map and the per-model context limits, and it is never a Connection.
+test('login settings: round trip, effort map and reset bounds applied, and an all-empty save removes the record', () => {
+  const d = home();
+  try {
+    assert.equal(loginEffortMap(), undefined); // no record: the effort words pass through
+    assert.equal(loginModelEntry('sonnet'), undefined);
+    assert.equal(effortFor(undefined, 'medium'), 'medium');
+    assert.deepEqual(resetBounds(loginModelEntry('sonnet'), 200_000), { soft: 100_000, hard: 150_000 }); // the plain defaults
+    const rec = updateLoginSettings({ effortMap: { low: 'low', medium: 'high', high: 'max' }, models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 40, hardPercent: 90 } }, { id: 'haiku' }] });
+    assert.deepEqual(rec, { effortMap: { low: 'low', medium: 'high', high: 'max' }, models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 40, hardPercent: 90 } }] }); // the valueless haiku row stores nothing
+    assert.equal(loginEffortMap()?.medium, 'high');
+    assert.equal(effortFor(undefined, 'medium', loginEffortMap()), 'high'); // the login map applies under no connection
+    assert.equal(effortFor(undefined, 'medium'), 'medium'); // nobody passes it: nothing changes
+    assert.deepEqual(resetBounds(loginModelEntry('sonnet'), 200_000), { soft: 40_000, hard: 90_000 }); // the record's window and percents beat the session window
+    assert.deepEqual(resetBounds(loginModelEntry('haiku'), 200_000), { soft: 100_000, hard: 150_000 }); // an entry without values keeps the defaults
+    const listed = listConnections() as any;
+    assert.equal(listed.connections.length, 0);
+    assert.deepEqual(listed.login, rec); // the record travels with the list, never as a connection
+    updateLoginSettings({ effortMap: {}, models: [] });
+    assert.equal(loginEffortMap(), undefined);
+    assert.equal(readStore().login, undefined); // an all-empty save removes the record
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// The invariant of the login record: it must never turn the '' key into a stored connection. resolveConnection
+// with no pick keeps meaning "login, no connection", whatever the file holds.
+test('login settings invariant: the record never becomes a stored connection; a bad reset block is refused', () => {
+  const d = home();
+  try {
+    updateLoginSettings({ effortMap: { medium: 'high' }, models: [{ id: 'opus', contextWindow: 300_000, reset: { softPercent: 80, hardPercent: 90 } }] });
+    assert.equal(resolveConnection(undefined), undefined);
+    assert.equal(resolveConnection(''), undefined);
+    assert.equal(resolveConnection('login'), undefined);
+    assert.equal(connectionKey(undefined), '');
+    assert.deepEqual(readStore().connections, []);
+    assert.throws(() => updateConnection('', { name: 'X', baseUrl: 'https://x.example.com', apiKey: 'k', models: MODELS } as any), /no connection/);
+    assert.throws(() => deleteConnection('', 0), /no connection/);
+    assert.throws(() => updateLoginSettings({ models: [{ id: 'opus', reset: { softPercent: 90, hardPercent: 80 } }] }), /soft percent/); // the same cross rule as stored connections
+    assert.equal(loginModelEntry('opus')?.reset?.softPercent, 80); // refused write kept the stored record
+    // a hand-edited file with the record reads back; the record survives a connection write beside it
+    const c = createConnection(input);
+    assert.equal(loginEffortMap()?.medium, 'high');
+    assert.deepEqual(loginModelEntry('opus'), { id: 'opus', contextWindow: 300_000, reset: { softPercent: 80, hardPercent: 90 } });
+    assert.equal(readStore().connections.length, 1); // the login record did not become a second connection
+    assert.equal(readStore().connections[0].id, c.id);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });

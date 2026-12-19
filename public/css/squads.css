@@ -571,7 +571,9 @@
 }
 #squadEdit .se-lgrid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.5fr 1.15fr .85fr 82px;
+  /* the effort cell floors at 165px: the select label "medium -> 'high'" plus its padding must fit
+     without clipping (a bare .85fr squeezed it to ~97px and clipped the label mid-glyph) */
+  grid-template-columns: 1fr 1fr 1.5fr 1.15fr minmax(165px, .85fr) 82px;
   gap: 8px;
   align-items: center;
 }
@@ -633,6 +635,121 @@
 /* ADD SERVER keeps air below the last row rule (F5) */
 #squadEdit .se-addsrv {
   margin-top: 12px;
+}
+
+/* ---- the effort map affordances (Q26): the select that says what word goes out ---- */
+/* the Effort select sits in a wrapper with its permanent effect line under it and the map popover */
+#squadEdit .se-effwrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+#squadEdit .se-rf .se-effwrap,
+#squadEdit .se-lgrid .se-effwrap {
+  width: 100%;
+}
+/* the option label carries the sent word ("medium -> 'high'"), so the select widens from 130px */
+#squadEdit .se-f .se-effsel {
+  width: 170px;
+}
+#squadEdit .se-lgrid .se-effsel {
+  width: 100%;
+}
+/* the permanent effect line: the sentence form of what the select sends right now */
+#squadEdit .se-effline {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-effline .se-sent {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+/* the hover/focus popover: the whole map, the current row lit, a link into the Connections dialog */
+#squadEdit .se-effpop {
+  position: absolute;
+  right: 0; /* the effort cells sit at the dialog's right: the popover grows left into the free space */
+  z-index: 30;
+  display: none;
+  width: 240px;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+#squadEdit .se-effpop.open {
+  display: block;
+}
+/* 'above' on the General tab (the Squad and Arbiter rows hold room above), 'below' in the role and
+   logist forms, whose grids sit too close to the panel top for an upward popover */
+#squadEdit .se-effpop.above {
+  bottom: calc(100% + 6px);
+}
+#squadEdit .se-effpop.below {
+  top: calc(100% + 6px);
+}
+#squadEdit .se-effpop h4 {
+  margin: 0 0 6px;
+  font: 600 13px var(--font-ui);
+  color: var(--text);
+}
+#squadEdit .se-effrow {
+  padding: 2px 0;
+  font: 12.5px var(--font-mono);
+  color: var(--muted);
+}
+#squadEdit .se-effrow.cur {
+  color: var(--cyan);
+}
+#squadEdit .se-effnote {
+  margin: 8px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-efflink {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--cyan);
+  cursor: pointer;
+}
+/* the sent word of a role meta line: only where the map changes it, mono and brighter (Q26 A) */
+#squadEdit .se-sum .se-send {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+/* the "Effective efforts" summary at the bottom of General (Q26 C): cyan left rule, faint tint,
+   one read-only row per arbiter, role and logist, pass-throughs and no-map connections included */
+#squadEdit .se-effsum {
+  margin: 14px 0 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--cyan);
+  background: var(--cyan-a03);
+}
+#squadEdit .se-effsum h4 {
+  margin: 0;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadEdit .se-effsum-c {
+  margin: 3px 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-effsum-r {
+  font: 12.5px var(--font-mono);
+}
+#squadEdit .se-effsum-r .se-effsum-w {
+  color: var(--text);
+}
+#squadEdit .se-effsum-r .se-effsum-m {
+  color: var(--muted);
 }
 
 /* the squad radio list of the New workspace dialog: compact bordered rows (F7), not the picker's flat list */
