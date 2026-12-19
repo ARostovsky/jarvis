@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { test, expect, post, uniq, writeConnections, type Page } from '../helpers.ts';
+import { test, expect, post, uniq, writeConnections, createWs, type Page } from '../helpers.ts';
 
 // The rebuilt Connections dialog (plan 3.12, mockup F1): master-detail with rich list rows, the
 // two-column form, one-line model rows with the chevron-expanded reset panel (percent inputs, preset
@@ -351,4 +351,32 @@ test('DELETE CONNECTION is refused while a squad role names the connection; afte
     await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click();
     await expect(dlg(page).locator('.cd-row', { hasText: 'Dialog gateway' })).toHaveCount(0);
   } finally { await post(page, '/api/squads/delete', { id: squad.id }); }
+});
+
+// The health dot of a list row reports that row own connection (gray = nothing ran through it yet, green
+// = a positive outcome, yellow or red = a failed one). A green Anthropic login must not paint every
+// other row green: each row reads the outcome of its own connection key.
+test('the row dot reports the row own connection, never the login outcome', async ({ page }) => {
+  writeConnections([{ id: 'ui-gw', name: 'Silent gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-ui-gw-0123456789', harness: 'claude-code', models: [{ id: 'qwen3-max', capabilities: {} }] }]);
+  const squad = (await (await post(page, '/api/squads/create', { name: 'Dot squad', roles: [{ id: 'searcher', description: 'Mechanical lookups.', connection: 'ui-gw', model: 'qwen3-max' }] })).json()) as any;
+  let loginWs = '', gwWs = '';
+  try {
+    loginWs = await createWs(page, uniq('dotlogin'));
+    gwWs = await createWs(page, uniq('dotgw'), { squadId: squad.id });
+    // one explicit probe through the login (a workspace on the default squad) turns only the login row green
+    await post(page, '/api/connections/probe', { ws: loginWs });
+    await openDlg(page);
+    const rows = dlg(page).locator('.cd-row');
+    await expect(rows.filter({ hasText: 'Anthropic login' }).locator('.hdot')).toHaveClass('hdot ok');
+    await expect(rows.filter({ hasText: 'Silent gateway' }).locator('.hdot')).toHaveClass(/^hdot\s*$/); // gray: nothing ran through the gateway
+    // a probe through the squad searcher lands on the gateway key, and only its row turns green; the rows paint on open, so reopen
+    await post(page, '/api/connections/probe', { ws: gwWs });
+    await openDlg(page);
+    await expect(rows.filter({ hasText: 'Silent gateway' }).locator('.hdot')).toHaveClass('hdot ok');
+    await expect(rows.filter({ hasText: 'Anthropic login' }).locator('.hdot')).toHaveClass('hdot ok');
+  } finally {
+    for (const w of [loginWs, gwWs]) if (w) await post(page, '/api/workspaces/archive', { ws: w });
+    await post(page, '/api/squads/delete', { id: squad.id });
+    writeConnections([]);
+  }
 });

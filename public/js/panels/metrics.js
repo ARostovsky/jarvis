@@ -80,7 +80,7 @@ function card(s, graphs, over, groups, ctx, names) {
   c.append(hd);
   hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
-  const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order, a move stays inside its group
+  const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order; a cross-group drop hops the whole group to the target boundary, an Alt+Arrow nudge stays inside its group
   const tile = (m) => {
     const r = row(m, st), g = groups ? m.group || '' : undefined;
     r.prepend(dragItem({ kind: 'm', box: r, grab: r, key: m.id, scope: s.name, group: g, label: String(m.label ?? m.id), shown: () => (groups ? vis.filter((x) => (x.group || '') === g).map((x) => x.id) : flat), saved, full: groups ? full : undefined, save: (ids) => { orderSave(withOrder(orderLoad(), 'm', s.name, ids)); ctx.rerender(); }, ctx }));

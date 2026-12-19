@@ -2,7 +2,9 @@
 // list rows with state chips, the sublists per C9 and C10, the detail pane with facts and the code viewer, the failure
 // box of a failed collector, the show mode segments (C12), the dirty guard and the proposals. Mirrors
 // e2e/runners/runners-dialog.spec.ts.
-import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -50,7 +52,9 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   const ap = detail(page).getByRole('button', { name: 'Approve' });
   await expect(ap).toBeVisible();
   await expect(ap).toBeDisabled(); // the files load with the row, Approve waits for them
-  for (const f of ['Poll every', 'Timeout', 'Metrics', 'Approved']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
+  for (const f of ['Metrics', 'Approved', 'Approval hash', 'Command']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
+  await expect(detail(page).getByLabel('Poll every')).toBeVisible(); // the manifest fields are inputs now, not facts
+  await expect(detail(page).getByLabel('Timeout')).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Settings' })).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Show mode' })).toBeVisible();
   slowFiles = false;
@@ -226,6 +230,62 @@ test('the show mode: Always shown saves through the footer and beats the hidden 
   const metrics = await (await page.request.get(`/api/metric-collectors/metrics?name=${src.name}`)).json();
   expect(metrics.find((m: any) => m.id === 'up')?.showMode).toBe('always');
   await expect(page.locator('.ms .mt', { hasText: 'Up' })).toBeVisible(); // always wins over the hidden override
+});
+
+test('the manifest config fields render from manifest.json; SAVE writes the file, re-pins the approval, polling continues', async ({ page }) => {
+  const src = fakeMetricCollector();
+  const file = join(src.dir, 'manifest.json');
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  raw.needs = ['vpn']; // a read-only field of the detail pane
+  raw.env.set.EXTRA = 'one'; // env.set keys the fake script ignores, so the edits cannot break its polling
+  raw.env.set.EXTRA2 = 'one';
+  writeFileSync(file, JSON.stringify(raw, null, 2));
+  const { ws } = await metricsWorkspace(page, src);
+  await src.set([{ id: 'up', label: 'Up', value: 1 }]);
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  const d = detail(page);
+
+  // the fields render from the real manifest; the read-only facts sit under them
+  const desc = d.getByLabel('Description');
+  await expect(desc).toHaveValue('Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json');
+  await expect(d.getByLabel('Poll every')).toHaveValue('1');
+  await expect(d.getByLabel('Timeout')).toHaveValue('5');
+  await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveValue(src.data);
+  await expect(d.getByLabel('env EXTRA', { exact: true })).toHaveValue('one');
+  await expect(d.locator('.fact-v', { hasText: 'node fake.ts' })).toBeVisible(); // command + args joined
+  await expect(d.locator('.fact-l', { hasText: 'Needs' })).toBeVisible();
+  await expect(d.locator('.fact-v', { hasText: 'vpn' })).toBeVisible();
+
+  // a value the server refuses shows inline, the dialog stays open and keeps the edits
+  await d.getByLabel('Poll every').fill('0');
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(d.locator('.cfg-err')).toContainText('pollS is 0. Allowed: a number of seconds from');
+  await expect(page.locator('#collectors')).toBeVisible();
+
+  // the good save: description, pollS and the env value reach manifest.json on disk
+  await d.getByLabel('Poll every').fill('2');
+  await desc.fill('Edited in the dialog');
+  await d.getByLabel('env EXTRA', { exact: true }).fill('two');
+  await d.getByLabel('env EXTRA2', { exact: true }).fill('three'); // a second env edit must not drop the first one
+  await d.getByLabel('env EXTRA2', { exact: true }).fill('one'); // a reverted env key leaves the edit, the other keys stay
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#collectors')).not.toBeVisible();
+  const onDisk = JSON.parse(readFileSync(file, 'utf8'));
+  expect(onDisk.description).toBe('Edited in the dialog');
+  expect(onDisk.pollS).toBe(2);
+  expect(onDisk.env.set.EXTRA).toBe('two');
+  expect(onDisk.env.set.EXTRA2).toBe('one'); // the reverted key was not sent
+  expect(onDisk.env.set.FAKE_METRICS_DIR).toBe(src.data); // untouched
+  const p = await info(page, src.name);
+  expect(p.status, p.error).toBe('approved'); // the approval was re-pinned, not lost
+  expect(p.approvedHash).toBe(p.hash);
+  expect(readdirSync(src.dir).some((f) => f.endsWith('.tmp'))).toBe(false); // atomic: no temp left
+
+  // the hub rescans and keeps polling: a new value reaches the card on the panel
+  await src.set([{ id: 'up', label: 'Up', value: 7 }]);
+  await expect.poll(() => metricCard(page, src.name).textContent()).toContain('7');
 });
 
 test('Escape on a dirty dialog asks once; Discard closes and saves nothing', async ({ page }) => {

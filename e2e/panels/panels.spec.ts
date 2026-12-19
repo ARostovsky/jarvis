@@ -56,7 +56,7 @@ test('selecting another agent hides the panels, closing the panel leaves the tab
   await watchRunners(page, p.ws, p.name, ['g1']);
   await expect(jobsBlock(page)).toBeVisible();
   await page.locator('#nodes .node', { hasText: 'helper' }).press('Enter');
-  await expect(page.locator('#ptitle')).toContainText('helper');
+  await expect(page.locator('#ptitle')).toContainText('HELPER');
   await expect(page.locator('#panels')).toBeHidden();
   await page.locator('#core').press('Enter');
   await expect(jobsBlock(page)).toBeVisible();

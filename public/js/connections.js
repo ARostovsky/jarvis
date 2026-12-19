@@ -68,10 +68,11 @@ const bodyOf = () => ({
 export function renderConnections() {
   if (!$('connections')) return;
   const dot = (c) => { const l = healthOf(c); return h('span', `hdot ${!l ? '' : l.ok ? 'ok' : l.kind === 'rate' || l.kind === 'slow' ? 'minor' : 'major'}`); };
-  const rich = (name, m2, used, cur, onclick) => {
+  // hc: the connection the dot reports on; undefined = the Anthropic login, whose outcomes sit under the '' key.
+  const rich = (name, m2, used, cur, onclick, hc) => {
     const row = h('button', `cd-row${cur ? ' sel' : ''}${onclick ? '' : ' login'}`,
       h('div', 'cd-txt', h('div', 'cd-name', name), h('div', 'cd-m2', m2), h('div', 'cd-used', used)),
-      dot(cur ? arr(connList.connections).find((c) => c.id === cur) : undefined));
+      dot(hc));
     row.type = 'button';
     if (onclick) row.onclick = onclick;
     return row;
@@ -81,7 +82,7 @@ export function renderConnections() {
   for (const c of arr(connList.connections)) {
     const users = usedBy(c.id);
     rows.push(rich(c.name, `${arr(c.models).length} model${arr(c.models).length === 1 ? '' : 's'}, ${HARNESS[c.harness] ?? c.harness}`,
-      users.length ? `Used by ${users.join(', ')}` : 'Not used by any squad', cfEditing === c.id ? c.id : null, () => pickRow(c.id)));
+      users.length ? `Used by ${users.join(', ')}` : 'Not used by any squad', cfEditing === c.id ? c.id : null, () => pickRow(c.id), c));
   }
   const add = h('button', 'cd-add', 'ADD CONNECTION');
   add.type = 'button';

@@ -17,7 +17,8 @@ let collHost = null; // the host of the open view: #collectorBody of the standal
 let collInSetup = false; // the view is hosted by the Workspace setup dialog
 let collDirty = null; // the Workspace setup footer redraw while the view is embedded there
 let collSig = ''; // what the open view was built from: a poll rebuilds only when it changed
-const collEdits = new Map(); // collector name -> { enabled?, globalEnabled?, showMode?: {metricId: mode} }: the unsaved fields, a row with any edit counts once
+const collEdits = new Map(); // collector name -> { enabled?, globalEnabled?, showMode?: {metricId: mode}, config?: {description?, pollS?, timeoutS?, env?: {key: value}} }: the unsaved fields, a row with any edit counts once
+let collCfgErr = null; // { name, msg } of the last failed config save, shown inline in the config block
 const collSeen = new Map(); // hash -> true once its files were shown; Approve stays off until then
 const collReason = new Map(); // proposal name -> the typed reject reason; it survives re-renders
 const filesCache = new Map(); // `${name}:${hash}` -> GET /api/metric-collectors/files answer
@@ -30,6 +31,21 @@ export const metricCollectorsAt = () => collAt;
 // The saved "Enabled in this workspace" value: the workspace list, unset or empty = all approved.
 const savedCollEnabled = (name) => { const l = wsMetricCollectors.get(collFor?.id ?? ''); return !l || l.includes(name); };
 const editOf = (name) => collEdits.get(name) ?? {};
+// Records unsaved manifest config fields of one collector. A value of `undefined` drops the key (the field is back
+// at the manifest), an object value merges key by key (one input's `env` edit must not drop the other keys'), an
+// empty config drops the collector's edit, so the row counts clean again.
+function setCfgEdit(name, patch) {
+  const cur = { ...(editOf(name).config ?? {}) };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== null && typeof v === 'object') {
+      const merged = { ...(typeof cur[k] === 'object' && cur[k] !== null ? cur[k] : {}), ...v };
+      for (const [kk, vv] of Object.entries(merged)) if (vv === undefined) delete merged[kk];
+      if (Object.keys(merged).length) cur[k] = merged; else delete cur[k];
+    } else if (v === undefined) delete cur[k];
+    else cur[k] = v;
+  }
+  setEdit(name, 'config', Object.keys(cur).length ? cur : undefined);
+}
 
 // Records one unsaved field; `undefined` drops the key, and a collector with no key left is clean again.
 function setEdit(name, k, v) {
@@ -66,7 +82,7 @@ function refreshFoot() { if (collHost && $('collectors').open) guardDlg($('colle
 function collModel() {
   return {
     count: () => collEdits.size,
-    discard: () => { collEdits.clear(); buildCollectors(); },
+    discard: () => { collEdits.clear(); collCfgErr = null; buildCollectors(); },
     next: () => {
       const names = [...collEdits.keys()];
       if (!names.length || !collHost) return;
@@ -97,6 +113,17 @@ async function saveCollectors() {
     if (e.showMode !== undefined) body.showMode = e.showMode;
     if (e.globalEnabled !== undefined) body.globalEnabled = e.globalEnabled;
     if (Object.keys(body).length && !(await post('/api/metric-collectors/settings', { name, ...body }, 'PATCH'))) return false;
+    if (e.config !== undefined) {
+      const r = await postJson('/api/metric-collectors/config', { name, ...e.config }, 'PATCH').catch((x) => x);
+      if (r instanceof Error) { toast(`collector config failed: ${r.message}`); return false; }
+      if (!r.ok) { // the server message (validation) shows inline, like the other dialogs
+        collCfgErr = { name, msg: (await r.text()) || `failed (${r.status})` };
+        buildCollectors();
+        refreshFoot();
+        return false;
+      }
+      collCfgErr = null;
+    }
   }
   collEdits.clear();
   metricsCache.clear();
@@ -156,7 +183,6 @@ function collDetail(w) {
     head.append(ap);
   }
   d.append(head);
-  if (p.description) d.append(h('p', 'rd-desc', p.description));
   if (w) {
     const on = editOf(p.name).enabled ?? savedCollEnabled(p.name);
     const hint = notApproved ? 'Approve it first'
@@ -186,14 +212,7 @@ function collDetail(w) {
     d.append(box);
   }
   d.append(h('h5', 'rd-h5', 'Collector', h('small', '', 'same in every workspace')));
-  const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
-  const rows = metricsCache.get(p.name)?.rows;
-  d.append(factsGrid([
-    { label: 'Poll every', value: p.pollS != null ? `${p.pollS} s` : '-' },
-    { label: 'Timeout', value: p.timeoutS != null ? `${p.timeoutS} s` : '-' },
-    { label: 'Metrics', value: rows ? String(rows.length) : '-' },
-    { label: 'Approved', value: at != null ? fmtMoment(at) : 'never', ...(at != null && { title: fmtFull(at) }) },
-  ]));
+  d.append(configBlock(p));
   if (!metricsCache.has(p.name)) fetchMetrics(p.name).then(() => renderMetricCollectors());
   d.append(tabsRow([{ id: 'settings', label: 'Settings' }, { id: 'show', label: 'Show mode' }], collTab, (id) => { collTab = id; buildCollectors(); }));
   d.append(collTabBody(p, notApproved));
@@ -201,6 +220,46 @@ function collDetail(w) {
 }
 function collTabBody(p, notApproved) {
   return collTab === 'show' ? showModeTab(p) : settingsTab(p, notApproved);
+}
+
+// ---- the manifest config block: the real manifest.json fields as plain form fields, saved by the dialog's SAVE ----
+// Editable: description, pollS, timeoutS and the value of each env.set key the manifest already has (no new keys).
+// Read-only: the command line, needs, the approval hash and state. The box rows are the Runners dialog's look.
+const sbox = (label, hint, ...ctl) => h('div', 'sbox', h('div', 'sb-txt', h('div', 'sb-l', label), h('div', 'sb-hint', hint)), h('div', 'sb-ctl', ...ctl));
+function configBlock(p) {
+  const box = h('div', 'cfg');
+  if (collCfgErr?.name === p.name) box.append(h('div', 'cfg-err', collCfgErr.msg));
+  const e = editOf(p.name).config ?? {};
+  const desc = Object.assign(document.createElement('textarea'), { rows: 2 });
+  desc.setAttribute('aria-label', 'Description');
+  desc.value = e.description ?? p.description ?? '';
+  desc.oninput = () => setCfgEdit(p.name, { description: desc.value === (p.description ?? '') ? undefined : desc.value });
+  box.append(sbox('Description', 'one line, shown on the card and to the arbiter', desc));
+  const num = (field, label, hint, shown) => {
+    const inp = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: String(e[field] ?? shown) });
+    inp.setAttribute('aria-label', label);
+    inp.oninput = () => setCfgEdit(p.name, { [field]: inp.value === String(shown) ? undefined : Number(inp.value) });
+    box.append(sbox(label, hint, inp, h('span', 'sb-unit', 's')));
+  };
+  num('pollS', 'Poll every', 'how often the collector runs', p.pollS ?? 60);
+  num('timeoutS', 'Timeout', 'a run is killed after this', p.timeoutS ?? 20);
+  for (const [key, val] of Object.entries(p.envSet ?? {})) {
+    const inp = Object.assign(document.createElement('input'), { type: 'text', value: e.env?.[key] ?? val });
+    inp.setAttribute('aria-label', `env ${key}`);
+    inp.oninput = () => setCfgEdit(p.name, { env: { [key]: inp.value === val ? undefined : inp.value } });
+    box.append(sbox(key, 'env.set value of the manifest', inp));
+  }
+  const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
+  const rows = metricsCache.get(p.name)?.rows;
+  const hash = p.approvedHash ?? p.hash;
+  box.append(factsGrid([
+    { label: 'Metrics', value: rows ? String(rows.length) : '-' },
+    { label: 'Approved', value: at != null ? fmtMoment(at) : 'never', ...(at != null && { title: fmtFull(at) }) },
+    { label: 'Approval hash', value: hash ? hash.slice(0, 16) : '-', ...(hash && { title: `${hash} (${p.status})` }) },
+    { label: 'Command', value: [...(p.command ?? []), ...(p.args ?? [])].join(' ') || '-', wide: true },
+    ...(p.needs?.length ? [{ label: 'Needs', value: p.needs.join(', '), wide: true }] : []),
+  ]));
+  return box;
 }
 
 // ---- the Settings tab: the code viewer, with the warning while the approval is open ----
@@ -413,7 +472,7 @@ export function syncCollectorsView(w) {
   renderMetricCollectors();
 }
 export function openMetricCollectors(w = null, select) {
-  if (!$('collectors').open || (collFor?.id ?? null) !== (w?.id ?? null)) { collEdits.clear(); collSel = select ?? null; collTab = 'settings'; }
+  if (!$('collectors').open || (collFor?.id ?? null) !== (w?.id ?? null)) { collEdits.clear(); collCfgErr = null; collSel = select ?? null; collTab = 'settings'; }
   else if (select) collSel = select;
   openDlg($('collectors'));
   collectorsView($('collectorBody'), { ws: w });

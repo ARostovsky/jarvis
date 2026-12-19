@@ -72,9 +72,24 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   await expect(page.locator('#stepprompt')).not.toHaveAttribute('open', '');
   await page.locator('#stepprompt summary').click();
   await expect(page.locator('#stepprompt pre')).toHaveText(TEXT);
+  // The task and cwd header sits under the step prompt, collapsed like it: the full task text shows only when expanded.
+  const th = page.locator('#taskhead');
+  await expect(th).toBeVisible();
+  await expect(th.locator('summary')).toHaveText('task + cwd');
+  await expect(th).not.toHaveAttribute('open', '');
+  await expect(th.locator('pre')).toBeHidden();
+  await th.locator('summary').click();
+  await expect(th.locator('pre')).toContainText('task: option systemPrompt\nsay go "i1"');
+  await th.locator('summary').press('Enter'); // the keyboard collapses it, like the step prompt control
+  await expect(th.locator('pre')).toBeHidden();
   await node(page, `${pid}b`).press('Enter');
   await expect(page.locator('#stepprompt')).toBeVisible(); // the role's static prompt shows too
   await expect(page.locator('#stepprompt pre')).toHaveText(/coder/);
+  // The switch refilled the header with agent b's values: its task is the prompt without the item render.
+  await expect(th.locator('summary')).toHaveText('task + cwd');
+  await th.locator('summary').click();
+  await expect(th.locator('pre')).toHaveText(/^task: option systemPrompt\ncwd: /);
+  await th.locator('summary').press('Enter');
 });
 
 // A restart needs a server of its own.

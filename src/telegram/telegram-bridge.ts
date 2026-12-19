@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { localEnvFile, loadLocalEnv } from '../server/local-env.ts';
 import { dataDir } from '../server/tmpguard.ts';
+import { debugRequest, debugResponse } from '../server/debug-log.ts';
 import { LOCK_EXIT } from './telegram-autostart.ts';
 
 export type Cfg = {
@@ -299,9 +300,12 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
 
   async function tg<T = any>(method: string, params: object = {}, timeoutMs = 30_000, signal = stop.signal): Promise<T> {
     let r: Response;
+    const u = redact(`${cfg.api}/bot${cfg.token}/${method}`, cfg.token); // the URL holds the token: everything that reaches a log goes through redact
+    debugRequest('POST', u, JSON.stringify(params));
     try {
       r = await fetch(`${cfg.api}/bot${cfg.token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
     } catch (e) { throw new TgError(`${method}: ${(e as Error).name === 'AbortError' || signal.aborted ? 'aborted' : 'network error'}`); }
+    await debugResponse(r, u);
     const j: any = await r.json().catch(() => ({}));
     if (!j.ok) {
       const err = new TgError(`${method}: ${j.error_code ?? r.status} ${j.description ?? ''}`, j.error_code ?? r.status, j.parameters?.retry_after ?? 0);
@@ -313,7 +317,9 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
 
   async function jarvis<T = any>(path: string, body?: object, timeoutMs = 10_000): Promise<T | undefined> {
     const signal = AbortSignal.any([quit.signal, AbortSignal.timeout(timeoutMs)]);
+    debugRequest(body === undefined ? 'GET' : 'POST', cfg.jarvis + path, body === undefined ? undefined : JSON.stringify(body));
     const r = await fetch(cfg.jarvis + path, body === undefined ? { headers: { origin }, signal } : { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+    await debugResponse(r, cfg.jarvis + path);
     if (!r.ok) throw Object.assign(new Error(`jarvis ${path.split('?')[0]}: ${r.status}`), { detail: (await r.text().catch(() => '')).slice(0, 200) }); // detail: the reason Jarvis gave, for the user's reply, not for the log
     return r.status === 200 ? await r.json() as T : undefined;
   }
@@ -321,7 +327,10 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   async function healthLine(): Promise<string> {
     const ac = new AbortController(), signal = AbortSignal.any([quit.signal, ac.signal, AbortSignal.timeout(5000)]);
     try {
-      const r = await fetch(cfg.jarvis + '/api/health', { headers: { origin }, signal });
+      const u = cfg.jarvis + '/api/health';
+      debugRequest('GET', u);
+      const r = await fetch(u, { headers: { origin }, signal });
+      void debugResponse(r, u); // not awaited: a stream body ends only when the caller aborts, the excerpt line follows then
       if (!r.ok || !r.body) return 'Claude: unavailable';
       let buf = '';
       for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
@@ -443,7 +452,10 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     let delay = 1000;
     while (!signal.aborted) {
       try {
-        const r = await fetch(`${cfg.jarvis}/api/events?ws=${encodeURIComponent(ws)}`, { signal, headers: { origin } });
+        const u = `${cfg.jarvis}/api/events?ws=${encodeURIComponent(ws)}`;
+        debugRequest('GET', u);
+        const r = await fetch(u, { signal, headers: { origin } });
+        void debugResponse(r, u); // not awaited: a stream body ends only when the caller aborts, the excerpt line follows then
         if (r.status === 404) return;
         if (!r.ok || !r.body) throw new Error(`events ${r.status}`);
         let live = false, buf = '', same = 0;

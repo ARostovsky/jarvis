@@ -13,7 +13,7 @@ import { metricCollectorsOn as on } from './metric-collectors-wiring.ts';
 import { getCollectorConfig, retentionMs } from './metric-collectors-config.ts';
 import { parseMetrics, type Metric, type MetricState } from './metric-collector-output.ts';
 import { globalEnabledOf, showModeOf } from './metric-collector-settings.ts';
-import { appendSample, downsample, latest, pruneFile, PRUNE_EVERY_MS, readSamples, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metric-collector-store.ts';
+import { appendSample, downsample, latest, metricsOfSample, pruneFile, PRUNE_EVERY_MS, readSamples, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metric-collector-store.ts';
 
 export const RELIST_MS = 60_000; // how long the hub trusts its list of collector folders (listing hashes every folder)
 export const STALE_AFTER = 3; // a collector is stale when it has had no good poll for this many intervals
@@ -132,7 +132,7 @@ export type SourceState_ = 'ok' | 'stale' | 'failed';
 export type SourceView = {
   name: string; state: SourceState_; at?: number; err?: string; failAt?: number;
   metrics: Metric[]; warnings: string[]; pollS: number;
-  restored?: boolean; // the values come from the sample log: not polled since the start, labels are the ids
+  restored?: boolean; // the values come from the sample log: not polled since the start (labels and flags survive when the log line has them)
 };
 // The part of the panels seam the sink uses (src/panels/panels.ts; no import, so this module knows no panel code).
 // The verdict of a collector: the worst state of its metrics (bad over warn over ok; a metric without a state counts as ok). Pool autoscale (src/pipeline) reads it through a wiring dep; this module imports no pipeline code.
@@ -149,7 +149,7 @@ export type SinkOpts = {
   panels?: PanelsLike;                      // the Metrics panel: set, never logged (rebuilt from the sample log at start), removed when no collector is shown
   timers?: boolean;                         // a 5 s timer that re-evaluates the states against the clock
 };
-type Rec = { good?: PollResult & { ok: true }; fail?: { at: number; error: string; unavailable?: boolean }; restored?: { at: number; v: Sample['v'] }; pollS: number };
+type Rec = { good?: PollResult & { ok: true }; fail?: { at: number; error: string; unavailable?: boolean }; restored?: Sample; pollS: number };
 
 // The samples of every collector, one per log file and shared by all sinks on it (a collector is polled once, so its history is not per workspace).
 // In memory only what the panel needs (see thin); the log file holds the 24 h.
@@ -188,7 +188,7 @@ export function createMetricCollectors(o: SinkOpts) {
     // The show mode the user set in the Metric collectors dialog is applied where the output becomes panel data:
     // "always" forces a metric on the card, "off" hides it until the user shows it (the collector's own words lose).
     const modes = showModeOf(name);
-    const out: Metric[] = r.good?.metrics ?? Object.entries(r.restored?.v ?? {}).map(([id, value]) => ({ id, label: id, value }));
+    const out: Metric[] = r.good?.metrics ?? metricsOfSample(r.restored);
     const base = { name, at, pollS: r.pollS, warnings: r.good?.warnings ?? [], ...(!r.good && r.restored && { restored: true }),
       metrics: out.map((m) => {
         const mode = modes[m.id];
@@ -249,7 +249,7 @@ export function createMetricCollectors(o: SinkOpts) {
       terminateLog(o.file);
     }
     h.refs++;
-    for (const [n, a] of h.bySource) { const l = latest(a, n); if (l) rec(n).restored = { at: l.at, v: l.v }; }
+    for (const [n, a] of h.bySource) { const l = latest(a, n); if (l) rec(n).restored = l; }
     unsub = o.hub.subscribe({ allowed: () => o.allowed?.(), onResult, onTick: () => emit() });
     if (o.timers) (timer = setInterval(tick, 5000)).unref();
     emit(true);

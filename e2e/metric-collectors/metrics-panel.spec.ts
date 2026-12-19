@@ -149,10 +149,10 @@ test('a hovered sparkline shows a tooltip with the value and the time, and a gui
   expect(tops).toEqual(tops.map(() => '12px'));
 });
 
-test('a text tile spans two columns, clamps to two lines and opens its full text in a popover', async ({ page }) => {
+test('a text tile takes one grid column like the others, wraps and clamps in it, and opens its full text in a popover', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([
-    { id: 'reason', label: 'Reason', text: true, value: `the queue is growing faster than the workers drain it, which has happened every afternoon this week and needs a bigger pool before the evening peak` },
+    { id: 'reason', label: 'Reason', text: true, value: `the queue is growing faster than the workers drain it, which has happened every afternoon this week and needs a bigger pool before the evening peak, and the percentile latencies have started to creep up as well` },
     { id: 'n', label: 'Plain number', value: 3 },
   ]);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -162,7 +162,8 @@ test('a text tile spans two columns, clamps to two lines and opens its full text
   await expect.poll(async () => (await metricsBlock(page).boundingBox())!.width).toBeGreaterThan(900);
   const txt = card.locator('.mt', { hasText: 'the queue is growing' }).locator('.txt');
   await expect(txt).toBeVisible();
-  expect(await card.locator('.mt', { hasText: 'the queue is growing' }).evaluate((e) => getComputedStyle(e).gridColumn)).toContain('span 2');
+  const tileW = (l: string) => card.locator('.mt', { hasText: l }).evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  expect(await tileW('the queue is growing')).toBe(await tileW('Plain number')); // one column, like every other tile
   expect(await txt.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true); // clamped
   const more = card.getByRole('button', { name: 'More' });
   await expect(more).toBeVisible();

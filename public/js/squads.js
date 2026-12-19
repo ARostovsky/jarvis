@@ -531,7 +531,7 @@ function logistForm(l) {
   scope.onchange = () => { l.scope = scope.value; seDirty = true; };
   const always = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!l.alwaysOn });
   always.setAttribute('aria-label', 'Always on');
-  always.title = 'spawns when the workspace opens, never idle-stopped';
+  always.title = 'starts on its first message, never idle-stopped';
   always.onchange = () => { l.alwaysOn = always.checked; seDirty = true; };
   const tools = h('span', 'se-tools');
   for (const name of seCatalog.map((e) => e.name).filter(Boolean)) {

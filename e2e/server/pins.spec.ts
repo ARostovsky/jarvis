@@ -21,7 +21,8 @@ async function openArbiter(page: Page, project = projectDir()) {
   await open(page, name);
   await arbiter(page);
   await expect(page.locator('#panel.open')).toHaveCount(1);
-  await expect(page.locator('#log')).toContainText('cwd:'); // the selection is settled: a late select() would swap the composer text
+  await expect(page.locator('#taskhead')).toBeVisible(); // the real arbiter entry has a cwd; only the openLoading placeholder keeps it hidden
+  await expect(page.locator('#taskhead summary')).toHaveText('cwd'); // the selection is settled: a late select() would swap the composer text
   return { name, ws, project };
 }
 

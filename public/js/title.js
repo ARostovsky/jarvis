@@ -20,7 +20,7 @@ const subtreeCost = (id) => (agents.get(id)?.agent.costUsd ?? 0) + kidsOf(id).re
 export function renderTitle() {
   const a = agents.get(selected);
   if (!a) return;
-  const name = selected === ARBITER ? 'JARVIS' : `${a.agent.name.toUpperCase()} · ${selected}`;
+  const name = selected === ARBITER ? 'JARVIS' : a.agent.name.toUpperCase() || selected; // the id stays in the tooltip: two agents can share a name; a spawn with no name falls back to it
   const cfg = [modelLabel(a.agent), a.agent.effort ?? 'medium'].filter(Boolean).join(' · ');
   const own = a.agent.costUsd ?? 0, total = subtreeCost(selected);
   $('ptitle').textContent = name;
@@ -28,7 +28,7 @@ export function renderTitle() {
   sp.hidden = !a.agent.stepPrompt;
   sp.querySelector('pre').textContent = a.agent.stepPrompt ?? '';
   renderVia();
-  $('ptitle').title = `${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
+  $('ptitle').title = `${selected === ARBITER ? '' : `${selected}\n`}${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
   const ctx = a.agent.context;
   const item = (text, cls = '', title = '') => Object.assign(document.createElement('span'), { textContent: text, className: cls, title });
   const cost = item(`$${own.toFixed(2)}`);

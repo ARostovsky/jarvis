@@ -1,5 +1,6 @@
 import { postJson } from './api.js';
-import { WS } from './state.js';
+import { agents, ARBITER, WS } from './state.js';
+import { ui } from './ui.js';
 import { note, toast } from './util/toast.js';
 
  // total and ceiling of the open workspace, from the tab poll
@@ -31,6 +32,29 @@ function resolveRel(q, found) {
   }, 50);
 }
 // Markdown subset agents use: ``` fences, pipe tables, `code`, **bold**, [label](url) and bare URLs (http/https only). Built with DOM nodes, never innerHTML, so agent text cannot inject markup.
+// An agent id in a message (the "⇒ id:" routing lines, "[agent id finished]" notices, report bodies) opens that agent's chat, the same `select` as a node click. Only ids this workspace knows become links; a look-alike word or an id of another workspace stays text. The regex is rebuilt when the id list changed, so a removal plus a spawn between two renders cannot leave a stale alternation.
+let idRe = null, idKey = null;
+function agentLinks(t) {
+  if (!t) return [];
+  const ids = [...agents.keys()].filter((id) => id !== ARBITER);
+  const key = ids.join('\0');
+  if (key !== idKey) {
+    idKey = key;
+    idRe = ids.length ? new RegExp(`(?<![a-z0-9-])(${ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![a-z0-9])`) : null;
+  }
+  if (!idRe) return [document.createTextNode(t)];
+  return t.split(idRe).map((p, i) => {
+    if (i % 2 === 0 || !agents.has(p)) return document.createTextNode(p); // odd pieces are the captured ids; a removed one is text again
+    const a = document.createElement('a');
+    a.className = 'agent-link';
+    a.textContent = p;
+    a.setAttribute('role', 'link');
+    a.tabIndex = 0; // focusable: Enter and Space activate it like a click
+    a.onclick = () => ui.select?.(p);
+    a.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ui.select?.(p); } };
+    return a;
+  });
+}
 function inlineMd(text) {
   const link = (href, label, rel = 'noopener noreferrer') => Object.assign(document.createElement('a'), { href, textContent: label, target: '_blank', rel });
   // Path to a local file, served by /api/local-file (the server decides what is allowed): absolute, or relative with an optional :line[:col] (resolved lazily by resolveRel, plain text unless the server finds a file). Not after a word char, "/" or ":" so URLs stay text.
@@ -48,8 +72,8 @@ function inlineMd(text) {
     }, () => toast('open failed: server not reachable'));
   };
   const fileLink = (q, abs) => { const a = link(`/api/local-file?path=${encodeURIComponent(abs)}`, q, 'noopener'); a.onclick = openFile(abs); return a; };
-  const paths = (t) => t.split(PATH).map((q, i) => {
-    if (i % 2 === 0) return document.createTextNode(q);
+  const paths = (t, linkIds = true) => t.split(PATH).flatMap((q, i) => {
+    if (i % 2 === 0) return linkIds ? agentLinks(q) : [document.createTextNode(q)]; // a code span keeps its ids verbatim, like the bold text
     if (q[0] === '/') return fileLink(q, q);
     const span = document.createElement('span');
     span.textContent = q;
@@ -58,7 +82,7 @@ function inlineMd(text) {
   });
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/).flatMap((p, i) => {
     if (i % 2 === 0) return paths(p);
-    if (p[0] === '`') { const c = document.createElement('code'); c.append(...paths(p.slice(1, -1))); return [c]; }
+    if (p[0] === '`') { const c = document.createElement('code'); c.append(...paths(p.slice(1, -1), false)); return [c]; }
     if (p[0] === '*') return [Object.assign(document.createElement('strong'), { textContent: p.slice(2, -2) })];
     if (p[0] === '[') { const m = p.match(/^\[(.+)\]\((.+)\)$/); return [/^https?:\/\//i.test(m[2]) ? link(m[2], m[1]) : document.createTextNode(p)]; }
     let url = p; // bare URL: trailing punctuation, and a ")" with no "(" before it, belong to the sentence

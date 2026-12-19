@@ -14,7 +14,8 @@ test('COMPACT on an agent: compacted in the log, context counted again, no repor
   expect(reports()).toBe(1);
 
   await node.press('Enter');
-  await expect(page.locator('#ptitle')).toContainText('helper');
+  await expect(page.locator('#ptitle')).toHaveText('HELPER'); // the name only: the id lives in the tooltip
+  expect(await page.locator('#ptitle').getAttribute('title')).toContain(agentId);
   await page.locator('#pcompact').click();
   await expect(page.locator('#log .result').filter({ hasText: '⇣ compacted 30k → 3k' })).toBeVisible();
   // 'summary' would still report the 30k of the last response; after a compact the server asks for a full count.

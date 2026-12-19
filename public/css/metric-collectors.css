@@ -1,5 +1,43 @@
 /* The Metric collectors dialog: the master-detail view of the Runners dialog (dlgkit.css, runners.css) plus the failure
-   box of a failed collector and the three-segment show mode switch of one metric. */
+   box of a failed collector, the manifest config block of the detail pane and the three-segment show mode switch of one metric. */
+
+/* the manifest config block: box rows shared with the Runners dialog (.sbox in runners.css); these are its own controls */
+#collectors .cfg .sbox + .sbox {
+  border-top: 0; /* one stacked group, like one card */
+}
+#collectors .cfg textarea {
+  width: 240px;
+  height: 52px;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13.5px var(--font-mono);
+  padding: 6px 10px;
+}
+#collectors .cfg textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px var(--ring);
+  outline: none;
+}
+#collectors .cfg input[type='text'] {
+  width: 240px;
+}
+#collectors .cfg .cfg-err {
+  margin: 0 0 10px;
+  border-left: 3px solid var(--crit-fg);
+  background: var(--crit-bg);
+  padding: 9px 14px;
+  font-size: var(--fs-small);
+  color: var(--fail-text);
+  overflow-wrap: anywhere;
+}
+#collectors .cfg .facts {
+  margin-top: 10px;
+}
+
 .fail-box {
   border-left: 3px solid var(--crit-fg);
   background: var(--crit-bg);

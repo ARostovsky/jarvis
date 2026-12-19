@@ -132,3 +132,16 @@ test('inSlots: a subset moved among others leaves every other id in place; metri
     assert.deepEqual(M.metricIds(M.withoutOrder(w, name), name), []);
   }
 });
+
+test('regroup: a drop over another group moves the whole group to its edge, the dragged id at the end that faces the drop; hidden and unknown ids keep their place', () => {
+  // b1 dropped before a1: the b group hops above the a group, b1 lands at the boundary facing it
+  assert.deepEqual(M.regroup(['a1', 'a2', 'b1', 'b2'], ['b1', 'b2'], ['a1', 'a2'], 'b1', false), ['b2', 'b1', 'a1', 'a2']);
+  // a1 dropped after b2: the a group hops below the b group, a1 lands just under b2
+  assert.deepEqual(M.regroup(['a1', 'a2', 'b1', 'b2'], ['a1', 'a2'], ['b1', 'b2'], 'a1', true), ['b1', 'b2', 'a1', 'a2']);
+  // a group whose ids sit apart in the flat order still moves as one block
+  assert.deepEqual(M.regroup(['v', 'g', 'k', 'r'], ['v', 'k'], ['g'], 'k', true), ['g', 'k', 'v', 'r']);
+  // ids not on screen (hidden) keep their place
+  assert.deepEqual(M.regroup(['h', 'b1', 'a1', 'x'], ['a1'], ['b1'], 'a1', false), ['h', 'a1', 'b1', 'x']);
+  assert.equal(M.regroup(['a1', 'b1'], ['a1'], ['b1'], 'zz', false), null);
+  assert.equal(M.regroup(['a1', 'b1'], ['a1'], ['q'], 'a1', false), null);
+});

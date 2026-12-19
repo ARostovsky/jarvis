@@ -141,19 +141,26 @@ function metricsTab(host, { ws, onDirty = null }) {
     },
   };
 
+  let drawnSel = null, drawnQ = null; // what the right pane showed at the last draw: its scroll carries over only while it still shows the same thing
   function draw() {
     if (!sources.length) {
       body.replaceChildren(h('div', 'mt-left', h('div', 'md-cap', 'Collectors, in panel order')), h('div', 'mt-right', h('p', 'mt-none', 'No metric collectors in this workspace. Enable them in the Metric collectors tab.')));
+      drawnSel = null; drawnQ = null;
       return;
     }
     const left = h('div', 'mt-left', h('div', 'md-cap', 'Collectors, in panel order'));
     const right = h('div', 'mt-right');
     const rows = leftRows();
     if (!rows.some((s) => s.name === sel)) sel = rows[0]?.name ?? null;
+    const keepL = body.querySelector('.mt-left')?.scrollTop ?? 0; // the panes are rebuilt: carry their scroll over, or a drop would snap both to the top
+    const keepR = drawnSel === sel && drawnQ === q ? body.querySelector('.mt-right')?.scrollTop ?? 0 : 0;
     for (const s of rows) left.append(leftRow(s, rows));
     const s = sources.find((x) => x.name === sel);
     if (s) right.append(rightPane(s));
     body.replaceChildren(left, right);
+    left.scrollTop = keepL;
+    right.scrollTop = keepR;
+    drawnSel = sel; drawnQ = q;
   }
   // One collector row of the left list: the drag handle, the name, the shown count (or the search count).
   function leftRow(s, rows) {

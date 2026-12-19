@@ -7,12 +7,13 @@ import { HASH_RE, STATUS, runnerSourceDetails, runnerSourceFiles, runnerSourceSc
 
 export { HASH_RE };
 
-// Every collector folder with its approval state, for the UI list and list_metric_collectors.
+// Every collector folder with its approval state, for the UI list and list_metric_collectors. The manifest
+// config fields (command, args, envSet) ride along: the dialog edits them through PATCH /api/metric-collectors/config.
 export function metricCollectorList(reg: Registry<MetricManifest>) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
-    name: i.name, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
-    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().collector.current && { outdated: true as const }), pollS: i.manifest?.pollS, timeoutS: i.manifest?.timeoutS, needs: i.manifest?.needs ?? [], error: i.error, warnings: i.warnings,
+    name: i.name, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256, approvedHash: ap[i.name]?.sha256,
+    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().collector.current && { outdated: true as const }), pollS: i.manifest?.pollS, timeoutS: i.manifest?.timeoutS, needs: i.manifest?.needs ?? [], command: i.manifest?.command ?? [], args: i.manifest?.args ?? [], envSet: i.manifest?.env.set ?? {}, error: i.error, warnings: i.warnings,
   }));
 }
 
