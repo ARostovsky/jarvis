@@ -4,6 +4,26 @@ import { CLOSE_EVIDENCE, openItemsSeed } from '../notes/openitems-wiring.ts';
 // A configured bound lowered to 60% of the model window once that is known; the plain bound until then. 0 stays 0 (off).
 export const resetLimit = (bound: number, max?: number) => (bound > 0 ? (max ? Math.min(bound, 0.6 * max) : bound) : 0);
 
+// What a connection model entry knows about the window and the reset percents.
+export type ResetModelEntry = { contextWindow?: number; reset?: { softPercent?: number; hardPercent?: number } } | undefined;
+
+// The arbiter's reset bounds: percents of the context window of its model entry, else of the window its session
+// reported; without any window the fixed defaults. A percent of 0 switches that bound off (resetLimit keeps the 0).
+export function resetBounds(entry: ResetModelEntry, sessionMax?: number): { soft: number; hard: number } {
+  const w = entry?.contextWindow ?? sessionMax;
+  if (!w) return { soft: 150_000, hard: 200_000 };
+  return { soft: Math.round((w * (entry?.reset?.softPercent ?? 50)) / 100), hard: Math.round((w * (entry?.reset?.hardPercent ?? 75)) / 100) };
+}
+
+// The fixed fallback of the soft context alert: without a connection or model entry there is no window to derive a bound from.
+export const ALERT_FALLBACK_TOKENS = 200_000;
+
+// The soft context alert bound of a non-arbiter agent: the soft bound of its model entry (the same lookup and
+// session-max cap the arbiter's reset uses), so it never fires above what the session can hold; without an entry,
+// or with the soft bound switched off (a soft percent of 0), the fixed fallback: the alert stays cost protection.
+export const alertThreshold = (entry: ResetModelEntry, sessionMax?: number): number =>
+  resetLimit(entry ? resetBounds(entry, sessionMax).soft : 0, sessionMax) || ALERT_FALLBACK_TOKENS;
+
 export type ResetPhase = 'none' | 'saving';
 
 // Called at a successful arbiter result with no message left in the session's queue. Above `hard` it acts at once; above `soft` only

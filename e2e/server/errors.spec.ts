@@ -1,4 +1,4 @@
-import { test, expect, createWs, open, uniq, say, events } from '../helpers.ts';
+import { test, expect, createWs, open, uniq, say, events, post, patch } from '../helpers.ts';
 
 const line = (page: import('@playwright/test').Page, text: string) => page.locator('#log div:not(.user)').filter({ hasText: new RegExp(`^${text}$`) });
 
@@ -26,11 +26,15 @@ test('an agent that ends with an error reports it to Jarvis', async ({ page }) =
   const name = uniq('failagent');
   const id = await createWs(page, name);
   await open(page, name);
-  await say(page, id, 'tool mcp__jarvis__spawn_agent {"name":"breaks","task":"fail error_max_turns"}');
+  // The turn limit lives on the squad now (plan 3.4): a squad with a low maxTurns, the workspace on it.
+  const squad = await (await post(page, '/api/squads/create', { name: 'limits squad', limits: { maxTurns: 7 }, roles: [{ id: 'worker', description: 'works', model: 'haiku' }] })).json();
+  expect(squad.id).toMatch(/^s-/);
+  expect((await patch(page, '/api/workspaces/squad', { ws: id, squadId: squad.id })).status()).toBe(204);
+  await say(page, id, 'tool mcp__jarvis__spawn_agent {"name":"breaks","task":"fail error_max_turns","role":"worker"}');
   const node = page.locator('#nodes .node', { hasText: 'breaks' });
   await expect(node).toHaveClass(/\berror\b/);
   const agentId = events(id).find((e) => e.type === 'spawned' && e.agent.name === 'breaks').agent.id;
-  await expect.poll(() => events(id).find((e) => e.type === 'routed' && e.from === agentId)?.text).toBe(`[agent ${agentId} finished, status error]\nerror: error_max_turns\n[server: stopped by the turn limit, maxTurns 1000; JARVIS_AGENT_MAX_TURNS]`);
+  await expect.poll(() => events(id).find((e) => e.type === 'routed' && e.from === agentId)?.text).toBe(`[agent ${agentId} finished, status error]\nerror: error_max_turns\n[server: stopped by the turn limit, maxTurns 7; the squad's limits]`);
 });
 
 test('a refused /send keeps the typed text and the draft; one request in flight; success clears', async ({ page }) => {
@@ -39,7 +43,7 @@ test('a refused /send keeps the typed text and the draft; one request in flight;
   await open(page, name);
   await page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
   let sends = 0;
-  await page.route('**/send', async (route) => {
+  await page.route('**/api/send', async (route) => {
     sends++;
     await new Promise((r) => setTimeout(r, 300)); // in flight long enough for a second Enter
     await route.fulfill({ status: 400, body: 'agent refused: ' + 'x'.repeat(120) });
@@ -53,7 +57,7 @@ test('a refused /send keeps the typed text and the draft; one request in flight;
   await expect(page.locator('#toast')).toBeHidden();
   await expect(page.locator('#dinput')).toHaveValue('say precious');
 
-  await page.unroute('**/send');
+  await page.unroute('**/api/send');
   await page.reload(); // the draft is saved on pagehide: the refused text survives it
   await open(page, name);
   await page.locator('#core').click({ force: true });
@@ -69,7 +73,7 @@ test('a network failure on /send shows a toast and keeps the text', async ({ pag
   await createWs(page, name);
   await open(page, name);
   await page.locator('#core').click({ force: true });
-  await page.route('**/send', (route) => route.abort());
+  await page.route('**/api/send', (route) => route.abort());
   await page.fill('#dinput', 'say kept');
   await page.locator('#dinput').press('Enter');
   await expect(page.locator('#toast')).toContainText('send failed:');
@@ -82,7 +86,7 @@ test('a sent text does not come back as a draft after the panel was closed', asy
   const id = await createWs(page, name);
   await open(page, name);
   await page.locator('#core').click({ force: true });
-  await page.route('**/send', async (route) => { await new Promise((r) => setTimeout(r, 300)); await route.continue(); });
+  await page.route('**/api/send', async (route) => { await new Promise((r) => setTimeout(r, 300)); await route.continue(); });
   await page.fill('#dinput', 'say gone\n');
   await page.locator('#dinput').press('Enter');
   await page.keyboard.press('Escape'); // closes the panel while /send is in flight

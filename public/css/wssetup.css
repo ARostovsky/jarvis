@@ -43,6 +43,12 @@
 .mt-search {
   width: 340px;
   height: 34px;
+  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
 }
 .mt-clear {
   position: absolute;

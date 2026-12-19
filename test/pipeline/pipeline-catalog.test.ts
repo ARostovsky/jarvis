@@ -9,7 +9,7 @@ import { listSpecs, NO_DATA, pipelineCheck, resolveSpec } from '../../src/pipeli
 import type { PipelineEvent } from '../../src/pipeline/pipeline.ts';
 
 const SPEC = `pipeline: demo
-version: 1
+version: 2
 description: Two steps over three items
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
 goal: {done: all}
@@ -17,12 +17,10 @@ pool: 2
 start: a
 steps:
   a:
-    agent: {name: wa}
     workdir: none
     prompt: "work {{item.id}}"
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: wb}
     workdir: none
     prompt: "finish {{item.id}}"
     on: {verified: done}
@@ -80,15 +78,15 @@ test('a YAML syntax error and a schema error each report <path>:<line>: with the
 });
 
 test('listSpecs gives name, description and step count, marks an invalid file without failing the list, and caps at 50', () => {
-  const files: Record<string, string> = { demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC };
+  const files: Record<string, string> = { demo: SPEC, broken: SPEC.replace('version: 2', 'version: 3'), 'Bad Name': SPEC };
   for (let i = 0; i < 50; i++) files[`s${String(i).padStart(2, '0')}`] = SPEC;
   const data = dataWith(files), { specs, more } = listSpecs(data);
   assert.equal(specs.length, 50);
   assert.equal(more, 3); // 53 files, 50 listed
-  const first = listSpecs(dataWith({ demo: SPEC, broken: SPEC.replace('version: 1', 'version: 2'), 'Bad Name': SPEC, note: 'x' })).specs;
+  const first = listSpecs(dataWith({ demo: SPEC, broken: SPEC.replace('version: 2', 'version: 3'), 'Bad Name': SPEC, note: 'x' })).specs;
   assert.deepEqual(first.map((s) => s.name), ['Bad Name', 'broken', 'demo', 'note']);
   const by = Object.fromEntries(first.map((s) => [s.name, s]));
-  assert.deepEqual({ ...by.demo, file: '' }, { name: 'demo', file: '', description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 1 });
+  assert.deepEqual({ ...by.demo, file: '' }, { name: 'demo', file: '', description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 2 });
   assert.match(by.broken.error!, /broken\.yaml:\d+:\d+: version: /);
   assert.match(by['Bad Name'].error!, /file name is a-z 0-9 -/);
   assert.match(by.note.error!, /note\.yaml:1:1: /);
@@ -195,7 +193,7 @@ test('pipeline-check: a syntax error and a schema error exit 1 with <abs path>:<
   const s = cli(sch);
   assert.equal(s.code, 1);
   assert.match(s.out, /^\/.+:\d+:\d+: /);
-  assert.equal(s.out, `${sch}:13:10: steps.a.on.verified: unknown target "nowhere"`);
+  assert.equal(s.out, `${sch}:12:10: steps.a.on.verified: unknown target "nowhere"`);
   const y = cli(syn);
   assert.equal(y.code, 1);
   assert.match(y.out, new RegExp(`^${syn}:[5-9]:\\d+: `));
@@ -217,7 +215,7 @@ test('pipeline-check: a name resolves with --data and fails without one', () => 
   const data = dataWith({ demo: SPEC });
   const ok = cli('demo', '--data', data);
   assert.equal(ok.code, 0);
-  assert.equal(ok.out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 1 (current 1)');
+  assert.equal(ok.out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 2 (current 2)');
   assert.equal(cli('--data', data, 'demo').code, 0);
   const none = cli('demo');
   assert.equal(none.code, 1);
@@ -231,7 +229,7 @@ test('pipeline-check: a secret-like value and a loop or dead step give warnings 
   const r = cli(f);
   assert.equal(r.code, 0);
   assert.match(r.out, /^OK demo: 3 steps/);
-  assert.match(r.out, new RegExp(`\\nwarning: ${f}:12: text that looks like a secret`));
+  assert.match(r.out, new RegExp(`\\nwarning: ${f}:11: text that looks like a secret`));
   assert.doesNotMatch(r.out, /sk-abcdefghijklmnop1234/);
   assert.match(r.out, /\nwarning: step "orphan" is not reachable from start "a"/);
   const loop = join(dir, 'l.yaml');
@@ -239,15 +237,15 @@ test('pipeline-check: a secret-like value and a loop or dead step give warnings 
   assert.match(cli(loop).out, /\nwarning: steps a, b loop through failed and every one allows more than 2 attempts/);
   const quiet = join(dir, 'q.yaml');
   writeFileSync(quiet, SPEC.replace('on: {verified: done}', 'on: {verified: done, failed: a}'));
-  assert.equal(cli(quiet).out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 1 (current 1)'); // default attempts bound the loop: no warning
+  assert.equal(cli(quiet).out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 2 (current 2)'); // default attempts bound the loop: no warning
   const counter = join(dir, 'c.yaml');
   writeFileSync(counter, SPEC.replace(/source: .*\n/, 'source: {kind: counter}\n').replace('goal: {done: all}', 'goal: {done: 3}'));
-  assert.equal(cli(counter).out, 'OK demo: 2 steps, source counter, goal done 3, pool 2\nformat version 1 (current 1)'); // every source kind starts: no warning
+  assert.equal(cli(counter).out, 'OK demo: 2 steps, source counter, goal done 3, pool 2\nformat version 2 (current 2)'); // every source kind starts: no warning
   const intakeNoSeen = join(dir, 'i.yaml');
   writeFileSync(intakeNoSeen, SPEC.replace(/source: .*\n/, 'source: {kind: agent, prompt: fetch one}\n'));
   assert.match(cli(intakeNoSeen).out, /\nwarning: the source prompt has no \{\{seen\}\}/);
   writeFileSync(intakeNoSeen, SPEC.replace(/source: .*\n/, 'source: {kind: agent, prompt: "fetch one, not {{seen}}"}\n'));
-  assert.equal(cli(intakeNoSeen).out, 'OK demo: 2 steps, source agent, goal all, pool 2\nformat version 1 (current 1)');
+  assert.equal(cli(intakeNoSeen).out, 'OK demo: 2 steps, source agent, goal all, pool 2\nformat version 2 (current 2)');
 });
 
 test('a spec with a watch step passes the check with a warning, and pipeline_start needs a usable status source', () => {
@@ -267,15 +265,15 @@ test('messages of the catalog and the check use no run, job or benchmark words',
 
 test('pipeline-check warns about reuse on a workdir item step and on a review step', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jarvis-pc-')), f = join(dir, 'r.yaml');
-  const spec = (steps: string) => `pipeline: r\nversion: 1\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: code\nsteps:\n${steps}`;
-  writeFileSync(f, spec('  code:\n    agent: {name: c, reuse: true}\n    prompt: p\n    on: {verified: review}\n  review:\n    agent: {name: r, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
+  const spec = (steps: string) => `pipeline: r\nversion: 2\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: code\nsteps:\n${steps}`;
+  writeFileSync(f, spec('  code:\n    agent: {name: c, role: coder, reuse: true}\n    prompt: p\n    on: {verified: review}\n  review:\n    agent: {name: r, role: reviewer, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
   const out = pipelineCheck(f);
   assert.ok(out.ok);
   assert.match(out.text, /warning: step "code" reuses its agent but has workdir item/);
   assert.match(out.text, /warning: step "review" reuses its agent: a reviewer/);
   assert.doesNotMatch(out.text, /step "review" reuses its agent but has workdir/);
-  writeFileSync(f, spec('  code:\n    agent: {name: c, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
-  assert.doesNotMatch(pipelineCheck(f).text, /warning/);
+  writeFileSync(f, spec('  code:\n    agent: {name: c, role: coder, reuse: true}\n    workdir: none\n    prompt: p\n    on: {verified: done}\n'));
+  assert.doesNotMatch(pipelineCheck(f).text, /reuses its agent/); // the role warning stays; no reuse one
 });
 
 test('a spec with checks passes pipelineCheck with a warning per check, and an invalid check is an error with file:line:col', () => {
@@ -291,27 +289,43 @@ test('a spec with checks passes pipelineCheck with a warning per check, and an i
 
 // ---- format version ----
 import { withFormats, TABLE2 } from '../formats-env.ts';
-test('pipeline-check prints the format version line; an older spec warns with the changes and exits ok, a newer one fails', () => {
+test('pipeline-check prints the format version line; a v1 spec is refused with the changes, a newer one fails, and a table that still supports 1 warns instead', () => {
   const data = mkdtempSync(join(tmpdir(), 'jarvis-fv-'));
   mkdirSync(join(data, 'pipelines'));
   const body = (v: string) => `pipeline: p\n${v}source: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: x\n    on: {verified: done}\n`;
   const put = (n: string, t: string) => writeFileSync(join(data, 'pipelines', `${n}.yaml`), t);
-  put('cur', body('version: 1\n')); put('nov', body('')); put('v2', body('version: 2\n'));
-  assert.match(pipelineCheck('cur', data).text, /^OK p: .*\nformat version 1 \(current 1\)$/);
-  assert.match(pipelineCheck('v2', data).text, /^\S+:2:1: version: pipeline spec is version 2, this Jarvis knows up to 1/);
-  assert.equal(pipelineCheck('v2', data).ok, false);
+  put('cur', body('version: 2\n')); put('nov', body('')); put('v1', body('version: 1\n')); put('v3', body('version: 3\n'));
+  assert.match(pipelineCheck('cur', data).text, /^OK p: .*\nformat version 2 \(current 2\)$/);
+  const v1 = pipelineCheck('v1', data);
+  assert.equal(v1.ok, false);
+  assert.match(v1.text, /:2:1: version: Jarvis no longer reads pipeline spec version 1; it writes 2\. Changes since:\n {2}version 2: step agents and intake agents name a squad role instead of a model\n {4}- replace `model` under every step agent and the intake agent with `role`/);
+  assert.match(pipelineCheck('nov', data).text, /no version field: read as 1; add `version: 1` before migrating/);
+  assert.equal(pipelineCheck('v3', data).ok, false);
+  assert.match(pipelineCheck('v3', data).text, /:2:1: version: pipeline spec is version 3, this Jarvis knows up to 2/);
   withFormats(TABLE2, () => {
-    const r = pipelineCheck('cur', data);
+    const r = pipelineCheck('v1', data);
     assert.equal(r.ok, true);
     assert.match(r.text, /format version 1 \(current 2\)/);
     assert.match(r.text, /warning: pipeline spec is version 1, Jarvis writes 2\. Changes since:\n {2}version 2: step prompts moved/);
-    assert.match(pipelineCheck('nov', data).text, /no version field: read as 1; add `version: 1`/);
     put('quoted', body('"version": 1\n')); put('flow', '{pipeline: p, version: 1, source: {kind: counter}, goal: {done: 1}, pool: 1, start: a, steps: {a: {prompt: x, on: {verified: done}}}}');
     for (const n of ['quoted', 'flow']) assert.doesNotMatch(pipelineCheck(n, data).text, /no version field/, n); // the key is there, spelled another way
-    assert.equal(pipelineCheck('v2', data).ok, true);
-    assert.doesNotMatch(pipelineCheck('v2', data).text, /warning: pipeline spec is version/);
-    assert.match(listSpecs(data).specs.find((s) => s.name === 'cur')!.outdated ? 'outdated' : '', /outdated/);
-    assert.equal(listSpecs(data).specs.find((s) => s.name === 'v2')!.outdated, undefined);
+    assert.equal(pipelineCheck('cur', data).ok, true);
+    assert.doesNotMatch(pipelineCheck('cur', data).text, /warning: pipeline spec is version/);
+    assert.match(listSpecs(data).specs.find((s) => s.name === 'v1')!.outdated ? 'outdated' : '', /outdated/);
+    assert.equal(listSpecs(data).specs.find((s) => s.name === 'cur')!.outdated, undefined);
   });
-  assert.equal(listSpecs(data).specs.find((s) => s.name === 'v2')!.error?.includes('knows up to 1'), true);
+  assert.equal(listSpecs(data).specs.find((s) => s.name === 'v1')!.error?.includes('no longer reads'), true);
+  assert.equal(listSpecs(data).specs.find((s) => s.name === 'v3')!.error?.includes('knows up to 2'), true);
+});
+
+test('pipeline-check warns once that it cannot resolve the squad the step and intake roles name', () => {
+  const dir = tmp(), f = join(dir, 'roles.yaml');
+  const withRoles = SPEC.replace('source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}', 'source: {kind: agent, agent: {name: fetch, role: searcher}, prompt: "next, not {{seen}}"}')
+    .replace('  a:\n', '  a:\n    agent: {name: wa, role: coder}\n')
+    .replace('  b:\n', '  b:\n    agent: {name: wb, role: reviewer}\n');
+  writeFileSync(f, withRoles);
+  const out = pipelineCheck(f);
+  assert.equal(out.ok, true);
+  assert.match(out.text, /\nwarning: the step and intake roles resolve against the squad of the workspace when the pipeline starts: pipeline-check cannot resolve the squad here, so it cannot tell whether it knows those roles \(an unknown role fails the spawn, which pauses the pipeline\)$/);
+  assert.equal(out.text.split('warning: the step and intake roles').length, 2); // once, not per role
 });

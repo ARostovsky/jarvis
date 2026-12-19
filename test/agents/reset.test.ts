@@ -1,6 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atResult, resetLimit, resetSeed } from '../../src/agents/reset.ts';
+import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed } from '../../src/agents/reset.ts';
+
+test('bounds: percents of the model entry window, defaults 50 and 75', () => {
+  assert.deepEqual(resetBounds({ contextWindow: 200_000 }, undefined), { soft: 100_000, hard: 150_000 });
+  assert.deepEqual(resetBounds({ contextWindow: 100_000, reset: { hardPercent: 90 } }), { soft: 50_000, hard: 90_000 });
+});
+
+test('bounds without an entry window use the window the session reported, without any the fixed defaults', () => {
+  assert.deepEqual(resetBounds({}, 100_000), { soft: 50_000, hard: 75_000 });
+  assert.deepEqual(resetBounds(undefined, 100_000), { soft: 50_000, hard: 75_000 });
+  assert.deepEqual(resetBounds(undefined, undefined), { soft: 150_000, hard: 200_000 });
+});
+
+test('a lower soft percent resets earlier; a percent of 0 switches that bound off and survives the cap', () => {
+  assert.deepEqual(resetBounds({ contextWindow: 200_000, reset: { softPercent: 20 } }), { soft: 40_000, hard: 150_000 });
+  assert.deepEqual(resetBounds({ contextWindow: 200_000, reset: { softPercent: 0 } }), { soft: 0, hard: 150_000 });
+  assert.equal(resetLimit(resetBounds({ contextWindow: 200_000, reset: { softPercent: 0 } }).soft, 200_000), 0);
+});
 
 test('limit is min(cap, 60% of the window), 200k window until known, 0 disables', () => {
   assert.equal(resetLimit(200_000), 200_000); // window unknown: the plain bound
@@ -8,6 +25,17 @@ test('limit is min(cap, 60% of the window), 200k window until known, 0 disables'
   assert.equal(resetLimit(200_000, 1_000_000), 200_000);
   assert.equal(resetLimit(100_000, 1_000_000), 100_000);
   assert.equal(resetLimit(0, 1_000_000), 0);
+});
+
+test('alert threshold: the entry soft bound, the fixed fallback, the session-max cap', () => {
+  assert.equal(alertThreshold({ contextWindow: 500_000, reset: { softPercent: 50, hardPercent: 75 } }), 250_000); // the entry's window and percents
+  assert.equal(alertThreshold({ contextWindow: 200_000, reset: { softPercent: 25 } }), 50_000); // a small window alerts early
+  assert.equal(alertThreshold(undefined), 200_000); // no connection or model entry: the fixed fallback
+  assert.equal(alertThreshold(undefined, 100_000), 200_000); // deliberate: the fallback ignores the session cap
+  assert.equal(alertThreshold({ contextWindow: 500_000, reset: { softPercent: 50 } }, 300_000), 180_000); // capped to 60% of the window the session reported
+  assert.equal(alertThreshold({ contextWindow: 500_000, reset: { softPercent: 50 } }, 1_000_000), 250_000); // a bigger session window does not raise it
+  assert.equal(alertThreshold({}, 100_000), 50_000); // no configured window: the session window's soft percent
+  assert.equal(alertThreshold({ contextWindow: 200_000, reset: { softPercent: 0 } }), 200_000); // the bound off: the fallback keeps the cost protection
 });
 
 test('hard bound acts at once, soft bound only when calm, 0 switches off', () => {

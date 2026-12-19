@@ -10,14 +10,14 @@ import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
 // Checks: a periodic look at an approved status source for every item in some steps, shown as columns of the pipeline panel (no hover); the rows live in the jobs panel data under the item and never show there.
 const spec = (source: string, pid = 'chk') => `pipeline: ${pid}
-version: 1
+version: 2
 source: {kind: list, items: [{id: c1, title: First}, {id: c2, title: Second}, {id: c3, title: Third}]}
 goal: {done: all}
 pool: 3
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, failed: escalate}
@@ -113,14 +113,14 @@ test('several checks side by side: any labels and fields, a long value is cut wi
   a.set('c1', { state: 'running', progress: { done: 2, total: 5 }, costUsd: 0.5, detail: 'rolling out', step: 'wave 2', fields: { image: long, zone: 'eu-1' } });
   b.set('c1', { state: 'done' }); // no fields at all
   const yaml = `pipeline: multi
-version: 1
+version: 2
 source: {kind: list, items: [{id: c1, title: First}]}
 goal: {done: all}
 pool: 1
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, failed: escalate}
@@ -220,19 +220,19 @@ test('an item outside the steps of one check has no cell for it and the cells of
   const call = caller(page, ws);
   for (const i of ['c1', 'c2']) src.set(i, { state: 'running', fields: { ready: 'ok' } });
   const yaml = `pipeline: stp
-version: 1
+version: 2
 source: {kind: list, items: [{id: c1, title: First}, {id: c2, title: Second}]}
 goal: {done: all}
 pool: 2
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say finishing {{item.id}}
     on: {verified: done, failed: escalate}
@@ -277,7 +277,7 @@ test.describe('restart', () => {
     writeRunnersConfig(data, runnerSources);
     writeCollectorConfig(data, join(data, 'collector-sources'));
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }
   async function stop() {
     if (!server || server.exitCode !== null) return;
@@ -296,10 +296,10 @@ test.describe('restart', () => {
     const hash = (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((x: any) => x.name === p.name).hash;
     expect((await page.request.post('/api/runner-sources/approve', { ...o, data: { name: p.name, hash } })).ok()).toBe(true);
     const name = uniq('chkrestart');
-    const ws = (await (await page.request.post('/workspaces', { ...o, data: { name } })).json()).id;
+    const ws = (await (await page.request.post('/api/workspaces', { ...o, data: { name } })).json()).id;
     p.set('c1', { state: 'running', fields: { ready: '3/3' } });
     const file = specFile('chkrestart', spec(p.name, 'rs'));
-    await page.request.post('/say', { ...o, data: { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: file })}` } });
+    await page.request.post('/api/say', { ...o, data: { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: file })}` } });
     const show = async () => { await page.goto('/'); await page.locator('#tabs button', { hasText: name }).click(); };
     await show();
     await expect(cell(line(page, 'rs', 'c1'), POD)).toHaveText('3/3');

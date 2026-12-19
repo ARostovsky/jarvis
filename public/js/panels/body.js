@@ -201,7 +201,7 @@ function updateBlock(p, ui) {
   if (p.panel.kind === 'pipeline') p.el.dataset.status = data.status; // CSS hook: the paused look
   p.el.classList.toggle('stale', !!kind.stale?.(data, status));
   p.body.setAttribute('aria-label', title);
-  const act = (action, args) => post('/panels/action', { panelId, action, ...args });
+  const act = (action, args) => post('/api/panels/action', { panelId, action, ...args });
   const ctx = { panelId, colsId: cid, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => { p.sig = ''; renderPanels(); } };
   const parts = kind.summary(data, status) ?? [], sumText = parts.map((x) => (x.n ? `${x.n} ${x.word}` : x.word)).join(', ');
   const meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', h('i', 'chev'), h('span', 'pn-title', title), sumChips(parts, kind), !collapsed && meta && h('span', 'pn-meta', meta));

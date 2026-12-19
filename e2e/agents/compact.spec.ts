@@ -35,7 +35,7 @@ test('COMPACT is hidden and refused while the agent works', async ({ page }) => 
   await expect(page.locator('#pcompact')).toBeVisible();
   await say(page, id, 'sleep 1500');
   await expect(page.locator('#pcompact')).toBeHidden();
-  const r = await post(page, '/compact', { ws: id, id: 'arbiter' });
+  const r = await post(page, '/api/compact', { ws: id, id: 'arbiter' });
   expect(r.status()).toBe(400);
   expect(await r.text()).toContain('is busy');
   await expect(page.locator('#pcompact')).toBeVisible();

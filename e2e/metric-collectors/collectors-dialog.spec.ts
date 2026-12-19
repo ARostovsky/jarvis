@@ -10,7 +10,7 @@ const row = (page: Page, name: string) => page.locator(`#collectors .md-list .md
 const cap = (page: Page, text: string) => page.locator('#collectors .md-list .md-cap', { hasText: text });
 const detail = (page: Page) => page.locator('#collectors .md-detail');
 const info = async (page: Page, name: string) => (await (await page.request.get('/api/metric-collectors')).json()).metricCollectors.find((p: any) => p.name === name);
-const wsSummary = async (page: Page, ws: string) => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+const wsSummary = async (page: Page, ws: string) => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
 const decided = (ws: string, text: string) => events(ws).some((e) => e.type === 'routed' && e.from === 'system' && e.text.includes(text));
 
 const openGlobal = async (page: Page) => {
@@ -22,7 +22,7 @@ const openGlobal = async (page: Page) => {
 const openWs = async (page: Page, ws: string) => {
   await page.evaluate(async (id) => {
     const W = window as any;
-    const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+    const w = (await (await fetch('/api/workspaces')).json()).workspaces.find((x: any) => x.id === id);
     W.openMetricCollectors(w);
   }, ws);
 };
@@ -92,7 +92,13 @@ test('Reject sends the reason to the arbiter and installs nothing', async ({ pag
   const r = row(page, draft.name);
   await expect(r.locator('.chip')).toHaveText('Not approved');
   await r.click();
-  await detail(page).getByPlaceholder('Reason (optional)').fill('polls too often');
+  const reason = detail(page).getByPlaceholder('Reason (optional)');
+  // N6O-2: the reject reason keeps the look the composer draft rule used to give every input
+  await expect(reason).toHaveCSS('padding', '14px 16px');
+  await expect(reason).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(reason).toHaveCSS('border-top-width', '0px');
+  await expect(reason).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  await reason.fill('polls too often');
   await detail(page).getByRole('button', { name: 'Reject' }).click();
   await expect(row(page, draft.name)).toHaveCount(0); // the proposal is gone from the list
   await expect.poll(() => decided(ws, `rejected metric collector ${draft.name}`) && decided(ws, 'polls too often')).toBe(true);

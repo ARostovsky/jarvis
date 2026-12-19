@@ -10,7 +10,8 @@
 //   echo                    says the whole message as received, board notes and intercom prefix included; a message containing
 //                           "[context reset]" (the server's seed for a reset arbiter) is echoed without this line
 //   result                  says the text of the last tool command's result, error text included
-//   usage <tokens>          the later assistant messages report this many input tokens
+//   usage <tokens>          the later assistant messages report this many input tokens; two more optional numbers
+//                            set output and cache-read tokens the same way (priced-cost tests)
 //   window <tokens>         the context window getContextUsage reports (default 200000)
 //   trailing                a session_state_changed idle message follows this turn's result, as the CLI sends with state events on
 //   fold                    the sends that wait now run inside this turn: one result for several sends
@@ -50,9 +51,9 @@ const laterIds = new Set<string>(); // synthetic turns of `later`
 let saveDelay = { ms: 0, fold: false }, saveFail = '', resetUsage = 0;
 
 export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
-  if (typeof prompt === 'string') throw new Error('fake sdk: only streaming input, as the server uses');
-  const inbox = prompt;
   const session_id = options.resume ?? randomUUID();
+  // A plain string prompt (askQuick's one-shot probe) becomes the single message of an inbox, as the real SDK accepts it.
+  const inbox = typeof prompt === 'string' ? (async function* () { yield { session_id, parent_tool_use_id: null, uuid: randomUUID(), type: 'user', message: { role: 'user', content: prompt } } as SDKUserMessage; })() : prompt;
   const totalFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-total-${session_id}`); // the real SDK keeps the total in the transcript
   const cwd = options.cwd ?? process.cwd();
   // The real SDK rejects with this when its abortController fires (stop, archive).
@@ -68,10 +69,10 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   let interrupted = false, inTurn = false, wake = () => {};
   let woken = Promise.resolve();
   let n = 0;
-  let windowSize = 200_000, tokens = 0, lastUsage = 0, usageTokens = 0, costUsd = Number(existsSync(totalFile) ? readFileSync(totalFile, 'utf8') : 0);
+  let windowSize = 200_000, tokens = 0, lastUsage = 0, usageTokens = 0, outputTokens = 0, cacheReadTokens = 0, costUsd = Number(existsSync(totalFile) ? readFileSync(totalFile, 'utf8') : 0);
   const base = { session_id, parent_tool_use_id: null };
   const assistant = (content: Assistant['content']): SDKAssistantMessage =>
-    ({ ...base, uuid: randomUUID(), type: 'assistant', message: { id: `msg_fake_${++n}`, type: 'message', role: 'assistant', model: 'claude-fake', content, stop_reason: null, stop_sequence: null, container: null, context_management: null, diagnostics: null, stop_details: null, usage: { input_tokens: usageTokens } as Usage } });
+    ({ ...base, uuid: randomUUID(), type: 'assistant', message: { id: `msg_fake_${++n}`, type: 'message', role: 'assistant', model: 'claude-fake', content, stop_reason: null, stop_sequence: null, container: null, context_management: null, diagnostics: null, stop_details: null, usage: { input_tokens: usageTokens, output_tokens: outputTokens, cache_read_input_tokens: cacheReadTokens } as Usage } });
   const result = (tool_use_id: string, text: string, is_error = false): SDKUserMessage =>
     ({ ...base, uuid: randomUUID(), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id, content: text, is_error }] } });
 
@@ -166,7 +167,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
       } else if (cmd === 'subapierror') {
         yield { ...assistant([{ type: 'text', text: 'sub-agent failed', citations: null } as Assistant['content'][number]]), parent_tool_use_id: 'toolu_sub', error: rest as SDKAssistantMessage['error'] };
       } else if (cmd === 'usage') {
-        usageTokens = Number(rest);
+        const [i, o = '0', c = '0'] = rest.split(/\s+/);
+        usageTokens = Number(i); outputTokens = Number(o); cacheReadTokens = Number(c);
       } else if (cmd === 'trailing') {
         trailing = true;
       } else if (cmd === 'fold') {

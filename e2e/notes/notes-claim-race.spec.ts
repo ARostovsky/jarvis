@@ -20,11 +20,11 @@ test('a sub-agent\'s notes file written by a script is committed although the cl
   writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
   const server: ChildProcess = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_TELEGRAM: '0', PATH: `${slowSnapshots()}${delimiter}${process.env.PATH}` }, stdio: ['ignore', 'ignore', openSync(join(data, 'server.log'), 'w')] });
   try {
-    await expect.poll(() => fetch(`${url}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${url}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
     const headers = { origin: url };
-    const ws = (await (await request.post(`${url}/workspaces`, { headers, data: { name: uniq('claimrace'), notes } })).json()).id as string;
+    const ws = (await (await request.post(`${url}/api/workspaces`, { headers, data: { name: uniq('claimrace'), notes } })).json()).id as string;
     const task = `write ptr.txt ${notes}\nbash sh -c 'echo helper > "$(cat ptr.txt)/via-script.md"'\nsay helper done`;
-    expect((await request.post(`${url}/say`, { headers, data: { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'scripter', task })}` } })).ok()).toBe(true);
+    expect((await request.post(`${url}/api/say`, { headers, data: { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'scripter', task })}` } })).ok()).toBe(true);
     const files = () => { try { return execFileSync('git', ['-C', notes, 'log', '--name-only', '--format=', '--no-renames'], { encoding: 'utf8', stdio: 'pipe' }); } catch { return ''; } };
     await expect.poll(files, { timeout: 20_000 }).toContain('via-script.md');
   } finally {

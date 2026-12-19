@@ -116,6 +116,12 @@
 }
 .sbox input[type='number'] {
   width: 104px;
+  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
 }
 .sb-unit {
   font-size: var(--fs-small);
@@ -142,6 +148,10 @@
 .rd-reason {
   flex: 1;
   min-width: 0;
+  background: transparent; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  border: 0;
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
 }
 .jr-tab {
   display: grid;
@@ -290,6 +300,12 @@
 }
 .log-search {
   width: 160px;
+  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
 }
 .log-matches {
   font-size: var(--fs-small);

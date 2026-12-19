@@ -29,6 +29,7 @@
 <link rel="stylesheet" href="/css/runners.css">
 <link rel="stylesheet" href="/css/metric-collectors.css">
 <link rel="stylesheet" href="/css/connections.css">
+<link rel="stylesheet" href="/css/squads.css">
 <link rel="stylesheet" href="/css/pins.css">
 <link rel="stylesheet" href="/css/pipelines-dialog.css">
 </head>
@@ -39,7 +40,7 @@
 <button id="gear" aria-label="Settings" title="Settings" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
 <div id="empty"><h2>NO WORKSPACES</h2><p>Create a workspace to start.</p><div><button id="emptyNew">NEW WORKSPACE</button><button id="emptyArchive" hidden>ARCHIVE</button></div></div>
 <div id="menu" role="menu"></div>
-<div id="status"><div id="conn">LINK…</div><div id="via" role="button" tabindex="0" title="Connection of this workspace: click to change"></div><a id="health" href="https://status.claude.com" target="_blank" rel="noopener" aria-label="Claude health" title="Claude health: checking…"></a></div>
+<div id="status"><div id="conn">LINK…</div><div id="via" role="button" tabindex="0" title="Squad of this workspace: click to change"></div><button type="button" id="health" aria-label="Health of the connection of this workspace"></button></div>
 <div id="hint">DRAG TO PAN · WHEEL TO ZOOM · DOUBLE-CLICK TO RESET</div>
 <svg id="view" viewBox="-600 -400 1200 800" preserveAspectRatio="xMidYMid meet" aria-label="Agent graph">
   <defs>
@@ -67,19 +68,14 @@
 <dialog id="newws" class="dlg">
   <div class="dlg-head"><h3 class="dlg-title">New workspace</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form method="dialog" id="newwsForm" class="dlg-body dlg-scroll">
-    <label for="wsName">NAME</label><input id="wsName" required autocomplete="off">
-    <label for="wsProject">PROJECT FOLDER (OPTIONAL)</label>
+    <label for="wsName">Name</label><input id="wsName" required autocomplete="off">
+    <label for="wsProject">Project folder (optional)</label>
     <div class="cb"><input id="wsProject" placeholder="/home/you/IdeaProjects/something" autocomplete="off"><span class="short" aria-hidden="true"></span><button type="button" class="chev" tabindex="-1" aria-label="Show recent project folders"></button><ul hidden></ul><datalist id="recentProject"></datalist></div>
-    <label for="wsNotes">NOTES FOLDER (OPTIONAL)<span class="hint" id="notesHint" hidden>from previous workspace</span></label>
+    <label for="wsNotes">Notes folder (optional)<span class="hint" id="notesHint" hidden>from previous workspace</span></label>
     <div class="cb"><input id="wsNotes" placeholder="/home/you/notes/something" autocomplete="off"><span class="short" aria-hidden="true"></span><button type="button" class="chev" tabindex="-1" aria-label="Show recent notes folders"></button><ul hidden></ul><datalist id="recentNotes"></datalist></div>
-    <div class="row">
-      <div><label for="wsModelBtn">JARVIS MODEL</label><div class="dd"><select id="wsModel" hidden><option value="">default (sonnet)</option><option>opus</option><option>sonnet</option><option>haiku</option></select><button type="button" class="ddb" id="wsModelBtn"></button><ul hidden></ul></div></div>
-      <div><label for="wsEffortBtn">JARVIS EFFORT</label><div class="dd"><select id="wsEffort" hidden><option>low</option><option selected>medium</option><option>high</option><option>xhigh</option><option>max</option></select><button type="button" class="ddb" id="wsEffortBtn"></button><ul hidden></ul></div></div>
-    </div>
-    <div><label for="wsConnBtn">CONNECTION<span class="hint">how agents reach an LLM</span></label><div class="dd"><select id="wsConn" hidden><option value="">Anthropic login (default)</option></select><button type="button" class="ddb" id="wsConnBtn"></button><ul hidden></ul></div></div>
-    <div><label for="wsCeil">COST CEILING (USD)<span class="hint">empty = default, 0 = none</span></label><input id="wsCeil" inputmode="decimal" autocomplete="off" aria-describedby="wsCeilErr"><p class="err" id="wsCeilErr" role="alert" hidden></p></div>
-    <p class="dlg-actions"><button value="ok">CREATE</button><button value="" formnovalidate>CANCEL</button></p>
+    <div><label id="wsSquadLbl" for="wsSquads">Squad<span class="hint">agents, models and ceiling come from it</span></label><div id="wsSquads" role="radiogroup" aria-labelledby="wsSquadLbl"></div></div>
   </form>
+  <footer class="dlg-foot"><div class="dlg-right"><button form="newwsForm" value="" formnovalidate class="btn">CANCEL</button><button form="newwsForm" value="ok" class="btn pri">CREATE</button></div></footer>
 </dialog>
 <dialog id="wsSetup" class="dlg wide">
   <div class="dlg-head"><h3 class="dlg-title">Workspace setup</h3><small id="wsSetupSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -121,26 +117,43 @@
   <div class="dlg-body" id="collectorBody"></div>
 </dialog>
 
-<dialog id="connections" class="dlg">
+<dialog id="connections" class="dlg cd">
   <div class="dlg-head"><h3 class="dlg-title">Connections</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
-  <p class="sub">How agents reach an LLM</p>
-  <div id="connList" class="dlg-list"></div>
-  <form id="connForm" hidden autocomplete="off">
-    <label for="cfName">NAME</label><input id="cfName" required maxlength="60" placeholder="Company gateway">
-    <label for="cfUrl">BASE URL</label><input id="cfUrl" required placeholder="https://litellm.example.com">
-    <label for="cfKey">API KEY (REQUIRED)</label><input id="cfKey" type="password" autocomplete="new-password" spellcheck="false">
-    <div class="models">
-      <div><label for="cfHaiku">MODEL FOR HAIKU</label><input id="cfHaiku" placeholder="claude-haiku-5-5"></div>
-      <div><label for="cfSonnet">MODEL FOR SONNET</label><input id="cfSonnet" placeholder="claude-sonnet-5-5"></div>
-      <div><label for="cfOpus">MODEL FOR OPUS</label><input id="cfOpus" placeholder="claude-opus-5-5"></div>
-    </div>
-    <p class="note">Name the model the gateway serves for each alias; the suggested Claude 4 ids are filled in, replace them if your gateway uses other names. Claude Code officially supports only Claude-named models through a gateway; other names may work, with no guarantee.</p>
-    <div class="acts"><button type="submit" id="cfSave">SAVE</button><button type="button" id="cfTest">TEST CONNECTION</button><button type="button" id="cfDefault">SET AS DEFAULT</button><button type="button" id="cfDelete" class="danger">DELETE</button><button type="button" id="cfCancel">CANCEL</button></div>
-    <p id="connResult" role="status"></p>
-  </form>
-  <form method="dialog"><button type="button" id="connAdd">ADD CONNECTION</button></form>
+  <div class="md">
+  <div id="connList" class="md-list" role="list"></div>
+  <div id="connDetail" class="md-detail"></div>
   </div>
+  </div>
+</dialog>
+
+<dialog id="squadPick" class="dlg">
+  <div class="dlg-head"><h3 class="dlg-title">Squad</h3><small id="squadPickSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body dlg-scroll">
+  <div id="squadPickQ">Which squad should its agents use?</div>
+  <div id="squadPickList" role="radiogroup" aria-label="Squads"></div>
+  <div class="warnbar" id="squadPickWarn" hidden>Picking another squad stops all agents of this workspace. They start new sessions without their earlier conversation. Files and worktrees stay.</div>
+  </div>
+  <footer class="dlg-foot"><div class="dlg-left"></div><div class="dlg-right"><button type="button" id="squadPickCancel" class="btn">CANCEL</button><button type="button" id="squadPickApply" class="btn" disabled>APPLY</button></div></footer>
+</dialog>
+
+<dialog id="squads" class="dlg">
+  <div class="dlg-head"><h3 class="dlg-title">Squads</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body"><div id="squadList" class="dlg-list"></div></div>
+  <footer class="dlg-foot">
+  <div class="dlg-left"><span id="squadDirtyHint" class="dlg-count" hidden></span></div>
+  <div class="dlg-right"><button type="button" id="squadCancel" class="btn" hidden>CANCEL</button><button type="button" id="squadClose" class="btn quiet">CLOSE</button><button type="button" id="squadSave" class="btn pri" hidden>SAVE CHANGES</button></div>
+  </footer>
+</dialog>
+
+<dialog id="squadEdit" class="dlg wide">
+  <div class="dlg-head"><h3 class="dlg-title">Edit squad</h3><small id="squadEditSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body" id="squadEditBody"></div>
+  <p id="squadEditResult" class="se-result" role="status"></p>
+  <footer class="dlg-foot">
+  <div class="dlg-left"><button type="button" id="squadEditDelete" class="btn danger">DELETE SQUAD</button></div>
+  <div class="dlg-right"><button type="button" id="squadEditCancel" class="btn">CANCEL</button><button type="button" id="squadEditSave" class="btn pri">SAVE</button></div>
+  </footer>
 </dialog>
 
 <dialog id="pipelinesDlg" class="dlg wide" aria-label="Pipelines">

@@ -1,0 +1,551 @@
+import { patch, postJson } from './api.js';
+import { connList, setSquadsStore, squadList, squadsStore, wsNames, wsSquad, WS } from './state.js';
+import { openDlg, tabsRow } from './dlgkit.js';
+import { $, arr, h } from './util/dom.js';
+import { choose } from './util/choose.js';
+import { note, toast } from './util/toast.js';
+import { ui } from './ui.js';
+
+// ---- squads: the store of /api/squads, the #via label, the squad picker of the status bar ----
+
+export async function loadSquads() {
+  try { setSquadsStore(await (await fetch('/api/squads', { cache: 'no-store' })).json()); } catch {}
+  renderVia();
+  if ($('squadPick').open) fillSquadPick(pickWs, pickSel);
+  if ($('connections').open) ui.renderConnections?.(); // the used-by lines of the connections list
+}
+// The squad of a workspace, by the id the server resolved for it.
+export const squadOf = (wsId) => squadList().find((s) => s.id === wsSquad.get(wsId));
+// The connection a squad's arbiter runs through: its record, or undefined for the Anthropic login.
+export const arbiterConn = (s) => connList.connections.find((c) => c.id === s?.arbiter?.connection);
+export const connName = (c) => c?.name ?? 'Anthropic login';
+
+export function renderVia() {
+  $('via').hidden = !WS;
+  if (!WS) return void ($('via').textContent = '');
+  const s = squadOf(WS);
+  $('via').textContent = `via ${s?.name ?? 'no squad'} (${connName(arbiterConn(s))})`;
+}
+$('via').onclick = () => WS && squadPicker(WS);
+$('via').onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('via').click(); } };
+
+// The dim one-liner of a squad in the lists and pickers: ceiling, roles, logists.
+export const squadSub = (s) =>
+  `ceiling ${s?.costCeilingUsd ? `$${s.costCeilingUsd}` : 'off'}, ${arr(s?.roles).length} role${arr(s?.roles).length === 1 ? '' : 's'}, ${arr(s?.logists).length} logist${arr(s?.logists).length === 1 ? '' : 's'}`;
+
+// ---- the squad picker of the status bar: one radio per squad, the amber restart warning, APPLY ----
+let pickWs = null; // the workspace whose squad is being picked
+let pickSel = null; // the picked squad id
+
+export function squadPicker(wsId) {
+  pickWs = wsId;
+  pickSel = wsSquad.get(wsId) ?? null;
+  $('squadPickSub').textContent = `Workspace ${wsNames.get(wsId) ?? wsId}. Now: ${squadOf(wsId)?.name ?? 'no squad'}.`;
+  fillSquadPick(wsId, pickSel);
+  openDlg($('squadPick'));
+}
+
+function fillSquadPick(wsId, sel) {
+  const cur = wsSquad.get(wsId) ?? null;
+  if (!squadList().some((s) => s.id === sel)) sel = cur;
+  const rows = squadList().map((s) => {
+    const row = h('label', `sp-row${s.id === sel ? ' sel' : ''}`);
+    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'squad', checked: s.id === sel });
+    radio.onchange = () => { pickSel = s.id; fillSquadPick(pickWs, pickSel); };
+    row.append(radio, h('div', 'sp-txt', h('div', 'sp-name', s.name), h('div', 'sp-sub', `${squadSub(s)}, ${connName(arbiterConn(s))}`)));
+    if (s.id === cur) row.append(h('span', 'sp-tag', 'CURRENT')); // the tag of the squad the workspace uses now
+    return row;
+  });
+  $('squadPickList').replaceChildren(...rows);
+  $('squadPickWarn').hidden = sel === cur; // only a squad change restarts the sessions (mockup F9)
+  const apply = $('squadPickApply');
+  apply.disabled = sel === cur;
+  apply.textContent = sel === cur ? 'APPLY' : 'CHANGE AND RESTART';
+  apply.className = sel === cur ? 'btn' : 'btn danger'; // the restart action wears the danger outline (F9)
+}
+
+$('squadPickCancel').onclick = () => $('squadPick').close();
+$('squadPickApply').onclick = async () => {
+  const id = pickSel, cur = wsSquad.get(pickWs) ?? null;
+  if (!pickWs || !id || id === cur) return;
+  const r = await patch('/api/workspaces/squad', { ws: pickWs, squadId: id });
+  if (!r) return;
+  note(`Squad of ${wsNames.get(pickWs) ?? pickWs}: ${squadList().find((s) => s.id === id)?.name ?? id}. Agents restart with new sessions.`);
+  $('squadPick').close();
+  ui.refreshTabs();
+};
+
+// A guard-style confirm used by the dialogs that hold unsaved edits (the choice dialog has its own close X).
+export const askUnsaved = () => choose('Unsaved changes:', '', 'The open form has edits that are not saved.', [
+  { value: 'discard', label: 'DISCARD', danger: true },
+  { value: 'keep', label: 'KEEP EDITING' },
+]).then((v) => v === 'discard');
+
+loadSquads();
+
+// ---- the Squads list dialog (gear menu) and the squad edit dialog (plan 3.12) ----
+// The list holds one row per squad with the Default radio, the bold name, the dim summary line and
+// EDIT; a moved radio mark (amber edge, NEW DEFAULT tag) is applied by SAVE CHANGES. EDIT opens the
+// tabbed edit dialog (General / Roles / Logists and catalog); ADD SQUAD prefills it from the template.
+
+// The list subtitle (the frame lives in index.html, the text here): the empty state carries the
+// shorter "Teams of agents" (F10 panel 7), the list keeps the long one.
+const squadsSub = Object.assign(document.createElement('small'), { className: 'dlg-sub', textContent: 'Teams of agents and the connections they use' });
+const squadsHead = $('squads').querySelector('.dlg-head');
+squadsHead.insertBefore(squadsSub, squadsHead.querySelector('.dlg-x'));
+
+// The canonical template of the auto-created squads file, without the long logist prompts.
+const TEMPLATE = () => ({
+  name: 'New squad', costCeilingUsd: 50,
+  roles: [
+    { id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: 'haiku', effort: 'low', base: 'searcher' },
+    { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', base: 'coder' },
+    { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'opus', effort: 'high', base: 'reviewer' },
+    { id: 'vision', description: 'Reads screenshots and other images.', model: 'sonnet', effort: 'high', base: 'vision' },
+    { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'opus', effort: 'high', base: 'planner' },
+  ],
+  logists: [
+    { id: 'git-ops', description: 'Git operations for this workspace.', model: 'sonnet', effort: 'low', scope: 'workspace' },
+    { id: 'browser', description: 'Drives a browser through the Playwright MCP server.', model: 'sonnet', effort: 'low', scope: 'server', tools: ['playwright'] },
+  ],
+});
+
+// ---- the list dialog ----
+let pendingDefault = null; // the moved radio mark; applied by SAVE CHANGES, reverted by CANCEL
+
+export async function openSquads() {
+  await loadSquads();
+  pendingDefault = storeDefault();
+  renderSquadList();
+  openDlg($('squads'));
+}
+const storeDefault = () => squadsStore?.defaultSquadId ?? null;
+
+function renderSquadList() {
+  const cur = pendingDefault;
+  const dirty = cur !== storeDefault();
+  const empty = !squadList().length;
+  squadsSub.textContent = empty ? 'Teams of agents' : 'Teams of agents and the connections they use';
+  const rows = [];
+  if (!empty) rows.push(h('div', 'sq-head', 'Default')); // the column header over the radios; none under an empty list (F10)
+  for (const s of squadList()) {
+    const row = h('div', `sq-row${dirty && s.id === cur ? ' dirty' : ''}`);
+    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'sqDefault', checked: s.id === cur });
+    radio.setAttribute('aria-label', `Default squad: ${s.name}`);
+    radio.onchange = () => { pendingDefault = s.id; renderSquadList(); }; // the mark moves, SAVE CHANGES applies it
+    const name = h('div', 'sp-name', s.name);
+    if (dirty && s.id === cur) name.append(h('span', 'sq-newdef', 'NEW DEFAULT'));
+    const edit = h('button', 'btn sm', 'EDIT');
+    edit.type = 'button';
+    edit.onclick = () => { openSquadEdit(s); renderSquadList(); };
+    row.append(radio, h('div', 'sp-txt', name, h('div', 'sp-sub', squadSub(s))), edit);
+    rows.push(row);
+  }
+  const add = h('button', 'sq-add', 'ADD SQUAD');
+  add.type = 'button';
+  add.disabled = $('squadEdit').open;
+  add.title = add.disabled ? 'Save or cancel the open form first.' : '';
+  add.onclick = () => { openSquadEdit(null); renderSquadList(); };
+  const host = $('squadList');
+  const kids = [...rows];
+  if (empty) kids.push(h('p', 'cd-empty', 'No squads yet. ADD SQUAD creates one from the canonical template.'));
+  kids.push(add);
+  if (!empty) kids.push(h('p', 'sq-note', 'The default squad is preselected in new workspaces. The radio change applies on save.'));
+  host.replaceChildren(...kids);
+  // the footer: clean = CLOSE only, dirty = the hint plus CANCEL and SAVE CHANGES
+  $('squadDirtyHint').hidden = !dirty;
+  $('squadDirtyHint').textContent = dirty ? '1 change not saved' : '';
+  $('squadCancel').hidden = !dirty;
+  $('squadClose').hidden = dirty;
+  $('squadSave').hidden = !dirty;
+}
+$('squadCancel').onclick = () => { pendingDefault = storeDefault(); renderSquadList(); };
+$('squadClose').onclick = () => $('squads').close();
+$('squadSave').onclick = async () => {
+  const r = await postJson('/api/squads/default', { id: pendingDefault }).catch((e) => e);
+  if (r instanceof Error || !r.ok) return toast(`squads/default failed: ${r instanceof Error ? r.message : (await r.text()) || r.status}`);
+  await loadSquads();
+  pendingDefault = storeDefault();
+  renderSquadList();
+  note('Default squad saved');
+};
+async function tryCloseSquads() {
+  if (pendingDefault !== storeDefault() && !await askUnsaved()) return;
+  $('squads').close();
+}
+$('squads').addEventListener('cancel', (ev) => { ev.preventDefault(); tryCloseSquads(); });
+$('squads').querySelector('.dlg-x').onclick = tryCloseSquads;
+
+// ---- the edit dialog ----
+let seId = null; // the squad being edited; null = a new one from the template
+let seDraft = null;
+let seCatalog = null; // the mcpServers catalog draft: [{ name, command, args }]
+let seTab = 'general';
+let seRoleOpen = null; // the role id whose form is expanded (one at a time)
+let seResult = null; // the live result line element of the edit dialog
+let seDirty = false;
+let seName = 'New squad'; // the subtitle: the name of the squad being edited
+
+const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name }))];
+const modelOptions = (connId) => {
+  const c = arr(connList.connections).find((x) => x.id === connId);
+  return c ? arr(c.models).map((m) => m.id) : ['haiku', 'sonnet', 'opus'];
+};
+const select = (value, options, { label = '', allowEmpty = true, emptyText = 'none' } = {}) => {
+  const sel = document.createElement('select');
+  if (allowEmpty) sel.append(Object.assign(document.createElement('option'), { value: '', textContent: emptyText }));
+  for (const o of options) sel.append(Object.assign(document.createElement('option'), { value: o.value ?? o, textContent: o.label ?? o }));
+  sel.value = value;
+  if (label) sel.setAttribute('aria-label', label);
+  return sel;
+};
+const inText = (value, { label = '', ph = '', numeric = false } = {}) => {
+  const i = Object.assign(document.createElement('input'), { value: value ?? '' });
+  i.placeholder = ph;
+  if (label) i.setAttribute('aria-label', label);
+  if (numeric) i.inputMode = 'decimal';
+  return i;
+};
+const area = (value, label, rows = 2) => {
+  const t = Object.assign(document.createElement('textarea'), { value: value ?? '', rows });
+  t.setAttribute('aria-label', label);
+  return t;
+};
+const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
+const hint = (t) => h('p', 'se-hint', t);
+// A Limits row (F3): the field and its chips stay on one line, the hint belongs to its own row and
+// sits above the rule that closes it.
+const limitRow = (label, box, chips, text) => h('div', 'se-lr', rowOf(label, box, chips), hint(text));
+
+export function openSquadEdit(squad) {
+  seId = squad?.id ?? null;
+  seName = squad?.name ?? 'New squad';
+  const t = squad ?? TEMPLATE();
+  seDraft = {
+    name: t.name ?? '',
+    ceiling: t.costCeilingUsd != null ? String(t.costCeilingUsd) : '',
+    arbConn: t.arbiter?.connection ?? '',
+    arbModel: t.arbiter?.model ?? '',
+    arbEffort: t.arbiter?.effort ?? '',
+    maxTurns: t.limits?.maxTurns != null ? String(t.limits.maxTurns) : '',
+    maxBudget: t.limits?.maxBudgetUsd != null ? String(t.limits.maxBudgetUsd) : '',
+    roles: arr(t.roles).map((r) => ({ ...r })),
+    logists: arr(t.logists).map((l) => ({ ...l })),
+  };
+  seCatalog = Object.entries(squadsStore?.mcpServers ?? {}).map(([name, e]) => ({ name, command: e.command, args: arr(e.args).join(' ') }));
+  seTab = 'general';
+  seRoleOpen = null;
+  seDirty = false;
+  $('squadEditSub').textContent = seName;
+  renderSquadEdit();
+  openDlg($('squadEdit'));
+}
+function renderSquadEdit() {
+  seResult = $('squadEditResult');
+  seResult.textContent = '';
+  seResult.className = 'se-result';
+  const body = $('squadEditBody');
+  const tabRow = tabsRow([{ id: 'general', label: 'General' }, { id: 'roles', label: 'Roles' }, { id: 'logists', label: 'Logists and catalog' }], seTab, (id) => { seTab = id; renderSquadEdit(); });
+  body.replaceChildren(tabRow);
+  const panel = h('div', 'se-panel dlg-scroll');
+  if (seTab === 'general') body.append(drawGeneral(panel));
+  else if (seTab === 'roles') body.append(drawRoles(panel));
+  else body.append(drawLogists(panel));
+  body.querySelector('.dtab.on')?.focus?.();
+}
+
+const seBody = () => {
+  const n = (v) => { const x = Number(v); return String(v).trim() !== '' && Number.isFinite(x) ? x : undefined; };
+  const body = {
+    name: seDraft.name,
+    roles: seDraft.roles.filter((r) => r.id.trim()).map((r) => ({
+      id: r.id.trim(), description: r.description, model: r.model,
+      ...(r.label?.trim() ? { label: r.label } : {}), ...(r.connection ? { connection: r.connection } : {}),
+      ...(r.effort ? { effort: r.effort } : {}), ...(r.base ? { base: r.base } : {}), ...(r.prompt?.trim() ? { prompt: r.prompt } : {}),
+    })),
+    ...(n(seDraft.ceiling) !== undefined ? { costCeilingUsd: n(seDraft.ceiling) } : {}),
+    ...(n(seDraft.maxTurns) !== undefined || n(seDraft.maxBudget) !== undefined ? { limits: { ...(n(seDraft.maxTurns) !== undefined ? { maxTurns: n(seDraft.maxTurns) } : {}), ...(n(seDraft.maxBudget) !== undefined ? { maxBudgetUsd: n(seDraft.maxBudget) } : {}) } } : {}),
+    logists: seDraft.logists.filter((l) => l.id.trim()).map((l) => ({
+      id: l.id.trim(), description: l.description, model: l.model,
+      ...(l.label?.trim() ? { label: l.label } : {}), ...(l.connection ? { connection: l.connection } : {}),
+      ...(l.effort ? { effort: l.effort } : {}), ...(l.scope ? { scope: l.scope } : {}),
+      ...(l.alwaysOn ? { alwaysOn: true } : {}), ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
+    })),
+    // The catalog is store-level and shared; the update route drops it today (the server has no
+    // store route yet), but the body carries it so a later route accepts the same save.
+    mcpServers: Object.fromEntries(seCatalog.filter((e) => e.name.trim() && e.command.trim()).map((e) => [e.name.trim(), { command: e.command.trim(), ...(e.args.trim() ? { args: e.args.split(/\s+/) } : {}) }])),
+  };
+  return {
+    ...body,
+    ...((seDraft.arbConn || seDraft.arbModel || seDraft.arbEffort)
+      ? { arbiter: { model: seDraft.arbModel, ...(seDraft.arbConn ? { connection: seDraft.arbConn } : {}), ...(seDraft.arbEffort ? { effort: seDraft.arbEffort } : {}) } }
+      : {}),
+  };
+};
+
+// A message renders as a card: plain lines as text, "- " lines as a real bullet list that scrolls on
+// its own, so the fix sentence after a long name list never falls below the fold (mockup F10).
+const seNodes = (text) => {
+  const kids = [];
+  let ul = null;
+  for (const ln of text.split('\n')) {
+    if (ln.startsWith('- ')) { (ul ??= h('ul', 'se-names')).append(h('li', '', ln.slice(2))); continue; }
+    if (ul) { kids.push(ul); ul = null; }
+    kids.push(h('div', '', ln));
+  }
+  if (ul) kids.push(ul);
+  return kids;
+};
+const seSay = (text, cls = 'bad') => { if (seResult) { seResult.className = `se-result ${cls}`; seResult.replaceChildren(...seNodes(text)); } };
+async function seCall(path, data) {
+  const r = await postJson(path, data).catch((e) => e);
+  if (r instanceof Error) return seSay(`${path.slice(1)} failed: ${r.message}`), null;
+  const text = await r.text();
+  if (!r.ok) { seSay(text || `failed (${r.status})`); return null; }
+  return text ? JSON.parse(text) : {};
+}
+
+$('squadEditSave').onclick = async () => {
+  const b = seBody();
+  const s = await seCall(seId ? '/api/squads/update' : '/api/squads/create', seId ? { id: seId, ...b } : b);
+  if (!s) return;
+  seDirty = false;
+  seId = s.id;
+  $('squadEdit').close();
+  await loadSquads();
+  pendingDefault = storeDefault();
+  if ($('squads').open) renderSquadList();
+  note(`Squad saved: ${s.name}`);
+};
+$('squadEditCancel').onclick = async () => { if (seDirty && !await askUnsaved()) return; $('squadEdit').close(); };
+$('squadEditDelete').onclick = async () => {
+  if (!seId) return $('squadEdit').close();
+  if (await choose('DELETE SQUAD', '', `Delete "${seName}"? Workspaces on it must switch first.`, [{ value: 'ok', label: 'DELETE', danger: true }]) !== 'ok') return;
+  if (await seCall('/api/squads/delete', { id: seId })) {
+    seDirty = false;
+    $('squadEdit').close();
+    await loadSquads();
+    pendingDefault = storeDefault();
+    if ($('squads').open) renderSquadList();
+    note('Squad deleted');
+  }
+};
+async function tryCloseSquadEdit() {
+  if (seDirty && !await askUnsaved()) return;
+  $('squadEdit').close();
+}
+$('squadEdit').addEventListener('cancel', (ev) => { ev.preventDefault(); tryCloseSquadEdit(); });
+$('squadEdit').querySelector('.dlg-x').onclick = tryCloseSquadEdit;
+
+// The General tab (F3): three groups (Squad, Arbiter, Limits), each with its title and caption at
+// left and label-left field-right rows at right; no reset fields (they belong to the connection model).
+const group = (title, caption, ...kids) =>
+  h('div', 'se-sec', h('div', 'se-sec-h', h('h4', 'se-sec-t', title), h('p', 'se-sec-c', caption)), h('div', 'se-sec-b', ...kids));
+// A numeric input with a unit tag at its left ("USD", "turns", "ms"); the width class sizes the box.
+const unitBox = (input, unit, width) => {
+  input.classList.add('se-mono'); // numbers are mono (F3)
+  const box = h('span', `se-unit ${width}`, h('span', 'un', unit), input);
+  return box;
+};
+// Preset chips; the chip of the current value lights, a custom value lights none.
+const chipRow = (vals, cur, set) => h('span', 'se-chips', ...vals.map(({ v, t }) => {
+  const c = h('button', `cf-chip${cur !== '' && Number(cur) === v ? ' on' : ''}`, t);
+  c.type = 'button';
+  c.dataset.v = String(v);
+  c.onclick = () => { set(String(v)); seDirty = true; renderSquadEdit(); };
+  return c;
+}));
+// A typed value lights its chip too, without a re-render: the panel rebuild would steal the focus
+// from the input being typed in.
+const litChips = (row, val) => { for (const c of row.querySelectorAll('.cf-chip')) c.classList.toggle('on', val !== '' && Number(val) === Number(c.dataset.v)); };
+
+function drawGeneral(panel) {
+  const name = inText(seDraft.name, { label: 'Squad name', ph: 'Default squad' });
+  name.classList.add('se-w240');
+  name.oninput = () => { seDraft.name = name.value; seDirty = true; };
+  const ceil = inText(seDraft.ceiling, { label: 'Cost ceiling, USD', numeric: true });
+  ceil.placeholder = '50';
+  ceil.oninput = () => { seDraft.ceiling = ceil.value; seDirty = true; };
+  const arbConn = select(seDraft.arbConn, connOptions(), { label: 'Arbiter connection', emptyText: 'Anthropic login' });
+  arbConn.classList.add('se-w220');
+  const arbModel = select(seDraft.arbModel, modelOptions(seDraft.arbConn), { label: 'Arbiter model', allowEmpty: false });
+  arbModel.classList.add('se-w180');
+  const arbEffort = select(seDraft.arbEffort, ['low', 'medium', 'high'], { label: 'Arbiter effort', emptyText: 'default' });
+  arbEffort.classList.add('se-w130');
+  arbConn.onchange = () => { seDraft.arbConn = arbConn.value; seDraft.arbModel = ''; seDirty = true; renderSquadEdit(); };
+  arbModel.onchange = () => { seDraft.arbModel = arbModel.value; seDirty = true; };
+  arbEffort.onchange = () => { seDraft.arbEffort = arbEffort.value; seDirty = true; };
+  const turns = inText(seDraft.maxTurns, { label: 'Max turns', numeric: true });
+  turns.placeholder = '1000';
+  const turnsChips = chipRow([100, 250, 500, 1000, 2000].map((v) => ({ v, t: String(v) })), seDraft.maxTurns, (v) => (seDraft.maxTurns = v));
+  turns.oninput = () => { seDraft.maxTurns = turns.value; seDirty = true; litChips(turnsChips, turns.value); };
+  const budget = inText(seDraft.maxBudget, { label: 'Max budget, USD', numeric: true });
+  budget.placeholder = '50';
+  const budgetChips = chipRow([5, 10, 25, 50, 100].map((v) => ({ v, t: String(v) })), seDraft.maxBudget, (v) => (seDraft.maxBudget = v));
+  budget.oninput = () => { seDraft.maxBudget = budget.value; seDirty = true; litChips(budgetChips, budget.value); };
+  panel.append(
+    group('Squad', 'Name and spending cap.',
+      rowOf('Name', name),
+      rowOf('Cost ceiling', unitBox(ceil, 'USD', 'se-w130'), hint('Total a workspace may spend'))),
+    group('Arbiter', 'Routes work for the whole squad.',
+      rowOf('Connection', arbConn),
+      rowOf('Model', arbModel),
+      rowOf('Effort', arbEffort)),
+    group('Limits', 'Caps per agent and saving.',
+      limitRow('Max turns', unitBox(turns, 'turns', 'se-w150'), turnsChips, 'Stops an agent after this many conversation turns.'),
+      limitRow('Max budget per agent', unitBox(budget, 'USD', 'se-w150'), budgetChips, 'Most one agent may spend in a run, in USD.')));
+  return panel;
+}
+
+// The Roles tab (F4): the "Roles N roles" header with ADD ROLE in it, then summary rows (id, label,
+// description, one comma-separated summary line) with EDIT on the right; EDIT expands the row in place
+// into the role form, one form open at a time, no table header.
+function drawRoles(panel) {
+  const n = seDraft.roles.length;
+  const add = h('button', 'btn sm', 'ADD ROLE');
+  add.type = 'button';
+  add.onclick = () => {
+    seDirty = true;
+    const r = { id: `role-${seDraft.roles.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium' };
+    seDraft.roles.push(r);
+    seRoleOpen = r.id;
+    renderSquadEdit();
+  };
+  panel.append(h('div', 'se-lhead', h('h4', '', 'Roles'), h('small', 'se-lcount', `${n} role${n === 1 ? '' : 's'}`), add));
+  for (const r of seDraft.roles) {
+    const open = seRoleOpen === r.id;
+    const row = h('div', `se-item${open ? ' open' : ''}`);
+    if (!open) {
+      const editRole = () => { seRoleOpen = r.id; renderSquadEdit(); };
+      const sum = h('div', 'se-sum',
+        h('div', 'se-top', h('span', 'se-id', r.id), ...(r.label ? [h('span', 'se-lab', r.label)] : []), h('span', 'se-dim', r.description)),
+        h('div', 'se-dim', `${connName(arr(connList.connections).find((c) => c.id === r.connection))}, ${r.model}, effort ${r.effort ?? 'medium'}${r.base ? `, base ${r.base}` : ''}`));
+      sum.onclick = editRole; // the text block stays clickable as a convenience; EDIT is the visible way in
+      const edit = h('button', 'btn sm', 'EDIT');
+      edit.type = 'button';
+      edit.onclick = editRole;
+      row.append(sum, edit);
+    } else {
+      row.append(roleForm(r));
+    }
+    panel.append(row);
+  }
+  return panel;
+}
+// The open role form (F4): "id editing" with REMOVE ROLE and DONE at the top right, the compact grid
+// Id / Label / Base, Connection / Model / Effort, then Description full width below.
+function roleForm(r) {
+  const box = h('div', 'se-form');
+  const id = inText(r.id, { label: 'Role id' });
+  id.classList.add('se-mono'); // ids are mono (F4)
+  id.oninput = () => { seRoleOpen = r.id = id.value; seDirty = true; };
+  const label = inText(r.label ?? '', { label: 'Role label' });
+  label.placeholder = 'any name, any language';
+  label.oninput = () => { r.label = label.value; seDirty = true; };
+  const base = select(r.base ?? '', ['searcher', 'coder', 'vision', 'planner', 'reviewer'], { label: 'Base' });
+  base.onchange = () => { r.base = base.value; seDirty = true; };
+  const conn = select(r.connection ?? '', connOptions(), { label: 'Role connection', emptyText: 'Anthropic login' });
+  const model = select(r.model, modelOptions(r.connection ?? ''), { label: 'Role model', allowEmpty: false });
+  conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
+  model.onchange = () => { r.model = model.value; seDirty = true; };
+  const effort = select(r.effort ?? 'medium', ['low', 'medium', 'high'], { label: 'Role effort', allowEmpty: false });
+  effort.onchange = () => { r.effort = effort.value; seDirty = true; };
+  const desc = area(r.description, 'Role description');
+  desc.oninput = () => { r.description = desc.value; seDirty = true; };
+  const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
+  remove.type = 'button';
+  remove.onclick = () => { seDirty = true; seDraft.roles = seDraft.roles.filter((x) => x !== r); seRoleOpen = null; renderSquadEdit(); };
+  const done = h('button', 'btn sm pri', 'DONE');
+  done.type = 'button';
+  done.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
+  const field = (name, ...fields) => h('div', 'se-rf', h('span', 'se-rl', name), ...fields);
+  box.append(
+    h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)),
+    h('div', 'se-rgrid',
+      field('Id', id), field('Label', label), field('Base', base),
+      field('Connection', conn), field('Model', model), field('Effort', effort)),
+    field('Description', desc));
+  return box;
+}
+
+// The Logists and catalog tab (F5): every logist is an editable form, then the shared mcpServers catalog.
+function drawLogists(panel) {
+  const n = seDraft.logists.length;
+  const add = h('button', 'btn sm', 'ADD LOGIST');
+  add.type = 'button';
+  add.onclick = () => {
+    seDirty = true;
+    seDraft.logists.push({ id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium', scope: 'workspace' });
+    renderSquadEdit();
+  };
+  panel.append(h('div', 'se-lhead', h('h4', '', 'Logists'), h('small', 'se-lcount', `${n} logist${n === 1 ? '' : 's'}`), add));
+  for (const l of seDraft.logists) panel.append(logistForm(l));
+  // the shared catalog
+  const addSrv = h('button', 'btn sm se-addsrv', 'ADD SERVER');
+  addSrv.type = 'button';
+  addSrv.onclick = () => { seDirty = true; seCatalog.push({ name: '', command: '', args: '' }); renderSquadEdit(); };
+  panel.append(
+    h('div', 'se-lhead', h('h4', '', 'MCP servers'), h('small', 'se-lnote', 'Shared by all squads. Logists pick from this list in Tools.')),
+    h('div', 'se-cat-head', h('span', '', 'Name'), h('span', '', 'Command'), h('span', '', 'Args, separated by spaces'), h('span')));
+  for (const e of seCatalog) {
+    const rowEl = h('div', 'se-cat');
+    const name = inText(e.name, { label: 'Server name' });
+    name.classList.add('se-mono'); // catalog fields are mono (F5)
+    name.oninput = () => { e.name = name.value; seDirty = true; };
+    const cmd = inText(e.command, { label: 'Command' });
+    cmd.classList.add('se-mono');
+    cmd.oninput = () => { e.command = cmd.value; seDirty = true; };
+    const args = inText(e.args, { label: 'Args, separated by spaces' });
+    args.classList.add('se-mono');
+    args.title = e.args; // a long value clips mid-glyph in the input (it cannot ellipsis), the title shows it whole
+    args.oninput = () => { e.args = args.value; seDirty = true; args.title = args.value; };
+    const rm = h('button', 'btn sm quiet', 'REMOVE');
+    rm.type = 'button';
+    rm.onclick = () => { seDirty = true; seCatalog = seCatalog.filter((x) => x !== e); renderSquadEdit(); };
+    rowEl.append(name, cmd, args, rm);
+    panel.append(rowEl);
+  }
+  panel.append(addSrv);
+  return panel;
+}
+// One logist: the id/label/connection/model/effort grid with REMOVE (F5), then Scope, Tools, always-on
+// and the description under it.
+function logistForm(l) {
+  const box = h('div', 'se-lform');
+  const id = inText(l.id, { label: 'Logist id', ph: 'git-ops' });
+  id.classList.add('se-mono'); // ids are mono (F5)
+  id.oninput = () => { l.id = id.value; seDirty = true; };
+  const label = inText(l.label ?? '', { label: 'Logist label', ph: 'Label' });
+  label.oninput = () => { l.label = label.value; seDirty = true; };
+  const conn = select(l.connection ?? '', connOptions(), { label: 'Logist connection', emptyText: 'Anthropic login' });
+  const model = select(l.model, modelOptions(l.connection ?? ''), { label: 'Logist model', allowEmpty: false });
+  conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
+  model.onchange = () => { l.model = model.value; seDirty = true; };
+  const effort = select(l.effort ?? 'medium', ['low', 'medium', 'high'], { label: 'Logist effort', allowEmpty: false });
+  effort.onchange = () => { l.effort = effort.value; seDirty = true; };
+  const remove = h('button', 'btn sm quiet', 'REMOVE');
+  remove.type = 'button';
+  remove.onclick = () => { seDirty = true; seDraft.logists = seDraft.logists.filter((x) => x !== l); renderSquadEdit(); };
+  box.append(h('div', 'se-lgrid', id, label, conn, model, effort, remove));
+  const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
+  scope.onchange = () => { l.scope = scope.value; seDirty = true; };
+  const always = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!l.alwaysOn });
+  always.setAttribute('aria-label', 'Always on');
+  always.title = 'spawns when the workspace opens, never idle-stopped';
+  always.onchange = () => { l.alwaysOn = always.checked; seDirty = true; };
+  const tools = h('span', 'se-tools');
+  for (const name of seCatalog.map((e) => e.name).filter(Boolean)) {
+    const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: arr(l.tools).includes(name) });
+    cb.onchange = () => { l.tools = cb.checked ? [...arr(l.tools), name] : arr(l.tools).filter((t) => t !== name); seDirty = true; };
+    tools.append(h('label', 'cf-vis', name, cb)); // the name first in mono, the box after it (F5 tools row)
+  }
+  if (!seCatalog.length) tools.append(h('span', 'se-dim', 'The catalog is empty.'));
+  // inside the tools span the always-on control picks up the same mono 13px row pattern: label first, box after
+  tools.append(h('label', 'cf-vis', 'always on', always));
+  const desc = area(l.description, 'Logist description');
+  desc.oninput = () => { l.description = desc.value; seDirty = true; };
+  box.append(
+    h('div', 'se-lmeta', h('span', 'se-lm', 'Scope'), scope, h('span', 'se-lm', 'Tools'), tools),
+    h('div', 'se-lmeta', h('span', 'se-lm', 'Description'), desc));
+  return box;
+}

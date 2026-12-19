@@ -22,20 +22,20 @@ const spec = (name: string, items: string[], extra = '', a = COMMIT('a-{{item.sl
   const file = join(tmp('pipeb'), `${name}.yaml`);
   const ind = (s: string) => `      ${s}`;
   writeFileSync(file, `pipeline: ${name}
-version: 1
+version: 2
 source: {kind: list, items: [${items.map((t, i) => `{id: i${i + 1}, title: ${t}}`).join(', ')}]}
 goal: {done: all}
 pool: ${extra.includes('pool:') ? extra.match(/pool: (\d+)/)![1] : 1}
 start: a
 steps:
   a:
-    agent: {name: wa}
+    agent: {name: wa, role: coder}
     prompt: |
 ${ind(a)}
 ${ind('say a done')}
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: wb}
+    agent: {name: wb, role: coder}
     prompt: |
 ${ind(b)}
 ${ind('say b done')}
@@ -158,11 +158,11 @@ test('deleting a step agent keeps the item worktree and its uncommitted files; a
   for (const a of [alpha, beta]) await expect.poll(() => reported(ws, a.id)).toBe(true);
   expect(readFileSync(join(alpha.cwd, 'unsaved.txt'), 'utf8')).toBe('kept');
 
-  expect((await post(page, '/delete', { ws, id: alpha.id })).ok()).toBe(true); // no dirty choice asked: the worktree is not the agent's
+  expect((await post(page, '/api/delete', { ws, id: alpha.id })).ok()).toBe(true); // no dirty choice asked: the worktree is not the agent's
   expect(readFileSync(join(alpha.cwd, 'unsaved.txt'), 'utf8')).toBe('kept');
   expect(g('worktree', 'list', '--porcelain')).toContain(`worktree ${alpha.cwd.replace(/^\/private/, '')}`);
 
-  const r = await post(page, '/workspaces/archive', { ws, commit: true });
+  const r = await post(page, '/api/workspaces/archive', { ws, commit: true });
   expect(r.ok(), await r.text()).toBe(true);
   expect(g('show', 'hatari/beta:unsaved.txt')).toBe('kept'); // beta's agent still stood for its worktree: committed on its branch
   expect(existsSync(beta.cwd)).toBe(false);

@@ -13,7 +13,7 @@ const [p1, p2, p3, n1, n2] = ['p1', 'p2', 'p3', 'n1', 'n2'].map(dir);
 
 // Origin and content-type are required by the server on POST.
 const create = async (page: Page, name: string, project: string, notes: string) => {
-  const r = await page.request.post('/workspaces', { headers: { origin: ORIGIN }, data: { name, project, notes } });
+  const r = await page.request.post('/api/workspaces', { headers: { origin: ORIGIN }, data: { name, project, notes } });
   expect(r.ok()).toBe(true);
   await page.waitForTimeout(5); // distinct timestamps keep the order deterministic
 };
@@ -46,7 +46,7 @@ test('a path typed in the dialog is offered first next time', async ({ page }) =
   await options(page);
   await page.fill('#wsName', 'typed');
   await page.fill('#wsProject', fresh);
-  await page.click('#newwsForm button[value=ok]');
+  await page.click('#newws button[value=ok]');
   await expect(page.locator('#newws')).toBeHidden();
   expect((await options(page)).project[0]).toBe(fresh);
 });

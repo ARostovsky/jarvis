@@ -7,7 +7,7 @@ import { box, expectSameHeights } from '../ux-support.ts';
 // The Pipelines dialog: a master-detail like Runners. The spec name (the catalog file) differs from the
 // pipeline id, so the rail rows never share a data-name. Two steps so the passive flow has an arrow, pool 1 so the queue is easy to fill.
 const SPEC = (name: string, extra = '') => `pipeline: ${name}
-version: 1
+version: 2
 escalate: {to: user}
 source: {kind: list, items: [{id: d1, title: One}, {id: d2, title: Two}, {id: d3, title: Three}]}
 goal: {done: all}
@@ -15,12 +15,12 @@ pool: 1${extra}
 start: a
 steps:
   a:
-    agent: {name: ${name}a}
+    agent: {name: ${name}a, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: ${name}b}
+    agent: {name: ${name}b, role: coder}
     workdir: none
     prompt: say done {{item.id}}
     on: {verified: done}
@@ -136,7 +136,7 @@ test('an invalid spec sorts after the valid ones, shows its file name only and c
   const name = uniq('pdlgbad'), ws = await createWs(page, name);
   await open(page, name);
   catalogSpec(ws, 'good', SPEC('goodp'));
-  catalogSpec(ws, 'zbad', `pipeline: broken\nversion: 1\nsource: {kind: list, items: [{id: d1, title: One}]}\ngoal: {done: all}\nstart: nope\nsteps:\n  a:\n    agent: {name: x}\n    prompt: p\n    on: {verified: done}\n`);
+  catalogSpec(ws, 'zbad', `pipeline: broken\nversion: 2\nsource: {kind: list, items: [{id: d1, title: One}]}\ngoal: {done: all}\nstart: nope\nsteps:\n  a:\n    agent: {name: x, role: coder}\n    prompt: p\n    on: {verified: done}\n`);
   await page.setViewportSize({ width: 1400, height: 900 });
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: 'good' })).toContain('started goodp');
@@ -248,7 +248,13 @@ test('the answers: retry, the move box with its Escape, mark done; the escalatio
   await escalated(page, ws, call, 'dlge', 'd1');
   await line(page, 'dlge', 'd1').getByRole('button', { name: 'Decide on d1 of dlge' }).click();
   await d.getByRole('button', { name: 'Mark done item d1 of pipeline dlge' }).click();
-  await d.locator('input').fill('closed by hand');
+  const done = d.locator('.ans-move input');
+  // N6O-2: the done note keeps the look the composer draft rule used to give every input
+  await expect(done).toHaveCSS('padding', '14px 16px');
+  await expect(done).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(done).toHaveCSS('border-top-width', '0px');
+  await expect(done).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  await done.fill('closed by hand');
   await d.getByRole('button', { name: 'Resolve item d1 of pipeline dlge as done' }).click();
   await expect(d).toBeHidden();
   await expect(block(page, 'dlge').locator('.pn-tog')).toBeFocused(); // the row is gone: the section header gets the focus

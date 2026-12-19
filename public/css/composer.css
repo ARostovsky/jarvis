@@ -58,17 +58,8 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
-input,
-#dinput {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  color: var(--text);
-  font: 16px var(--font-ui);
-  padding: 14px 16px;
-  outline: none;
-}
+/* the composer draft only: a tall borderless line that blends into the bar. Every other input keeps
+   the box of base.css (or the rules of its own dialog); the old bare "input" selector reached them all. */
 #dinput[readonly] {
   cursor: default;
 }
@@ -195,6 +186,14 @@ input,
   border-color: var(--away);
 }
 #dinput {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
+  outline: none;
   resize: none;
   min-height: 49px;
   max-height: 40vh;
@@ -345,6 +344,8 @@ button:focus-visible {
   padding: 6px 10px;
   font-size: 14px;
   width: 100%;
+  font-family: var(--font-ui); /* the composer draft no longer sets the input font for the whole app */
+  background: transparent;
 }
 .q input {
   margin-top: 4px;

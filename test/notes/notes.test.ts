@@ -203,7 +203,7 @@ test('claims survive a restart', async () => {
   prepareNotes(notes);
   const own = git(notes, 'rev-parse', '--absolute-git-dir');
   write(notes, 'a', 'kept.md', 'k\n');
-  const again = await import(`../../src/agents/agents.ts?${'restart'}`) as typeof import('../../src/agents/agents.ts'); // a second module instance reads the claims file like a new server
+  const again = await import(`../../src/agents/agents-notes.ts?${'restart'}`) as typeof import('../../src/agents/agents-notes.ts'); // a second module instance reads the claims file like a new server; the facade would share the leaf's state
   await again.commitNotesAsync(notes, 'a', 'A');
   assert.equal(git(tmp, '--git-dir', own, 'show', 'HEAD:kept.md'), 'k');
 });

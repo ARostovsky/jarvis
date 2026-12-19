@@ -9,7 +9,7 @@ import { noteTimer, toast } from './util/toast.js';
 export async function renameWs(w) {
   const name = prompt('Rename workspace', w.name)?.trim();
   if (name && name !== w.name) {
-    const r = await wsPost('/workspaces/rename', { ws: w.id, name });
+    const r = await wsPost('/api/workspaces/rename', { ws: w.id, name });
     if (!r.ok) toast(`rename failed: ${r.text}`);
   }
   ui.refreshTabs();
@@ -18,14 +18,14 @@ export async function renameWs(w) {
 export async function notesWs(w) {
   const notes = prompt('Notes folder (empty clears)', w.notes ?? '');
   if (notes !== null && notes.trim() !== (w.notes ?? '')) {
-    const r = await wsPost('/workspaces/notes', { ws: w.id, notes: notes.trim() });
+    const r = await wsPost('/api/workspaces/notes', { ws: w.id, notes: notes.trim() });
     if (!r.ok) toast(`notes failed: ${r.text}`);
   }
   ui.refreshTabs();
 }
 
 export async function stopAllWs(id) {
-  const r = await wsPost('/stopall', { ws: id });
+  const r = await wsPost('/api/stopall', { ws: id });
   if (!r.ok) toast(`stop failed: ${r.text}`);
   ui.refreshTabs();
 } // an open menu takes the Esc: it does not also close the agent panel
@@ -37,7 +37,7 @@ export async function archiveWs(w) {
   archiving.add(w.id);
   const status = $('note');
   try {
-    const pr = await wsPost('/workspaces/archive/preview', { ws: w.id }).catch((e) => /** @type {any} */ ({ ok: false, text: e.message }));
+    const pr = await wsPost('/api/workspaces/archive/preview', { ws: w.id }).catch((e) => /** @type {any} */ ({ ok: false, text: e.message }));
     if (!pr.ok && /^no workspace/.test(pr.text)) return; // already archived elsewhere: the finally refreshes the tabs
     if (!pr.ok) return toast(`archive preview failed: ${pr.text || pr.status}`);
     const pv = pr.json;
@@ -50,7 +50,7 @@ export async function archiveWs(w) {
     clearTimeout(noteTimer); // a note() timer must not hide it early
     status.textContent = `Archiving ${w.name}…`;
     status.classList.add('show');
-    const send = (data) => wsPost('/workspaces/archive', data).catch((e) => /** @type {any} */ ({ ok: false, status: 0, text: e.message }));
+    const send = (data) => wsPost('/api/workspaces/archive', data).catch((e) => /** @type {any} */ ({ ok: false, status: 0, text: e.message }));
     const busy = (r) => r.status === 409 && /^archive in progress/.test(r.text);
     let r = await send({ ws: w.id });
     if (r.status === 409 && !busy(r)) {
@@ -78,7 +78,7 @@ export async function archiveWs(w) {
 }
 
 export async function deleteArchivedUi(a) {
-  const r = await postJson('/workspaces/archived/info', { id: a.id });
+  const r = await postJson('/api/workspaces/archived/info', { id: a.id });
   if (!r.ok) return toast(`delete failed: ${await r.text()}`);
   const info = await r.json();
   const lines = [
@@ -92,7 +92,7 @@ export async function deleteArchivedUi(a) {
   if (!v) return;
   const name = prompt(`Type the workspace name to confirm: ${info.name}`);
   if (name === null) return;
-  const d = await wsPost('/workspaces/archived/delete', { id: a.id, name });
+  const d = await wsPost('/api/workspaces/archived/delete', { id: a.id, name });
   if (!d.ok) return toast(`delete failed: ${d.text}`);
   dropDrafts(a.id);
   ui.refreshTabs();

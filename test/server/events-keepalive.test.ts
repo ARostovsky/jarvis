@@ -1,4 +1,4 @@
-// GET /events sends a `: ping` comment every 30 s (clients that read it with fetch drop a stream silent for 300 s) and stops the timer when the client leaves.
+// GET /api/events sends a `: ping` comment every 30 s (clients that read it with fetch drop a stream silent for 300 s) and stops the timer when the client leaves.
 import { test, mock, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, get, type IncomingMessage } from 'node:http';
@@ -11,7 +11,7 @@ const probe = createServer();
 const port = await new Promise<number>((r) => probe.listen(0, '127.0.0.1', () => r((probe.address() as any).port)));
 probe.close();
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-keepalive-test-'));
-Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_PLAYWRIGHT: '0', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', });
+Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', });
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'providers'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'collector-sources'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
@@ -28,7 +28,7 @@ test('the events stream gets a ping comment every 30 s and the timer ends with t
   const cleared = mock.method(globalThis, 'clearInterval');
   try {
     let body = '';
-    const res = await new Promise<IncomingMessage>((ok, bad) => get(`http://127.0.0.1:${port}/events?ws=${ws.meta.id}`, (r) => ok(r)).on('error', bad));
+    const res = await new Promise<IncomingMessage>((ok, bad) => get(`http://127.0.0.1:${port}/api/events?ws=${ws.meta.id}`, (r) => ok(r)).on('error', bad));
     res.setEncoding('utf8').on('data', (c) => { body += c; });
     await until(() => body.includes('"ready"')); // the handler has registered its interval
     assert.ok(!body.includes(': ping'));

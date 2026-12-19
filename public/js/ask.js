@@ -11,8 +11,8 @@ export function showAsk(e) {
   title.textContent = `${e.agentId} wants ${e.tool}`;
   const pre = document.createElement('pre');
   pre.textContent = JSON.stringify(e.input, null, 2);
-  const yes = Object.assign(document.createElement('button'), { textContent: 'ALLOW', onclick: () => post('/answer', { reqId: e.reqId, allow: true }) });
-  const no = Object.assign(document.createElement('button'), { className: 'deny', textContent: 'DENY', onclick: () => post('/answer', { reqId: e.reqId, allow: false }) });
+  const yes = Object.assign(document.createElement('button'), { textContent: 'ALLOW', onclick: () => post('/api/answer', { reqId: e.reqId, allow: true }) });
+  const no = Object.assign(document.createElement('button'), { className: 'deny', textContent: 'DENY', onclick: () => post('/api/answer', { reqId: e.reqId, allow: false }) });
   card.append(title, pre, yes, no);
   $('asks').append(card);
 }
@@ -65,9 +65,9 @@ function showQuestions(e, card) {
   const check = () => { send.disabled = !reads.every((r) => r().answer); };
   send.onclick = () => {
     const all = reads.map((r) => r());
-    post('/answer', { reqId: e.reqId, allow: true, answers: Object.fromEntries(all.map((r) => [r.q, r.answer])), annotations: Object.fromEntries(all.filter((r) => Object.keys(r.note).length).map((r) => [r.q, r.note])) });
+    post('/api/answer', { reqId: e.reqId, allow: true, answers: Object.fromEntries(all.map((r) => [r.q, r.answer])), annotations: Object.fromEntries(all.filter((r) => Object.keys(r.note).length).map((r) => [r.q, r.note])) });
   };
-  const no = Object.assign(document.createElement('button'), { className: 'deny', textContent: 'SKIP', onclick: () => post('/answer', { reqId: e.reqId, allow: false }) });
+  const no = Object.assign(document.createElement('button'), { className: 'deny', textContent: 'SKIP', onclick: () => post('/api/answer', { reqId: e.reqId, allow: false }) });
   card.append(send, no);
   $('asks').append(card);
 }

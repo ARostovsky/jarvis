@@ -10,7 +10,7 @@ test('create through the dialog', async ({ page }) => {
   await page.goto('/');
   await page.locator('#tabs button[title="New workspace"]').click();
   await page.fill('#wsName', name);
-  await page.click('#newwsForm button[value=ok]');
+  await page.click('#newws button[value=ok]');
   await expect(tab(page, name)).toHaveClass('active');
   expect(await page.evaluate(() => localStorage.getItem('jarvis.ws'))).toMatch(/^life/);
 });

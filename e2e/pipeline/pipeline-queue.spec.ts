@@ -4,14 +4,14 @@ import { test, expect, createWs, events, panelsOf, say, tmp, uniq, open, archive
 
 // A serial step: its items wait in line, one agent works them one at a time, and an escalated item keeps its place at the head while the step goes on.
 const SPEC = (name: string, extra = '') => `pipeline: ${name}
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
 goal: {done: all}
 pool: 3
 start: a
 steps:
   a:
-    agent: {name: ${name}w, reuse: true, serial: true}
+    agent: {name: ${name}w, role: coder, reuse: true, serial: true}
     workdir: none
     prompt: say working on {{item.id}}
     ${extra || 'on: {verified: done, failed: escalate}'}

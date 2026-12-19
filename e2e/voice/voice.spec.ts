@@ -14,8 +14,8 @@ let server: ChildProcess | undefined;
 // POST to a /voice route of a server of ours; origin '' sends none.
 const rpc = (base: string, path: string, body: object = {}, origin = base, type = 'application/json') =>
   fetch(`${base}${path}`, { method: 'POST', headers: { ...(origin ? { origin } : {}), 'content-type': type }, body: JSON.stringify(body) });
-const startId = async (base: string) => { const r = await rpc(base, '/voice/start'); expect(r.status).toBe(200); return (await r.json()).id as string; };
-const levelOf = async (base: string, id: string) => (await (await rpc(base, '/voice/level', { id })).json()) as { recording: boolean; level: number };
+const startId = async (base: string) => { const r = await rpc(base, '/api/voice/start'); expect(r.status).toBe(200); return (await r.json()).id as string; };
+const levelOf = async (base: string, id: string) => (await (await rpc(base, '/api/voice/level', { id })).json()) as { recording: boolean; level: number };
 const start = (port: number, extra: object) => {
   const data = tmp('voice');
   writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
@@ -28,7 +28,7 @@ const start = (port: number, extra: object) => {
 test.describe('voice on (autosend off)', () => {
   test.beforeAll(async () => {
     server = start(PORT, { JARVIS_VOICE_AUTOSEND: '0' }); // these cases are about recording; the transcript lands in the input box
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true); // voice comes up just after listen
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true); // voice comes up just after listen
   });
   test.afterAll(async () => {
     if (!server || server.exitCode !== null) return;
@@ -41,15 +41,15 @@ test.describe('voice on (autosend off)', () => {
   const arbiter = (page: Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
   const setup = async (page: Page) => {
     const name = uniq('voice');
-    expect((await page.request.post('/workspaces', { headers: { origin: URL }, data: { name } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces', { headers: { origin: URL }, data: { name } })).ok()).toBe(true);
     await open(page, name);
     await arbiter(page);
     return name;
   };
-  const posts = (page: Page) => { const n = { count: 0 }; page.on('request', (r) => r.url().endsWith('/voice/stop') && n.count++); return n; };
+  const posts = (page: Page) => { const n = { count: 0 }; page.on('request', (r) => r.url().endsWith('/api/voice/stop') && n.count++); return n; };
 
-  test('GET /workspaces reports voice and the mic button shows', async ({ page }) => {
-    expect((await (await page.request.get('/workspaces')).json()).voice).toBe(true);
+  test('GET /api/workspaces reports voice and the mic button shows', async ({ page }) => {
+    expect((await (await page.request.get('/api/workspaces')).json()).voice).toBe(true);
     await setup(page);
     await expect(page.locator('#mic')).toBeVisible();
   });
@@ -146,20 +146,20 @@ test.describe('voice on (autosend off)', () => {
   });
 
   test('releasing while the recorder is still starting cancels and frees it', async ({ page }) => {
-    await page.route('**/voice/start', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+    await page.route('**/api/voice/start', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
     let id = '';
-    page.on('response', async (r) => { if (r.url().endsWith('/voice/start')) id = (await r.json()).id; });
+    page.on('response', async (r) => { if (r.url().endsWith('/api/voice/start')) id = (await r.json()).id; });
     await setup(page);
     const n = posts(page);
     await page.locator('#mic').hover();
     await page.mouse.down();
     await page.waitForTimeout(400);
-    await page.mouse.up(); // before /voice/start answers
+    await page.mouse.up(); // before /api/voice/start answers
     await expect.poll(() => id, { timeout: 3000 }).not.toBe(''); // the start went through...
     await expect.poll(async () => (await levelOf(URL, id)).recording, { timeout: 3000 }).toBe(false); // ...and the UI cancelled it
     await expect(page.locator('#mic')).not.toHaveClass(/rec|busy/);
     expect(n.count).toBe(0);
-    await page.unroute('**/voice/start');
+    await page.unroute('**/api/voice/start');
     await hold(page); // not stuck: a new hold works
     await page.mouse.up();
     await expect(page.locator('#dinput')).toHaveValue('hello from voice');
@@ -167,7 +167,7 @@ test.describe('voice on (autosend off)', () => {
 
   test('Escape while transcribing discards the text, the sidecar still finishes', async ({ page }) => {
     await setup(page);
-    await page.route('**/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+    await page.route('**/api/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
     await hold(page, 400);
     await page.mouse.up();
     await expect(page.locator('#mic')).toHaveClass('busy');
@@ -178,7 +178,7 @@ test.describe('voice on (autosend off)', () => {
     await expect(page.locator('#mic')).not.toHaveClass(/busy/); // the answer arrived...
     await expect(page.locator('#direct')).not.toHaveClass(/vbar/);
     expect(await page.locator('#dinput').inputValue()).toBe(''); // ...and was dropped
-    await page.unroute('**/voice/stop');
+    await page.unroute('**/api/voice/stop');
     await hold(page, 400); // not stuck: the next hold works
     await page.mouse.up();
     await expect(page.locator('#dinput')).toHaveValue('hello from voice');
@@ -197,7 +197,7 @@ test.describe('voice on (autosend off)', () => {
   test('a short press (under 400 ms) cancels: no stop request, nothing inserted', async ({ page }) => {
     await setup(page);
     const n = posts(page), cancels = { count: 0 };
-    page.on('request', (r) => r.url().endsWith('/voice/cancel') && cancels.count++);
+    page.on('request', (r) => r.url().endsWith('/api/voice/cancel') && cancels.count++);
     await page.focus('#dinput');
     await page.keyboard.down('Alt'); await page.keyboard.down('KeyV'); // keyboard hold
     await expect(page.locator('#mic')).toHaveClass('rec');
@@ -233,7 +233,7 @@ test.describe('voice on (autosend off)', () => {
   test('dragging away from the button enters the cancel state, moving back re-arms, releasing away cancels', async ({ page }) => {
     await setup(page);
     const n = posts(page), cancels = { count: 0 };
-    page.on('request', (r) => r.url().endsWith('/voice/cancel') && cancels.count++);
+    page.on('request', (r) => r.url().endsWith('/api/voice/cancel') && cancels.count++);
     await hold(page, 500);
     const b = (await page.locator('#mic').boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y - 120);
@@ -255,10 +255,10 @@ test.describe('voice on (autosend off)', () => {
   test('the level poll is one request at a time and stops after release', async ({ page }) => {
     await setup(page);
     let open = 0, most = 0, total = 0;
-    page.on('request', (r) => { if (r.url().endsWith('/voice/level')) { total++; most = Math.max(most, ++open); } });
-    page.on('requestfinished', (r) => r.url().endsWith('/voice/level') && open--);
-    page.on('requestfailed', (r) => r.url().endsWith('/voice/level') && open--);
-    await page.route('**/voice/level', async (r) => { await new Promise((ok) => setTimeout(ok, 250)); await r.continue(); }); // a slow server must not pile requests up
+    page.on('request', (r) => { if (r.url().endsWith('/api/voice/level')) { total++; most = Math.max(most, ++open); } });
+    page.on('requestfinished', (r) => r.url().endsWith('/api/voice/level') && open--);
+    page.on('requestfailed', (r) => r.url().endsWith('/api/voice/level') && open--);
+    await page.route('**/api/voice/level', async (r) => { await new Promise((ok) => setTimeout(ok, 250)); await r.continue(); }); // a slow server must not pile requests up
     await hold(page, 1200);
     expect(most).toBe(1);
     expect(total).toBeGreaterThan(1);
@@ -271,16 +271,16 @@ test.describe('voice on (autosend off)', () => {
 
   test('a recording the server ended does not leave the button red', async ({ page }) => {
     let id = '';
-    page.on('response', async (r) => { if (r.url().endsWith('/voice/start')) id = (await r.json()).id; });
+    page.on('response', async (r) => { if (r.url().endsWith('/api/voice/start')) id = (await r.json()).id; });
     await setup(page);
-    await page.route('**/voice/level', (r) => r.fulfill({ json: { recording: false, level: 0 } })); // lease expiry, a server restart, another tab
+    await page.route('**/api/voice/level', (r) => r.fulfill({ json: { recording: false, level: 0 } })); // lease expiry, a server restart, another tab
     await hold(page, 0);
     await expect(page.locator('#note')).toHaveText('Recording stopped');
     await expect(page.locator('#mic')).not.toHaveClass(/rec|busy/);
     await page.mouse.up();
     expect(await page.locator('#dinput').inputValue()).toBe('');
-    await page.unroute('**/voice/level');
-    await rpc(URL, '/voice/cancel', { id }); // the real recorder was never told
+    await page.unroute('**/api/voice/level');
+    await rpc(URL, '/api/voice/cancel', { id }); // the real recorder was never told
     await hold(page); // and a new hold works (longer than the 400 ms tap threshold, which counts from the press, not from the recorder opening)
     await page.mouse.up();
     await expect(page.locator('#dinput')).toHaveValue('hello from voice');
@@ -300,7 +300,7 @@ test.describe('voice on (autosend off)', () => {
   });
 
   test('a recorder that cannot start shows a toast', async ({ page }) => {
-    await page.route('**/voice/start', (r) => r.fulfill({ status: 409, body: 'pw-record not found' })); // 4xx: the helper ignores the console line the browser logs for it
+    await page.route('**/api/voice/start', (r) => r.fulfill({ status: 409, body: 'pw-record not found' })); // 4xx: the helper ignores the console line the browser logs for it
     await setup(page);
     await page.locator('#mic').hover();
     await page.mouse.down();
@@ -310,15 +310,15 @@ test.describe('voice on (autosend off)', () => {
   });
 
   test('routes: Origin and content-type are checked on every /voice route, one recording at a time, ids, level, cancel', async ({ page }) => {
-    for (const path of ['/voice/start', '/voice/stop', '/voice/cancel', '/voice/level']) {
+    for (const path of ['/api/voice/start', '/api/voice/stop', '/api/voice/cancel', '/api/voice/level']) {
       expect((await rpc(URL, path, {}, '')).status, `${path} without Origin`).toBe(403);
       expect((await rpc(URL, path, {}, 'http://evil.example')).status, `${path} foreign Origin`).toBe(403);
       expect((await rpc(URL, path, {}, URL, 'text/plain')).status, `${path} wrong type`).toBe(403);
     }
-    expect((await fetch(`${URL}/voice/level`)).status).toBe(404); // no GET any more: a poll renews a lease and needs the checks
-    expect((await rpc(URL, '/voice/stop', { id: 'x' })).status).toBe(409); // nothing recording
+    expect((await fetch(`${URL}/api/voice/level`)).status).toBe(404); // no GET any more: a poll renews a lease and needs the checks
+    expect((await rpc(URL, '/api/voice/stop', { id: 'x' })).status).toBe(409); // nothing recording
     const id = await startId(URL);
-    const dup = await rpc(URL, '/voice/start');
+    const dup = await rpc(URL, '/api/voice/start');
     expect(dup.status).toBe(409);
     expect(await dup.text()).toBe('already recording');
     await new Promise((r) => setTimeout(r, 300));
@@ -326,14 +326,14 @@ test.describe('voice on (autosend off)', () => {
     expect(lvl.recording).toBe(true);
     expect(lvl.level).toBeGreaterThan(0.5); // the stub plays a constant tone
     expect((await levelOf(URL, 'stale')).recording).toBe(false); // another tab sees nothing
-    expect((await rpc(URL, '/voice/stop', { id: 'stale' })).status).toBe(409);
-    expect((await rpc(URL, '/voice/cancel', { id: 'stale' })).status).toBe(409);
+    expect((await rpc(URL, '/api/voice/stop', { id: 'stale' })).status).toBe(409);
+    expect((await rpc(URL, '/api/voice/cancel', { id: 'stale' })).status).toBe(409);
     expect((await levelOf(URL, id)).recording).toBe(true); // and did not touch it
-    expect((await rpc(URL, '/voice/cancel', { id })).status).toBe(204);
+    expect((await rpc(URL, '/api/voice/cancel', { id })).status).toBe(204);
     expect((await levelOf(URL, id)).recording).toBe(false);
     const id2 = await startId(URL);
-    expect(await (await rpc(URL, '/voice/stop', { id: id2 })).json()).toEqual({ text: 'hello from voice' });
-    expect((await (await page.request.get('/workspaces')).json()).voiceMaxS).toBe(60);
+    expect(await (await rpc(URL, '/api/voice/stop', { id: id2 })).json()).toEqual({ text: 'hello from voice' });
+    expect((await (await page.request.get('/api/workspaces')).json()).voiceMaxS).toBe(60);
     await page.goto('about:blank');
   });
 });
@@ -345,17 +345,17 @@ test.describe('voice server limits', () => {
   let srv: ChildProcess;
   test.beforeAll(async () => {
     srv = start(P, { JARVIS_VOICE_MAX_S: '1', JARVIS_VOICE_LEASE_S: '1', JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')} tone ${pidfile}` });
-    await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { if (srv.exitCode !== null || srv.signalCode) return; const exit = once(srv, 'exit'); srv.kill(); await exit; }); // the last case already killed it
   const alive = () => { try { process.kill(Number(readFileSync(pidfile, 'utf8')), 0); return true; } catch { return false; } };
 
   test('the 60 s cap (1 s here) stops capture, the samples still come out at stop, and the UI is told the cap', async () => {
-    expect((await (await fetch(`${U}/workspaces`)).json()).voiceMaxS).toBe(1);
+    expect((await (await fetch(`${U}/api/workspaces`)).json()).voiceMaxS).toBe(1);
     const id = await startId(U);
     for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 250)); await levelOf(U, id); } // keeps the lease alive past the 1 s cap
     expect(alive()).toBe(false); // the recorder is closed
-    expect(await (await rpc(U, '/voice/stop', { id })).json()).toEqual({ text: 'hello from voice' });
+    expect(await (await rpc(U, '/api/voice/stop', { id })).json()).toEqual({ text: 'hello from voice' });
   });
 
   test('a client that vanishes without stop leaves no recorder and no open microphone', async () => {
@@ -363,7 +363,7 @@ test.describe('voice server limits', () => {
     expect(alive()).toBe(true);
     await expect.poll(async () => (await levelOf(U, id)).recording, { timeout: 4000, intervals: [1500] }).toBe(false); // nobody polled in time: the lease ran out
     await expect.poll(alive).toBe(false);
-    await rpc(U, '/voice/cancel', { id: await startId(U) }); // and it is free again
+    await rpc(U, '/api/voice/cancel', { id: await startId(U) }); // and it is free again
   });
 
   test('killing Jarvis kills the recorder', async () => {
@@ -381,17 +381,17 @@ test.describe('voice whose capture command fails', () => {
   let srv: ChildProcess;
   test.beforeAll(async () => {
     srv = start(P, { JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')} exit` });
-    await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
   test.use({ baseURL: U });
 
   test('start answers 500 with the reason and the UI shows it in a toast', async ({ page, errors }) => {
-    const r = await rpc(U, '/voice/start');
+    const r = await rpc(U, '/api/voice/start');
     expect(r.status).toBe(500);
     expect(await r.text()).toMatch(/exited with code 1 before any audio: stub: no PipeWire daemon/);
     const name = uniq('voicefail');
-    expect((await page.request.post('/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
     await open(page, name);
     await page.locator('#core').click({ force: true });
     await page.locator('#mic').hover();
@@ -414,12 +414,12 @@ test.describe('voice without pw-record', () => {
     srv.stderr!.on('data', (d) => { log += d; });
     try {
       await expect.poll(() => log, { timeout: 15_000 }).toContain('voice disabled');
-      // startup also logs default config creation (runners, metric collectors, pipelines); unrelated to voice
-      const lines = log.trim().split('\n').filter((l) => !/^(\S+ )?[\w ]+ config: created \S+ with defaults$/.test(l));
+      // startup also logs default config creation (runners, metric collectors, pipelines, the squads file from the example squad); unrelated to voice
+      const lines = log.trim().split('\n').filter((l) => !/^(\S+ )?[\w ]+ config: created \S+ (with defaults|from the example squad)$/.test(l));
       expect(lines).toEqual(['voice disabled: /nonexistent/pw-record not found (install pipewire: PipeWire\'s pw-record captures the microphone)']);
       // the log line comes before listen() binds the port
-      await expect.poll(() => fetch(`http://127.0.0.1:${P}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => undefined), { timeout: 15_000 }).toBe(false);
-      expect((await rpc(`http://127.0.0.1:${P}`, '/voice/start')).status).toBe(404);
+      await expect.poll(() => fetch(`http://127.0.0.1:${P}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => undefined), { timeout: 15_000 }).toBe(false);
+      expect((await rpc(`http://127.0.0.1:${P}`, '/api/voice/start')).status).toBe(404);
     } finally { const exit = once(srv, 'exit'); srv.kill(); await exit; }
   });
 });
@@ -431,28 +431,28 @@ test.describe('voice autosend', () => {
   test.beforeAll(async () => {
     writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
     srv = start(P, { XDG_DATA_HOME: dir });
-    await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
   test.use({ baseURL: U });
 
   const setup = async (page: Page) => {
     const name = uniq('voicesend');
-    expect((await page.request.post('/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
     await open(page, name);
     await page.locator('#core').click({ force: true });
   };
-  const mk = async (page: Page) => { const name = uniq('voicesend'); const r = await page.request.post('/workspaces', { headers: { origin: U }, data: { name } }); expect(r.ok()).toBe(true); return { name, id: (await r.json()).id as string }; };
-  const posts = (page: Page) => { const n = { count: 0 }; page.on('request', (r) => r.url().endsWith('/voice/stop') && n.count++); return n; };
-  const sends = (page: Page) => { const l: any[] = []; page.on('request', (r) => r.url().endsWith('/send') && l.push(r.postDataJSON())); return l; };
+  const mk = async (page: Page) => { const name = uniq('voicesend'); const r = await page.request.post('/api/workspaces', { headers: { origin: U }, data: { name } }); expect(r.ok()).toBe(true); return { name, id: (await r.json()).id as string }; };
+  const posts = (page: Page) => { const n = { count: 0 }; page.on('request', (r) => r.url().endsWith('/api/voice/stop') && n.count++); return n; };
+  const sends = (page: Page) => { const l: any[] = []; page.on('request', (r) => r.url().endsWith('/api/send') && l.push(r.postDataJSON())); return l; };
   const hold = async (page: Page) => { await page.locator('#mic').hover(); await page.mouse.down(); await expect(page.locator('#mic')).toHaveClass('rec'); await page.waitForTimeout(500); await page.mouse.up(); };
 
   test('release sends draft and transcript to the agent selected at press time as one message', async ({ page }) => {
-    expect((await (await page.request.get('/workspaces')).json()).voiceAutosend).toBe(true);
+    expect((await (await page.request.get('/api/workspaces')).json()).voiceAutosend).toBe(true);
     await setup(page);
     const l = sends(page);
     await page.fill('#dinput', 'my draft');
-    await page.route('**/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
+    await page.route('**/api/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
     await page.locator('#mic').hover();
     await page.mouse.down();
     await expect(page.locator('#mic')).toHaveClass('rec');
@@ -491,7 +491,7 @@ test.describe('voice autosend', () => {
     await setup(page);
     const l = sends(page);
     await page.fill('#dinput', 'draft');
-    await page.route('**/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
+    await page.route('**/api/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
     await hold(page);
     await expect(page.locator('#mic')).toHaveClass('busy');
     await page.fill('#dinput', 'draft and more'); // the draft part was sent already
@@ -511,7 +511,7 @@ test.describe('voice autosend', () => {
     await page.mouse.up();
     await expect(page.locator('#note')).toHaveText('Hold to talk');
     await page.waitForTimeout(500); // the cancel must be through before the next press
-    await page.route('**/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), status: 400, body: 'boom' })); // the server must still see the stop, or its recorder stays busy
+    await page.route('**/api/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), status: 400, body: 'boom' })); // the server must still see the stop, or its recorder stays busy
     await hold(page);
     await expect(page.locator('#toastText')).toContainText('voice failed');
     await expect(page.locator('#dinput')).toHaveValue('keep me');
@@ -521,7 +521,7 @@ test.describe('voice autosend', () => {
   test('an empty transcript sends nothing', async ({ page }) => {
     await setup(page);
     const l = sends(page);
-    await page.route('**/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), json: { text: ' ' } })); // the server must still see the stop, or its recorder stays busy
+    await page.route('**/api/voice/stop', async (r) => r.fulfill({ response: await r.fetch(), json: { text: ' ' } })); // the server must still see the stop, or its recorder stays busy
     await hold(page);
     await expect(page.locator('#note')).toHaveText('No speech recognized');
     await page.waitForTimeout(300);
@@ -532,7 +532,7 @@ test.describe('voice autosend', () => {
   test('Escape while transcribing: the transcript is not sent', async ({ page }) => {
     await setup(page);
     const l = sends(page);
-    await page.route('**/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
+    await page.route('**/api/voice/stop', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
     await hold(page);
     await expect(page.locator('#mic')).toHaveClass('busy');
     await page.keyboard.press('Escape');
@@ -543,7 +543,7 @@ test.describe('voice autosend', () => {
 
   test('a failed send keeps the text in the draft', async ({ page }) => {
     await setup(page);
-    await page.route('**/send', (r) => r.fulfill({ status: 400, body: 'boom' }));
+    await page.route('**/api/send', (r) => r.fulfill({ status: 400, body: 'boom' }));
     await hold(page);
     await expect(page.locator('#dinput')).toHaveValue('hello from voice');
     await expect(page.locator('#toastText')).toContainText('send failed');
@@ -581,13 +581,13 @@ test.describe('voice autosend', () => {
 
   test('a guarded sub-agent: no recording until the input is unlocked, then the voice goes to it', async ({ page }) => {
     const { name, id } = await mk(page);
-    expect((await page.request.post('/workspaces/archive', { headers: { origin: U }, data: { ws: id } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces/archive', { headers: { origin: U }, data: { ws: id } })).ok()).toBe(true);
     const agent = { id: 'sub1', name: 'sub1', task: '', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
     appendFileSync(join(dir, 'jarvis', 'archive', id, 'events.jsonl'), JSON.stringify({ type: 'spawned', at: Date.now(), agent }) + '\n');
-    expect((await page.request.post('/workspaces/restore', { headers: { origin: U }, data: { id } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces/restore', { headers: { origin: U }, data: { id } })).ok()).toBe(true);
     await open(page, name);
     const l = sends(page), n = posts(page), starts = { count: 0 };
-    page.on('request', (r) => r.url().endsWith('/voice/start') && starts.count++);
+    page.on('request', (r) => r.url().endsWith('/api/voice/start') && starts.count++);
     await page.locator('#nodes .node', { hasText: 'sub1' }).press('Enter');
     await expect(page.locator('#dinput')).toHaveJSProperty('readOnly', true);
     for (const sel of ['#send', '#mic']) { // the mic looks and acts disabled like SEND
@@ -615,22 +615,22 @@ test.describe('voice autosend guard', () => {
   test.beforeAll(async () => {
     writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
     srv = start(P, { XDG_DATA_HOME: dir });
-    await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
   test.use({ baseURL: U });
 
   test('selecting another agent while recording re-locks the guard: the text goes to the draft, not to /send', async ({ page }) => {
     const name = uniq('voiceguard');
-    const r = await page.request.post('/workspaces', { headers: { origin: U }, data: { name } });
+    const r = await page.request.post('/api/workspaces', { headers: { origin: U }, data: { name } });
     const id = (await r.json()).id as string;
-    expect((await page.request.post('/workspaces/archive', { headers: { origin: U }, data: { ws: id } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces/archive', { headers: { origin: U }, data: { ws: id } })).ok()).toBe(true);
     const agent = { id: 'sub1', name: 'sub1', task: '', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
     appendFileSync(join(dir, 'jarvis', 'archive', id, 'events.jsonl'), JSON.stringify({ type: 'spawned', at: Date.now(), agent }) + '\n');
-    expect((await page.request.post('/workspaces/restore', { headers: { origin: U }, data: { id } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces/restore', { headers: { origin: U }, data: { id } })).ok()).toBe(true);
     await open(page, name);
     const sends: any[] = [];
-    page.on('request', (q) => q.url().endsWith('/send') && sends.push(q.postDataJSON()));
+    page.on('request', (q) => q.url().endsWith('/api/send') && sends.push(q.postDataJSON()));
     await page.locator('#nodes .node', { hasText: 'sub1' }).press('Enter');
     await page.locator('#dinput').dblclick(); // unlock sub1
     await expect(page.locator('#dinput')).toHaveJSProperty('readOnly', false);
@@ -652,10 +652,10 @@ test.describe('voice autosend guard', () => {
 test.describe('voice off', () => {
   test('no button, no recording, routes are 404', async ({ page }) => {
     const reqs: string[] = [];
-    page.on('request', (r) => r.url().includes('/voice/') && reqs.push(r.url()));
-    expect((await (await page.request.get('/workspaces')).json()).voice).toBe(false);
+    page.on('request', (r) => r.url().includes('/api/voice/') && reqs.push(r.url()));
+    expect((await (await page.request.get('/api/workspaces')).json()).voice).toBe(false);
     const name = uniq('voiceoff');
-    await page.request.post('/workspaces', { headers: { origin: MAIN }, data: { name } });
+    await page.request.post('/api/workspaces', { headers: { origin: MAIN }, data: { name } });
     await open(page, name);
     await page.locator('#core').click({ force: true });
     await expect(page.locator('#mic')).toBeHidden();
@@ -663,8 +663,8 @@ test.describe('voice off', () => {
     await page.keyboard.press('Control+Space');
     await page.keyboard.press('Alt+V');
     expect(reqs).toEqual([]);
-    for (const path of ['/voice/start', '/voice/stop', '/voice/cancel', '/voice/level']) expect((await page.request.post(path, { headers: { origin: MAIN, 'content-type': 'application/json' }, data: {} })).status()).toBe(404);
-    expect((await page.request.post('/voice/level', { headers: { origin: MAIN, 'content-type': 'application/json' }, data: {} })).status()).toBe(404);
+    for (const path of ['/api/voice/start', '/api/voice/stop', '/api/voice/cancel', '/api/voice/level']) expect((await page.request.post(path, { headers: { origin: MAIN, 'content-type': 'application/json' }, data: {} })).status()).toBe(404);
+    expect((await page.request.post('/api/voice/level', { headers: { origin: MAIN, 'content-type': 'application/json' }, data: {} })).status()).toBe(404);
   });
 });
 
@@ -675,14 +675,14 @@ test.describe('voice mutes the output while recording', () => {
   let srv: ChildProcess;
   test.beforeAll(async () => {
     srv = start(P, { JARVIS_VOICE_MUTE_OUTPUT: '1', JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${sink}` });
-    await expect.poll(() => fetch(`${U}/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
   test.use({ baseURL: U });
 
   test('muted from the start of the recording, restored by stop, tap and Esc', async ({ page }) => {
     const name = uniq('vmute');
-    expect((await page.request.post('/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
+    expect((await page.request.post('/api/workspaces', { headers: { origin: U }, data: { name } })).ok()).toBe(true);
     await open(page, name);
     await page.locator('#core').click({ force: true });
     await page.focus('#dinput');

@@ -8,11 +8,10 @@ import { join, resolve } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-pipeline-resolve-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 const { addWorkspace, pipelineResolve } = await import('../../src/agents/agents.ts');
 
 const spec = (name: string, to: string) => `pipeline: ${name}
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
 goal: {done: all}
 pool: 2
@@ -20,7 +19,7 @@ escalate: {to: ${to}}
 start: a
 steps:
   a:
-    agent: {name: wa, model: haiku, effort: low}
+    agent: {name: wa, role: coder, effort: low}
     workdir: none
     prompt: work {{item.id}}
     on: {verified: done, failed: escalate}
@@ -46,7 +45,7 @@ test('resolve endpoint: escalate.rules route one item to the user and another to
   const w = addWorkspace('resolve-rules');
   const p = w.pipelines;
   const text = `pipeline: routed
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
 goal: {done: all}
 pool: 2
@@ -56,7 +55,7 @@ escalate:
 start: a
 steps:
   a:
-    agent: {name: wa, model: haiku, effort: low}
+    agent: {name: wa, role: coder, effort: low}
     workdir: none
     prompt: work {{item.id}}
     on: {verified: done, failed: escalate}

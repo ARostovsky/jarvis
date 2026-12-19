@@ -18,7 +18,7 @@ pool: 1
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, failed: escalate}
@@ -32,7 +32,7 @@ test.beforeAll(async () => {
   writeRunnersConfig(data, runnerSources);
   writeCollectorConfig(data, join(data, 'collector-sources'));
   server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FORMATS_FILE: formatsFile, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-  await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 });
 test.afterAll(async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; });
 
@@ -41,14 +41,14 @@ const send = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'P
 // Runs one tool as the arbiter through the fake SDK and returns its result text.
 async function call(ws: string, name: string, input: object): Promise<string> {
   const mark = uniq('mk');
-  await send('/say', { ws, text: [tool(name, input), 'result', `say ${mark}`].join('\n') });
+  await send('/api/say', { ws, text: [tool(name, input), 'result', `say ${mark}`].join('\n') });
   const texts = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
   await expect.poll(() => texts().includes(mark)).toBe(true);
   return texts()[texts().indexOf(mark) - 1];
 }
 
 test('an older spec starts with the changes as a warning and a chip, a current one has no chip, a newer one is refused', async ({ page }) => {
-  const name = uniq('fmtspec'), ws = (await (await send('/workspaces', { name })).json()).id as string;
+  const name = uniq('fmtspec'), ws = (await (await send('/api/workspaces', { name })).json()).id as string;
   await open(page, name);
   const old = await call(ws, 'pipeline_start', { spec: specFile('fmtold', spec('fmtold', 1)) });
   expect(old).toContain('warning: pipeline spec is version 1, Jarvis writes 2. Changes since:');
@@ -65,7 +65,7 @@ test('an older spec starts with the changes as a warning and a chip, a current o
   await expect(block(page, 'fmtnew')).toHaveCount(0);
   const started = events(ws).filter((e) => e.type === 'pipeline_started').map((e) => [e.pid, e.specVersion]);
   expect(started).toEqual([['fmtold', 1], ['fmtcur', 2]]);
-  await send('/workspaces/archive', { ws });
+  await send('/api/workspaces/archive', { ws });
 });
 
 test('a runner source with an older manifest is marked in the dialog, keeps its version in the approval record, and still approves', async ({ page }) => {
@@ -76,7 +76,7 @@ test('a runner source with an older manifest is marked in the dialog, keeps its 
   const info = async () => ((await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources as any[]).find((p) => p.name === src);
   await expect.poll(info).toMatchObject({ manifestVersion: 1, outdated: true, status: 'not-approved' });
   expect((await info()).warnings.join('\n')).toContain('manifest: runner manifest is version 1, Jarvis writes 2. Changes since:');
-  const name = uniq('fmtdlg'), ws = (await (await send('/workspaces', { name })).json()).id as string;
+  const name = uniq('fmtdlg'), ws = (await (await send('/api/workspaces', { name })).json()).id as string;
   await open(page, name);
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
@@ -86,9 +86,12 @@ test('a runner source with an older manifest is marked in the dialog, keeps its 
   expect((await send('/api/runner-sources/approve', { name: src, hash: (await info()).hash })).ok).toBe(true);
   expect(JSON.parse(readFileSync(join(data, 'jarvis', 'runner-sources.json'), 'utf8'))[src].manifestVersion).toBe(1);
   expect(await info()).toMatchObject({ status: 'approved', outdated: true });
-  // it keeps running; the Jobs panel says so and the arbiter gets no [runners] message for it
+  // it keeps running; the Jobs panel says so (the runner filter carries an outdated chip for it) and the arbiter gets no [runners] message for it
   await page.keyboard.press('Escape');
   await call(ws, 'watch_runners', { source: src, ids: ['x1'] });
-  await expect(page.locator('#panels section.pn[data-panel="jobs"] .pn-note', { hasText: `${src}: manifest is format version 1, Jarvis writes 2` })).toBeVisible();
+  await expect(page.locator('#panels section.pn[data-panel="jobs"] li.jr', { hasText: 'x1' })).toBeVisible();
+  await page.locator('#panels section.pn[data-panel="jobs"] button.jf').click();
+  await expect(page.locator('.jf-pop button.jf-it', { hasText: src }).locator('.chip', { hasText: 'outdated' })).toBeVisible();
+  await page.keyboard.press('Escape');
   expect(events(ws).filter((e) => e.type === 'routed' && e.from === 'system' && /format version/.test(e.text))).toEqual([]);
 });

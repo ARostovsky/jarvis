@@ -1,5 +1,5 @@
-// The authoring skill holds no field table: it points at templates/pipelines/schema.json (schema 1), and this file keeps
-// schema 1 and the parser in sync. The runtime validator stays the zod schema in pipeline.ts; schema 1 only describes it.
+// The authoring skill holds no field table: it points at templates/pipelines/schema.json, and this file keeps
+// the schema and the parser in sync. The runtime validator stays the zod schema in pipeline.ts; the JSON schema only describes it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,9 +12,9 @@ const SKILL = readFileSync(new URL('../../templates/pipelines/SKILL.md', import.
 const SCHEMA = JSON.parse(readFileSync(new URL('../../templates/pipelines/schema.json', import.meta.url), 'utf8'));
 const EXAMPLES = ['tickets.yaml', 'benchmark-loop.yaml', 'module-migration.yaml'].map((n) => new URL(`../../templates/pipelines/${n}`, import.meta.url));
 
-// Schema 1 and the parser list the same keys; both lists stay empty.
+// The schema and the parser list the same keys; both lists stay empty.
 const NOT_IN_PARSER_YET: string[] = [];
-const GONE_FROM_SCHEMA_1: string[] = [];
+const GONE_FROM_SCHEMA: string[] = [];
 
 // Every property path of schema 1, in the dotted form of specFields(): nested keys after a dot, array members as [], and
 // the two records as steps.<step> and checks.<check>.
@@ -33,23 +33,23 @@ function schemaFields(schema: Record<string, any>): string[] {
   return [...out];
 }
 
-// What differs between schema 1 and the parser's keys, in each direction.
+// What differs between the schema and the parser's keys, in each direction.
 const drift = (schema: Record<string, any> = SCHEMA) => {
   const parser = [...specFields()].sort();
   return { onlySchema: schemaFields(schema).sort().filter((f) => !parser.includes(f)), onlyParser: parser.filter((f) => !schemaFields(schema).includes(f)) };
 };
 
-test('schema 1 lists exactly the keys the parser accepts, in both directions', () => {
-  assert.deepEqual(drift(), { onlySchema: [...NOT_IN_PARSER_YET].sort(), onlyParser: [...GONE_FROM_SCHEMA_1] });
+test('the schema lists exactly the keys the parser accepts, in both directions', () => {
+  assert.deepEqual(drift(), { onlySchema: [...NOT_IN_PARSER_YET].sort(), onlyParser: [...GONE_FROM_SCHEMA].sort() });
   assert.equal(new Set(schemaFields(SCHEMA)).size, schemaFields(SCHEMA).length, 'no field listed twice');
 });
 
 test('the drift check fails for a field the schema has and the parser rejects', () => {
   const withExtra = structuredClone(SCHEMA);
   withExtra.properties.parallelism = { title: 'parallelism', description: 'not a real field', 'x-allowed': 'a whole number', type: 'integer' };
-  assert.deepEqual(drift(withExtra), { onlySchema: [...NOT_IN_PARSER_YET, 'parallelism'].sort(), onlyParser: [...GONE_FROM_SCHEMA_1] });
-  // and the parser really rejects such a key, so the case above is a real mistake in schema 1
-  assert.throws(() => parse('pipeline: t\nversion: 1\nparallelism: 2\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: p}}\n'), /Unrecognized key: "parallelism"/);
+  assert.deepEqual(drift(withExtra), { onlySchema: [...NOT_IN_PARSER_YET, 'parallelism'].sort(), onlyParser: [...GONE_FROM_SCHEMA].sort() });
+  // and the parser really rejects such a key, so the case above is a real mistake in the schema
+  assert.throws(() => parse('pipeline: t\nversion: 2\nparallelism: 2\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: p}}\n'), /Unrecognized key: "parallelism"/);
 });
 
 test('every schema property has a non-empty title, description and x-allowed', () => {
@@ -65,7 +65,7 @@ test('every schema property has a non-empty title, description and x-allowed', (
   assert.ok(seen.length > 50, `covered ${seen.length} properties`);
 });
 
-test('every example yaml passes jarvis pipeline-check and validates against schema 1', () => {
+test('every example yaml passes jarvis pipeline-check and validates against the schema', () => {
   const validator = z.fromJSONSchema(SCHEMA as never);
   assert.ok(EXAMPLES.length >= 3);
   for (const f of EXAMPLES) {

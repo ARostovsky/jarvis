@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from '@playwright/test';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CONFIG_HOME, DATA_HOME, ORIGIN, RUNNER_SOURCES_DIR } from '../playwright.config.ts';
@@ -37,10 +37,10 @@ export const patch = (page: Page, path: string, data: object) =>
 export const events = (ws: string): any[] => readFileSync(join(DATA, 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
 
 // Lines of a script for the fake SDK (e2e/fake-sdk.ts), sent to the arbiter.
-export const say = (page: Page, ws: string, ...lines: string[]) => post(page, '/say', { ws, text: lines.join('\n') });
+export const say = (page: Page, ws: string, ...lines: string[]) => post(page, '/api/say', { ws, text: lines.join('\n') });
 
 export async function createWs(page: Page, name: string, extra: object = {}): Promise<string> {
-  const r = await post(page, '/workspaces', { name, ...extra });
+  const r = await post(page, '/api/workspaces', { name, ...extra });
   expect(r.ok()).toBe(true);
   return (await r.json()).id;
 }
@@ -65,10 +65,10 @@ export async function open(page: Page, name: string) {
 
 // The SDK is never started: a second selectable agent is written into an archived log, which restore replays.
 export async function addFakeAgent(page: Page, ws: string, agentId: string) {
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const agent = { id: agentId, name: agentId, task: '', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), JSON.stringify({ type: 'spawned', at: Date.now(), agent }) + '\n');
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
 }
 
 // A copy of e2e/fake-runner-source under a unique name, placed in the runner sources folder. `manifest` overrides fields of manifest.json (e.g. slow_fields, notify).
@@ -111,6 +111,17 @@ export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOUR
   return { name, dir, data, set, mode, info, approve };
 }
 // The Metrics panel layout of a workspace: metrics-ui.json in its data folder, read from the server (the client PATCHes it debounced, so poll after a UI action).
+// Writes $XDG_CONFIG_HOME/jarvis/connections.json (the config home of the server under test) in the format of
+// src/agents/connections.schema.json, mode 0600 like the store keeps it. Replaces the whole file; never the real ~/.config.
+export function writeConnections(connections: object[], extra: { claudePath?: string } = {}) {
+  const dir = join(CONFIG_HOME, 'jarvis');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'connections.json');
+  writeFileSync(file, JSON.stringify({ version: 1, connections, ...extra }, null, 2));
+  chmodSync(file, 0o600);
+  return file;
+}
+
 export const metricsUiFile = (ws: string) => join(DATA, 'workspaces', ws, 'metrics-ui.json');
 export const metricsUiOf = (ws: string) => JSON.parse(readFileSync(metricsUiFile(ws), 'utf8'));
 // Switches the Metrics panel on (and the group headers with `opts.groups`) in the workspace's server-side layout, before the page loads it.
@@ -141,7 +152,7 @@ export const metricsBlock = (page: Page) => page.locator('#panels section.pn[dat
 export const metricCard = (page: Page, source: string) => metricsBlock(page).locator(`.ms[data-src="${source}"]`);
 
 // Rows of the jobs panel as the server holds them.
-export const panelsOf = async (page: Page, ws: string): Promise<any[]> => (await page.request.get(`/panels?ws=${ws}`)).json();
+export const panelsOf = async (page: Page, ws: string): Promise<any[]> => (await page.request.get(`/api/panels?ws=${ws}`)).json();
 export const jobRows = async (page: Page, ws: string): Promise<any[]> => (await panelsOf(page, ws)).find((p) => p.panelId === 'jobs')?.data.rows ?? [];
 
 // Tool call through the fake SDK; resolves with the text of the tool result (the arbiter says it with `result`).
@@ -166,13 +177,13 @@ export const watchRunners = (page: Page, ws: string, source: string, ids: string
 
 // Opens the Workspace setup dialog of a workspace by id, on one of its tabs (runners | collectors | metrics | ceiling).
 export const openSetup = (page: Page, ws: string, tab = 'runners') => page.evaluate(async ([id, t]) => {
-  const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+  const w = (await (await fetch('/api/workspaces')).json()).workspaces.find((x: any) => x.id === id);
   (window as any).openWsSetup(w, t);
 }, [ws, tab]);
 
 // Workspaces with watched jobs keep polling and their badges keep changing, which would shift the tabs of later specs on the same server: archive them after each test.
 const polling: string[] = [];
-export const archivePolling = async (page: Page) => { for (const ws of polling.splice(0)) await post(page, '/workspaces/archive', { ws }); };
+export const archivePolling = async (page: Page) => { for (const ws of polling.splice(0)) await post(page, '/api/workspaces/archive', { ws }); };
 
 // A workspace with an approved fake runner source, opened on the arbiter.
 export async function jobsWorkspace(page: Page, manifest: object = {}, extra: object = {}, sourceName?: string) {

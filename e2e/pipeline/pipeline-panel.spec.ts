@@ -8,14 +8,14 @@ const colsState = (page: Page, ws: string, id: string) => page.evaluate((k) => J
 const chips = (page: Page, pid: string) => block(page, pid).locator('.pn-sum .chip');
 
 const counter = (source: string) => `pipeline: cnt
-version: 1
+version: 2
 source: {kind: counter, title: "Build {{n}}"}
 goal: {done: 4}
 pool: 2
 start: go
 steps:
   go:
-    agent: {name: starter}
+    agent: {name: starter, role: coder}
     workdir: none
     prompt: say started {{item.id}}
     on: {verified: wait, failed: escalate}
@@ -166,14 +166,14 @@ test('the run label beside the run id: shown from the source, hidden when empty 
   const src = await jobsWorkspace(page), { ws } = src;
   const call = caller(page, ws);
   const spec = `pipeline: lab
-version: 1
+version: 2
 source: {kind: list, items: [{id: T-1, title: "T-1: Fix it", link: "https://tracker.test/T-1"}, {id: T-2, title: Second}, {id: T-3, title: Third}, {id: T-4, title: Fourth}, {id: PROJ-12, title: "PROJ-12: Fix it", link: "https://tracker.test/PROJ-12"}]}
 goal: {done: 5}
 pool: 5
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: w, partial: a, failed: escalate}
@@ -224,7 +224,7 @@ test('a pipeline without items says it is idle, and a workspace without pipeline
   await watchRunners(page, ws, src.name, ['only']);
   expect((await panelsOf(page, ws)).filter((p) => p.kind === 'pipeline')).toEqual([]);
   expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['only']);
-  const spec = `pipeline: lazy\nversion: 1\nsource: {kind: agent, prompt: find one}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: w}\n    workdir: none\n    prompt: say hi\n    on: {verified: done}\n`;
+  const spec = `pipeline: lazy\nversion: 2\nsource: {kind: agent, prompt: find one}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: w, role: coder}\n    workdir: none\n    prompt: say hi\n    on: {verified: done}\n`;
   expect(await call('pipeline_start', { spec: specFile('lazy', spec) })).toContain('started lazy');
   await expect(block(page, 'lazy').locator('.pn-empty')).toHaveText('No items yet. Pipeline is idle.');
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
@@ -717,7 +717,7 @@ test('the Jobs panel keeps every column by default', async ({ page }) => {
 // The shared pipeline table (phase 10): fixed widths with sideways scroll, nothing sticky, no overprint, one DECIDE per escalated row.
 const USER_TIX = TIX
   .replace('pool: 4', 'pool: 2')
-  .replace('version: 1', 'version: 1\nescalate: {to: user}');
+  .replace('version: 2', 'version: 2\nescalate: {to: user}');
 
 test('the pipeline table: no queue line in the zone, at panel 700 the Title keeps its 240px and the zone scrolls sideways with nothing sticky, no cell paints over its neighbour, and a user-routed escalation gets one DECIDE button in its row', async ({ page }) => {
   await showAllColumns(page);

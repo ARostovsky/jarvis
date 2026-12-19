@@ -1,11 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-<<<<<<< /tmp/xm.ours
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
-=======
 import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, resolveRoleSpec, heldSlots, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
->>>>>>> /tmp/xm.theirs
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
@@ -23,7 +19,7 @@ steps:
     on: {verified: done}
 `;
 const spec = (head = 'source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 2', steps = STEPS) =>
-  `pipeline: t\nversion: 1\n${head}\n${steps}`;
+  `pipeline: t\nversion: 2\n${head}\n${steps}`;
 const errs = (text: string) => { try { parse(text); } catch (e) { assert.ok(e instanceof PipelineSpecError); return e.errors.join('\n'); } assert.fail('parse accepted the spec'); };
 
 // Drives a pipeline: every returned event goes through apply() and is kept, so tests can compare with reduce().
@@ -148,7 +144,7 @@ test('validation: the start step cannot be a watch step', () => {
 });
 
 test('validation: branch template needs hatari/ and {{item.slug}} and allows nothing else odd', () => {
-  const withBranch = (b: string) => spec().replace('version: 1', `version: 1\nbranch: ${JSON.stringify(b)}`);
+  const withBranch = (b: string) => spec().replace('version: 2', `version: 2\nbranch: ${JSON.stringify(b)}`);
   assert.match(errs(withBranch('jarvis/{{item.slug}}')), /branch: must start with hatari\//);
   assert.match(errs(withBranch('-x/{{item.slug}}')), /branch: must not start with -/);
   assert.match(errs(withBranch('hatari/fixed')), /branch: must contain \{\{item\.slug\}\}/);
@@ -164,12 +160,31 @@ test('validation: done all with a counter source', () => {
   assert.equal(parse(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 1')).goal.done, 3);
 });
 
-test('validation: an agent model or effort that does not exist is an error, not a default', () => {
+test('validation: a step agent names a squad role; an unknown key, a bad role id, a missing role and a bad effort are errors, not defaults', () => {
   const agent = (a: string) => spec(undefined, STEPS.replace('prompt: do a', `agent: ${a}\n    prompt: do a`));
-  assert.match(errs(agent('{name: x, model: gpt}')), /steps\.a\.agent\.model: /);
-  assert.match(errs(agent('{name: x, effort: huge}')), /steps\.a\.agent\.effort: /);
-  assert.match(errs(spec('source: {kind: agent, agent: {name: i, model: nope}, prompt: p}\ngoal: {done: all}\npool: 1')), /source\.agent\.model: /);
-  for (const model of ['haiku', 'sonnet', 'opus']) for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) assert.ok(parse(agent(`{name: x, model: ${model}, effort: ${effort}}`)));
+  assert.match(errs(agent('{name: x, model: sonnet}')), /steps\.a\.agent: Unrecognized key: "model"/);
+  assert.match(errs(agent('{name: x}')), /steps\.a\.agent\.role: /);
+  assert.match(errs(agent('{name: x, role: "Bad Role"}')), /steps\.a\.agent\.role: must be a role id/);
+  assert.match(errs(agent('{name: x, role: coder, effort: xhigh}')), /steps\.a\.agent\.effort: /);
+  assert.match(errs(agent('{name: x, role: coder, effort: huge}')), /steps\.a\.agent\.effort: /);
+  assert.match(errs(spec('source: {kind: agent, agent: {name: i, model: nope}, prompt: p}\ngoal: {done: all}\npool: 1')), /source\.agent: Unrecognized key: "model"/);
+  assert.match(errs(spec('source: {kind: agent, agent: {name: i}, prompt: p}\ngoal: {done: all}\npool: 1')), /source\.agent\.role: /);
+  for (const effort of ['low', 'medium', 'high']) assert.ok(parse(agent(`{name: x, role: coder, effort: ${effort}}`)));
+  assert.ok(parse(agent('{name: x, role: vision}')));
+});
+
+// ---- squad roles ----
+
+test('resolveRoleSpec: the resolver turns a role id into connection, model and effort; a step effort overrides the role\'s', () => {
+  const squad: Record<string, { connection?: string; model: string; effort: 'low' | 'medium' | 'high' }> = {
+    searcher: { model: 'gpt-5-mini', effort: 'low' },
+    coder: { connection: 'gateway', model: 'qwen2.5-72b', effort: 'high' },
+  };
+  assert.deepEqual(resolveRoleSpec({ name: 'worker', role: 'coder' }, (r) => squad[r]), { ok: true, spec: { name: 'worker', role: 'coder', connection: 'gateway', model: 'qwen2.5-72b', effort: 'high' } });
+  assert.deepEqual(resolveRoleSpec({ name: 'worker', role: 'searcher', effort: 'medium' }, (r) => squad[r]), { ok: true, spec: { name: 'worker', role: 'searcher', model: 'gpt-5-mini', effort: 'medium' } }); // the step effort wins
+  assert.deepEqual(resolveRoleSpec({ name: 'worker' }, (r) => squad[r]), { ok: true, spec: { name: 'worker' } }); // no role: the workspace default
+  const bad = resolveRoleSpec({ name: 'worker', role: 'nope' }, (r) => squad[r]);
+  assert.ok(!bad.ok && /unknown role "nope"/.test(bad.error));
 });
 
 test('validation: caps (steps, prompt, pool, description) and list source shape', () => {
@@ -185,7 +200,7 @@ test('validation: caps (steps, prompt, pool, description) and list source shape'
   } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
   assert.equal(maxPool(), 50);
   assert.match(errs(spec().replace('pool: 2', 'pool: 0')), /pool/);
-  assert.match(errs(spec().replace('version: 1', `version: 1\ndescription: ${'d'.repeat(201)}`)), /description/);
+  assert.match(errs(spec().replace('version: 2', `version: 2\ndescription: ${'d'.repeat(201)}`)), /description/);
   assert.match(errs(spec('source: {kind: list}\ngoal: {done: all}\npool: 1')), /exactly one of items or file/);
   assert.match(errs(spec().replace('pipeline: t', 'pipeline: Bad_Name')), /pipeline:/);
 });
@@ -537,6 +552,17 @@ test('a jump over both thresholds in one move gives the 100% escalation only', (
   assert.ok(r.ok && r.notices.length === 0 && r.escalations.length === 1);
 });
 
+test('budget: unpriced step models cost $0 and never trip the budget', () => {
+  // The costOf injection carries the computed cost of 3.7: a priced model from its token prices, the built-in
+  // Anthropic login from the SDK's total_cost_usd, an unpriced gateway model $0. The tests above accrue the
+  // first two; this one runs a pipeline of unpriced models, which can never cross the limit.
+  const p = drive(sigSpec('budget_usd: 10'));
+  for (const item of ['t-1', 't-2', 't-3', 't-4', 't-5']) { p.move({ item, verdict: 'verified', costUsd: 0 }); p.move({ item, verdict: 'verified', costUsd: 0 }); }
+  assert.equal(p.st.spendUsd, 0);
+  assert.equal(p.st.counts.done, 5);
+  assert.equal(p.st.status, 'running');
+});
+
 test('a resolve cannot push done + in progress past the goal: no goal stop with an agent still running', () => {
   const p = drive(sigSpec().replace('done: 50', 'done: 2').replace('pool: 5', 'pool: 2'));
   p.move({ item: 't-1', verdict: 'failed' }); // t-1 escalates, t-3 takes the slot
@@ -632,7 +658,7 @@ test('a duplicate item id is refused', () => {
 });
 
 test('addItem checks pipeline status, pool and goal like refill does', () => {
-  const a = parse(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: 2}\npool: 3\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  const a = parse(`pipeline: t\nversion: 2\nsource: {kind: agent, prompt: p}\ngoal: {done: 2}\npool: 3\nstart: a\nsteps: {a: {prompt: x}}\n`);
   const p = drive('', { spec: a });
   assert.ok(addItem(p.st, { id: 'x1', title: 'x' }, 1).ok);
   p.emit([{ type: 'pipeline_item_added', pid: 't', item: { id: 'x1', title: 'x' }, branch: 'b1', at: 1 }, { type: 'pipeline_item_added', pid: 't', item: { id: 'x2', title: 'x' }, branch: 'b2', at: 2 }]);
@@ -651,7 +677,7 @@ test('validation: duplicate ids in a list, on_exhausted done, odd paths and base
   assert.match(errs(spec(items('a', 'b', 'a'))), /source\.items\.2\.id: duplicate id "a"/);
   assert.match(errs(spec(undefined, STEPS.replace('on: {verified: done}', 'on: {verified: done}\n    on_exhausted: done'))), /steps\.b\.on_exhausted: done is not allowed/);
   for (const ok of ['skip', 'escalate', 'a']) assert.ok(parse(spec(undefined, STEPS.replace('on: {verified: done}', `on: {verified: done}\n    on_exhausted: ${ok}`))));
-  const top = (line: string) => spec().replace('version: 1', `version: 1\n${line}`);
+  const top = (line: string) => spec().replace('version: 2', `version: 2\n${line}`);
   for (const bad of ['reports_dir: relative/dir', 'reports_dir: "/tmp/a b"', 'reports_dir: "/tmp/$(x)"', 'reports_dir: /tmp/../etc']) assert.match(errs(top(bad)), /reports_dir/, bad);
   assert.equal(parse(top('reports_dir: /home/u/notes/reports_1.x-y')).reports_dir, '/home/u/notes/reports_1.x-y');
   for (const bad of ['base: -rf', 'base: "a b"', 'base: "a;b"', 'base: a..b', 'base: main.lock', 'base: ".hidden"']) assert.match(errs(top(bad)), /base/, bad);
@@ -746,7 +772,7 @@ test('renderStatus golden text: progress line and rows', () => {
 });
 
 test('launchPlan: a serial start step queues items and dispatches the head; the status names it and lists the line', () => {
-  const p = drive(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: wa, serial: true}\n    prompt: do a')));
+  const p = drive(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: wa, role: coder, serial: true}\n    prompt: do a')));
   assert.deepEqual(launchPlan(p.st), [{ kind: 'dispatch', item: 'i1', step: 'a', agent: true }]);
   assert.match(renderStatus(p.st), /waiting, in start order:\n1\. in line for step a: i1\n2\. in line for step a: i2\n3\. source: i3\nnext to start now: i1 \(step a\); 1 new agent$/);
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
@@ -766,7 +792,7 @@ test('renderStatus caps rows and shows the item link when there is no report', (
 });
 
 test('renderStatus with as many active items as the row cap shows no finished row', () => {
-  const p = drive(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 20\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  const p = drive(`pipeline: t\nversion: 2\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 20\nstart: a\nsteps: {a: {prompt: x}}\n`);
   for (let i = 0; i < 28; i++) p.emit([{ type: 'pipeline_item_added', pid: 't', item: { id: `x${i}`, title: `x${i}` }, branch: `b${i}`, at: i }]);
   for (let i = 0; i < 3; i++) p.emit([{ type: 'pipeline_moved', pid: 't', item: `x${i}`, from: 'a', to: 'done', verdict: 'verified', attempt: 1, at: 50 + i }]);
   assert.equal(p.st.counts.inFlight, 25);
@@ -777,7 +803,7 @@ test('renderStatus with as many active items as the row cap shows no finished ro
 });
 
 const PING = (goal: string, pool = 1, source = 'source: {kind: counter}') =>
-  `pipeline: t\nversion: 1\n${source}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n`;
+  `pipeline: t\nversion: 2\n${source}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps:\n  a: {prompt: x, on: {verified: b}, max_attempts: 20}\n  b: {prompt: y, on: {verified: a}, max_attempts: 20}\n`;
 
 test('a runaway loop stops at the spawn cap (goal x 8), escalates the item and pauses the pipeline', () => {
   const p = drive(PING('1'));
@@ -811,7 +837,7 @@ test('the spawn cap for done: all is 20 per listed item; refill never adds an it
   assert.equal(p.st.items.i0.state, 'escalated');
   const q = drive(PING('all', 1, list(3)));
   assert.equal(spawnLimit(q.st), 60);
-  const agent = parse(`pipeline: t\nversion: 1\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 1\nstart: a\nsteps: {a: {prompt: x}}\n`);
+  const agent = parse(`pipeline: t\nversion: 2\nsource: {kind: agent, prompt: p}\ngoal: {done: all}\npool: 1\nstart: a\nsteps: {a: {prompt: x}}\n`);
   assert.equal(spawnLimit({ spec: agent } as PipelineState), 400);
 });
 
@@ -854,7 +880,7 @@ test('stalled(): items in flight and no done for 6 hours; any done moves the mar
 
 // A spec with known line numbers: line 1 is `pipeline`, the steps start at line 8.
 const LINED = `pipeline: t
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}]}
 goal: {done: all}
 pool: 2
@@ -887,7 +913,7 @@ test('parse positions: a YAML syntax error and every kind of schema error carry 
 });
 
 // ---- agent and counter sources ----
-const AGENT = (goal = 'all', pool = 2) => `pipeline: t\nversion: 1\nsource: {kind: agent, prompt: "next, not {{seen}}"}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps: {a: {prompt: x}}\n`;
+const AGENT = (goal = 'all', pool = 2) => `pipeline: t\nversion: 2\nsource: {kind: agent, prompt: "next, not {{seen}}"}\ngoal: {done: ${goal}}\npool: ${pool}\nstart: a\nsteps: {a: {prompt: x}}\n`;
 // An intake agent starts when refill asks for it; the caller records it with a pipeline_source event.
 function intakeDrive(goal = 'all', pool = 2) {
   const p = drive(AGENT(goal, pool));
@@ -1226,7 +1252,7 @@ test('panelViews: a title that starts with the item id shows the id once, as the
 const REUSE_SPEC = (reuse: string) => spec(undefined, `start: a
 steps:
   a:
-    agent: {name: wa${reuse}}
+    agent: {name: wa, role: coder${reuse}}
     workdir: none
     prompt: do a
     on: {verified: b, failed: escalate}
@@ -1243,8 +1269,8 @@ test('reuse: the schema takes true or limits, and rejects other keys and values'
   assert.deepEqual(reuseOf(parse(REUSE_SPEC(', reuse: true')).steps.a), { items: 5, tokens: 80000 });
   assert.deepEqual(reuseOf(parse(REUSE_SPEC(', reuse: {items: 3, usd: 2.5}')).steps.a), { items: 3, tokens: 80000, usd: 2.5 });
   assert.equal(reuseOf(parse(REUSE_SPEC('')).steps.a), undefined);
-  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, reuse: {foo: 1}}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
-  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, reuse: false}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, role: coder, reuse: {foo: 1}}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
+  assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'agent: {name: x, role: coder, reuse: false}\n    prompt: do a'))), /steps\.a\.agent\.reuse/);
   assert.ok(specFields().includes('steps.<step>.agent.reuse.tokens'));
 });
 
@@ -1370,7 +1396,7 @@ test('items by id: a line re-added after the cursor passed is started once; star
 // ---- Serial step ----
 const list = (n: number, extra = '') => `source: {kind: list, items: [${Array.from({ length: n }, (_, i) => `{id: i${i + 1}, title: T${i + 1}}`).join(', ')}]}\ngoal: {done: all}\npool: ${n}${extra}`;
 // a: serial; b: a plain agent step after it. `a` options and `b` options are appended inside each step.
-const serialSteps = (a = 'max_attempts: 1\n    on: {verified: b}', b = 'on: {verified: done}') => `start: a\nsteps:\n  a:\n    agent: {name: w, serial: true, reuse: true}\n    workdir: none\n    prompt: do a\n    ${a}\n  b:\n    prompt: do b\n    ${b}\n`;
+const serialSteps = (a = 'max_attempts: 1\n    on: {verified: b}', b = 'on: {verified: done}') => `start: a\nsteps:\n  a:\n    agent: {name: w, role: coder, serial: true, reuse: true}\n    workdir: none\n    prompt: do a\n    ${a}\n  b:\n    prompt: do b\n    ${b}\n`;
 const ag = (id: string) => `ag-${id}`;
 // Gives every planned head an agent, as the server does after a move.
 function dispatchAll(p: ReturnType<typeof drive>) { const plan = dispatchPlan(p.st); p.emit(plan.map((x) => ({ type: 'pipeline_dispatched' as const, pid: 't', item: x.item, step: x.step, agent: ag(x.item), at: 9000 }))); return plan; }
@@ -1390,7 +1416,7 @@ test('serial: an agent-less add or move into a serial step queues without counti
   const p = drive(spec(list(3), serialSteps()));
   assert.equal(p.st.spawned, 0);
   assert.deepEqual(Object.values(p.st.items).map((i) => [queued(p.st, i), i.entered]), [[true, 1], [true, 2], [true, 3]]);
-  const x = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, serial: true}, prompt: q, on: {verified: done}}\n'));
+  const x = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, role: coder, serial: true}, prompt: q, on: {verified: done}}\n'));
   assert.equal(x.st.spawned, 2, 'the plain start step counts its entries');
   x.move({ item: 'i1', verdict: 'verified' });
   const i1 = x.st.items.i1;
@@ -1539,7 +1565,7 @@ test('serial: a verdict or retry on a queued item is refused', () => {
 });
 
 test('serial: a move from another step into a serial step queues without the spawn cap', () => {
-  const p = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, serial: true}, prompt: q, on: {verified: done}}\n'));
+  const p = drive(spec(list(2), 'start: x\nsteps:\n  x: {prompt: p, on: {verified: a}}\n  a: {agent: {name: w, role: coder, serial: true}, prompt: q, on: {verified: done}}\n'));
   p.st.spawned = 1000;
   const r = p.move({ item: 'i1', verdict: 'verified' });
   assert.ok(r.ok && r.to === 'a' && r.escalations.length === 0 && p.st.status === 'running');
@@ -1784,18 +1810,17 @@ test('panelViews checks: columns in spec order and per-item checks only for item
 
 // ---- format version ----
 import { withFormats, TABLE2 } from './../formats-env.ts';
-const bare = (v: string) => spec().replace('version: 1\n', v);
+const bare = (v: string) => spec().replace('version: 2\n', v);
 
-test('spec version: a missing field reads as 1; a bad value is refused; version 1 stays valid today', () => {
-  assert.equal(parse(bare('')).version, 1);
-  assert.equal(parse(spec()).version, 1);
+test('spec version: a bad value is refused; version 2 is current', () => {
+  assert.equal(parse(spec()).version, 2);
   assert.match(errs(bare('version: "x"\n')), /^2:1: version: version must be a positive integer \(got "x"\)$/);
   assert.match(errs(bare('version: 1.5\n')), /positive integer/);
 });
 
 test('spec version: a newer one is refused with that error alone, an older readable one parses, an unsupported one is refused with the changes', () => {
-  const out = errs(bare('version: 2\nbogus: 1\n'));
-  assert.match(out, /^2:1: version: pipeline spec is version 2, this Jarvis knows up to 1: update Jarvis/);
+  const out = errs(bare('version: 3\nbogus: 1\n'));
+  assert.match(out, /^2:1: version: pipeline spec is version 3, this Jarvis knows up to 2: update Jarvis/);
   assert.doesNotMatch(out, /bogus|unrecognized/); // before any other validation
   withFormats(TABLE2, () => {
     assert.equal(parse(bare('version: 1\n')).version, 1);
@@ -1809,6 +1834,15 @@ test('spec version: a newer one is refused with that error alone, an older reada
     assert.match(e, /- set the version to 2/);
     assert.match(errs(bare('')), /no version field: read as 1/);
   });
+});
+
+test('spec version: version 1 is refused with the changelog of the real table', () => {
+  const e = errs(bare('version: 1\n'));
+  assert.match(e, /^2:1: version: Jarvis no longer reads pipeline spec version 1; it writes 2\. Changes since:/);
+  assert.match(e, /version 2: step agents and intake agents name a squad role instead of a model/);
+  assert.match(e, /- replace `model` under every step agent and the intake agent with `role`/);
+  assert.match(e, /- keep `effort` at low, medium or high/);
+  assert.match(errs(bare('')), /no version field: read as 1; add `version: 1` before migrating/);
 });
 
 test('started-with version: a reload keeps it, an old log line without specVersion reads spec.version, a re-fold keeps it, the panel shows it only when older', () => {
@@ -1827,6 +1861,6 @@ test('started-with version: a reload keeps it, an old log line without specVersi
     const ended = reduce([started, { type: 'pipeline_stopped', pid: 't', reason: 'user', at: 3 }]);
     assert.deepEqual(panelViews([ended])[0].data.specVersion, { started: 1, current: 2 }); // an ended run keeps it
   });
-  assert.equal(panelViews([reduce([started])])[0].data.specVersion, undefined); // current: no mark
-  assert.doesNotMatch(renderStatus(reduce([started])), /outdated/);
+  assert.equal(panelViews([reduce([{ ...started, specVersion: 2 }])])[0].data.specVersion, undefined); // current: no mark
+  assert.doesNotMatch(renderStatus(reduce([{ ...started, specVersion: 2 }])), /outdated/);
 });

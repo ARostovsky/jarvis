@@ -15,14 +15,14 @@ const { createPipelines } = await import('../../src/pipeline/pipeline-wiring.ts'
 
 const file = join(tmp, 'data', 'jarvis', 'pipeline-settings.json');
 const SPEC = `pipeline: demo
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}]}
 goal: {done: all}
 pool: 1
 start: a
 steps:
   a:
-    agent: {name: wa}
+    agent: {name: wa, role: coder}
     workdir: none
     prompt: work {{item.id}}
     on: {verified: done, failed: escalate}

@@ -4,14 +4,14 @@ What the server checks on its own around an agent's work. Internals: [ARCHITECTU
 
 ## Session limits
 
-Every coding-agent session (not Jarvis itself, not probes) gets two hard limits from the SDK:
+Every coding-agent session (not Jarvis itself, not probes) gets two limits from the `limits` block of its squad in `squads.json` ([CONNECTIONS.md](CONNECTIONS.md)):
 
-| Variable | Default | Meaning |
+| Squad field | Default | Meaning |
 |---|---|---|
-| `JARVIS_AGENT_MAX_TURNS` | `1000` | Most turns before the query stops (the SDK's `maxTurns`; a turn is a user message and the assistant response) |
-| `JARVIS_AGENT_MAX_BUDGET_USD` | `50` | Most spend of one session |
+| `limits.maxTurns` | `1000` | Most turns before the query stops (the SDK's `maxTurns`; a turn is a user message and the assistant response) |
+| `limits.maxBudgetUsd` | `50` | Session spend guard, not the squad ceiling |
 
-`0` switches a limit off. The turn ends with an error and the report to Jarvis names the limit and its variable. The budget counts per session (one SDK query): once it is hit, every later turn stops at once, so restart the agent to reset it.
+A squad without a `limits` block uses the defaults. The turn limit goes to the SDK as set: a turn that hits it ends with an error and the report to Jarvis names the limit. The budget is a graceful stop: at 80% of it the server injects one wrap-up notice into the agent's next turn (commit, report, stop itself); at 100% the session stops at a turn boundary, granting exactly one wrap-up turn per session. The SDK's own `maxBudgetUsd`, set 50% above the squad limit, stays as a backstop, so a single huge turn that jumps past both still ends the session mid-turn; a connection model entry without real pricing (no `pricing` block, or all rates 0) runs without the SDK backstop, since the SDK prices it from its own table and would kill a session jarvis counts as $0. The built-in Anthropic login always keeps the backstop. The budget counts per session (one SDK query, restart the agent to reset it) and only priced turns accrue: models without prices and the built-in Anthropic login's `total_cost_usd` follow the same accounting as the tab totals ([CONNECTIONS.md](CONNECTIONS.md#cost)).
 
 ## Verdict
 

@@ -1,28 +1,64 @@
-// Connections: how agents reach an LLM. Built-in "Anthropic login" (no connection) or a gateway (LiteLLM and similar) with a base URL, key and model aliases.
-// Stored in $XDG_CONFIG_HOME/jarvis/connections.json (mode 0600), read at every call, never cached. The API key never leaves this module except in the env of a session and the test request.
+// Connections: how agents reach an LLM. Built-in "Anthropic login" (no connection) or a gateway (LiteLLM and similar)
+// with a base URL, a key and the list of models it serves. Stored in $XDG_CONFIG_HOME/jarvis/connections.json
+// (mode 0600, secrets belong to config, not data), read at every call, never cached.
+// The API key never leaves this module except in the env of a session and the test request.
 // Pure Node: no SDK and no import of agents.ts.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { connectionsProblems } from './connections-config.ts';
 
-export type Connection = { id: string; name: string; baseUrl: string; apiKey: string; modelHaiku: string; modelSonnet: string; modelOpus: string };
-export type Store = { default: string | null; connections: Connection[] };
-export type PublicConnection = Omit<Connection, 'apiKey'> & { hasKey: boolean; keyTail?: string; isDefault: boolean };
+export type Efforts = 'low' | 'medium' | 'high';
+export type EffortMap = Partial<Record<Efforts, string>>;
+export type Harness = 'claude-code' | 'pi' | 'junie' | 'codex';
+export type ModelEntry = {
+  id: string; // the model name exactly as the gateway knows it; passed to options.model as-is
+  capabilities: { vision: boolean };
+  contextWindow?: number; // tokens; without it the session-reported window is used
+  reset?: { softPercent?: number; hardPercent?: number }; // percents of the context window, defaults 50 and 75, soft below hard
+  pricing?: { inputUsdPerMtok?: number; outputUsdPerMtok?: number; cacheReadUsdPerMtok?: number }; // absent = cost $0
+};
+export type Connection = { id: string; name: string; baseUrl: string; apiKey: string; harness: Harness; models: ModelEntry[]; effortMap?: EffortMap };
+export type Store = { version: 1; claudePath?: string; connections: Connection[] };
+export type PublicConnection = Omit<Connection, 'apiKey'> & { hasKey: boolean; keyTail?: string };
 export type ConnectionInput = Partial<Omit<Connection, 'id'>>;
+
+// Adding a real harness later = flip the table and add an adapter, no schema change. Stubs are refused at save.
+export const HARNESS: Record<Harness, { label: string; available: boolean }> = {
+  'claude-code': { label: 'Claude Code', available: true },
+  pi: { label: 'Pi', available: false },
+  junie: { label: 'Junie', available: false },
+  codex: { label: 'Codex', available: false },
+};
 
 export const connectionsFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'jarvis', 'connections.json');
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const effortMapOf = (v: unknown): EffortMap | undefined =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => ['low', 'medium', 'high'].includes(k) && str(x))
+    ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, str(x)])) as EffortMap
+    : undefined;
+const modelsOf = (v: unknown): ModelEntry[] =>
+  (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
+    id: str(m.id), capabilities: { vision: !!m?.capabilities?.vision },
+    ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
+    ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
+    ...(m.pricing && typeof m.pricing === 'object' ? { pricing: { ...(typeof m.pricing.inputUsdPerMtok === 'number' ? { inputUsdPerMtok: m.pricing.inputUsdPerMtok } : {}), ...(typeof m.pricing.outputUsdPerMtok === 'number' ? { outputUsdPerMtok: m.pricing.outputUsdPerMtok } : {}), ...(typeof m.pricing.cacheReadUsdPerMtok === 'number' ? { cacheReadUsdPerMtok: m.pricing.cacheReadUsdPerMtok } : {}) } } : {}),
+  }));
+
+// Tolerant parse of one entry: the file is validated at boot and at every write, this only keeps a hand edit from crashing a read.
+const entryOf = (c: any): Connection => ({
+  id: c.id, name: str(c.name) || c.id, baseUrl: typeof c.baseUrl === 'string' ? c.baseUrl : '', apiKey: typeof c.apiKey === 'string' ? c.apiKey : '',
+  harness: HARNESS[c.harness as Harness] ? c.harness : 'claude-code', models: modelsOf(c.models), ...(effortMapOf(c.effortMap) ? { effortMap: effortMapOf(c.effortMap) } : {}),
+});
 
 export function readStore(): Store {
   try {
     const j = JSON.parse(readFileSync(connectionsFile(), 'utf8'));
-    const connections: Connection[] = (Array.isArray(j.connections) ? j.connections : []).filter((c: any) => c && typeof c.id === 'string' && typeof c.baseUrl === 'string').map((c: any) => ({
-      id: c.id, name: str(c.name) || c.id, baseUrl: c.baseUrl, apiKey: typeof c.apiKey === 'string' ? c.apiKey : '', modelHaiku: str(c.modelHaiku), modelSonnet: str(c.modelSonnet), modelOpus: str(c.modelOpus),
-    }));
-    return { default: typeof j.default === 'string' && connections.some((c) => c.id === j.default) ? j.default : null, connections };
-  } catch { return { default: null, connections: [] }; }
+    const connections: Connection[] = (Array.isArray(j.connections) ? j.connections : []).filter((c: any) => c && typeof c.id === 'string' && typeof c.baseUrl === 'string').map(entryOf);
+    return { version: 1, ...(str(j.claudePath) ? { claudePath: str(j.claudePath) } : {}), connections };
+  } catch { return { version: 1, connections: [] }; }
 }
 
 // Temp file + rename, mode 0600 from the first byte; the directory is created private.
@@ -33,6 +69,13 @@ function writeStore(s: Store) {
   writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, file);
+}
+
+// Every API write validates first: a must-have fault is refused to the caller with its plain message, never written.
+function checked(s: Store): Store {
+  const fatal = connectionsProblems(s).filter((p) => p.mustHave);
+  if (fatal.length) throw new Error(fatal[0].message);
+  return s;
 }
 
 // The proxy root: no trailing slash and no pasted /v1 (Claude Code adds /v1/messages itself). Only http(s) is accepted.
@@ -46,52 +89,62 @@ export function normalizeBaseUrl(v: unknown): string {
   return u;
 }
 
-export const publicView = (c: Connection, def: string | null): PublicConnection => {
+export const publicView = (c: Connection): PublicConnection => {
   const { apiKey, ...rest } = c;
-  return { ...rest, hasKey: !!apiKey, ...(apiKey.length >= 12 ? { keyTail: apiKey.slice(-4) } : {}), isDefault: c.id === def };
+  return { ...rest, hasKey: !!apiKey, ...(apiKey.length >= 12 ? { keyTail: apiKey.slice(-4) } : {}) };
 };
 
-export const listConnections = () => { const s = readStore(); return { default: s.default, connections: s.connections.map((c) => publicView(c, s.default)) }; };
+export const listConnections = () => ({ connections: readStore().connections.map((c) => publicView(c)) });
 
-const fields = (i: ConnectionInput) => ({ name: str(i.name), modelHaiku: str(i.modelHaiku), modelSonnet: str(i.modelSonnet), modelOpus: str(i.modelOpus) });
+const harnessOf = (v: unknown): Harness => {
+  if (v === undefined || v === '') return 'claude-code'; // the schema default
+  const h = HARNESS[v as Harness];
+  if (!h) throw new Error(`harness ${String(v)} is not one of: Claude Code, Pi, Junie, Codex`);
+  if (!h.available) throw new Error(`${h.label} is not supported yet: only Claude Code runs for now`);
+  return v as Harness;
+};
 
 export function createConnection(i: ConnectionInput): PublicConnection {
-  const s = readStore(), f = fields(i);
-  if (!f.name) throw new Error('name is empty');
+  const s = readStore();
+  if (!str(i.name)) throw new Error('name is empty');
   if (!str(i.apiKey)) throw new Error('API key is empty');
-  const c: Connection = { id: `c-${randomBytes(4).toString('hex')}`, ...f, baseUrl: normalizeBaseUrl(i.baseUrl), apiKey: str(i.apiKey) };
+  const c: Connection = {
+    id: `c-${randomBytes(4).toString('hex')}`, name: str(i.name), baseUrl: normalizeBaseUrl(i.baseUrl), apiKey: str(i.apiKey),
+    harness: harnessOf(i.harness), models: modelsOf(i.models), ...(effortMapOf(i.effortMap) ? { effortMap: effortMapOf(i.effortMap) } : {}),
+  };
   s.connections.push(c);
-  writeStore(s);
-  return publicView(c, s.default);
+  writeStore(checked(s));
+  return publicView(c);
 }
 
 // An empty or missing apiKey keeps the stored one; other fields are replaced.
 export function updateConnection(id: string, i: ConnectionInput): PublicConnection {
   const s = readStore(), c = s.connections.find((x) => x.id === id);
   if (!c) throw new Error(`no connection ${id}`);
-  const f = fields(i);
-  if (!f.name) throw new Error('name is empty');
+  if (!str(i.name)) throw new Error('name is empty');
   if (!c.apiKey && !str(i.apiKey)) throw new Error('API key is empty');
-  Object.assign(c, f, { baseUrl: normalizeBaseUrl(i.baseUrl), ...(str(i.apiKey) ? { apiKey: str(i.apiKey) } : {}) });
-  writeStore(s);
-  return publicView(c, s.default);
+  const effortMap = effortMapOf(i.effortMap);
+  Object.assign(c, {
+    name: str(i.name), baseUrl: normalizeBaseUrl(i.baseUrl), harness: harnessOf(i.harness), models: modelsOf(i.models),
+    ...(str(i.apiKey) ? { apiKey: str(i.apiKey) } : {}), ...(effortMap ? { effortMap } : {}),
+  });
+  if (!effortMap) delete c.effortMap;
+  writeStore(checked(s));
+  return publicView(c);
 }
 
-// Refused while a workspace names this connection (the caller passes how many); deleting the default makes Anthropic login the default again.
+// Refused while a workspace names this connection (the caller passes how many).
 export function deleteConnection(id: string, usedBy: number) {
   const s = readStore();
   if (!s.connections.some((c) => c.id === id)) throw new Error(`no connection ${id}`);
   if (usedBy) throw new Error(`${usedBy} workspace${usedBy > 1 ? 's use' : ' uses'} this connection: switch ${usedBy > 1 ? 'them' : 'it'} to another connection first`);
   s.connections = s.connections.filter((c) => c.id !== id);
-  if (s.default === id) s.default = null;
   writeStore(s);
 }
 
-export function setDefaultConnection(id: string | null) {
-  const s = readStore();
-  if (id !== null && !s.connections.some((c) => c.id === id)) throw new Error(`no connection ${id}`);
-  s.default = id;
-  writeStore(s);
+// The default connection is gone: the squad of a workspace picks its connection. The route dies with the server wiring.
+export function setDefaultConnection(_id: string | null) {
+  throw new Error('there is no default connection any more: the squad of a workspace picks its connection');
 }
 
 // What a session was started under: the resume id of one connection must never be sent to another endpoint. '' = Anthropic login.
@@ -99,24 +152,26 @@ export const connectionKey = (c?: Connection) => (c ? `${c.id}|${c.baseUrl}` : '
 
 export const hasConnection = (id: string) => readStore().connections.some((c) => c.id === id);
 
-// The connection a workspace uses: its own id, else the global default. An unknown id (deleted by hand, restored archive) counts as no choice. undefined = Anthropic login.
+// The connection a workspace uses: its own id. An unknown id (deleted by hand, restored archive) counts as no choice. undefined = Anthropic login.
 export function resolveConnection(id?: string | null): Connection | undefined {
-  const s = readStore();
-  return s.connections.find((c) => c.id === (s.connections.some((x) => x.id === id) ? id : s.default));
+  return readStore().connections.find((c) => c.id === id);
 }
+
+// claudePath of the file ('bundled' = the SDK's own copy); undefined = no override. Read per call, so a hand edit applies to the next session.
+export const claudePathOverride = (): string | undefined => {
+  const p = readStore().claudePath;
+  return str(p) || undefined;
+};
 
 export const connectionEnv = (c: Connection): Record<string, string> => ({
   ANTHROPIC_BASE_URL: c.baseUrl,
   ...(c.apiKey ? { ANTHROPIC_AUTH_TOKEN: c.apiKey } : {}),
-  ...(c.modelHaiku ? { ANTHROPIC_DEFAULT_HAIKU_MODEL: c.modelHaiku } : {}),
-  ...(c.modelSonnet ? { ANTHROPIC_DEFAULT_SONNET_MODEL: c.modelSonnet } : {}),
-  ...(c.modelOpus ? { ANTHROPIC_DEFAULT_OPUS_MODEL: c.modelOpus } : {}),
   ENABLE_TOOL_SEARCH: 'true',
 });
 
 // Env and settings for a session or probe. No connection: both unchanged. With one, the variables go into the process env and into settings.env
 // (the CLI lets ~/.claude/settings.json env win over the process env); a user key helper is dropped too.
-// Every variable that selects another login, endpoint, model or cloud backend. With a connection they are removed from both copies first, so a leftover can neither beat nor mix with the gateway.
+// Every variable that selects another login, endpoint or cloud backend. With a connection they are removed from both copies first, so a leftover can neither beat nor mix with the gateway.
 const ownsAuth = (k: string) => k.startsWith('ANTHROPIC_') || k === 'CLAUDE_CODE_OAUTH_TOKEN' || k.startsWith('CLAUDE_CODE_USE_');
 const without = <T extends Record<string, string | undefined>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([k]) => !ownsAuth(k))) as T;
 export function withConnection<S extends { env?: Record<string, string>; apiKeyHelper?: string }>(env: NodeJS.ProcessEnv, settings: S, c?: Connection): { env: NodeJS.ProcessEnv; settings: S } {
@@ -137,32 +192,46 @@ async function readCapped(r: Response): Promise<string> {
   return t;
 }
 
-export type ModelTest = { alias: string; model: string; ok: boolean; status?: number; answered?: string; error?: string };
+export type ModelTest = { model: string; ok: boolean; status?: number; answered?: string; cacheCreationTokens?: number; cacheReadTokens?: number; error?: string };
 
-// One 1-token request to <baseUrl>/v1/messages for one model: ok, status and the model the gateway answered with, or a short error.
-async function testModel(c: Connection, alias: string, model: string): Promise<ModelTest> {
+// One 1-token request to <baseUrl>/v1/messages for one model: ok, status, the model the gateway answered with, and the
+// cache token counts of the answer when the gateway reports them (the LiteLLM cache_control transparency check).
+async function testModel(c: Connection, model: string): Promise<ModelTest> {
   try {
     const r = await fetch(`${c.baseUrl}/v1/messages`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
       headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}) },
       body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] }),
     });
-    if (r.ok) { let j: any = {}; try { j = JSON.parse(await readCapped(r)); } catch {} return { alias, model, ok: true, status: r.status, ...(typeof j.model === 'string' ? { answered: redact(j.model, c) } : {}) }; }
+    if (r.ok) {
+      let j: any = {}; try { j = JSON.parse(await readCapped(r)); } catch {}
+      const u = j?.usage ?? {};
+      return {
+        model, ok: true, status: r.status,
+        ...(typeof j.model === 'string' ? { answered: redact(j.model, c) } : {}),
+        ...(typeof u.cache_creation_input_tokens === 'number' ? { cacheCreationTokens: u.cache_creation_input_tokens } : {}),
+        ...(typeof u.cache_read_input_tokens === 'number' ? { cacheReadTokens: u.cache_read_input_tokens } : {}),
+      };
+    }
     const t = (await readCapped(r)).slice(0, 4096);
     let msg = t; try { const j = JSON.parse(t); msg = j?.error?.message ?? j?.message ?? t; } catch {}
-    return { alias, model, ok: false, status: r.status, error: redact(String(msg).replace(/\s+/g, ' ').trim(), c) };
-  } catch (e) { return { alias, model, ok: false, error: redact((e as Error).message, c) }; }
+    return { model, ok: false, status: r.status, error: redact(String(msg).replace(/\s+/g, ' ').trim(), c) };
+  } catch (e) { return { model, ok: false, error: redact((e as Error).message, c) }; }
 }
 
-// Tests every configured alias model (haiku, sonnet, opus); with none set, the default haiku name alone. ok = all passed.
-// Runs on the values given (the unsaved form) and writes nothing; an empty key with an id reuses the stored key for this call only.
+// Tests every model entry of the connection. Runs on the values given (the unsaved form) and writes nothing;
+// an empty key with an id reuses the stored key for this call only, and missing models fall back to the stored list. ok = all passed.
 export async function testConnection(i: ConnectionInput & { id?: string }): Promise<{ ok: boolean; results: ModelTest[] }> {
   const stored = i.id ? readStore().connections.find((x) => x.id === i.id) : undefined;
   if (i.id && !stored) throw new Error(`no connection ${i.id}`);
   const apiKey = str(i.apiKey) || stored?.apiKey || '';
   if (!apiKey) throw new Error('API key is empty');
-  const c = { ...fields(i), id: i.id ?? '', baseUrl: normalizeBaseUrl(i.baseUrl), apiKey } as Connection;
-  const set = ([['haiku', c.modelHaiku], ['sonnet', c.modelSonnet], ['opus', c.modelOpus]] as const).filter(([, m]) => m) as [string, string][];
-  const results = await Promise.all((set.length ? set : [['haiku', 'claude-haiku-5-5'] as [string, string]]).map(([a, m]) => testModel(c, a, m)));
+  const models = modelsOf(i.models).length ? modelsOf(i.models) : stored?.models ?? [];
+  if (!models.length) throw new Error('models is empty');
+  // A stored connection probed without a base URL in the body (just {id, model}) uses the stored one.
+  const baseUrl = i.baseUrl !== undefined ? normalizeBaseUrl(i.baseUrl) : stored?.baseUrl;
+  if (!baseUrl) throw new Error('base URL must start with http:// or https://');
+  const c: Connection = { id: i.id ?? '', name: str(i.name), baseUrl, apiKey, harness: 'claude-code', models };
+  const results = await Promise.all(models.map((m) => testModel(c, m.id)));
   return { ok: results.every((r) => r.ok), results };
 }

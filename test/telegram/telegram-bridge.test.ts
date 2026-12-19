@@ -77,7 +77,7 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
   const hist = (ws: string) => history.get(ws) ?? (history.set(ws, [{ type: 'text', agentId: 'arbiter', text: `OLD ${ws}`, at: clock++ }]), history.get(ws)!);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
-    if (url.pathname === '/workspaces' && req.method === 'POST') {
+    if (url.pathname === '/api/workspaces' && req.method === 'POST') {
       const b = await body(req);
       creates.push({ body: b, origin: req.headers.origin, type: req.headers['content-type'] });
       if (flags.hangCreate) return void req.socket.destroy(); // no HTTP answer
@@ -86,9 +86,9 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
       wss.push({ id: meta.id, name: meta.name });
       return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(meta));
     }
-    if (url.pathname === '/workspaces' && flags.list !== 'ok') return lists++, void res.writeHead(flags.list === 'fail' ? 500 : 200, { 'content-type': 'application/json' }).end('{}');
-    if (url.pathname === '/workspaces') return lists++, void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ workspaces: wss, archived }));
-    if (url.pathname === '/events') {
+    if (url.pathname === '/api/workspaces' && flags.list !== 'ok') return lists++, void res.writeHead(flags.list === 'fail' ? 500 : 200, { 'content-type': 'application/json' }).end('{}');
+    if (url.pathname === '/api/workspaces') return lists++, void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ workspaces: wss, archived }));
+    if (url.pathname === '/api/events') {
       connects++;
       const ws = url.searchParams.get('ws')!;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -98,19 +98,19 @@ function fakeJarvis(wss: { id: string; name: string }[], archived: { id: string 
       streams.set(ws, [...(streams.get(ws) ?? []), res]);
       return;
     }
-    if (url.pathname === '/health') {
+    if (url.pathname === '/api/health') {
       if (flags.health === 'down') return void res.writeHead(503).end();
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       return void res.write(`data: ${JSON.stringify({ level: 'minor', description: 'Partially Degraded Service', incidents: ['Elevated errors'], checked: 1 })}\n\n`); // stays open, like the real stream
     }
-    if (url.pathname === '/intent/create') {
+    if (url.pathname === '/api/intent/create') {
       const b = await body(req);
       intents.push(b.text);
       let raw: string;
       try { raw = await flags.intent(b.text); } catch { return void res.writeHead(500).end(); }
       return void res.writeHead(200, { 'content-type': 'application/json' }).end(raw);
     }
-    if (url.pathname === '/say') { says.push({ body: await body(req), origin: req.headers.origin, type: req.headers['content-type'] }); await gate; return void res.writeHead(flags.failSay ? 500 : 204).end(); }
+    if (url.pathname === '/api/say') { says.push({ body: await body(req), origin: req.headers.origin, type: req.headers['content-type'] }); await gate; return void res.writeHead(flags.failSay ? 500 : 204).end(); }
     res.writeHead(404).end();
   });
   // `archived` goes to live streams only, like the real server
@@ -418,13 +418,13 @@ test('real server with the fake SDK: the arbiter text of a workspace arrives in 
   const data = mkdtempSync(join(tmp, 'data-'));
   writeRunnersConfig(data, join(data, 'providers'));
   writeCollectorConfig(data, join(data, 'collector-sources'));
-  const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_PLAYWRIGHT: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' }, stdio: 'ignore' });
+  const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' }, stdio: 'ignore' });
   extras.push(() => server.kill());
   const origin = `http://127.0.0.1:${port}`;
   const post = (p: string, b: object) => fetch(origin + p, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
-    for (let i = 0; i < 300; i++) { if (await fetch(origin + '/workspaces').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 100)); }
-    const ws: any = await (await post('/workspaces', { name: 'Live one' })).json();
+    for (let i = 0; i < 300; i++) { if (await fetch(origin + '/api/workspaces').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 100)); }
+    const ws: any = await (await post('/api/workspaces', { name: 'Live one' })).json();
     const t = fakeTelegram();
     const tp = await listen(t.server);
     const cfg: Cfg = { token: TOKEN, user: USER, chat: CHAT, jarvis: origin, api: `http://127.0.0.1:${tp}`, stateFile: join(tmp, 'real-state.json'), debounceMs: 50, syncMs: 100, gapMs: 0, backfill: 0 };
@@ -1433,7 +1433,7 @@ test('free text that is no create request, garbage from the model, a failing mod
   assert.match(await g.say('wrong type'), usage);
   g.s.j.flags.intent = () => { throw new Error('model down'); };
   assert.match(await g.say('model fails'), /I could not read that\.\n.*\/new <name>/s);
-  assert.match(await g.say('/delete everything'), usage);
+  assert.match(await g.say('/nuke everything'), usage);
   assert.equal(g.s.j.creates.length, 0);
   assert.equal(g.s.j.intents.length, 4, 'a slash command is not sent to the model');
 });

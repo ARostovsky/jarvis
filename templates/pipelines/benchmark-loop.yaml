@@ -1,5 +1,5 @@
 pipeline: bench
-version: 1
+version: 2
 description: "Repeat one detached task: launch, wait on the status source, collect, diagnose failures"
 source: {kind: counter, title: "bench {{n}}"}
 goal: {done: 50}
@@ -9,7 +9,7 @@ escalate: {same_failure: 3, open_escalations: 2}
 start: start
 steps:
   start:
-    agent: {name: launcher, model: haiku, effort: low}
+    agent: {name: launcher, role: searcher}
     prompt: |
       Start benchmark {{item.title}} from this worktree, detached (nohup/systemd-run/queue), so it
       survives your session. Do not wait. Report `REF: <id the status source "bench" knows>`.
@@ -19,13 +19,13 @@ steps:
     status_source: bench
     on: {verified: collect, failed: diagnose}
   collect:
-    agent: {name: reporter, model: haiku, effort: low}
+    agent: {name: reporter, role: searcher}
     prompt: |
       Collect results and logs of {{ref}} into {{reports_dir}}/{{item.slug}}.md (metrics, config, commit,
       duration). `REPORT: <path>`. Missing or corrupt results: VERDICT failed.
     on: {verified: done, partial: collect, failed: diagnose}
   diagnose:
-    agent: {name: diagnose, model: sonnet, effort: medium}
+    agent: {name: diagnose, role: reviewer}
     prompt: |
       {{ref}} failed. Read its logs; earlier steps: {{history}}. Root cause with log lines.
       verified = a code fix can solve it, partial = transient (rerun as is), failed = needs a human.
@@ -33,12 +33,12 @@ steps:
     on: {verified: fix, partial: start, failed: escalate}
     max_attempts: 3
   fix:
-    agent: {name: fix, model: sonnet, effort: medium}
+    agent: {name: fix, role: coder}
     prompt: Fix the root cause in {{last_report}} on {{branch}}. Commit there. Never run `git merge`, never push. Run fast checks.
     on: {verified: review, partial: fix, failed: escalate}
     max_attempts: 2
   review:
-    agent: {name: review, model: opus, effort: medium}
+    agent: {name: review, role: reviewer}
     prompt: Independent review of {{branch}} against main; fix claims {{last_report}}. Change no code.
     on: {verified: start, partial: fix, failed: fix}
     max_attempts: 2

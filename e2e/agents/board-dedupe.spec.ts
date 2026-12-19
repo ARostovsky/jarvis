@@ -24,7 +24,7 @@ test('an agent re-posting its last note before it is read sends it once; after d
   await expect.poll(() => boards(id).length).toBe(2);
 
   // The user may repeat on purpose.
-  expect((await post(page, '/board', { ws: id, to: ['all'], text: 'same' })).ok()).toBe(true);
-  expect((await post(page, '/board', { ws: id, to: ['all'], text: 'same' })).ok()).toBe(true);
+  expect((await post(page, '/api/board', { ws: id, to: ['all'], text: 'same' })).ok()).toBe(true);
+  expect((await post(page, '/api/board', { ws: id, to: ['all'], text: 'same' })).ok()).toBe(true);
   expect(boards(id).filter((b) => b === 'user:all:same')).toHaveLength(2);
 });

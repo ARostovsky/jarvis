@@ -9,14 +9,14 @@ import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
 // Pause, Resume and the pool stepper in the head of a pipeline panel: /api/pipelines routes, no turn for the arbiter.
 const SPEC = (pool: number, extra = '') => `pipeline: ctl
-version: 1
+version: 2
 source: {kind: list, items: [{id: c1, title: One}, {id: c2, title: Two}, {id: c3, title: Three}, {id: c4, title: Four}, {id: c5, title: Five}]}
 goal: {done: all}
 pool: ${pool}${extra}
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, failed: escalate}
@@ -44,7 +44,7 @@ test('the /api/pipelines routes: pause, resume and pool change the panel data, r
   for (const bad of [0, 51, 2.5, '3', null]) expect((await act(page, ws, 'pool', { value: bad })).status(), String(bad)).toBe(400);
   expect((await act(page, ws, 'bogus')).status()).toBe(404); // no such route
   expect((await act(page, ws, 'reload')).status()).toBe(404); // the reload route is gone: the drift tick applies spec changes
-  for (const a of ['pause', 'resume', 'pool', 'reload']) expect((await post(page, '/panels/action', { ws, panelId: 'pipeline:ctl', action: a })).status(), a).toBe(404); // the panel actions moved
+  for (const a of ['pause', 'resume', 'pool', 'reload']) expect((await post(page, '/api/panels/action', { ws, panelId: 'pipeline:ctl', action: a })).status(), a).toBe(404); // the panel actions moved
   expect((await act(page, ws, 'resume')).status()).toBe(200);
   expect((await data(page, ws)).status).toBe('running');
   expect((await act(page, ws, 'resume')).status()).toBe(409);
@@ -239,7 +239,7 @@ test.describe('restart', () => {
   const start = async () => {
     writeServerConfigs(dir); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: dir, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   test.afterEach(stop);
@@ -247,10 +247,10 @@ test.describe('restart', () => {
 
   test('the pool and the pause set in the panel survive a restart, and resume works after it', async () => {
     await start();
-    const ws = (await (await send('/workspaces', { name: uniq('pipectlr') })).json()).id as string;
+    const ws = (await (await send('/api/workspaces', { name: uniq('pipectlr') })).json()).id as string;
     const mark = uniq('mk');
-    const panel = async () => ((await (await fetch(`${URL}/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:ctl')?.data;
-    await send('/say', { ws, text: [`tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: specFile('ctl', SPEC(2)) })}`, 'result', `say ${mark}`].join('\n') });
+    const panel = async () => ((await (await fetch(`${URL}/api/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:ctl')?.data;
+    await send('/api/say', { ws, text: [`tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: specFile('ctl', SPEC(2)) })}`, 'result', `say ${mark}`].join('\n') });
     await expect.poll(panel).toMatchObject({ status: 'running', pool: 2 });
     expect((await send('/api/pipelines/ctl/pool', { ws, value: 3 })).status).toBe(200);
     expect((await send('/api/pipelines/ctl/pause', { ws })).status).toBe(200);

@@ -10,7 +10,7 @@ A pipeline passes items through steps without the user. The server spawns each s
 ## Suggest and write
 
 1. Suggest a pipeline when the user describes a repeating multi-step cycle ("for each X do A, B, C", "keep going until N", "again and again: check, fix, repeat"), asks for a pipeline, or you are about to route the same step sequence by hand a third time. Say it once, in one sentence. Never suggest during an urgent task or in a failure report.
-2. On yes, spawn one builder agent (model sonnet, effort medium, no lead). Its task holds the user's description, the absolute path of the pipelines folder of this workspace's data folder (`pipeline_list` prints it, also when the catalog is empty), and: "Read and follow `<jarvis repo>/templates/pipelines/SKILL.md`." Never write the YAML yourself.
+2. On yes, spawn one builder agent with `spawn_agent` (role "coder", no lead). Its task holds the user's description, the absolute path of the pipelines folder of this workspace's data folder (`pipeline_list` prints it, also when the catalog is empty), and: "Read and follow `<jarvis repo>/templates/pipelines/SKILL.md`." Never write the YAML yourself.
 3. The builder ends with VERDICT partial and questions: ask the user, then send the answers to the same agent with `send_to_agent`.
 4. The builder ends with VERDICT verified and a check output that starts with `OK`: show the user the file path and the one-line summary, and ask "start it?". Call `pipeline_start` only after the user says yes. A check that does not start with `OK`, or a builder that started anything, is a failed task.
 

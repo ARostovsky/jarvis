@@ -24,11 +24,11 @@ const openGlobal = async (page: Page) => {
 const openWs = async (page: Page, ws: string) => {
   await page.evaluate(async (id) => {
     const W = window as any;
-    const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+    const w = (await (await fetch('/api/workspaces')).json()).workspaces.find((x: any) => x.id === id);
     W.openRunnerSources(w);
   }, ws);
 };
-const wsSummary = async (page: Page, ws: string) => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+const wsSummary = async (page: Page, ws: string) => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
 // The dialog rebuilds its list on every data change, which briefly detaches the rows: a one-shot boundingBox can hit
 // that moment, so position checks poll until both boxes exist and keep their distance.
 const rowBelow = (page: Page, name: string, capText: string) => expect.poll(async () => {

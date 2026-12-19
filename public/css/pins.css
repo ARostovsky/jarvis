@@ -76,6 +76,9 @@
 #orbit .col:hover .sat:hover .lbl {
   fill: var(--text);
 }
+#orbit .col:hover .sat.sent .lbl {
+  fill: var(--ink); /* same weight as the hover rule, but later: a sent tag keeps the dark label also while the pointer rests on it, which is where a click leaves it */
+}
 #orbit .col:hover .sat:hover .plate {
   filter: url(#glow);
 }
@@ -94,13 +97,16 @@
 #orbit .add .dot {
   stroke: var(--cyan-dim);
 }
+#orbit .sat.sent {
+  opacity: 1; /* the flash lights the whole tag: at the resting .4 the dark label reads as a washed grey on the cyan plate */
+}
 #orbit .sat.sent .plate {
   fill: var(--cyan);
   stroke: var(--cyan);
   filter: url(#glow);
 }
 #orbit .sat.sent .lbl {
-  fill: var(--bg);
+  fill: var(--ink); /* dark on the cyan plate, like the text of the primary button */
 }
 #orbit .sat.sent .dot {
   fill: var(--cyan);

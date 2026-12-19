@@ -14,7 +14,6 @@ process.env.XDG_CONFIG_HOME = join(tmp, 'config');
 setRunnersConfig(resolveRunnersConfig(testRunnersConfig(join(tmp, 'runner-sources')), [], join(tmp, 'data')));
 setCollectorConfig(resolveCollectorConfig(testCollectorConfig(join(tmp, 'config', 'jarvis', 'metric-collectors')), [])); // the metric collectors folder comes from the config
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 const { addWorkspace, ARBITER, approveMetricCollector, setWorkspaceMetricCollectors } = await import('../../src/agents/agents.ts');
 const { REPO_ROOT } = await import('../../src/runners/runners-wiring.ts');
 

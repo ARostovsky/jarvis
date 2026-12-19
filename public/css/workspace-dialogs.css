@@ -2,23 +2,31 @@
 #newws {
   overflow: visible;
 }
-#newws label {
+/* the head, fields and foot share one 14px edge like the squad dialogs (F7), not the dlgkit 20px
+   that steps the title and CREATE 6px inside the body edge; the flex head puts the close X there too */
+#newws .dlg-head,
+#newws .dlg-foot {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+/* not .sp-row: the squad rows are labels too, but pick their own look in squads.css */
+#newws label:not(.sp-row) {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   margin: 14px 0 6px;
-  font-size: 12px;
-  letter-spacing: .15em;
+  font-size: 12.5px;
+  letter-spacing: .04em;
   color: var(--label);
 }
 #newws .hint {
   letter-spacing: .04em;
   font-size: 12px;
-  font-style: italic;
   color: var(--label);
   text-transform: none;
 }
-#newws input,
+/* not the squad radios: the field look must not stretch them into huge circles */
+#newws input:not([type="radio"]),
 #newws .ddb {
   width: 100%;
   height: 40px;
@@ -32,11 +40,11 @@
   margin: 0;
   transition: border-color var(--t-fast), background var(--t-fast);
 }
-#newws input:hover,
+#newws input:not([type="radio"]):hover,
 #newws .ddb:hover {
   border-color: var(--line-strong);
 }
-#newws input:focus,
+#newws input:not([type="radio"]):focus,
 #newws .ddb:focus-visible,
 #newws .ddb[aria-expanded="true"] {
   outline: none;
@@ -44,8 +52,8 @@
   background: var(--cyan-a07);
   box-shadow: 0 0 0 1px var(--cyan), 0 0 12px var(--line);
 }
-#newws input[aria-invalid="true"],
-#newws input[aria-invalid="true"]:focus {
+#newws input:not([type="radio"])[aria-invalid="true"],
+#newws input:not([type="radio"])[aria-invalid="true"]:focus {
   border-color: var(--red);
   box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(255, 90, 90, .25);
 }
@@ -70,6 +78,11 @@
 #newws .cb,
 #newws .dd {
   position: relative;
+}
+/* the Name input is a direct flex child of the form, so composer.css input{flex:1} would collapse it to its content;
+   flex:none keeps it at the height:40px above, like the folder fields inside their .cb wrappers */
+#newws #wsName {
+  flex: none;
 }
 #newws .cb input {
   padding-right: 38px;

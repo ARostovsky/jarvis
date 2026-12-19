@@ -15,7 +15,7 @@ Object.assign(process.env, {
   PORT: String(port),
   XDG_DATA_HOME: join(tmp, 'data'), // the collector approval records live here
   XDG_CONFIG_HOME: join(tmp, 'config'), // the metric collectors folder lives here
-  JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_PLAYWRIGHT: '0', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/',
+  JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/',
 });
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'runner-sources'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'config', 'jarvis', 'metric-collectors'));
@@ -44,7 +44,7 @@ test('the metric collector endpoints answer under /api/', async () => {
 test('PATCH /api/metric-collectors/enabled sets the choice; GET and POST on it are 404; a foreign Origin is refused', async () => {
   const ws = addWorkspace('routes').meta.id;
   assert.equal((await call('PATCH', '/api/metric-collectors/enabled', { ws, metricCollectors: ['demo'] })).status, 204);
-  assert.deepEqual((await (await fetch(base + '/workspaces')).json()).workspaces.find((w: any) => w.id === ws).metricCollectors, ['demo']);
+  assert.deepEqual((await (await fetch(base + '/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).metricCollectors, ['demo']);
   assert.equal((await call('PATCH', '/api/metric-collectors/enabled', { ws, metricCollectors: [] })).status, 204);
   assert.equal((await call('PATCH', '/api/metric-collectors/enabled', { ws, metricCollectors: ['Bad Name'] })).status, 400);
   assert.equal((await call('PATCH', '/api/metric-collectors/enabled', { ws: 'nope' })).status, 404); // like every ws endpoint
@@ -112,7 +112,7 @@ test('PATCH /api/metric-collectors/settings stores the show mode and the flag; a
   assert.equal((await (await fetch(base + `/api/metric-collectors?ws=${ws}`)).json()).metricCollectors.find((p: any) => p.name === 'demo')?.fail, null);
   assert.equal(activeIn('demo', ['demo']), false); // disabled everywhere, whatever the workspace says
   assert.equal(activeIn('demo'), false);
-  assert.deepEqual((await (await fetch(base + '/workspaces')).json()).workspaces.find((w: any) => w.id === ws).metricCollectors, ['demo']); // unchanged
+  assert.deepEqual((await (await fetch(base + '/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).metricCollectors, ['demo']); // unchanged
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: true })).status, 204);
   assert.equal(activeIn('demo', ['demo']), true);
   assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), {}); // true removes the key

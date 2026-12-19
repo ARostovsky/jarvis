@@ -22,9 +22,9 @@ async function assertFrame(page: Page, id: string, title: string) {
   expect(style.size).toBe('22px');
   expect(style.transform).toBe('none');
   await expect(dlg.locator('.dlg-x')).toHaveCount(1);
-  // a dialog with a footer CANCEL has no extra CLOSE button
+  // every dialog keeps the header X even with a footer, and the X is the only Close
   const close = dlg.getByRole('button', { name: 'Close' });
-  if (await dlg.locator('.dlg-foot, form[method="dialog"] button[value=""], .dlg-actions').count()) await expect(close).toHaveCount(0);
+  if (await dlg.locator('.dlg-foot, form[method="dialog"] button[value=""], .dlg-actions').count()) await expect(close).toHaveCount(1);
   const s = await dlg.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, border: getComputedStyle(el).borderTopColor }));
   expect(parseColor(s.bg).a).toBe(1);
   expect(parseColor(s.border)).toEqual({ r: 79, g: 216, b: 255, a: 0.42 });
@@ -41,7 +41,7 @@ test('the frame of Connections, and the X returns the focus to the gear', async 
 test('the frame of Archived workspaces', async ({ page }) => {
   const tag = uniq('frame');
   const ws = await createWs(page, `arch-${tag}`, {});
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   await openFromMenu(page, 'Archived workspaces…');
   await assertFrame(page, 'archived', 'Archived workspaces');
   await page.locator('#archived .dlg-x').click();

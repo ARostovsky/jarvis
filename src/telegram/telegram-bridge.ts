@@ -1,4 +1,4 @@
-// Telegram bridge: a separate, dependency-free process that is a loopback client of Jarvis (POST /say, POST /workspaces, POST /intent/create, GET /events, GET /workspaces, GET /health) and a long-polling Telegram bot. It opens no listener.
+// Telegram bridge: a separate, dependency-free process that is a loopback client of Jarvis (POST /api/say, POST /api/workspaces, POST /api/intent/create, GET /api/events, GET /api/workspaces, GET /api/health) and a long-polling Telegram bot. It opens no listener.
 // The chat is a forum supergroup: one topic per workspace. Run it with `npm run telegram` (`--pair` prints the chat and sender ids once and exits).
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
@@ -317,11 +317,11 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     if (!r.ok) throw Object.assign(new Error(`jarvis ${path.split('?')[0]}: ${r.status}`), { detail: (await r.text().catch(() => '')).slice(0, 200) }); // detail: the reason Jarvis gave, for the user's reply, not for the log
     return r.status === 200 ? await r.json() as T : undefined;
   }
-  // First event of Jarvis's own /health stream (then the stream is closed): what it reports about Claude, nothing else.
+  // First event of Jarvis's own /api/health stream (then the stream is closed): what it reports about Claude, nothing else.
   async function healthLine(): Promise<string> {
     const ac = new AbortController(), signal = AbortSignal.any([quit.signal, ac.signal, AbortSignal.timeout(5000)]);
     try {
-      const r = await fetch(cfg.jarvis + '/health', { headers: { origin }, signal });
+      const r = await fetch(cfg.jarvis + '/api/health', { headers: { origin }, signal });
       if (!r.ok || !r.body) return 'Claude: unavailable';
       let buf = '';
       for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
@@ -443,7 +443,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     let delay = 1000;
     while (!signal.aborted) {
       try {
-        const r = await fetch(`${cfg.jarvis}/events?ws=${encodeURIComponent(ws)}`, { signal, headers: { origin } });
+        const r = await fetch(`${cfg.jarvis}/api/events?ws=${encodeURIComponent(ws)}`, { signal, headers: { origin } });
         if (r.status === 404) return;
         if (!r.ok || !r.body) throw new Error(`events ${r.status}`);
         let live = false, buf = '', same = 0;
@@ -543,7 +543,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   // Workspaces to topics; a new workspace gets a topic.
   let swept = false; // the start sweep ran once with a usable list
   async function sync() {
-    const answer = await jarvis('/workspaces');
+    const answer = await jarvis('/api/workspaces');
     const list: { id: string; name: string }[] = answer?.workspaces ?? [];
     // Only an answer with a real workspace list counts as proof of absence; a malformed one retires nothing.
     const complete = Array.isArray(answer?.workspaces);
@@ -605,11 +605,11 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   const limited = (k: 'create' | 'intent' | 'status', max: number) => { const now = Date.now(), l = recent[k]; while (l.length && now - l[0] > 60_000) l.shift(); if (l.length >= max) return true; l.push(now); return false; };
   const reply = (text: string, to?: number) => send(undefined, text, '', 'live', to); // to: the user's message this answers (free text, whose reply may come late)
   async function listed(): Promise<{ id: string; name: string }[] | undefined> {
-    const a = await jarvis('/workspaces').catch(() => undefined);
+    const a = await jarvis('/api/workspaces').catch(() => undefined);
     return Array.isArray(a?.workspaces) ? [...a.workspaces, ...(Array.isArray(a.archived) ? a.archived : [])] : undefined;
   }
   async function status() {
-    const [a, health] = await Promise.all([jarvis('/workspaces').catch(() => undefined), healthLine()]);
+    const [a, health] = await Promise.all([jarvis('/api/workspaces').catch(() => undefined), healthLine()]);
     const list: any[] | undefined = Array.isArray(a?.workspaces) ? a.workspaces : undefined;
     const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
     const lines = list ? list.map((w) => { const r = num(w.running), q = num(w.waiting); return `- ${code(String(w.name ?? w.id))}: ${[r && `running ${r}`, q && `waiting ${q}`].filter(Boolean).join(', ') || 'idle'}, $${num(w.costUsd).toFixed(2)}`; }) : ['Workspaces: unavailable'];
@@ -632,7 +632,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     if (known.some((w) => String(w.name).trim().toLowerCase() === spec.name.toLowerCase())) return re(`Not created: a workspace named ${code(spec.name)} exists already.`);
     if (limited('create', 5)) return re('Not created: at most 5 workspaces a minute.');
     try {
-      const w = await jarvis('/workspaces', { name: spec.name, ...(project && 'path' in project && { project: project.path }), ...(notes && 'path' in notes && { notes: notes.path }) });
+      const w = await jarvis('/api/workspaces', { name: spec.name, ...(project && 'path' in project && { project: project.path }), ...(notes && 'path' in notes && { notes: notes.path }) });
       re(`Created workspace ${code(String(w?.name ?? spec.name))} (${code(String(w?.id ?? '?'))}). Its topic appears within ${Math.round(cfg.syncMs / 1000)} s.`);
     } catch (e) { log('create failed:', (e as Error).message); re('detail' in (e as object) ? `Not created: ${(e as any).detail || 'Jarvis refused.'}` : 'Result unknown (Jarvis did not answer in time): check /status.'); } // no HTTP answer: the workspace may exist
   }
@@ -641,7 +641,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     const text: string = m.text.trim();
     const cmd = /^\/(\w+)(?:@\w+)?(?:\s|$)/.exec(text)?.[1]?.toLowerCase();
     if (cmd === 'help') {
-      const fresh = (await jarvis('/workspaces').catch(() => undefined))?.workspaces as { id: string; name: string }[] | undefined;
+      const fresh = (await jarvis('/api/workspaces').catch(() => undefined))?.workspaces as { id: string; name: string }[] | undefined;
       const names = new Map<string, string>((fresh ?? []).map((w) => [w.id, w.name]));
       const lines = Object.keys(state.topics).filter((ws) => !fresh || names.has(ws)).map((ws) => `- ${names.get(ws) ?? ws}`); // not the ones Jarvis no longer has
       return reply(`Write in a workspace topic to talk to its Jarvis.\nTopics:\n${lines.join('\n') || '(none yet)'}\n\n${USAGE}`);
@@ -658,7 +658,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     if (limited('intent', 10)) return reply('Too many requests, wait a minute.', m.message_id);
     const job = (async () => {
       let intent: any;
-      try { intent = await jarvis('/intent/create', { text }, 45_000); } catch (e) { if (!quit.signal.aborted) { log('intent failed:', (e as Error).message); reply(`I could not read that.\n${USAGE}`, m.message_id); } return; }
+      try { intent = await jarvis('/api/intent/create', { text }, 45_000); } catch (e) { if (!quit.signal.aborted) { log('intent failed:', (e as Error).message); reply(`I could not read that.\n${USAGE}`, m.message_id); } return; }
       if (intent?.create !== true || typeof intent.name !== 'string') return reply(USAGE, m.message_id);
       await create({ name: intent.name.trim(), ...(typeof intent.project === 'string' && { project: intent.project }), ...(typeof intent.notes === 'string' && { notes: intent.notes }) }, m.message_id);
     })().catch((e) => log('free text failed:', (e as Error).message)).finally(() => inflight.delete(job));
@@ -670,7 +670,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     if (!thread) return void await general(m);
     const ws = Object.keys(state.topics).find((k) => state.topics[k] === thread);
     if (!ws) return;
-    try { await jarvis('/say', { ws, text: m.text }); } catch (e) { log('say failed:', (e as Error).message); send(thread, 'Jarvis did not take the message.', ws); return; } // straight to Jarvis, not through the send queue
+    try { await jarvis('/api/say', { ws, text: m.text }); } catch (e) { log('say failed:', (e as Error).message); send(thread, 'Jarvis did not take the message.', ws); return; } // straight to Jarvis, not through the send queue
     react(m.message_id);
   }
 

@@ -1,104 +1,560 @@
-#connections .sub {
-  margin: -4px 0 10px;
-  font-size: 13px;
-  opacity: .7;
+/* The Connections dialog: a 1200 px master-detail (plan 3.12). The left list holds the Anthropic login
+   row and one rich row per connection; the right pane is the form of the picked connection. */
+
+#connections {
+  width: min(1200px, 96vw);
+  height: min(820px, 92vh);
 }
-#connList > div {
+
+/* the subtitle sits under the title, like the squads dialog (mockup F2) */
+#connections .dlg-head {
+  display: block;
+  height: auto;
+  padding: 14px 20px 10px;
+}
+#connections .dlg-head .dlg-sub {
+  display: block;
+  max-width: none;
+  margin-top: 1px;
+}
+#connections .dlg-sub[hidden] { /* the display:block above would beat the hidden attribute */
+  display: none;
+}
+#connections .dlg-head .dlg-x {
+  position: absolute;
+  top: 15px;
+  right: 20px;
+}
+
+/* the footer question and its buttons keep the mockup's 10 px gaps (mockup F2) */
+#connections .dlg-foot .dlg-left {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px 0;
-  border-bottom: var(--rule);
+  gap: 10px;
 }
-#connList .cn {
-  flex: 1 1 260px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+
+/* footer danger buttons are red outline, not red text on a dark fill (mockup F2/F10) */
+#connections .dlg-foot .btn.danger {
+  color: var(--fail-text);
+  border-color: rgba(242, 120, 120, .6);
+  background: transparent;
 }
-#connList .ract {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-#connList .ract .pbadge {
+
+/* dialog.css gives every dialog button a 6 px right margin; here TEST CONNECTION and ADD MODEL must end
+   flush with the right edge the fields share, and every strip spaces its buttons with flex gaps */
+#connections .btn {
   margin: 0;
-  padding: 4px 10px;
-  font: 600 13px var(--font-ui);
-  line-height: normal;
-  letter-spacing: .08em;
+}
+
+/* Letter-spaced caps sit 1-2 px right of centre: the letter-space after the last glyph pads the right
+   side. The buttons the mockup centres drop that much from their right padding; CANCEL, CLOSE and
+   ADD MODEL measure fine as they are, so they keep the plain .btn padding. */
+#connDetail .cf-mcap .btn {
+  padding-right: calc(14px - .08em);
+}
+
+/* DELETE CONNECTION is a 22 px footer button, so it trims the 22 px family, not the 14 px one. */
+#connections .cf-del {
+  padding-right: calc(22px - .08em);
+}
+
+/* ---- the left rows ---- */
+#connList .cd-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 11px 12px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+#connList .cd-row.sel {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--cyan);
+}
+#connList .cd-row.login {
   cursor: default;
 }
-/* same box as the buttons beside it, not clickable */
-#connList button,
-#connForm button {
-  margin: 0;
-  padding: 4px 10px;
+#connList .cd-row:hover:not(.sel):not(.login) {
+  background: var(--raised);
+}
+.hdot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gray);
+}
+.hdot.ok {
+  background: var(--ok);
+}
+.hdot.minor {
+  background: var(--amber);
+}
+.hdot.major {
+  background: var(--red);
+}
+.cd-txt {
+  min-width: 0;
+  flex: 1;
+}
+.cd-name {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cd-m2 {
   font-size: 13px;
-  letter-spacing: .08em;
-  border: var(--rule);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-#connForm {
-  margin: 12px 0 0;
-  padding: 4px 0 0;
-  border-top: 1px solid var(--cyan-dim);
+.cd-used {
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-#connForm label {
+.cd-empty {
+  margin: 10px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+#connDetail .cd-empty { /* the form hints sit flush with the Models heading and ADD MODEL (mockup F10) */
+  margin: 10px 0;
+}
+#connList .cd-add {
   display: block;
-  margin: 12px 0 4px;
-  font-size: 12px;
-  letter-spacing: .15em;
+  width: auto;
+  margin: 12px 16px;
+  padding: 8px 18px;
+  padding-right: calc(18px - .08em); /* the trailing letter-space: keep the caps centred */
+  text-align: center;
+  font: 600 13px var(--font-ui);
+  letter-spacing: .08em;
+  color: var(--cyan);
+  border: 1px solid var(--cyan);
+  background: var(--cyan-a08);
+}
+#connList .cd-add:disabled {
+  opacity: .38; /* the mockup dim: unmistakably off, not a grey lookalike of the enabled fill */
+  color: var(--muted);
+  border: var(--rule);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+/* ---- the right form ---- */
+#connDetail .cf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#connDetail .cf-l {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 12.5px;
   color: var(--label);
 }
-#connForm input {
+#connDetail input,
+#connDetail select {
   width: 100%;
-  height: 36px;
   border: var(--rule);
-  padding: 0 10px;
-  background: var(--cyan-a03);
-  font-size: 15px;
+  color: var(--text);
+  font-size: 14px;
+  background-color: var(--cyan-a03); /* not the background shorthand: it would wipe the select arrow */
 }
-#connForm input:focus {
+#connDetail input:focus,
+#connDetail select:focus {
   border-color: var(--cyan);
   box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
 }
-#connForm input::placeholder {
+#connDetail input::placeholder {
   color: var(--placeholder);
 }
-#connForm .models {
+/* the composer draft no longer sets the app's input padding and font: text fields keep the 10 px box
+   padding and the UI font they had (mockup F1); ids and numbers opt back into mono below */
+#connDetail input {
+  padding: 0 10px;
+  font-family: var(--font-ui);
+}
+#connDetail .cf-f {
+  min-width: 0;
+}
+#connDetail .cf-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+#connDetail .cf-mcap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+#connDetail .cf-mcap .cf-l {
+  margin: 0;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--text);
+}
+.cf-mnote {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cf-sp {
+  flex: 1;
+}
+.cf-tested {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* ADD MODEL is a compact cyan-outlined button at the left edge of the Models block (mockup F1), not a
+   full-width quiet bar; the .btn base keeps the frame, the caps and the letter-spacing */
+#connDetail .cf-add {
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: transparent;
+}
+
+/* one-line model rows: id, vision, context window, prices; the chevron expands the reset percents */
+.cf-cols,
+.cf-grid {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 52px 92px 74px 74px 90px 32px;
+  gap: 8px;
+  align-items: center;
+}
+.cf-cols .cf-l {
+  font-size: 12.5px;
+}
+.cf-cols .c-r {
+  text-align: right;
+}
+.cf-cols .c-c { /* the Vision header right-aligns with its checkbox, both edges flush (mockup F1) */
+  text-align: right;
+}
+.cf-cols {
+  margin-top: 6px;
+  padding: 0 11px; /* the rows sit inset by the model card (1 px border + 10 px padding): the headers line up with the fields */
+}
+.cf-cols[hidden] { /* no models, no header row (mockup F10); the grid display above would beat the hidden attribute */
+  display: none;
+}
+.cf-model {
+  position: relative; /* the cache tooltip anchors to the row */
+  margin-top: 4px;
+  border: var(--rule);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#connDetail .cf-mid { /* id-scoped: the generic #connDetail input rule would win over a bare class */
+  font-family: var(--font-mono);
+}
+#connDetail .cf-url { /* the Base URL is a machine string, set in mono like the model ids (mockup F1) */
+  font-family: var(--font-mono);
+}
+#connDetail .cf-num { /* id-scoped like .cf-mid: ids and numbers are mono 13 px (mockup F1) */
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right; /* the value sits under its right-aligned column header (mockup F1) */
+}
+/* one-line model rows: the narrow fields take 8 px side padding so the placeholders fit (mockup F1) */
+#connDetail .cf-grid input {
+  padding: 0 8px;
+}
+#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the 74 px price fields */
+  font-size: 12px;
+}
+.cf-vis {
+  display: flex;
+  justify-content: flex-end; /* the checkbox hugs the right edge of its column, under the right-aligned header */
+}
+.cf-vis input {
+  width: auto;
+  height: auto;
+}
+/* the vision checkbox: a small 18 px box, cyan with a dark tick when checked (mockup F1), not the 34 px input fill */
+#connDetail .cf-vis input {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  flex: none; /* the global "input" flex rule would stretch the box to the 52 px grid column */
+  border: 1px solid var(--switch-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  cursor: pointer;
+}
+#connDetail .cf-vis input:checked {
+  background: var(--cyan) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='%2303141c' stroke-width='2.5'/%3E%3C/svg%3E") center / 14px no-repeat;
+  border-color: var(--cyan);
+}
+.cf-mdel {
+  flex: none;
+  margin: 0;
+  height: 30px;
+  padding: 0;
+  padding-top: 1px; /* the x glyph renders 1 px above the button centre; nudge it down */
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+  border: var(--rule);
+  background: transparent;
+  cursor: pointer;
+}
+.cf-mdel:hover {
+  color: var(--red);
+  border-color: var(--red);
+}
+/* the inline remove confirm fills the model row: red tint, question and KEEP + REMOVE on one line (mockup F2) */
+.cf-model.cf-conf {
+  border-color: var(--red);
+  background: rgba(255, 107, 107, .07);
+}
+.cf-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--text);
+}
+/* REMOVE is filled red with dark text (mockup F2) */
+#connections .btn.rm {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--ink);
+}
+#connections .btn.rm:hover,
+#connections .btn.rm:focus-visible {
+  background: var(--red);
+}
+/* the chevron toggle: a CSS triangle, no font glyph to render as tofu */
+.cf-chev {
+  position: relative;
+  width: 22px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: var(--rule);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cf-chev::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 10px; /* the 8 px triangle centred in the 30 px box: the 1 px border above it shifts the ink 1 px low, so top is 10 inside the padding box */
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.cf-chev.open {
+  color: var(--cyan);
+}
+.cf-chev.open::after {
+  left: 6px;
+  top: 11px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  border-bottom: none;
+}
+
+/* the inline test result and the reset summary share one line under the row */
+.cf-resline {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px 0 30px;
+  font-size: 13px;
+}
+.cf-mres {
+  min-height: 0;
+}
+.cf-mres.good {
+  color: var(--ok);
+}
+.cf-mres.bad {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.cf-msum {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* the cache tooltip: a painted card under the hovered row (mockup F1-tooltip), not a native title.
+   Like the health popover it is a pure tooltip: pointer-events none, open on hover or keyboard focus. */
+.cf-tip {
+  position: absolute;
+  left: 34px; /* under the row's result line, over the rows below it: the header stays readable */
+  top: calc(100% + 6px);
+  z-index: 6;
+  display: none;
+  padding: 8px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cf-tip.open {
+  display: block;
+}
+.cf-tip.up { /* no room below the row (the last one): flip above it */
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.cf-tip b,
+.cf-tip i {
+  display: block;
+}
+.cf-tip i { /* the caption line, dim */
+  font-style: normal;
+  color: var(--muted);
+}
+.cf-tip .cf-tln { /* the cache field name with its number flush right, in mono */
+  display: flex;
+  justify-content: space-between;
+  gap: 36px;
+}
+.cf-tip .cf-tln b {
+  display: inline;
+  font: 400 13px var(--font-mono);
+}
+
+/* the reset panel: compact, under the model id, with the percent inputs, chips and live token counts */
+.cf-rx {
+  margin: 2px 2px 2px 30px;
+  padding: 8px 14px;
+  border-left: 2px solid var(--cyan);
+  background: var(--cyan-a03);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cf-rx[hidden] { /* the author display would beat the hidden attribute */
+  display: none;
+}
+.cf-rxnote {
+  margin: 0 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cf-pct {
+  display: flex;
+  align-items: center;
+  gap: 11px; /* compact: the live caption stays on the row at the 1200 px viewport even with the scrollbar (mockup F1) */
+  min-height: 34px;
+  flex-wrap: wrap;
+}
+.cf-pct .cf-l {
+  width: 90px;
+  flex: none;
+  margin: 0;
+  position: relative;
+  top: 2px; /* Rajdhani caps sit above the line-box centre: nudge the label down onto the field centre */
+}
+.cf-unit {
+  position: relative;
+  width: 150px;
+  flex: none;
+}
+#connDetail .cf-unit input { /* id-scoped: the generic #connDetail input rule would win over a bare class */
+  padding-left: 78px; /* the "% of window" unit overlays the left of the field (mockup F1) */
+  padding-right: 8px; /* the numeric grid fields' 8 px, not the text fields' 10 px */
+  font-family: var(--font-mono); /* the percent value is a number, mono like the grid values (mockup F1) */
+  font-size: 13px;
+}
+.cf-un {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12.5px;
+  color: var(--label);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.cf-chip {
+  margin: 0;
+  padding: 2px 9px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  border: var(--rule);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cf-chip:hover {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+.cf-chip.on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: var(--cyan-a08);
+}
+.cf-live {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* the effortMap row: always visible, three inputs */
+.cf-eff {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
-#connForm .note {
-  font-size: 12px;
-  opacity: .65;
-  margin: 4px 0 0;
+@media (max-width: 900px) {
+  .cf-eff {
+    grid-template-columns: 1fr;
+  }
 }
-#connResult div {
-  margin-top: 2px;
+
+.cf-fq {
+  font-size: 14px;
+  color: var(--text);
 }
-#connForm .acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 16px;
-}
-#connForm .acts button {
-  padding: 8px 14px;
-}
-#connResult {
-  margin: 10px 0 0;
+
+.cf-result {
+  margin: 0;
   min-height: 1.2em;
   font-size: 13px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#connResult.bad,
-#connResult div.bad {
+.cf-result.bad {
   color: var(--red);
 }
-#connResult.good,
-#connResult div.good {
+.cf-result.good {
   color: var(--cyan);
 }

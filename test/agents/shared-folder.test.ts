@@ -1,4 +1,4 @@
-// The workspace shared folder: where the arbiter prompt points, and that /local-file serves it whatever the workspace is called.
+// The workspace shared folder: where the arbiter prompt points, and that /api/local-file serves it whatever the workspace is called.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

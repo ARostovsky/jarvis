@@ -28,7 +28,7 @@ test('an agent hidden by hand stays hidden after switching workspace and back', 
   expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.hidden.${id}`)).toHaveProperty(helper);
 
   // Live work brings it back.
-  expect((await post(page, '/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
   await expect(node).not.toHaveClass(/folded/);
 });
 
@@ -52,7 +52,7 @@ test('an agent hidden by hand comes back when it got work while another workspac
   await expect(node).toHaveClass(/folded/);
 
   await tab(page, b).click();
-  expect((await post(page, '/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
   await expect.poll(() => events(id).filter((e) => e.type === 'status' && e.agentId === helper && e.status === 'idle').length).toBe(2);
   await tab(page, a).click();
   await expect(page.locator('#log .report').first()).toBeAttached(); // replay is through
@@ -103,6 +103,6 @@ test('an agent hidden before hide times were stored stays hidden on replay and c
   await expect(page.locator('#log .report').first()).toBeAttached(); // replay is through
   await expect(node).toHaveClass(/folded/);
 
-  expect((await post(page, '/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws: id, id: helper, text: 'say again' })).ok()).toBe(true);
   await expect(node).not.toHaveClass(/folded/);
 });

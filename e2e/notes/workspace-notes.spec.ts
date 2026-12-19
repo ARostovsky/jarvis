@@ -15,7 +15,7 @@ async function setNotes(page: import('@playwright/test').Page, path: string) {
   await page.getByRole('menuitem', { name: 'Notes folder…' }).click();
 }
 const meta = async (page: import('@playwright/test').Page) =>
-  (await (await page.request.get('/workspaces')).json()).workspaces.find((w: { id: string }) => w.id === id);
+  (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: { id: string }) => w.id === id);
 
 test('setting a new empty folder gives it its own .git directory', async ({ page }) => {
   id = await createWs(page, name);
@@ -49,18 +49,18 @@ for (const [label, bad] of [['home', homedir()], ['a folder above home', dirname
 }
 
 test('the new workspace dialog refuses home too, and creates no workspace', async ({ page }) => {
-  const before = (await (await page.request.get('/workspaces')).json()).workspaces.length;
+  const before = (await (await page.request.get('/api/workspaces')).json()).workspaces.length;
   await page.goto('/');
   await page.locator('#tabs button[title="New workspace"]').click();
   await page.fill('#wsName', uniq('badnotes'));
   await page.fill('#wsNotes', homedir());
-  await page.click('#newwsForm button[value=ok]');
+  await page.click('#newws button[value=ok]');
   await expect(page.locator('#toast')).toContainText('create failed');
-  expect((await (await page.request.get('/workspaces')).json()).workspaces.length).toBe(before);
+  expect((await (await page.request.get('/api/workspaces')).json()).workspaces.length).toBe(before);
 });
 
 test('the API refuses home with 400', async ({ page }) => {
-  const r = await post(page, '/workspaces/notes', { ws: id, notes: homedir() });
+  const r = await post(page, '/api/workspaces/notes', { ws: id, notes: homedir() });
   expect(r.status()).toBe(400);
 });
 
@@ -100,7 +100,7 @@ test('an existing workspace gets its folder and one notice, not again at the nex
   await expect.poll(() => existsSync(marker)).toBe(true); // written once the notice is delivered
   // Stop the arbiter: the next message starts a new session, which reads its options again.
   const r = results();
-  expect((await post(page, '/stop', { ws: w, id: 'arbiter' })).ok()).toBe(true);
+  expect((await post(page, '/api/stop', { ws: w, id: 'arbiter' })).ok()).toBe(true);
   expect((await say(page, w, 'option resume', 'echo')).ok()).toBe(true);
   await expect.poll(results).toBeGreaterThan(r);
   expect(events(w).some((e) => e.type === 'text' && /^resume=".+"/.test(e.text))).toBe(true); // a new query() that resumed the old session: options were read again

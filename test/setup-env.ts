@@ -16,6 +16,10 @@ Object.assign(process.env, {
   JARVIS_ENV_FILE: '/dev/null', // never read the real local env file
   JARVIS_STATUS_URL: 'http://127.0.0.1:1/', // nothing listens on port 1: the status poll fails fast
 });
+// The data home of this process: a throwaway folder, so a test that touches a data file (squads.json lives in
+// $XDG_DATA_HOME/jarvis) can never read or write the real ~/.local/share/jarvis. A test that needs its own sets
+// XDG_DATA_HOME itself before the module it tests loads.
+process.env.XDG_DATA_HOME ??= process.env.TMPDIR ? join(process.env.TMPDIR, 'data') : mkdtempSync(join(tmpdir(), 'jarvis-test-data-'));
 // The runners config of this process: low limits, no dispatch log lines (the log tests switch them on), and a runner sources folder (npm test creates it under its TMPDIR root; a file run directly gets a throwaway dir). A server a test spawns has its own data folder and gets a runners.json from writeRunnersConfig.
 const sourcesDir = process.env.TMPDIR ? join(process.env.TMPDIR, 'runner-sources') : mkdtempSync(join(tmpdir(), 'jarvis-runner-sources-'));
 setRunnersConfig(resolveRunnersConfig(testRunnersConfig(sourcesDir, { defaults: { queueTickS: 0.01 }, log: { dispatch: false } }), [], join(tmpdir(), 'jarvis-runners')));

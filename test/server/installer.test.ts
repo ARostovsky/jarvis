@@ -112,7 +112,7 @@ test('install, status, start, re-run and a new version', { timeout: 300_000 }, a
   try {
     const s = jarvis('start');
     assert.equal(s.status, 0, out(s));
-    assert.equal((await fetch(`http://127.0.0.1:${port}/workspaces`)).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/workspaces`)).status, 200);
     assert.match(jarvis('status').stdout, /^running/);
   } finally {
     assert.equal(jarvis('stop').stdout.trim(), 'stopped');

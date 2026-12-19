@@ -13,7 +13,7 @@ test('a running archive shows "Archiving…", its menu item is disabled, and the
   await page.goto('/');
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
-  await page.route('**/workspaces/archive', async (route) => { await gate; await route.continue(); });
+  await page.route('**/api/workspaces/archive', async (route) => { await gate; await route.continue(); });
   await archive(page, name);
   await expect(page.locator('#note')).toHaveText(`Archiving ${name}…`);
   await tab(page, name).click({ button: 'right' });
@@ -29,13 +29,13 @@ test('a failed archive shows a toast and keeps the workspace; "no workspace" is 
   await createWs(page, name);
   await createWs(page, gone);
   await page.goto('/');
-  await page.route('**/workspaces/archive', (route) => route.fulfill({ status: 400, body: "boom" }));
+  await page.route('**/api/workspaces/archive', (route) => route.fulfill({ status: 400, body: "boom" }));
   await archive(page, name);
   await expect(page.locator('#toastText')).toContainText('archive failed: boom');
   await expect(tab(page, name)).toHaveCount(1);
   await page.locator('#toastClose').click();
-  await page.unroute('**/workspaces/archive');
-  await page.route('**/workspaces/archive', (route) => route.fulfill({ status: 400, body: `no workspace ${gone}` }));
+  await page.unroute('**/api/workspaces/archive');
+  await page.route('**/api/workspaces/archive', (route) => route.fulfill({ status: 400, body: `no workspace ${gone}` }));
   await archive(page, gone);
   await page.waitForTimeout(300);
   await expect(page.locator('#toast')).not.toHaveClass(/show/);

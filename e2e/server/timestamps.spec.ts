@@ -10,7 +10,11 @@ test('View > Timestamps shows the time of each log line, off by default', async 
   const before = () => line.evaluate((el) => getComputedStyle(el, '::before').content);
   expect(await before()).toBe('none');
   await page.locator('#pview').click();
-  await page.locator('#viewMenu label').filter({ hasText: 'Timestamps' }).locator('input').check();
+  // N6O-2: the view menu checkbox kept its native look when the composer draft rule stopped styling every input
+  const ts = page.locator('#viewMenu label').filter({ hasText: 'Timestamps' }).locator('input');
+  await expect(ts).toHaveCSS('padding', '0px');
+  await expect(ts).toHaveCSS('width', '13px');
+  await ts.check();
   await expect.poll(before).toMatch(/^"\d{2}:\d{2}"$/); // no reload
   await page.locator('#viewMenu label').filter({ hasText: 'Timestamps' }).locator('input').uncheck();
   await expect.poll(before).toBe('none');

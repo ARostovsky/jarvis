@@ -1,7 +1,7 @@
-// Workspace setup: one dialog, four tabs, each with its own Cancel and Save tab (C8), the warn dot per dirty
-// tab, the one ask on close that lists the dirty tabs, the Metrics tab in place of the old filter popover and
-// the Cost ceiling tab in place of the old #ceilDlg. The tab menu opens below the tab (R24) and the dialog
-// stays bound to the workspace that opened it (M4).
+// Workspace setup: one dialog, three tabs (Runners, Metric collectors, Metrics; the Cost ceiling tab is
+// gone, the ceiling lives on the squad), each with its own Cancel and Save tab (C8), the warn dot per dirty
+// tab and the one ask on close that lists the dirty tabs. The tab menu opens below the tab (R24) and the
+// dialog stays bound to the workspace that opened it (M4).
 import { test, expect, uniq, createWs, open, tab, patch, post, fakeRunnerSource, fakeMetricCollector, metricsCleanup, metricsUiOf, metricsUiOn, openSetup, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
@@ -12,7 +12,7 @@ const dot = (page: Page, name: string) => tabsBar(page).locator('.dtab', { hasTe
 // dragover fires only on pointer moves: nudge the pointer over `target` until it carries the drop mark
 const overUntil = (target: any, cls: RegExp, x = 10, y = 12) => expect.poll(async () => { await target.hover({ position: { x: x + Math.floor(Math.random() * 6), y } }); return target.getAttribute('class'); }).toMatch(cls);
 
-test('the tab menu opens Workspace setup below the tab, with the subtitle of that workspace and the four tabs', async ({ page }) => {
+test('the tab menu opens Workspace setup below the tab, with the subtitle of that workspace and the three tabs', async ({ page }) => {
   const r = fakeRunnerSource();
   await r.approve(page);
   const c = fakeMetricCollector();
@@ -28,7 +28,8 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   await menu.getByRole('menuitem', { name: 'Workspace setup…' }).click();
   await expect(dlg(page)).toHaveClass('dlg wide');
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${name}`); // the name exactly as written
-  for (const n of ['Runners', 'Metric collectors', 'Metrics', 'Cost ceiling']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
+  for (const n of ['Runners', 'Metric collectors', 'Metrics']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
+  await expect(tabsBar(page).getByRole('tab', { name: 'Cost ceiling' })).toHaveCount(0); // the ceiling is squad-wide now
   await page.keyboard.press('Escape'); // clean: it closes at once
   await expect(dlg(page)).not.toBeVisible();
   // the old menu items are gone: the workspace scope of the dialogs and the ceiling live here now
@@ -44,30 +45,34 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   const ws = await createWs(page, name);
   await open(page, name);
   const sources = async () => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === r.name);
-  const info = async () => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+  const info = async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
 
-  // Poll every in Runners, the ceiling in Cost ceiling: two dirty tabs
+  // Poll every in Runners, the graphs toggle in Metrics: two dirty tabs
   await openSetup(page, ws, 'runners');
   await dlg(page).locator(`.md-row[data-name="${r.name}"]`).click();
   const poll = dlg(page).locator('input[aria-label="Poll every"]');
   await expect(poll).toHaveValue('1');
   await poll.fill('60');
-  await tabsBar(page).getByRole('tab', { name: 'Cost ceiling' }).click();
-  const ceil = dlg(page).locator('input[aria-label="Cost ceiling"]');
-  await ceil.fill('30');
-  await expect(dlg(page).locator('.dlg-count')).toHaveText('Cost ceiling: 1 unsaved change'); // the footer counts the active tab only
+  await tabsBar(page).getByRole('tab', { name: 'Metrics' }).click();
+  // N6O-2: the graphs checkbox kept its native look when the composer draft rule stopped styling every input
+  const graphs = dlg(page).locator('.mt-graphs input');
+  await expect(graphs).toHaveCSS('padding', '0px');
+  await expect(graphs).toHaveCSS('width', '13px');
+  await dlg(page).locator('.mt-graphs').click(); // the label toggles its wrapped checkbox (graphs are on by default)
+  await expect(dlg(page).locator('.mt-graphs input')).not.toBeChecked();
+  await expect(dlg(page).locator('.dlg-count')).toHaveText('Metrics: 1 unsaved change'); // the footer counts the active tab only
   await expect(dlg(page).getByRole('button', { name: 'Cancel' })).toBeVisible();
   await expect(dlg(page).getByRole('button', { name: 'Save tab' })).toBeVisible();
   await expect(dot(page, 'Runners')).toHaveCount(1); // both dirty tabs carry the warn dot
-  await expect(dot(page, 'Cost ceiling')).toHaveCount(1);
+  await expect(dot(page, 'Metrics')).toHaveCount(1);
 
-  // Save tab saves only the Cost ceiling tab and the dialog stays open
+  // Save tab saves only the Metrics tab and the dialog stays open
   await dlg(page).getByRole('button', { name: 'Save tab' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
-  await expect((await info()).ceiling).toBe(30);
+  expect((await metricsUiOf(ws)).graphs).toBe(false);
   expect((await sources()).pollSOverride).toBeNull(); // the Runners change is untouched
   await expect(dlg(page)).toBeVisible();
-  await expect(dot(page, 'Cost ceiling')).toHaveCount(0); // saved: the dot is gone
+  await expect(dot(page, 'Metrics')).toHaveCount(0); // saved: the dot is gone
 
   // Cancel on the Runners tab reverts its field and its dot
   await tabsBar(page).getByRole('tab', { name: 'Runners' }).click();
@@ -78,18 +83,17 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
 
   // Both dirty again: Escape asks once and lists the tabs
   await poll.fill('61');
-  await tabsBar(page).getByRole('tab', { name: 'Cost ceiling' }).click();
-  await ceil.fill('31');
+  await tabsBar(page).getByRole('tab', { name: 'Metrics' }).click();
+  await dlg(page).locator('.mt-graphs').click(); // back on: the second dirty edit
   await page.keyboard.press('Escape');
   await expect(dlg(page)).toBeVisible();
-  await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Runners and Cost ceiling.');
+  await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Runners and Metrics.');
   await dlg(page).getByRole('button', { name: 'Keep editing' }).click();
   await expect(poll).toHaveValue('61'); // both edits kept
-  await expect(ceil).toHaveValue('31');
   await page.keyboard.press('Escape');
   await dlg(page).getByRole('button', { name: 'Discard' }).click();
   await expect(dlg(page)).not.toBeVisible(); // Discard closes and saves nothing
-  expect((await info()).ceiling).toBe(30);
+  expect((await metricsUiOf(ws)).graphs).toBe(false);
   expect((await sources()).pollSOverride).toBeNull();
 });
 
@@ -144,6 +148,11 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
 
   // the search narrows every group, and a miss says so
   const search = dlg(page).locator('.mt-search');
+  // N6O-2: the metric search keeps the look the composer draft rule used to give every input
+  await expect(search).toHaveCSS('padding', '14px 16px');
+  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(search).toHaveCSS('border-top-width', '0px');
+  await expect(search).toHaveCSS('font-family', 'Rajdhani, sans-serif');
   await search.fill('Alpha');
   await expect(right.locator('.mt-rname')).toHaveText(`1 metric match "Alpha"`);
   await search.fill('zzz');
@@ -171,6 +180,6 @@ test('the dialog is bound to the workspace that opened it, also from a backgroun
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${n2}`); // the background workspace, not the open one
   await expect(dlg(page).locator(`.md-row[data-name="${r.name}"]`)).toHaveCount(1); // its runner list, not the foreground's
   // the workspace disappears (archived): the dialog closes without asking
-  expect((await post(page, '/workspaces/archive', { ws: bg })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws: bg })).ok()).toBe(true);
   await expect(dlg(page)).not.toBeVisible({ timeout: 15_000 });
 });

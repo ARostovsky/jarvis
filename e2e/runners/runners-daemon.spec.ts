@@ -14,7 +14,7 @@ test.describe.configure({ mode: 'serial' });
 
 let server: ChildProcess | undefined;
 const killed = new Set<number>();
-const up = () => fetch(`${URL}/health`).then((r) => r.ok, () => false);
+const up = () => fetch(`${URL}/api/health`).then((r) => r.ok, () => false);
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const send = (path: string, data: object, method = 'POST') => fetch(`${URL}${path}`, { method, headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(data) });
 function start(data: string) {
@@ -46,8 +46,8 @@ for (const policy of ['kill_on_stop', 'survive'] as const) {
     await expect.poll(up, { timeout: 15_000 }).toBe(true);
     const found = (await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources.find((p: any) => p.name === name);
     expect((await send('/api/runner-sources/approve', { name, hash: found.hash })).ok).toBe(true);
-    const ws = (await (await send('/workspaces', { name: uniq('dws') })).json()).id as string;
-    await send('/say', { ws, text: `tool mcp__jarvis__watch_runners ${JSON.stringify({ source: name, ids: ['a'] })}\nresult` });
+    const ws = (await (await send('/api/workspaces', { name: uniq('dws') })).json()).id as string;
+    await send('/api/say', { ws, text: `tool mcp__jarvis__watch_runners ${JSON.stringify({ source: name, ids: ['a'] })}\nresult` });
 
     const pidFile = join(data, 'jarvis', 'runners', runnerIdOf(ws, name, 'a'), 'pid');
     await expect.poll(() => existsSync(pidFile), { timeout: 15_000 }).toBe(true);
