@@ -175,7 +175,7 @@ test('no good poll for 3 intervals is stale; files changed after approval is sta
 test('restart restores the latest values and history as stale until the first poll; old samples are pruned', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
   s.m.start();
-  for (const v of [1, 2, 3]) { f.ctl({ metrics: [{ id: 'up', label: 'Up', value: v }, { id: 'verdict', label: 'V', value: 'ok' }] }); await hub.tick(); f.clock.add(10_000); }
+  for (const v of [1, 2, 3]) { f.ctl({ metrics: [{ id: 'up', label: 'Up', value: v, default: false }, { id: 'verdict', label: 'V', value: 'ok', always: true }] }); await hub.tick(); f.clock.add(10_000); }
   s.m.stop(); hub.stop();
   // a sample older than 24 h and a torn line
   const old = readSamples(s.file);
@@ -184,6 +184,7 @@ test('restart restores the latest values and history as stale until the first po
   s2.m.start();
   const v = one(s2.m);
   assert.deepEqual([v.state, v.restored, v.metrics.map((m) => [m.id, m.value])], ['stale', true, [['up', 3], ['verdict', 'ok']]]);
+  assert.deepEqual(v.metrics.map((x) => [x.id, x.label, x.default, x.always]), [['up', 'Up', false, undefined], ['verdict', 'V', undefined, true]]);
   assert.deepEqual(s2.m.hist('m1', 'up').map((p) => p[1]), [1, 2, 3]);
   assert.equal(readSamples(s.file).length, 3, 'the old sample and the torn line are gone');
   await hub2.tick();

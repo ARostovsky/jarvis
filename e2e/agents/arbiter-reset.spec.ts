@@ -387,7 +387,7 @@ test('RESET button is hidden for a sub-agent', async ({ page }) => {
   const node = page.locator('#nodes .node', { hasText: 'helper' });
   await expect(node.locator('.sub')).toHaveText(/^idle/);
   await node.press('Enter');
-  await expect(page.locator('#ptitle')).toContainText('helper');
+  await expect(page.locator('#ptitle')).toContainText('HELPER');
   await expect(page.locator('#pcompact')).toBeVisible();
   await expect(page.locator('#preset')).toBeHidden();
 });

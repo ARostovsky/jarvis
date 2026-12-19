@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { debugRequest, debugResponse } from '../server/debug-log.ts';
 import { connectionsProblems } from './connections-config.ts';
 
 export type Efforts = 'low' | 'medium' | 'high';
@@ -198,11 +199,13 @@ export type ModelTest = { model: string; ok: boolean; status?: number; answered?
 // cache token counts of the answer when the gateway reports them (the LiteLLM cache_control transparency check).
 async function testModel(c: Connection, model: string): Promise<ModelTest> {
   try {
+    debugRequest('POST', `${c.baseUrl}/v1/messages`, JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] }));
     const r = await fetch(`${c.baseUrl}/v1/messages`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
       headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}) },
       body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] }),
     });
+    await debugResponse(r);
     if (r.ok) {
       let j: any = {}; try { j = JSON.parse(await readCapped(r)); } catch {}
       const u = j?.usage ?? {};

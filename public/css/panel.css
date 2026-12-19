@@ -120,12 +120,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#stepprompt {
+#stepprompt,
+#taskhead {
   font-size: 12px;
   color: var(--label);
   padding: 4px 12px;
 }
-#stepprompt pre {
+#stepprompt pre,
+#taskhead pre {
   white-space: pre-wrap;
   margin: 4px 0 0;
   max-height: 160px;
@@ -237,6 +239,9 @@
 #log a {
   color: var(--cyan);
   overflow-wrap: anywhere;
+}
+#log a.agent-link {
+  cursor: pointer;
 }
 #log code {
   color: var(--code);

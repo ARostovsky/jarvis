@@ -24,7 +24,7 @@ export type LogistEntry = {
 };
 
 // What the spawn hook gets. agentId set means respawn: reuse that agent entry and its worktree, fresh session.
-export type SpawnContext = { squadId: string; logistId: string; workspaceId: string; scope: LogistScope; alwaysOn: boolean; agentId?: string; worktree?: string };
+export type SpawnContext = { squadId: string; logistId: string; workspaceId: string; scope: LogistScope; agentId?: string; worktree?: string };
 export type SpawnResult = { id: string; worktree?: string };
 
 export type SendDecision =
@@ -48,9 +48,6 @@ export type Logists = {
   // (stop_agent grant). Nothing live under the key gives kind "none" and the caller falls back to its own
   // unknown path.
   requestStop(squadId: string, logist: Logist, workspaceId: string): StopDecision;
-  // The alwaysOn logists of the squad spawn when their workspace opens. Call it per workspace at server start
-  // too: a server-scope logist of the squad spawns only for the first caller, that workspace owns it.
-  openWorkspace(squadId: string, logists: Logist[], workspaceId: string): SendDecision[];
   // Stops every idle logist (no turn in flight, no write for ttlMinutes, not alwaysOn); returns what it stopped.
   sweep(): LogistEntry[];
   noteWrite(agentId: string, workspaceId?: string): void; // any write to the session resets its idle clock
@@ -108,10 +105,10 @@ export function createLogists(opts: {
     // A respawn hands the stopped entry to the hook: same agent entry and worktree, only the session is fresh.
     const ctx: SpawnContext = found
       ? {
-          squadId, logistId: logist.id, workspaceId: found.workspaceId, scope, alwaysOn: !!logist.alwaysOn,
+          squadId, logistId: logist.id, workspaceId: found.workspaceId, scope,
           agentId: found.agentId, ...(found.worktree ? { worktree: found.worktree } : {}),
         }
-      : { squadId, logistId: logist.id, workspaceId, scope, alwaysOn: !!logist.alwaysOn };
+      : { squadId, logistId: logist.id, workspaceId, scope };
     const made = opts.spawn(logist, ctx); // may throw: nothing is recorded then, the cap slot stays free
     if (found) {
       found.agentId = made.id;
@@ -138,10 +135,6 @@ export function createLogists(opts: {
     // workspace, workspace-scope entries are keyed per workspace.
     doStop(found);
     return { kind: 'stopped', entry: found };
-  }
-
-  function openWorkspace(squadId: string, logists: Logist[], workspaceId: string): SendDecision[] {
-    return logists.filter((g) => g.alwaysOn).map((g) => resolveSend(squadId, g, workspaceId));
   }
 
   function sweep(): LogistEntry[] {
@@ -195,7 +188,7 @@ export function createLogists(opts: {
   const L: Logists = {
     ttlMinutes: opts.ttlMinutes ?? 30,
     maxLive: opts.maxLive ?? 8,
-    resolveSend, requestStop, openWorkspace, sweep, noteWrite, beginTurn, endTurn, byAgent, adopt, entries: () => [...entries.values()], release,
+    resolveSend, requestStop, sweep, noteWrite, beginTurn, endTurn, byAgent, adopt, entries: () => [...entries.values()], release,
   };
   return L;
 }

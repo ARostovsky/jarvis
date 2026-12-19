@@ -3,13 +3,32 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, existsSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendSample, latest, pruneFile, readSamples, series, toSample, RETENTION_MS } from '../../src/metric-collectors/metric-collector-store.ts';
+import { appendSample, latest, metricsOfSample, pruneFile, readSamples, series, toSample, RETENTION_MS } from '../../src/metric-collectors/metric-collector-store.ts';
 
 const dir = () => realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-msamples-')));
 const m = (id: string, value: number | string | null) => ({ id, label: id, value });
 
-test('toSample keeps every metric, text and null too', () => {
-  assert.deepEqual(toSample('s', 5, [m('a', 1), m('b', 'ok'), m('c', null)]), { type: 'metrics_sample', at: 5, source: 's', v: { a: 1, b: 'ok', c: null } });
+test('toSample keeps every metric, text and null too, with the per-metric metadata', () => {
+  assert.deepEqual(toSample('s', 5, [m('a', 1), m('b', 'ok'), m('c', null)]),
+    { type: 'metrics_sample', at: 5, source: 's', v: { a: 1, b: 'ok', c: null }, m: { a: { label: 'a' }, b: { label: 'b' }, c: { label: 'c' } } });
+});
+
+test('metricsOfSample rebuilds metrics with the stored metadata; old lines still give the id as the label', () => {
+  const f = join(dir(), 'm.jsonl');
+  appendSample(f, toSample('s', 1, [
+    { id: 'cpu', label: 'CPU load', value: 1, default: false, always: false },
+    { id: 'up', label: 'Up', value: 'yes', always: true, state: 'ok' },
+  ]));
+  appendFileSync(f, '{"type":"metrics_sample","at":2,"source":"o","v":{"old":3}}\n'); // the old format: no metadata
+  appendFileSync(f, '{"type":"metrics_sample","at":3,"source":"x","v":{},"m":5}\n'); // m must be an object: skipped
+  const all = readSamples(f);
+  assert.equal(all.length, 2, 'a sample with a bad m is junk');
+  assert.deepEqual(metricsOfSample(latest(all, 's')), [
+    { id: 'cpu', label: 'CPU load', value: 1, default: false, always: false },
+    { id: 'up', label: 'Up', value: 'yes', always: true, state: 'ok' },
+  ]);
+  assert.deepEqual(metricsOfSample(latest(all, 'o')), [{ id: 'old', label: 'old', value: 3 }]);
+  assert.deepEqual(metricsOfSample(latest(all, 'none')), []);
 });
 
 test('append writes one line per sample; a torn last line and junk are skipped on read', () => {

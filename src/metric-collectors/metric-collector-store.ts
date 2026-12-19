@@ -8,15 +8,21 @@ import { retentionMs } from './metric-collectors-config.ts';
 // The default history window; the runtime reads limits.retentionHours from metric-collectors.json (tests assert against this constant).
 export const RETENTION_MS = 24 * 3600 * 1000;
 export const PRUNE_EVERY_MS = 3600 * 1000;
-export type Sample = { type: 'metrics_sample'; at: number; source: string; v: Record<string, Value> };
+export type Sample = { type: 'metrics_sample'; at: number; source: string; v: Record<string, Value>; m?: Record<string, Omit<Metric, 'id' | 'value'>> };
 
 // All metrics of one poll, hidden ones too; text values are stored so the latest survives a restart.
-export const toSample = (source: string, at: number, metrics: Metric[]): Sample => ({ type: 'metrics_sample', at, source, v: Object.fromEntries(metrics.map((m) => [m.id, m.value])) });
+// `m` keeps the per-metric metadata (label, default, always, ...) of the poll, so a restart restores it before the first poll.
+export const toSample = (source: string, at: number, metrics: Metric[]): Sample => {
+  const v: Sample['v'] = {}, m: Sample['m'] = {};
+  for (const x of metrics) { const { id, value, ...rest } = x; v[id] = value; m[id] = rest; }
+  return { type: 'metrics_sample', at, source, v, m };
+};
 
 const parse = (line: string): Sample | undefined => {
   try {
     const s = JSON.parse(line);
-    return s && s.type === 'metrics_sample' && Number.isFinite(s.at) && typeof s.source === 'string' && s.v && typeof s.v === 'object' && !Array.isArray(s.v) ? (s as Sample) : undefined;
+    return s && s.type === 'metrics_sample' && Number.isFinite(s.at) && typeof s.source === 'string' && s.v && typeof s.v === 'object' && !Array.isArray(s.v)
+      && (s.m === undefined || (typeof s.m === 'object' && !Array.isArray(s.m))) ? (s as Sample) : undefined;
   } catch { return undefined; } // a torn last line after a crash
 };
 
@@ -70,6 +76,12 @@ export function series(samples: Sample[], source: string, id: string): [number, 
 }
 // The newest sample of a source.
 export const latest = (samples: Sample[], source: string): Sample | undefined => samples.reduce<Sample | undefined>((a, s) => (s.source === source && (!a || s.at >= a.at) ? s : a), undefined);
+
+// The metrics of a sample: the stored metadata when the line has it (a restart before the first poll), the id as the label otherwise (the old log format).
+export function metricsOfSample(s: Sample | undefined): Metric[] {
+  if (!s) return [];
+  return Object.entries(s.v).map(([id, value]) => (s.m?.[id] ? { id, ...s.m[id]!, value } : { id, label: id, value }));
+}
 
 // At most recent + buckets points for the panel: the newest `recent` points stay raw, the older ones are averaged (time and value) into `buckets` equal time slices of their span.
 // Points older than the retention are dropped; an empty slice leaves a gap.

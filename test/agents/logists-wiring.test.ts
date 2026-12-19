@@ -2,7 +2,7 @@
 // session and a later send respawns with a fresh SDK session id over the same entry and worktree, the live
 // cap refuses with the plain message (reuse before cap), a server-scope logist is one session across the
 // squad's workspaces and any of them may stop it, logist sessions carry exactly their declared MCP servers
-// (a plain session none), alwaysOn logists start when the workspace opens, and health outcomes are keyed
+// (a plain session none), alwaysOn logists spawn on their first send and are never idle-stopped, and health outcomes are keyed
 // by the connection the session went through. The registry is reconciled when its owner goes away: archiving
 // a workspace, switching its squad or dropping the logist from the squads file releases its entries (cap
 // slots free, byAgent stays truthful), two workspaces keep their own live entries for the same
@@ -164,10 +164,20 @@ test('a server-scope logist is one session across the squad workspaces; a stop f
   stopLogist('t4', 'own', w2.meta.id);
 });
 
-test('an alwaysOn logist starts when its workspace opens, without any send', async () => {
+test('an alwaysOn logist does not spawn at workspace open: the first send spawns it, its first turn is that message, and the idle sweep never stops it', async () => {
   const w = ws9('t5', 'logists always');
-  await wait(() => sessionIds(w.meta.id, 'keeper').length === 1, 'the alwaysOn logist has a session');
+  assert.equal(spawnCount(w.meta.id, 'keeper'), 0, 'no spawn at workspace open');
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"keeper","message":"say kept"}');
+  await wait(() => texts(w.meta.id, 'keeper').includes('kept'), 'the keeper said kept');
   assert.equal(spawnCount(w.meta.id, 'keeper'), 1);
+  assert.equal(sessionIds(w.meta.id, 'keeper').length, 1);
+  assert.ok(texts(w.meta.id, 'keeper')[0]!.includes('kept'), 'the first turn was the message, not the description');
+  let now = Date.now();
+  logistClock.now = () => now;
+  now += 61_000; // past the 1-minute TTL of the test squads file
+  assert.equal(logists.sweep().filter((e) => e.workspaceId === w.meta.id).length, 0, 'alwaysOn is never TTL-stopped');
+  logistClock.now = () => Date.now();
+  assert.ok(logists.byAgent('keeper', w.meta.id)?.live, 'the keeper entry is still live');
   stopLogist('t5', 'keeper', w.meta.id);
 });
 
@@ -181,8 +191,9 @@ test('a run is recorded under the key of the connection its session went through
 });
 
 test('archiving a workspace releases its logist entries (an idle live one passes the busy gate): the cap slots free', async () => {
-  const w = ws9('t5', 'logists archive'); // keeper is alwaysOn: it spawned when the workspace opened
-  await wait(() => sessionIds(w.meta.id, 'keeper').length === 1, 'the alwaysOn logist has a session');
+  const w = ws9('t5', 'logists archive'); // keeper is alwaysOn
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"keeper","message":"say arch k"}');
+  await wait(() => texts(w.meta.id, 'keeper').includes('arch k'), 'the keeper said arch k');
   await wait(() => (status(w.meta.id, 'keeper') ?? 'idle') === 'idle', 'the keeper turn ended');
   assert.ok(logists.byAgent('keeper', w.meta.id)?.live, 'the keeper entry is live');
   await archiveWorkspace(w.meta.id); // an idle live logist does not block the archive
@@ -207,8 +218,9 @@ test('deleting a logist agent is refused with a pointer at stop_agent', async ()
 });
 
 test('a squad switch releases the old squad\'s entries: an alwaysOn cap slot frees and a spawn works after', async () => {
-  const w1 = ws9('t5', 'logists switch one'); // keeper is alwaysOn: one live slot
-  await wait(() => sessionIds(w1.meta.id, 'keeper').length === 1, 'the alwaysOn keeper spawned');
+  const w1 = ws9('t5', 'logists switch one'); // keeper is alwaysOn: one live slot once sent to
+  tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"keeper","message":"say sw k"}');
+  await wait(() => texts(w1.meta.id, 'keeper').includes('sw k'), 'the keeper said sw k');
   await wait(() => (status(w1.meta.id, 'keeper') ?? 'idle') === 'idle', 'the keeper turn ended');
   const w2 = ws9('t3', 'logists switch two');
   tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"a","message":"say sw a"}');
@@ -225,7 +237,8 @@ test('a squad switch releases the old squad\'s entries: an alwaysOn cap slot fre
 
 test('a same-id logist after a squad switch reparents the registry entry: byAgent marks the current one and a long turn survives the TTL', async () => {
   const w = ws9('t5', 'logists reparent'); // keeper, alwaysOn, on t5
-  await wait(() => sessionIds(w.meta.id, 'keeper').length === 1, 'the alwaysOn keeper spawned');
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"keeper","message":"say rep"}');
+  await wait(() => texts(w.meta.id, 'keeper').includes('rep'), 'the keeper said rep');
   await wait(() => (status(w.meta.id, 'keeper') ?? 'idle') === 'idle', 'the keeper turn ended');
   await w.setSquad('t7'); // t7 has a logist with the same id, not alwaysOn
   assert.equal(logists.byAgent('keeper', w.meta.id), undefined, 'the t5 entry was released');

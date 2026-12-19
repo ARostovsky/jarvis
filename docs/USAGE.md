@@ -175,6 +175,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_SLOW_EXEC_MS` | `500` | A git call or turn-end step slower than this many ms is logged to `server.log` as `slow ...` |
 | `JARVIS_SLOW_REQUEST_MS` | `500` | An HTTP request slower than this many ms is logged as `slow request ...` |
 | `JARVIS_LAG_MS` | `250` | An event-loop stall longer than this many ms is logged as `event loop lag ...` |
+| `JARVIS_DEBUG_LOGS` | unset (off) | `1` logs the HTTP requests Jarvis itself sends (method, URL, status, bodies) to `server.log`; off by default, no line and no other change. API keys never appear in it |
 | `JARVIS_LIMIT_CPU`, `JARVIS_LIMIT_MEMORY`, `JARVIS_LIMIT_MEMORY_MAX`, `JARVIS_LIMIT_SWAP_MAX`, `JARVIS_LIMIT_TASKS` | unset (off) | Resource limits for the whole daemon and its agents, see [Resource limits](#resource-limits) |
 | `JARVIS_TELEGRAM` | unset (off) | `1` starts the Telegram bridge with Jarvis; off by default. Other values and the env file: [TELEGRAM.md](TELEGRAM.md#start-with-jarvis) |
 | `JARVIS_VOICE`, `JARVIS_VOICE_*` | unset (off) | Voice input (`1`, or `cpu` for CPU mode; off by default) and its tuning. All variables are in [VOICE.md](VOICE.md#configuration) |

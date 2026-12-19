@@ -319,10 +319,10 @@ test('group headers are hidden by default, the metrics flow in the script order,
   await expect.poll(async () => { await panelW(1750); return (await page.locator('#panels').boundingBox())!.width; }).toBeGreaterThan(1200);
   const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
   expect(await cols()).toBeGreaterThan(3);
-  // tiles flow across the former groups: the last of Load and the first of Cache sit in one row of the grid
+  // tiles flow across the former groups: no group blocks the grid
   const top = (l: string) => card.locator('.mt', { hasText: l }).evaluate((e) => Math.round(e.getBoundingClientRect().top));
-  expect(await top('Cache used')).toBe(await top('Missing')); // a tile of the former Cache group shares a row with an ungrouped one: no group blocks the grid
-  expect(await top('Cache free')).toBeGreaterThan(await top('Queued')); // the last tile flows on in the same grid
+  expect(await top('Verdict')).toBe(await top('Running')); // an ungrouped tile shares a row with a Load one
+  expect(await top('Cache used')).toBeGreaterThan(await top('Missing')); // the flow goes on in the next row
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-wide.png') });
   await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-narrow.png') });
@@ -437,7 +437,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await expect.poll(order).toEqual({ s: [], m: {} });
 });
 
-test('with group headers on a tile moves only inside its group: a drop into another group and Alt+arrow at a group edge change nothing', async ({ page }) => {
+test('with group headers on a tile moves inside its group, a drop into another group hops the whole group over it, and Alt+arrow stays inside the group', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   await page.setViewportSize({ width: 1400, height: 1800 });
@@ -448,41 +448,76 @@ test('with group headers on a tile moves only inside its group: a drop into anot
   await expect(card).toHaveClass(/st-ok/);
   const base = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
   expect(await labels()).toEqual(base);
-  const drag = async (from: string, to: string, mark: boolean) => {
+  const drag = async (from: string, to: string, after = false) => {
     await tile(from).hover();
     await page.mouse.down();
-    if (mark) await overUntil(tile(to), /mo-before/, 60);
-    else { await tile(to).hover({ position: { x: 60, y: 3 } }); await tile(to).hover({ position: { x: 62, y: 3 } }); await expect(tile(to)).not.toHaveClass(/mo-(before|after)/); }
+    // dragover fires on moves only: nudge the pointer over the target until the mark shows
+    await overUntil(tile(to), after ? /mo-after/ : /mo-before/, 60, after ? 30 : 3);
     await page.mouse.up();
   };
-  // same group first, then another group: the mark of the first target goes away
+  // a drop on the card header is not a metric target: the mark of the last target goes away
   await tile('Cache free').hover();
   await page.mouse.down();
-  // dragover fires on moves only: nudge the pointer over the target until the mark shows
   await overUntil(tile('Cache used'), /mo-before/, 60);
-  await tile('Running').hover({ position: { x: 60, y: 3 } });
-  await tile('Running').hover({ position: { x: 62, y: 3 } });
-  await expect.poll(async () => { await tile('Running').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
+  await card.locator('.ms-h').hover({ position: { x: 60, y: 3 } });
+  await expect.poll(async () => { await card.locator('.ms-h').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
   await page.mouse.up();
-  await drag('Cache free', 'Running', false); // another group: refused
   await page.waitForTimeout(300);
-  expect(await labels()).toEqual(base);
-  expect(metricsUiOf(ws).order).toEqual({ s: [], m: {} }); // a refused move saves nothing
-  await drag('Queued', 'Running', true); // inside Load
+  expect(metricsUiOf(ws).order).toEqual({ s: [], m: {} }); // a drop nowhere saves nothing
+  await drag('Queued', 'Running'); // inside Load
   await expect.poll(labels).toEqual(['Queued', 'Running', ...base.slice(2)]);
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
   await expect.poll(() => metricsUiOf(ws).order.m[src.name] ?? null).toEqual(['queued', 'running', 'verdict', 'reason', 'gone', 'cused', 'cfree']); // the whole order: the moved ids sit in their slots (inSlots), the other groups keep theirs
-  // Alt+Up on the first tile of its group does nothing, also over the group border
+  // another group: the Cache group hops above Load, the dragged tile lands at the boundary facing the drop
+  await drag('Cache free', 'Running');
+  await expect.poll(labels).toEqual(['Cache used', 'Cache free', 'Queued', 'Running', ...base.slice(2, 5)]);
+  await expect(card.locator('.grp span')).toHaveText(['Cache', 'Load']);
+  await expect.poll(() => metricsUiOf(ws).order.m[src.name] ?? null).toEqual(['cused', 'cfree', 'queued', 'running', 'verdict', 'reason', 'gone']);
+  // and back down: the group hops under Load again, the dragged tile lands at its other end
+  await drag('Cache free', 'Queued', true);
+  await expect.poll(labels).toEqual(['Queued', 'Running', 'Cache free', 'Cache used', ...base.slice(2, 5)]);
+  await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+  await expect.poll(() => metricsUiOf(ws).order.m[src.name] ?? null).toEqual(['queued', 'running', 'cfree', 'cused', 'verdict', 'reason', 'gone']);
+  // Alt+Up on the first tile of its group does nothing, also over the group border: the keyboard stays inside the group
   const saved = metricsUiOf(ws);
-  await tile('Cache used').locator('.mo').focus();
-  await page.keyboard.press('Alt+ArrowUp');
   await tile('Cache free').locator('.mo').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await tile('Cache used').locator('.mo').focus();
   await page.keyboard.press('Alt+ArrowDown');
   await page.waitForTimeout(300);
   expect(metricsUiOf(ws)).toEqual(saved); // nothing moved, nothing saved
   await page.keyboard.press('Alt+ArrowUp'); // inside Cache: moves
-  await expect.poll(labels).toEqual(['Queued', 'Running', ...base.slice(2, 5), 'Cache free', 'Cache used']);
+  await expect.poll(labels).toEqual(['Queued', 'Running', 'Cache used', 'Cache free', ...base.slice(2, 5)]);
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
+});
+
+test('a wide panel tiles the card: every tile takes one grid column, a long text wraps in its tile instead of spanning the row, and a drag reorders the tiles', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set([...METRICS, { id: 'long', label: 'Long reason', group: 'Load', value: 'only 3 of 30 samples in the window because the pool was just restarted and the collector is still warming up while the queue drains, so the verdict stays on hold until enough samples have arrived in the rolling window to trust the percentiles again', text: true }]);
+  await page.setViewportSize({ width: 1400, height: 1800 });
+  await page.addInitScript(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 900, x: 16, t: 56, b: 16 })));
+  const { ws } = await metricsWorkspace(page, src, {});
+  const card = metricCard(page, src.name);
+  await expect(card).toHaveClass(/st-ok/);
+  await expect(card.locator('.ft')).toBeHidden(); // the wide card has no time axis
+  await expect(card).toHaveCSS('display', 'grid');
+  // one grid column each: the text tiles are as wide as the number tiles
+  const widths = await card.locator('.mt').evaluateAll((ts) => ts.map((t) => Math.round(t.getBoundingClientRect().width)));
+  expect(widths.length).toBeGreaterThan(4);
+  expect(new Set(widths).size).toBe(1);
+  // the long text wraps inside its tile and is cut with a More button, it does not stretch the card
+  const txt = card.locator('.mt', { hasText: 'Long reason' }).locator('.txt');
+  await expect(txt).toBeVisible();
+  await expect(card.locator('.mt', { hasText: 'Long reason' }).locator('.more')).toBeVisible();
+  expect(await card.evaluate((c) => c.scrollWidth)).toBeLessThanOrEqual(await card.evaluate((c) => c.clientWidth) + 1);
+  // a drag up a row in the grid reorders the tiles
+  const tile = (l: string) => card.locator('.mt', { hasText: l });
+  await tile('Cache used').hover();
+  await page.mouse.down();
+  await overUntil(tile('Queued'), /mo-before/, 30, 20);
+  await page.mouse.up();
+  await expect.poll(() => card.locator('.mt .lb').allTextContents()).toEqual(['Running', 'Cache used', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache free', 'Long reason']);
+  await expect.poll(() => metricsUiOf(ws).order.m[src.name] ?? null).toEqual(['running', 'cused', 'queued', 'verdict', 'reason', 'gone', 'cfree', 'long']);
 });
 
 test('a state on a number gives the row a level class, a tint and the level word in its name; no state is neutral; a stale card shows none; text chips are unchanged', async ({ page }) => {

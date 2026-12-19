@@ -102,7 +102,9 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect(block(page, 'tix').locator('.pn-tog')).toHaveAttribute('aria-expanded', 'true');
   // the agent link opens that agent (the chat header shows the name; the id is only in its tooltip)
   await line(page, 'tix', 't4').locator('.pa').click();
-  await expect(page.locator('#ptitle')).toContainText(agentOf(ws, 't4'));
+  const t4name = events(ws).find((e: any) => e.type === 'spawned' && e.agent.id === agentOf(ws, 't4'))!.agent.name;
+  await expect(page.locator('#ptitle')).toContainText(new RegExp(t4name, 'i'));
+  expect(await page.locator('#ptitle').getAttribute('title')).toContain(agentOf(ws, 't4'));
 });
 
 test('a watch step: the run is in the item line, not a row; the Jobs panel counts the plain job only', async ({ page }) => {

@@ -17,7 +17,7 @@ function log(id, cls, text, cost, at) {
 function logLines(e, statusOf) {
   switch (e.type) {
     case 'text': return [[e.agentId, '', e.text]];
-    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${short(JSON.stringify(e.input), 400)}`]];
+    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${JSON.stringify(e.input)}`]]; // no cut: the full text is the point
     case 'routed': {
       // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
       const input = e.from === 'user' || e.from === parentOf(e.to);
@@ -72,7 +72,11 @@ const LOG_TAIL = 300;
 function fillLog(a, all = false) {
   const lines = a.loaded ? a.log : [], skip = all ? 0 : Math.max(0, lines.length - LOG_TAIL);
   const more = skip && Object.assign(logLine('meta', `▲ ${skip} earlier lines`), { onclick: () => { fillLog(a, true); $('log').scrollTop = 0; } });
-  $('log').replaceChildren(...[a.agent.task && logLine('meta', `task: ${a.agent.task}`), a.agent.cwd && logLine('meta', `cwd: ${a.agent.cwd}`), more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
+  const head = $('taskhead'); // the task and cwd, collapsed like the step system prompt above it
+  head.hidden = !(a.agent.task || a.agent.cwd);
+  head.querySelector('summary').textContent = a.agent.task && a.agent.cwd ? 'task + cwd' : a.agent.cwd ? 'cwd' : 'task';
+  head.querySelector('pre').textContent = [a.agent.task && `task: ${a.agent.task}`, a.agent.cwd && `cwd: ${a.agent.cwd}`].filter(Boolean).join('\n');
+  $('log').replaceChildren(...[more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
   if (more) more.classList.add('more');
 }
 export function appendLog(cls, text, cost, at) {

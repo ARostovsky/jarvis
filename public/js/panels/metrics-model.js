@@ -65,6 +65,19 @@ export function inSlots(all, subset, moved) {
   const it = moved.values(), set = new Set(subset);
   return all.map((k) => (set.has(k) ? it.next().value : k));
 }
+// Headers on, `from` (of the group `own`) dropped before or after a tile of the group `other`: the whole group moves
+// to the target group's edge in the flat order, and `from` lands at the end of its group that faces the drop (all:
+// every shown id plus the hidden saved ones, in flat order; own and other in their rendered order). Rendering buckets
+// the groups by first use in this order, so the group hops over the target group and `from` sits at the boundary the
+// user dropped it on. null when `from` is not of `own` or `other` is not in `all`.
+export function regroup(all, own, other, from, after) {
+  if (!own.includes(from)) return null;
+  const rest = all.filter((k) => !own.includes(k)), there = other.filter((k) => rest.includes(k));
+  if (!there.length) return null;
+  const i = after ? rest.indexOf(there[there.length - 1]) + 1 : rest.indexOf(there[0]);
+  const moved = own.filter((k) => k !== from);
+  return [...rest.slice(0, i), ...(after ? [from, ...moved] : [...moved, from]), ...rest.slice(i)];
+}
 // One step of the keyboard: `id` one place up (-1) or down (1) the shown list; null at the edge.
 export function nudge(shown, saved, id, dir) {
   const i = shown.indexOf(id), to = shown[i + dir];

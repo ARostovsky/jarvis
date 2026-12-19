@@ -122,18 +122,15 @@ test('the cap refuses the ninth live logist with a plain message that lists the 
   assert.equal(L.resolveSend('sq', logist({ id: 'l9' }), 'ws1').kind, 'spawn'); // the freed slot takes it
 });
 
-test('alwaysOn logists spawn when their workspace opens and skip the idle TTL', () => {
+test('an alwaysOn logist spawns on its first send like any other, then never idles out', () => {
   const { L, advance } = rig();
-  const on = logist({ id: 'browser', scope: 'server', alwaysOn: true });
-  const lazy = logist({ id: 'git-ops' });
-  const ds = L.openWorkspace('sq', [on, lazy], 'ws1');
-  assert.deepEqual(ds.map((d) => d.kind), ['spawn']); // only the alwaysOn one; the lazy one waits for a send
+  const on = logist({ id: 'browser', alwaysOn: true });
+  assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'spawn'); // the first send spawns it, no eager start
   advance(600);
   assert.equal(L.sweep().length, 0); // alwaysOn is never TTL-stopped
-  assert.equal(L.openWorkspace('sq', [on], 'ws1')[0]!.kind, 'reuse'); // reopening reuses the live session
-  // a stopped alwaysOn logist respawns through the same entry when its workspace opens again
-  assert.equal(L.requestStop('sq', on, 'ws1').kind, 'stopped');
-  assert.equal(L.openWorkspace('sq', [on], 'ws1')[0]!.kind, 'respawn');
+  assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'reuse'); // a later send reuses the live session
+  assert.equal(L.requestStop('sq', on, 'ws1').kind, 'stopped'); // an explicit stop still stops it
+  assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'respawn'); // the next send respawns through the same entry
 });
 
 test('a server-scope logist is one session for the whole squad, owned by the first workspace; any workspace of the squad may stop it', () => {

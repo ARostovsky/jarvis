@@ -168,6 +168,41 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
   await expect(dlg(page)).not.toBeVisible();
 });
 
+test('the Metrics tab drag: one drop mark at a time, and the drop keeps the deep-scrolled list in place', async ({ page }) => {
+  const a = fakeMetricCollector();
+  a.set(Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, label: `Metric ${String(i).padStart(2, '0')}`, value: i })));
+  await a.approve(page);
+  const name = uniq('mtdrag');
+  const ws = await createWs(page, name);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name] })).ok()).toBe(true);
+  await metricsUiOn(page, ws);
+  await open(page, name);
+  await openSetup(page, ws, 'metrics');
+  const right = dlg(page).locator('.mt-rpane');
+  await expect(right.locator('.mt-mrow')).toHaveCount(40);
+  const rt = dlg(page).locator('.mt-right');
+  expect(await rt.evaluate((el) => { el.scrollTop = 900; return el.scrollTop; })).toBeGreaterThan(500); // deep in the list
+  const row = (l: string) => right.locator('.mt-mrow', { hasText: l });
+  const marks = () => dlg(page).evaluate((d) => d.querySelectorAll('.mo-before, .mo-after').length);
+  const names = () => right.locator('.mt-mname').allTextContents();
+
+  // drag Metric 22 over three other rows: at any moment exactly one row carries the drop mark
+  await row('Metric 22').hover();
+  await page.mouse.down();
+  await overUntil(row('Metric 20'), /mo-before/);
+  expect(await marks()).toBe(1); // the mark moved with the pointer: the row it left is cleared
+  await overUntil(row('Metric 25'), /mo-before/);
+  expect(await marks()).toBe(1);
+  await overUntil(row('Metric 18'), /mo-before/);
+  expect(await marks()).toBe(1);
+  const scroll = await rt.evaluate((el) => el.scrollTop);
+  await page.mouse.up();
+  const order = await names();
+  expect(order.indexOf('Metric 22')).toBeLessThan(order.indexOf('Metric 18')); // the drop moved the row
+  expect(await marks()).toBe(0); // no stale underline after the drop
+  expect(await rt.evaluate((el) => el.scrollTop)).toBe(scroll); // the rebuilt pane keeps its scroll: no snap to the top
+});
+
 test('the dialog is bound to the workspace that opened it, also from a background tab, and closes when it disappears', async ({ page }) => {
   const r = fakeRunnerSource();
   await r.approve(page);
