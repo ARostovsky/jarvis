@@ -7,6 +7,19 @@
 .no-spark .ms-list {
   --mt-cols: minmax(120px, 1fr) auto;
 }
+/* Q5: the stub of a workspace with the feature on and no collector yet */
+.ms-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+.ms-empty p {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--muted);
+}
 .ms {
   --e: var(--cyan);
   --sp: var(--cyan);
@@ -198,6 +211,10 @@
 .ms .mt.lv-warn {
   --sp: var(--warn);
   background: var(--warn-bg);
+  /* the tint reaches past the row's text on both sides, so it reads as a highlighted row, not a squeezed one;
+     the columns stay where they are: the padding is given back by the negative margin */
+  margin: 0 -8px;
+  padding: 5px 8px;
 }
 .ms .mt.lv-warn .vl {
   color: var(--warn);
@@ -205,6 +222,8 @@
 .ms .mt.lv-bad {
   --sp: var(--crit-fg);
   background: var(--crit-bg);
+  margin: 0 -8px;
+  padding: 5px 8px;
 }
 .ms .mt.lv-bad .vl {
   color: var(--crit-fg);
@@ -352,9 +371,13 @@
   }
   .ms .mt.lv-warn {
     background: var(--warn-bg);
+    margin: 0; /* the boxed rows of a wide panel keep the box metrics; only the tint differs */
+    padding: 8px 12px;
   }
   .ms .mt.lv-bad {
     background: var(--crit-bg);
+    margin: 0;
+    padding: 8px 12px;
   }
   .ms .mt .mo {
     left: 50%;

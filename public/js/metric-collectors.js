@@ -1,29 +1,43 @@
 import { post, postJson } from './api.js';
-import { chip, emptyState, factsGrid, guardDlg, mdRow, openDlg, sortSublists, switchRow, tabsRow } from './dlgkit.js';
+import { chip, guardDlg, mdRow, openDlg, switchRow, tabsRow } from './dlgkit.js';
 import { codeView } from './codeview.js';
-import { agents, ARBITER, wsMetricCollectors } from './state.js';
+import { fmtNum, spark } from './panels/metrics-model.js';
+import { wsMetricCollectors, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
-import { fmtFull, fmtMoment } from './util/time.js';
+import { fmtAgo, fmtFull, fmtMoment } from './util/time.js';
 
 // ---- metric collectors: the settings dialog (master-detail, global and workspace scope), mirrored on runners.js ----
 let collList = [], collProps = [], collAt = 0;
 let collDir = ''; // paths.sourcesDir of the server, for the empty state
 let collFor = null; // workspace summary while the dialog shows its scope, else null (global)
 let collSel = null; // selected collector name
-let collTab = 'settings'; // detail tab: settings | show
+let collTab = 'overview'; // detail tab: overview | manifests | show | code
 let collHost = null; // the host of the open view: #collectorBody of the standalone dialog, or the Metric collectors tab of Workspace setup
 let collInSetup = false; // the view is hosted by the Workspace setup dialog
 let collDirty = null; // the Workspace setup footer redraw while the view is embedded there
 let collSig = ''; // what the open view was built from: a poll rebuilds only when it changed
-const collEdits = new Map(); // collector name -> { enabled?, globalEnabled?, showMode?: {metricId: mode}, config?: {description?, pollS?, timeoutS?, env?: {key: value}} }: the unsaved fields, a row with any edit counts once
+let drawnCollSel = null, drawnCollTab = null; // what the view showed at the last build: the pane scrolls carry over only while it still shows the same thing
+const SCROLL_SEL = ['.md-list', '.md-detail', '.sm-list', '.code-pre']; // the view's own scrollers: a poll rebuild must not wipe them
+let collLimits = { minPollS: 15, maxPollS: 3600, minTimeoutS: 5, maxTimeoutS: 300 }; // the server's collector limits, quoted by the field checks
+const collEdits = new Map(); // collector name -> { enabled?, globalEnabled? (true | false | 'per-workspace'), showMode?: {metricId: mode}, config?: {description?, pollS?, timeoutS?, env?: {key: value}} }: the unsaved fields, a row with any edit counts once
 let collCfgErr = null; // { name, msg } of the last failed config save, shown inline in the config block
-const collSeen = new Map(); // hash -> true once its files were shown; Approve stays off until then
+const collInvalid = new Map(); // `${name}:${field}` -> the plain-word message of a field that fails its check; SAVE stays off until it is empty
+const collDescEditing = new Set(); // collector names whose description textarea is open (the read-mostly Edit action)
+const collSeen = new Map(); // hash -> Set of the file paths shown in the viewer; Approve stays off until every file was
+let collWrap = true; // the Wrap toggle of the code viewer, default on (Q4); it survives the rebuilds of one dialog
+const collCodeSel = new Map(); // hash -> the open file tab of the viewer, so a rebuild keeps the file the user opened
+let apUpdate = null; // the live sync of the open review bar's Approve state, rerun when a file becomes seen
 const collReason = new Map(); // proposal name -> the typed reject reason; it survives re-renders
 const filesCache = new Map(); // `${name}:${hash}` -> GET /api/metric-collectors/files answer
 const metricsCache = new Map(); // collector name -> { at, rows } of GET /api/metric-collectors/metrics
 const metricsInFlight = new Set(); // a metrics fetch on its way, so two renders never start two
+const histCache = new Map(); // `${ws}:${name}:${metric}` -> { at, pts } of GET /api/metric-collectors/hist
+const histInFlight = new Set(); // a hist fetch on its way, so two renders never start two
+let collLiveList = new Map(); // collector name -> the live block of the strip's workspace (the global-scope list carries none)
+let collLiveAt = 0; // the last strip list fetch (the global scope only)
+let collLiveBusy = false;
 
 export const metricCollectorList = () => collList;
 export const metricCollectorsAt = () => collAt;
@@ -54,6 +68,24 @@ function setEdit(name, k, v) {
   if (Object.keys(e).length) collEdits.set(name, e); else collEdits.delete(name);
   refreshFoot();
   markRowChanged(name);
+  markFieldDots(name);
+}
+// The amber dot next to the label of every edited field row (Q10): the rows carry data-field, so the
+// dots follow the edit map without a rebuild (a rebuild would take the focus of an open input).
+function markFieldDots(name) {
+  if (!collHost || collSel !== name) return; // the field rows exist only for the selected collector
+  const e = editOf(name);
+  collHost.querySelectorAll('.md-detail [data-field]').forEach((el) => {
+    const f = el.dataset.field;
+    const dirty = f.startsWith('env:')
+      ? e.config?.env?.[f.slice(4)] !== undefined
+      : f.startsWith('show:')
+        ? e.showMode?.[f.slice(5)] !== undefined
+        : f === 'enabled' || f === 'globalEnabled'
+          ? e[f] !== undefined
+          : e.config?.[f] !== undefined;
+    el.classList.toggle('chg', dirty);
+  });
 }
 // The changed fill and the Undo link of a row, without a rebuild (the rebuild would take the focus of an open input).
 function markRowChanged(name) {
@@ -65,11 +97,13 @@ function markRowChanged(name) {
   if (changed && side?.classList.contains('md-side')) side.replaceWith(undoLink(name));
   if (!changed && side?.classList.contains('md-undo')) side.replaceWith(h('span', 'md-side'));
 }
+// One Undo reverts the whole collector at once (fix-regardless 12): the title must say so.
+const UNDO_TITLE = 'Reverts every edit of this collector together: Enabled, Runs, the manifest fields and Show mode';
 const undoLink = (name) => {
   const u = h('span', 'md-undo', 'Undo');
   u.setAttribute('role', 'button');
   u.tabIndex = 0;
-  u.title = 'Revert this row';
+  u.title = UNDO_TITLE;
   const undo = (ev) => { ev.stopPropagation(); collEdits.delete(name); buildCollectors(); refreshFoot(); };
   u.onclick = undo;
   u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
@@ -79,10 +113,42 @@ const viewOpen = () => $('collectors').open || (collInSetup && $('wsSetup').open
 function refreshFoot() { if (collHost && $('collectors').open) guardDlg($('collectors'), collModel()); collDirty?.(); }
 
 // ---- the dirty model of the footer guard ----
+// The labels of every edited field, one per field: the footer's change count and the dirty bar name
+// them (Q10), so "2 unsaved changes" are two fields, not two collectors.
+function collNames() {
+  const out = [];
+  for (const [name, e] of collEdits) {
+    if (e.enabled !== undefined) out.push('Enabled in this workspace');
+    if (e.globalEnabled !== undefined) out.push('Runs');
+    const rows = metricsCache.get(name)?.rows ?? [];
+    for (const id of Object.keys(e.showMode ?? {})) out.push(`${rows.find((m) => m.id === id)?.label || id} (show mode)`);
+    const c = e.config ?? {};
+    if (c.label !== undefined) out.push('Label');
+    if (c.description !== undefined) out.push('Description');
+    if (c.pollS !== undefined) out.push('Poll every');
+    if (c.timeoutS !== undefined) out.push('Timeout');
+    for (const k of Object.keys(c.env ?? {})) out.push(k);
+  }
+  return out;
+}
+// The env keys with an unsaved value: the amber note next to Save says what the script will read (Q8-A).
+const collEnvKeys = () => [...collEdits.values()].flatMap((e) => Object.keys(e.config?.env ?? {}));
 function collModel() {
   return {
-    count: () => collEdits.size,
-    discard: () => { collEdits.clear(); collCfgErr = null; buildCollectors(); },
+    count: () => collNames().length,
+    valid: () => collInvalid.size === 0, // a field that fails its check keeps SAVE off (dlgkit)
+    names: () => collNames(),
+    envNote: () => {
+      const keys = collEnvKeys();
+      if (!keys.length) return '';
+      const many = keys.length > 1;
+      return `${keys.join(', ')} ${many ? 'are' : 'is'} changing: the script will read the ${many ? 'new values' : 'new value'}. The collector stays approved.`;
+    },
+    saveLine: () => ([...collEdits.values()].some((e) => e.config !== undefined)
+      ? 'Saving rewrites manifest.json and keeps the collector approved. Code files are not touched.'
+      : ''),
+    empty: () => !collList.length && !collProps.length,
+    discard: () => { collEdits.clear(); collCfgErr = null; collInvalid.clear(); buildCollectors(); },
     next: () => {
       const names = [...collEdits.keys()];
       if (!names.length || !collHost) return;
@@ -126,6 +192,7 @@ async function saveCollectors() {
     }
   }
   collEdits.clear();
+  collInvalid.clear();
   metricsCache.clear();
   await loadMetricCollectors();
   buildCollectors();
@@ -133,186 +200,588 @@ async function saveCollectors() {
 }
 
 // ---- the list ----
-// C9: in workspace scope the lower sublist holds disabled here, disabled everywhere, failed and not approved rows.
-// C10: in global scope it holds exactly the rows whose globalEnabled is false.
+// C9: in workspace scope the lower sublists hold disabled here, disabled everywhere and not approved rows.
+// C10: in global scope the lower sublist holds exactly the rows whose globalEnabled is false.
+// C13: in global scope the not approved rows (collectors and proposals) sit in their own group: they never
+// run anywhere, so counting them under Running would lie about them.
+// Q6: chips only for exceptions (an approved healthy row carries none); an enabled but failing collector
+// sits in its own Failing group, never in Not running here (fix-regardless 5).
 function collListRow(p, w) {
   let dis = '', failText = '', subTitle = '';
   const full = p.fail ? `Last poll failed: ${p.fail.error ?? ''}` : '';
+  let failing = false;
   if (w) {
     if (p.status !== 'approved') failText = 'Approve it first, then it can be enabled';
     else if (p.globalEnabled === false) dis = 'Disabled everywhere'; // it wins over the workspace setting (C10)
     else if (!savedCollEnabled(p.name)) dis = 'Disabled here';
-    else if (p.fail) { failText = full.split('\n')[0]; subTitle = full; }
+    else if (p.fail) { failText = full.split('\n')[0]; subTitle = full; failing = true; }
   } else if (p.globalEnabled === false) dis = 'Disabled everywhere';
-  const chips = [chip(p.status)];
+  const chips = [];
+  if (p.status !== 'approved') chips.push(chip(p.status));
   if (p.fail) chips.push(chip('failed'));
   const row = mdRow({
-    key: p.name, name: p.name, chips, sub: p.description ?? '', subTitle: subTitle || (p.description ?? ''),
-    dis, failText, changed: collEdits.has(p.name), onUndo: () => { collEdits.delete(p.name); buildCollectors(); refreshFoot(); },
+    key: p.name, name: p.label ?? p.name, chips, sub: p.description ?? '',
+    subTitle: p.label ? `${p.name}\n${p.description ?? ''}` : (subTitle || (p.description ?? '')), // the label replaces the name: the raw name stays in the tooltip
+    dis, failText, changed: collEdits.has(p.name), undoTitle: UNDO_TITLE,
+    onUndo: () => { collEdits.delete(p.name); buildCollectors(); refreshFoot(); },
     selected: collSel === p.name, onSelect: () => { collSel = p.name; buildCollectors(); },
   });
   if (dis || failText) row.dataset.down = '1';
+  if (p.status !== 'approved') row.dataset.na = '1'; // C13: the global scope groups them apart from Running
+  if (failing) row.dataset.fail = '1';
+  row.querySelector('.md-top')?.prepend(h('span', 'md-dot')); // the amber dot of an edited row (Q10); .chg shows it
   return row;
 }
 // A proposal (a card above the chat) that is not installed yet: its own row, approved in the detail pane.
 function collPropRow(e) {
   const row = mdRow({
-    key: e.name, name: e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '', subTitle: e.manifest?.description ?? '',
+    key: e.name, name: e.manifest?.label ?? e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '',
+    subTitle: e.manifest?.label ? `${e.name}\n${e.manifest.description ?? ''}` : (e.manifest?.description ?? ''),
     failText: 'Approve it first, then it can be enabled',
     selected: collSel === e.name, onSelect: () => { collSel = e.name; buildCollectors(); },
   });
   if (collFor) row.dataset.down = '1'; // a proposal is never approved, so it does not run here (C9)
+  else row.dataset.na = '1'; // C13: in the global scope it groups apart from Running, like every not approved row
   return row;
 }
 
 // ---- the detail pane ----
+// The fixed pane head: the collector name, its state chips and the live strip. It never scrolls:
+// it is sticky over the pane's own scroll.
+const collHead = (disp, raw, live, ...chips) => {
+  const nm = h('span', 'coll-name', disp);
+  if (raw && raw !== disp) nm.title = raw; // a label replaces the name: the raw name stays in the tooltip
+  return h('div', 'coll-head', nm, ...chips, live);
+};
+// ---- the live strip of the fixed head: verdict chip, last poll age, headline value, sparkline ----
+// The four looks: healthy (green), stale (amber, "stale"), failed (red, the error in the tooltip),
+// never polled (grey). The strip reads the live block of its workspace: the dialog's own in the
+// workspace scope, else the first workspace that runs the collector; the global-scope list carries
+// no live blocks, so the strip fetches that workspace's list itself.
+const VERDICT = { ok: ['ok', 'healthy'], stale: ['warn', 'stale'], failed: ['crit', 'failed'] };
+const wsRuns = (id, name) => { const l = wsMetricCollectors.get(id); return !l || l.includes(name); };
+const stripWs = (p) => collFor?.id ?? (p.globalEnabled === false ? null : [...wsNames.keys()].find((id) => wsRuns(id, p.name)) ?? null);
+// The first shown numeric metric of the newest good sample: the headline value and the sparkline's metric.
+const shownMetric = (m) => m.showMode === 'always' || (m.showMode !== 'off' && m.default !== false && m.collectorDefault !== 'off');
+const headline = (p) => (metricsCache.get(p.name)?.rows ?? []).find((m) => typeof m.value === 'number' && shownMetric(m)) ?? null;
+const stripNever = () => h('div', 'coll-live', h('span', 'coll-verdict chip n', 'never polled'));
+function collStrip(p) {
+  const box = h('div', 'coll-live');
+  const wsId = stripWs(p);
+  if (!collFor && wsId && Date.now() - collLiveAt > 14_000) fetchStripLive(wsId);
+  const live = collFor ? p.live : collLiveList.get(p.name);
+  if (!live || !wsId) { box.append(h('span', 'coll-verdict chip n', 'never polled')); return box; }
+  const [cls, label] = VERDICT[live.state] ?? ['n', 'never polled'];
+  const v = h('span', `coll-verdict chip ${cls}`, label);
+  if (live.err) v.title = live.err;
+  box.append(v);
+  if (typeof live.at === 'number') {
+    const lp = h('span', 'coll-lastpoll', fmtAgo(live.at));
+    lp.dataset.at = String(live.at);
+    lp.title = fmtFull(live.at);
+    box.append(lp);
+  }
+  if (!metricsCache.has(p.name)) fetchMetrics(p.name).then(() => renderMetricCollectors());
+  const m = headline(p);
+  if (m) {
+    box.append(h('span', 'coll-value', `${fmtNum(m.value)}${m.unit ? ` ${m.unit}` : ''}`));
+    const key = `${wsId}:${p.name}:${m.id}`;
+    const c = histCache.get(key);
+    if (!c || Date.now() - c.at > 14_000) fetchHist(wsId, p.name, m.id);
+    if (c?.pts.length > 1) box.append(sparkEl(c.pts));
+  }
+  return box;
+}
+// The live blocks of the strip's workspace, for the global scope (the global list carries none).
+async function fetchStripLive(ws) {
+  if (collLiveBusy) return;
+  collLiveBusy = true;
+  try {
+    const r = await fetch(`/api/metric-collectors?ws=${encodeURIComponent(ws)}`);
+    if (r.ok) {
+      const j = await r.json();
+      collLiveList = new Map((Array.isArray(j?.metricCollectors) ? j.metricCollectors : []).filter((x) => x?.name).map((x) => [x.name, x.live ?? null]));
+    }
+  } catch { /* offline: the strip keeps what it had */ }
+  collLiveBusy = false;
+  collLiveAt = Date.now();
+  renderMetricCollectors();
+}
+async function fetchHist(ws, name, id) {
+  const key = `${ws}:${name}:${id}`;
+  if (histInFlight.has(key)) return;
+  histInFlight.add(key);
+  let pts = [];
+  try {
+    const r = await fetch(`/api/metric-collectors/hist?ws=${encodeURIComponent(ws)}&name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
+    if (r.ok) pts = await r.json();
+    if (!Array.isArray(pts)) pts = [];
+  } catch { /* offline: no sparkline */ }
+  histInFlight.delete(key);
+  // A single-sample collector retries every 5 s: an unchanged answer keeps the old arrival time, so the
+  // retry never changes the build signature and the pane is not rebuilt around the user's scroll.
+  const prev = histCache.get(key);
+  const same = prev && JSON.stringify(prev.pts) === JSON.stringify(pts);
+  histCache.set(key, { at: same ? prev.at : Date.now(), pts });
+  if (!same) renderMetricCollectors();
+  // a fresh collector has one point: two make the sparkline, so retry on its own (no rebuild waits for it)
+  if (pts.length < 2) setTimeout(() => { if (viewOpen()) fetchHist(ws, name, id); }, 5_000);
+}
+// The small sparkline of the strip: the panel's line-and-area shape without its tooltip.
+const SVGNS = 'http://www.w3.org/2000/svg';
+const sv = (t, a = {}) => { const e = document.createElementNS(SVGNS, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, String(v)); return e; };
+let sparkGid = 0;
+function sparkEl(pts) {
+  const d = spark(pts);
+  if (!d) return null;
+  const id = `collspark${sparkGid++}`, g = sv('linearGradient', { id, x1: 0, x2: 0, y1: 0, y2: 1 });
+  g.append(sv('stop', { offset: 0, 'stop-color': 'currentColor', 'stop-opacity': 0.32 }), sv('stop', { offset: 1, 'stop-color': 'currentColor', 'stop-opacity': 0 }));
+  const defs = sv('defs');
+  defs.append(g);
+  const svg = sv('svg', { viewBox: '0 0 100 26', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  svg.append(defs, sv('path', { d: d.area, fill: `url(#${id})` }), sv('path', { d: d.line, class: 'ln' }));
+  return h('span', 'coll-spark', svg);
+}
+// The strip refreshes while the view is open: the list every 15 s (the tabs poll stays at 30 s), the ages on their own.
+setInterval(() => {
+  if (!viewOpen()) return;
+  document.querySelectorAll('.coll-live .coll-lastpoll[data-at]').forEach((e) => { e.textContent = fmtAgo(Number(e.dataset.at)); });
+  if (Date.now() - collAt >= 14_000) loadMetricCollectors();
+  const sel = collList.find((p) => p.name === collSel);
+  if (sel) {
+    // the strip never freezes while the view sits idle: the selected collector's metrics refetch when stale
+    // (the 15 s check inside fetchMetrics), and the global-scope live list refetches on its own cadence.
+    if (!collFor) { const wsId = stripWs(sel); if (wsId && Date.now() - collLiveAt > 14_000) fetchStripLive(wsId); }
+    fetchMetrics(collSel).then(() => renderMetricCollectors());
+  }
+}, 15_000);
+// One titled zone of the Overview tab (Q7); the note says where the zone's fields live.
+const ZNOTE = { scope: 'machine settings, not in manifest.json', run: 'saved into manifest.json', about: 'saved into manifest.json' };
+const zone = (id, title, ...kids) => h('section', 'coll-zone', h('div', 'coll-zhead', h('h5', 'coll-ztitle', title), h('span', 'coll-znote', ZNOTE[id])), ...kids);
+// The opened-files rule (Q4, kept): Approve unlocks once every file was on screen. The reason sits
+// next to the button ("Both files opened (1 of 2)"), and turns into the plain goal once it unlocks.
+const seenOf = (hash) => {
+  let s = collSeen.get(hash);
+  if (!s) { s = new Set(); collSeen.set(hash, s); }
+  return s;
+};
+const apGoal = (n) => (n === 1 ? 'File opened' : n === 2 ? 'Both files opened' : 'All files opened');
+const approveBtn = (name, hash) => {
+  const ap = h('button', 'btn pri', 'Approve');
+  ap.type = 'button';
+  const why = h('span', 'rd-apwhy');
+  const sync = () => {
+    const files = filesCache.get(`${name}:${hash}`);
+    const seen = files ? files.filter((f) => seenOf(hash).has(f.path)).length : 0;
+    const ready = Array.isArray(files) && files.length > 0;
+    const done = ready && seen >= files.length;
+    ap.disabled = !done;
+    why.textContent = done ? apGoal(files.length) : ready ? `${apGoal(files.length)} (${seen} of ${files.length})` : 'Loading files…';
+    why.classList.toggle('block', !done);
+  };
+  ap.onclick = () => approveCollector(name, hash);
+  sync();
+  apUpdate = sync;
+  return h('span', 'rd-ap', ap, why);
+};
 function collDetail(w) {
   const d = h('div', 'md-detail');
   const p = collList.find((x) => x.name === collSel);
   const e = p ? undefined : collProps.find((x) => x.name === collSel);
-  if (e) { d.append(...proposalDetail(e)); return d; }
+  if (e) { d.append(collHead(e.manifest?.label ?? e.name, e.name, stripNever(), chip('not-approved')), ...proposalDetail(e)); return d; }
   if (!p) return d;
-  const notApproved = p.status === 'not-approved' || p.status === 'changed';
-  const head = h('h4', 'rd-title', h('span', 'rd-name', p.name), chip(p.status), ...(p.fail ? [chip('failed')] : []));
-  if (notApproved) {
-    const ap = h('button', 'btn pri', 'Approve');
-    ap.type = 'button';
-    ap.disabled = !collSeen.get(p.hash);
-    ap.title = 'Approve is enabled once the files are shown';
-    ap.onclick = () => approveCollector(p.name, p.hash);
-    head.append(ap);
-  }
-  d.append(head);
-  if (w) {
-    const on = editOf(p.name).enabled ?? savedCollEnabled(p.name);
-    const hint = notApproved ? 'Approve it first'
-      : p.globalEnabled === false ? 'Disabled everywhere. Turn it off in Metric collectors (gear menu) to use this setting.'
-        : on ? `Runs in ${w.name} only. Other workspaces keep their own setting.`
-          : `Off: does not run in ${w.name}. Other workspaces keep their own setting.`;
-    d.append(switchRow({
-      on, disabled: notApproved || p.globalEnabled === false, label: 'Enabled in this workspace',
-      hintOn: `Runs in ${w.name} only. Other workspaces keep their own setting.`,
-      hintOff: `Off: does not run in ${w.name}. Other workspaces keep their own setting.`,
-      hintDisabled: hint,
-      onChange: (next) => setEdit(p.name, 'enabled', next === savedCollEnabled(p.name) ? undefined : next),
-    }));
-  } else {
-    const ge = editOf(p.name).globalEnabled ?? p.globalEnabled ?? true;
-    d.append(switchRow({
-      on: !ge, label: 'Disabled everywhere',
-      hintOn: 'On: does not run in any workspace, whatever each workspace says. Their own toggles are kept and have no effect until this is turned off.',
-      hintOff: 'Off: each workspace decides with its own Enabled setting.',
-      onChange: (next) => setEdit(p.name, 'globalEnabled', !next === (p.globalEnabled ?? true) ? undefined : !next),
-    }));
-  }
+  d.append(collHead(p.label ?? p.name, p.name, collStrip(p), chip(p.status), ...(p.fail ? [chip('failed')] : [])));
+  if (p.status === 'not-approved' || p.status === 'changed') { d.append(...reviewDetail(p)); return d; } // the code-first review flip: no tab row (Q1)
+  d.append(tabsRow([
+    { id: 'overview', label: 'Overview' }, { id: 'manifests', label: 'Manifests' },
+    { id: 'show', label: 'Show Mode' }, { id: 'code', label: 'Code' },
+  ], collTab, (id) => { collTab = id; buildCollectors(); }));
+  d.append(collTabBody(p, w));
+  return d;
+}
+function collTabBody(p, w) {
+  if (collTab === 'show') return h('div', 'coll-body', showModeTab(p));
+  if (collTab === 'manifests') return manifestsTab(p);
+  if (collTab === 'code') return codeTab(p);
+  return h('div', 'coll-body', overviewTab(p, w));
+}
+// The Overview tab: the three zones of Q7, each mirroring where its fields live.
+function overviewTab(p, w) {
+  const scope = zone('scope', 'Status and scope');
   if (p.fail) {
     const at = typeof p.fail.at === 'number' ? p.fail.at : null;
     const box = h('div', 'fail-box', h('div', 'fail-at', at != null ? `Failed ${fmtMoment(at)}` : 'Failed'), h('div', 'fail-err', p.fail.error ?? ''));
     if (at != null) box.title = fmtFull(at);
-    d.append(box);
+    scope.append(box);
   }
-  d.append(h('h5', 'rd-h5', 'Collector', h('small', '', 'same in every workspace')));
-  d.append(configBlock(p));
+  if (w) {
+    // the per-workspace switch, held while Runs is Everywhere or Nowhere (Q3): the stored value stays visible
+    const rv = runsValOf(p);
+    const on = editOf(p.name).enabled ?? savedCollEnabled(p.name);
+    const held = rv !== 'per-workspace';
+    const hint = held
+      ? rv === false ? 'Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.'
+        : 'Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.'
+      : on ? `Runs in ${w.name} only. Other workspaces keep their own setting.`
+        : `Off: does not run in ${w.name}. Other workspaces keep their own setting.`;
+    const sw = switchRow({
+      on, disabled: held, label: 'Enabled in this workspace',
+      hintOn: `Runs in ${w.name} only. Other workspaces keep their own setting.`,
+      hintOff: `Off: does not run in ${w.name}. Other workspaces keep their own setting.`,
+      hintDisabled: hint,
+      onChange: (next) => setEdit(p.name, 'enabled', next === savedCollEnabled(p.name) ? undefined : next),
+    });
+    sw.dataset.field = 'enabled';
+    scope.append(sw);
+  } else scope.append(runsControl(p));
   if (!metricsCache.has(p.name)) fetchMetrics(p.name).then(() => renderMetricCollectors());
-  d.append(tabsRow([{ id: 'settings', label: 'Settings' }, { id: 'show', label: 'Show mode' }], collTab, (id) => { collTab = id; buildCollectors(); }));
-  d.append(collTabBody(p, notApproved));
-  return d;
-}
-function collTabBody(p, notApproved) {
-  return collTab === 'show' ? showModeTab(p) : settingsTab(p, notApproved);
+  return h('div', 'rd-tab', scope, zone('run', 'Run settings', configBlock(p)), aboutZone(p));
 }
 
-// ---- the manifest config block: the real manifest.json fields as plain form fields, saved by the dialog's SAVE ----
-// Editable: description, pollS, timeoutS and the value of each env.set key the manifest already has (no new keys).
-// Read-only: the command line, needs, the approval hash and state. The box rows are the Runners dialog's look.
-const sbox = (label, hint, ...ctl) => h('div', 'sbox', h('div', 'sb-txt', h('div', 'sb-l', label), h('div', 'sb-hint', hint)), h('div', 'sb-ctl', ...ctl));
-function configBlock(p) {
-  const box = h('div', 'cfg');
-  if (collCfgErr?.name === p.name) box.append(h('div', 'cfg-err', collCfgErr.msg));
-  const e = editOf(p.name).config ?? {};
-  const desc = Object.assign(document.createElement('textarea'), { rows: 2 });
-  desc.setAttribute('aria-label', 'Description');
-  desc.value = e.description ?? p.description ?? '';
-  desc.oninput = () => setCfgEdit(p.name, { description: desc.value === (p.description ?? '') ? undefined : desc.value });
-  box.append(sbox('Description', 'one line, shown on the card and to the arbiter', desc));
-  const num = (field, label, hint, shown) => {
-    const inp = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: String(e[field] ?? shown) });
-    inp.setAttribute('aria-label', label);
-    inp.oninput = () => setCfgEdit(p.name, { [field]: inp.value === String(shown) ? undefined : Number(inp.value) });
-    box.append(sbox(label, hint, inp, h('span', 'sb-unit', 's')));
-  };
-  num('pollS', 'Poll every', 'how often the collector runs', p.pollS ?? 60);
-  num('timeoutS', 'Timeout', 'a run is killed after this', p.timeoutS ?? 20);
-  for (const [key, val] of Object.entries(p.envSet ?? {})) {
-    const inp = Object.assign(document.createElement('input'), { type: 'text', value: e.env?.[key] ?? val });
-    inp.setAttribute('aria-label', `env ${key}`);
-    inp.oninput = () => setCfgEdit(p.name, { env: { [key]: inp.value === val ? undefined : inp.value } });
-    box.append(sbox(key, 'env.set value of the manifest', inp));
-  }
-  const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
-  const rows = metricsCache.get(p.name)?.rows;
-  const hash = p.approvedHash ?? p.hash;
-  box.append(factsGrid([
-    { label: 'Metrics', value: rows ? String(rows.length) : '-' },
-    { label: 'Approved', value: at != null ? fmtMoment(at) : 'never', ...(at != null && { title: fmtFull(at) }) },
-    { label: 'Approval hash', value: hash ? hash.slice(0, 16) : '-', ...(hash && { title: `${hash} (${p.status})` }) },
-    { label: 'Command', value: [...(p.command ?? []), ...(p.args ?? [])].join(' ') || '-', wide: true },
-    ...(p.needs?.length ? [{ label: 'Needs', value: p.needs.join(', '), wide: true }] : []),
-  ]));
-  return box;
-}
-
-// ---- the Settings tab: the code viewer, with the warning while the approval is open ----
-const selKey = (p) => `${p.name}:${p.hash ?? ''}`;
-function settingsTab(p, notApproved) {
-  const t = h('div', 'rd-tab');
-  const files = filesCache.get(selKey(p));
-  if (files) t.append(codeView(files, { warn: notApproved ? 'Read both files before you approve' : '' }));
-  else { t.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); }
-  return t;
-}
-
-// ---- the Show mode tab (C12): one three-segment switch per metric, no visibility checkbox (C1) ----
-const SEGS = [['always', 'Always shown'], ['default', 'Default'], ['off', 'Off by default']];
-function showModeTab(p) {
-  const t = h('div', 'rd-tab');
-  const c = metricsCache.get(p.name);
-  if (!c) { t.append(h('p', 'rd-empty', 'Loading…')); fetchMetrics(p.name).then(() => renderMetricCollectors()); return t; }
-  if (!c.rows.length) return h('div', 'rd-tab', h('p', 'rd-empty', 'This collector has not reported metrics yet.'));
-  for (const m of c.rows) t.append(smRow(p, m));
-  return t;
-}
-function smRow(p, m) {
-  const name = m.label || m.id;
-  const row = h('div', 'sm-row', h('div', 'sm-txt', h('div', 'sm-name', name), ...(m.description ? [h('div', 'sm-desc', m.description)] : [])));
-  const g = h('div', 'seg');
+// ---- Runs: the tri-state segmented control of the global scope (Q3), stored as globalEnabled ----
+// The settings PATCH value of the Runs choice: true = Everywhere, false = Nowhere, 'per-workspace' = no override.
+const runsStored = (p) => (p.runs === 'everywhere' ? true : p.runs === 'nowhere' ? false : 'per-workspace');
+const runsValOf = (p) => editOf(p.name).globalEnabled ?? runsStored(p);
+const RUNS = [['everywhere', 'Everywhere'], ['perws', 'Per workspace'], ['nowhere', 'Nowhere']];
+const RUNS_HINT = {
+  everywhere: 'Everywhere: runs in every workspace, whatever their own Enabled setting says. The workspace settings are kept and take effect again when Runs changes.',
+  perws: 'Per workspace: each workspace decides with its own Enabled setting.',
+  nowhere: 'Nowhere: no workspace runs it. The workspace settings are kept and take effect again when Runs changes.',
+};
+function runsControl(p) {
+  const cur = runsValOf(p) === true ? 'everywhere' : runsValOf(p) === false ? 'nowhere' : 'perws';
+  const g = h('div', 'seg runs-seg');
   g.setAttribute('role', 'radiogroup');
-  g.setAttribute('aria-label', `Show mode of ${name}`);
-  const stored = m.showMode ?? 'default';
-  const cur = () => editOf(p.name).showMode?.[m.id] ?? stored;
-  for (const [mode, label] of SEGS) {
-    const b = h('button', `seg-b${cur() === mode ? ' on' : ''}`, label);
+  g.setAttribute('aria-label', 'Runs');
+  for (const [val, label] of RUNS) {
+    const b = h('button', `seg-b runs-b${cur === val ? ' on' : ''}`, label);
     b.type = 'button';
+    b.dataset.val = val;
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(cur() === mode));
-    if (mode === 'default') b.title = `Follows the collector: ${m.collectorDefault === 'always' ? 'always' : m.collectorDefault === 'off' ? 'off' : 'on'}`;
+    b.setAttribute('aria-checked', String(cur === val));
     b.onclick = () => {
-      if (cur() === mode) return;
-      const e = { ...(editOf(p.name).showMode ?? {}) };
-      if (mode === stored) delete e[m.id]; else e[m.id] = mode; // back at the stored value: the row is clean again
-      setEdit(p.name, 'showMode', Object.keys(e).length ? e : undefined);
-      g.querySelectorAll('.seg-b').forEach((x, i) => { const on = SEGS[i][0] === cur(); x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+      if (cur === val) return;
+      const v = val === 'everywhere' ? true : val === 'nowhere' ? false : 'per-workspace';
+      setEdit(p.name, 'globalEnabled', v === runsStored(p) ? undefined : v); // back at the stored choice: clean again
+      buildCollectors();
     };
     g.append(b);
   }
-  row.append(g);
+  const row = h('div', 'runs-row', h('span', 'runs-l', 'Runs:'), g, h('div', 'runs-hint', RUNS_HINT[cur]));
+  row.dataset.field = 'globalEnabled';
+  return row;
+}
+
+// ---- the manifest config block of the Run settings zone: the real manifest.json fields as plain form
+// fields, saved by the dialog's SAVE ----
+// Editable: pollS, timeoutS and the value of each env.set key the manifest already has (no new keys);
+// the description lives in the About zone as read-mostly text with an Edit action.
+// One number field with its attached unit and the message line under it: the hint while it is valid,
+// the plain-word rule when it is not. The line is always there, so an invalid value never jumps the layout.
+function numField(p, field, label, hint, shown) {
+  const [lo, hi] = field === 'pollS' ? [collLimits.minPollS, collLimits.maxPollS] : [collLimits.minTimeoutS, collLimits.maxTimeoutS];
+  const inp = Object.assign(document.createElement('input'), { type: 'number', min: '1', step: 'any', value: String(editOf(p.name).config?.[field] ?? shown) });
+  inp.setAttribute('aria-label', label);
+  const msg = h('div', 'f-msg', hint);
+  const key = `${p.name}:${field}`;
+  const chk = () => {
+    const n = Number(inp.value);
+    if (inp.value.trim() === '' || !Number.isFinite(n) || n < lo || n > hi) {
+      msg.textContent = `${label} must be a number of seconds from ${lo} to ${hi}.`;
+      msg.classList.add('err');
+      collInvalid.set(key, msg.textContent);
+    } else {
+      msg.textContent = hint;
+      msg.classList.remove('err');
+      collInvalid.delete(key);
+    }
+    refreshFoot(); // an invalid field keeps SAVE off, a fixed one brings it back
+  };
+  inp.oninput = () => {
+    setCfgEdit(p.name, { [field]: inp.value === String(shown) ? undefined : Number(inp.value) });
+    chk(); // no rebuild: the message updates in place, the input keeps its focus
+  };
+  chk();
+  const box = h('span', 'cfg-f', h('span', 'cfg-fl', h('span', 'cfg-l', label), inp, h('span', 'sb-unit', 's')), msg);
+  box.dataset.field = field;
+  return box;
+}
+// The two-column form standard (like the Squads General tab): the label in the first column, the field
+// and its hint in the second.
+const sbox2 = (label, hint, ...ctl) => h('div', 'sbox sb2', h('div', 'sb-txt', h('div', 'sb-l', label)), h('div', 'sb-ctl', h('div', 'sb-inline', ...ctl), h('div', 'sb-hint', hint)));
+function configBlock(p) {
+  const box = h('div', 'cfg');
+  if (collCfgErr?.name === p.name) box.append(h('div', 'cfg-err', collCfgErr.msg));
+  box.append(h('div', 'cfg-nums',
+    numField(p, 'pollS', 'Poll every', 'how often the collector runs', p.pollS ?? 60),
+    numField(p, 'timeoutS', 'Timeout', 'a run is killed after this', p.timeoutS ?? 20)));
+  for (const [key, val] of Object.entries(p.envSet ?? {})) {
+    const inp = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).config?.env?.[key] ?? val });
+    inp.setAttribute('aria-label', `env ${key}`);
+    inp.title = inp.value; // the full value in the tooltip while the wide input may still clip it
+    const cp = h('button', 'btn sm quiet', 'Copy');
+    cp.type = 'button';
+    cp.setAttribute('aria-label', `Copy ${key}`);
+    cp.onclick = async () => { try { await navigator.clipboard.writeText(inp.value); note('Copied'); } catch { toast('copy failed'); } };
+    inp.oninput = () => { setCfgEdit(p.name, { env: { [key]: inp.value === val ? undefined : inp.value } }); inp.title = inp.value; };
+    const row = sbox2(key, 'the value this environment variable gets when the collector runs', inp, cp);
+    row.dataset.field = `env:${key}`;
+    box.append(row);
+  }
+  return box;
+}
+
+// ---- the About zone: the description, the command, the needs and the approval audit line ----
+// The description as wrapped read-mostly text with an Edit action; the Edit opens an auto-sized
+// textarea (it grows with its text), Done returns to the text. The value shown is the saved one or the
+// unsaved edit, so a changed description reads even before the save.
+function descBlock(p) {
+  const cur = editOf(p.name).config?.description ?? p.description ?? '';
+  if (collDescEditing.has(p.name)) {
+    const ta = Object.assign(document.createElement('textarea'), { rows: 1, value: cur });
+    ta.setAttribute('aria-label', 'Description');
+    const fit = () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + 2}px`; };
+    ta.oninput = () => { setCfgEdit(p.name, { description: ta.value === (p.description ?? '') ? undefined : ta.value }); fit(); };
+    const done = h('button', 'btn sm', 'Done');
+    done.type = 'button';
+    done.onclick = () => { collDescEditing.delete(p.name); buildCollectors(); };
+    const row = h('div', 'coll-desc-edit', ta, done);
+    row.dataset.field = 'description';
+    requestAnimationFrame(fit); // once it is in the layout
+    return row;
+  }
+  const txt = h('p', `coll-desc${cur ? '' : ' empty'}`, cur || 'No description yet.');
+  txt.title = 'Shown on the card and to the arbiter';
+  const ed = h('button', 'btn sm quiet', 'Edit');
+  ed.type = 'button';
+  ed.onclick = () => { collDescEditing.add(p.name); buildCollectors(); };
+  const row = h('div', 'coll-desc-row', txt, ed);
+  row.dataset.field = 'description';
+  return row;
+}
+// The display label of the About zone: an optional user-facing name; empty or absent, the UI shows the name itself.
+// Saved through the same config PATCH as the other manifest fields, so the approval is re-pinned and stays.
+function labelBlock(p) {
+  const inp = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).config?.label ?? p.label ?? '', maxLength: 80 });
+  inp.setAttribute('aria-label', 'Label');
+  inp.oninput = () => setCfgEdit(p.name, { label: inp.value === (p.label ?? '') ? undefined : inp.value });
+  const row = sbox2('Label', 'shown instead of the name everywhere; empty shows the name itself', inp);
+  row.dataset.field = 'label';
+  return row;
+}
+function aboutZone(p) {
+  const z = zone('about', 'About');
+  z.append(labelBlock(p), descBlock(p));
+  const cmd = [...(p.command ?? []), ...(p.args ?? [])].join(' ') || '-';
+  const kv = h('div', 'coll-kv', h('span', 'coll-kv-l', 'Command'), h('code', 'coll-kv-v', cmd));
+  if (cmd !== '-') kv.title = cmd;
+  z.append(kv);
+  if (p.needs?.length) z.append(h('details', 'coll-note', h('summary', '', `Needs (${p.needs.length})`), h('div', 'coll-note-b', p.needs.join(', '))));
+  const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
+  const hash = p.approvedHash ?? p.hash;
+  const audit = h('div', 'coll-audit', [hash ? hash.slice(0, 8) : '-', at != null ? `approved ${fmtAgo(at)}` : 'never approved'].join(' · '));
+  audit.title = [hash && `${hash} (${p.status})`, at != null && `approved ${fmtFull(at)}`].filter(Boolean).join(' · ');
+  z.append(audit);
+  return z;
+}
+
+// ---- the Code and Manifests tabs and the review code: one fill-height host, the code is the only scroller ----
+const selKey = (p) => `${p.name}:${p.hash ?? ''}`;
+// The server serves manifest.json as stored (often one line); the Manifests view shows the formatted JSON.
+const fmtJson = (f) => {
+  if (f.binary || typeof f.text !== 'string') return f;
+  try { return { ...f, text: JSON.stringify(JSON.parse(f.text), null, 2) }; } catch { return f; }
+};
+function filesHost(p, { warn = '', pick = null, empty = 'No files.', dim = false, fmt = false } = {}) {
+  const body = h('div', 'coll-body code-host');
+  const files = filesCache.get(selKey(p));
+  if (!files) { body.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); return body; }
+  const list = pick ? files.filter((f) => f.path?.split('/').pop() === pick) : files;
+  // the viewer chrome of Q4: the Wrap toggle (default on), the green viewed dots of the opened files,
+  // and the open tab kept across the rebuilds; a file turning seen refreshes the Approve state in place.
+  body.append(list.length ? codeView(fmt ? list.map(fmtJson) : list, {
+    warn, dim, wrap: collWrap, onWrap: (v) => { collWrap = v; },
+    seen: seenOf(p.hash), onSeen: () => apUpdate?.(),
+    sel: collCodeSel.get(p.hash) ?? null, onSel: (path) => collCodeSel.set(p.hash, path),
+  }) : h('div', 'code code-empty', empty));
+  return body;
+}
+// The Code tab: the viewer with the file switcher inside the Code view (Q1).
+const codeTab = (p) => filesHost(p);
+// The Manifests tab: the read-only formatted manifest.json, its keys dimmed, in the viewer chrome of Code (Q1).
+const manifestsTab = (p) => filesHost(p, { pick: 'manifest.json', empty: 'No manifest.json.', dim: true, fmt: true });
+// The compact facts line of the review pane (Q1): poll, timeout and the command on one muted line.
+const factsLine = (c) => {
+  const cmd = [...(Array.isArray(c.command) ? c.command : []), ...(Array.isArray(c.args) ? c.args : [])].join(' ');
+  const items = [`Poll every ${c.pollS ?? 60} s`, `Timeout ${c.timeoutS ?? 20} s`, ...(cmd ? [cmd] : [])];
+  const el = h('div', 'coll-facts', items.join(' · '));
+  if (cmd) el.title = cmd;
+  return el;
+};
+// The code-first review of a not-approved or externally changed collector (Q1): description, the facts line,
+// the full-height code and the action bar with Approve under it. No tab row.
+function reviewDetail(p) {
+  return [
+    ...(p.description ? [h('p', 'rd-desc', p.description)] : []),
+    factsLine(p),
+    filesHost(p, { warn: 'Read both files before you approve' }),
+    h('div', 'rd-acts', approveBtn(p.name, p.hash)),
+  ];
+}
+
+// ---- the Show mode tab (Q2, the override model): one row per metric, the name with its live value, a
+// one-line expandable explanation and one effective-state control: the eye button plus its label. Only
+// user-overridden rows carry the amber mark; Reset all returns every override to the manifest default. ----
+let smQuery = ''; // the search text of the open list, kept across the rebuilds while the dialog is open
+const smExpanded = new Set(); // `${collector}/${metric}`: the explanations opened to their full text
+const smCollapsed = new Set(); // `${collector}/${group}`: the group headers folded
+// The override a row sits on right now, its unsaved edit included: 'always' | 'off', null while it follows the default.
+const smOvrOf = (p, m) => {
+  const mode = editOf(p.name).showMode?.[m.id] ?? m.showMode ?? 'default';
+  return mode === 'always' || mode === 'off' ? mode : null;
+};
+// The label always states the effective state (Q2), so the old Default ambiguity is settled by the label itself.
+const smLabel = (p, m) => {
+  const ovr = smOvrOf(p, m);
+  return ovr === 'always' ? 'Shown' : ovr === 'off' ? 'Hidden' : m.collectorDefault === 'off' ? 'Default: hidden' : 'Default: shown';
+};
+// One eye click: a quiet row gets the override opposite to its default, an overridden row returns to the
+// default. The edit rides the dialog's SAVE like every other field; back at the stored value is clean again.
+function smToggle(p, m) {
+  const cur = smOvrOf(p, m);
+  const next = cur === null ? (m.collectorDefault === 'off' ? 'always' : 'off') : 'default';
+  const e = { ...(editOf(p.name).showMode ?? {}) };
+  if (next === (m.showMode ?? 'default')) delete e[m.id]; else e[m.id] = next;
+  setEdit(p.name, 'showMode', Object.keys(e).length ? e : undefined);
+  buildCollectors();
+}
+// Reset all: every override, saved or unsaved, returns to the manifest default. Rows whose override was only
+// unsaved are clean again; a saved override gets a pending 'default' edit that SAVE clears on the server.
+function smResetAll(p, rows) {
+  const e = { ...(editOf(p.name).showMode ?? {}) };
+  for (const m of rows) {
+    if (smOvrOf(p, m) === null) { delete e[m.id]; continue; }
+    if ((m.showMode ?? 'default') === 'default') delete e[m.id]; else e[m.id] = 'default';
+  }
+  setEdit(p.name, 'showMode', Object.keys(e).length ? e : undefined);
+  buildCollectors();
+}
+// The search filters the rows by metric name; a match also unfolds a folded group. Group headers hide while
+// none of their rows matches, and the list notes when nothing matches at all.
+function smFilter(list) {
+  const q = smQuery.trim().toLowerCase();
+  let vis = 0;
+  const hitGrp = new Set();
+  for (const r of list.querySelectorAll('.sm-row')) {
+    const hit = !q || (r.dataset.q ?? '').includes(q);
+    r.hidden = !(hit && (q !== '' || r.dataset.collapsed !== '1'));
+    if (hit) { vis++; if (r.dataset.grp) hitGrp.add(r.dataset.grp); }
+  }
+  for (const g of list.querySelectorAll('.sm-grp')) g.hidden = q !== '' && !hitGrp.has(g.dataset.grp ?? '');
+  list.querySelector('.sm-none').hidden = vis > 0;
+}
+// The eye of one row: open while the metric is effectively shown, crossed while hidden (it inherits the color).
+function eyeSvg(shown) {
+  const svg = sv('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+  svg.append(sv('path', { d: 'M1.5 8s2.5-4 6.5-4 6.5 4 6.5 4-2.5 4-6.5 4S1.5 8 1.5 8z', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
+  svg.append(sv('circle', { cx: 8, cy: 8, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
+  if (!shown) svg.append(sv('path', { d: 'M3 13 13 3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
+  return svg;
+}
+function showModeTab(p) {
+  const t = h('div', 'sm-tab');
+  const c = metricsCache.get(p.name);
+  if (!c) { t.append(h('p', 'rd-empty', 'Loading…')); fetchMetrics(p.name).then(() => renderMetricCollectors()); return t; }
+  const rows = c.rows;
+  if (!rows.length) { t.append(h('p', 'rd-empty', 'This collector has not reported metrics yet.')); return t; }
+  // the head of the list, fixed over the list's own scroll: the collector name and the search (Q2)
+  const search = Object.assign(document.createElement('input'), { type: 'search', value: smQuery });
+  search.className = 'sm-search';
+  search.setAttribute('aria-label', 'Search metrics');
+  search.placeholder = 'Search metrics';
+  const list = h('div', 'sm-list');
+  search.oninput = () => { smQuery = search.value; smFilter(list); };
+  const hasGroups = rows.some((m) => m.group);
+  const counts = new Map();
+  for (const m of rows) counts.set(m.group ?? '', (counts.get(m.group ?? '') ?? 0) + 1);
+  let prev = '\u0000'; // never a group name: the first row of a group always emits its header
+  for (const m of rows) {
+    const g = m.group ?? '';
+    if (hasGroups && g && g !== prev) list.append(smGrp(p, g, counts.get(g) ?? 0));
+    prev = g;
+    list.append(smRow(p, m));
+  }
+  const none = h('p', 'sm-none', 'No metrics match.');
+  none.hidden = true;
+  list.append(none);
+  t.append(h('div', 'sm-head', h('span', 'sm-cname', p.label ?? p.name), search));
+  // the summary line of the overrides, with the one-step way back to the manifest defaults
+  const n = rows.filter((m) => smOvrOf(p, m) !== null).length;
+  if (n) {
+    const rst = h('button', 'btn sm quiet sm-reset', 'Reset all');
+    rst.type = 'button';
+    rst.onclick = () => smResetAll(p, rows);
+    t.append(h('div', 'sm-bar', h('span', 'sm-sum', `${n} override${n === 1 ? '' : 's'}`), rst));
+  }
+  t.append(list);
+  smFilter(list);
+  return t;
+}
+// One group header of the list: it folds and unfolds its rows (Q2).
+function smGrp(p, g, n) {
+  const folded = smCollapsed.has(`${p.name}/${g}`);
+  const b = h('button', 'sm-grp', h('span', 'sm-grp-a', ''), h('span', 'sm-grp-t', g), h('span', 'sm-grp-n', `(${n})`));
+  b.type = 'button';
+  b.dataset.grp = g;
+  b.setAttribute('aria-expanded', String(!folded));
+  b.onclick = () => {
+    const k = `${p.name}/${g}`;
+    if (smCollapsed.has(k)) smCollapsed.delete(k); else smCollapsed.add(k);
+    buildCollectors();
+  };
+  return b;
+}
+function smRow(p, m) {
+  const name = m.label || m.id;
+  const ovr = smOvrOf(p, m);
+  const eff = ovr === 'always' || (ovr === null && m.collectorDefault !== 'off');
+  const row = h('div', `sm-row${ovr ? ' ovr' : ''}`);
+  row.dataset.metric = m.id; // the dirty dot of an edited row follows it without a rebuild
+  row.dataset.field = `show:${m.id}`;
+  row.dataset.grp = m.group ?? '';
+  row.dataset.q = `${name} ${m.id}`.toLowerCase(); // what the search matches: the label and the id
+  if (m.group) row.dataset.collapsed = smCollapsed.has(`${p.name}/${m.group}`) ? '1' : '';
+  const nm = h('div', 'sm-name', name);
+  if (typeof m.value === 'number') nm.append(h('span', 'sm-val', `${fmtNum(m.value)}${m.unit ? ` ${m.unit}` : ''}`));
+  const txt = h('div', 'sm-txt', nm);
+  if (m.description) {
+    const open = smExpanded.has(`${p.name}/${m.id}`);
+    const d = h('div', `sm-desc${open ? ' open' : ''}`, m.description);
+    d.title = open ? 'Fold the explanation' : 'Show the full explanation';
+    d.onclick = () => {
+      const k = `${p.name}/${m.id}`;
+      const open = !smExpanded.has(k);
+      if (open) smExpanded.add(k); else smExpanded.delete(k);
+      d.classList.toggle('open', open);
+      d.title = open ? 'Fold the explanation' : 'Show the full explanation';
+    };
+    txt.append(d);
+  }
+  const eye = h('button', 'sm-eye');
+  eye.type = 'button';
+  eye.setAttribute('aria-pressed', String(ovr !== null));
+  eye.setAttribute('aria-label', `Show mode of ${name}`);
+  eye.title = ovr === null ? (eff ? 'Hide: override the default' : 'Show: override the default') : 'Back to the manifest default';
+  eye.append(eyeSvg(eff));
+  eye.onclick = () => smToggle(p, m);
+  row.append(txt, h('div', 'sm-ctl', eye, h('span', 'sm-state', smLabel(p, m))));
   return row;
 }
 // The metrics of one collector: id, label, the collector's own default and the stored show mode. Cached briefly, so the
 // facts row and the Show mode tab share one fetch; cleared after a save, when the server state changed.
 async function fetchMetrics(name) {
   const c = metricsCache.get(name);
-  if (c && Date.now() - c.at < 30_000) return c;
+  if (c && Date.now() - c.at < 15_000) return c; // as fresh as the strip's own 15 s cadence
   if (metricsInFlight.has(name)) return c ?? { at: 0, rows: [] }; // one fetch per collector: two renders must not start two
   metricsInFlight.add(name);
   let rows = [];
@@ -325,27 +794,20 @@ async function fetchMetrics(name) {
   return (metricsCache.set(name, { at: Date.now(), rows }), metricsCache.get(name));
 }
 
-// ---- a proposal: the files, Approve (off until the files are shown) and a quiet Reject with the reason input ----
+// ---- a proposal: the code-first review layout of Q1, with the reason input, Reject and Approve under the code ----
 function proposalDetail(e) {
-  const head = h('h4', 'rd-title', h('span', 'rd-name', e.name), chip('not-approved'));
-  const ap = h('button', 'btn pri', 'Approve');
-  ap.type = 'button';
-  ap.disabled = !collSeen.get(e.hash);
-  ap.title = 'Approve is enabled once the files are shown';
-  ap.onclick = () => approveCollector(e.name, e.hash);
-  head.append(ap);
   const reason = Object.assign(document.createElement('input'), { placeholder: 'Reason (optional)', className: 'rd-reason' });
   reason.value = collReason.get(e.name) ?? '';
   reason.oninput = () => collReason.set(e.name, reason.value);
   const rj = h('button', 'btn quiet', 'Reject');
   rj.type = 'button';
   rj.onclick = async () => { if (await post('/api/metric-collectors/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { collProps = collProps.filter((x) => x.name !== e.name); collEdits.delete(e.name); collReason.delete(e.name); buildCollectors(); } };
-  const box = h('div', 'rd-tab', head, ...(e.manifest?.description ? [h('p', 'rd-desc', e.manifest.description)] : []));
-  const files = filesCache.get(`${e.name}:${e.hash}`);
-  if (files) box.append(codeView(files, { warn: 'Read both files before you approve' }));
-  else { box.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(e.name, e.hash); }
-  box.append(h('div', 'rd-acts', reason, rj));
-  return [box];
+  return [
+    ...(e.manifest?.description ? [h('p', 'rd-desc', e.manifest.description)] : []),
+    factsLine(e.manifest ?? {}),
+    filesHost(e, { warn: 'Read both files before you approve' }),
+    h('div', 'rd-acts', reason, rj, approveBtn(e.name, e.hash)),
+  ];
 }
 // One Approve click: the note says it worked, the panel counts refresh at once, a 409 (the files changed since) reloads the files.
 async function approveCollector(name, hash) {
@@ -376,45 +838,103 @@ async function loadFiles(name, hash) {
     const r = await fetch(`/api/metric-collectors/files?name=${encodeURIComponent(name)}&hash=${encodeURIComponent(hash ?? '')}`);
     const list = r.ok ? await r.json() : [];
     filesCache.set(key, Array.isArray(list) ? list : []);
-    if (Array.isArray(list) && list.length) collSeen.set(hash, true);
   } catch { filesCache.set(key, []); }
   renderMetricCollectors();
 }
 
-// ---- the empty state (no collectors and no proposals) ----
+// ---- the empty state (no collectors and no proposals), Q5 ----
+// Three numbered steps, the prompt as a copyable chip, the sources folder as the footnote. The footer
+// stays Close-only (guardDlg's model.empty), so there is no Save on an empty dialog.
+// The one prompt string the empty-state chip and the "New collector" foot button copy (Q51).
+const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the disk usage of this machine';
 function collEmptyBox() {
-  const box = emptyState({
-    title: 'No metric collectors yet',
-    lines: [
-      'A collector is a small script that Jarvis runs on a timer. Its values appear in the Metrics panel.',
-      'Ask Jarvis in the chat:',
-      '"Create a metric collector for the disk usage of this machine"',
-      'Jarvis writes the collector into this folder:',
-    ],
-    ...(collDir && { path: collDir }),
-    askText: 'Ask Jarvis to create one',
-    onAsk: askJarvis,
-  });
-  box.insertBefore(h('p', 'es-line', 'Open it here, read the code, click Approve.'), box.querySelector('.es-acts'));
-  const guide = h('button', 'btn quiet', 'Collector guide (docs)');
-  guide.type = 'button';
-  guide.onclick = () => note('See docs/METRIC-COLLECTORS.md in the Jarvis folder');
-  box.querySelector('.es-acts')?.append(guide);
+  const copy = (text, label) => {
+    const b = h('button', 'btn sm quiet', 'Copy');
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.onclick = async () => { try { await navigator.clipboard.writeText(text); note('Copied'); } catch { toast('copy failed'); } };
+    return b;
+  };
+  // One alignment for the whole block: a centered title over left steps read as broken, so all of it sits left.
+  const box = h('div', 'empty-state coll-empty',
+    h('div', 'es-title', 'No metric collectors yet'),
+    h('p', 'es-line', 'A collector is a small script that Jarvis runs on a timer. Its values appear in the Metrics panel.'),
+    h('ol', 'es-steps',
+      h('li', '', h('div', 'es-step', 'Ask Jarvis in the chat'), h('div', 'es-chip', `"${NEW_COLLECTOR_PROMPT}"`, copy(NEW_COLLECTOR_PROMPT, 'Copy the prompt'))),
+      h('li', '', h('div', 'es-step', 'Jarvis writes the collector files')),
+      h('li', '', h('div', 'es-step', 'Review the code here and approve')),
+    ),
+  );
+  if (collDir) box.append(h('p', 'es-line', 'Collectors live in:'), h('p', 'es-path', h('span', 'es-path-t', collDir), copy(collDir, 'Copy the folder path')));
   return box;
 }
-function askJarvis() {
-  ui.closeDlg?.(collInSetup ? $('wsSetup') : $('collectors')); // the view may be the Metric collectors tab of Workspace setup: the guard decides, a clean dialog closes, a dirty one asks
-  if (agents.has(ARBITER)) ui.select?.(ARBITER);
-  const di = $('dinput');
-  di.value = 'Create a metric collector for the disk usage of this machine and show it in the Metrics panel.';
-  di.oninput?.();
-  di.focus();
+
+// Q6: the group headers are always present, each with its count; an enabled but failing collector has
+// its own Failing group between the two. The global list carries no failure data, so it has no Failing
+// group; its not approved rows group apart from Running (C13), the lower sublist stays exactly the
+// globalEnabled-false rows (C10).
+function collGroups(rows, w) {
+  const by = (a, b) => String(a.dataset.name ?? '').localeCompare(String(b.dataset.name ?? ''));
+  const failing = rows.filter((r) => r.dataset.fail === '1').sort(by);
+  const down = rows.filter((r) => r.dataset.down === '1' && r.dataset.fail !== '1').sort(by);
+  const na = rows.filter((r) => r.dataset.na === '1' && r.dataset.down !== '1').sort(by);
+  const up = rows.filter((r) => r.dataset.down !== '1' && r.dataset.na !== '1').sort(by);
+  const cap = (t, n, g) => { const c = h('div', 'md-cap', t, h('span', 'chip n', String(n))); c.dataset.group = g; return c; };
+  return w
+    ? [cap('Running here', up.length, 'running'), ...up, cap('Failing', failing.length, 'failing'), ...failing, cap('Not running here', down.length, 'down'), ...down]
+    : [cap('Running', up.length, 'running'), ...up, cap('Not approved', na.length, 'na'), ...na, cap('Disabled everywhere', down.length, 'down'), ...down];
 }
+// Q6: a name that does not fit the row truncates in the middle, so the start and the end stay visible
+// (long shared prefixes stop colliding); the title keeps the full name.
+function fitNames() {
+  for (const el of collHost.querySelectorAll('.md-list .md-name')) {
+    const full = el.title;
+    el.textContent = full;
+    if (el.scrollWidth <= el.clientWidth) continue;
+    for (let keep = full.length - 1; keep > 4; keep--) {
+      const head = Math.ceil(keep * 0.6);
+      el.textContent = `${full.slice(0, head)}…${full.slice(full.length - (keep - head))}`;
+      if (el.scrollWidth <= el.clientWidth) break;
+    }
+  }
+}
+
+// ---- the "New collector" foot under the list, Q51 ----
+// One quiet text button always in reach, even with collectors present. One click copies the empty-state
+// prompt; the row swaps to an inline confirmation and returns to the button after a few seconds.
+let collNewCopied = false; // the confirmation line is showing instead of the button
+let collNewTimer = 0;
+function collFoot() {
+  const foot = h('div', 'coll-foot');
+  if (collNewCopied) {
+    foot.append(h('div', 'coll-copied', h('b', '', 'Copied'), ' - paste it to the arbiter'));
+    return foot;
+  }
+  const b = h('button', 'coll-new', 'New collector');
+  b.type = 'button';
+  b.title = `Copies for the arbiter: ${NEW_COLLECTOR_PROMPT}`;
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(NEW_COLLECTOR_PROMPT); } catch { toast('copy failed'); return; }
+    collNewCopied = true;
+    renderCollFoot();
+    clearTimeout(collNewTimer);
+    collNewTimer = setTimeout(() => { collNewCopied = false; renderCollFoot(); }, 4000);
+  };
+  foot.append(b);
+  return foot;
+}
+// Re-renders the foot in place: the build may have replaced it with a fresh one built from the flag.
+function renderCollFoot() { collHost?.querySelector('.coll-foot')?.replaceWith(collFoot()); }
 
 // ---- build ----
 function sigOf() {
   const w = collFor;
-  const selHash = collList.find((p) => p.name === collSel)?.hash ?? collProps.find((x) => x.name === collSel)?.hash ?? '';
+  const sel = collList.find((p) => p.name === collSel);
+  const selHash = sel?.hash ?? collProps.find((x) => x.name === collSel)?.hash ?? '';
+  const live = w ? sel?.live : collLiveList.get(collSel ?? '');
+  const hm = sel ? headline(sel) : null;
+  const strip = [live?.state ?? null, live?.at ?? null, live?.err ?? null, hm?.id ?? null, hm?.value ?? null,
+    hm ? histCache.get(`${stripWs(sel) ?? ''}:${sel.name}:${hm.id}`)?.at ?? 0 : 0];
   return JSON.stringify([
     w?.id ?? null, w?.name ?? '',
     collList.map((p) => [p.name, p.status, p.hash, p.globalEnabled, p.fail?.at ?? null, p.fail?.error ?? null]),
@@ -423,8 +943,10 @@ function sigOf() {
     collSel, collTab,
     filesCache.has(`${collSel}:${selHash}`),
     metricsCache.get(collSel ?? '')?.at ?? 0, // the arrival (and the 30 s refresh) of a metrics fetch rebuilds the view, not just the first one
+    strip, // the strip's inputs: a new live block, headline or history rebuilds the head
   ]);
 }
+let collEmptyFoot = null; // the empty state the footer was last rendered for, so the footer flips only on a change
 function buildCollectors() {
   if (!collHost) return;
   const w = collFor;
@@ -432,13 +954,22 @@ function buildCollectors() {
   $('collectorSub').textContent = w ? `Workspace ${w.name}` : 'All workspaces';
   const list = collList.filter((p) => p.name);
   const props = collProps.filter((e) => e?.name && !list.some((p) => p.name === e.name && p.status === 'approved'));
-  if (!list.length && !props.length) { collHost.replaceChildren(collEmptyBox()); collSig = sigOf(); return; }
+  const empty = !list.length && !props.length;
+  if (empty !== collEmptyFoot && $('collectors').open) { collEmptyFoot = empty; refreshFoot(); } // Close-only while empty, Cancel/Save once there is something
+  if (empty) { collHost.replaceChildren(collEmptyBox()); drawnCollSel = null; drawnCollTab = null; collSig = sigOf(); return; }
   const rows = [...list.map((p) => collListRow(p, w)), ...props.map((e) => collPropRow(e))];
   if (!rows.some((r) => r.dataset.name === collSel)) collSel = rows[0]?.dataset.name ?? null;
   const md = h('div', 'md',
-    h('div', 'md-list', h('div', 'md-cap', 'Collector'), ...sortSublists(rows, (r) => r.dataset.down === '1', w ? 'Not running here' : 'Disabled everywhere')),
+    h('div', 'md-side', h('div', 'md-list', ...collGroups(rows, w)), collFoot()),
     collDetail(w));
+  // A poll rebuild replaces the whole tree; the panes keep their scroll while the view still shows the same
+  // collector and tab (wssetup.js carries its pane scrolls the same way).
+  const keep = collSel === drawnCollSel && collTab === drawnCollTab ? SCROLL_SEL.map((s) => collHost.querySelector(s)?.scrollTop ?? 0) : null;
   collHost.replaceChildren(md);
+  fitNames();
+  if (keep) SCROLL_SEL.forEach((s, i) => { const e = collHost.querySelector(s); if (e) e.scrollTop = keep[i]; });
+  drawnCollSel = collSel; drawnCollTab = collTab;
+  markFieldDots(collSel ?? ''); // the rebuild dropped the dots of the open edits: put them back
   collSig = sigOf();
 }
 // Rebuild only when the data changed, and never while an input of the dialog holds the focus (its edits live in the
@@ -472,15 +1003,17 @@ export function syncCollectorsView(w) {
   renderMetricCollectors();
 }
 export function openMetricCollectors(w = null, select) {
-  if (!$('collectors').open || (collFor?.id ?? null) !== (w?.id ?? null)) { collEdits.clear(); collCfgErr = null; collSel = select ?? null; collTab = 'settings'; }
+  if (!$('collectors').open || (collFor?.id ?? null) !== (w?.id ?? null)) { collEdits.clear(); collCfgErr = null; collInvalid.clear(); collSel = select ?? null; collTab = 'overview'; }
   else if (select) collSel = select;
   openDlg($('collectors'));
   collectorsView($('collectorBody'), { ws: w });
   guardDlg($('collectors'), collModel());
   loadMetricCollectors().then(() => renderMetricCollectors());
 }
-// Closing the dialog drops the metrics cache: the next open sees the server state as it is.
-$('collectors').addEventListener('close', () => { metricsCache.clear(); });
+// Closing the dialog drops the caches: the next open sees the server state as it is.
+$('collectors').addEventListener('close', () => { metricsCache.clear(); histCache.clear(); collLiveList = new Map(); collLiveAt = 0; collEmptyFoot = null; collNewCopied = false; clearTimeout(collNewTimer); smQuery = ''; smExpanded.clear(); smCollapsed.clear(); collCodeSel.clear(); collWrap = true; apUpdate = null; });
+// The foot button renders in the Workspace setup host too: its close drops the copied state the same way.
+$('wsSetup').addEventListener('close', () => { collNewCopied = false; clearTimeout(collNewTimer); });
 
 // ---- the collector list: fetched from /api/metric-collectors, with the workspace's failures while its dialog is open ----
 export async function loadMetricCollectors() {
@@ -492,6 +1025,7 @@ export async function loadMetricCollectors() {
     collList = (Array.isArray(j) ? j : j.metricCollectors ?? []).filter((p) => p?.name);
     collProps = (Array.isArray(j.proposals) ? j.proposals : []).filter((p) => p?.name);
     if (typeof j?.sourcesDir === 'string') collDir = j.sourcesDir;
+    if (j?.limits && typeof j.limits === 'object') collLimits = { ...collLimits, ...j.limits }; // the field checks quote the server's own bounds
   } catch { return; }
   if (viewOpen()) renderMetricCollectors();
 }

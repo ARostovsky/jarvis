@@ -6,6 +6,7 @@ import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSourc
 import { fmtMoment } from '../util/time.js';
 import { WS, wsNames } from '../state.js';
 import { openWsSetup } from '../wssetup.js';
+import { openMetricCollectors } from '../metric-collectors.js';
 
 // The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; a failed collector has no card, it lives on in the header chip that opens it in Workspace setup. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
@@ -73,12 +74,14 @@ function card(s, graphs, over, groups, ctx, names) {
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
-  const nm = h('span', 'ms-name', s.name); if (s.script) nm.title = String(s.script); // the script file is only a tooltip
+  const nm = h('span', 'ms-name', s.label ?? s.name);
+  if (s.label && s.label !== s.name) nm.title = [s.name, s.script].filter(Boolean).join(' · '); // the label replaces the name: the raw name stays in the tooltip
+  else if (s.script) nm.title = String(s.script); // the script file is only a tooltip
   const tm = live && h('span', 'ms-time', fmtMoment(s.at), ago);
   if (st === 'stale' && tm) tm.title = 'Showing last values';
   const hd = h('div', 'ms-h', nm, tm);
   c.append(hd);
-  hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
+  hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.label ?? s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
   const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order; a cross-group drop hops the whole group to the target boundary, an Alt+Arrow nudge stays inside its group
   const tile = (m) => {
@@ -121,14 +124,14 @@ function popOpen(btn, text) {
   popPlace();
   btn.focus();
 }
-// The summary of the section head: failed and stale collectors, metrics above their threshold, and the collectors that are fine. The failed chip opens the collector in Workspace setup.
+// The summary of the section head: failed and stale collectors, metrics above their threshold, and the collectors that are fine. The failed chip opens the collectors dialog on the failing collector, with the error in its tooltip (Q6/M8).
 function summaryParts(data) {
   const shown = shownSources(sources(data), hiddenSrc());
   const failed = shown.filter((x) => x.state === 'failed'), live = shown.filter((x) => x.state !== 'failed');
   const vis = live.filter((x) => x.state === 'ok').map((s) => visibleOf(s, overOf()));
   const crit = vis.flat().filter((m) => m.state === 'bad').length, warn = vis.flat().filter((m) => m.state === 'warn').length, ok = live.filter((x) => x.state === 'ok').length;
   const parts = [];
-  if (failed.length) parts.push({ n: failed.length, word: 'failed', sev: 'crit', act: () => openWsSetup(wsOf(), 'collectors', failed[0].name) });
+  if (failed.length) parts.push({ n: failed.length, word: 'failed', sev: 'crit', act: () => openMetricCollectors(wsOf(), failed[0].name), title: failed.map((x) => `Last poll failed: ${x.err ?? 'no error text'}`).join('\n') });
   if (crit) parts.push({ n: crit, word: 'critical', sev: 'crit' });
   const stale = live.filter((x) => x.state === 'stale').length;
   if (stale) parts.push({ n: stale, word: 'stale', sev: 'warn' });
@@ -158,7 +161,7 @@ export const metrics = {
       const on = graphsOn(), b = pnBtn('Graphs', () => { setGraphs(!on); ctx.rerender(); });
       b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
       out.push(b);
-      const st = pnBtn('Settings', () => openWsSetup(w, 'metrics'));
+      const st = pnBtn('Panel metrics', () => openWsSetup(w, 'metrics')); // Q11/S5: it opens the panel-layout tab, not the collectors dialog
       st.title = 'Metrics settings';
       out.push(st);
     }
@@ -169,6 +172,14 @@ export const metrics = {
     const graphs = graphsOn(), all = applyOrder(cardSources(data), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
     for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));
+    if (!sources(data).length) { // Q5: the stub of a collector-free workspace (the feature off means no panel at all)
+      const b = h('button', 'btn sm quiet', 'Open collectors dialog');
+      b.type = 'button';
+      b.onclick = () => openMetricCollectors(wsOf());
+      // the server says how many collectors exist at all: nothing approved yet, or none enabled in this workspace
+      const total = typeof data?.total === 'number' ? data.total : 0;
+      list.append(h('div', 'ms-empty', h('p', '', total ? 'No collector is enabled in this workspace.' : 'No collectors yet.'), b));
+    }
     el.append(list);
   },
   after(p) { // a text tile cut by the two-line clamp gets a MORE button with the full text in a popover

@@ -81,7 +81,9 @@ test('Runners dialog keeps unsaved switch changes over a refresh and an all-on s
   await expect(row).toHaveClass(/chg/); // the edit survives the rebuild
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click(); // everything back on
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  // the row is clean again: SAVE is a disabled ghost, the X closes the dialog without a guard
+  await expect(page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' })).toBeDisabled();
+  await page.locator('#runners .dlg-x').click();
   await expect(page.locator('#runners')).not.toBeVisible();
   const w = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: any) => x.id === ws);
   expect(w.runnerSources ?? []).toEqual([]); // no list stored: all approved, the empty-list meaning is kept

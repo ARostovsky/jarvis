@@ -73,7 +73,7 @@ test('the snapshot carries the current version of a panel, not every version of 
     rd.cancel();
     return text;
   }, ws);
-  expect(sse.match(/"type":"panel"/g)?.length).toBe(1);
+  expect(sse.match(/"panelId":"p1"/g)?.length).toBe(1); // one replayed panel of the log, next to the always-published Metrics stub
   expect(sse).toContain('"v":5');
 });
 

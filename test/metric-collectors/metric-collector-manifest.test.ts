@@ -32,6 +32,12 @@ test('metric manifest: defaults, clamps and one-line errors', () => {
   bad({ env: { set: { PATH: 'x' } } }, /manifest\.json: env\.set \(fixed variables\) names PATH\./);
   assert.throws(() => validateMetricManifest(base(), 'other'), /folder is called "other"/);
   assert.throws(() => validateMetricManifest(base({ bogus: 1 })), /"bogus" is not a known setting/);
+  // the optional display label: one line, 1 to 80 characters; absent = the UI shows the name
+  assert.equal(validateMetricManifest(base({ label: 'Disk usage' })).manifest.label, 'Disk usage');
+  assert.equal(validateMetricManifest(base()).manifest.label, undefined);
+  bad({ label: '' }, /manifest\.json: label \(display label\)/);
+  bad({ label: 'x'.repeat(81) }, /manifest\.json: label \(display label\)/);
+  bad({ label: 'two\nlines' }, /manifest\.json: label \(display label\)/);
 });
 
 function setup(m: object = {}) {
@@ -45,10 +51,11 @@ function setup(m: object = {}) {
 }
 
 test('a metric collector folder loads, lists and goes through the normal approval', () => {
-  const { d, registry } = setup();
+  const { d, registry } = setup({ label: 'Demo collector' });
   assert.equal(loadMetricCollector(d).manifest.name, 'm1');
+  assert.equal(loadMetricCollector(d).manifest.label, 'Demo collector');
   let l = metricCollectorList(registry).find((x) => x.name === 'm1')!;
-  assert.deepEqual([l.status, l.pollS], ['not-approved', 60]);
+  assert.deepEqual([l.status, l.pollS, l.label], ['not-approved', 60, 'Demo collector']);
   registry.approve('m1', hashFolder(d).sha256);
   assert.equal(metricCollectorList(registry).find((x) => x.name === 'm1')!.status, 'approved');
   assert.equal(registry.use('m1').manifest.name, 'm1');

@@ -13,6 +13,7 @@ import { getCollectorConfig } from './metric-collectors-config.ts';
 
 export type MetricManifest = SourceManifest & {
   schema: number; description: string;
+  label?: string; // optional display name; absent = the UI shows `name`
   pollS: number; timeoutS: number; needs: string[];
 };
 
@@ -20,6 +21,7 @@ const FILE = 'manifest.json';
 // What each code-checked field controls and the plain rule for it, from the x-allowed texts of the schema.
 const FIELD: Record<string, [string, string]> = {
   name: ['collector name', 'only lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit'],
+  label: ['display label', 'one line of text, 1 to 80 characters'],
   command: ['command', 'a list of 1 to 40 non-empty texts, without {id}'],
   args: ['extra arguments', 'a list of up to 40 non-empty texts, without {id}'],
   cwd: ['working folder', 'a folder path, or null for this folder'],
@@ -64,7 +66,9 @@ export function validateMetricManifest(raw: unknown, folderName?: string): { man
     set[k] = v;
   }
   const needs = raw.needs === undefined ? [] : raw.needs as string[];
-  const manifest: MetricManifest = { schema: version, name, description: (raw.description as string).trim(), command, args, cwd: cwd ?? null, pollS, timeoutS, env: { pass, set }, needs };
+  // The label is trimmed like the description; an empty one leaves the manifest, so the UI shows the name (the edit path does the same).
+  const label = (raw.label as string | undefined)?.trim();
+  const manifest: MetricManifest = { schema: version, name, description: (raw.description as string).trim(), command, args, cwd: cwd ?? null, pollS, timeoutS, env: { pass, set }, needs, ...(label && { label }) };
   if (screenshot !== undefined) {
     const s = screenshotRel(screenshot);
     if ('rel' in s) manifest.screenshot = s.rel; else warnings.push(`manifest: screenshot ignored (${s.warn})`);

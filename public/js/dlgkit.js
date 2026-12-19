@@ -35,9 +35,9 @@ export const chipLabel = (state) => (CHIPS[state] ?? [String(state), 'n'])[0];
 // right column. `dis` is the sub-line word of a grey row ("Disabled here", "Disabled everywhere"),
 // or true for grey without a word; `failText` replaces the sub-line with the failure text.
 /**
- * @param {{ key?: string, name: string, chips?: Element[], sub?: string, subTitle?: string, dis?: string | boolean, failText?: string, changed?: boolean, onUndo?: () => void, selected?: boolean, onSelect?: () => void }} o
+ * @param {{ key?: string, name: string, chips?: Element[], sub?: string, subTitle?: string, dis?: string | boolean, failText?: string, changed?: boolean, undoTitle?: string, onUndo?: () => void, selected?: boolean, onSelect?: () => void }} o
  */
-export function mdRow({ key, name, chips = [], sub = '', subTitle = '', dis = false, failText = '', changed = false, onUndo, selected = false, onSelect }) {
+export function mdRow({ key, name, chips = [], sub = '', subTitle = '', dis = false, failText = '', changed = false, undoTitle = 'Revert this row', onUndo, selected = false, onSelect }) {
   const row = h('button', `md-row${dis || failText ? ' dis' : ''}${selected ? ' sel' : ''}${changed ? ' chg' : ''}`);
   row.type = 'button';
   if (key != null) row.dataset.name = key;
@@ -60,7 +60,7 @@ export function mdRow({ key, name, chips = [], sub = '', subTitle = '', dis = fa
     const u = h('span', 'md-undo', 'Undo');
     u.setAttribute('role', 'button');
     u.tabIndex = 0;
-    u.title = 'Revert this row';
+    u.title = undoTitle;
     const undo = (ev) => { ev.stopPropagation(); onUndo(); };
     u.onclick = undo;
     u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
@@ -187,35 +187,67 @@ const nextBtn = (model) => {
   return b;
 };
 
-// The normal footer: the change counter and "Next change" on the left, CANCEL and SAVE on the right.
+// The normal footer: the change counter and "Next change" on the left, the model's save line under
+// them, CANCEL and SAVE on the right. SAVE is the primary button while there are changes, a disabled
+// ghost button while there are none; a model may also carry an amber env note that says what a save
+// will do (Q8-A). An empty view (model.empty) keeps a Close-only footer.
 function renderFoot(dlg) {
   const g = guards.get(dlg), f = footOf(dlg);
+  dlg.querySelector(':scope > .dlg-dim')?.remove(); // the guard's overlay goes with the guard bar
+  f.classList.remove('guard');
   if (!g) return; // no guard: the dialog keeps the footer it built itself
-  const left = h('div', 'dlg-left');
   const countText = (n) => (n === 1 ? '1 unsaved change' : `${n} unsaved changes`);
+  const left = h('div', 'dlg-left'), right = h('div', 'dlg-right');
   if (g.tabs) {
-    const t = g.tabs[g.active ?? 0], n = t?.model.count?.() ?? 0;
-    if (n) left.append(h('span', 'dlg-count', `${t.label}: ${countText(n)}`), nextBtn(t.model));
-    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save tab');
+    const t = g.tabs[g.active ?? 0], m = t?.model, n = m?.count?.() ?? 0;
+    const row = h('div', 'dlg-lrow');
+    if (n) row.append(h('span', 'dlg-count', `${t.label}: ${countText(n)}`), nextBtn(m));
+    left.append(row);
+    const line = m?.saveLine?.();
+    if (line) left.append(h('span', 'dlg-saveline', line));
+    const envTxt = m?.envNote?.();
+    if (envTxt) right.append(h('span', 'dlg-envnote', envTxt));
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save'); // Q11: the per-tab footer says just Save
     cancel.type = save.type = 'button';
-    cancel.onclick = () => { t.model.discard?.(); renderFoot(dlg); };
-    save.onclick = async () => { if (await t.model.save()) { note('Saved'); renderFoot(dlg); } };
-    f.replaceChildren(left, h('div', 'dlg-right', cancel, save));
+    cancel.onclick = () => { m?.discard?.(); renderFoot(dlg); };
+    save.onclick = async () => { if (await m?.save()) { note('Saved'); renderFoot(dlg); } };
+    save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
+    right.append(cancel, save);
+    f.replaceChildren(left, right);
   } else {
-    const n = g.model?.count?.() ?? 0;
-    if (n) left.append(h('span', 'dlg-count', countText(n)), nextBtn(g.model));
-    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save');
+    const m = g.model, n = m?.count?.() ?? 0;
+    if (m?.empty?.()) { // the empty state has nothing to save or discard: one Close button
+      const close = h('button', 'btn', 'Close');
+      close.type = 'button';
+      close.onclick = () => dlg.close();
+      f.replaceChildren(h('div', 'dlg-left'), h('div', 'dlg-right', close));
+      return;
+    }
+    const row = h('div', 'dlg-lrow');
+    if (n) row.append(h('span', 'dlg-count', countText(n)), nextBtn(m));
+    left.append(row);
+    const line = m?.saveLine?.();
+    if (line) left.append(h('span', 'dlg-saveline', line));
+    const envTxt = m?.envNote?.();
+    if (envTxt) right.append(h('span', 'dlg-envnote', envTxt));
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save');
     cancel.type = save.type = 'button';
-    cancel.onclick = () => { g.model.discard?.(); dlg.close(); };
-    save.onclick = async () => { if (await g.model.save()) { dlg.close(); note('Saved'); } };
-    f.replaceChildren(left, h('div', 'dlg-right', cancel, save));
+    cancel.onclick = () => { if (countOf(dlg) > 0) return dirtyBar(dlg); m?.discard?.(); dlg.close(); };
+    save.onclick = async () => { if (await m?.save()) { dlg.close(); note('Saved'); } };
+    save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
+    right.append(cancel, save);
+    f.replaceChildren(left, right);
   }
 }
 
-// The dirty close bar: closing a dirty dialog (X, Escape, backdrop) shows it instead of closing.
+// The dirty close bar: closing a dirty dialog (X, Escape, Cancel, backdrop) shows it instead of
+// closing. The bar names the edited fields (the model's names list, or the dirty tab labels), the
+// body dims under an overlay while the bar itself stays amber and active (Q10).
 function dirtyBar(dlg) {
   const g = guards.get(dlg), f = footOf(dlg), n = countOf(dlg);
-  const labels = g.tabs ? g.tabs.filter((t) => (t.model.count?.() ?? 0) > 0).map((t) => t.label) : [];
+  const labels = g.tabs
+    ? g.tabs.filter((t) => (t.model.count?.() ?? 0) > 0).map((t) => t.label)
+    : g.model?.names?.() ?? [];
   const head = labels.length
     ? `Unsaved changes in ${labels.length < 2 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`}.`
     : 'Unsaved changes.';
@@ -231,6 +263,8 @@ function dirtyBar(dlg) {
     h('div', 'dlg-left', h('strong', 'dlg-dirty-t', head), h('span', 'dlg-dirty-n', ` ${n === 1 ? '1 change' : `${n} changes`} will be lost if you close now`)),
     h('div', 'dlg-right', discard, keep),
   );
+  f.classList.add('guard');
+  dlg.append(h('div', 'dlg-dim'));
 }
 
 // Opens the dialog and remembers the opener for the focus return (P6). Default opener: what has the
@@ -261,7 +295,9 @@ function closeDlg(dlg) {
   dlg.close();
 }
 
-// One form, one footer (the standalone global dialogs). model = { count(), discard(), save(), next() }.
+// One form, one footer (the standalone global dialogs). model = { count(), discard(), save(), next(), valid?(),
+// names?() (the edited field labels, for the dirty bar), saveLine?() (a line under the counter while a save
+// would change stored files), envNote?() (the amber note next to Save, Q8-A), empty?() (a Close-only footer) }.
 export function guardDlg(dlg, model) {
   guards.set(dlg, { model });
   renderFoot(dlg);

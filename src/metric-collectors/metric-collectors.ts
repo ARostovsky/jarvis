@@ -12,15 +12,19 @@ import type { Registry, SourceInfo } from '../runners/runner-sources.ts';
 import { metricCollectorsOn as on } from './metric-collectors-wiring.ts';
 import { getCollectorConfig, retentionMs } from './metric-collectors-config.ts';
 import { parseMetrics, type Metric, type MetricState } from './metric-collector-output.ts';
-import { globalEnabledOf, showModeOf } from './metric-collector-settings.ts';
+import { globalRunOf, showModeOf } from './metric-collector-settings.ts';
 import { appendSample, downsample, latest, metricsOfSample, pruneFile, PRUNE_EVERY_MS, readSamples, terminateLog, series, seriesAll, thin, toSample, type Sample } from './metric-collector-store.ts';
 
 export const RELIST_MS = 60_000; // how long the hub trusts its list of collector folders (listing hashes every folder)
 export const STALE_AFTER = 3; // a collector is stale when it has had no good poll for this many intervals
 
-// A collector is active in a workspace only when it is not turned off everywhere and the workspace allows it
-// (the existing `metricCollectors` list; unset or empty = all approved). Checked live, so a settings change acts at once.
-export const activeIn = (name: string, ws?: string[]): boolean => globalEnabledOf(name) && (!ws || ws.includes(name));
+// A collector is active in a workspace per its Runs choice: Everywhere overrides the workspace list, Nowhere turns it
+// off everywhere, Per workspace (the absent override, the normal state) follows the existing `metricCollectors` list
+// (unset or empty = all approved). Checked live, so a settings change acts at once.
+export const activeIn = (name: string, ws?: string[]): boolean => {
+  const run = globalRunOf(name);
+  return run === 'everywhere' ? true : run === 'nowhere' ? false : !ws || ws.includes(name);
+};
 
 // What one poll of a collector answered. `unavailable`: the collector could not be run at all (files changed, no longer approved); not a failure of the script.
 export type PollResult = { source: string; at: number; pollS: number; seq: number } & (
@@ -54,7 +58,7 @@ export function createMetricCollectorsHub(o: HubOpts) {
   const now = o.now ?? Date.now, run = o.run ?? runMetricCollector;
   const mono = o.mono ?? (o.now ? o.now : () => performance.now()); // schedule on a clock that never steps back; `at` stays wall time
   let seq = 0;
-  const subs = new Set<Subscriber>(), st = new Map<string, SourceState>(), scripts = new Map<string, string>();
+  const subs = new Set<Subscriber>(), st = new Map<string, SourceState>(), scripts = new Map<string, string>(), labels = new Map<string, string>();
   let active: Set<string> | undefined; // names wanted at the last tick; undefined before the first tick
   let timer: ReturnType<typeof setTimeout> | undefined, timerAt = 0, listed: SourceInfo<MetricManifest>[] | undefined, listedAt = 0, dirty = false;
   // The folders, listed again only on rescan (a collector was approved or rejected) and after RELIST_MS; a poll checks the hash again itself (registry.use).
@@ -88,7 +92,7 @@ export function createMetricCollectorsHub(o: HubOpts) {
     const list = wanted(), names = new Set(list.map((i) => i.name));
     for (const [n, x] of st) if (!names.has(n) && !x.busy) st.delete(n); // a poll in flight keeps its entry, so a re-enabled collector cannot start a second run
     active = names;
-    for (const i of list) { const sc = i.manifest ? scriptOf(i.folder, i.manifest) : undefined; if (sc) scripts.set(i.name, sc); else scripts.delete(i.name); }
+    for (const i of list) { const sc = i.manifest ? scriptOf(i.folder, i.manifest) : undefined; if (sc) scripts.set(i.name, sc); else scripts.delete(i.name); if (i.manifest?.label) labels.set(i.name, i.manifest.label); else labels.delete(i.name); }
     const t = mono();
     // A poll that is already running is awaited, not started twice. At most limits.maxConcurrent collector programs run at once: each worker runs one poll at a time.
     const due = list.filter((i) => { const s = state(i.name); return !s.busy && s.next <= t; });
@@ -122,8 +126,10 @@ export function createMetricCollectorsHub(o: HubOpts) {
   // A collector was approved or rejected: list the folders again.
   const rescan = () => { dirty = true; return resync(); };
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
-  // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card.
-  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active, script: (name: string) => scripts.get(name), last: (name: string) => st.get(name)?.last };
+  // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card; `label`: the display label of the card title.
+  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active,
+    count: () => (listed ?? o.registry.list()).filter((i) => isCollector(i) && i.state !== 'unapproved').length, // the approved collectors that exist, whatever any workspace enables. Reads the cached listing, never listing(): a relist here would consume the dirty flag and the tick's own fresh look after an unavailable poll would never run.
+    script: (name: string) => scripts.get(name), label: (name: string) => labels.get(name), last: (name: string) => st.get(name)?.last };
 }
 export type MetricCollectorsHub = ReturnType<typeof createMetricCollectorsHub>;
 
@@ -212,18 +218,20 @@ export function createMetricCollectors(o: SinkOpts) {
   function publish(v: SourceView[]) {
     const p = o.panels;
     if (!p) return;
-    if (!on() || !v.length) return p.removePanel(PANEL_ID, { persist: false });
+    // With the feature on and no collector shown, the panel is still published with an empty sources list, so the UI can
+    // say which of the two it is: "no collectors yet" (nothing approved) or "none enabled here" (total > 0). Off means no panel at all.
+    if (!on()) return p.removePanel(PANEL_ID, { persist: false });
     const t = now();
     const sources = v.map((x) => { const hs = seriesAll(bySource.get(x.name) ?? []); return {
-      name: x.name, script: o.hub.script(x.name), state: x.state, at: x.at, ...(x.err && { err: x.err }), ...(x.failAt && { failAt: x.failAt }),
+      name: x.name, script: o.hub.script(x.name), ...(o.hub.label(x.name) && { label: o.hub.label(x.name) }), state: x.state, at: x.at, ...(x.err && { err: x.err }), ...(x.failAt && { failAt: x.failAt }),
       metrics: x.metrics.map((m) => { const h = downsample(hs.get(m.id) ?? [], t); return { ...m, ...(typeof m.value === 'number' || h.length ? { hist: h } : {}) }; }),
     }; });
     const failed = v.filter((x) => x.state === 'failed').length, stale = v.filter((x) => x.state === 'stale').length;
-    p.setPanel({ panelId: PANEL_ID, kind: 'metrics', title: 'Metrics', data: { sources }, badge: failed ? { text: `✕${failed}`, level: 'error' } : stale ? { text: '⚠', level: 'warn' } : undefined }, null);
+    p.setPanel({ panelId: PANEL_ID, kind: 'metrics', title: 'Metrics', data: { sources, total: o.hub.count() }, badge: failed ? { text: `✕${failed}`, level: 'error' } : stale ? { text: '⚠', level: 'warn' } : undefined }, null);
     p.setPanelStatus({ panelId: PANEL_ID, at: t, ok: !failed, error: v.find((x) => x.state === 'failed')?.err, detail: v.filter((x) => x.warnings.length).map((x) => ({ source: x.name, warnings: x.warnings })) });
   }
   const emit = (force = false) => {
-    const v = views(), sig = JSON.stringify(v.map((x) => [x.name, x.state, x.err, x.failAt, x.at, x.warnings]));
+    const v = views(), sig = JSON.stringify(v.map((x) => [x.name, o.hub.label(x.name), x.state, x.err, x.failAt, x.at, x.warnings]));
     if (force || sig !== lastSig) { lastSig = sig; publish(v); o.onChange?.(v); }
   };
 

@@ -1,14 +1,14 @@
-import { test, expect, patch, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, type Page } from '../helpers.ts';
+import { test, expect, patch, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, uniq, createWs, metricsUiOn, open, type Page } from '../helpers.ts';
 import { expectNoHOverflow } from '../ux-support.ts';
 
 // Phase: the Metrics panel content and header. One 640px breakpoint on the #panels container, the header chips
-// (the failed collector opens it in Workspace setup), verdict tints without stripes, the tile grid, the
+// (the failed collector opens the collectors dialog), verdict tints without stripes, the tile grid, the
 // sparkline tooltip and the narrow "N issues" chip.
 test.afterEach(({ page }) => metricsCleanup(page));
 
 const panelW = (page: Page, px: number) => page.evaluate((v) => document.documentElement.style.setProperty('--panel-w', `${v}px`), px);
 
-test('tiles are never under 240px and at most five sit in one row; the flat sparkline runs through the vertical middle', async ({ page }) => {
+test('tiles are never under 180px; the flat sparkline runs through the vertical middle', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i}`, value: 10 })));
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -18,20 +18,17 @@ test('tiles are never under 240px and at most five sit in one row; the flat spar
   await panelW(page, 1500);
   await expect.poll(async () => (await metricsBlock(page).boundingBox())!.width).toBeGreaterThan(1400);
   const rows = await card.locator('.mt').evaluateAll((els) => {
-    const tiles = els.map((e) => { const r = e.getBoundingClientRect(); return { w: r.width, top: Math.round(r.top) }; });
-    const perRow = new Map<number, number>();
-    for (const t of tiles) perRow.set(t.top, (perRow.get(t.top) ?? 0) + 1);
-    return { min: Math.min(...tiles.map((t) => t.w)), maxPerRow: Math.max(...perRow.values()) };
+    const tiles = els.map((e) => e.getBoundingClientRect().width);
+    return { min: Math.min(...tiles) };
   });
-  expect(rows.min).toBeGreaterThanOrEqual(240);
-  expect(rows.maxPerRow).toBeLessThanOrEqual(5);
+  expect(rows.min).toBeGreaterThanOrEqual(180);
   // a series with no spread sits in the vertical middle of the plot, not on its bottom line
   const y = await card.locator('.mt').first().locator('.sp path.ln').evaluate((e) => (e as SVGPathElement).getBBox().y);
   expect(y).toBeGreaterThan(8);
   expect(y).toBeLessThan(18);
 });
 
-test('the wide header: a failed collector is a "1 failed" chip that opens Workspace setup on it; a stale one warns', async ({ page }) => {
+test('the wide header: a failed collector is a "1 failed" chip with the error in its tooltip that opens the collectors dialog on it', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([{ id: 'up', label: 'Up', value: 1 }]);
   await page.setViewportSize({ width: 1200, height: 900 });
@@ -44,12 +41,11 @@ test('the wide header: a failed collector is a "1 failed" chip that opens Worksp
   const chip = blk.locator('.pn-sum-w .chip.crit');
   await expect(chip).toHaveText('1 failed');
   await expect(chip).toHaveAttribute('role', 'button');
+  await expect(chip).toHaveAttribute('title', /Last poll failed: fake metric collector: backend refused the request/); // the error line in the tooltip (M8)
   await chip.click();
-  const dlg = page.locator('#wsSetup');
+  const dlg = page.locator('#collectors');
   await expect(dlg).toBeVisible();
-  await expect(dlg.locator('.dtab[data-tab="collectors"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(dlg.locator('.dtab[data-tab="collectors"]')).toHaveText('Metric collectors');
-  await expect(dlg.locator('.md-row.sel')).toHaveAttribute('data-name', src.name);
+  await expect(dlg.locator('.md-row.sel')).toHaveAttribute('data-name', src.name); // the failing collector, preselected
   await page.keyboard.press('Escape');
   await expect(dlg).not.toBeVisible();
   src.mode('ok');
@@ -57,7 +53,7 @@ test('the wide header: a failed collector is a "1 failed" chip that opens Worksp
   await expect(blk.locator('.pn-sum-w .chip')).toHaveText(['1 collector']); // nothing wrong: the neutral total
 });
 
-test('Graphs is a pressed toggle, folds away with the section; the Settings button and the "N hidden" link open the Metrics tab', async ({ page }) => {
+test('Graphs is a pressed toggle, folds away with the section; the Panel metrics button opens the panel-layout tab, no hidden count anywhere', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'hid', label: 'Hidden one', value: 2, default: false }]);
   await page.setViewportSize({ width: 1200, height: 900 });
@@ -67,24 +63,14 @@ test('Graphs is a pressed toggle, folds away with the section; the Settings butt
   const graphs = blk.getByRole('button', { name: 'Graphs' });
   await expect(graphs).toHaveAttribute('aria-pressed', 'true');
   expect(await graphs.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(79, 216, 255, 0.18)');
-  const hid = blk.locator('.ms-hide');
-  await expect(hid).toHaveText('1 hidden');
-  await hid.click();
-  await expect(page.locator('#wsSetup')).toBeVisible();
-  await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveText('Metrics');
-  await page.keyboard.press('Escape');
-  const settings = blk.getByRole('button', { name: 'Settings' });
+  const settings = blk.getByRole('button', { name: 'Panel metrics' }); // Q11/S5: the button names the tab it opens
   await expect(settings).toHaveAttribute('title', 'Metrics settings');
   await settings.click();
   await expect(page.locator('#wsSetup')).toBeVisible();
-<<<<<<< /tmp/xm.ours
-=======
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveText('Panel metrics'); // Q11: the tab configures the panel, not the collectors
->>>>>>> /tmp/xm.theirs
   await page.keyboard.press('Escape');
-  // a folded section is its header row: no Graphs and no Settings in it, and the hover fill sits on the whole header
+  // a folded section is its header row: no Graphs, no Panel metrics and no hidden count in it, and the hover fill sits on the whole header
   await blk.locator('.pn-tog').click();
   await expect(graphs).toHaveCount(0);
   await expect(settings).toHaveCount(0);
@@ -115,7 +101,7 @@ test('the narrow header: the count chips collapse into one "N issues" chip, the 
   const graphs = blk.getByRole('button', { name: 'Graphs' });
   await expect(graphs).toBeVisible();
   await expect(graphs).toHaveAttribute('aria-pressed', 'true');
-  await expect(blk.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(blk.getByRole('button', { name: 'Panel metrics' })).toBeVisible();
   const head = blk.locator('.pn-h');
   expect((await head.boundingBox())!.height).toBeLessThanOrEqual(40); // everything in one header row
   await expectNoHOverflow(head);
@@ -180,3 +166,31 @@ test('a text tile takes one grid column like the others, wraps and clamps in it,
   await expect(card.locator('.mt .more')).toHaveCount(0, { timeout: 15_000 });
 });
 
+
+test('the stub: a workspace the panel payload shows with no collectors says "No collectors yet." and opens the dialog (Q5)', async ({ page }) => {
+  const wsName = uniq('mx'), ws = await createWs(page, wsName);
+  await metricsUiOn(page, ws); // no collector exists at all: the feature-on panel publishes empty sources, the stub state
+  await open(page, wsName);
+  const stub = metricsBlock(page).locator('.ms-empty');
+  await expect(stub).toBeVisible({ timeout: 15_000 });
+  await expect(stub).toContainText('No collectors yet.');
+  await stub.getByRole('button', { name: 'Open collectors dialog' }).click();
+  await expect(page.locator('#collectors')).toBeVisible(); // the dialog opens on the same empty state
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#collectors')).not.toBeVisible();
+});
+
+test('the stub: collectors exist but none are enabled in the workspace says so, not "No collectors yet."', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set([{ id: 'up', label: 'Up', value: 1 }]);
+  await src.approve(page); // the collector exists and is approved machine-wide
+  const wsName = uniq('mx'), ws = await createWs(page, wsName);
+  // the workspace list names another collector: nothing runs here, but the server still counts the approved one
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [uniq('off')] })).ok()).toBe(true);
+  await metricsUiOn(page, ws);
+  await open(page, wsName);
+  const stub = metricsBlock(page).locator('.ms-empty');
+  await expect(stub).toBeVisible({ timeout: 15_000 });
+  await expect(stub).toContainText('No collector is enabled in this workspace.');
+  await expect(stub).not.toContainText('No collectors yet.');
+});

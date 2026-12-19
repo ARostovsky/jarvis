@@ -9,15 +9,15 @@ import { applyOrder, isOn, mkey, metricIds, shownSources, visibleOf, withOn, wit
 import { $, arr, h } from './util/dom.js';
 import { fmtMoment } from './util/time.js';
 
-// Workspace setup: one dialog, four tabs (Runners, Metric collectors, Metrics, Cost ceiling), each with its own
-// Cancel and Save tab (C8). The Runners and Metric collectors tabs reuse the master-detail views of their
-// dialogs; the Metrics tab replaces the old filter popover (which metrics show, the order of the cards and
-// their tiles, graphs by default); the Cost ceiling tab replaces the old #ceilDlg. The dialog stays bound to
-// the workspace that opened it: syncWsSetup() re-reads its summary on every refreshTabs (M4).
+// Workspace setup: one dialog, three tabs (Runners, Metric collectors, Panel metrics), each with its own
+// Cancel and Save (C8). The Runners and Metric collectors tabs reuse the master-detail views of their
+// dialogs; the Panel metrics tab replaces the old filter popover (which metrics show, the order of the cards
+// and their tiles, graphs by default); the Cost ceiling tab is gone, the ceiling lives on the squad. The
+// dialog stays bound to the workspace that opened it: syncWsSetup() re-reads its summary on every refreshTabs (M4).
 const TABS = [
   { id: 'runners', label: 'Runners', when: () => runnerSrcList.length > 0 },
   { id: 'collectors', label: 'Metric collectors', when: () => metricCollectorList().length > 0 },
-  { id: 'metrics', label: 'Metrics', when: () => true },
+  { id: 'metrics', label: 'Panel metrics', when: () => true }, // Q11: the tab configures the panel, not the collectors
 ];
 let setupId = null; // the workspace the dialog is bound to (its id, not a snapshot: M4)
 let active = 'metrics';
@@ -38,9 +38,12 @@ const redraw = () => { ctrl?.redraw(); drawDots(); };
 // A model of a tab: the view's model, wrapped so every change redraws the footer counter and the tab dots.
 const wrap = (m) => ({
   count: () => m.count?.() ?? 0,
+  valid: () => m.valid?.() ?? true, // the collectors tab blocks Save on an invalid field, like the standalone dialog
   discard: () => { m.discard?.(); redraw(); },
   next: () => m.next?.(),
   save: async () => { const ok = await m.save(); redraw(); return ok; },
+  saveLine: () => m.saveLine?.() ?? '', // the collectors tab carries the manifest save line too
+  envNote: () => m.envNote?.() ?? '',
 });
 
 export function openWsSetup(w, tab = 'runners', select) {
@@ -172,12 +175,15 @@ function metricsTab(host, { ws, onDirty = null }) {
     const row = h('div', `mt-crow${s.name === sel ? ' sel' : ''}`);
     row.dataset.name = s.name;
     row.onclick = () => { sel = s.name; draw(); };
+    const disp = s.label ?? s.name;
+    const cname = h('div', 'mt-cname', disp);
+    if (disp !== s.name) cname.title = s.name; // a label replaces the name: the raw name stays in the tooltip
     row.append(dragItem({
-      kind: 's', box: row, grab: row, key: s.name, scope: undefined, group: undefined, label: s.name,
+      kind: 's', box: row, grab: row, key: s.name, scope: undefined, group: undefined, label: disp,
       shown: () => rows.map((x) => x.name), saved: () => work.order.s, full: undefined,
       save: (ids) => { work.order = withOrder(work.order, 's', '', ids); changed(); },
-      ctx, keys: false, hold: false, cls: 'mt-grip', title: 'Drag to reorder', aria: `Move ${s.name}`,
-    }), h('div', 'mt-ctxt', h('div', 'mt-cname', s.name), h('span', `mt-csub${s.state === 'failed' ? ' fail' : ''}`, sub)));
+      ctx, keys: false, hold: false, cls: 'mt-grip', title: 'Drag to reorder', aria: `Move ${disp}`,
+    }), h('div', 'mt-ctxt', cname, h('span', `mt-csub${s.state === 'failed' ? ' fail' : ''}`, sub)));
     return row;
   }
   // The right pane: with a search, the matching rows of every collector, each under its collector name; else the
@@ -193,14 +199,14 @@ function metricsTab(host, { ws, onDirty = null }) {
       for (const x of leftRows()) {
         const ms = matches(x);
         if (!ms.length) continue;
-        pane.append(h('div', 'mt-src', x.name));
+        pane.append(h('div', 'mt-src', x.label ?? x.name));
         const on = ordered(x, ms);
         for (const m of on) pane.append(metricRow(x, m, on));
       }
       return pane;
     }
     const on = ordered(s, s.metrics);
-    pane.append(h('div', 'mt-rhead', h('span', 'mt-rname', s.name), h('small', '', `${s.metrics.length} ${s.metrics.length === 1 ? 'metric' : 'metrics'}`), h('span', 'mt-rorder', 'Order here is the order in the panel')));
+    pane.append(h('div', 'mt-rhead', h('span', 'mt-rname', s.label ?? s.name), h('small', '', `${s.metrics.length} ${s.metrics.length === 1 ? 'metric' : 'metrics'}`), h('span', 'mt-rorder', 'Order here is the order in the panel')));
     pane.append(h('div', 'mt-cols', h('span', '', 'Metric'), h('span', '', 'Shown')));
     for (const m of on) pane.append(metricRow(s, m, on));
     return pane;

@@ -100,6 +100,12 @@ dialog .dlg-x:hover {
   padding: 0 20px;
   border-top: 1px solid var(--line);
   background: var(--raised);
+  position: relative; /* the guard's dim overlay covers the body, the footer stays above it */
+  z-index: 6;
+}
+.dlg-foot.guard {
+  background: var(--warn-bg);
+  border-top-color: var(--warn);
 }
 .dlg-foot .btn {
   height: var(--btn-h-lg);
@@ -113,11 +119,52 @@ dialog .dlg-x:hover {
   align-items: center;
   gap: 12px;
 }
+.dlg-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+.dlg-lrow {
+  display: flex;
+  align-items: center;
+  gap: 16px; /* the counter and the "Next change" link never touch (the old collision) */
+  min-width: 0;
+}
 .dlg-count {
   font-size: var(--fs-body);
   color: var(--text);
   border-bottom: 2px solid var(--warn);
   padding-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dlg-count::before { /* the amber dot of "N unsaved changes" (Q10) */
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.dlg-saveline {
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60vw;
+}
+.dlg-envnote {
+  max-width: 420px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--warn);
+  text-align: right;
 }
 button.dlg-next {
   background: none;
@@ -127,6 +174,12 @@ button.dlg-next {
   color: var(--cyan);
   border-bottom: 1px solid rgba(79, 216, 255, .5);
   cursor: pointer;
+}
+.dlg-dim { /* the guard: the head and the body dim under it, the footer keeps working (Q10) */
+  position: absolute;
+  inset: 0 0 72px 0; /* up to the 72px footer */
+  z-index: 5;
+  background: rgba(0, 0, 0, .5);
 }
 .dlg-dirty-t {
   font-size: var(--fs-body);
@@ -247,6 +300,10 @@ span.md-undo {
   color: var(--dis-sub);
   background: var(--selected);
   border-color: var(--chip-n-border);
+}
+.md-row.sel .md-name { /* Q6: the selected row never reads as disabled, also not in the lower groups (same specificity as .dis, so it must come after); the sub and chips stay grey */
+  font-weight: 600;
+  color: var(--text);
 }
 .md-row.chg {
   background: var(--chg-fill);
@@ -419,8 +476,15 @@ button.dtab.on {
   margin: 6px 0;
 }
 .es-path {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
+}
+.es-path-t {
   overflow-wrap: anywhere;
 }
 .es-acts {
@@ -428,6 +492,59 @@ button.dtab.on {
   justify-content: center;
   gap: 12px;
   margin-top: 18px;
+}
+/* Q5: the numbered steps of the collectors empty state, each with the copyable prompt chip */
+.es-steps {
+  margin: 12px auto 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  list-style: none;
+  counter-reset: es-step;
+}
+.es-steps li {
+  counter-increment: es-step;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 6px;
+  align-items: baseline;
+}
+.es-steps li::before {
+  grid-column: 1;
+  content: counter(es-step) ".";
+  font: 600 var(--fs-body) var(--font-ui);
+  color: var(--text);
+}
+.es-steps li > * {
+  grid-column: 2;
+}
+.es-step {
+  color: var(--text);
+}
+/* the collectors empty state (coll-empty) is one left-aligned composition: a centered title over
+   left steps read as broken, so its title, caption and path footnote sit left like the steps */
+.empty-state.coll-empty {
+  text-align: left;
+}
+.empty-state.coll-empty .es-steps {
+  margin-left: 0;
+}
+.empty-state.coll-empty .es-path {
+  justify-content: flex-start;
+}
+.es-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  color: var(--muted);
+}
+.es-chip .btn {
+  flex: none;
 }
 
 /* ---- the code viewer ---- */
@@ -495,13 +612,43 @@ button.code-tab[aria-selected='true'] {
 }
 .code-text {
   font: inherit;
+  padding-left: 14px; /* air between the code and the gutter's border, like the bar's own 14px insets */
+}
+.code-text .code-key {
+  color: var(--muted);
 }
 .code-trunc {
   flex: none;
   padding: 6px 14px;
   font-size: var(--fs-small);
-  color: var(--muted);
+  color: var(--warn); /* the amber totals notice of a truncated file (Q4) */
   border-top: 1px solid var(--line);
+}
+/* the green viewed dot of an opened file tab (Q4) */
+button.code-tab.seen::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: middle;
+}
+/* the Wrap toggle of the viewer (Q4): on, long lines fold; off, the code scrolls sideways */
+.code.wrap .code-pre {
+  white-space: pre-wrap;
+}
+.code-tabs .code-wrap {
+  margin-left: auto;
+  margin-right: -4px; /* the bar's 14px minus 4 = 10px clear of the box border, near the 9px above and below */
+  flex: none;
+  height: 18px; /* a compact toggle: (36px bar - 18px) / 2 = 9px clear of the top and bottom borders */
+  line-height: 1;
+  padding: 0 8px;
+}
+.code-tabs:has(> .code-wrap) .code-warn {
+  margin-left: 0; /* the Wrap toggle takes the pushing role when it is there */
 }
 .code-empty {
   padding: 24px;

@@ -29,12 +29,12 @@ test('every change saves at once, an identical PATCH writes nothing, close write
   }
   await open(page, nA);
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
-  // hide one metric in the Metrics tab of Workspace setup: the Save tab writes the file
+  // hide one metric in the Panel metrics tab of Workspace setup: the Save button writes the file
   const hide = async (ws: string, id: string) => {
     await openSetup(page, ws, 'metrics');
     const dlg = page.locator('#wsSetup');
     await dlg.locator(`.mt-mrow[data-k="${src.name}/${id}"] input`).uncheck();
-    await dlg.getByRole('button', { name: 'Save tab' }).click();
+    await dlg.getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
   };
   await hide(wsA, 'queued');
@@ -57,7 +57,7 @@ test('every change saves at once, an identical PATCH writes nothing, close write
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Cache used' })).toHaveCount(1);
   expect(metricsUiOf(wsA)).toEqual(aBefore);
   const closed = mtime(wsA);
-  await openSetup(page, wsA, 'metrics'); // open the Metrics tab and close it with the cross, unsaved
+  await openSetup(page, wsA, 'metrics'); // open the Panel metrics tab and close it with the cross, unsaved
   await page.locator('#wsSetup .dlg-x').click();
   await open(page, nB);
   await open(page, nA);
@@ -107,7 +107,7 @@ test.describe('server restart', () => {
     await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
     await openSetup(page, ws, 'metrics');
     await page.locator(`#wsSetup .mt-mrow[data-k="${src.name}/queued"] input`).uncheck();
-    await page.locator('#wsSetup').getByRole('button', { name: 'Save tab' }).click();
+    await page.locator('#wsSetup').getByRole('button', { name: 'Save' }).click();
     await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
     await page.keyboard.press('Escape'); // clean since the save: it closes at once
     await metricsBlock(page).getByRole('button', { name: 'Graphs' }).click();

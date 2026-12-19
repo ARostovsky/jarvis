@@ -265,7 +265,8 @@ test.describe('own server', () => {
     await expect.poll(() => log().some((e) => e.type === 'result')).toBe(true);
     expect(log().find((e) => e.type === 'result').text).not.toContain('Open items');
     await sleep(800);
-    expect(await (await page.request.get(`/api/panels?ws=${ws}`)).json()).toEqual([]);
+    // the Open items panel is gone; the collector-free Metrics stub stays (the feature-on panel is always published)
+    expect((await (await page.request.get(`/api/panels?ws=${ws}`)).json()).map((p: { panelId: string }) => p.panelId)).toEqual(['metrics']);
   });
 });
 

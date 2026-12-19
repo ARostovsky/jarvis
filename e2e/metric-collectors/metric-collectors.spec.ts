@@ -61,7 +61,7 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   expect(m.hit).toMatchObject({ unit: '%', range: [0, 100], default: false });
 });
 
-test('a failed collector has no card and shows as a chip that opens it in Workspace setup; a stale one keeps its card; a good poll heals both', async ({ page }) => {
+test('a failed collector has no card and shows as a chip that opens it in the collectors dialog; a stale one keeps its card; a good poll heals both', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   await metricsWorkspace(page, src);
@@ -72,11 +72,9 @@ test('a failed collector has no card and shows as a chip that opens it in Worksp
   const one = blk.locator('.pn-sum .pn-sum-1'); // the narrow panel collapses the count chips into one (C5)
   await expect(one).toHaveClass(/crit/);
   await expect(one).toHaveText('1 issue');
-  await one.click(); // the chip carries the failed collector: it opens it, and only it
-  const dlg = page.locator('#wsSetup');
+  await one.click(); // the chip carries the failed collector: it opens the collectors dialog on it, and only it (Q6/M8)
+  const dlg = page.locator('#collectors');
   await expect(dlg).toBeVisible();
-  await expect(dlg.locator('.dtab[data-tab="collectors"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(dlg.locator('.dtab[data-tab="collectors"]')).toHaveText('Metric collectors');
   await expect(dlg.locator('.md-row.sel')).toHaveAttribute('data-name', src.name);
   await expect(blk).not.toHaveClass(/collapsed/); // the chip is a button inside the fold toggle: the click does not fold
   await page.keyboard.press('Escape');
@@ -86,7 +84,7 @@ test('a failed collector has no card and shows as a chip that opens it in Worksp
   // the files changed after the approval: stale, the card stays with its last values
   appendFileSync(join(src.dir, 'fake.ts'), '\n// edited\n');
   await expect(card).toHaveClass(/st-stale/, { timeout: 15_000 });
-  await expect(card.locator('.ms-err')).toHaveCount(0); // the failure detail lives in the Metric collectors tab, not on the card
+  await expect(card.locator('.ms-err')).toHaveCount(0); // the failure detail lives in the collectors dialog, not on the card
   await expect(card.locator('.ms-time')).toHaveAttribute('title', 'Showing last values');
   await expect(one).toHaveClass(/warn/); // no failed or critical part: the collapsed chip is warn
   await expect(one).toHaveText('1 issue');
@@ -114,7 +112,7 @@ test('the Graphs button hides every sparkline, is kept per workspace across a re
   await expect(metricsBlock(page).locator('.sp svg').first()).toBeVisible();
 });
 
-test('the Metrics tab of Workspace setup: checkboxes, always, off by default, search, Show all and Reset defaults, stored per workspace as overrides only, kept over a reload', async ({ page }) => {
+test('the Panel metrics tab of Workspace setup: checkboxes, always, off by default, search, Show all and Reset defaults, stored per workspace as overrides only, kept over a reload', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   const { ws } = await metricsWorkspace(page, src);
@@ -125,16 +123,16 @@ test('the Metrics tab of Workspace setup: checkboxes, always, off by default, se
   await openTab();
   const dlg = page.locator('#wsSetup'), right = dlg.locator('.mt-rpane');
   const box = (l: string) => right.locator('.mt-mrow', { hasText: l }).locator('input');
-  const save = async () => { await dlg.getByRole('button', { name: 'Save tab' }).click(); await expect(page.locator('#note')).toHaveText('Saved'); };
+  const save = async () => { await dlg.getByRole('button', { name: 'Save' }).click(); await expect(page.locator('#note')).toHaveText('Saved'); };
   // always: no checkbox at all; the reason of an off-by-default metric says who says off
   await expect(right.locator('.mt-mrow', { hasText: 'Running' }).locator('input')).toHaveCount(0);
   await expect(right.locator('.mt-mrow', { hasText: 'Running' })).toHaveAttribute('title', 'Always shown, set in Metric collectors');
   await expect(right.locator('.mt-mrow', { hasText: 'Hit rate' }).locator('.mt-moff')).toHaveText('the collector says off');
   await expect(box('Hit rate')).not.toBeChecked();
-  // a click shows the hidden one: nothing saves before the Save tab, then only a difference from the default is stored
+  // a click shows the hidden one: nothing saves before Save, then only a difference from the default is stored
   await box('Hit rate').check();
   await expect(right.locator('.mt-mrow', { hasText: 'Hit rate' })).toHaveClass(/chg/);
-  await expect(dlg.locator('.dlg-count')).toHaveText('Metrics: 1 unsaved change');
+  await expect(dlg.locator('.dlg-count')).toHaveText('Panel metrics: 1 unsaved change');
   await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(0);
   await save();
   await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(1); // the panel follows the save at once
@@ -197,10 +195,11 @@ test('a collector taken off the workspace collector list leaves the panel; put b
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
   const panels = async () => (await (await page.request.get(`/api/panels?ws=${ws}`)).json()).filter((p: any) => p.panelId === 'metrics');
   expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: ['not-this-one'] })).ok()).toBe(true);
-  await expect.poll(async () => (await panels()).length).toBe(0);
-  await expect(metricsBlock(page)).toHaveCount(0);
+  // the panel is still published with empty sources (the no-collectors stub basis), the card leaves
+  await expect.poll(async () => (await panels())[0]?.data?.sources?.length ?? -1).toBe(0);
+  await expect(metricCard(page, src.name)).toHaveCount(0);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [src.name] })).ok()).toBe(true);
-  await expect.poll(async () => (await panels()).length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(async () => (await panels())[0]?.data?.sources?.length, { timeout: 15_000 }).toBe(1);
 });
 
 test('metrics of one group stay under one header, ungrouped ones are a bucket of their own', async ({ page }) => {
@@ -288,14 +287,14 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   await expect(card.locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
   const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
   await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,234.6 %\nShare of the cache in use.'); // the hint follows on a new line; a tile may cut its label or value: the title has both
-  expect(await cols()).toBe(5); // a 240px tile minimum, at most 5 columns
+  expect(await cols()).toBeGreaterThan(4); // a 180px tile minimum packs more than the old five columns
   const tileW = () => card.locator('.mt').first().evaluate((e) => e.getBoundingClientRect().width);
-  expect(await tileW()).toBeGreaterThanOrEqual(240);
-  // a panel of about 800px of cards holds three tiles per row (the 240px minimum wins under 1240px)
+  expect(await tileW()).toBeGreaterThanOrEqual(180);
+  // a panel of about 800px of cards holds four tiles per row (the 180px minimum wins under 940px)
   const inner = () => page.locator('#panels .ms-list').evaluate((e) => { const cs = getComputedStyle(e); return e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); });
   await panelW(800); await panelW(800 + 800 - (await inner()));
   await expect.poll(inner).toBeCloseTo(800, -1);
-  expect(await cols()).toBe(3);
+  expect(await cols()).toBe(4);
   await panelW(1750); await panelW(1750 + 1750 - (await inner()));
   const w = (sel: string) => card.locator(sel).first().evaluate((e) => e.getBoundingClientRect().width);
   expect(await w('.grp')).toBeGreaterThan(4 * (await w('.mt')));
@@ -321,8 +320,8 @@ test('group headers are hidden by default, the metrics flow in the script order,
   expect(await cols()).toBeGreaterThan(3);
   // tiles flow across the former groups: no group blocks the grid
   const top = (l: string) => card.locator('.mt', { hasText: l }).evaluate((e) => Math.round(e.getBoundingClientRect().top));
-  expect(await top('Verdict')).toBe(await top('Running')); // an ungrouped tile shares a row with a Load one
-  expect(await top('Cache used')).toBeGreaterThan(await top('Missing')); // the flow goes on in the next row
+  expect(await top('Verdict')).toBe(await top('Running')); // tiles of former groups share a row: no group blocks the flow
+  expect(await top('Cache free')).toBeGreaterThanOrEqual(await top('Running')); // one flow, wrap or not
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-wide.png') });
   await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-narrow.png') });
@@ -426,11 +425,11 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await page.mouse.up();
   await expect(tile('Queued').locator('.vl')).toHaveText('8', { timeout: 10_000 });
 
-  // Reset order in the Metrics tab of Workspace setup: the script order is back, the saved order is empty again
+  // Reset order in the Panel metrics tab of Workspace setup: the script order is back, the saved order is empty again
   await openSetup(page, ws, 'metrics');
   await expect(page.locator('#wsSetup .mt-crow')).toHaveCount(2); // wait for the tab's own load, or the reset races it
   await page.locator('#wsSetup').getByRole('button', { name: 'Reset order' }).click();
-  await page.locator('#wsSetup').getByRole('button', { name: 'Save tab' }).click();
+  await page.locator('#wsSetup').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
   await expect.poll(cards).toEqual(names);
   await expect.poll(labels).toEqual(base);

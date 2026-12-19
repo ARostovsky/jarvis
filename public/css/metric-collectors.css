@@ -1,29 +1,230 @@
-/* The Metric collectors dialog: the master-detail view of the Runners dialog (dlgkit.css, runners.css) plus the failure
-   box of a failed collector, the manifest config block of the detail pane and the three-segment show mode switch of one metric. */
+/* The Metric collectors dialog: the master-detail view of the Runners dialog (dlgkit.css, runners.css) plus the fixed
+   pane head with its live strip, the four peer tabs, the Overview zones, the failure box of a failed collector, the
+   manifest config block of the Run settings zone and the Show mode override list (eye + effective-state label). */
+
+/* the fixed pane head: never scrolls, covers the pane padding so nothing scrolls past its sides; .coll-live
+   is the live strip: verdict chip, last poll age, headline value, sparkline */
+.md-detail .coll-head {
+  position: sticky;
+  top: -20px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: -20px -24px 0;
+  padding: 20px 24px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.coll-head .coll-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 20px var(--font-ui);
+  color: var(--text);
+}
+.coll-head .coll-live {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: none;
+}
+.coll-lastpoll {
+  flex: none;
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.coll-value {
+  flex: none;
+  font: 600 14px var(--font-mono);
+  color: var(--text);
+  white-space: nowrap;
+}
+/* the small sparkline of the strip: the panel's shape; base.css makes every bare svg the graph canvas, so pin it */
+.coll-spark {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  width: 90px;
+  height: 22px;
+  color: var(--sp);
+}
+/* .coll-head in the selector: body.panel-open svg (graph.css) is (0,1,2) and would win over a bare .coll-spark svg */
+.coll-head .coll-spark svg {
+  position: static;
+  cursor: default;
+  touch-action: auto;
+  user-select: auto;
+  display: block;
+  width: 90px; /* the span's own size: a percentage width resolves to 0 here, unlike in the panel's .sp */
+  height: 22px;
+  overflow: visible;
+}
+.coll-spark path.ln {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* the body of one peer tab: .code-host sizes the viewer to the pane, so the code is the only scroller */
+.coll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.coll-body.code-host > .code {
+  flex: 1 1 auto;
+}
+.coll-facts {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the opened-files rule of the review bar (Q4): the reason sits next to Approve, amber while it blocks */
+.md-detail .rd-ap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.md-detail .rd-apwhy {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.md-detail .rd-apwhy.block {
+  color: var(--warn);
+}
+
+/* the three zones of the Overview tab (Q7), each with its storage note */
+.coll-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.coll-zone + .coll-zone {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.coll-zhead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.coll-ztitle {
+  margin: 0;
+  font: 600 var(--fs-heading) var(--font-ui);
+  color: var(--text);
+}
+.coll-znote {
+  font: 400 var(--fs-small) var(--font-ui);
+  color: var(--muted);
+}
+
+/* the Runs control of the Status and scope zone (Q3): the "Runs:" label, the three segments, the hint under */
+.runs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.runs-l {
+  font: 600 var(--fs-small) var(--font-ui);
+  color: var(--text);
+}
+.runs-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
 
 /* the manifest config block: box rows shared with the Runners dialog (.sbox in runners.css); these are its own controls */
 #collectors .cfg .sbox + .sbox {
   border-top: 0; /* one stacked group, like one card */
 }
-#collectors .cfg textarea {
-  width: 240px;
-  height: 52px;
-  box-sizing: border-box;
-  resize: vertical;
+#collectors .cfg .cfg-err + .cfg-nums {
+  border-top: 0; /* the error bar sits tight on top of the group it names */
+}
+/* Poll every + Timeout on one boxed row (Q7): each field is a column, its message line under it.
+   Scoped to .md-detail, not #collectors: the same view is the Metric collectors tab of Workspace setup */
+.md-detail .cfg-nums {
+  display: flex;
+  gap: 28px;
+  padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 2px;
-  background: var(--bg);
+  background: var(--raised);
+}
+.md-detail .cfg-f {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0; /* equal halves: a long message under one field never widens its half and pushes the other */
+  min-width: 0;
+}
+.md-detail .cfg-fl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.md-detail .cfg-l {
+  font: 600 var(--fs-small) var(--font-ui);
   color: var(--text);
-  font: 400 13.5px var(--font-mono);
-  padding: 6px 10px;
 }
-#collectors .cfg textarea:focus {
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 3px var(--ring);
-  outline: none;
+.md-detail .cfg-f input[type='number'] {
+  width: 110px;
+  flex: none;
 }
-#collectors .cfg input[type='text'] {
-  width: 240px;
+/* the message line of one field: the hint while it is valid, the plain-word rule when it is not.
+   Two lines are reserved (min-height), so an invalid value never jumps the layout */
+.md-detail .f-msg {
+  min-height: 35px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.md-detail .f-msg.err {
+  color: var(--fail-text);
+}
+/* the env rows: the two-column form standard, the label in the first column, the field and its hint in the second */
+.md-detail .cfg .sbox.sb2 {
+  align-items: flex-start;
+}
+.md-detail .cfg .sbox.sb2 .sb-txt {
+  flex: none;
+  width: 150px;
+  padding-top: 6px;
+}
+.md-detail .cfg .sbox.sb2 .sb-ctl {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.md-detail .cfg .sbox.sb2 .sb-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.md-detail .cfg .sbox.sb2 input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  width: auto; /* the old fixed 240px rule is replaced by the wide input */
+}
+.md-detail .cfg .sbox + .cfg-nums,
+.md-detail .cfg .cfg-nums + .sbox {
+  border-top: 1px solid var(--line); /* the stacked group keeps one card look with the numbers row */
 }
 #collectors .cfg .cfg-err {
   margin: 0 0 10px;
@@ -34,8 +235,74 @@
   color: var(--fail-text);
   overflow-wrap: anywhere;
 }
-#collectors .cfg .facts {
-  margin-top: 10px;
+
+/* the About zone: the read-mostly description with its Edit action, the command, the needs note, the audit line */
+.coll-desc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.coll-desc {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.coll-desc.empty {
+  color: var(--muted);
+}
+.coll-desc-edit {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.coll-desc-edit textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  overflow: hidden; /* the textarea sizes itself to its text */
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13.5px var(--font-mono);
+  padding: 6px 10px;
+}
+.coll-desc-edit textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px var(--ring);
+  outline: none;
+}
+.coll-kv {
+  display: flex;
+  gap: 10px;
+}
+.coll-kv-l {
+  flex: none;
+  width: 150px;
+  font: 600 var(--fs-small) var(--font-ui);
+  color: var(--text);
+}
+.coll-kv-v {
+  font: 12.5px/1.5 var(--font-mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.coll-note summary {
+  cursor: pointer;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.coll-note .coll-note-b {
+  padding-top: 4px;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.coll-audit {
+  font: 12.5px var(--font-mono);
+  color: var(--muted);
 }
 
 .fail-box {
@@ -54,14 +321,101 @@
   overflow-wrap: anywhere;
 }
 
-/* one metric row of the Show mode tab: the name and its description, the segments at the right */
+/* the Show mode tab (Q2, the override model): the fixed head with the collector name and the search, the
+   summary line of the overrides, and one eye + effective-state label per metric row. Only overridden rows
+   are amber (the left bar, the eye, the label); untouched rows stay quiet with a dim label */
+.sm-tab {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sm-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.sm-head .sm-cname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+.sm-head .sm-search {
+  flex: none;
+  width: 240px;
+  margin-left: auto;
+}
+.sm-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sm-sum {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.sm-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* the display: flex of a row beats the hidden attribute, so the filter's hiding wins here */
+.sm-list [hidden] {
+  display: none;
+}
+/* one group header of the list: sticky over the rows, folds and unfolds its own rows */
+.sm-grp {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 0 6px;
+  background: var(--bg);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  font: 600 12px var(--font-ui);
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sm-grp .sm-grp-n {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.sm-grp .sm-grp-a {
+  width: 0;
+  height: 0;
+  border-left: 4px solid currentColor;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+}
+.sm-grp[aria-expanded='true'] .sm-grp-a {
+  transform: rotate(90deg);
+}
+/* one metric row: the name with its live value and the one-line explanation on the left, the eye and the
+   effective-state label on the right; .ovr adds the amber left bar of a user override */
 .sm-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 10px 0;
+  padding: 9px 4px 9px 9px;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid var(--line);
+}
+.sm-row.ovr {
+  border-left-color: var(--warn);
 }
 .sm-row .sm-txt {
   min-width: 0;
@@ -71,9 +425,121 @@
   font-size: 15.5px;
   color: var(--text);
 }
+.sm-row .sm-val {
+  margin-left: 8px;
+  font: 600 13px var(--font-mono);
+  color: var(--muted);
+}
 .sm-row .sm-desc {
   font-size: 13px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sm-row .sm-desc.open {
+  white-space: normal;
+  overflow: visible;
+  cursor: auto;
+}
+.sm-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sm-eye {
+  flex: none;
+  display: inline-flex;
+  padding: 3px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sm-eye:hover {
+  color: var(--text);
+}
+.sm-row.ovr .sm-eye {
+  color: var(--warn);
+}
+/* .md-detail in the selector: body.panel-open svg (graph.css) is (0,1,2) and would win over a bare .sm-eye svg;
+   position: static too: base.css makes every bare svg the fixed full-window graph canvas */
+.md-detail .sm-eye svg {
+  position: static;
+  cursor: default;
+  touch-action: auto;
+  user-select: auto;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.sm-state {
+  flex: none;
+  min-width: 118px;
+  text-align: right;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.sm-row.ovr .sm-state {
+  color: var(--warn);
+  font-weight: 600;
+}
+.sm-none {
+  padding: 16px 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+/* the amber dirty dot next to the label of every edited field row (Q10): the rows carry data-field, the
+   dot follows the edit map without a rebuild (the env rows' dot lives in runners.css, with their .sbox).
+   The slot is always reserved and only the colour changes, so an edit never shifts a label or a column */
+.md-row .md-dot { /* the sidebar dot of an edited collector: only this dialog's rows carry the element */
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: transparent;
+}
+.md-row.chg .md-dot {
+  background: var(--warn);
+}
+.md-detail .cfg-f .cfg-l::before,
+.md-detail .runs-row .runs-l::before,
+.md-detail .sw-row .sw-l::before,
+.md-detail .sm-row .sm-name::before,
+.md-detail .coll-desc-row .coll-desc::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: transparent;
+  vertical-align: 1px;
+}
+.md-detail .cfg-f.chg .cfg-l::before,
+.md-detail .runs-row.chg .runs-l::before,
+.md-detail .sw-row.chg .sw-l::before,
+.md-detail .sm-row.chg .sm-name::before,
+.md-detail .coll-desc-row.chg .coll-desc::before {
+  background: var(--warn);
+}
+/* the env rows reuse the Runners dialog's .sbox (its .chg dot is runners.css): inside this dialog the slot
+   is reserved as well, so the dot never shifts the field. Higher specificity: this file loads after runners.css */
+.md-detail .sbox .sb-l::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: transparent;
+  vertical-align: 1px;
+}
+.md-detail .sbox.chg .sb-l::before {
+  background: var(--warn);
 }
 
 /* the three-segment switch: Always shown | Default | Off by default (C12) */
@@ -100,4 +566,48 @@
 .seg .seg-b.on {
   background: rgba(79, 216, 255, 0.18);
   color: var(--cyan);
+}
+
+/* Q51: the pinned "New collector" foot under the collectors list. The list keeps its scroll; the foot
+   never scrolls away. Scoped to the pane's own .md-side, not to #collectors: the same view is the
+   Metric collectors tab of Workspace setup. The direct-child rule keeps it off the span.md-side that
+   dlgkit appends to every master-detail row. */
+.md > .md-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.md > .md-side .md-list {
+  flex: 1 1 auto;
+}
+.coll-foot {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+}
+.coll-foot .coll-new {
+  padding: 6px 2px;
+  border: none;
+  background: none;
+  font: 600 13px var(--font-ui);
+  letter-spacing: .04em;
+  color: var(--cyan);
+  border-bottom: 1px solid rgba(79, 216, 255, .5);
+  cursor: pointer;
+}
+.coll-foot .coll-new:hover,
+.coll-foot .coll-new:focus-visible {
+  background: var(--cyan-a12);
+  outline: 2px solid var(--cyan);
+}
+.coll-copied {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.coll-copied b {
+  font-weight: 600;
+  color: var(--ok);
 }

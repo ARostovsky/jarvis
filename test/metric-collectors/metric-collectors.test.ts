@@ -277,7 +277,8 @@ test('changing the allow list resyncs: a newly allowed source is polled, a disal
   allowed = ['m2']; await m.resync();
   assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m2']);
   allowed = ['nope']; await m.resync();
-  assert.ok(removed.includes('metrics'));
+  // nothing is shown here: the panel is still published, with empty sources (the stub basis)
+  assert.deepEqual(calls.at(-1).data.sources, []);
 });
 
 test('collectors off is a kill switch too: nothing runs and the panel goes away', async () => {
@@ -385,7 +386,9 @@ test('the metrics panel never reaches the event log, not even its removal', asyn
   const m = createMetricCollectors({ hub, file: join(f.r, 'ws', 'l', 's.jsonl'), allowed: () => allowed, now: f.clock.now, panels });
   m.start(); await hub.tick();
   allowed = []; await m.resync();
-  assert.ok(logged.some(([t]) => t === 'panel_removed'), 'the UI is told');
+  // nothing is shown here: the panel is re-published with empty sources, never logged (the stub basis)
+  assert.ok(logged.some(([t]) => t === 'panel'), 'the UI is told');
+  assert.ok(!logged.some(([t]) => t === 'panel_removed'), 'an empty view is not a removal');
   assert.ok(logged.filter(([t]) => t !== 'panel_status').every(([, persist]) => persist === null), 'but nothing is persisted');
 });
 
@@ -487,4 +490,26 @@ test('the show mode override and the fail time are published; a collector turned
   assert.deepEqual(s.m.views(), []);
   setGlobalEnabled('m1', true); // checked live: nothing was lost, the state is back at once
   assert.equal(one(s.m).state, 'failed');
+});
+test('the Runs choice: Everywhere overrides the workspace list, Per workspace follows it again (tri-state)', async () => {
+  const { setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
+  setGlobalEnabled('m1', 'per-workspace'); // the settings file is shared by the tests of this file: start clean
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a', []); // this workspace allows nothing
+  s.m.start(); await hub.tick();
+  assert.deepEqual(s.m.views(), []); // Per workspace (no override): the list decides
+  setGlobalEnabled('m1', true); // Everywhere: the list loses
+  await hub.tick();
+  assert.equal(one(s.m).name, 'm1');
+  setGlobalEnabled('m1', 'per-workspace'); // back to the normal state, live
+  assert.deepEqual(s.m.views(), []);
+});
+test('with the feature on and nothing shown, the panel is published with empty sources, not removed (the stub basis)', async () => {
+  const { setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
+  setGlobalEnabled('m1', 'per-workspace'); // the settings file is shared by the tests of this file: start clean
+  const f = fixture(), hub = f.hub(), p = panelFixture(f, hub, []);
+  p.m.start(); await hub.tick();
+  assert.equal(p.removed.length, 0);
+  assert.deepEqual(p.last().data.sources, []);
+  assert.equal(p.last().badge, undefined);
+  assert.equal(p.statuses.at(-1).ok, true);
 });

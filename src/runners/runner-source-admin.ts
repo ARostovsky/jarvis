@@ -23,7 +23,7 @@ export const usableSources = <P extends { name: string; status: string }>(list: 
   list.filter((p) => p.status === 'approved' && active(p.name) && (!allowed || allowed.includes(p.name)));
 
 // Texts for the card: the staged copy of that hash, or the installed folder when it has exactly that hash. 409 when neither matches.
-// At most 400 lines and 64 KB per file; `truncated` says so. A file with a NUL byte is not shown.
+// At most 400 lines and 64 KB per file; `truncated` says so, and a truncated entry also carries `totalLines`. A file with a NUL byte is not shown.
 export function runnerSourceFiles(reg: Registry<SourceManifest>, name: string, hash: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw fail(400, 'bad name or hash');
   const dirs = [reg.stagingDir(name, hash), reg.folderOf(name)];
@@ -35,8 +35,11 @@ export function runnerSourceFiles(reg: Registry<SourceManifest>, name: string, h
     return h.files.map((f) => {
       const buf = readFileSync(join(d, f.path));
       if (buf.includes(0)) return { ...f, binary: true };
-      const lines = buf.toString('utf8').slice(0, 65536).split('\n');
-      return { ...f, text: lines.slice(0, 400).join('\n'), truncated: buf.length > 65536 || lines.length > 400 };
+      const text = buf.toString('utf8');
+      const lines = text.slice(0, 65536).split('\n');
+      const truncated = buf.length > 65536 || lines.length > 400;
+      // A truncated entry also says how many lines the file has in all, so the viewer can say "Showing 400 of N lines".
+      return { ...f, text: lines.slice(0, 400).join('\n'), truncated, ...(truncated && { totalLines: text.split('\n').length }) };
     });
   }
   throw fail(409, 'stale: no copy matches that hash any more');
