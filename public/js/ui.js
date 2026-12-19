@@ -4,6 +4,7 @@
 export const ui = {
   // select(id): select.js
   // refreshTabs(), switchTo(id): tabs.js
+  // openConnections(): connections.js
   // askDirty(id, text, canCommit): sidebar.js
   // schedulePanels(): panels/body.js
 };

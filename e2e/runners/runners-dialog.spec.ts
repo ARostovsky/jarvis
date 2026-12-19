@@ -56,14 +56,29 @@ test('global scope: frame and list rows, detail facts and code tabs, dialog geom
   await expect(detail(page).locator('.chip').first()).toHaveText('Approved');
   await expect(detail(page).getByRole('tab', { name: 'Settings' })).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Logs' })).toBeVisible();
+  await expect(detail(page).getByRole('tab', { name: 'Files' })).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Jobs' })).toHaveCount(0); // C14: jobs belong to a workspace
   for (const f of ['Mode', 'Timeout', 'Restart', 'Can cancel', 'Approved', 'Folder']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
+  await expect(detail(page).locator('.code')).toHaveCount(0); // the code lives on its own Files tab now
+  await detail(page).getByRole('tab', { name: 'Files' }).click();
+  await expect(detail(page).locator('.dtab[data-tab="files"]')).toHaveAttribute('aria-selected', 'true');
   await expect(detail(page).locator('.code .code-tab', { hasText: 'fake.ts' })).toBeVisible();
   await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible();
   await detail(page).locator('.code .code-tab', { hasText: 'longline.ts' }).click();
   const pre = detail(page).locator('.code-pre');
   await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeGreaterThan(0); // a wide line scrolls sideways
   await expect(pre).toHaveCSS('overflow', 'auto');
+  // the code view fills the remaining pane height: its bottom sits at the pane bottom minus the pane padding
+  await expect.poll(async () => {
+    const c = await detail(page).locator('.code').boundingBox(), d = await page.locator('#runners .md-detail').boundingBox();
+    return c && d ? d.y + d.height - (c.y + c.height) : NaN;
+  }).toBeLessThanOrEqual(21); // 20 px pane padding, 1 px slack
+  await expect.poll(async () => detail(page).locator('.code').boundingBox().then((b) => b?.height ?? NaN)).toBeGreaterThan(300);
+  // the text area fills the box too: the generic "dialog pre" cap must not hold it at 200 px with a blank box below
+  await expect.poll(async () => {
+    const p = await pre.boundingBox(), c = await detail(page).locator('.code').boundingBox();
+    return p && c ? c.y + c.height - (p.y + p.height) : NaN;
+  }).toBeLessThanOrEqual(8); // the 36 px tabs sit above, the pre bottom meets the box bottom
   // W20: the wide dialog and the list column
   expect((await page.locator('#runners').boundingBox())!.width).toBeCloseTo(1204, -1); // 1204 +-4
   await expect.poll(async () => (await page.locator('#runners .md-list').boundingBox())?.width ?? NaN).toBeGreaterThanOrEqual(300);
@@ -218,6 +233,39 @@ test('Queue tick lives in the global scope only: the field edits, saves through 
   await row(page, p.name).click();
   await expect(detail(page).getByLabel('Queue tick')).toHaveCount(0);
   await expect(detail(page).getByLabel('Poll every')).toBeVisible();
+});
+
+test('the display label: rows and headers show it, the id sits in the tooltip, Save edits the manifest', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const p = fakeRunnerSource({ label: 'Cloud Build' });
+  await p.approve(page);
+  await openGlobal(page);
+  const r = row(page, p.name);
+  await expect(r.locator('.md-name')).toHaveText('Cloud Build'); // the label replaces the id on the row
+  await expect(r.locator('.md-name')).toHaveAttribute('title', p.name); // the id sits in the tooltip
+  await r.click();
+  await expect(detail(page).locator('h4 .rd-name')).toHaveText('Cloud Build');
+  await expect(detail(page).locator('h4 .rd-name')).toHaveAttribute('title', p.name);
+  // the Label field edits the manifest through the footer save; the id keys never change
+  const inp = detail(page).getByLabel('Label');
+  await expect(inp).toHaveValue('Cloud Build');
+  await inp.fill('GCB builds');
+  await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
+  await expect.poll(async () => (await src(page, p.name))?.label).toBe('GCB builds');
+  await expect.poll(async () => (await src(page, p.name))?.status).toBe('approved'); // the edit re-pins the approval
+  await openGlobal(page);
+  await row(page, p.name).click();
+  await expect(detail(page).getByLabel('Label')).toHaveValue('GCB builds');
+  // an empty label removes the field again
+  await detail(page).getByLabel('Label').fill('');
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#runners')).not.toBeVisible();
+  await expect.poll(async () => (await src(page, p.name))?.label).toBeUndefined();
+  await openGlobal(page);
+  await expect(row(page, p.name).locator('.md-name')).toHaveText(p.name); // back to the id, the row key never moved
+  await expect(row(page, p.name)).toHaveAttribute('data-name', p.name);
 });
 
 test('900 x 700: the list is a horizontal strip above the detail', async ({ page }) => {

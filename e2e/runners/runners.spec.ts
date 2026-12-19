@@ -185,7 +185,7 @@ test('rows whose ids share a long prefix: labels stay visible, the id is whole i
   await widen(700);
   await expect(page.locator('#panels')).toHaveCSS('display', 'flex');
   await expect.poll(async () => (await page.locator('#panels').boundingBox())!.width).toBeGreaterThan(640); // widened: the columns layout
-  expect(await cut()).toBe(true); // the fixed 110px Id column cuts it, the title holds the whole id
+  expect(await cut()).toBe(false); // the Id column is content-sized now: the whole id stays visible, no cut
   // as dragged by the column handle. A redraw of the panel (every poll) resets a width that is not stored, so set it and measure in one step, retried until a measurement saw it
   await expect.poll(() => a.evaluate((el) => { el.closest<HTMLElement>('.pn-body')!.style.setProperty('--col-id', '80px'); return el.scrollWidth > el.clientWidth; })).toBe(true);
   await expect(a).toHaveText(ids[0]);
@@ -265,10 +265,11 @@ test('runner sources dialog: a changed runner source with files, screenshot and 
   await expect(row.locator('.md-sub')).toHaveCSS('text-overflow', 'ellipsis'); // one line, the full text in the title
   await expect(row.locator('.md-sub')).toHaveAttribute('title', /ZenML pipeline runs/);
   await row.click();
+  await expect(page.locator('#runners .md-detail a.rd-shot img')).toBeVisible(); // the Settings tab keeps the screenshot link
+  await page.locator('#runners .md-detail').getByRole('tab', { name: 'Files' }).click(); // the code lives on the Files tab
   const pre = page.locator('#runners .md-detail .code-pre');
   await page.locator('#runners .md-detail .code-tab', { hasText: 'long.ts' }).click();
   await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeGreaterThan(0); // the wide line scrolls, nothing wraps
-  await expect(page.locator('#runners .md-detail a.rd-shot img')).toBeVisible();
 });
 
 test('editing an installed runner source file asks for approval again and stops polling until then', async ({ page }) => {

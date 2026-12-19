@@ -27,6 +27,7 @@ export type SourceManifest = {
 };
 export type RunnerManifest = SourceManifest & {
   schema: number; /* manifest format version, see src/formats.ts */ name: string; description: string;
+  label?: string; // optional display label: shown instead of the name in the UI; the name stays the id everywhere
   mode: 'oneshot' | 'daemon'; restartPolicy?: 'kill_on_stop' | 'survive'; // restartPolicy: daemon only
   command: string[]; args: string[]; cwd: string | null;
   pollS: number; timeoutS: number; queueTickS: number; slow: SlowField[];
@@ -127,7 +128,7 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
   const mode: RunnerManifest['mode'] = r.mode;
   const slow: SlowField[] = Object.entries<unknown>(r.slow_fields ?? {}).map(([key, v]) => ({ key, field: SLOW_FIELD_NAMES[key], everyS: slowSeconds(v) }));
   const manifest: RunnerManifest = {
-    schema: r.schema, name: r.name, description: r.description.trim(), mode, ...(mode === 'daemon' && { restartPolicy: r.restart_policy ?? 'kill_on_stop' }),
+    schema: r.schema, name: r.name, description: r.description.trim(), mode, ...(r.label !== undefined && { label: r.label.trim() }), ...(mode === 'daemon' && { restartPolicy: r.restart_policy ?? 'kill_on_stop' }),
     command: r.command, args: r.args ?? ['{id}'], cwd: r.cwd ?? null,
     pollS: clamp(r.pollS ?? D.pollS, L.minPollS, L.maxPollS), timeoutS: clamp(r.timeoutS ?? D.timeoutS, L.minTimeoutS, L.maxTimeoutS), queueTickS: r.queueTickS ?? D.queueTickS,
     slow, idPattern: r.idPattern ?? DEFAULT_ID_RE.source, maxIds: Math.floor(clamp(r.maxIds ?? D.maxIds, 1, L.maxIdsCap)),

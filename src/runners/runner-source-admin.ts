@@ -12,7 +12,7 @@ export const STATUS = { approved: 'approved', unapproved: 'not-approved', change
 export function runnerSourceList(reg: Registry) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
-    name: i.name, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
+    name: i.name, label: i.manifest?.label, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256,
     approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().manifest.current && { outdated: true as const }), pollS: i.manifest?.pollS, mode: i.manifest?.mode, restartPolicy: i.manifest?.restartPolicy, maxIds: i.manifest?.maxIds, queueTickS: i.manifest && effectiveQueueTickS(i.name, i.manifest.queueTickS), queueTickOverride: (i.manifest && queueTickOverride(i.name)) ?? null, pollSOverride: (i.manifest && pollSOverrideOf(i.name)) ?? null, pollSEffective: i.manifest ? pollSOverrideOf(i.name) ?? i.manifest.pollS : null, keepLogs: keepLogsOf(i.name), globalEnabled: globalEnabledOf(i.name), needs: i.manifest?.needs ?? [], idPattern: i.manifest?.idPattern, canCancel: !!i.manifest?.cancel, error: i.error, warnings: i.warnings, screenshot: !!i.manifest?.screenshot,
   }));
 }

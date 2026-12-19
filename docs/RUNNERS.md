@@ -9,6 +9,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 - **Runner source** (runner type): an approved folder with `manifest.json` and a program. The manifest `name` equals the folder name.
 - **Runner**: one process, or one oneshot schedule, of a type for one item id in one workspace. A runner serves exactly one item.
 - **runnerId**: `sha256(ws NUL source NUL itemId)`, first 16 hex characters. Stable across restarts, unique per workspace, safe as a folder name. It shows in `GET /api/runners`, `watch_runners`, `runners_status`, the `[runners]` message and the log lines. `cancel_runner` and the UI address a runner by it.
+- **label**: the optional manifest `label` is display-only. The Runners dialog rows and headers, the approval card and the Jobs panel show it instead of the `name`; the `name` stays the id everywhere (folder, approvals, run logs, `runnerId`), and the tooltip of a labelled row carries the id. The Runners dialog edits it on the Settings tab: `PATCH /api/runner-sources/config` rewrites `manifest.json` atomically and re-pins the approval at the new hash, so an approved source stays approved; an unapproved folder stays unapproved, a source that changed out-of-band is refused.
 
 ## How it works
 
@@ -75,10 +76,11 @@ Every job keeps a log of its run: one run is one job (one `runnerId`) from the m
 - Redaction: every line is cleaned before it is written. The runner's own env values (`env.set` and the passed values, at least 6 characters, with `{id}` masked per job id too) and the common secret shapes (`token`, `secret`, `password`, `api_key`, `Authorization` values, `Bearer` tokens, `ghp_…`, `sk-…`, `xox…` keys) become `••••`. Still, never print secrets you do not want in a local file.
 - Limits: at most 256 KB per run file (older lines are dropped with a marker line), and per runner source at most the Keep logs count of runs (10, 50 or 200) and 5 MB in total; the oldest runs go first, pruned after each run ends and at server start.
 
-## The Jobs and Logs tabs of the detail pane
+## The Jobs, Logs and Files tabs of the detail pane
 
 - **Jobs** (workspace scope only): the jobs of this workspace from this runner source, section "Running now" and "Recent finished" (the last 4). A live row of a source that can cancel has **Cancel job**: the row asks "Stop <id> at the source?" inline (Keep or Cancel job, never a dialog). "Open log" shows the log of the job's newest run. The rows of the Jobs panel are read only: no cancel button, no tick field; the panel only lists the jobs of every runner of the workspace behind the `Runner` filter of its header.
 - **Logs** (both scopes): the run history of the runner source, one row per run (Run, State, When). A click opens the log inside the tab: "Back to runs" returns to the list, the search highlights its matches, "Follow tail" appends the new lines of a live run every 2 s, "Copy" and "Download" save the whole file. The Jobs tab and the Logs tab exist per decision C7 and C14: no second window, no "Last output".
+- **Files** (both scopes): the files of the runner source in the shared code viewer (one tab per file, line numbers, "Shown up to 400 lines" for a truncated file), filling the remaining pane height of the detail.
 
 ## The Runners dialog
 

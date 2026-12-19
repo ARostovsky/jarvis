@@ -21,6 +21,15 @@ The top-level `claudePath` replaces the old `JARVIS_CLAUDE_PATH` env: where the 
 
 There is no default connection any more: the squad of a workspace picks the connection of its arbiter, roles and logists.
 
+## The Anthropic login and its settings record
+
+The built-in **Anthropic login** is not a stored connection: it is the absence of one (its key is the empty string), it runs under your own Claude CLI login with the fixed models haiku, sonnet and opus, and `resolveConnection` with no picked id keeps meaning "login, no connection". Its row in the Connections dialog opens its own pane: read-only identity rows (what it is, auth, harness, the fixed model list, health, which squads use it) and one editable **Settings** block. SAVE writes only that block into the top-level `login` record of `connections.json`, through its own route (`/api/connections/login/update`), never through the connection CRUD:
+
+- `effortMap`: like a connection's, applied to every session that runs under no connection (all roles, the arbiter, quick asks and probes).
+- `models`: one entry per model id (`contextWindow`, `reset`), the same fields a connection model entry carries. The arbiter's reset bounds read them like a connection's model entry; without an entry (or without a value) the behavior is exactly as before: the session-reported window and the 50 / 75 percent defaults.
+
+The record is never a Connection: it gains no id, name, baseUrl, apiKey, harness or model list, and the connections array never holds it. An all-empty save removes it.
+
 ## Models
 
 Each connection lists the models its gateway serves, one entry per model:
@@ -33,7 +42,7 @@ Each connection lists the models its gateway serves, one entry per model:
 
 ## effortMap
 
-`effortMap` translates the Jarvis efforts `low`, `medium`, `high` into the words this provider understands. Without it the words pass through unchanged. Example for Qwen: `{low: "low", medium: "high", high: "max"}`. The mapped word goes into the SDK's `options.effort` at session start and into `applyFlagSettings` at a live `/config` change. The Jarvis vocabulary itself is only low, medium and high everywhere (spawn roles, squad file, pipeline steps, UI pickers); a provider's `max` is reachable through the map.
+`effortMap` translates the Jarvis efforts `low`, `medium`, `high` into the words this provider understands. Without it the words pass through unchanged. Example for Qwen: `{low: "low", medium: "high", high: "max"}`. The mapped word goes into the SDK's `options.effort` at session start and into `applyFlagSettings` at a live `/config` change. The squad edit dialog shows the effect of the map on every Effort select (arbiter, role form, logist form): the value reads "medium -> 'high'" with the sent word, a muted line under the select states the whole sentence ("medium sends 'high' to <connection>"), a hover or focus popover shows the whole map with a link that opens the Connections dialog, the role summary rows gain a "sends 'X'" suffix only where the map changes the word, and a read-only "Effective efforts" block at the bottom of the General tab lists every arbiter, role and logist mapping, pass-throughs and no-map connections included. The Jarvis vocabulary itself is only low, medium and high everywhere (spawn roles, squad file, pipeline steps, UI pickers); a provider's `max` is reachable through the map.
 
 ## Harness
 

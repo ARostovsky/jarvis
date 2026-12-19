@@ -63,7 +63,7 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect(line(page, 'tix', 't3').locator('.pst')).toHaveText('a');
   // the panel is 440 px by default: narrow, two lines (the item, then the status)
   const box = async (sel: string) => (await t4.locator(sel).boundingBox())!;
-  const spread = async () => { const bs = [await box('.ptk'), await box('.pst')]; return Math.max(...bs.map((x) => x.y)) - Math.min(...bs.map((x) => x.y)); };
+  const spread = async () => { const bs = [await box('.pt'), await box('.pst')]; return Math.max(...bs.map((x) => x.y)) - Math.min(...bs.map((x) => x.y)); };
   expect(await spread()).toBeGreaterThan(12);
   // a wide panel: one line, the item, its status and the title on the same row
   await page.setViewportSize({ width: 1800, height: 900 });

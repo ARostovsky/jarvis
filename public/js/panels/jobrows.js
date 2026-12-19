@@ -34,7 +34,7 @@ export const watchedRun = (source, ref) => { const j = [...panelMap.values()].fi
 const jobsRows = () => { const j = [...panelMap.values()].find((p) => p.panel.kind === 'jobs'); return Array.isArray(j?.panel.data?.rows) ? j.panel.data.rows : []; };
 export const checkRow = (parent, name) => jobsRows().find((r) => r?.parent === parent && r.check === name); // the row of a pipeline check: one per item and check
 export const jobKey = (r) => `${r.source}:${r.id}`;
-export const runnerSrcLabel = (n) => runnerSrcList.find((p) => p.name === n)?.label || n; // manifests have no label field today: the id
+export const runnerSrcLabel = (n) => runnerSrcList.find((p) => p.name === n)?.label || n; // the manifest's display label when it has one, else the id
 // Runner sources that cannot be trusted right now: a failed poll, or files changed since approval. Rows of those are dimmed and sort as "needs attention".
 export function jobStale(data, status) {
   const det = Array.isArray(status?.detail) ? status.detail : [], bad = new Map(det.filter((d) => d?.ok === false).map((d) => [d.source, d]));

@@ -6,7 +6,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
-import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
+import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection, updateLoginSettings } from '../agents/connections.ts';
 import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad } from '../agents/squads.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -18,7 +18,7 @@ import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
 import { initConnectionsConfig } from '../agents/connections-config.ts';
 import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -100,6 +100,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
   '/api/connections/create': (b) => createConnection(b),
   '/api/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
+  // The Anthropic login settings record (key ''): its own route, so a login save never collides with a stored-connection save.
+  '/api/connections/login/update': (b) => updateLoginSettings(b),
   '/api/connections/delete': (b) => removeConnection(String(b.id)),
   '/api/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
   '/api/connections/test': (b) => testConnection(b),
@@ -150,6 +152,7 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
 const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/runner-sources/enabled': (b) => setWorkspaceRunnerSources(String(b.ws), b.runnerSources),
   '/api/runner-sources/settings': (b) => setRunnerSourceSettings(b),
+  '/api/runner-sources/config': (b) => setRunnerSourceConfig(b),
   '/api/metric-collectors/enabled': (b) => setWorkspaceMetricCollectors(String(b.ws), b.metricCollectors),
   '/api/metric-collectors/settings': (b) => setMetricCollectorSettings(b),
   '/api/metric-collectors/config': (b) => setMetricCollectorConfig(b),

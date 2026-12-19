@@ -139,15 +139,11 @@ export function itemCells(d, i, o = {}) {
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   let tk = null;
   if (i.ticket) { tk = i.link ? Object.assign(h('a', '', short(i.ticket, 18)), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', short(i.ticket, 18)); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; }
-  else tk = Object.assign(h('span', 'ptk ptl', i.title), { title: i.title });
+  else tk = cell('ptk'); // no ticket: the title lives in the Title column, never truncated in this 96px one
   const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? i.step : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}`
     : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: an escalated row names its step, never the words "needs you" (P5)
-<<<<<<< /tmp/xm.ours
-  const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : cell('pt'), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
-=======
   const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : Object.assign(cell('pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
   st.style.minWidth = 'var(--ckmin-status, 0px)'; // the content-sized Step column keeps its header label readable, like a check column
->>>>>>> /tmp/xm.theirs
   if (i.reason) pt.append(Object.assign(h('div', 'pwhy', i.reason), { title: i.reason })); // the reason of an escalated item: the second line of the Title cell, one left edge (W11)
   if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
   if (run) {

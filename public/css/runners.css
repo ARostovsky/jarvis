@@ -133,6 +133,24 @@
   font: 16px var(--font-ui);
   padding: 14px 16px;
 }
+/* the Label text field keeps the app's text-input look, like the connections form fields */
+.sbox input[type='text'] {
+  width: 220px;
+  min-width: 0;
+  padding: 0 10px;
+  border: var(--rule);
+  background: var(--cyan-a03);
+  font: 15px var(--font-ui);
+  color: var(--text);
+}
+.sbox input[type='text']::placeholder {
+  color: var(--placeholder);
+}
+.sbox input[type='text']:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
 .sb-unit {
   font-size: var(--fs-small);
   color: var(--muted);
@@ -217,6 +235,10 @@
   background: var(--bg);
   max-height: 420px;
   overflow-y: scroll;
+  /* one full-width track per row: a plain block list lets the width:100% rows run under the
+     always-on vertical scrollbar and open a horizontal one inside the table */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .runs-head,
 .runs-row {
@@ -265,7 +287,8 @@
   font-size: var(--fs-small);
   color: var(--muted);
 }
-.rd-tab.log-host {
+.rd-tab.log-host,
+.rd-tab.file-host {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -310,12 +333,10 @@
 }
 .log-search {
   width: 160px;
-  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  flex: 1;
   min-width: 0;
-  background: transparent;
-  border: 0;
-  font: 16px var(--font-ui);
-  padding: 14px 16px;
+  /* the standard input box of base.css (border, background, 13.5px mono), not a bare placeholder:
+     the vision review flagged the old borderless draft-input look */
 }
 .log-matches {
   font-size: var(--fs-small);

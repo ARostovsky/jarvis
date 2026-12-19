@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, DATA, open, post, panelsOf, uniq, archivePolling, type Page } from '../helpers.ts';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
-import { box, expectSameHeights } from '../ux-support.ts';
+import { box, expectNoHOverflow, expectSameHeights } from '../ux-support.ts';
 
 // The Pipelines dialog: a master-detail like Runners. The spec name (the catalog file) differs from the
 // pipeline id, so the rail rows never share a data-name. Two steps so the passive flow has an arrow, pool 1 so the queue is easy to fill.
@@ -46,6 +46,7 @@ test('the master-detail frame: widths, the rail with chips, the detail head, the
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: 'cat' })).toContain('started dlg');
   await escalated(page, ws, call, 'dlg', 'd1');
+  await expect.poll(async () => (await data(page, ws, 'dlg')).inFlight).toBe(1); // the freed slot starts d2
   await page.setViewportSize({ width: 1400, height: 900 });
   await block(page, 'dlg').getByRole('button', { name: 'Open the Pipelines dialog' }).click();
   const d = dlg(page);
@@ -67,10 +68,18 @@ test('the master-detail frame: widths, the rail with chips, the detail head, the
   await expect(d.locator('.md-detail h4')).toHaveText('dlg');
   await expect(d.locator('.md-detail > .pl-head .chip')).toHaveText('Running');
   await expect(d.locator('.md-detail > .pl-head').getByRole('button', { name: 'Pause pipeline dlg' })).toBeEnabled();
-  // the steps flow: two names and a chevron, no button, no border anywhere in it
-  await expect(d.locator('.pl-fname')).toHaveText(['a', 'b']);
-  await expect(d.locator('.pl-flow').locator('button')).toHaveCount(0);
-  expect(await d.locator('.pl-flow').evaluate((el) => [...el.querySelectorAll('*'), el].every((x) => getComputedStyle(x).borderLeftWidth === '0px' && getComputedStyle(x).borderTopWidth === '0px'))).toBe(true);
+  // the steps as real tabs (Q42 B): the app tab style, the counts in parentheses, zeros hidden,
+  // "All" counting the queue in, the cyan dot on the current step's tab
+  await expect(d.locator('.pl-tabs')).toBeVisible();
+  await expect(d.locator('.pl-tab')).toHaveText(['All (2)', 'a (1)', 'b']); // d2 runs at a, d3 waits in the queue; b holds nothing
+  await expect(d.locator('.pl-tab.active')).toHaveText('All (2)');
+  await expect(d.locator('.pl-tab .dot')).toHaveCount(1); // the current step
+  // the item list: the table columns, one row per item, the queue section of the same structure
+  await expect(d.locator('.pl-thead')).toHaveText('ItemStepTitleTime');
+  await expect(d.locator('.pl-sec-t').first()).toHaveText('Running 1');
+  await expect(d.locator('.pl-trow.run')).toHaveCount(1);
+  await expect(d.locator('.pl-trow.run .pl-tid')).toHaveText('d2');
+  await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 1');
   // needs you: the warn count, the reason, the who-decides line, five answers of equal height, each with a hint
   const need = d.locator('.esc-item', { hasText: 'd1' });
   await expect(d.locator('.pl-lbl', { hasText: 'Needs you' }).locator('.chip')).toHaveText('1');
@@ -267,7 +276,7 @@ test('the answers: retry, the move box with its Escape, mark done; the escalatio
   expect(await fin.getAttribute('aria-expanded')).toBe('false');
   await fin.click();
   await expect(fin).toHaveAttribute('aria-expanded', 'true');
-  await expect(dd.locator('li.pi[data-item="d1"]')).toHaveAttribute('data-state', 'done');
+  await expect(dd.locator('.pl-finlist .pl-trow[data-item="d1"]')).toHaveClass(/done/);
 });
 
 test('the queue summary and Add next from queue: one click while running, armed while paused', async ({ page }) => {
@@ -281,16 +290,23 @@ test('the queue summary and Add next from queue: one click while running, armed 
   const d = dlg(page);
   await block(page, 'dlgq').getByRole('button', { name: 'Open the Pipelines dialog' }).click();
   await expect(d).toBeVisible();
-  await expect(d.locator('.pl-lbl', { hasText: 'Queued' })).toBeVisible();
-  await expect(d.locator('.pl-qsum')).toHaveText('2 queued: x1, d3');
+  // the queue is a real section of the one item list: the header counts, the head rows show in the
+  // same table structure, no "and more" while the whole queue fits the head
+  await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 2');
+  await expect(d.locator('.pl-trow.q')).toHaveCount(2);
+  expect(await d.locator('.pl-trow.q').evaluateAll((r) => r.map((x) => (x as HTMLElement).dataset.item))).toEqual(['x1', 'd3']);
+  await expect(d.locator('.pl-trow.q .pl-tstep')).toHaveText(['queued', 'queued']);
+  await expect(d.locator('.pl-more')).toHaveCount(0);
   await d.getByRole('button', { name: 'Start the head item of the queue of pipeline dlgq' }).click();
   await expect(line(page, 'dlgq', 'x1')).toHaveAttribute('data-state', 'running');
-  await expect(d.locator('.pl-qsum')).toHaveText('1 queued: d3');
+  await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 1');
+  await expect(d.locator('.pl-trow.q')).toHaveCount(1);
   // while paused: the first click only arms it
   expect((await post(page, '/api/pipelines/dlgq/pause', { ws })).status()).toBe(200);
   await escalated(page, ws, call, 'dlgq', 'x1'); // x1 escalates while paused: the slot frees, the queue is held
   await call('pipeline_advance', { pipeline: 'dlgq', item: '@add', new_item: { id: 'x2', title: 'Also' } }); // queues while paused
-  await expect(d.locator('.pl-qsum')).toHaveText('2 queued: x2, d3');
+  await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 2');
+  expect(await d.locator('.pl-trow.q').evaluateAll((r) => r.map((x) => (x as HTMLElement).dataset.item))).toEqual(['x2', 'd3']);
   const next = d.getByRole('button', { name: 'Confirm: start the head item of the queue of pipeline dlgq' });
   await d.getByRole('button', { name: 'Start the head item of the queue of pipeline dlgq' }).click();
   await expect(next).toBeVisible();
@@ -300,6 +316,114 @@ test('the queue summary and Add next from queue: one click while running, armed 
   await next.click();
   await expect(line(page, 'dlgq', 'x2')).toHaveAttribute('data-state', 'running');
   await expect((await data(page, ws, 'dlgq')).status).toBe('paused'); // the pipeline stays paused
+});
+
+// Q40 A + Q41 A + Q42 B in one state: the item list is a table (the sticky column header, one row
+// per item, the flat 2px status bar, its own scroll), the queue is a section of the same list with
+// its head rows, the "and M more" line and Show all, the steps are real tabs that filter the list,
+// and an open without a pid auto-selects the pipeline with items in flight, or the first startable
+// spec when nothing runs, so the pane never opens blank.
+test('the table list, the expandable queue, the filtering step tabs, the auto-selected open', async ({ page }) => {
+  const name = uniq('pdlgtbl'), ws = await createWs(page, name);
+  await open(page, name);
+  const items = Array.from({ length: 24 }, (_, n) => `{id: d${n + 1}, title: Item ${n + 1}}`).join(', ');
+  catalogSpec(ws, 'tblspec', SPEC('tbl', '').replace('items: [{id: d1, title: One}, {id: d2, title: Two}, {id: d3, title: Three}]', `items: [${items}]`).replace('pool: 1', 'pool: 2'));
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec: 'tblspec' })).toContain('started tbl');
+  await expect.poll(async () => (await data(page, ws, 'tbl')).inFlight).toBe(2);
+  await expect.poll(async () => (await data(page, ws, 'tbl')).queued).toBe(22);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const d = dlg(page);
+  // the open without a pid auto-selects the pipeline with items in flight
+  await page.evaluate((mod) => import(/* @vite-ignore */ mod).then((m) => m.openPipelines()), '/js/pipelines-dialog.js');
+  await expect(d).toBeVisible();
+  await expect(d.locator('.md-detail h4')).toHaveText('tbl');
+  await expect(d.locator('.md-row.sel')).toContainText('tbl');
+  // the table list: the sticky column header, one row per running item, the flat status bar, no glow
+  await expect(d.locator('.pl-thead')).toHaveText('ItemStepTitleTime');
+  expect(await d.locator('.pl-thead').evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+  const rows = d.locator('.pl-scroll .pl-trow');
+  await expect(rows).toHaveCount(8); // the 2 running rows + the 6 head rows of the queue
+  await expect(d.locator('.pl-trow.run')).toHaveCount(2);
+  expect(await d.locator('.pl-trow.run .pl-tid').evaluateAll((x) => x.map((e) => e.textContent))).toEqual(['d1', 'd2']);
+  expect(await d.locator('.pl-trow.run').first().evaluate((el) => getComputedStyle(el).boxShadow)).toBe('none');
+  // the queue section: the count, the pool hint, the head rows, the "and M more" line
+  await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 22');
+  await expect(d.locator('.pl-qhint')).toHaveText('the pool starts the next one when a slot frees');
+  await expect(d.locator('.pl-trow.q')).toHaveCount(6);
+  await expect(d.locator('.pl-trow.q .pl-tstep')).toHaveText(['queued', 'queued', 'queued', 'queued', 'queued', 'queued']);
+  await expect(d.locator('.pl-more')).toHaveText('and 16 more');
+  // Show all unfolds the whole queue into the same list, the box scrolls on its own
+  await d.getByRole('button', { name: 'Show the whole queue of pipeline tbl' }).click();
+  await expect(rows).toHaveCount(24);
+  await expect(d.locator('.pl-trow.q')).toHaveCount(22);
+  await expect(d.locator('.pl-more')).toHaveCount(0);
+  const scroll = await d.locator('.pl-scroll').evaluate((el) => ({ own: el.scrollHeight > el.clientHeight, h: el.clientHeight }));
+  expect(scroll.own).toBe(true);
+  expect(scroll.h).toBeGreaterThan(300);
+  await expectNoHOverflow(d.locator('.pl-scroll')); // the four columns fit the pane, ids and titles ellipsis
+  // the Time column is content-locked like the panel's, never a fixed width: every time text fits
+  // its cell, and all time cells share one right edge (a fixed 80px track clipped "running 1h 19m"
+  // and left the shorter times ending at their own length)
+  const cells = await d.locator('.pl-scroll .pl-trow .pl-ttime').evaluateAll((els) => els.map((e) => ({ w: (e as HTMLElement).scrollWidth, cw: e.clientWidth, r: e.getBoundingClientRect().right })));
+  expect(cells.length).toBe(24);
+  for (const c of cells) expect(c.w).toBeLessThanOrEqual(c.cw + 1);
+  expect(Math.max(...cells.map((c) => c.r)) - Math.min(...cells.map((c) => c.r))).toBeLessThanOrEqual(0.5);
+  // one row height for every row: the running and the queued rows share the template
+  const hs = await d.locator('.pl-scroll .pl-trow').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  expect(Math.max(...hs) - Math.min(...hs)).toBeLessThanOrEqual(1);
+  // the list scrolls by keyboard with the focus on it: it is the scrollable box itself, no trap
+  // (the wheel is the browser's own action over the same box; headless e2e does not run it inside
+  // a modal dialog, it was verified against the live instance)
+  const list = d.locator('.pl-scroll');
+  await list.evaluate((el) => { el.tabIndex = -1; (el as HTMLElement).focus(); el.scrollTop = 100; });
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  // the scroll survives the 2 s poll redraw: the body is rebuilt wholesale, so the view position
+  // is carried across (anchored to its first visible row) or the list would jump back to the top
+  await list.evaluate((el) => { el.scrollTop = 400; });
+  await page.waitForTimeout(2300); // one poll tick re-renders the open dialog
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(250); // deep in the queue, not back at the top
+  // the group header sticks flush under the column header and covers the rows behind it
+  const flush = await list.evaluate((el) => {
+    const sec = ([...el.querySelectorAll('.pl-sec')].find((s) => /^Queued/.test(s.textContent ?? ''))) as HTMLElement;
+    el.scrollTop += sec.getBoundingClientRect().top - el.getBoundingClientRect().top - 19; // a bit past its stick point
+    const thead = el.querySelector('.pl-thead') as HTMLElement;
+    const s = sec.getBoundingClientRect();
+    const hit = document.elementFromPoint(s.left + 20, s.top + 5);
+    return { gap: s.top - thead.getBoundingClientRect().bottom, hit: hit?.closest('.pl-sec') === sec };
+  });
+  expect(flush.gap).toBeLessThanOrEqual(0.5);
+  expect(flush.hit).toBe(true);
+  // a reopen of the same selection starts at the top: the carry lives one dialog session only
+  await list.evaluate((el) => { el.scrollTop = 300; });
+  await page.keyboard.press('Escape');
+  await expect(d).not.toBeVisible();
+  await page.evaluate((mod) => import(/* @vite-ignore */ mod).then((m) => m.openPipelines()), '/js/pipelines-dialog.js');
+  expect(await d.locator('.pl-scroll').evaluate((el) => el.scrollTop)).toBe(0);
+  await d.getByRole('button', { name: 'Fold the queue of pipeline tbl back to its head' }).click();
+  await expect(rows).toHaveCount(8);
+  // the step tabs: the counts in parentheses, zeros hidden, All counts the queue in, the dot on the current step
+  await expect(d.locator('.pl-tab')).toHaveText(['All (24)', 'a (2)', 'b']);
+  await expect(d.locator('.pl-tab.active')).toHaveText('All (24)');
+  await expect(d.locator('.pl-tab .dot')).toHaveCount(1); // step a holds every item: it is the current step
+  // a step tab filters the list to its rows, the queue section hides, the note counts and clears
+  await d.locator('.pl-tab').filter({ hasText: 'a (2)' }).click();
+  await expect(d.locator('.pl-filter')).toContainText('Showing the 2 items in step a');
+  await expect(d.locator('.pl-sec-t')).toHaveText('Items in a (2)');
+  await expect(rows).toHaveCount(2);
+  await expect(d.locator('.pl-trow.q')).toHaveCount(0);
+  await d.locator('.pl-clear').click();
+  await expect(d.locator('.pl-filter')).toHaveCount(0);
+  await expect(rows).toHaveCount(8);
+  // nothing runs anymore: the next open without a pid auto-selects the first startable spec
+  await call('pipeline_stop', { pid: 'tbl' });
+  await expect.poll(async () => (await data(page, ws, 'tbl')).status).toBe('stopped');
+  await page.keyboard.press('Escape');
+  await expect(d).not.toBeVisible();
+  await page.evaluate((mod) => import(/* @vite-ignore */ mod).then((m) => m.openPipelines()), '/js/pipelines-dialog.js');
+  await expect(d.locator('.md-detail h4')).toHaveText('tblspec');
+  await expect(d.locator('.md-detail [role=switch]')).toBeVisible();
 });
 
 test('the pool line, the Auto toggle and the limits text; a plain spec has no auto affordances', async ({ page }) => {
@@ -313,23 +437,25 @@ test('the pool line, the Auto toggle and the limits text; a plain spec has no au
   await block(page, 'auto').getByRole('button', { name: 'Open the Pipelines dialog' }).click();
   await expect(d).toBeVisible();
   const poolTxt = d.locator('.pl-pool-t');
-  await expect(poolTxt).toHaveText(/^Pool: auto \(\d+\)$/);
+  await expect(poolTxt).toHaveText(/^Pool: auto$/); // the count lives in the stepper, not in the label
   const autoBtn = d.getByRole('button', { name: 'Hand the pool of pipeline auto back to autoscale' });
   await expect(autoBtn).toHaveAttribute('aria-pressed', 'true');
   await expect(d.locator('.pl-plim')).toHaveText('Auto range 1 to 3, max 50');
-  // a manual change: the line says manual, the toggle is off
+  // a manual change: the line says manual, the stepper shows the number, the toggle is off
   await d.getByRole('button', { name: 'Pool: increase' }).click();
-  await expect(poolTxt).toHaveText('Pool: manual (2)');
+  await expect(poolTxt).toHaveText('Pool: manual');
+  await expect(d.locator('.pl-pool .pn-step-n')).toHaveText('2');
   await expect(autoBtn).toHaveAttribute('aria-pressed', 'false');
   // Auto hands the pool back: the toggle is pressed again
   await autoBtn.click();
   await expect(autoBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(poolTxt).toHaveText(/^Pool: auto \(2\)$/);
+  await expect(poolTxt).toHaveText('Pool: auto');
   // a spec without a pool_autoscale section: manual, no toggle, just the max
   const plain = SPEC('plain');
   expect(await call('pipeline_start', { spec: specFile('plain', plain) })).toContain('started plain');
   await d.locator('.md-row', { hasText: 'plain' }).first().click();
-  await expect(d.locator('.pl-pool-t')).toHaveText('Pool: manual (1)');
+  await expect(d.locator('.pl-pool-t')).toHaveText('Pool: manual');
+  await expect(d.locator('.pl-pool .pn-step-n')).toHaveText('1');
   await expect(d.getByRole('button', { name: 'Hand the pool of pipeline plain back to autoscale' })).toHaveCount(0);
   await expect(d.locator('.pl-plim')).toHaveText('Max 50');
 });

@@ -27,6 +27,15 @@
       "description": "Name of this runner type. Must equal the folder name. Runners of this type share one request queue, so one API is not flooded.",
       "x-allowed": "only lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
     },
+    "label": {
+      "title": "display label",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+      "description": "Optional. Shown instead of the name in the UI. The name stays the id everywhere: folder, approvals, logs.",
+      "x-allowed": "one line of text, 1 to 80 characters"
+    },
     "description": {
       "title": "description",
       "type": "string",

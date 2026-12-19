@@ -113,7 +113,7 @@ export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOUR
 // The Metrics panel layout of a workspace: metrics-ui.json in its data folder, read from the server (the client PATCHes it debounced, so poll after a UI action).
 // Writes $XDG_CONFIG_HOME/jarvis/connections.json (the config home of the server under test) in the format of
 // src/agents/connections.schema.json, mode 0600 like the store keeps it. Replaces the whole file; never the real ~/.config.
-export function writeConnections(connections: object[], extra: { claudePath?: string } = {}) {
+export function writeConnections(connections: object[], extra: { claudePath?: string; login?: object } = {}) {
   const dir = join(CONFIG_HOME, 'jarvis');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'connections.json');

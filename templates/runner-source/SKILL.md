@@ -12,12 +12,12 @@ The rules for `manifest.json` are in `<jarvis repo>/templates/runner-source/sche
 ## What the program does
 
 - It gets the item id as an argument, runs without a shell, and prints exactly one JSON object to stdout, exit 0. Logs go to stderr. Bad JSON, a non-zero exit or a timeout fails the check; the last stderr line is the error.
-- Output: `{"schema": 1, "checked": "<ISO UTC>", "rows": [{"id": "run-42", "label": "...", "state": "running", "detail": "...", "step": "...", "progress": {"done": 3, "total": 7}, "startedAt": "<ISO UTC>", "finishedAt": null, "link": "https://...", "costUsd": 12.4}]}`
+- Output: `{"schema": 1, "checked": "<ISO UTC>", "rows": [{"id": "run-42", "state": "running", "label": "Deploy run 42", "detail": "...", "step": "...", "progress": {"done": 3, "total": 7}, "startedAt": "<ISO UTC>", "finishedAt": null, "link": "https://...", "costUsd": 12.4}]}`
 - One row for the asked id. `state` is one of queued, running, waiting (a person is needed), done, failed, stopped, unknown. Anything else becomes unknown.
 - Print times as ISO 8601 UTC with `Z`, never a duration. `link` is http(s) only. Put a failure of this one id into the row `error`.
 - A failure of the whole run (login, network): top-level `error` plus `errorKind` (auth, network or other), `rows` may be empty. Exit non-zero only on a bug.
 - Slow numbers (cost, totals from logs) can be refreshed less often: the program then accepts `--fields <names>` and prints only `id` and those fields. See the slow fields entry in schema.json.
-- Cancel is optional and the only call that changes a job. Add it only when the task asks for it; see the cancel entry in schema.json and `runner_example.py`.
+- Cancel is optional and the only call that changes a job. Add it only when the task asks for it; see its entry in schema.json and `runner_example.py`.
 
 ## Hard rules
 

@@ -321,8 +321,15 @@ span.md-undo {
     flex-direction: row;
     overflow: hidden;
     overflow-x: auto;
+    scrollbar-width: thin; /* a strip cut at the edge with no bar reads as a bug, not as a scroll */
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+  /* a sublist caption sits in the strip like a row: it keeps one line and its own width, so the
+     count chip never wraps it into a squeezed multi-line label */
+  .md-cap {
+    flex: none;
+    white-space: nowrap;
   }
   .md-row {
     display: flex; /* a strip item takes its natural width, so the nowrap content never overflows it */
@@ -591,6 +598,7 @@ button.code-tab[aria-selected='true'] {
 .code-pre {
   flex: 1;
   min-height: 0;
+  max-height: none; /* the generic "dialog pre" cap would hold the viewer at 200 px: the code fills the pane */
   margin: 0;
   display: grid;
   grid-template-columns: auto 1fr;

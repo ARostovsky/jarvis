@@ -2,7 +2,7 @@
 // spawn resolves to (model and effort stay on the Role; the clamp rules of plan section 6 live here).
 // Leaf: no import of agents.ts. The squad file is re-read by squads.ts at every call, nothing is cached here.
 import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
-import { resolveConnection, type Connection, type Efforts } from './connections.ts';
+import { resolveConnection, type Connection, type Efforts, type EffortMap } from './connections.ts';
 import type { Role, Squad } from './squads.ts';
 
 // A lead cannot spawn a role above its own base rank; a role without a base has no rank and may be spawned by anyone.
@@ -65,5 +65,7 @@ export function resolveSpawn(squad: Squad | undefined, roleId: string | undefine
 }
 
 // The effort word a session sends: the connection's effort map may translate it into the word its gateway knows.
+// Under no connection (the Anthropic login) the login record's map applies the same way.
 // The map value is plain data (Qwen maps high to max, a gateway may want any word), so the cast only satisfies the SDK's enum.
-export const effortFor = (c: Connection | undefined, effort?: Efforts): EffortLevel | undefined => (effort ? ((c?.effortMap?.[effort] ?? effort) as EffortLevel) : undefined);
+export const effortFor = (c: Connection | undefined, effort?: Efforts, loginMap?: EffortMap): EffortLevel | undefined =>
+  (effort ? (((c ? c.effortMap?.[effort] : loginMap?.[effort]) ?? effort) as EffortLevel) : undefined);

@@ -35,17 +35,18 @@ test('the Jobs tab shows running and finished jobs; Open log opens the log view 
   // Open log: the Logs tab shows the log view of the newest run of fail-1
   await jrRow(page, 'fail-1').getByRole('button', { name: 'Open log' }).click();
   await expect(detail(page).locator('.log-title')).toHaveText('Log of fail-1');
-  // N6O-2: the log search keeps the look the composer draft rule used to give every input
+  // N6O-2, re-decided by the vision review: the log search wears the standard input chrome of
+  // base.css (border, background, mono font), not the old borderless draft-input look
   const search = detail(page).locator('.log-search');
-  await expect(search).toHaveCSS('padding', '14px 16px');
-  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(search).toHaveCSS('border-top-width', '0px');
-  await expect(search).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  await expect(search).toHaveCSS('padding', '0px 10px');
+  await expect(search).toHaveCSS('background-color', 'rgb(10, 17, 24)');
+  await expect(search).toHaveCSS('border-top-width', '1px');
+  await expect(search).toHaveCSS('font-family', '"JetBrains Mono", monospace');
   await expect(detail(page).locator('.log-pre')).toContainText('backend refused the request');
   await expect(detail(page).locator('.log-line.e').first()).toBeVisible();
   await expect(page.locator('#runLog')).toHaveCount(0); // no second dialog element anywhere
   await expect(page.locator('dialog[open]')).toHaveCount(1);
-  for (const t of ['Settings', 'Jobs', 'Logs']) await expect(detail(page).getByRole('tab', { name: t })).toBeVisible();
+  for (const t of ['Settings', 'Jobs', 'Logs', 'Files']) await expect(detail(page).getByRole('tab', { name: t })).toBeVisible();
   await expect(detail(page).locator('.log-status')).toContainText('lines');
 
   // Back to runs: the run list again, the scroll kept, the focus on the run of fail-1
@@ -68,6 +69,19 @@ test('the Jobs tab shows running and finished jobs; Open log opens the log view 
   await detail(page).getByRole('tab', { name: 'Logs' }).click();
   await expect(detail(page).locator('.runs-row').filter({ hasText: 'fail-1' })).toBeVisible();
   await expect(detail(page).locator('.runs-note')).toContainText(`Keeping the last 50 runs of ${p.name}.`);
+  // the table columns agree: the state chip sits under State, the When text under When, not inline in Run
+  const under = await detail(page).evaluate(() => {
+    const head = [...document.querySelectorAll<HTMLElement>('#runners .runs-head > span')];
+    const row = document.querySelector<HTMLElement>('#runners .runs-row')!;
+    const inside = (header: Element, cell: Element) => {
+      const rh = header.getBoundingClientRect();
+      const rc = cell.getBoundingClientRect();
+      return rc.x >= rh.x - 8 && rc.x < rh.right;
+    };
+    return { state: inside(head[1], row.children[1]), when: inside(head[2], row.children[2]) };
+  });
+  expect(under.state).toBe(true);
+  expect(under.when).toBe(true);
 });
 
 test('a running job: Follow tail is on and new tick lines arrive; env values are redacted', async ({ page }) => {

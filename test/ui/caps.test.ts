@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 
 // Uppercase is for buttons only (P15): a rule with text-transform: uppercase must sit on a
 // button selector. Extend the allow list only for real button classes.
-const ALLOW = ['button', '.btn', '.pn-btn'];
+const ALLOW = ['button', '.btn', '.pn-btn', '.pl-tab'];
 
 test('no text-transform: uppercase outside button rules', () => {
   const bad: string[] = [];

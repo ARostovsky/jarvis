@@ -21,7 +21,11 @@ export type ModelEntry = {
   pricing?: { inputUsdPerMtok?: number; outputUsdPerMtok?: number; cacheReadUsdPerMtok?: number }; // absent = cost $0
 };
 export type Connection = { id: string; name: string; baseUrl: string; apiKey: string; harness: Harness; models: ModelEntry[]; effortMap?: EffortMap };
-export type Store = { version: 1; claudePath?: string; connections: Connection[] };
+// Settings of the built-in Anthropic login (the '' key): the only editable part of a row that is not a stored
+// connection. No id, name, baseUrl, apiKey, harness or model-list changes ever live here.
+export type LoginModelEntry = { id: string; contextWindow?: number; reset?: { softPercent?: number; hardPercent?: number } };
+export type LoginSettings = { effortMap?: EffortMap; models?: LoginModelEntry[] };
+export type Store = { version: 1; claudePath?: string; login?: LoginSettings; connections: Connection[] };
 export type PublicConnection = Omit<Connection, 'apiKey'> & { hasKey: boolean; keyTail?: string };
 export type ConnectionInput = Partial<Omit<Connection, 'id'>>;
 
@@ -48,6 +52,21 @@ const modelsOf = (v: unknown): ModelEntry[] =>
     ...(m.pricing && typeof m.pricing === 'object' ? { pricing: { ...(typeof m.pricing.inputUsdPerMtok === 'number' ? { inputUsdPerMtok: m.pricing.inputUsdPerMtok } : {}), ...(typeof m.pricing.outputUsdPerMtok === 'number' ? { outputUsdPerMtok: m.pricing.outputUsdPerMtok } : {}), ...(typeof m.pricing.cacheReadUsdPerMtok === 'number' ? { cacheReadUsdPerMtok: m.pricing.cacheReadUsdPerMtok } : {}) } } : {}),
   }));
 
+// Tolerant parse of the login record: only the effort map and per-model window/reset percents exist, everything else in the file is dropped.
+const loginModelsOf = (v: unknown): LoginModelEntry[] =>
+  (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
+    id: str(m.id),
+    ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
+    ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
+  }));
+const loginOf = (v: unknown): LoginSettings | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const em = effortMapOf((v as any).effortMap);
+  const models = loginModelsOf((v as any).models).filter((m) => m.contextWindow !== undefined || m.reset !== undefined);
+  const login: LoginSettings = { ...(em && Object.keys(em).length ? { effortMap: em } : {}), ...(models.length ? { models } : {}) };
+  return login.effortMap || login.models ? login : undefined;
+};
+
 // Tolerant parse of one entry: the file is validated at boot and at every write, this only keeps a hand edit from crashing a read.
 const entryOf = (c: any): Connection => ({
   id: c.id, name: str(c.name) || c.id, baseUrl: typeof c.baseUrl === 'string' ? c.baseUrl : '', apiKey: typeof c.apiKey === 'string' ? c.apiKey : '',
@@ -58,7 +77,8 @@ export function readStore(): Store {
   try {
     const j = JSON.parse(readFileSync(connectionsFile(), 'utf8'));
     const connections: Connection[] = (Array.isArray(j.connections) ? j.connections : []).filter((c: any) => c && typeof c.id === 'string' && typeof c.baseUrl === 'string').map(entryOf);
-    return { version: 1, ...(str(j.claudePath) ? { claudePath: str(j.claudePath) } : {}), connections };
+    const login = loginOf(j.login);
+    return { version: 1, ...(str(j.claudePath) ? { claudePath: str(j.claudePath) } : {}), ...(login ? { login } : {}), connections };
   } catch { return { version: 1, connections: [] }; }
 }
 
@@ -95,7 +115,8 @@ export const publicView = (c: Connection): PublicConnection => {
   return { ...rest, hasKey: !!apiKey, ...(apiKey.length >= 12 ? { keyTail: apiKey.slice(-4) } : {}) };
 };
 
-export const listConnections = () => ({ connections: readStore().connections.map((c) => publicView(c)) });
+// The login record travels with the list (no secrets in it); the dialog reads it into the same pane grammar.
+export const listConnections = () => { const s = readStore(); return { connections: s.connections.map((c) => publicView(c)), ...(s.login ? { login: s.login } : {}) }; };
 
 const harnessOf = (v: unknown): Harness => {
   if (v === undefined || v === '') return 'claude-code'; // the schema default
@@ -141,6 +162,29 @@ export function deleteConnection(id: string, usedBy: number) {
   if (usedBy) throw new Error(`${usedBy} workspace${usedBy > 1 ? 's use' : ' uses'} this connection: switch ${usedBy > 1 ? 'them' : 'it'} to another connection first`);
   s.connections = s.connections.filter((c) => c.id !== id);
   writeStore(s);
+}
+
+// ---- the Anthropic login settings record (key '') ----
+// Not a Connection: the effort map and the per-model context limits of the built-in login. It never gains an
+// id, name, baseUrl, apiKey or model list, and resolveConnection(undefined) keeps meaning "login, no connection".
+
+// The login's effort map, applied to every role that runs under no connection. Read per call like the rest of the store.
+export const loginEffortMap = (): EffortMap | undefined => readStore().login?.effortMap;
+
+// The login's model entry of one model id: the context window and reset percents the arbiter's reset uses.
+export const loginModelEntry = (id?: string): LoginModelEntry | undefined =>
+  id ? readStore().login?.models?.find((m) => m.id === id) : undefined;
+
+// Saves the login record. Validated by the same schema check as every write, so a soft percent not below the
+// hard one is refused with its plain message; the connections array is untouched. An all-empty record is removed.
+export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }): LoginSettings | undefined {
+  const s = readStore();
+  const em = effortMapOf(i.effortMap);
+  const models = loginModelsOf(i.models).filter((m) => m.contextWindow !== undefined || m.reset !== undefined); // an entry with no values stores nothing
+  const login: LoginSettings = { ...(em && Object.keys(em).length ? { effortMap: em } : {}), ...(models.length ? { models } : {}) };
+  if (login.effortMap || login.models) s.login = login; else delete s.login;
+  writeStore(checked(s));
+  return login.effortMap || login.models ? login : undefined; // a cleared record answers with nothing (204)
 }
 
 // The default connection is gone: the squad of a workspace picks its connection. The route dies with the server wiring.

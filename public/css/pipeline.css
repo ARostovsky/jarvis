@@ -14,13 +14,14 @@
   flex: none;
   max-width: 60%;
 }
-.pi .ptl {
-  flex: 1 1 0;
-  max-width: none;
-}
 .pi .pt {
   flex: 1 1 0;
   opacity: .6;
+}
+/* an item without a ticket: its title is the main text, in the Title column at full strength
+   (the 96px ticket column shows nothing instead of truncating it) */
+.pi .pt.ptl {
+  opacity: 1;
 }
 .pi .pst {
   min-width: 0;

@@ -17,6 +17,7 @@ import { activeIn, createJobs } from '../runners/runners.ts';
 import { pollSProblem, queueTickProblem, setGlobalEnabled, setKeepLogs, setPollSOverride, setQueueTickOverride } from '../runners/runner-settings.ts';
 import { pruneAllRuns, RUN_ID_RE, runLog, runsOf } from '../runners/runner-runs.ts';
 import { checkLocations, createRegistry, idOk, NAME_RE, runnerSourcesDir, type Locations, type Registry } from '../runners/runner-sources.ts';
+import { editRunnerSourceConfig } from '../runners/runner-source-edit.ts';
 import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSource } from '../notes/openitems.ts';
 import { createLintHint, openItemsOn, openItemsPrompt } from '../notes/openitems-wiring.ts';
 import { voiceVocab } from '../voice/voice-vocab.ts';
@@ -30,7 +31,7 @@ import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-s
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
-import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, type Efforts } from './connections.ts';
+import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginEffortMap, loginModelEntry, type Efforts } from './connections.ts';
 import { guardConnectionDelete, listSquads, parseStore, readStore, resolveSquad, type Logist } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { effortFor, rolePromptOf } from './agents-roles.ts';
@@ -440,8 +441,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The connection of an agent's session: the arbiter runs on its squad's arbiter.connection (absent = the Anthropic
   // login, plan 3.4); any other agent on its own role connection, else the workspace's own choice.
   const connectionOf = (a: Agent) => resolveConnection(a.id === ARBITER ? squadOf()?.arbiter?.connection : (a.connectionId ?? meta.connectionId));
-  // The connection model entry of the arbiter's model: the context window and reset percents of its gateway entry, when it has one.
-  const resetEntry = (a: Agent) => connectionOf(a)?.models.find((m) => m.id === (a.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL));
+  // The model entry of the arbiter's model: the context window and reset percents of its gateway entry, when it has one;
+  // under no connection (the Anthropic login) the login settings record's entry for the same model id applies.
+  // The login entry applies only under no connection, like effortFor's login map: a stored connection
+  // without this model id has no entry to fall back on, another connection's login record is not one.
+  const resetEntry = (a: Agent) => {
+    const conn = connectionOf(a);
+    const id = a.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL;
+    return conn?.models.find((m) => m.id === id) ?? (conn ? undefined : loginModelEntry(id));
+  };
 
   // Long-lived SDK session fed by an inbox. Started lazily, resuming the saved session id if there is one.
   let resetBorn = false; // the next session is the fresh one of a reset: its first result sets the size floor
@@ -475,7 +483,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
         mcpServersDelivery: claudePathOverride() && claudePathOverride() !== 'bundled' ? 'argv' : 'initialize',
         model: a.model ?? (a.id === ARBITER ? (squadOf()?.arbiter?.model ?? ARBITER_MODEL) : undefined),
         // The effort word the connection's gateway knows (effortMap, default identity); the arbiter defaults to medium (plan 3.4).
-        effort: effortFor(resolved, a.effort ?? (a.id === ARBITER ? (squadOf()?.arbiter?.effort ?? 'medium') : undefined)),
+        // Under no connection the login record's map applies the same way.
+        effort: effortFor(resolved, a.effort ?? (a.id === ARBITER ? (squadOf()?.arbiter?.effort ?? 'medium') : undefined), resolved ? undefined : loginEffortMap()),
         plugins: a.id === ARBITER ? [...(PLUGINS ?? []), SKILLS_PLUGIN] : PLUGINS,
         permissionMode: PERMISSION_MODE,
         includePartialMessages: true,
@@ -1213,7 +1222,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     emit('config', { agentId: id, model: a.model, effort: a.effort }); // the Jarvis effort word; the gateway one is for the SDK call below
     const q = sessions.get(id)?.q;
     if (cfg.model) void q?.setModel(cfg.model);
-    if (cfg.effort) void q?.applyFlagSettings({ effortLevel: effortFor(connectionOf(a), cfg.effort) });
+    if (cfg.effort) void q?.applyFlagSettings({ effortLevel: effortFor(connectionOf(a), cfg.effort, connectionOf(a) ? undefined : loginEffortMap()) });
   }
 
   // Sent straight to the session: deliver() would put board notes in front of the slash command.
@@ -2307,6 +2316,21 @@ export function setRunnerSourceSettings(b: { name?: unknown; queueTickS?: unknow
   for (const w of workspaces.values()) {
     if (b.pollS !== undefined) w.jobs.retime(name); // the due times follow the new period, a daemon is not restarted
     w.emitRunnerSettingsChanged({ name, ...Object.fromEntries(keys.map((k) => [k, b[k] ?? null])) });
+  }
+}
+// PATCH /api/runner-sources/config: edits the optional display label in manifest.json of one runner
+// source through the server, rewrites it atomically and re-pins the approval at the new hash, so an
+// approved runner stays approved (the code files are untouched). The label is display-only: rows and
+// headers show it, the name stays the id everywhere (folder, approvals, logs, run dirs). 400 bad
+// value or name, 404 unknown runner source.
+export function setRunnerSourceConfig(b: { name?: unknown; label?: unknown }) {
+  const name = b.name;
+  if (typeof name !== 'string' || !NAME_RE.test(name)) throw fail(400, 'runner source config: name is not a runner source name');
+  if (!runnerSourceList(registry()).some((p) => p.name === name)) throw fail(404, `no runner source ${name}`);
+  try {
+    editRunnerSourceConfig(registry(), name, { label: b.label });
+  } catch (e) {
+    throw fail(400, (e as Error).message);
   }
 }
 // GET /api/runners?ws=: the runners of one workspace.
