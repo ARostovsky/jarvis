@@ -1,6 +1,6 @@
 // Settings the user changes in the Metric collectors dialog, kept outside the manifest and outside the approvals:
-// `$DATA/metric-collector-settings.json` holds per collector the show mode of each metric and the global enabled
-// flag ("Disabled everywhere"). Pattern copied from runner-settings.ts.
+// `$DATA/metric-collector-settings.json` holds per collector the show mode of each metric and the Runs choice
+// (Everywhere / Per workspace / Nowhere). Pattern copied from runner-settings.ts.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataFolder } from '../runners/runners-config.ts';
@@ -10,7 +10,10 @@ const FILE = 'metric-collector-settings.json';
 const NAME = 'metric collector settings';
 export const SHOW_MODES = ['always', 'default', 'off'] as const;
 export type ShowMode = (typeof SHOW_MODES)[number];
-type Settings = { showMode: Record<string, Record<string, 'always' | 'off'>>; globalEnabled: Record<string, false> };
+type Settings = { showMode: Record<string, Record<string, 'always' | 'off'>>; globalEnabled: Record<string, boolean> };
+// The Runs choice of one collector: Everywhere (true) runs it in every workspace, Nowhere (false) in none,
+// Per workspace (absent) lets each workspace's Enabled setting decide. The workspace lists are never changed here.
+export type GlobalRun = 'everywhere' | 'per-workspace' | 'nowhere';
 let cache: { path: string; s: Settings } | undefined;
 
 const path = () => join(dataFolder(), FILE);
@@ -26,7 +29,7 @@ function read(): Settings {
       for (const [id, mode] of Object.entries<any>(modes)) if ((mode === 'always' || mode === 'off') && ID_RE.test(id)) clean[id] = mode; // "default" is the absent key
       if (Object.keys(clean).length) s.showMode[c] = clean;
     }
-    for (const [c, v] of Object.entries<any>(raw?.globalEnabled ?? {})) if (v === false) s.globalEnabled[c] = false; // only `false` is stored: `true` removes the key
+    for (const [c, v] of Object.entries<any>(raw?.globalEnabled ?? {})) if (v === true || v === false) s.globalEnabled[c] = v; // an absent key means Per workspace
   } catch { /* no file or not JSON: no overrides */ }
   cache = { path: p, s };
   return s;
@@ -64,9 +67,12 @@ export function setShowMode(name: string, modes: Record<string, ShowMode>) {
   if (Object.keys(next).length) setKey('showMode', name, next);
   else setKey('showMode', name, null);
 }
-// False only: while it is false the collector is not polled in any workspace, whatever the workspaces enable. The workspace lists are kept unchanged.
+// The Runs choice of one collector: Everywhere overrides every workspace list, Nowhere overrides them too, Per workspace (absent) follows them.
+export const globalRunOf = (name: string): GlobalRun => { const v = read().globalEnabled[name]; return v === true ? 'everywhere' : v === false ? 'nowhere' : 'per-workspace'; };
+// Backward-looking helper: false only when the collector is turned off everywhere (Nowhere).
 export const globalEnabledOf = (name: string): boolean => read().globalEnabled[name] !== false;
-export function setGlobalEnabled(name: string, on: boolean) {
-  if (typeof on !== 'boolean') throw new Error(`${NAME}: globalEnabled is ${JSON.stringify(on)}. Allowed: true or false.`);
-  setKey('globalEnabled', name, on ? null : false);
+// `true` = Everywhere, `false` = Nowhere, 'per-workspace' clears the override. The workspace lists are kept unchanged.
+export function setGlobalEnabled(name: string, on: boolean | GlobalRun) {
+  if (on !== true && on !== false && on !== 'per-workspace') throw new Error(`${NAME}: globalEnabled is ${JSON.stringify(on)}. Allowed: true, false or 'per-workspace'.`);
+  setKey('globalEnabled', name, on === 'per-workspace' ? null : on);
 }

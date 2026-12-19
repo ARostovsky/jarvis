@@ -1,5 +1,5 @@
-// Workspace setup: one dialog, three tabs (Runners, Metric collectors, Metrics; the Cost ceiling tab is
-// gone, the ceiling lives on the squad), each with its own Cancel and Save tab (C8), the warn dot per dirty
+// Workspace setup: one dialog, three tabs (Runners, Metric collectors, Panel metrics; the Cost ceiling tab is
+// gone, the ceiling lives on the squad), each with its own Cancel and Save (C8), the warn dot per dirty
 // tab and the one ask on close that lists the dirty tabs. The tab menu opens below the tab (R24) and the
 // dialog stays bound to the workspace that opened it (M4).
 import { test, expect, uniq, createWs, open, tab, patch, post, fakeRunnerSource, fakeMetricCollector, metricsCleanup, metricsUiOf, metricsUiOn, openSetup, metricCard, type Page } from '../helpers.ts';
@@ -28,7 +28,7 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   await menu.getByRole('menuitem', { name: 'Workspace setup…' }).click();
   await expect(dlg(page)).toHaveClass('dlg wide');
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${name}`); // the name exactly as written
-  for (const n of ['Runners', 'Metric collectors', 'Metrics']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
+  for (const n of ['Runners', 'Metric collectors', 'Panel metrics']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
   await expect(tabsBar(page).getByRole('tab', { name: 'Cost ceiling' })).toHaveCount(0); // the ceiling is squad-wide now
   await page.keyboard.press('Escape'); // clean: it closes at once
   await expect(dlg(page)).not.toBeVisible();
@@ -47,32 +47,32 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   const sources = async () => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === r.name);
   const info = async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
 
-  // Poll every in Runners, the graphs toggle in Metrics: two dirty tabs
+  // Poll every in Runners, the graphs toggle in Panel metrics: two dirty tabs
   await openSetup(page, ws, 'runners');
   await dlg(page).locator(`.md-row[data-name="${r.name}"]`).click();
   const poll = dlg(page).locator('input[aria-label="Poll every"]');
   await expect(poll).toHaveValue('1');
   await poll.fill('60');
-  await tabsBar(page).getByRole('tab', { name: 'Metrics' }).click();
+  await tabsBar(page).getByRole('tab', { name: 'Panel metrics' }).click();
   // N6O-2: the graphs checkbox kept its native look when the composer draft rule stopped styling every input
   const graphs = dlg(page).locator('.mt-graphs input');
   await expect(graphs).toHaveCSS('padding', '0px');
   await expect(graphs).toHaveCSS('width', '13px');
   await dlg(page).locator('.mt-graphs').click(); // the label toggles its wrapped checkbox (graphs are on by default)
   await expect(dlg(page).locator('.mt-graphs input')).not.toBeChecked();
-  await expect(dlg(page).locator('.dlg-count')).toHaveText('Metrics: 1 unsaved change'); // the footer counts the active tab only
+  await expect(dlg(page).locator('.dlg-count')).toHaveText('Panel metrics: 1 unsaved change'); // the footer counts the active tab only
   await expect(dlg(page).getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await expect(dlg(page).getByRole('button', { name: 'Save tab' })).toBeVisible();
+  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeVisible();
   await expect(dot(page, 'Runners')).toHaveCount(1); // both dirty tabs carry the warn dot
-  await expect(dot(page, 'Metrics')).toHaveCount(1);
+  await expect(dot(page, 'Panel metrics')).toHaveCount(1);
 
-  // Save tab saves only the Metrics tab and the dialog stays open
-  await dlg(page).getByRole('button', { name: 'Save tab' }).click();
+  // Save saves only the Panel metrics tab and the dialog stays open
+  await dlg(page).getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
   expect((await metricsUiOf(ws)).graphs).toBe(false);
   expect((await sources()).pollSOverride).toBeNull(); // the Runners change is untouched
   await expect(dlg(page)).toBeVisible();
-  await expect(dot(page, 'Metrics')).toHaveCount(0); // saved: the dot is gone
+  await expect(dot(page, 'Panel metrics')).toHaveCount(0); // saved: the dot is gone
 
   // Cancel on the Runners tab reverts its field and its dot
   await tabsBar(page).getByRole('tab', { name: 'Runners' }).click();
@@ -83,11 +83,11 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
 
   // Both dirty again: Escape asks once and lists the tabs
   await poll.fill('61');
-  await tabsBar(page).getByRole('tab', { name: 'Metrics' }).click();
+  await tabsBar(page).getByRole('tab', { name: 'Panel metrics' }).click();
   await dlg(page).locator('.mt-graphs').click(); // back on: the second dirty edit
   await page.keyboard.press('Escape');
   await expect(dlg(page)).toBeVisible();
-  await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Runners and Metrics.');
+  await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Runners and Panel metrics.');
   await dlg(page).getByRole('button', { name: 'Keep editing' }).click();
   await expect(poll).toHaveValue('61'); // both edits kept
   await page.keyboard.press('Escape');
@@ -97,7 +97,7 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   expect((await sources()).pollSOverride).toBeNull();
 });
 
-test('the Metrics tab: shown checkboxes, always rows without a box, the drag order, search, saved by the Save tab', async ({ page }) => {
+test('the Panel metrics tab: shown checkboxes, always rows without a box, the drag order, search, saved by Save', async ({ page }) => {
   const a = fakeMetricCollector(), b = fakeMetricCollector();
   a.set([
     { id: 'running', label: 'Running', value: 41, always: true },
@@ -127,10 +127,10 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
   await expect(mrow('Hit rate').locator('.mt-moff')).toHaveText('the collector says off');
   await expect(mrow('Hit rate').locator('input')).not.toBeChecked();
 
-  // hide a metric: the row is marked, the footer counts the Metrics tab
+  // hide a metric: the row is marked, the footer counts the Panel metrics tab
   await mrow('Queued').locator('input').uncheck();
   await expect(mrow('Queued')).toHaveClass(/chg/);
-  await expect(dlg(page).locator('.dlg-count')).toHaveText('Metrics: 1 unsaved change');
+  await expect(dlg(page).locator('.dlg-count')).toHaveText('Panel metrics: 1 unsaved change');
 
   // drag the second collector above the first: the group order changes
   const bRow = dlg(page).locator(`.mt-crow[data-name="${b.name}"]`);
@@ -140,7 +140,7 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
   await page.mouse.up();
   await expect(dlg(page).locator('.mt-crow .mt-cname').first()).toHaveText(b.name);
 
-  await dlg(page).getByRole('button', { name: 'Save tab' }).click();
+  await dlg(page).getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
   const ui = await metricsUiOf(ws);
   expect(ui.over).toEqual({ [`${a.name}/queued`]: false });
@@ -148,11 +148,13 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
 
   // the search narrows every group, and a miss says so
   const search = dlg(page).locator('.mt-search');
-  // N6O-2: the metric search keeps the look the composer draft rule used to give every input
-  await expect(search).toHaveCSS('padding', '14px 16px');
-  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(search).toHaveCSS('border-top-width', '0px');
-  await expect(search).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  // the metric search carries the standard input chrome of base.css, with room inside for the clear button
+  await expect(search).toHaveCSS('height', '32px');
+  await expect(search).toHaveCSS('padding-right', '32px');
+  await expect(search).toHaveCSS('background-color', 'rgb(10, 17, 24)');
+  await expect(search).toHaveCSS('border-top-width', '1px');
+  await expect(search).toHaveCSS('border-top-color', 'rgb(34, 54, 74)');
+  await expect(search).toHaveCSS('font-family', '"JetBrains Mono", monospace');
   await search.fill('Alpha');
   await expect(right.locator('.mt-rname')).toHaveText(`1 metric match "Alpha"`);
   await search.fill('zzz');
@@ -168,7 +170,7 @@ test('the Metrics tab: shown checkboxes, always rows without a box, the drag ord
   await expect(dlg(page)).not.toBeVisible();
 });
 
-test('the Metrics tab drag: one drop mark at a time, and the drop keeps the deep-scrolled list in place', async ({ page }) => {
+test('the Panel metrics tab drag: one drop mark at a time, and the drop keeps the deep-scrolled list in place', async ({ page }) => {
   const a = fakeMetricCollector();
   a.set(Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, label: `Metric ${String(i).padStart(2, '0')}`, value: i })));
   await a.approve(page);

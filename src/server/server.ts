@@ -237,9 +237,9 @@ createServer(async (req, res) => {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out);
       }
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details' || url.pathname === '/api/metric-collectors/metrics')) {
+  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details' || url.pathname === '/api/metric-collectors/metrics' || url.pathname === '/api/metric-collectors/hist')) {
     try {
-      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors(url.searchParams.get('ws') ?? '') : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/metrics' ? metricCollectorMetrics(url.searchParams.get('name') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors(url.searchParams.get('ws') ?? '') : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/metrics' ? metricCollectorMetrics(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/hist' ? metricCollectorHist(url.searchParams.get('ws') ?? '', url.searchParams.get('name') ?? '', url.searchParams.get('id') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/ui') {

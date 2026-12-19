@@ -13,7 +13,7 @@ export function metricCollectorList(reg: Registry<MetricManifest>) {
   const ap = reg.approvals();
   return reg.list().map((i) => ({
     name: i.name, description: i.manifest?.description, status: STATUS[i.state], hash: i.sha256, approvedHash: ap[i.name]?.sha256,
-    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().collector.current && { outdated: true as const }), pollS: i.manifest?.pollS, timeoutS: i.manifest?.timeoutS, needs: i.manifest?.needs ?? [], command: i.manifest?.command ?? [], args: i.manifest?.args ?? [], envSet: i.manifest?.env.set ?? {}, error: i.error, warnings: i.warnings,
+    approvedAt: ap[i.name]?.approvedAt, manifestVersion: i.manifest?.schema, ...(i.manifest && i.manifest.schema < formats().collector.current && { outdated: true as const }), pollS: i.manifest?.pollS, timeoutS: i.manifest?.timeoutS, needs: i.manifest?.needs ?? [], command: i.manifest?.command ?? [], args: i.manifest?.args ?? [], envSet: i.manifest?.env.set ?? {}, ...(i.manifest?.label && { label: i.manifest.label }), error: i.error, warnings: i.warnings,
   }));
 }
 

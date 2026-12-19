@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-tmp-test-collector-settings-')));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // the settings file of this test never touches the real data dir
-const { globalEnabledOf, setGlobalEnabled, setShowMode, showModeOf } = await import('../../src/metric-collectors/metric-collector-settings.ts');
+const { globalEnabledOf, globalRunOf, setGlobalEnabled, setShowMode, showModeOf } = await import('../../src/metric-collectors/metric-collector-settings.ts');
 const file = (dir = 'data') => join(tmp, dir, 'jarvis', 'metric-collector-settings.json');
 
 test('show modes are stored per collector and metric, "default" removes the override', () => {
@@ -35,23 +35,31 @@ test('bad show mode values are refused with a plain message', () => {
   assert.equal(existsSync(file()) ? readFileSync(file(), 'utf8') : '', before); // a refused value writes nothing
 });
 
-test('globalEnabled stores only false, true removes the key; the default is true', () => {
+test('globalEnabled is the Runs choice: Nowhere stores false, Everywhere stores true, Per workspace is the absent key', () => {
+  assert.equal(globalRunOf('demo'), 'per-workspace'); // no override: each workspace decides
   assert.equal(globalEnabledOf('demo'), true);
-  setGlobalEnabled('demo', false);
+  setGlobalEnabled('demo', false); // Nowhere
+  assert.equal(globalRunOf('demo'), 'nowhere');
   assert.equal(globalEnabledOf('demo'), false);
   assert.deepEqual(JSON.parse(readFileSync(file(), 'utf8')), { globalEnabled: { demo: false } });
-  setGlobalEnabled('demo', true);
+  setGlobalEnabled('demo', true); // Everywhere
+  assert.equal(globalRunOf('demo'), 'everywhere');
   assert.equal(globalEnabledOf('demo'), true);
+  assert.deepEqual(JSON.parse(readFileSync(file(), 'utf8')), { globalEnabled: { demo: true } });
+  setGlobalEnabled('demo', 'per-workspace'); // clears the override
+  assert.equal(globalRunOf('demo'), 'per-workspace');
   assert.deepEqual(JSON.parse(readFileSync(file(), 'utf8')), {});
-  assert.throws(() => setGlobalEnabled('demo', 'yes' as never), /Allowed: true or false/);
+  assert.throws(() => setGlobalEnabled('demo', 'yes' as never), /Allowed: true, false or 'per-workspace'/);
 });
 
 test('a hand-edited file with bad values is read leniently', () => {
   mkdirSync(join(tmp, 'data2', 'jarvis'), { recursive: true });
-  writeFileSync(file('data2'), JSON.stringify({ showMode: { demo: { up: 'sometimes', down: 'off', 'bad id': 'always' } }, globalEnabled: { demo: true, other: false } }));
+  writeFileSync(file('data2'), JSON.stringify({ showMode: { demo: { up: 'sometimes', down: 'off', 'bad id': 'always' } }, globalEnabled: { demo: true, other: false, third: 'yes' } }));
   process.env.XDG_DATA_HOME = join(tmp, 'data2'); // a new path reads the file again
   assert.deepEqual(showModeOf('demo'), { down: 'off' }); // the bad mode and the bad id are dropped
-  assert.equal(globalEnabledOf('demo'), true); // true is not stored
+  assert.equal(globalRunOf('demo'), 'everywhere'); // true is a stored override now
+  assert.equal(globalRunOf('other'), 'nowhere');
+  assert.equal(globalRunOf('third'), 'per-workspace'); // a bad value is ignored
   assert.equal(globalEnabledOf('other'), false);
   process.env.XDG_DATA_HOME = join(tmp, 'data');
 });

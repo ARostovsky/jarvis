@@ -36,7 +36,7 @@ test('the metric collector endpoints answer under /api/', async () => {
   }
   const list = await fetch(base + '/api/metric-collectors');
   assert.equal(list.status, 200);
-  assert.deepEqual(Object.keys(await list.json()).sort(), ['metricCollectors', 'proposals', 'sourcesDir']);
+  assert.deepEqual(Object.keys(await list.json()).sort(), ['limits', 'metricCollectors', 'proposals', 'sourcesDir']);
   assert.equal((await call('POST', '/api/metric-collectors/approve', { name: 'nope', hash: 'x' })).status, 400); // a command: refused by the handler, not by routing
   assert.equal((await call('POST', '/api/metric-collectors/reject', { name: 'nope', hash: 'x' })).status, 400);
 });
@@ -90,6 +90,7 @@ test('PATCH /api/metric-collectors/settings stores the show mode and the flag; a
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', showMode: { m1: 'sometimes' } })).status, 400);
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', showMode: { 'bad id': 'always' } })).status, 400);
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: 'yes' })).status, 400);
+  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: 'per-workspace' })).status, 204); // the tri-state clears the override
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', showMode: { m1: 'always' } }, { ...json, origin: 'http://evil.example' })).status, 403);
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', showMode: { m1: 'always' } }, { origin })).status, 403); // no JSON content type
   assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', showMode: { m1: 'always' } })).status, 204);
@@ -103,19 +104,37 @@ test('PATCH /api/metric-collectors/settings stores the show mode and the flag; a
   assert.ok(Array.isArray(await metrics.json()));
   assert.equal((await fetch(base + '/api/metric-collectors/metrics?name=nope')).status, 404);
 
-  // the flag: stored as false, every row reports it, the gate follows it live, the workspace list is kept
+  // the hist route: 400 a bad name or id, 404 an unknown workspace or collector, [] until the collector ran
+  assert.equal((await fetch(base + `/api/metric-collectors/hist?ws=${ws}&name=demo&id=up`)).status, 200);
+  assert.deepEqual(await (await fetch(base + `/api/metric-collectors/hist?ws=${ws}&name=demo&id=up`)).json(), []);
+  assert.equal((await fetch(base + `/api/metric-collectors/hist?ws=${ws}&name=Bad Name&id=up`)).status, 400);
+  assert.equal((await fetch(base + `/api/metric-collectors/hist?ws=${ws}&name=demo&id=bad id`)).status, 400);
+  assert.equal((await fetch(base + `/api/metric-collectors/hist?ws=${ws}&name=nope&id=up`)).status, 404);
+  assert.equal((await fetch(base + `/api/metric-collectors/hist?ws=nope&name=demo&id=up`)).status, 404);
+  assert.equal((await fetch(base + '/api/metric-collectors/hist?name=demo&id=up')).status, 400);
+
+  // the Runs choice: stored as the tri-state, every row reports it, the gate follows it live, the workspace list is kept
   assert.equal(activeIn('demo', ['demo']), true);
-  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: false })).status, 204);
+  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: false })).status, 204); // Nowhere
   assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { globalEnabled: { demo: false } });
   const rows = async () => (await (await fetch(base + '/api/metric-collectors')).json()).metricCollectors as any[];
   assert.equal((await rows()).find((p) => p.name === 'demo')?.globalEnabled, false);
+  assert.equal((await rows()).find((p) => p.name === 'demo')?.runs, 'nowhere');
   assert.equal((await (await fetch(base + `/api/metric-collectors?ws=${ws}`)).json()).metricCollectors.find((p: any) => p.name === 'demo')?.fail, null);
+  assert.equal((await (await fetch(base + `/api/metric-collectors?ws=${ws}`)).json()).metricCollectors.find((p: any) => p.name === 'demo')?.live, null); // not shown here, so no live view
   assert.equal(activeIn('demo', ['demo']), false); // disabled everywhere, whatever the workspace says
   assert.equal(activeIn('demo'), false);
   assert.deepEqual((await (await fetch(base + '/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).metricCollectors, ['demo']); // unchanged
-  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: true })).status, 204);
+  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: true })).status, 204); // Everywhere: stored, not a removal
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { globalEnabled: { demo: true } });
   assert.equal(activeIn('demo', ['demo']), true);
-  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), {}); // true removes the key
+  assert.equal(activeIn('demo', []), true); // Everywhere wins over a workspace list that allows nothing
+  assert.equal((await rows()).find((p) => p.name === 'demo')?.runs, 'everywhere');
+  assert.equal((await call('PATCH', '/api/metric-collectors/settings', { name: 'demo', globalEnabled: 'per-workspace' })).status, 204);
+  assert.equal(activeIn('demo', ['demo']), true);
+  assert.equal(activeIn('demo', []), false); // back to the workspace list
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), {}); // the override is cleared
+  assert.equal((await rows()).find((p) => p.name === 'demo')?.runs, 'per-workspace');
 });
 
 test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the approval, refuses bad values; polling continues', async () => {
@@ -125,6 +144,7 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
   const raw = { schema: 1, name: 'cfgdemo', description: 'before', command: ['node', 'x.mjs'], pollS: 1, timeoutS: 10, env: { set: { TOKEN: 'a', PLACE: '/tmp' } }, needs: ['vpn'] };
   writeFileSync(file, JSON.stringify(raw, null, 2));
   writeFileSync(join(dir, 'x.mjs'), 'console.log(\'{"schema":1,"metrics":[{"id":"m1","label":"M1","value":1}]}\');\n');
+  writeFileSync(join(dir, 'big.log'), Array.from({ length: 401 }, (_, i) => `line ${i}`).join('\n')); // more lines than the 400 the files endpoint shows
   const row = async () => (await (await fetch(base + '/api/metric-collectors')).json()).metricCollectors.find((p: any) => p.name === 'cfgdemo');
   const approvals = () => JSON.parse(readFileSync(join(tmp, 'data', 'jarvis', 'metric-collector-sources.json'), 'utf8'));
   const noTempLeft = () => readdirSync(dir).every((f) => !f.endsWith('.tmp'));
@@ -135,10 +155,12 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'Bad Name', pollS: 2 })).status, 400);
   const range = await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', pollS: 0 });
   assert.equal(range.status, 400); // below limits.minPollS
-  assert.match(await range.text(), /^metric collector config: pollS is 0\. Allowed: a number of seconds from 1 to \d+\.$/);
+  assert.match(await range.text(), /^metric collector config: Poll every is 0\. Allowed: a number of seconds from 1 to \d+\.$/); // plain words, no raw key
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', pollS: 999999 })).status, 400); // above limits.maxPollS
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', timeoutS: 'soon' })).status, 400);
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', description: 'two\nlines' })).status, 400);
+  assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', label: 5 })).status, 400); // values are text
+  assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', label: 'two\nlines' })).status, 400); // one line
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', env: { NEW: 'x' } })).status, 400); // only existing keys
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', env: { TOKEN: 5 } })).status, 400); // values are text
   assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', pollS: 2 }, { ...json, origin: 'http://evil.example' })).status, 403);
@@ -171,6 +193,27 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
   assert.ok(noTempLeft()); // the write was atomic: no temp file stayed behind
   assert.deepEqual((await (await fetch(base + '/api/metric-collectors/details?name=cfgdemo')).json()).status, 'approved');
 
+  // the display label: a label-only edit rewrites the manifest, the approval is re-pinned and stays; an empty label removes the field
+  assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', label: 'Cfg Demo' })).status, 204);
+  r = await row();
+  assert.deepEqual([r.label, r.status], ['Cfg Demo', 'approved']);
+  assert.equal(r.approvedHash, r.hash);
+  assert.equal(approvals().cfgdemo.sha256, r.hash);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).label, 'Cfg Demo');
+  assert.equal((await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', label: '  ' })).status, 204); // whitespace only: removed
+  r = await row();
+  assert.equal(r.label, undefined);
+  assert.equal('label' in JSON.parse(readFileSync(file, 'utf8')), false);
+  assert.deepEqual([r.status, r.approvedHash === r.hash], ['approved', true]);
+
+  // the files endpoint: a truncated entry says how many lines the file has in all
+  const files: any[] = await (await fetch(base + `/api/metric-collectors/files?name=cfgdemo&hash=${r.hash}`)).json();
+  const big = files.find((f) => f.path === 'big.log');
+  assert.deepEqual([big.truncated, big.totalLines], [true, 401]);
+  const small = files.find((f) => f.path === 'manifest.json');
+  assert.equal(small.truncated, false);
+  assert.equal(small.totalLines, undefined);
+
   // an out-of-band edit marks the collector changed; the config save refuses to re-pin that (it would silently
   // approve the modified files, past the review gate): the user must approve or reject the change first
   writeFileSync(file, JSON.stringify({ ...onDisk, description: 'hand-edited' }, null, 2));
@@ -198,4 +241,18 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
     await new Promise((res) => setTimeout(res, 200));
   }
   assert.ok(metrics.length > 0, 'the collector still polls after the config edits');
+  // the metrics entries carry the newest value next to the descriptors, and the hist route answers [at, value] pairs
+  const m1 = metrics.find((m: any) => m.id === 'm1');
+  assert.equal(m1.value, 1);
+  assert.deepEqual([m1.label, m1.collectorDefault, m1.showMode], ['M1', 'on', 'default']);
+  const histWs = addWorkspace('hist').meta.id;
+  const hist = await (await fetch(base + `/api/metric-collectors/hist?ws=${histWs}&name=cfgdemo&id=m1`)).json();
+  assert.ok(Array.isArray(hist) && hist.every((p: any) => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && typeof p[1] === 'number'), JSON.stringify(hist));
+  assert.ok(hist.length > 0 && hist.at(-1)[1] === 1, 'the newest sample is there, oldest first');
+  // the list row of a workspace carries the compact live block of the collector in it
+  const liveRow = (await (await fetch(base + `/api/metric-collectors?ws=${histWs}`)).json()).metricCollectors.find((p: any) => p.name === 'cfgdemo');
+  assert.deepEqual([liveRow.live?.state, liveRow.live?.script, typeof liveRow.live?.at], ['ok', 'x.mjs', 'number']);
+  assert.equal(liveRow.live?.err, undefined);
+  assert.equal(liveRow.live?.failAt, undefined);
+  assert.equal(liveRow.live?.restored, undefined);
 });

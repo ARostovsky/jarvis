@@ -24,14 +24,10 @@ function sumChips(parts, kind) {
     el.onclick = (ev) => { ev.stopPropagation(); act(); };
     el.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); act(); } };
   };
-<<<<<<< /tmp/xm.ours
-  const chips = ordered.map((p) => { const c = h('span', `chip ${p.sev}`, text(p)); if (p.act) asBtn(c, p.act); return c; });
-=======
   // The chip text sits in its own span, so a tight head can shrink the chip and ellipsize the text
   // instead of cutting it mid-glyph at the toggle's edge (the full text stays in the title).
   const ct = (t) => h('span', '', t);
   const chips = ordered.map((p) => { const c = h('span', `chip ${p.sev}`, ct(text(p))); if (p.act) asBtn(c, p.act); if (p.title) c.title = p.title; return c; });
->>>>>>> /tmp/xm.theirs
   let row;
   if (kind?.sumFit) {
     row = chips; // every chip renders; fitSum folds the tail into "+N" once the row is placed and its width measurable

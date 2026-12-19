@@ -1,10 +1,10 @@
 // The Metric collectors dialog as a master-detail, in the global scope (gear menu) and the workspace scope (tab menu):
 // list rows with state chips, the sublists per C9 and C10, the detail pane with facts and the code viewer, the failure
-// box of a failed collector, the show mode segments (C12), the dirty guard and the proposals. Mirrors
-// e2e/runners/runners-dialog.spec.ts.
+// box of a failed collector, the live strip of the fixed head, the Show mode override list (eye + effective-state
+// label), the dirty guard and the proposals. Mirrors e2e/runners/runners-dialog.spec.ts.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, panelsOf, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -48,22 +48,95 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   const r = row(page, src.name);
   await expect(r.locator('.chip')).toHaveText('Not approved');
   await expect(r.locator('.md-sub')).toContainText('Deterministic test metric collector');
+  // C13: a not approved collector never runs anywhere, so the global scope groups it apart from Running
+  const gcap = (g: string) => page.locator(`#collectors .md-list .md-cap[data-group="${g}"]`);
+  await expect(gcap('running').locator('.chip.n')).toHaveText('0');
+  await expect(gcap('na').locator('.chip.n')).toHaveText('1');
+  await rowBelow(page, src.name, 'Not approved');
   await r.click();
   const ap = detail(page).getByRole('button', { name: 'Approve' });
   await expect(ap).toBeVisible();
   await expect(ap).toBeDisabled(); // the files load with the row, Approve waits for them
-  for (const f of ['Metrics', 'Approved', 'Approval hash', 'Command']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
-  await expect(detail(page).getByLabel('Poll every')).toBeVisible(); // the manifest fields are inputs now, not facts
-  await expect(detail(page).getByLabel('Timeout')).toBeVisible();
-  await expect(detail(page).getByRole('tab', { name: 'Settings' })).toBeVisible();
-  await expect(detail(page).getByRole('tab', { name: 'Show mode' })).toBeVisible();
+  await expect(detail(page).locator('.rd-apwhy')).toHaveText('Loading files…'); // the reason sits next to the button (Q4)
+  await expect(detail(page).locator('.coll-name')).toHaveText(src.name); // the fixed pane head
+  await expect(detail(page).locator('.dtabs')).toHaveCount(0); // a not-approved collector flips to the code-first review: no tab row
+  await expect(detail(page).locator('.coll-facts')).toContainText('Poll every'); // the compact facts line of the review
   slowFiles = false;
-  await expect(ap).toBeEnabled(); // the files load with the row
+  // the opened-files rule (Q4): the load shows one file, Approve waits for the other one and says so next to it
+  await expect(detail(page).locator('.code .code-tab').first()).toBeVisible();
+  await expect(ap).toBeDisabled();
+  await expect(detail(page).locator('.rd-apwhy')).toHaveText('Both files opened (1 of 2)');
+  await expect(detail(page).locator('.code-tab.seen')).toHaveCount(1); // the green viewed dot of the shown file
+  await detail(page).locator('.code-tab[aria-selected="false"]').first().click();
+  await expect(detail(page).locator('.code-tab.seen')).toHaveCount(2);
+  await expect(detail(page).locator('.rd-apwhy')).toHaveText('Both files opened');
+  await expect(ap).toBeEnabled();
   await ap.click();
   await expect(page.locator('#note')).toHaveText(`Approved ${src.name}`);
-  await expect(r.locator('.chip')).toHaveText('Approved');
+  await expect(r.locator('.chip')).toHaveCount(0); // Q6: an approved healthy row carries no chip
+  await expect(gcap('na').locator('.chip.n')).toHaveText('0'); // the approval moved the row under Running
+  await expect(gcap('running').locator('.chip.n')).toHaveText('1');
+  await rowBelow(page, src.name, 'Running');
   await expect(page.locator('dialog[open]')).toHaveCount(1); // no second dialog anywhere
   await expect.poll(async () => (await info(page, src.name))?.status).toBe('approved');
+
+  // the approved detail: the four peer tabs and the three zones of the Overview tab
+  for (const t of ['Overview', 'Manifests', 'Show Mode', 'Code']) await expect(detail(page).getByRole('tab', { name: t })).toBeVisible();
+  await expect(detail(page).locator('.coll-znote', { hasText: 'machine settings, not in manifest.json' })).toHaveCount(1);
+  await expect(detail(page).locator('.coll-znote', { hasText: 'saved into manifest.json' })).toHaveCount(2);
+  // the About zone: the description as read-mostly text, the command, the approval audit line
+  await expect(detail(page).locator('.coll-desc')).toHaveText('Deterministic test metric collector');
+  await expect(detail(page).getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(detail(page).locator('.coll-kv-l')).toHaveText('Command');
+  await expect(detail(page).locator('.coll-audit')).toContainText('approved');
+  // the Runs control of the scope zone: Per workspace is the normal state
+  await expect(detail(page).locator('.runs-seg .runs-b[data-val="perws"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(detail(page).locator('.runs-hint')).toHaveText('Per workspace: each workspace decides with its own Enabled setting.');
+  await expect(detail(page).getByLabel('Poll every')).toBeVisible(); // the manifest fields are inputs in the Run settings zone
+  await expect(detail(page).getByLabel('Timeout')).toBeVisible();
+  // the Manifests tab: the read-only manifest.json in the viewer chrome, its keys dimmed
+  await detail(page).getByRole('tab', { name: 'Manifests' }).click();
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible();
+  await expect(detail(page).locator('.code .code-key', { hasText: '"pollS"' })).toBeVisible();
+  await expect(detail(page).getByRole('button', { name: 'Approve' })).toHaveCount(0);
+});
+
+test('the code viewer: the wrap toggle, the green viewed dots, the amber totals notice of a truncated file', async ({ page }) => {
+  const src = fakeMetricCollector();
+  // one file past the 400-line cap, with one unbreakable wide line
+  writeFileSync(join(src.dir, 'long.ts'), `const wide = '${'x'.repeat(400)}';\n${Array.from({ length: 449 }, (_, i) => `// line ${i} of the long file`).join('\n')}`);
+  await openGlobal(page);
+  await row(page, src.name).click();
+  const d = detail(page);
+  await expect(d.locator('.code .code-tab').first()).toBeVisible();
+  // the viewer fills the pane's remaining height (no nested double scroll): the code is the only scroller
+  await expect.poll(async () => {
+    const code = await d.locator('.coll-body.code-host > .code').boundingBox(), pane = await d.boundingBox();
+    return code && pane ? code.height - (pane.height - 220) : NaN;
+  }).toBeGreaterThan(0);
+  const pre = d.locator('.code-pre');
+  // Wrap is on by default: the wide line folds, the viewer never scrolls sideways (Q4)
+  const wrap = d.locator('.code-wrap');
+  await expect(wrap).toBeVisible();
+  await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+  await expect(pre).toHaveCSS('white-space', 'pre-wrap');
+  await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  // Wrap off: the same line scrolls sideways again, the choice survives the rebuilds of the pane
+  await wrap.click();
+  await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+  await expect(pre).toHaveCSS('white-space', 'pre');
+  await expect.poll(() => pre.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeGreaterThan(0);
+  await d.locator('.code-tab', { hasText: 'long.ts' }).click();
+  await expect(wrap).toHaveAttribute('aria-pressed', 'false'); // kept through the tab switch
+  // the amber totals notice of the truncated file, with the exact counts of the M1 payload
+  const trunc = d.locator('.code-trunc');
+  await expect(trunc).toBeVisible();
+  await expect(trunc).toHaveText('Showing 400 of 450 lines. The last 50 lines of this file are not shown.');
+  await expect(trunc).toHaveCSS('color', 'rgb(240, 180, 90)'); // var(--warn), amber
+  await d.locator('.code-tab', { hasText: 'manifest.json' }).click();
+  await expect(trunc).toBeHidden(); // a full file shows no notice
+  // the green viewed dot of every opened file (Q4), kept across the rebuilds
+  await expect(d.locator('.code-tab.seen')).toHaveCount(3);
 });
 
 test('a proposal shows in the dialog, Approve installs it and the arbiter is told', async ({ page }) => {
@@ -78,12 +151,14 @@ test('a proposal shows in the dialog, Approve installs it and the arbiter is tol
   await r.click();
   const ap = detail(page).getByRole('button', { name: 'Approve' });
   await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible(); // the files must be on screen before Approve works
+  await expect(ap).toBeDisabled(); // one file shows with the load, the other one waits for its click
+  await detail(page).locator('.code-tab[aria-selected="false"]').first().click();
   await expect(ap).toBeEnabled();
   await ap.click();
   await expect(page.locator('#note')).toHaveText(`Approved ${draft.name}`);
   await expect.poll(async () => (await info(page, draft.name))?.status).toBe('approved');
   await expect.poll(() => decided(ws, `[metric collectors] The user approved metric collector ${draft.name}`)).toBe(true);
-  await expect(row(page, draft.name).locator('.chip')).toHaveText('Approved');
+  await expect(row(page, draft.name).locator('.chip')).toHaveCount(0); // Q6: approval removes the chip
 });
 
 test('Reject sends the reason to the arbiter and installs nothing', async ({ page }) => {
@@ -118,31 +193,103 @@ test('workspace scope: the Enabled switch, the Not running here sublist and the 
   await open(page, name);
   await openWs(page, ws);
 
-  // the unapproved row: grey chip under "Not running here", the switch refuses with the hint (C9, M5)
+  // the unapproved row: grey chip under "Not running here"; the pane flips to the code-first review, no zone switch
   await expect(row(page, c.name).locator('.chip')).toHaveText('Not approved');
   await expect(row(page, c.name).locator('.chip')).toHaveCSS('color', 'rgb(143, 165, 182)'); // var(--dis-sub), no amber
   await rowBelow(page, c.name, 'Not running here');
+  // Q6: the group headers are always present, each with its count chip
+  const gcap = (g: string) => page.locator(`#collectors .md-list .md-cap[data-group="${g}"]`);
+  await expect(gcap('running')).toHaveText(/Running here2?/); // header plus its count
+  await expect(gcap('running').locator('.chip.n')).toHaveText('2');
+  await expect(gcap('down').locator('.chip.n')).toHaveText('1');
   await row(page, c.name).click();
-  await expect(detail(page).locator('[role=switch]')).toBeDisabled();
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Approve it first');
+  await expect(detail(page).locator('[role=switch]')).toHaveCount(0);
+  await expect(detail(page).getByRole('button', { name: 'Approve' })).toBeVisible();
+  // Q6: the selected row never dims: a selected grey row reads like a normal one
+  const selName = await row(page, c.name).locator('.md-name').evaluate((e) => getComputedStyle(e).color);
+  const plainName = await row(page, a.name).locator('.md-name').evaluate((e) => getComputedStyle(e).color);
+  expect(selName).toBe(plainName);
 
   // the approved row: the switch is on, a change fills the row and counts in the footer, and moves only after SAVE
   await row(page, a.name).click();
   const sw = detail(page).locator('[role=switch]');
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   await expect(detail(page).locator('.sw-hint')).toContainText(`Runs in ${name} only`);
+  // the clean footer: SAVE is a disabled ghost button, no save line, no env note (Q10)
+  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' });
+  await expect(save).toBeDisabled();
+  await expect(save).not.toHaveClass(/pri/);
+  await expect(page.locator('#collectors .dlg-saveline')).toHaveCount(0);
+  await expect(page.locator('#collectors .dlg-envnote')).toHaveCount(0);
   await sw.click();
   await expect(row(page, a.name)).toHaveClass(/chg/);
   await expect(page.locator('#collectors .dlg-foot .dlg-count')).toHaveText('1 unsaved change');
+  await expect(detail(page).locator('.sw-row')).toHaveClass(/chg/); // the amber dot of the edited field row
+  await expect(page.locator('#collectors .dlg-saveline')).toHaveCount(0); // a machine setting does not touch manifest.json
   await rowAbove(page, a.name, 'Not running here'); // still in the upper list
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await save.click();
   await expect(page.locator('#collectors')).not.toBeVisible(); // the save closes the dialog
   expect((await wsSummary(page, ws)).metricCollectors).toEqual([b.name]);
   await openWs(page, ws);
   await rowBelow(page, a.name, 'Not running here'); // C9: it moves after the save
 });
 
-test('a failed collector: grey row and chip under "Not running here", the failure box in the detail pane', async ({ page }) => {
+test('the live strip of the fixed head: healthy, failed, stale, never polled, and the global scope reads a workspace', async ({ page }) => {
+  const src = fakeMetricCollector();
+  const { ws } = await metricsWorkspace(page, src);
+  const other = fakeMetricCollector(); // approved, but not enabled in this workspace: never polled here
+  await other.approve(page);
+  await src.set([{ id: 'up', label: 'Up', value: 7, unit: 'x' }]);
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Up' })).toBeVisible(); // a good poll with the value: the strip can be healthy
+
+  // healthy: green verdict chip, the age of the last poll with its full-timestamp tooltip, the headline value, the sparkline
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  const strip = detail(page).locator('.coll-live');
+  await expect(strip.locator('.coll-verdict')).toHaveText('healthy');
+  await expect(strip.locator('.coll-verdict')).toHaveClass(/chip ok/);
+  const lp = strip.locator('.coll-lastpoll');
+  await expect(lp).toHaveText(/^(just now|1 min ago)$/);
+  await expect(lp).toHaveAttribute('data-at', /^\d+$/);
+  await expect(lp).toHaveAttribute('title', /\d/); // the full timestamp in the tooltip
+  await expect(strip.locator('.coll-value')).toHaveText('7 x'); // the first shown numeric metric
+  await expect(strip.locator('.coll-spark svg')).toBeVisible({ timeout: 15_000 }); // after the hist fetch
+  await expect(strip.locator('.coll-verdict')).toHaveText('healthy'); // the fetch-triggered rebuilds keep the strip
+
+  // failed: red verdict chip, the error text in its tooltip
+  await src.mode('exit');
+  await expect.poll(async () => {
+    await page.evaluate(() => (window as any).loadMetricCollectors());
+    return detail(page).locator('.coll-verdict').textContent() ?? '';
+  }).toBe('failed');
+  await expect(detail(page).locator('.coll-verdict')).toHaveClass(/chip crit/);
+  await expect(detail(page).locator('.coll-verdict')).toHaveAttribute('title', /backend refused the request/);
+
+  // never polled: a collector that does not run in this workspace
+  await row(page, other.name).click();
+  await expect(detail(page).locator('.coll-verdict')).toHaveText('never polled');
+  await expect(detail(page).locator('.coll-lastpoll')).toHaveCount(0);
+
+  // stale: the manifest breaks after approval, so the poll cannot run at all
+  writeFileSync(join(src.dir, 'manifest.json'), '{ broken');
+  await row(page, src.name).click();
+  await expect.poll(async () => {
+    await page.evaluate(() => (window as any).loadMetricCollectors());
+    return detail(page).locator('.coll-verdict').textContent() ?? '';
+  }).toBe('stale');
+  await expect(detail(page).locator('.coll-verdict')).toHaveClass(/chip warn/);
+
+  // the global scope: the strip reads the first workspace that runs the collector
+  await page.locator('#collectors .dlg-x').click();
+  await openGlobal(page);
+  await row(page, src.name).click();
+  await expect.poll(async () => {
+    await page.evaluate(() => (window as any).loadMetricCollectors());
+    return detail(page).locator('.coll-verdict').textContent() ?? '';
+  }, { timeout: 20_000 }).toMatch(/^(healthy|stale|failed)$/); // the global list carries no live block: the strip fetched a workspace's list itself
+});
+
+test('a failed but enabled collector: its own Failing group, the grey row with the Failed chip, the failure box in the detail pane', async ({ page }) => {
   const src = fakeMetricCollector();
   const { ws } = await metricsWorkspace(page, src);
   await src.set([{ id: 'up', label: 'Up', value: 1 }]);
@@ -154,7 +301,11 @@ test('a failed collector: grey row and chip under "Not running here", the failur
     await page.evaluate(() => (window as any).loadMetricCollectors());
     return r.locator('.chip', { hasText: 'Failed' }).count();
   }).toBeGreaterThan(0);
-  await rowBelow(page, src.name, 'Not running here');
+  // fix-regardless 5: an enabled but failing collector never sits in Not running here, it has its own group
+  await rowBelow(page, src.name, 'Failing');
+  const gcap = (g: string) => page.locator(`#collectors .md-list .md-cap[data-group="${g}"]`);
+  await expect(gcap('failing').locator('.chip.n')).toHaveText('1');
+  await expect(gcap('down').locator('.chip.n')).toHaveText('0');
   await expect(r.locator('.chip', { hasText: 'Failed' })).toHaveCSS('color', 'rgb(143, 165, 182)'); // grey in a grey row (C9)
   await expect(r.locator('.md-sub')).toHaveText(/^Last poll failed: fake metric collector: backend refused the request/);
   await expect(r.locator('.md-sub')).toHaveCSS('color', 'rgb(143, 165, 182)');
@@ -166,70 +317,151 @@ test('a failed collector: grey row and chip under "Not running here", the failur
   await expect(box.locator('.fail-err')).toHaveCSS('color', 'rgb(255, 157, 157)'); // var(--fail-text)
 });
 
-test('Disabled everywhere: the global switch stores the flag, the workspace keeps its own value (C10)', async ({ page }) => {
+test('Runs: the three states store the tri-state; the per-workspace switch is held under Nowhere and Everywhere', async ({ page }) => {
   const src = fakeMetricCollector();
   const { ws } = await metricsWorkspace(page, src); // approved, and its workspace enables it
   await openGlobal(page);
   await row(page, src.name).click();
-  const sw = detail(page).locator('[role=switch]');
-  await expect(sw).toHaveAttribute('aria-checked', 'false'); // off: each workspace decides
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Off: each workspace decides with its own Enabled setting.');
-  await sw.click();
-  await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  const seg = (val: string) => detail(page).locator(`.runs-seg .runs-b[data-val="${val}"]`);
+  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' });
+
+  // the normal state: Per workspace, each workspace decides with its own Enabled setting
+  await expect(seg('perws')).toHaveAttribute('aria-checked', 'true');
+  await expect(detail(page).locator('.runs-hint')).toHaveText('Per workspace: each workspace decides with its own Enabled setting.');
+
+  // Nowhere replaces the old "Disabled everywhere" switch: one click, one save, the flag is stored
+  await seg('nowhere').click();
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await expect(detail(page).locator('.runs-hint')).toHaveText('Nowhere: no workspace runs it. The workspace settings are kept and take effect again when Runs changes.');
+  await save.click();
   await expect(page.locator('#collectors')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await info(page, src.name))?.globalEnabled).toBe(false);
   await openGlobal(page);
   await expect(row(page, src.name).locator('.md-sub')).toHaveText(/^Disabled everywhere/);
   await rowBelow(page, src.name, 'Disabled everywhere');
+  await row(page, src.name).click();
+  await expect(seg('nowhere')).toHaveAttribute('aria-checked', 'true');
 
-  // the workspace that enables it keeps its list and shows the row as not running here, the switch is held (C10)
+  // the workspace that enables it keeps its list and shows the row as not running here, the switch is held and says why
   expect((await wsSummary(page, ws)).metricCollectors).toEqual([src.name]);
   await openWs(page, ws);
   await rowBelow(page, src.name, 'Not running here');
   await row(page, src.name).click();
   await expect(detail(page).locator('[role=switch]')).toBeDisabled();
   await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true'); // the stored value is kept
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Disabled everywhere. Turn it off in Metric collectors (gear menu) to use this setting.');
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.');
   await page.locator('#collectors .dlg-x').click();
 
-  // back on: the workspace value takes effect again
+  // Everywhere: set through the settings route, the workspace switch is held with its own wording
+  expect((await patch(page, '/api/metric-collectors/settings', { name: src.name, globalEnabled: true })).ok()).toBe(true);
+  await expect.poll(async () => (await info(page, src.name))?.runs).toBe('everywhere');
   await openGlobal(page);
   await row(page, src.name).click();
-  await detail(page).locator('[role=switch]').click();
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('#collectors')).not.toBeVisible();
-  await expect.poll(async () => (await info(page, src.name))?.globalEnabled).toBe(true);
+  await expect(seg('everywhere')).toHaveAttribute('aria-checked', 'true');
+  await expect(detail(page).locator('.runs-hint')).toContainText('Everywhere: runs in every workspace');
+  await seg('perws').click(); // one click back to the normal state is an unsaved edit again
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await expect(detail(page).locator('.runs-row')).toHaveClass(/chg/); // the amber dot of the edited Runs row
+  await page.locator('#collectors .dlg-x').click(); // the guard holds the dirty dialog
+  await expect(page.locator('#collectors .dlg-dirty-t')).toHaveText('Unsaved changes in Runs.');
+  await expect(page.locator('#collectors .dlg-dim')).toBeVisible(); // the body dims under the guard
+  await expect(page.locator('#collectors .dlg-foot.guard')).toBeVisible(); // the bar itself stays amber and active
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Discard' }).click();
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  await expect(detail(page).locator('[role=switch]')).toBeDisabled();
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.');
+
+  // back to Per workspace: the workspace value takes effect again, the list untouched all along
+  expect((await patch(page, '/api/metric-collectors/settings', { name: src.name, globalEnabled: 'per-workspace' })).ok()).toBe(true);
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  await expect(detail(page).locator('[role=switch]')).toBeEnabled();
   expect((await wsSummary(page, ws)).metricCollectors).toEqual([src.name]); // untouched all along
 });
 
-test('the show mode: Always shown saves through the footer and beats the hidden override of metrics-ui.json (C12)', async ({ page }) => {
+test('the show mode override model: eye + labels, amber overrides, search, groups, Reset all, persistence (Q2)', async ({ page }) => {
   const src = fakeMetricCollector();
-  const { ws, wsName } = await metricsWorkspace(page, src);
-  await src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'hid', label: 'Hid', value: 2, default: false }]);
+  const { ws } = await metricsWorkspace(page, src);
+  await src.set([
+    { id: 'up', label: 'Up', value: 1 },
+    { id: 'hid', label: 'Hid', value: 2, default: false },
+    { id: 'gpu', label: 'Gpu load', value: 3, group: 'Hardware', hint: 'how busy the gpu is' },
+  ]);
   await expect(page.locator('.ms .mt', { hasText: 'Up' })).toBeVisible();
-  const ui = await (await page.request.get(`/api/metric-collectors/ui?ws=${ws}`)).json();
-  expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, over: { ...ui.over, [`${src.name}/up`]: false } } })).ok()).toBe(true); // hidden in metrics-ui.json
-  await open(page, wsName); // reload the panel with the hidden override
-  await expect(page.locator('.ms')).toBeVisible();
-  await expect(page.locator('.ms .mt', { hasText: 'Up' })).toHaveCount(0);
   await expect(page.locator('.ms .mt', { hasText: 'Hid' })).toHaveCount(0); // off by default
 
   await openWs(page, ws);
   await row(page, src.name).click();
-  await detail(page).getByRole('tab', { name: 'Show mode' }).click();
-  const upRow = detail(page).locator('.sm-row', { hasText: 'Up' });
-  await expect(upRow).toBeVisible();
-  await expect(upRow.getByRole('radio', { name: 'Default', exact: true })).toHaveAttribute('aria-checked', 'true');
-  await expect(upRow.getByRole('radio', { name: 'Default', exact: true })).toHaveAttribute('title', 'Follows the collector: on');
-  await expect(detail(page).locator('.sm-row', { hasText: 'Hid' }).getByRole('radio', { name: 'Default', exact: true })).toHaveAttribute('title', 'Follows the collector: off');
-  await upRow.getByRole('radio', { name: 'Always shown' }).click();
+  await detail(page).getByRole('tab', { name: 'Show Mode' }).click();
+  const d = detail(page);
+  const upRow = d.locator('.sm-row[data-metric="up"]');
+  const hidRow = d.locator('.sm-row[data-metric="hid"]');
+  const gpuRow = d.locator('.sm-row[data-metric="gpu"]');
+  await expect(d.locator('.sm-row')).toHaveCount(3);
+  // the eye glyph sits in its own row: base.css makes every bare svg the fixed full-window canvas, the
+  // static reset keeps the icon at its button instead of the viewport corner
+  await expect(upRow.locator('.sm-eye svg')).toHaveCSS('position', 'static');
+  const eye = (await upRow.locator('.sm-eye').boundingBox())!, eyeSvg = (await upRow.locator('.sm-eye svg').boundingBox())!;
+  expect(eyeSvg!.x).toBeGreaterThanOrEqual(eye.x);
+  expect(eyeSvg!.x).toBeLessThanOrEqual(eye.x + eye.width);
+  // the label states the effective state; untouched rows are quiet, with the live value next to the name
+  await expect(upRow.locator('.sm-state')).toHaveText('Default: shown');
+  await expect(hidRow.locator('.sm-state')).toHaveText('Default: hidden');
+  await expect(upRow).not.toHaveClass(/ovr/);
+  await expect(upRow.locator('.sm-val')).toHaveText('1');
+  // the group header folds and unfolds its rows
+  const grp = d.locator('.sm-grp', { hasText: 'Hardware' });
+  await expect(grp).toBeVisible();
+  await grp.click();
+  await expect(gpuRow).toBeHidden();
+  await grp.click();
+  await expect(gpuRow).toBeVisible();
+  // the one-line explanation expands on click
+  const gpuDesc = gpuRow.locator('.sm-desc');
+  await expect(gpuDesc).toHaveText('how busy the gpu is');
+  await gpuDesc.click();
+  await expect(gpuDesc).toHaveClass(/open/);
+
+  // the eye on a default-hidden row forces it Shown: an amber override, dirty through the footer
+  await hidRow.locator('.sm-eye').click();
+  await expect(hidRow.locator('.sm-state')).toHaveText('Shown');
+  await expect(hidRow).toHaveClass(/ovr/);
+  await expect(hidRow).toHaveClass(/chg/); // the amber dot of the edited Show mode row
+  await expect(d.locator('.sm-sum')).toHaveText('1 override');
+  await expect(d.locator('.sm-reset')).toBeVisible();
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  // the search filters the rows by metric name and unfolds folded groups
+  await d.locator('.sm-search').fill('gpu');
+  await expect(upRow).toBeHidden();
+  await expect(gpuRow).toBeVisible();
+  await d.locator('.sm-search').fill('zzz');
+  await expect(d.locator('.sm-none')).toBeVisible();
+  await d.locator('.sm-search').fill('');
+  await expect(upRow).toBeVisible();
+
   await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   const metrics = await (await page.request.get(`/api/metric-collectors/metrics?name=${src.name}`)).json();
-  expect(metrics.find((m: any) => m.id === 'up')?.showMode).toBe('always');
-  await expect(page.locator('.ms .mt', { hasText: 'Up' })).toBeVisible(); // always wins over the hidden override
+  expect(metrics.find((m: any) => m.id === 'hid')?.showMode).toBe('always');
+  await expect(page.locator('.ms .mt', { hasText: 'Hid' })).toBeVisible(); // the forced override beats the default
+
+  // the saved override reads amber but clean; Reset all returns it to the manifest default through the same Save
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  await detail(page).getByRole('tab', { name: 'Show Mode' }).click();
+  const hid2 = page.locator('.sm-row[data-metric="hid"]');
+  await expect(hid2.locator('.sm-state')).toHaveText('Shown');
+  await expect(hid2).toHaveClass(/ovr/);
+  await expect(hid2).not.toHaveClass(/chg/);
+  await detail(page).locator('.sm-reset').click();
+  await expect(hid2.locator('.sm-state')).toHaveText('Default: hidden');
+  await expect(hid2).not.toHaveClass(/ovr/);
+  await expect(hid2).toHaveClass(/chg/); // the pending reset rides the same Save
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  const metrics2 = await (await page.request.get(`/api/metric-collectors/metrics?name=${src.name}`)).json();
+  expect(metrics2.find((m: any) => m.id === 'hid')?.showMode).toBe('default');
 });
 
 test('the manifest config fields render from manifest.json; SAVE writes the file, re-pins the approval, polling continues', async ({ page }) => {
@@ -246,30 +478,57 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await row(page, src.name).click();
   const d = detail(page);
 
-  // the fields render from the real manifest; the read-only facts sit under them
-  const desc = d.getByLabel('Description');
-  await expect(desc).toHaveValue('Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json');
+  // the fields render from the real manifest; the About zone carries the read-only facts
+  await expect(d.locator('.coll-desc')).toHaveText('Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json');
   await expect(d.getByLabel('Poll every')).toHaveValue('1');
+  await expect(d.getByLabel('Poll every')).toHaveAttribute('min', '1'); // the client-side minimum is 1, not 0
   await expect(d.getByLabel('Timeout')).toHaveValue('5');
   await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveValue(src.data);
   await expect(d.getByLabel('env EXTRA', { exact: true })).toHaveValue('one');
-  await expect(d.locator('.fact-v', { hasText: 'node fake.ts' })).toBeVisible(); // command + args joined
-  await expect(d.locator('.fact-l', { hasText: 'Needs' })).toBeVisible();
-  await expect(d.locator('.fact-v', { hasText: 'vpn' })).toBeVisible();
+  await expect(d.getByRole('button', { name: 'Copy EXTRA', exact: true })).toBeVisible(); // every env row carries its Copy button
+  await expect(d.locator('.coll-kv-v')).toHaveText('node fake.ts'); // command + args joined
+  const needs = d.locator('.coll-note');
+  await expect(needs.locator('summary')).toHaveText('Needs (1)'); // the needs note stays collapsed until opened
+  await needs.locator('summary').click();
+  await expect(needs.locator('.coll-note-b')).toHaveText('vpn');
+  await expect(d.locator('.coll-audit')).toContainText('approved');
 
-  // a value the server refuses shows inline, the dialog stays open and keeps the edits
+  // an invalid value: the plain-word rule under the field, no server round trip, SAVE stays off
+  const nums = d.locator('.cfg-nums');
+  const h0 = (await nums.boundingBox())!.height;
+  const t0 = (await d.getByLabel('Timeout').boundingBox())!.x; // the dot of the edited field must not push this column
+  const nm0 = (await row(page, src.name).locator('.md-name').boundingBox())!.x; // nor the sidebar name
   await d.getByLabel('Poll every').fill('0');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
-  await expect(d.locator('.cfg-err')).toContainText('pollS is 0. Allowed: a number of seconds from');
-  await expect(page.locator('#collectors')).toBeVisible();
+  await expect(d.locator('.f-msg.err').first()).toHaveText('Poll every must be a number of seconds from 1 to 3600.');
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect((await nums.boundingBox())!.height).toBe(h0); // the message takes its reserved lines, no layout jump
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change'); // the invalid value is still an edit
+  await expect(d.locator('.cfg-f.chg')).toHaveCount(1); // the amber dot of the edited number field
+  expect((await d.getByLabel('Timeout').boundingBox())!.x).toBe(t0); // the dot's slot is reserved: no reflow (Q10)
+  expect((await row(page, src.name).locator('.md-name').boundingBox())!.x).toBe(nm0);
 
   // the good save: description, pollS and the env value reach manifest.json on disk
   await d.getByLabel('Poll every').fill('2');
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toBeEnabled();
+  // the S1 save line under the counter, and no env note while no env value changed
+  await expect(page.locator('#collectors .dlg-saveline')).toHaveText('Saving rewrites manifest.json and keeps the collector approved. Code files are not touched.');
+  await expect(page.locator('#collectors .dlg-envnote')).toHaveCount(0);
+  await d.getByRole('button', { name: 'Edit', exact: true }).click(); // the description is read-mostly text until Edit
+  const desc = d.getByLabel('Description');
+  await expect(desc).toHaveValue('Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json');
   await desc.fill('Edited in the dialog');
+  await d.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(d.locator('.coll-desc')).toHaveText('Edited in the dialog'); // the read view shows the unsaved edit
+  const envX = (await d.getByLabel('env EXTRA', { exact: true }).boundingBox())!.x;
   await d.getByLabel('env EXTRA', { exact: true }).fill('two');
+  // the Q8-A amber note next to Save says what the script will read, and the collector stays approved
+  await expect(page.locator('#collectors .dlg-envnote')).toHaveText('EXTRA is changing: the script will read the new value. The collector stays approved.');
+  await expect(d.locator('.coll-desc-row')).toHaveClass(/chg/); // the dot of the edited description
+  await expect(d.locator('.sbox.chg')).toHaveCount(1); // the dot of the edited env row
+  expect((await d.getByLabel('env EXTRA', { exact: true }).boundingBox())!.x).toBe(envX); // its slot is reserved too
   await d.getByLabel('env EXTRA2', { exact: true }).fill('three'); // a second env edit must not drop the first one
   await d.getByLabel('env EXTRA2', { exact: true }).fill('one'); // a reverted env key leaves the edit, the other keys stay
-  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('3 unsaved changes'); // Description, Poll every and EXTRA
   await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   const onDisk = JSON.parse(readFileSync(file, 'utf8'));
@@ -288,18 +547,77 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await expect.poll(() => metricCard(page, src.name).textContent()).toContain('7');
 });
 
-test('Escape on a dirty dialog asks once; Discard closes and saves nothing', async ({ page }) => {
+test('the display label: the list row, the head and the panel card show it, SAVE edits it and keeps the approval', async ({ page }) => {
+  const src = fakeMetricCollector({ label: 'Disk usage' });
+  const file = join(src.dir, 'manifest.json');
+  const { ws } = await metricsWorkspace(page, src);
+  await src.set([{ id: 'up', label: 'Up', value: 1 }]);
+  await openWs(page, ws);
+
+  // the label replaces the name everywhere; the raw name stays in the tooltips
+  const r = row(page, src.name);
+  await expect(r.locator('.md-name')).toHaveText('Disk usage');
+  await expect(r.locator('.md-sub')).toHaveAttribute('title', `${src.name}\nDeterministic test metric collector: prints FAKE_METRICS_DIR/out.json`);
+  await r.click();
+  const d = detail(page);
+  await expect(d.locator('.coll-name')).toHaveText('Disk usage');
+  await expect(d.locator('.coll-name')).toHaveAttribute('title', src.name);
+  await expect(d.locator('.sm-cname')).toHaveCount(0); // the Show mode tab is one tab away
+  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText('Disk usage');
+  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveAttribute('title', `${src.name} · fake.ts`);
+
+  // the About zone field renders the manifest value; an edit rides the same SAVE as the other manifest fields
+  const lb = d.getByLabel('Label');
+  await expect(lb).toHaveValue('Disk usage');
+  await lb.fill('Disk space');
+  await expect(d.locator('[data-field="label"]')).toHaveClass(/chg/); // the amber dot of the edited field
+  await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#collectors')).not.toBeVisible();
+  expect(JSON.parse(readFileSync(file, 'utf8')).label).toBe('Disk space');
+  const p = await info(page, src.name);
+  expect(p.status, p.error).toBe('approved'); // a label-only edit re-pins the approval, it does not lose it
+  expect(p.approvedHash).toBe(p.hash);
+
+  // the new label reaches the panel data (what the Workspace setup Metrics tab shows) and the card
+  await expect.poll(async () => (await panelsOf(page, ws)).find((x: any) => x.panelId === 'metrics')?.data?.sources?.find((s: any) => s.name === src.name)?.label).toBe('Disk space');
+  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText('Disk space');
+
+  // an empty label removes the field: the UI shows the name again
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  await detail(page).getByLabel('Label').fill('');
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#collectors')).not.toBeVisible();
+  expect('label' in JSON.parse(readFileSync(file, 'utf8'))).toBe(false);
+  await openWs(page, ws);
+  await expect(row(page, src.name).locator('.md-name')).toHaveText(src.name);
+  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText(src.name);
+});
+
+test('Escape and Cancel on a dirty dialog ask once; Discard closes and saves nothing', async ({ page }) => {
   const src = fakeMetricCollector();
   const { ws } = await metricsWorkspace(page, src);
   await openWs(page, ws);
   await row(page, src.name).click();
   await detail(page).locator('[role=switch]').click();
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
+  const foot = page.locator('#collectors .dlg-foot');
+  // Cancel holds a dirty dialog too: the guard bar names the edited field, the body dims under it
+  await foot.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#collectors')).toBeVisible();
+  await expect(page.locator('#collectors .dlg-dirty-t')).toHaveText('Unsaved changes in Enabled in this workspace.');
+  await expect(page.locator('#collectors .dlg-dirty-n')).toContainText('1 change will be lost if you close now');
+  await expect(page.locator('#collectors .dlg-dim')).toBeVisible();
+  await expect(foot.getByRole('button', { name: 'Discard' })).toBeVisible();
+  await expect(foot.getByRole('button', { name: 'Discard' })).toHaveClass(/warn/); // the red outline
+  await foot.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.locator('#collectors .dlg-dim')).toHaveCount(0); // back to the normal footer, the overlay is gone
   await page.keyboard.press('Escape');
   await expect(page.locator('#collectors')).toBeVisible(); // held open
-  await expect(page.locator('#collectors .dlg-dirty-t')).toHaveText('Unsaved changes.');
+  await expect(page.locator('#collectors .dlg-dirty-t')).toHaveText('Unsaved changes in Enabled in this workspace.');
   await expect(page.locator('#collectors .dlg-dirty-n')).toContainText('1 change will be lost if you close now');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Discard' }).click();
+  await foot.getByRole('button', { name: 'Discard' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   expect((await wsSummary(page, ws)).metricCollectors).toEqual([src.name]); // nothing was saved
   await openWs(page, ws);
@@ -307,7 +625,8 @@ test('Escape on a dirty dialog asks once; Discard closes and saves nothing', asy
   await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true');
 });
 
-test('the empty state: no collectors yet, the folder, and Ask Jarvis fills the composer', async ({ page }) => {
+test('the empty state: numbered steps, the copyable prompt chip, the folder footnote, a Close-only footer (Q5)', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openGlobal(page);
   await page.route('**/api/metric-collectors', (r) => r.fulfill({ json: { metricCollectors: [], proposals: [], sourcesDir: COLLECTOR_SOURCES_DIR } }));
   await page.evaluate(() => (window as any).loadMetricCollectors());
@@ -315,13 +634,65 @@ test('the empty state: no collectors yet, the folder, and Ask Jarvis fills the c
   await expect(box).toBeVisible();
   await expect(box.locator('.es-title')).toHaveText('No metric collectors yet');
   await expect(box).toContainText('A collector is a small script that Jarvis runs on a timer. Its values appear in the Metrics panel.');
-  await expect(box).toContainText('Ask Jarvis in the chat:');
-  await expect(box).toContainText('"Create a metric collector for the disk usage of this machine"');
-  await expect(box).toContainText('Jarvis writes the collector into this folder:');
-  await expect(box.locator('.es-path')).toHaveText(COLLECTOR_SOURCES_DIR);
-  await expect(box).toContainText('Open it here, read the code, click Approve.');
-  await box.getByRole('button', { name: 'Ask Jarvis to create one' }).click();
-  await expect(page.locator('#collectors')).not.toBeVisible();
-  await expect(page.locator('#dinput')).toHaveValue('Create a metric collector for the disk usage of this machine and show it in the Metrics panel.');
-  await expect(page.locator('#dinput')).toBeFocused();
+  const steps = box.locator('.es-steps li');
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toContainText('Ask Jarvis in the chat');
+  await expect(steps.nth(1)).toContainText('Jarvis writes the collector files');
+  await expect(steps.nth(2)).toContainText('Review the code here and approve');
+  await expect(box.locator('.es-chip')).toContainText('Create a metric collector for the disk usage of this machine');
+  await expect(box.locator('.es-path-t')).toHaveText(COLLECTOR_SOURCES_DIR);
+  // the empty state keeps a Close-only footer: no Cancel, no Save (Q10)
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Close' })).toBeVisible();
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toHaveCount(0);
+  // the prompt chip and the folder footnote each carry a Copy button that copies their text
+  await box.getByRole('button', { name: 'Copy the prompt' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine');
+  await box.getByRole('button', { name: 'Copy the folder path' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COLLECTOR_SOURCES_DIR);
+});
+
+test('the New collector foot under the list: one click copies the prompt, inline confirmation, the button returns (Q51)', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const src = fakeMetricCollector();
+  await src.approve(page);
+  await openGlobal(page);
+  await expect(row(page, src.name)).toBeVisible();
+  const foot = page.locator('#collectors .coll-foot');
+  const btn = foot.getByRole('button', { name: 'New collector' });
+  await expect(btn).toBeVisible(); // always in reach, also with collectors present
+  // the foot is pinned under the scrolling list, never scrolled away
+  await expect.poll(async () => {
+    const r = await row(page, src.name).boundingBox(), f = await foot.boundingBox();
+    return r && f ? f.y - r.y : NaN;
+  }).toBeGreaterThan(0);
+  await btn.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine');
+  await expect(foot).toContainText('Copied - paste it to the arbiter'); // inline, no toast
+  await expect(foot.locator('.coll-copied b')).toHaveText('Copied'); // the ok-green word
+  await expect(btn).toHaveCount(0); // the row swapped to the confirmation
+  await expect(btn).toBeVisible({ timeout: 8000 }); // the button returns after a few seconds
+});
+
+test('sidebar names with a long shared prefix truncate in the middle, the tooltip keeps the full name (Q6)', async ({ page }) => {
+  const pfx = 'qwen-preemptible-pool-verifier-source'; // 38 chars: two 40-cap names that differ only at the tail
+  const a = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, `${pfx}-a`);
+  const b = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, `${pfx}-b`);
+  await a.approve(page);
+  await b.approve(page);
+  await openGlobal(page);
+  // the 40-char name cap meets a 400px list column: Rajdhani fits even the longest name, so the test
+  // widens the glyphs the way a fallback font would, and the row has more name than room
+  await page.addStyleTag({ content: '.md-name { letter-spacing: 2.5px; }' });
+  await row(page, b.name).click(); // any rebuild runs the fit pass on the now-wider names
+  await expect(row(page, a.name)).toBeVisible();
+  await expect(row(page, b.name)).toBeVisible();
+  for (const name of [a.name, b.name]) {
+    const t = await row(page, name).locator('.md-name').evaluate((e) => ({ text: e.textContent ?? '', full: (e as HTMLElement).title }));
+    expect(t.full).toBe(name); // the tooltip carries the full name
+    expect(t.text).not.toBe(name); // the long name does not fit the row
+    expect(t.text).toContain('…'); // so it truncates in the middle
+    expect(t.text.startsWith(pfx.slice(0, 10))).toBe(true); // the start stays visible
+    expect(t.text.endsWith(name.slice(-10))).toBe(true); // and so does the end
+  }
 });

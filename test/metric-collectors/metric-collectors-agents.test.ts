@@ -81,9 +81,9 @@ test('a metric collector: propose, approve (note), panel from the sink, tools, a
   await settled(id, before);
   const note = log(id).slice(before).find((e) => e.type === 'routed' && /approved metric collector fakem/.test(e.text));
   assert.ok(note && /Metrics panel/.test(note.text) && !/watch_runners/.test(note.text));
-  // the sink polls it and builds the panel; the panel is never written to the log
-  await until(() => w.panels.panels().some((p) => p.panelId === 'metrics'));
+  // the sink polls it and builds the panel (the empty panel is published from the start now, so wait for the source); the panel is never written to the log
   const panel = () => w.panels.panels().find((p) => p.panelId === 'metrics') as any;
+  await until(() => panel()?.data?.sources?.some((s: any) => s.name === 'fakem'));
   assert.equal(panel().data.sources[0].name, 'fakem');
   assert.equal(panel().data.sources[0].state, 'ok');
   assert.deepEqual(panel().data.sources[0].metrics.map((m: any) => m.id), ['q', 'v']);
@@ -94,11 +94,11 @@ test('a metric collector: propose, approve (note), panel from the sink, tools, a
   assert.deepEqual([listed.length, listed[0].name, listed[0].pollS], [1, 'fakem', 1]);
   const st = JSON.parse(await call('metric_collector_status', { name: 'fakem' }));
   assert.deepEqual([st.source, st.state, st.metrics.map((m: any) => [m.id, m.value, m.unit])], ['fakem', 'ok', [['q', 4, 'req'], ['v', 'ok', undefined]]]);
-  // the allow list: another collector only, the panel goes; empty list = all approved, it comes back
+  // the allow list: another collector only, the panel is re-published empty (the stub basis); empty list = all approved, the collector is back
   setWorkspaceMetricCollectors(id, ['other']);
-  await until(() => !panel());
+  await until(() => panel().data.sources.length === 0);
   assert.match(await call('list_metric_collectors', {}), /no approved metric collector is enabled/);
   setWorkspaceMetricCollectors(id, []);
-  await until(() => !!panel());
+  await until(() => panel().data.sources.some((s: any) => s.name === 'fakem'));
   assert.equal(panel().data.sources[0].name, 'fakem');
 });

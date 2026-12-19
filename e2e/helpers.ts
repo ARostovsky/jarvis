@@ -141,12 +141,13 @@ export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMe
   await open(page, wsName);
   return { ws, wsName };
 }
-// Leaves nothing for the specs after it on the same server: an approved metric collector is allowed in every workspace that has no collector list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until the panel is gone from the workspaces of the spec. Use in test.afterEach.
+// Leaves nothing for the specs after it on the same server: an approved metric collector is allowed in every workspace that has no collector list, and would put a Metrics panel there. Removes the folders (the hub notices at its next poll of them and lists the folders again) and waits until no made collector is on the panel of the workspaces of the spec. The panel itself stays with empty sources now: with the feature on it is always published (the no-collectors stub basis). Use in test.afterEach.
 export async function metricsCleanup(page: Page) {
   const made = metricMade.splice(0);
   // Approve installs a draft into the sources folder: remove that copy too, or it stays approved for the next specs on this server.
   for (const m of made) { rmSync(m.dir, { recursive: true, force: true }); rmSync(join(COLLECTOR_SOURCES_DIR, m.name), { recursive: true, force: true }); }
-  for (const ws of made.flatMap((m) => m.ws)) await expect.poll(async () => (await panelsOf(page, ws)).some((p) => p.panelId === 'metrics'), { timeout: 15_000 }).toBe(false);
+  const names = new Set(made.map((m) => m.name));
+  for (const ws of made.flatMap((m) => m.ws)) await expect.poll(async () => (await panelsOf(page, ws)).filter((p) => p.panelId === 'metrics').flatMap((p) => (p as any).data?.sources ?? []).some((s) => names.has(s.name)), { timeout: 15_000 }).toBe(false);
 }
 export const metricsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="metrics"]');
 export const metricCard = (page: Page, source: string) => metricsBlock(page).locator(`.ms[data-src="${source}"]`);

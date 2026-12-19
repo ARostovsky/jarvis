@@ -1,4 +1,4 @@
-// Edits manifest.json of an installed metric collector through the server: description, pollS, timeoutS and the
+// Edits manifest.json of an installed metric collector through the server: label, description, pollS, timeoutS and the
 // values of env.set keys the manifest already has (no new keys, no code file, no rename). The file is rewritten
 // atomically (temp file + rename) and the approval re-pinned at the new hash through the registry's own approve
 // path, so an approved collector stays approved: the edit is Jarvis's own write, the code files are untouched.
@@ -20,7 +20,7 @@ const bad = (what: string, is: unknown, allowed: string) => `${NAME}: ${what} is
 // half-written manifest.json. Re-pins the approval only when the collector had one and its pin still matches the
 // folder (a collector that changed out-of-band is refused, so the save cannot silently approve that change too);
 // an unapproved folder stays unapproved, the edit shows in its files like any other change.
-export function editMetricCollectorConfig(reg: Registry<MetricManifest>, name: string, patch: { description?: unknown; pollS?: unknown; timeoutS?: unknown; env?: unknown }): { sha256: string; approved: boolean } {
+export function editMetricCollectorConfig(reg: Registry<MetricManifest>, name: string, patch: { label?: unknown; description?: unknown; pollS?: unknown; timeoutS?: unknown; env?: unknown }): { sha256: string; approved: boolean } {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error(`${NAME}: name is not a metric collector name`);
   const i = reg.info(name);
   if (!i.manifest) throw new Error(`${NAME}: ${name} is invalid: ${i.error ?? 'it has no manifest'}`);
@@ -28,35 +28,38 @@ export function editMetricCollectorConfig(reg: Registry<MetricManifest>, name: s
   // Remove those first (only our own random names), so the pin check below sees the user's real changes only.
   for (const f of readdirSync(i.folder)) if (/^manifest\.json\.[0-9a-f]{8}\.tmp$/.test(f)) rmSync(join(i.folder, f), { force: true });
   if (reg.info(name).state === 'changed') throw new Error(`${NAME}: ${name} changed since approval, approve or reject that change first`);
-  if (patch.description !== undefined && typeof patch.description !== 'string') throw bad('description', patch.description, 'one line of text');
+  if (patch.label !== undefined && typeof patch.label !== 'string') throw bad('Label', patch.label, 'one line of text');
+  if (patch.description !== undefined && typeof patch.description !== 'string') throw bad('Description', patch.description, 'one line of text');
   const L = getCollectorConfig().limits;
   const seconds = (what: string, v: unknown, lo: number, hi: number): number => {
     if (typeof v !== 'number' || !Number.isFinite(v)) throw bad(what, v, `a number of seconds from ${lo} to ${hi}`);
     if (v < lo || v > hi) throw new Error(`${NAME}: ${what} is ${v}. Allowed: a number of seconds from ${lo} to ${hi}.`);
     return v;
   };
-  const pollS = patch.pollS === undefined ? undefined : seconds('pollS', patch.pollS, L.minPollS, L.maxPollS);
-  const timeoutS = patch.timeoutS === undefined ? undefined : seconds('timeoutS', patch.timeoutS, L.minTimeoutS, L.maxTimeoutS);
+  const pollS = patch.pollS === undefined ? undefined : seconds('Poll every', patch.pollS, L.minPollS, L.maxPollS);
+  const timeoutS = patch.timeoutS === undefined ? undefined : seconds('Timeout', patch.timeoutS, L.minTimeoutS, L.maxTimeoutS);
   let env: Record<string, string> | undefined;
   if (patch.env !== undefined) {
-    if (!isObj(patch.env)) throw bad('env', patch.env, 'an object of env.set keys with their new values');
+    if (!isObj(patch.env)) throw bad('Env values', patch.env, 'the manifest keys with their new text values');
     const set = i.manifest.env.set;
     env = {};
     for (const [k, v] of Object.entries(patch.env)) {
       if (!(k in set)) throw new Error(`${NAME}: env key ${JSON.stringify(k)} is not in the manifest. Allowed: only the keys it already has${Object.keys(set).length ? ` (${Object.keys(set).join(', ')})` : ''}.`);
-      if (typeof v !== 'string') throw bad(`env.${k}`, v, 'a text value');
+      if (typeof v !== 'string') throw bad(`Env value ${k}`, v, 'a text value');
       env[k] = v;
     }
     if (!Object.keys(env).length) env = undefined; // an empty object sets nothing
   }
-  if (patch.description === undefined && pollS === undefined && timeoutS === undefined && env === undefined)
-    throw new Error(`${NAME}: nothing to set. Allowed: description, pollS, timeoutS, env.`);
+  if (patch.label === undefined && patch.description === undefined && pollS === undefined && timeoutS === undefined && env === undefined)
+    throw new Error(`${NAME}: nothing to set. Allowed: Label, Description, Poll every, Timeout, env values.`);
   const file = join(i.folder, 'manifest.json');
   let raw: Record<string, unknown>;
   const oldText = readFileSync(file, 'utf8');
   try { raw = JSON.parse(oldText); } catch (e) { throw new Error(`manifest.json: ${(e as Error).message}`); }
   if (!isObj(raw)) throw new Error('manifest.json: the file is not a JSON object');
   const next: Record<string, unknown> = { ...raw };
+  // An empty label is the fallback: the key leaves the manifest, the UI shows the name again.
+  if (patch.label !== undefined) { const t = patch.label.trim(); if (t) next.label = t; else delete next.label; }
   if (patch.description !== undefined) next.description = patch.description.trim();
   if (pollS !== undefined) next.pollS = pollS;
   if (timeoutS !== undefined) next.timeoutS = timeoutS;

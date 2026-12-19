@@ -99,6 +99,16 @@
   font: 600 var(--fs-small) var(--font-ui);
   color: var(--text);
 }
+.sbox.chg .sb-l::before { /* the amber dirty dot of an edited row (the Metric collectors env rows) */
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 1px;
+}
 .sbox .sb-hint {
   font-size: var(--fs-small);
   color: var(--muted);
