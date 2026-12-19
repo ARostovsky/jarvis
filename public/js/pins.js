@@ -32,7 +32,7 @@ const labelOf = (p) => short(p.label || p.text.split('\n')[0], 24); // a long la
 export async function loadPins() {
   const ws = WS, n = ++loadSeq;
   if (!ws) return;
-  const r = await fetch(`/pins?ws=${encodeURIComponent(ws)}`).catch(() => null);
+  const r = await fetch(`/api/pins?ws=${encodeURIComponent(ws)}`).catch(() => null);
   if (!r?.ok || ws !== WS || n !== loadSeq) return; // the user switched workspace meanwhile: that one loads its own; a newer load replaces this one
   const j = await r.json().catch(() => ({}));
   if (n !== loadSeq) return;
@@ -48,7 +48,7 @@ async function sendPin(p) {
   busy.add(p.id);
   schedule();
   try {
-    if (await post('/send', { id, text: p.text })) { flash = p.id; clearTimeout(flashTimer); flashTimer = setTimeout(() => { flash = null; schedule(); }, 700); }
+    if (await post('/api/send', { id, text: p.text })) { flash = p.id; clearTimeout(flashTimer); flashTimer = setTimeout(() => { flash = null; schedule(); }, 700); }
   } finally { busy.delete(p.id); schedule(); }
 }
 
@@ -57,7 +57,7 @@ async function move(p, by) { // one row up or down on its own side
   if (!q) return;
   const ids = pins.map((x) => x.id), i = ids.indexOf(p.id), j = ids.indexOf(q.id);
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  const r = await req('/pins/reorder', { ids });
+  const r = await req('/api/pins/reorder', { ids });
   if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
   loadPins();
 }
@@ -67,14 +67,14 @@ async function moveSide(p) { // to the end of the other side
   const at = pins.findLastIndex((x) => x.id !== p.id && x.side === to);
   ids.splice(at < 0 ? ids.length : ids.indexOf(pins[at].id) + 1, 0, p.id);
   quiet = true;
-  const r = await req('/pins/reorder', { ids, sides: { [p.id]: to } });
+  const r = await req('/api/pins/reorder', { ids, sides: { [p.id]: to } });
   if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
   loadPins();
 }
 
 async function remove(p) {
   if (p.text.length > LONG && await choose('DELETE PIN', short(p.text, 400), 'Delete this pin?', [{ value: 'delete', label: 'DELETE', danger: true }]) !== 'delete') return;
-  const r = await req('/pins/delete', { id: p.id });
+  const r = await req('/api/pins/delete', { id: p.id });
   if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
   loadPins();
 }
@@ -111,7 +111,7 @@ $('pinForm').onsubmit = async (ev) => {
   const text = $('pinText').value.trim();
   if (!text) { err('Write the text to send.'); return $('pinText').focus(); }
   const body = { text, label: $('pinLabel').value };
-  const r = editing ? await req('/pins/update', { id: editing.id, ...body }) : await req('/pins/add', { ...body, side: newSide });
+  const r = editing ? await req('/api/pins/update', { id: editing.id, ...body }) : await req('/api/pins/add', { ...body, side: newSide });
   if (!r.ok) return err(r.text || 'The pin was not saved.');
   $('pinDlg').close();
   loadPins();
@@ -151,7 +151,7 @@ async function commitDrop(p, d) {
   pins = ids.map((x) => ({ ...by.get(x), side: sides[x] })); // shown at once, the server answer confirms it
   quiet = true; // the view stays where the user has it
   lastSig = ''; schedule();
-  const r = await req('/pins/reorder', { ids, sides });
+  const r = await req('/api/pins/reorder', { ids, sides });
   if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
   loadPins();
 }

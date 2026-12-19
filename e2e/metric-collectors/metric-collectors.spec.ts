@@ -51,7 +51,7 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   expect(log.filter((e) => e.type === 'panel' && e.panelId === 'metrics')).toEqual([]);
   expect(log.filter((e) => e.type === 'metrics_sample')).toEqual([]);
   // the server holds the decided shape, with hist only for numbers
-  const panel = (await (await page.request.get(`/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'metrics');
+  const panel = (await (await page.request.get(`/api/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'metrics');
   const s = panel.data.sources[0];
   expect([panel.kind, panel.title, s.name, s.script, s.state]).toEqual(['metrics', 'Metrics', src.name, 'fake.ts', 'ok']);
   const m = Object.fromEntries(s.metrics.map((x: any) => [x.id, x]));
@@ -195,7 +195,7 @@ test('a collector taken off the workspace collector list leaves the panel; put b
   src.set(METRICS);
   const { ws } = await metricsWorkspace(page, src);
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
-  const panels = async () => (await (await page.request.get(`/panels?ws=${ws}`)).json()).filter((p: any) => p.panelId === 'metrics');
+  const panels = async () => (await (await page.request.get(`/api/panels?ws=${ws}`)).json()).filter((p: any) => p.panelId === 'metrics');
   expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: ['not-this-one'] })).ok()).toBe(true);
   await expect.poll(async () => (await panels()).length).toBe(0);
   await expect(metricsBlock(page)).toHaveCount(0);

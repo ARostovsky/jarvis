@@ -738,7 +738,7 @@ async function loadRunners() {
   const w = runnerSrcFor;
   if (!w || !viewOpen()) { runnerPanel = null; return; }
   try {
-    const r = await fetch(`/panels?ws=${encodeURIComponent(w.id)}`);
+    const r = await fetch(`/api/panels?ws=${encodeURIComponent(w.id)}`);
     if (!r.ok) { runnerPanel = null; return; }
     const panels = await r.json();
     const jobs = panels.find((p) => p.panelId === 'jobs');

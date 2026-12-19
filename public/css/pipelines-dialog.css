@@ -186,6 +186,12 @@ svg.pl-farrow {
 }
 .ans-move input {
   max-width: 100%;
+  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  font: 16px var(--font-ui);
+  padding: 14px 16px;
 }
 .ans-l {
   font-size: var(--fs-small);

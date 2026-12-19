@@ -8,7 +8,6 @@ import { join, resolve } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-pipeline-notice-test-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../../src/agents/agents.ts');
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
@@ -34,7 +33,7 @@ test('a pipeline chat line is logged as a notice', async () => {
   const w = addWorkspace('notice-flag');
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
   const spec = join(tmp, 'p.yaml');
-  appendFileSync(spec, 'pipeline: p\nversion: 1\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: "say hi", workdir: none, on: {failed: escalate}}}\n');
+  appendFileSync(spec, 'pipeline: p\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: "say hi", workdir: none, on: {failed: escalate}}}\n');
   w.tellArbiter(`tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec })}`);
   await until(() => readFileSync(log, 'utf8').includes('pipeline_started'));
   const ev = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -48,11 +47,10 @@ test('a pipeline chat line is logged as a notice', async () => {
   assert.ok(!ev().some((e) => e.type === 'text' && /^p: done 0 of 1/.test(e.text)), 'no table in the chat');
 });
 
-test('the model and effort names of a pipeline spec are the ones an agent can have', async () => {
-  const { MODELS, EFFORTS } = await import('../../src/agents/agents.ts');
-  const { parse } = await import('../../src/pipeline/pipeline.ts');
-  const step = (a: string) => `pipeline: p\nversion: 1\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: x, agent: ${a}}}\n`;
-  for (const m of MODELS) assert.ok(parse(step(`{name: n, model: ${m}}`)), m);
-  for (const e of EFFORTS) assert.ok(parse(step(`{name: n, effort: ${e}}`)), e);
-  assert.throws(() => parse(step('{name: n, model: other}')));
+test('the effort names a pipeline spec accepts are the ones a step agent can have', async () => {
+  const { parse, Efforts } = await import('../../src/pipeline/pipeline.ts');
+  const step = (a: string) => `pipeline: p\nversion: 2\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps: {a: {prompt: x, agent: ${a}}}\n`;
+  for (const e of Efforts.options) assert.ok(parse(step(`{name: n, role: coder, effort: ${e}}`)), e);
+  assert.throws(() => parse(step('{name: n, role: coder, effort: xhigh}')));
+  assert.throws(() => parse(step('{name: n, role: coder, model: haiku}')));
 });

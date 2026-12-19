@@ -97,7 +97,7 @@ test('the panel only shows the file: no controls, and every action is refused', 
   const before = fileText(w.file), r = results(w.ws), n = routed(w.ws);
   const key = (await panelsOf(page, w.ws)).find((p) => p.panelId === 'open-items').data.items[0].key;
   for (const a of [{ action: 'toggle', key, done: true }, { action: 'remove', key }, { action: 'clear_done' }, { action: 'bogus' }]) {
-    expect((await post(page, '/panels/action', { ws: w.ws, panelId: 'open-items', ...a })).status(), a.action).toBe(400);
+    expect((await post(page, '/api/panels/action', { ws: w.ws, panelId: 'open-items', ...a })).status(), a.action).toBe(400);
   }
   expect(fileText(w.file)).toBe(before);
   await sleep(500);
@@ -124,7 +124,7 @@ test('a notes folder set later is watched too', async ({ page }) => {
   await expect(block(page)).toHaveCount(0);
   mkdirSync(join(notes, 'workspaces', ws), { recursive: true });
   writeFileSync(join(notes, 'workspaces', ws, 'open-items.md'), line('late item') + '\n');
-  expect((await post(page, '/workspaces/notes', { ws, notes })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/notes', { ws, notes })).ok()).toBe(true);
   await expect(rowOf(page, 'late item')).toBeVisible({ timeout: 5000 });
   appendFileSync(join(notes, 'workspaces', ws, 'open-items.md'), line('second late item') + '\n');
   await expect(rowOf(page, 'second late item')).toBeVisible({ timeout: 3000 });
@@ -144,7 +144,7 @@ test('reset keeps the panel without a model turn and the seed names the open ite
   await expect(rows(page)).toHaveCount(3);
   await say(page, w.ws, 'say warm');
   await expect.poll(() => results(w.ws)).toBeGreaterThan(0);
-  expect((await post(page, '/reset', { ws: w.ws })).ok()).toBe(true);
+  expect((await post(page, '/api/reset', { ws: w.ws })).ok()).toBe(true);
   const echoed = () => events(w.ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string).find((t) => t.includes('[context reset]'));
   await expect.poll(echoed, { timeout: 15_000 }).toBeTruthy();
   expect(echoed()).toContain('seed item one');
@@ -183,7 +183,7 @@ test('item text is shown as text: no element, no script', async ({ page }) => {
 test('two panels: jobs above items, both scroll inside the shared stack, headers pinned, collapse and hide are independent', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 672 });
   const p = await jobsWorkspace(page, {}, { notes: tmp('oinotes') });
-  const meta = (await (await page.request.get('/workspaces')).json()).workspaces.find((x: any) => x.id === p.ws);
+  const meta = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: any) => x.id === p.ws);
   const file = join(meta.notes, 'workspaces', p.ws, 'open-items.md');
   const ids = Array.from({ length: 12 }, (_, i) => `t${String(i).padStart(2, '0')}`);
   for (const id of ids) p.set(id, { state: 'running', step: 'step' });
@@ -225,7 +225,7 @@ test.describe('own server', () => {
   async function start(env: Record<string, string> = {}) {
     writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), ...env }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }
   async function stop() {
     if (!server || server.exitCode !== null) return;
@@ -240,10 +240,10 @@ test.describe('own server', () => {
   test('a server restart shows the rows drawn from the file, edits made while it was down included', async ({ page }) => {
     await start();
     const notes = tmp('oinotes'), name = uniq('oirestart');
-    const ws = (await (await page.request.post('/workspaces', { ...o, data: { name, notes } })).json()).id;
+    const ws = (await (await page.request.post('/api/workspaces', { ...o, data: { name, notes } })).json()).id;
     const file = join(notes, 'workspaces', ws, 'open-items.md');
     writeFileSync(file, [line('before'), line('also before')].join('\n') + '\n');
-    const items = async () => ((await (await page.request.get(`/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'open-items')?.data.items ?? []).map((i: any) => i.text);
+    const items = async () => ((await (await page.request.get(`/api/panels?ws=${ws}`)).json()).find((p: any) => p.panelId === 'open-items')?.data.items ?? []).map((i: any) => i.text);
     await expect.poll(items).toEqual(['before', 'also before']);
     await page.goto('about:blank');
     await stop();
@@ -258,14 +258,14 @@ test.describe('own server', () => {
   test('JARVIS_OPEN_ITEMS=0 removes the panel and the prompt text', async ({ page }) => {
     await start({ JARVIS_OPEN_ITEMS: '0' });
     const notes = tmp('oinotes');
-    const ws = (await (await page.request.post('/workspaces', { ...o, data: { name: uniq('oioff'), notes } })).json()).id;
+    const ws = (await (await page.request.post('/api/workspaces', { ...o, data: { name: uniq('oioff'), notes } })).json()).id;
     writeFileSync(join(notes, 'workspaces', ws, 'open-items.md'), line('invisible') + '\n');
-    await page.request.post('/say', { ...o, data: { ws, text: 'option systemPrompt' } });
+    await page.request.post('/api/say', { ...o, data: { ws, text: 'option systemPrompt' } });
     const log = () => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     await expect.poll(() => log().some((e) => e.type === 'result')).toBe(true);
     expect(log().find((e) => e.type === 'result').text).not.toContain('Open items');
     await sleep(800);
-    expect(await (await page.request.get(`/panels?ws=${ws}`)).json()).toEqual([]);
+    expect(await (await page.request.get(`/api/panels?ws=${ws}`)).json()).toEqual([]);
   });
 });
 

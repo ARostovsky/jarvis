@@ -12,7 +12,7 @@ const detail = (page: Page) => page.locator('#runners .md-detail');
 const openWs = async (page: Page, ws: string) => {
   await page.evaluate(async (id) => {
     const W = window as any;
-    const w = (await (await fetch('/workspaces')).json()).workspaces.find((x: any) => x.id === id);
+    const w = (await (await fetch('/api/workspaces')).json()).workspaces.find((x: any) => x.id === id);
     W.openRunnerSources(w);
   }, ws);
 };
@@ -35,6 +35,12 @@ test('the Jobs tab shows running and finished jobs; Open log opens the log view 
   // Open log: the Logs tab shows the log view of the newest run of fail-1
   await jrRow(page, 'fail-1').getByRole('button', { name: 'Open log' }).click();
   await expect(detail(page).locator('.log-title')).toHaveText('Log of fail-1');
+  // N6O-2: the log search keeps the look the composer draft rule used to give every input
+  const search = detail(page).locator('.log-search');
+  await expect(search).toHaveCSS('padding', '14px 16px');
+  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(search).toHaveCSS('border-top-width', '0px');
+  await expect(search).toHaveCSS('font-family', 'Rajdhani, sans-serif');
   await expect(detail(page).locator('.log-pre')).toContainText('backend refused the request');
   await expect(detail(page).locator('.log-line.e').first()).toBeVisible();
   await expect(page.locator('#runLog')).toHaveCount(0); // no second dialog element anywhere
@@ -111,7 +117,7 @@ test('Cancel job: inline confirmation in the row, Keep restores, Cancel job stop
   await row.getByRole('button', { name: 'Cancel job' }).click();
   await expect(page.locator('#note')).toHaveText('Cancel sent for x1');
   await expect.poll(cancelled).toContain('x1');
-  await expect.poll(async () => (await (await page.request.get(`/panels?ws=${p.ws}`)).json()).find((x: any) => x.panelId === 'jobs')?.data.rows[0]?.state).toBe('stopped');
+  await expect.poll(async () => (await (await page.request.get(`/api/panels?ws=${p.ws}`)).json()).find((x: any) => x.panelId === 'jobs')?.data.rows[0]?.state).toBe('stopped');
 });
 
 test('the Logs tab of a workspace with no runs yet and the empty Jobs tab', async ({ page }) => {

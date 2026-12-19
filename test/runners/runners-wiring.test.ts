@@ -11,7 +11,6 @@ const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-jobs-wiring-test-'))
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
 setRunnersConfig(resolveRunnersConfig(testRunnersConfig(join(tmp, 'runner-sources')), [], tmp));
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 const { addWorkspace, createWorkspace, ARBITER, approveRunnerSource, rejectRunnerSource, listRunnerSources, listRunnerSourceFiles, setWorkspaceRunnerSources } = await import('../../src/agents/agents.ts');
 const { runnerIdOf } = await import('../../src/runners/runner-process.ts');
 const { jobsPrompt, jobsToolNames, JOBS_RULES, REPO_ROOT, jobsMessage } = await import('../../src/runners/runners-wiring.ts');

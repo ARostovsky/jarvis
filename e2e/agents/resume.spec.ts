@@ -15,7 +15,7 @@ let server: ChildProcess | undefined;
 
 async function start() {
   server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-  await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 }
 async function stop() {
   if (!server || server.exitCode !== null) return;
@@ -35,7 +35,7 @@ const line = (page: import('@playwright/test').Page, text: string) => page.locat
 test('after a restart the log is replayed and the next message resumes the SDK session', async ({ page }) => {
   await start();
   const name = uniq('resume');
-  const r = await page.request.post('/workspaces', { headers: { origin: URL }, data: { name } });
+  const r = await page.request.post('/api/workspaces', { headers: { origin: URL }, data: { name } });
   const id = (await r.json()).id;
   await open(page, name);
   await send(page, 'say before restart\noption resume');

@@ -9,8 +9,8 @@ import type { Locator } from '@playwright/test';
 const arbiter = (page: Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
 const tag = (page: Page, text: string) => page.locator('#orbit .sat:not(.add)').filter({ hasText: text.toUpperCase() });
 const addTag = async (page: Page) => { await page.locator('#orbit .col:has(.add) .zone-bg').first().hover({ position: { x: 2, y: 2 } }); return page.locator('#orbit .sat.add'); }; // the "+ PIN" tag shows only while the pointer is in the pins zone
-const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string; side?: string }[]> => (await (await page.request.get(`/pins?ws=${ws}`)).json()).pins;
-const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/pins/add', { ws, text, label })).json()).id as string;
+const list = async (page: Page, ws: string): Promise<{ id: string; label: string; text: string; side?: string }[]> => (await (await page.request.get(`/api/pins?ws=${ws}`)).json()).pins;
+const add = async (page: Page, ws: string, text: string, label = '') => (await (await post(page, '/api/pins/add', { ws, text, label })).json()).id as string;
 const sentTo = (ws: string, to: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'user' && e.to === to).map((e) => e.text);
 const projectDir = () => mkdtempSync(join(tmpdir(), 'jarvis-pin-project-'));
 // A rebuilt tag is styled before it gets the focus back, so a lit side fades in from the dim level: wait for the fade to end before reading the opacity.
@@ -146,6 +146,19 @@ test('the orbit stays on Jarvis when another agent is selected, a click still re
   await expect(page.locator('#dinput')).toHaveValue('draft');
 });
 
+test('a sent tag keeps the dark label also while the pointer rests on it', async ({ page }) => {
+  const { ws } = await openArbiter(page);
+  const word = uniq('sk');
+  await add(page, ws, `say ${word}`, `s${word}`);
+  await page.reload();
+  await arbiter(page);
+  // a click leaves the pointer on the tag, so the hover rule is live at the same time as the sent flash
+  await tag(page, `s${word}`).click();
+  const lbl = page.locator('#orbit .sat.sent .lbl');
+  await expect(lbl).toHaveCount(1);
+  await expect(lbl).toHaveCSS('fill', 'rgb(3, 20, 28)'); // --ink, not the light --text of the hover rule
+});
+
 test('a click with the chat closed sends to the arbiter', async ({ page }) => {
   const { ws } = await openArbiter(page);
   const word = uniq('cl');
@@ -175,7 +188,7 @@ test('tags keep their places when agents come and go, and after a reload; the ri
   for (let i = 0; i < 9; i++) ids.push(await add(page, ws, `say p${i}`, `pin ${i}`));
   const order = [...ids.slice(0, 4), ...ids.slice(4)]; // 4 pins on the right, 5 on the left
   const sides = Object.fromEntries(ids.map((id, i) => [id, i < 4 ? 'right' : 'left']));
-  expect((await post(page, '/pins/reorder', { ws, ids: order, sides })).ok()).toBe(true);
+  expect((await post(page, '/api/pins/reorder', { ws, ids: order, sides })).ok()).toBe(true);
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
@@ -281,7 +294,7 @@ test('a drop on its own place changes nothing, Escape cancels a drag, and a rele
   const order = async () => (await list(page, ws)).map((p: any) => [p.id, p.side]);
   const before = await order();
   const reorders: string[] = [];
-  page.on('request', (r) => { if (r.url().endsWith('/pins/reorder')) reorders.push(r.postData() ?? ''); });
+  page.on('request', (r) => { if (r.url().endsWith('/api/pins/reorder')) reorders.push(r.postData() ?? ''); });
   const from = await centre(a);
   await page.mouse.move(from.x, from.y); await page.mouse.down(); // a drop where it started
   await page.mouse.move(from.x + 30, from.y + 2, { steps: 4 }); await page.mouse.move(from.x, from.y, { steps: 4 }); await page.mouse.up();
@@ -308,7 +321,7 @@ test('a drop on its own place changes nothing, Escape cancels a drag, and a rele
 test('a new pin joins the side the + PIN tag was shown on; the menu moves a pin to the other side', async ({ page }) => {
   const { ws } = await openArbiter(page);
   const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
-  expect((await post(page, '/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true); // the last pin is on the left: so is + PIN
+  expect((await post(page, '/api/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true); // the last pin is on the left: so is + PIN
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
@@ -325,7 +338,7 @@ test('a new pin joins the side the + PIN tag was shown on; the menu moves a pin 
 test('at the limit of 12 pins no + PIN tag appears on hover or focus', async ({ page }) => {
   const { ws } = await openArbiter(page);
   for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin ${i}`);
-  expect((await (await page.request.get(`/pins?ws=${ws}`)).json()).max).toBe(12);
+  expect((await (await page.request.get(`/api/pins?ws=${ws}`)).json()).max).toBe(12);
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
@@ -333,7 +346,7 @@ test('at the limit of 12 pins no + PIN tag appears on hover or focus', async ({ 
   await page.keyboard.press('Shift');
   await tag(page, 'pin 3').focus();
   await expect(page.locator('#orbit .sat.add')).toHaveCount(0);
-  expect((await post(page, '/pins/add', { ws, text: 'x' })).status()).toBe(400); // the server refuses a 13th with a message
+  expect((await post(page, '/api/pins/add', { ws, text: 'x' })).status()).toBe(400); // the server refuses a 13th with a message
 });
 
 test('in a 400px window the view settles and does not keep zooming out after the pins change', async ({ page }) => {
@@ -341,7 +354,7 @@ test('in a 400px window the view settles and does not keep zooming out after the
   const { ws } = await openArbiter(page);
   const ids: string[] = [];
   for (let i = 0; i < 8; i++) ids.push(await add(page, ws, `say p${i}`, `pin number ${i}`));
-  await post(page, '/pins/reorder', { ws, ids, sides: Object.fromEntries(ids.map((id, i) => [id, i % 2 ? 'left' : 'right'])) });
+  await post(page, '/api/pins/reorder', { ws, ids, sides: Object.fromEntries(ids.map((id, i) => [id, i % 2 ? 'left' : 'right'])) });
   await page.reload();
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(8);
   const view = () => page.evaluate(() => document.getElementById('view')!.getAttribute('viewBox')!.split(' ').map(Number));
@@ -374,27 +387,27 @@ test('the keyboard focus stays on a tag after it is activated or moved, and pres
 
 test('the pins routes refuse a foreign Origin and bad values', async ({ page }) => {
   for (const path of ['add', 'update', 'delete', 'reorder']) {
-    const r = await page.request.post(`/pins/${path}`, { headers: { origin: 'http://evil.example' }, data: { text: 'x', id: 'x', ids: [] } });
+    const r = await page.request.post(`/api/pins/${path}`, { headers: { origin: 'http://evil.example' }, data: { text: 'x', id: 'x', ids: [] } });
     expect(r.status()).toBe(403);
   }
   const { ws } = await openArbiter(page);
-  expect((await post(page, '/pins/update', { ws, id: 'pin-none', text: 'x' })).status()).toBe(404);
-  expect((await post(page, '/pins/add', { ws, text: ' ' })).status()).toBe(400);
-  expect((await post(page, '/pins/add', { ws, text: 'x'.repeat(4001) })).status()).toBe(400);
-  expect((await post(page, '/pins/add', { ws, text: 'x', label: 'l'.repeat(41) })).status()).toBe(400);
-  expect((await post(page, '/pins/add', { ws, text: 'x'.repeat(2_000_000) })).status()).toBe(413); // a body over the cap is not buffered
-  expect((await post(page, '/pins/add', { ws: 'no-such-ws', text: 'x' })).status()).toBe(404);
-  expect((await page.request.get('/pins?ws=no-such-ws')).status()).toBe(404);
+  expect((await post(page, '/api/pins/update', { ws, id: 'pin-none', text: 'x' })).status()).toBe(404);
+  expect((await post(page, '/api/pins/add', { ws, text: ' ' })).status()).toBe(400);
+  expect((await post(page, '/api/pins/add', { ws, text: 'x'.repeat(4001) })).status()).toBe(400);
+  expect((await post(page, '/api/pins/add', { ws, text: 'x', label: 'l'.repeat(41) })).status()).toBe(400);
+  expect((await post(page, '/api/pins/add', { ws, text: 'x'.repeat(2_000_000) })).status()).toBe(413); // a body over the cap is not buffered
+  expect((await post(page, '/api/pins/add', { ws: 'no-such-ws', text: 'x' })).status()).toBe(404);
+  expect((await page.request.get('/api/pins?ws=no-such-ws')).status()).toBe(404);
 });
 
 test('a list holds 12 pins: the 13th is refused with a message and 12 tags fit in the view', async ({ page }) => {
   const { ws } = await openArbiter(page);
   for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin number ${i}`);
-  expect((await post(page, '/pins/add', { ws, text: 'x' })).status()).toBe(400);
+  expect((await post(page, '/api/pins/add', { ws, text: 'x' })).status()).toBe(400);
   await page.reload();
   await arbiter(page);
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
-  const r = await post(page, '/pins/add', { ws, text: 'one too many' }); // the tag is gone at the limit, so only a direct request gets here: refused with a message
+  const r = await post(page, '/api/pins/add', { ws, text: 'one too many' }); // the tag is gone at the limit, so only a direct request gets here: refused with a message
   expect(r.status()).toBe(400);
   expect(await r.text()).toContain('at most 12 pins');
   expect(await list(page, ws)).toHaveLength(12);
@@ -476,7 +489,7 @@ test('the side of a tag stays lit while its context menu is open, also through a
   const { ws } = await openArbiter(page);
   const word = uniq('w');
   const a = await add(page, ws, 'say a', `ra${word}`), b = await add(page, ws, 'say b', `lb${word}`);
-  expect((await post(page, '/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true);
+  expect((await post(page, '/api/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true);
   await page.reload();
   await arbiter(page);
   const ta = tag(page, `ra${word}`), tb = tag(page, `lb${word}`);

@@ -82,8 +82,20 @@
   flex: none;
   width: 10px;
   height: 10px;
+  padding: 0;
+  border: none;
   border-radius: 50%;
   background: var(--gray);
+  cursor: pointer;
+}
+#health.probe {
+  background: var(--gray);
+  animation: health-probe 1s linear infinite;
+}
+@keyframes health-probe {
+  0% { opacity: 1; }
+  50% { opacity: .25; }
+  100% { opacity: 1; }
 }
 #health.ok {
   background: var(--ok);
@@ -101,6 +113,78 @@
   background: var(--crit);
   box-shadow: 0 0 6px var(--crit);
 }
+/* F8: the hover popover of the dot. The .hdot swatch classes live in connections.css; the spinner
+   variant is ours. The popover is a pure tooltip: pointer-events none, the dot click always works. */
+.hwrap {
+  position: relative;
+  display: inline-flex;
+}
+.hpop {
+  position: absolute;
+  left: -14px;
+  bottom: calc(100% + 12px);
+  z-index: 30;
+  display: none;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 10px 14px;
+  white-space: nowrap;
+  color: var(--text);
+  pointer-events: none;
+}
+.hpop.open {
+  display: block;
+}
+.hpop .hcur {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.hpop .hcur b {
+  display: block;
+  font-weight: 600;
+}
+.hpop .hcur .hlines i {
+  display: block;
+  font-style: normal;
+  color: var(--label);
+}
+.hpop .hleg {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.hpop h4 {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.hpop .hst {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 34px;
+  font-size: 14px;
+}
+.hpop .hst .hdot {
+  width: 10px;
+}
+.hpop .hst .wst {
+  width: 300px; /* the mockup's fixed state column, so the dim details line up */
+}
+.hpop .hst .wdet {
+  color: var(--label);
+  font-size: 13px;
+}
+.hdot.probe {
+  background: transparent;
+  border: 2px solid #2f8fb3; /* the mockup's .dot.spin ring colour, brighter than --cyan-dim */
+  border-top-color: transparent; /* the mockup's spinner ring, rotating */
+  animation: spin 1s linear infinite;
+}
 #gear {
   position: fixed;
   top: 8px;
@@ -109,7 +193,7 @@
 }
 #conn {
   font-size: 12px;
-  letter-spacing: .2em;
+  letter-spacing: .08em; /* the mockup's bar spacing, not the old spread caps look */
   color: var(--label);
 }
 #status {
@@ -119,10 +203,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  z-index: 2; /* above the agent graph svg, which covers the whole page */
 }
 #via {
   font-size: 12px;
-  letter-spacing: .12em;
+  letter-spacing: .04em;
+  border-bottom: 1px dotted var(--cyan-dim); /* clickable: opens the squad picker */
   color: var(--label);
   cursor: pointer;
   max-width: 40vw;

@@ -7,14 +7,14 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--
 test.afterEach(({ page }) => archivePolling(page));
 
 const TIX = `pipeline: tix
-version: 1
+version: 2
 source: {kind: list, items: [{id: t1, title: One}, {id: t2, title: Two}, {id: t3, title: Three}, {id: t4, title: Four}]}
 goal: {done: 4}
 pool: 4
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, partial: a, failed: escalate}

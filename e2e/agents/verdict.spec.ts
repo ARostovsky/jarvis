@@ -11,13 +11,13 @@ test('agents (not Jarvis) get hard turn and budget limits', async ({ page }) => 
   };
   const limits = await run('limits', 'option maxTurns\noption maxBudgetUsd');
   expect(limits).toContain('maxTurns=1000');
-  expect(limits).toContain('maxBudgetUsd=50');
+  expect(limits).toContain('maxBudgetUsd=75'); // the squad limit 50 plus the 50% SDK backstop
   await say(page, id, 'option maxTurns');
   await expect.poll(() => events(id).some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text.includes('maxTurns=undefined'))).toBe(true);
 
   const hit = await run('hit', 'fail error_max_budget_usd');
   expect(hit).toContain('status error]');
-  expect(hit).toContain('stopped by the budget limit, maxBudgetUsd $50');
+  expect(hit).toContain('stopped by the budget limit, maxBudgetUsd $75 = the squad\'s $50 + 50%');
 });
 
 test('the server parses the VERDICT of a finished agent', async ({ page }) => {

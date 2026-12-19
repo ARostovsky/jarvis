@@ -1,5 +1,4 @@
 import { post } from './api.js';
-import { ceilingTab } from './ceiling.js';
 import { runnerSrcList } from './state.js';
 import { guardTabs, openDlg, tabsRow } from './dlgkit.js';
 import { metricCollectorList, collectorsView, renderMetricCollectors, selectCollector, syncCollectorsView } from './metric-collectors.js';
@@ -19,7 +18,6 @@ const TABS = [
   { id: 'runners', label: 'Runners', when: () => runnerSrcList.length > 0 },
   { id: 'collectors', label: 'Metric collectors', when: () => metricCollectorList().length > 0 },
   { id: 'metrics', label: 'Metrics', when: () => true },
-  { id: 'ceiling', label: 'Cost ceiling', when: () => true },
 ];
 let setupId = null; // the workspace the dialog is bound to (its id, not a snapshot: M4)
 let active = 'metrics';
@@ -61,7 +59,6 @@ export function openWsSetup(w, tab = 'runners', select) {
     let model;
     if (t.id === 'runners') model = runnersView(host, { ws: w, onDirty: redraw, inSetup: true }).model;
     else if (t.id === 'collectors') { if (select) selectCollector(select); model = collectorsView(host, { ws: w, onDirty: redraw, inSetup: true }).model; }
-    else if (t.id === 'ceiling') model = ceilingTab(host, { ws: w, onDirty: redraw }).model;
     else model = metricsTab(host, { ws: w, onDirty: redraw });
     return { id: t.id, label: t.label, model: wrap(model), host };
   });
@@ -235,7 +232,7 @@ function metricsTab(host, { ws, onDirty = null }) {
     work = deep(base);
     graphs.checked = !!work.graphs;
     try {
-      const r = await fetch(`/panels?ws=${encodeURIComponent(ws.id)}`);
+      const r = await fetch(`/api/panels?ws=${encodeURIComponent(ws.id)}`);
       if (r.ok) sources = srcOf((await r.json()).find((p) => p.panelId === 'metrics')?.data);
     } catch { /* the empty list */ }
     draw();

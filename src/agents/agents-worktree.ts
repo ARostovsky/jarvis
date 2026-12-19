@@ -1,0 +1,261 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
+import { lstat as lstatP, rm as rmP, unlink as unlinkP } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { DATA_DIR } from '../server/local-file.ts';
+import { STATUS_ARGS } from './verdict.ts';
+import { integrationBranch } from '../pipeline/pipeline-git.ts';
+import { ARBITER, git, gitA, exists, type Agent } from './agents-types.ts';
+
+export const WORKTREES = join(DATA_DIR, 'worktrees');
+let seq = 0; // workCommit's throwaway index files
+
+// False also when the repo itself is gone.
+export const hasBranch = (repo: string, branch: string) => {
+  try {
+    git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Async twin of hasBranch: keep in step.
+export const hasBranchA = async (repo: string, branch: string) => {
+  try {
+    await gitA(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// The repo's main branch, or undefined when it has none of the usual names.
+// The branch of an agent's worktree: jarvis/<id>, or the item branch of a pipeline worktree.
+export const branchOf = (a: Agent) => a.branch ?? `jarvis/${a.id}`;
+export const mainBranch = (repo: string) => ['main', 'master'].find((b) => hasBranch(repo, b));
+export const mainBranchA = async (repo: string) => { for (const b of ['main', 'master']) if (await hasBranchA(repo, b)) return b; };
+// Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
+type Wd = Pick<Agent, 'cwd' | 'repo'>;
+function removeCleanWorktree(a: Wd): string | undefined {
+  const at = wtGit(a);
+  const nm = join(a.cwd, 'node_modules');
+  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
+  const dirty = wtChanges(a, at).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
+  const ignored = wtIgnored(a).filter((p) => !isNm(p));
+  if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
+  // An untracked node_modules (a symlink or an npm ci dir) is the only thing it may hold besides the checkout, and blocks git worktree remove.
+  if (!git(a.cwd, ...at, 'ls-files', '--', 'node_modules').trim()) {
+    const st = lstatSync(nm, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) unlinkSync(nm); // the link only, never its target
+    else if (st) rmSync(nm, { recursive: true });
+  }
+  git(a.repo!, 'worktree', 'remove', a.cwd);
+}
+// Removes an agent's worktree and jarvis/<id> branch when that loses nothing, else returns why it was kept (undefined: removed or nothing to do).
+// Safe: every commit of the branch is on main (ancestor, or a rebase-merge that git cherry shows as all '-'; an agent that changed nothing is an ancestor too),
+// and the worktree has no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force, never -D unless cherry proved the commits are on main.
+export function cleanupWorktree(a: Agent): string | undefined {
+  if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return; // a pipeline item's worktree outlives its step agents: only the pipeline frees it, when the item ends
+  const branch = `jarvis/${a.id}`;
+  try {
+    if (!hasBranch(a.repo, branch)) return;
+    const main = mainBranch(a.repo);
+    if (!main) return `${branch} kept: no main branch in ${a.repo}`;
+    let ancestor = true;
+    try {
+      git(a.repo, 'merge-base', '--is-ancestor', branch, main);
+    } catch {
+      ancestor = false;
+    }
+    if (!ancestor && git(a.repo, 'cherry', main, branch).split('\n').some((l) => l.startsWith('+')))
+      return `${branch} kept: it has commits that are not on ${main}`;
+    if (existsSync(a.cwd)) {
+      const kept = removeCleanWorktree(a);
+      if (kept) return kept;
+    }
+    try {
+      git(a.repo, 'branch', '-d', branch);
+    } catch {
+      git(a.repo, 'branch', '-D', branch); // -d also compares with HEAD or a rebase-merge; both proofs above passed
+    }
+  } catch (e) {
+    return `${branch} kept: ${(e as Error).message.trim()}`;
+  }
+}
+
+// Async twins of removeCleanWorktree and cleanupWorktree for archiving; keep them in step with the sync versions.
+async function removeCleanWorktreeA(a: Wd): Promise<string | undefined> {
+  const at = await wtGitA(a);
+  const nm = join(a.cwd, 'node_modules');
+  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
+  const dirty = (await wtChangesA(a, at)).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
+  const ignored = (await wtIgnoredA(a)).filter((p) => !isNm(p));
+  if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
+  if (!(await gitA(a.cwd, ...at, 'ls-files', '--', 'node_modules')).trim()) {
+    const st = await lstatP(nm).catch(() => undefined);
+    if (st?.isSymbolicLink()) await unlinkP(nm); // the link only, never its target
+    else if (st) await rmP(nm, { recursive: true });
+  }
+  await gitA(a.repo!, 'worktree', 'remove', a.cwd);
+}
+export async function cleanupWorktreeA(a: Agent): Promise<string | undefined> {
+  if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return;
+  const branch = `jarvis/${a.id}`;
+  try {
+    if (!(await hasBranchA(a.repo, branch))) return;
+    const main = await mainBranchA(a.repo);
+    if (!main) return `${branch} kept: no main branch in ${a.repo}`;
+    let ancestor = true;
+    try {
+      await gitA(a.repo, 'merge-base', '--is-ancestor', branch, main);
+    } catch {
+      ancestor = false;
+    }
+    if (!ancestor && (await gitA(a.repo, 'cherry', main, branch)).split('\n').some((l) => l.startsWith('+')))
+      return `${branch} kept: it has commits that are not on ${main}`;
+    if (await exists(a.cwd)) {
+      const kept = await removeCleanWorktreeA(a);
+      if (kept) return kept;
+    }
+    try {
+      await gitA(a.repo, 'branch', '-d', branch);
+    } catch {
+      await gitA(a.repo, 'branch', '-D', branch);
+    }
+  } catch (e) {
+    return `${branch} kept: ${(e as Error).message.trim()}`;
+  }
+}
+
+// Git options for an agent's worktree. The agent can replace the .git file in its cwd with its own repo, whose hooks and config would then run here,
+// so the git dir comes from the repo the server chose: <its common git dir>/worktrees/<name>, named by git worktree add after the worktree folder.
+function wtGit(a: Wd): string[] {
+  const common = git(a.repo!, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
+  return ['--git-dir', join(common, 'worktrees', basename(a.cwd)), '--work-tree', a.cwd];
+}
+
+// Async twin of wtGit: keep in step.
+export async function wtGitA(a: Wd): Promise<string[]> {
+  const common = (await gitA(a.repo!, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trim();
+  return ['--git-dir', join(common, 'worktrees', basename(a.cwd)), '--work-tree', a.cwd];
+}
+
+// git status and git add -A run git inside a tracked nested repo (a submodule) with that repo's own config, which the agent can write too.
+// So status skips submodule work trees and add leaves gitlinks out; git worktree remove then refuses a worktree with submodules, so nothing is lost.
+// --untracked-files=normal: status.showUntrackedFiles=no in a config would hide untracked files, which git worktree remove deletes too.
+export const wtChanges = (a: Wd, at = wtGit(a)) => git(a.cwd, ...at, ...STATUS_ARGS).trim();
+export const wtChangesA = async (a: Wd, at?: string[]) => (await gitA(a.cwd, ...(at ?? await wtGitA(a)), ...STATUS_ARGS)).trim();
+// What git ignores (.env, node_modules): status leaves it out, a commit too, and git worktree remove deletes it without asking. An ignored dir is one entry.
+const IGNORED_ARGS = ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=dirty'];
+export const wtIgnored = (a: Wd) => ignoredPaths(git(a.cwd, ...wtGit(a), ...IGNORED_ARGS));
+export const wtIgnoredA = async (a: Wd) => ignoredPaths(await gitA(a.cwd, ...await wtGitA(a), ...IGNORED_ARGS));
+function ignoredPaths(raw: string) {
+  const fields = raw.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const l = fields[i];
+    if ('RC'.includes(l[0] || ' ') || 'RC'.includes(l[1] || ' ')) i++; // a rename or copy is followed by its from path
+    else if (l.startsWith('!! ')) paths.push(l.slice(3).replace(/\/$/, ''));
+  }
+  return paths;
+}
+
+const addAll = (g: (...args: string[]) => string) =>
+  g('add', '-A', '--', '.', ...g('ls-files', '-s', '-z').split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
+
+// Async twin of addAll and commitWork: keep in step.
+const addAllA = async (g: (...args: string[]) => Promise<string>) =>
+  g('add', '-A', '--', '.', ...(await g('ls-files', '-s', '-z')).split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
+export async function commitWorkA(a: Agent, message: string) {
+  const at = await wtGitA(a);
+  const g = (...args: string[]) => gitA(a.cwd, ...at, ...args);
+  await addAllA(g);
+  await g('commit', '-m', message);
+}
+
+export function commitWork(a: Agent, message: string) {
+  const at = wtGit(a);
+  const g = (...args: string[]) => git(a.cwd, ...at, ...args);
+  addAll(g);
+  g('commit', '-m', message);
+}
+
+// The worktree's HEAD plus its uncommitted work (untracked files too) as a commit, built in a throwaway index so the checkout itself is untouched.
+export function workCommit(a: Agent): string {
+  const at = wtGit(a);
+  const head = git(a.cwd, ...at, 'rev-parse', 'HEAD').trim();
+  if (!wtChanges(a, at)) return head;
+  const env = { ...process.env, GIT_INDEX_FILE: join(tmpdir(), `jarvis-index-${process.pid}-${++seq}`) };
+  const g = (...args: string[]) => execFileSync('git', ['-C', a.cwd, ...at, ...args], { encoding: 'utf8', stdio: 'pipe', env }).trim();
+  try {
+    g('read-tree', head);
+    addAll(g);
+    return g('commit-tree', g('write-tree'), '-p', head, '-m', 'jarvis: uncommitted work of the parent at spawn');
+  } finally {
+    rmSync(env.GIT_INDEX_FILE, { force: true });
+  }
+}
+
+// owner: the repo to record instead of repo, when repo is another agent's worktree.
+export function makeWorkdir(id: string, repo?: string, from?: string, owner?: string): { cwd: string; repo?: string; base?: string } {
+  mkdirSync(WORKTREES, { recursive: true });
+  const dir = join(WORKTREES, id);
+  // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
+  if (repo && existsSync(join(repo, '.git'))) {
+    git(repo, 'worktree', 'add', '-b', `jarvis/${id}`, dir, ...(from ? [from] : []));
+    return { cwd: dir, repo: owner ?? resolve(repo), base: git(dir, 'rev-parse', 'HEAD').trim() };
+  }
+  // shortcut: non-git repo is used in place (no isolation), add copy/sandbox if this bites
+  if (repo) return { cwd: resolve(repo) };
+  mkdirSync(dir, { recursive: true });
+  return { cwd: dir };
+}
+
+// ---- pipeline item worktrees ----
+// An item of a pipeline works in worktrees/item-<pid>-<topic>-<hash> on its branch hatari/<topic>. It is made from the integration branch hatari/<pid>-fixes at the item's first workdir step; later steps of the item find it there.
+export type ItemWorkdir = { cwd: string; repo: string; branch: string };
+// The folder name ends in a hash of workspace, pipeline and branch (joined by a character none of them holds), so `demo` + `2-x` and `demo-2` + `x`, or two workspaces with the same pid, never share a folder; the readable part is for the user.
+export const itemDir = (ws: string, pid: string, branch: string) => join(WORKTREES, `${`item-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 100)}-${createHash('sha256').update([ws, pid, branch].join('\0')).digest('hex').slice(0, 8)}`);
+// The branch a registered worktree of the repo has at that path, '' for a detached one, undefined when none is registered there.
+function worktreeBranch(repo: string, cwd: string): string | undefined {
+  const at = join(realpathSync(dirname(cwd)), basename(cwd)); // git lists real paths
+  for (const block of git(repo, 'worktree', 'list', '--porcelain').split('\n\n')) {
+    const lines = block.split('\n');
+    if (lines[0] === `worktree ${at}`) return lines.find((l) => l.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length) ?? '';
+  }
+}
+// Makes or finds the item's worktree. Refuses a folder that is not the item's own, so two items never share one by a name clash.
+export function itemWorkdir(repo: string, ws: string, pid: string, branch: string): ItemWorkdir {
+  mkdirSync(WORKTREES, { recursive: true });
+  const cwd = itemDir(ws, pid, branch), at = worktreeBranch(repo, cwd);
+  if (at === branch && existsSync(cwd)) return { cwd, repo, branch };
+  if (existsSync(cwd)) throw new Error(`${cwd} exists and is not the worktree of ${branch}`);
+  if (at !== undefined && at !== branch) throw new Error(`${cwd} is registered as a worktree of ${at || 'a detached head'}, not of ${branch}: left as it is`);
+  if (at !== undefined) git(repo, 'worktree', 'remove', cwd); // registered for this branch, but the folder is gone: drop only this registration
+  if (hasBranch(repo, branch)) git(repo, 'worktree', 'add', cwd, branch); // the branch outlived its worktree (item ended, archive)
+  else git(repo, 'worktree', 'add', '-b', branch, cwd, integrationBranch(pid));
+  return { cwd, repo, branch };
+}
+// The end of an item: its worktree is removed when it has nothing uncommitted or ignored, the branch always stays. Returns why the worktree stayed, or undefined.
+export function freeItemWorkdir(repo: string, ws: string, pid: string, branch: string): string | undefined {
+  const cwd = itemDir(ws, pid, branch);
+  try {
+    if (!existsSync(cwd) || worktreeBranch(repo, cwd) !== branch) return;
+    const kept = removeCleanWorktree({ cwd, repo });
+    return kept && `item worktree ${kept}; branch ${branch} stays`;
+  } catch (e) {
+    return `item worktree ${cwd} kept: ${(e as Error).message.trim().split('\n')[0]}`;
+  }
+}
+
+// canCommit: whether committing would keep anything, so the UI knows whether to offer it.
+export class DirtyWorktree extends Error {
+  canCommit: boolean;
+  constructor(message: string, canCommit = true) {
+    super(message);
+    this.canCommit = canCommit;
+  }
+}

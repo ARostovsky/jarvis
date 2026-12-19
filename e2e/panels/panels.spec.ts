@@ -86,7 +86,7 @@ test('GET /panels returns the jobs panel with the rows the page shows', async ({
   expect(panel.status.ok).toBe(true);
   expect(panel.data.rows.map((r: any) => `${r.id}:${r.state}`).sort()).toEqual(['q1:running', 'q2:done']);
   expect((await order(page)).sort()).toEqual(panel.data.rows.map((r: any) => r.id).sort());
-  expect((await page.request.get('/panels?ws=nope')).status()).toBe(404);
+  expect((await page.request.get('/api/panels?ws=nope')).status()).toBe(404);
 });
 
 test('with 12 rows the stack is capped to leave the log 160 px, scrolls inside, keeps its header and leaves the log 160 px', async ({ page }) => {
@@ -162,7 +162,7 @@ test('dragging the name column edge sets its width for all rows, it survives a r
   await page.mouse.down(); await page.mouse.move(pg.x - 800, pg.y + 100, { steps: 5 }); await page.mouse.up();
   const widths = () => jobsBlock(page).locator('.jr .lab').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().width)));
   await expect(jobsBlock(page).locator('.pn-cr').first()).toBeVisible();
-  await expect(jobsBlock(page).locator('.pn-cr:visible')).toHaveCount(9); // a handle on every column, also those without cells
+  await expect(jobsBlock(page).locator('.pn-cr:visible')).toHaveCount(8); // a handle on every movable column, also those without cells; a pinned slot has none
   const auto = (await widths())[0];
   expect(auto).toBeGreaterThan(150);
   const drag = async (dx: number) => {

@@ -8,13 +8,14 @@ import { loadRunnerSources, openRunnerSources } from './runners.js';
 import { openWsSetup } from './wssetup.js';
 import { loadMetricCollectors, openMetricCollectors } from './metric-collectors.js';
 import { loadConnections } from './connections.js';
+import { loadSquads, openSquads, squadPicker } from './squads.js';
 import { connect } from './stream.js';
 import { renderMd } from './markdown.js';
 import { fmtAge, fmtMoment, fmtRunning, fmtTs } from './util/time.js';
 import { toast } from './util/toast.js';
 import { renderPanels } from './panels/body.js';
 // The e2e specs read and drive the app through these globals. Nothing in the app itself uses them.
-const hooks = { wsLive, panelMap, renderPanels, connect, handlers, agents, select, fmtTs, fmtMoment, fmtRunning, fmtAge, renderMd, toast, loadConnections, openRunnerSources, loadRunnerSources, openMetricCollectors, loadMetricCollectors, openWsSetup, setPanel };
+const hooks = { wsLive, panelMap, renderPanels, connect, handlers, agents, select, fmtTs, fmtMoment, fmtRunning, fmtAge, renderMd, toast, loadConnections, loadSquads, openSquads, squadPicker, openRunnerSources, loadRunnerSources, openMetricCollectors, loadMetricCollectors, openWsSetup, setPanel };
 for (const [k, v] of Object.entries(hooks)) window[k] = v;
 const live = { selected: [() => selected, setSelected], WS: [() => WS, setWS], es: [() => es], replaying: [() => replaying], archivedSig: [() => archivedSig], panelBox: [() => panelBox], held: [() => held] };
 for (const [k, [get, set]] of Object.entries(live)) Object.defineProperty(window, k, { get, set, configurable: true });

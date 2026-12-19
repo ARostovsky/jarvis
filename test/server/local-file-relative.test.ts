@@ -1,4 +1,4 @@
-// resolveRelative: relative chat paths against ordered bases, with the /local-file policy.
+// resolveRelative: relative chat paths against ordered bases, with the /api/local-file policy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';

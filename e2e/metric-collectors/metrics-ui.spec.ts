@@ -73,7 +73,7 @@ let server: ChildProcess | undefined;
 async function start() {
   writeCollectorConfig(data, COLLECTOR_SOURCES_DIR); // the example config points at the real home: give this server the shared test sources dir
   server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-  await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 }
 async function stop() {
   if (!server || server.exitCode !== null) return;
@@ -98,7 +98,7 @@ test.describe('server restart', () => {
     expect(p?.status, p?.error).toBe('not-approved');
     expect((await send('POST', '/api/metric-collectors/approve', { name: src.name, hash: p.hash })).ok).toBe(true);
     const wsName = uniq('ur');
-    const ws = (await (await send('POST', '/workspaces', { name: wsName })).json()).id;
+    const ws = (await (await send('POST', '/api/workspaces', { name: wsName })).json()).id;
     expect((await send('PATCH', '/api/metric-collectors/enabled', { ws, metricCollectors: [src.name] })).ok).toBe(true);
     const ui0 = await (await fetch(`${URL}/api/metric-collectors/ui?ws=${ws}`)).json(); // the first GET seeds the file
     expect((await send('PATCH', '/api/metric-collectors/ui', { ws, ui: { ...ui0, panel: true } })).ok).toBe(true);

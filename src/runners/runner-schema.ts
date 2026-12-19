@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
-export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest' | 'pipeline-config';
+// 'connections' and 'squads' are registered here once, so later tasks never edit this file; the squads schema file itself lands with the squads module.
+export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest' | 'pipeline-config' | 'connections' | 'squads';
 type Node = Record<string, any>;
 export type Problem = { path: (string | number)[]; message: string; mustHave: boolean };
 
@@ -13,6 +14,8 @@ const FILES: Record<SchemaName, URL> = {
   'collector-config': new URL('../metric-collectors/metric-collectors-config.schema.json', import.meta.url),
   'collector-manifest': new URL('../../templates/metric-collector/schema.json', import.meta.url),
   'pipeline-config': new URL('../pipeline/pipelines-config.schema.json', import.meta.url),
+  connections: new URL('../agents/connections.schema.json', import.meta.url),
+  squads: new URL('../agents/squads.schema.json', import.meta.url),
 };
 const raws = new Map<SchemaName, Node>(), validators = new Map<SchemaName, z.ZodType>();
 
@@ -97,7 +100,7 @@ export function validateAgainst(name: SchemaName, value: unknown, file: string):
   const r = validator(name).safeParse(value);
   if (r.success) return [];
   return problemsOf(name, file, value, r.error.issues as unknown as Issue[]).map((p) => {
-    if (!name.endsWith('config') || p.message.endsWith('Remove it or check the spelling.')) return p;
+    if ((!name.endsWith('config') && name !== 'connections' && name !== 'squads') || p.message.endsWith('Remove it or check the spelling.')) return p;
     const d = nodeAt(name, p.path)?.default;
     return { ...p, message: p.mustHave ? `${p.message} Jarvis does not start.` : d === undefined ? `${p.message} Ignoring it.` : `${p.message} Using the default ${show(d)}.` };
   });

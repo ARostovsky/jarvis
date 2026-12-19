@@ -23,9 +23,9 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | Field | Default | Meaning |
 |---|---|---|
 | `pipeline` | required | Name, `[a-z0-9-]`, 1 to 40 chars. |
-| `version` | `1` | Spec format version. Jarvis is at `1`; an older version reads with a warning that lists the changes, a newer one is refused. See [FORMAT-CHANGES.md](FORMAT-CHANGES.md). |
+| `version` | required | Spec format version, `2`. Jarvis is at `2`; a spec of an older version (or none) is refused with the changes that name this file, a newer one is refused. See [FORMAT-CHANGES.md](FORMAT-CHANGES.md). |
 | `description` | none | At most 200 chars. `pipeline_list` and the dialog show it. |
-| `source` | required | One of three kinds, chosen by `source.kind`: `list` (inline `items`, at most 500, or an absolute `file` of JSONL lines, at most 8 MB; items are tracked by id, a reload starts every id not started before exactly once), `agent` (`source.agent` with `name`, `model`, `effort`; `source.prompt` with `{{seen}}` and `{{goal}}`) or `counter` (`source.title` with `{{n}}`; needs a numeric goal). |
+| `source` | required | One of three kinds, chosen by `source.kind`: `list` (inline `items`, at most 500, or an absolute `file` of JSONL lines, at most 8 MB; items are tracked by id, a reload starts every id not started before exactly once), `agent` (`source.agent` with `name` and `role`; `source.prompt` with `{{seen}}` and `{{goal}}`) or `counter` (`source.title` with `{{n}}`; needs a numeric goal). |
 | `goal.done` | required | A number of at least 1, or `all` (the source ends and no item is in progress). |
 | `pool` | config `defaults.pool` | Items in flight, 1 to `limits.maxPool` of [Settings](#settings). The panel stepper overrides it for a running pipeline. |
 | `branch`, `base` | `hatari/{{item.slug}}`, `main` | Work branch of each item (must start with `hatari/` and contain `{{item.slug}}`); `base` is the branch work starts from and the collect step excludes. |
@@ -36,7 +36,7 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | `escalate.rules` | none | Routes one escalation by its `SIGNATURE`: the first rule whose pattern matches decides who answers it. See [Escalation, caps and budget](#escalation-caps-and-budget). |
 | `escalate.same_failure`, `escalate.open_escalations` | 3, 2 | The same failure signature on `same_failure` items pauses the pipeline; no new item starts while `open_escalations` items wait. |
 | `start` | required | Name of the first step. It must be an agent step. |
-| `steps` | required | Map of step name to step, at most 30. Step fields: `kind` (`agent` or `watch`), `arbiter` (the pipeline's value), `agent` (`name`, `model`, `effort`, `reuse`, `serial`), `prompt`, `system_prompt` (no placeholders in it), `workdir` (`item`: the item worktree, or `none`: an empty folder), `status_source` (a watch step), `on` (a missing verdict escalates), `max_attempts` (2), `on_exhausted` (`escalate`, `skip` or a step, never `done`). |
+| `steps` | required | Map of step name to step, at most 30. Step fields: `kind` (`agent` or `watch`), `arbiter` (the pipeline's value), `agent` (`name`, `role`, `effort`, `reuse`, `serial`; `role` names a role of the squad of the workspace, resolved into connection, model and effort at spawn time), `prompt`, `system_prompt` (no placeholders in it), `workdir` (`item`: the item worktree, or `none`: an empty folder), `status_source` (a watch step), `on` (a missing verdict escalates), `max_attempts` (2), `on_exhausted` (`escalate`, `skip` or a step, never `done`). |
 | `checks`, `pool_autoscale` | none | See [Watch steps and checks](#watch-steps-and-checks) and [Pool and autoscale](#pool-and-autoscale). |
 
 Prompt placeholders, filled from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{rerun}}`, `{{prev_refs}}`, `{{last_report}}`, `{{ref}}` and `{{history}}`. An unknown placeholder stays as written.
@@ -132,7 +132,7 @@ The answers are the same everywhere: `retry` (the same step), `skip`, `step:<nam
 | Spawn cap | `goal.done` x 8; with `all`: 20 per listed item, 400 for an `agent` source | Same. |
 | No progress | 6 hours | When items are in flight and none reached `done` in 6 hours, a notice. Nothing pauses. |
 
-The budget counts the spend of step agents and intake agents, not the arbiter.
+The budget counts the spend of step agents and intake agents, not the arbiter. It uses the same computed cost as the tab totals ([CONNECTIONS.md](CONNECTIONS.md#cost)): steps on a model entry with `pricing` accrue toward `budget_usd`; steps on an unpriced gateway model cost $0 and never trip it (stated, accepted); steps through the built-in Anthropic login count the provider's own total and do.
 
 ## Queue and pause
 

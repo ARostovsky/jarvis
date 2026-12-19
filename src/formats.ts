@@ -11,9 +11,21 @@ export type FormatDef = {
 };
 export type Formats = { spec: FormatDef; manifest: FormatDef; collector: FormatDef };
 
-// All formats are still at version 1: the optional `checks` key and `fields` output member are additions, not breaking changes; so are the optional pipeline keys `arbiter`, `escalate.to`, `escalate.rules` and `pool_autoscale`, and a spec `pool` that may be left out for the config default.
+// The pipeline spec is at version 2: step agents and intake agents name a squad `role` instead of a `model`, and `effort` shrank to low, medium, high. No backward compatibility: version 1 is refused with these changes. The two manifests are still at version 1: the optional `checks` key and `fields` output member are additions, not breaking changes; so are the optional pipeline keys `arbiter`, `escalate.to`, `escalate.rules` and `pool_autoscale`, and a spec `pool` that may be left out for the config default.
 const BUILTIN: Formats = {
-  spec: { name: 'pipeline spec', field: 'version', current: 1, supported: [1], changes: {} },
+  spec: {
+    name: 'pipeline spec', field: 'version', current: 2, supported: [2],
+    changes: {
+      2: {
+        summary: 'step agents and intake agents name a squad role instead of a model',
+        migrate: [
+          'replace `model` under every step agent and the intake agent with `role`, a role id of the squad of the workspace (searcher, coder, reviewer, vision, planner or a custom one)',
+          'keep `effort` at low, medium or high: xhigh and max are gone (a connection effort map translates them)',
+          'set the version to 2',
+        ],
+      },
+    },
+  },
   manifest: { name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} },
   collector: { name: 'metric collector manifest', field: 'schema', current: 1, supported: [1], changes: {} },
 };

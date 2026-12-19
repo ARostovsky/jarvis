@@ -1,6 +1,7 @@
 import { wsPost } from './api.js';
 import { openArchived, renderArchived } from './archived.js';
-import { connectionWs, openConnections, renderVia } from './connections.js';
+import { openConnections } from './connections.js';
+import { openSquads, renderVia, squadPicker } from './squads.js';
 import { loadRunnerSources, openRunnerSources, pendingProps, renderRunnerSources } from './runners.js';
 import { loadMetricCollectors, metricCollectorsAt, openMetricCollectors, renderMetricCollectors } from './metric-collectors.js';
 import { openWsSetup, syncWsSetup } from './wssetup.js';
@@ -10,7 +11,7 @@ import { select } from './select.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey } from './panels/jobrows.js';
 import { renderPanels } from './panels/body.js';
-import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsConn, wsCost, wsMetricCollectors, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject } from './state.js';
+import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsArbModel, wsCost, wsMetricCollectors, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject, wsSquad } from './state.js';
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
 import { $, loadJson } from './util/dom.js';
@@ -29,16 +30,16 @@ const dropAfter = (ev, b) => ev.clientX > b.getBoundingClientRect().left + b.off
 export let archivedCount = 0;
 export async function refreshTabs() {
   let list, archived;
-  try { const b = await (await fetch('/workspaces')).json(); ({ workspaces: list, archived } = b); setServerInfo(b); } catch { return; }
+  try { const b = await (await fetch('/api/workspaces')).json(); ({ workspaces: list, archived } = b); setServerInfo(b); } catch { return; }
   $('mic').hidden = !voice;
   if (Date.now() - runnerSrcAt > 30000) loadRunnerSources(); // the server hashes every runner source folder per call: not on each 2 s poll
   if (Date.now() - metricCollectorsAt() > 30000) loadMetricCollectors(); // the same hashing cost for collector folders
   const cur = list.find((w) => w.id === WS);
   if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
   const proj = wsProject.get(WS);
-  wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsConn.clear();
+  wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsSquad.clear(); wsArbModel.clear();
   wsNotes.clear(); wsLive.clear(); wsMetricCollectors.clear();
-  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.metricCollectors?.length && wsMetricCollectors.set(w.id, w.metricCollectors), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.metricCollectors?.length && wsMetricCollectors.set(w.id, w.metricCollectors), wsSquad.set(w.id, w.squadId), wsArbModel.set(w.id, w.arbiterModel), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
   if (wsProject.get(WS) !== proj) renderPanels(); // the Metrics switch is per project: the panel drew with the fallback before the project was known
   renderTitle();
   renderVia(); // the label of the open workspace, also at load before the first connections answer
@@ -95,14 +96,14 @@ export async function refreshTabs() {
       const ids = list.map((x) => x.id).filter((id) => id !== dragId);
       ids.splice(ids.indexOf(w.id) + (dropAfter(ev, b) ? 1 : 0), 0, dragId);
       clearDrop();
-      wsPost('/workspaces/reorder', { ids }).then(refreshTabs);
+      wsPost('/api/workspaces/reorder', { ids }).then(refreshTabs);
     };
     b.ondblclick = () => renameWs(w);
     b.oncontextmenu = (ev) => menu(ev, [
       ['Rename', () => renameWs(w)],
       ['Workspace setup…', () => openWsSetup(w)],
       ['Notes folder…', () => notesWs(w)],
-      ['Connection…', () => connectionWs(w.id)],
+      ['Squad…', () => squadPicker(w.id)],
       ['Stop all agents', () => stopAllWs(w.id)],
       ['-'],
       [archiving.has(w.id) ? 'Archiving…' : 'Archive workspace', archiving.has(w.id) ? null : () => archiveWs(w), true, archiving.has(w.id) ? 'an archive of this workspace is running' : undefined],
@@ -143,6 +144,7 @@ $('gear').onclick = (ev) => menu(ev, [
   ['Runners…', () => openRunnerSources()],
   ['Metric collectors…', () => openMetricCollectors()],
   ['Connections…', openConnections],
+  ['Squads…', openSquads],
 ], null, ev.currentTarget);
 Object.assign(ui, { refreshTabs, switchTo });
 

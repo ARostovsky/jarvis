@@ -11,7 +11,7 @@ const probe = createServer();
 const port = await new Promise<number>((r) => probe.listen(0, '127.0.0.1', () => r((probe.address() as any).port)));
 probe.close();
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-tmp-test-routes-'));
-Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_PLAYWRIGHT: '0', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', });
+Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/', });
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'runner-sources'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'collector-sources'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
@@ -38,13 +38,13 @@ test('the runner source endpoints answer under /api/', async () => {
 
 test('every old runner route is 404', async () => {
   for (const p of ['/job-sources', '/job-sources/files', '/job-sources/details', '/job-sources/screenshot', '/runner-sources', '/api/job-sources']) assert.equal((await fetch(base + p)).status, 404, p);
-  for (const p of ['/job-sources/approve', '/job-sources/reject', '/workspaces/job-sources', '/workspaces/runner-sources']) assert.equal((await call('POST', p, {})).status, 404, p);
+  for (const p of ['/job-sources/approve', '/job-sources/reject', '/api/workspaces/job-sources', '/api/workspaces/runner-sources']) assert.equal((await call('POST', p, {})).status, 404, p);
 });
 
 test('PATCH /api/runner-sources/enabled sets the choice; GET and POST on it are 404; a foreign Origin is refused', async () => {
   const ws = addWorkspace('routes').meta.id;
   assert.equal((await call('PATCH', '/api/runner-sources/enabled', { ws, runnerSources: ['demo'] })).status, 204);
-  assert.deepEqual((await (await fetch(base + '/workspaces')).json()).workspaces.find((w: any) => w.id === ws).runnerSources, ['demo']);
+  assert.deepEqual((await (await fetch(base + '/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).runnerSources, ['demo']);
   assert.equal((await call('PATCH', '/api/runner-sources/enabled', { ws, runnerSources: [] })).status, 204);
   assert.equal((await call('PATCH', '/api/runner-sources/enabled', { ws, runnerSources: ['Bad Name'] })).status, 400);
   assert.equal((await call('PATCH', '/api/runner-sources/enabled', { ws: 'nope' })).status, 404);
@@ -55,10 +55,10 @@ test('PATCH /api/runner-sources/enabled sets the choice; GET and POST on it are 
 });
 
 test('untouched endpoints still answer', async () => {
-  assert.equal((await fetch(base + '/workspaces')).status, 200);
+  assert.equal((await fetch(base + '/api/workspaces')).status, 200);
   const ws = addWorkspace('smoke').meta.id;
-  assert.equal((await fetch(`${base}/panels?ws=${ws}`)).status, 200);
-  const ev = await fetch(`${base}/events?ws=${ws}`);
+  assert.equal((await fetch(`${base}/api/panels?ws=${ws}`)).status, 200);
+  const ev = await fetch(`${base}/api/events?ws=${ws}`);
   assert.equal(ev.status, 200);
   await ev.body?.cancel();
 });

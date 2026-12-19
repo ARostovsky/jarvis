@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-claude-test-'));
+// The claudePath override lives in the connections file, read per call, so each case writes its own.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'jarvis-claude-cfg-'));
+mkdirSync(join(process.env.XDG_CONFIG_HOME, 'jarvis'), { recursive: true });
 const { claudeBinary } = await import('../../src/agents/agents.ts');
 
 const script = (dir: string, version: string, mode = 0o755) => {
@@ -15,9 +18,13 @@ const script = (dir: string, version: string, mode = 0o755) => {
   return f;
 };
 const env = (vars: Record<string, string | undefined>) => {
-  for (const k of ['JARVIS_CLAUDE_PATH', 'PATH']) delete process.env[k];
+  for (const k of ['PATH']) delete process.env[k];
   for (const [k, v] of Object.entries(vars)) if (v !== undefined) process.env[k] = v;
 };
+const setOverride = (p?: string) => writeFileSync(
+  join(process.env.XDG_CONFIG_HOME!, 'jarvis', 'connections.json'),
+  JSON.stringify({ version: 1, ...(p ? { claudePath: p } : {}), connections: [] }),
+);
 const root = mkdtempSync(join(tmpdir(), 'jarvis-claude-bin-'));
 const log = console.log;
 
@@ -33,6 +40,7 @@ test('claudeBinary picks the executable claude on PATH, with the override and fa
     chmodSync(broken, 0o755);
 
     env({ PATH: join(root, 'new') });
+    setOverride();
     assert.equal(claudeBinary(), fresh);
     env({ PATH: ['relative', join(root, 'plain'), join(root, 'new')].join(':') }); // relative and non-executable entries are skipped
     assert.equal(claudeBinary(), fresh);
@@ -42,9 +50,11 @@ test('claudeBinary picks the executable claude on PATH, with the override and fa
     assert.equal(claudeBinary(), undefined);
     env({ PATH: join(root, 'broken') }); // --version fails
     assert.equal(claudeBinary(), undefined);
-    env({ PATH: join(root, 'new'), JARVIS_CLAUDE_PATH: 'bundled' });
+    env({ PATH: join(root, 'new') });
+    setOverride('bundled');
     assert.equal(claudeBinary(), undefined);
-    env({ PATH: join(root, 'new'), JARVIS_CLAUDE_PATH: old }); // an override wins, even an old one
+    env({ PATH: join(root, 'new') });
+    setOverride(old); // an override wins, even an old one
     assert.equal(claudeBinary(), old);
   } finally {
     console.log = log;

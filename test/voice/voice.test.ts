@@ -89,11 +89,11 @@ test('the idle timeout kills the process', async () => {
   s.close();
 });
 
-test('JARVIS_VOICE unset: voice is off and the /voice routes are 404', async () => {
+test('JARVIS_VOICE unset: voice is off and the /api/voice routes are 404', async () => {
   const port = 7900 + (process.pid % 90);
   const code = `
-    const r = await fetch('http://127.0.0.1:${port}/workspaces').then((r) => r.json());
-    const p = await fetch('http://127.0.0.1:${port}/voice/start', { method: 'POST', headers: { origin: 'http://127.0.0.1:${port}', 'content-type': 'application/json' }, body: '{}' });
+    const r = await fetch('http://127.0.0.1:${port}/api/workspaces').then((r) => r.json());
+    const p = await fetch('http://127.0.0.1:${port}/api/voice/start', { method: 'POST', headers: { origin: 'http://127.0.0.1:${port}', 'content-type': 'application/json' }, body: '{}' });
     console.log(JSON.stringify({ voice: r.voice, status: p.status }));
     process.exit(0);`;
   const { mkdtempSync } = await import('node:fs');

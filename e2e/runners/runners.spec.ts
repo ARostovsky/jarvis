@@ -10,7 +10,7 @@ import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file
 const block = jobsBlock, row = jobRow, watch = watchRunners, setup = jobsWorkspace;
 const jobsMsgs = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.from === 'system' && e.text.startsWith('[runners]')).map((e) => e.text as string);
 const arbiterResults = (ws: string) => events(ws).filter((e) => e.type === 'result' && e.agentId === 'arbiter').length;
-const act = (page: Page, ws: string, action: string, args: object = {}) => post(page, '/panels/action', { ws, panelId: 'jobs', action, ...args });
+const act = (page: Page, ws: string, action: string, args: object = {}) => post(page, '/api/panels/action', { ws, panelId: 'jobs', action, ...args });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test.afterEach(({ page }) => archivePolling(page));
@@ -69,7 +69,7 @@ test('Runners dialog keeps unsaved switch changes over a refresh and an all-on s
   const [a, b] = [fakeRunnerSource(), fakeRunnerSource()];
   await a.approve(page); await b.approve(page);
   await open(page, name);
-  const openDlg = async () => page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, ws);
+  const openDlg = async () => page.evaluate(async (id) => { const W = window as any; await W.loadRunnerSources(); W.openRunnerSources((await (await fetch('/api/workspaces')).json()).workspaces.find((w: any) => w.id === id)); }, ws);
   await openDlg();
   const row = page.locator(`#runners .md-row[data-name="${a.name}"]`);
   const sw = page.locator('#runners .md-detail [role=switch]');
@@ -83,7 +83,7 @@ test('Runners dialog keeps unsaved switch changes over a refresh and an all-on s
   await sw.click(); // everything back on
   await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#runners')).not.toBeVisible();
-  const w = (await (await page.request.get('/workspaces')).json()).workspaces.find((x: any) => x.id === ws);
+  const w = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: any) => x.id === ws);
   expect(w.runnerSources ?? []).toEqual([]); // no list stored: all approved, the empty-list meaning is kept
 });
 
@@ -94,7 +94,13 @@ test('Reject sends the reason to the arbiter and installs nothing', async ({ pag
   await open(page, name);
   await callTool(page, ws, 'propose_runner_source', { name: draft.name, dir: draft.dir, report: 'ok' });
   const card = page.locator(`#asks [data-runner-source="${draft.name}"]`);
-  await card.getByPlaceholder('Reason (optional)').fill('polls too often');
+  const reason = card.getByPlaceholder('Reason (optional)');
+  // N6O-2: the runner-source ask input keeps the look the composer draft rule used to give every input
+  await expect(reason).toHaveCSS('padding', '6px 10px');
+  await expect(reason).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(reason).toHaveCSS('border-top-width', '1px');
+  await expect(reason).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  await reason.fill('polls too often');
   await card.getByRole('button', { name: 'Reject' }).click();
   await expect(card).toHaveCount(0);
   await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === 'system' && e.text.includes(`rejected runner source ${draft.name}`) && e.text.includes('polls too often'))).toBe(true);
@@ -232,7 +238,7 @@ test('runner sources dialog: Approve again of a changed runner source works with
   await expect(ap).toBeEnabled(); // no FILES click first: the files load with the row
   // the first approve carries a hash that matches nothing: the server refuses. Editing the files instead raced with the list refresh, which could swap in a button with the new hash
   let sent = 0;
-  await page.route('**/runner-sources/approve', (r) => r.continue(sent++ ? undefined : { postData: JSON.stringify({ ...r.request().postDataJSON(), hash: '0'.repeat(64) }) }));
+  await page.route('**/api/runner-sources/approve', (r) => r.continue(sent++ ? undefined : { postData: JSON.stringify({ ...r.request().postDataJSON(), hash: '0'.repeat(64) }) }));
   await ap.click();
   await expect(page.locator('#toast')).toContainText('The files changed. Read them again.');
   await page.evaluate(() => (window as any).loadRunnerSources());
@@ -445,7 +451,7 @@ test.describe('restart', () => {
     writeRunnersConfig(data, runnerSources);
     writeCollectorConfig(data, join(data, 'collector-sources'));
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }
   async function stop() {
     if (!server || server.exitCode !== null) return;
@@ -464,10 +470,10 @@ test.describe('restart', () => {
     const hash = (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((x: any) => x.name === p.name).hash;
     expect((await page.request.post('/api/runner-sources/approve', { ...o, data: { name: p.name, hash } })).ok()).toBe(true);
     const name = uniq('restart');
-    const ws = (await (await page.request.post('/workspaces', { ...o, data: { name } })).json()).id;
+    const ws = (await (await page.request.post('/api/workspaces', { ...o, data: { name } })).json()).id;
     p.set('u1', { state: 'running', label: 'Long run' }); p.set('u2', { state: 'done' });
-    await page.request.post('/say', { ...o, data: { ws, text: `tool mcp__jarvis__watch_runners ${JSON.stringify({ source: p.name, ids: ['u1', 'u2'] })}` } });
-    const rows = async () => (await (await page.request.get(`/panels?ws=${ws}`)).json()).find((x: any) => x.panelId === 'jobs')?.data.rows ?? [];
+    await page.request.post('/api/say', { ...o, data: { ws, text: `tool mcp__jarvis__watch_runners ${JSON.stringify({ source: p.name, ids: ['u1', 'u2'] })}` } });
+    const rows = async () => (await (await page.request.get(`/api/panels?ws=${ws}`)).json()).find((x: any) => x.panelId === 'jobs')?.data.rows ?? [];
     await expect.poll(async () => (await rows()).map((r: any) => `${r.id}:${r.state}`).sort()).toEqual(['u1:running', 'u2:done']);
 
     await page.goto('about:blank');

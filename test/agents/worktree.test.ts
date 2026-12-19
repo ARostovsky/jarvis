@@ -59,7 +59,7 @@ const { apply, advance, parse, refill } = await import('../../src/pipeline/pipel
 function itemWorkspace(ws: string, topic: string, finish: boolean) {
   const cwd = join(data, 'worktrees', `item-${ws}`);
   git(repo, 'worktree', 'add', '-q', '-b', `hatari/${topic}`, cwd);
-  const spec = parse(`pipeline: p${ws}\nversion: 1\nsource: {kind: list, items: [{id: i1, title: ${topic}}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`);
+  const spec = parse(`pipeline: p${ws}\nversion: 2\nsource: {kind: list, items: [{id: i1, title: ${topic}}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`);
   const evs: object[] = [];
   let st = apply(undefined, { type: 'pipeline_started', pid: `p${ws}`, name: `p${ws}`, spec, at: 1 });
   const take = (list: { type: string }[]) => { for (const e of list) { evs.push(e); st = apply(st, e as never); } };

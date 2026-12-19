@@ -44,7 +44,13 @@ test('AskUserQuestion: the picked option and the note reach the session', async 
   const answer = card.getByRole('button', { name: 'ANSWER' });
   await expect(answer).toBeDisabled();
   await card.getByRole('button', { name: /^Blue/ }).click();
-  await card.getByPlaceholder('Notes for the agent (optional)…').fill('navy is fine');
+  const notes = card.getByPlaceholder('Notes for the agent (optional)…');
+  // N6O-2: the ask card input keeps the look the composer draft rule used to give every input
+  await expect(notes).toHaveCSS('padding', '6px 10px');
+  await expect(notes).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(notes).toHaveCSS('border-top-width', '1px');
+  await expect(notes).toHaveCSS('font-family', 'Rajdhani, sans-serif');
+  await notes.fill('navy is fine');
   await answer.click();
   await expect(card).toHaveCount(0);
   const input = { questions, answers: { 'Which color?': 'Blue' }, annotations: { 'Which color?': { notes: 'navy is fine' } } };
@@ -78,8 +84,8 @@ test('STOP while a prompt waits: the prompt goes away and the next message resum
 test('STOP in the middle of a turn keeps the cost of that turn and the agent stays stopped', async ({ page }) => {
   const id = await createWs(page, uniq('stopcost'));
   await say(page, id, 'cost 0.5', 'sleep 30000', 'say never');
-  await expect.poll(async () => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
-  expect((await post(page, '/stop', { ws: id, id: 'arbiter' })).ok()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
+  expect((await post(page, '/api/stop', { ws: id, id: 'arbiter' })).ok()).toBe(true);
   await expect.poll(() => events(id).find((e) => e.type === 'result')?.costUsd).toBe(0.5);
   expect(events(id).filter((e) => e.type === 'status').at(-1).status).toBe('stopped');
 });
@@ -87,8 +93,8 @@ test('STOP in the middle of a turn keeps the cost of that turn and the agent sta
 test('a message after STOP once the interrupted result is in: a new session resumes and runs it', async ({ page }) => {
   const id = await createWs(page, uniq('stopmsg'));
   await say(page, id, 'sleep 30000', 'say never');
-  await expect.poll(async () => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
-  await post(page, '/stop', { ws: id, id: 'arbiter' });
+  await expect.poll(async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
+  await post(page, '/api/stop', { ws: id, id: 'arbiter' });
   await say(page, id, 'cost 0.7', 'sleep 6000', 'say back');
   await expect.poll(() => events(id).filter((e) => e.type === 'result').at(-1)?.costUsd, { timeout: 15000 }).toBe(0.7);
   expect(events(id).filter((e) => e.type === 'text').at(-1).text).toBe('back');
@@ -98,8 +104,8 @@ test('a message after STOP once the interrupted result is in: a new session resu
 test('a message after STOP but before the interrupted result: the turn is not an error and the queued turn runs', async ({ page }) => {
   const id = await createWs(page, uniq('stopslow'));
   await say(page, id, 'slowinterrupt 1500', 'sleep 30000', 'say never');
-  await expect.poll(async () => (await (await page.request.get('/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
-  await post(page, '/stop', { ws: id, id: 'arbiter' });
+  await expect.poll(async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === id)?.running).toBe(1);
+  await post(page, '/api/stop', { ws: id, id: 'arbiter' });
   await say(page, id, 'cost 0.7', 'sleep 6000', 'say back');
   await expect.poll(() => events(id).filter((e) => e.type === 'result').at(-1)?.costUsd, { timeout: 15000 }).toBe(0.7);
   expect(events(id).filter((e) => e.type === 'text').at(-1).text).toBe('back');

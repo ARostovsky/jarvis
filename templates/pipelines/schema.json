@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "jarvis:pipeline-spec:1",
+  "$id": "jarvis:pipeline-spec:2",
   "title": "Jarvis pipeline spec (a yaml file in the workspace pipelines folder)",
   "description": "Tells Jarvis how to run a pipeline: a queue of items, each item walked through steps by agents. Steps with arbiter false move the item on a clean verified report by themselves; all other step results are routed by the arbiter. Escalations go to the arbiter, the user, or both.",
   "type": "object",
@@ -17,9 +17,9 @@
     "version": {
       "title": "format version",
       "type": "integer",
-      "const": 1,
-      "description": "Version of this spec format. Jarvis reads version 1.",
-      "x-allowed": "the number 1"
+      "const": 2,
+      "description": "Version of this spec format. Jarvis reads version 2.",
+      "x-allowed": "the number 2"
     },
     "description": {
       "title": "description",
@@ -136,9 +136,9 @@
               "title": "intake agent",
               "type": "object",
               "additionalProperties": false,
-              "required": ["name"],
+              "required": ["name", "role"],
               "description": "The agent that fetches the next item.",
-              "x-allowed": "an object with name, model and effort",
+              "x-allowed": "an object with name, role and effort",
               "properties": {
                 "name": {
                   "title": "agent name",
@@ -148,19 +148,19 @@
                   "description": "Name of the intake agent.",
                   "x-allowed": "an agent name"
                 },
-                "model": {
-                  "title": "model",
+                "role": {
+                  "title": "squad role",
                   "type": "string",
-                  "enum": ["haiku", "sonnet", "opus"],
-                  "description": "The model of the intake agent.",
-                  "x-allowed": "haiku, sonnet or opus"
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+                  "description": "The squad role the intake agent runs as, resolved into connection, model and effort when the pipeline starts. An unknown role fails the spawn.",
+                  "x-allowed": "a role id of the squad of the workspace, lowercase letters, digits and hyphens, up to 40 characters"
                 },
                 "effort": {
                   "title": "effort",
                   "type": "string",
-                  "enum": ["low", "medium", "high", "xhigh", "max"],
-                  "description": "How hard the intake agent thinks.",
-                  "x-allowed": "low, medium, high, xhigh or max"
+                  "enum": ["low", "medium", "high"],
+                  "description": "How hard the intake agent thinks; overrides the role's effort.",
+                  "x-allowed": "low, medium or high"
                 }
               }
             },
@@ -296,7 +296,7 @@
       "title": "budget",
       "type": "number",
       "minimum": 0,
-      "description": "Pause the pipeline when the spend crosses this amount. Leave it out: the user sets it when starting.",
+      "description": "Pause the pipeline when the spend crosses this amount. The spend is computed from the prices of the models that run the steps: models without pricing cost $0 and never reach it, while the built-in Anthropic login's real dollars do count. Leave it out: the user sets it when starting.",
       "x-allowed": "an amount in dollars"
     },
     "escalate": {
@@ -393,9 +393,9 @@
           "title": "agent settings",
           "type": "object",
           "additionalProperties": false,
-          "required": ["name"],
+          "required": ["name", "role"],
           "description": "Who does the work of this step. Only with kind agent.",
-          "x-allowed": "an object with name, model, effort, reuse and serial",
+          "x-allowed": "an object with name, role, effort, reuse and serial",
           "properties": {
             "name": {
               "title": "agent name",
@@ -405,19 +405,19 @@
               "description": "Name of the step agent.",
               "x-allowed": "an agent name"
             },
-            "model": {
-              "title": "model",
+            "role": {
+              "title": "squad role",
               "type": "string",
-              "enum": ["haiku", "sonnet", "opus"],
-              "description": "The model of the step agent.",
-              "x-allowed": "haiku, sonnet or opus"
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "description": "The squad role this agent runs as, resolved into connection, model and effort when the pipeline starts. An unknown role fails the spawn, which pauses the pipeline.",
+              "x-allowed": "a role id of the squad of the workspace, lowercase letters, digits and hyphens, up to 40 characters"
             },
             "effort": {
               "title": "effort",
               "type": "string",
-              "enum": ["low", "medium", "high", "xhigh", "max"],
-              "description": "How hard the step agent thinks.",
-              "x-allowed": "low, medium, high, xhigh or max"
+              "enum": ["low", "medium", "high"],
+              "description": "How hard the step agent thinks; overrides the role's effort.",
+              "x-allowed": "low, medium or high"
             },
             "reuse": {
               "title": "agent reuse",

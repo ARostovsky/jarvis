@@ -37,7 +37,7 @@ export function addAgent(agent, at = Date.now()) {
     ...(kidsOf(agent.id).length ? [[isFolded(agent.id) ? 'Expand sub-agents' : 'Collapse sub-agents', () => toggleCollapse(agent.id)]] : []),
     ...((agent.parentId ?? ARBITER) === ARBITER ? [['Hide', () => hideAgent(agent.id, true)]] : []),
     ...(agent.parentId && agent.parentId !== ARBITER ? [['Collapse with siblings', () => toggleCollapse(agent.parentId)]] : []), // a visible sub-agent means its lead is unfolded
-    ...(stoppable(agent.id) ? [['Stop', () => post('/stop', { id: agent.id })]] : []),
+    ...(stoppable(agent.id) ? [['Stop', () => post('/api/stop', { id: agent.id })]] : []),
     ['Delete agent…', () => deleteAgentUi(agent.id), true],
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };

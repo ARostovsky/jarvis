@@ -7,19 +7,19 @@ import { test, expect, createWs, events, post, say, tmp, uniq, DATA } from '../h
 import { writeServerConfigs } from '../runners-config-file.ts';
 
 const SPEC = `pipeline: demo
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
 goal: {done: all}
 pool: 2
 start: a
 steps:
   a:
-    agent: {name: wa}
+    agent: {name: wa, role: coder}
     workdir: none
     prompt: say step a {{item.id}}
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: wb}
+    agent: {name: wb, role: coder}
     workdir: none
     prompt: say step b {{item.id}}
     on: {verified: done}
@@ -120,7 +120,7 @@ test('a bound agent report carries the pipeline_advance line the arbiter receive
 // A one-item pipeline whose step prompt is the given script lines.
 const oneItem = (name: string, script: string, extra = '') => {
   const f = join(tmp('pipe'), `${name}.yaml`);
-  writeFileSync(f, `pipeline: ${name}\nversion: 1\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\n${extra}start: a\nsteps:\n  a:\n    agent: {name: wa}\n    workdir: none\n    prompt: |\n${script.split('\n').map((l) => `      ${l}`).join('\n')}\n    on: {verified: done, failed: escalate}\n`);
+  writeFileSync(f, `pipeline: ${name}\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\n${extra}start: a\nsteps:\n  a:\n    agent: {name: wa, role: coder}\n    workdir: none\n    prompt: |\n${script.split('\n').map((l) => `      ${l}`).join('\n')}\n    on: {verified: done, failed: escalate}\n`);
   return f;
 };
 const toArbiter = (ws: string) => () => events(ws).filter((e) => e.type === 'routed' && e.to === 'arbiter').map((e) => e.text as string);
@@ -158,7 +158,7 @@ test('a reset mid-pipeline: the new arbiter is seeded with the counts and the pi
   await call('pipeline_start', { spec: specFile() });
   await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'failed', agent: itemAgent(events(ws), 'i1') }); // an escalation, so the seed has all counts
   await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === 'arbiter').at(-1)?.status).toBe('idle');
-  expect((await post(page, '/reset', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/reset', { ws })).ok()).toBe(true);
   const seed = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text.includes('[context reset]')).map((e) => e.text as string).at(-1) ?? '';
   await expect.poll(seed).toContain('Pipeline demo (running)');
   expect(seed()).toContain('0 of all done, 2 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.');
@@ -179,7 +179,7 @@ test('pipeline_start warns when another workspace with the same notes folder wor
 
 // The spec catalog of a workspace: <data>/workspaces/<ws>/pipelines/<name>.yaml.
 const catalog = (ws: string, name: string, text: string) => { const dir = join(DATA, 'workspaces', ws, 'pipelines'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${name}.yaml`), text); return dir; };
-const DESCRIBED = SPEC.replace('version: 1', 'version: 1\ndescription: Two steps over three items');
+const DESCRIBED = SPEC.replace('version: 2', 'version: 2\ndescription: Two steps over three items');
 
 test('the catalog: start by name, list, and an edit of the file applies on its own', async ({ page }) => {
   const ws = await createWs(page, uniq('pipecat'));
@@ -187,11 +187,11 @@ test('the catalog: start by name, list, and an edit of the file applies on its o
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
   expect(await call('pipeline_list', {})).toBe('demo: valid, 2 steps, source list, goal all, pool 2 | Two steps over three items');
   const cat = await (await page.request.get(`/api/pipelines?ws=${ws}`)).json();
-  expect(cat.specs).toEqual([{ name: 'demo', file, description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 1 }]);
+  expect(cat.specs).toEqual([{ name: 'demo', file, description: 'Two steps over three items', steps: 2, source: 'list', goal: 'all', pool: 2, version: 2, globalEnabled: true }]);
   expect(cat.pipelines).toEqual([]);
   expect(await call('pipeline_start', { spec: 'demo' })).toContain('started demo');
   const api = await (await page.request.get(`/api/pipelines?ws=${ws}`)).json();
-  expect(api.pipelines).toEqual([{ pid: 'demo', name: 'demo', paused: false, pool: 2, escalateTo: 'arbiter', counts: { done: 0, skipped: 0, escalated: 0, inFlight: 2, n: 2 }, escalated: [] }]);
+  expect(api.pipelines).toEqual([{ pid: 'demo', name: 'demo', paused: false, pool: 2, poolMax: 50, autoscale: null, escalateTo: 'arbiter', counts: { done: 0, skipped: 0, escalated: 0, inFlight: 2, n: 2 }, escalated: [] }]);
   expect(named(events(ws), 'wa')).toHaveLength(2);
   expect(await call('pipeline_list', {})).toContain(', running here: demo |');
   expect(await call('pipeline_status', { pid: 'demo' })).not.toContain('file changed');
@@ -227,7 +227,7 @@ test.describe('restart', () => {
   const start = async () => {
     writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   test.afterEach(stop);
@@ -236,9 +236,9 @@ test.describe('restart', () => {
   test('after a server restart pipeline_status gives the same text and the pipeline goes on', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('piperestart') })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: uniq('piperestart') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const call = caller((...l) => post('/say', { ws, text: l.join('\n') }), log);
+    const call = caller((...l) => post('/api/say', { ws, text: l.join('\n') }), log);
     await call('pipeline_start', { spec: specFile() });
     await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', report: '/tmp/x-report.md', agent: itemAgent(log(), 'i1') });
     const before = await call('pipeline_status', { pid: 'demo' });
@@ -253,10 +253,10 @@ test.describe('restart', () => {
   test('after a server restart the pipeline panel shows the same items, rebuilt from the pipeline events', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('pipepanel') })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: uniq('pipepanel') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const view = async () => ((await (await fetch(`${URL}/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:demo')?.data;
-    const call = caller((...l) => post('/say', { ws, text: l.join('\n') }), log);
+    const view = async () => ((await (await fetch(`${URL}/api/panels?ws=${ws}`)).json()) as any[]).find((p) => p.panelId === 'pipeline:demo')?.data;
+    const call = caller((...l) => post('/api/say', { ws, text: l.join('\n') }), log);
     await call('pipeline_start', { spec: specFile() });
     await call('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: itemAgent(log(), 'i1') });
     const before = await view();
@@ -276,10 +276,10 @@ test.describe('restart', () => {
   test('after a server restart each interrupted item gets one note, and retry restarts its step without using an attempt', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('piperetry') })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: uniq('piperetry') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const call = caller((...l) => post('/say', { ws, text: l.join('\n') }), log);
-    await post('/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: oneItem('retry', 'sleep 600000\nsay never') })}` });
+    const call = caller((...l) => post('/api/say', { ws, text: l.join('\n') }), log);
+    await post('/api/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: oneItem('retry', 'sleep 600000\nsay never') })}` });
     await expect.poll(() => named(log(), 'wa')).toHaveLength(1);
     const old = named(log(), 'wa')[0].agent.id as string;
     await expect.poll(() => log().filter((e) => e.type === 'status' && e.agentId === old).at(-1)?.status).toBe('running');
@@ -299,13 +299,13 @@ test.describe('restart', () => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const mk = async () => {
-      const ws = (await (await post('/workspaces', { name: uniq('pipetwo') })).json()).id as string;
+      const ws = (await (await post('/api/workspaces', { name: uniq('pipetwo') })).json()).id as string;
       const dir = join(data, 'jarvis', 'workspaces', ws, 'pipelines'); // this server's own data folder, not the Playwright one
       mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'demo.yaml'), DESCRIBED);
       return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) };
     };
     const a = await mk(), b = await mk();
-    const callA = caller((...l) => post('/say', { ws: a.ws, text: l.join('\n') }), a.log), callB = caller((...l) => post('/say', { ws: b.ws, text: l.join('\n') }), b.log);
+    const callA = caller((...l) => post('/api/say', { ws: a.ws, text: l.join('\n') }), a.log), callB = caller((...l) => post('/api/say', { ws: b.ws, text: l.join('\n') }), b.log);
     await callA('pipeline_start', { spec: 'demo' });
     await callB('pipeline_start', { spec: 'demo' });
     await callA('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: itemAgent(a.log(), 'i1') });
@@ -328,9 +328,9 @@ test.describe('restart', () => {
   test('a step agent whose session throws reports to the arbiter with the failed hint', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('pipethrow') })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: uniq('pipethrow') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    await post('/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: oneItem('throws', 'apithrow server_error') })}` });
+    await post('/api/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: oneItem('throws', 'apithrow server_error') })}` });
     const report = () => log().filter((e) => e.type === 'routed' && e.to === 'arbiter').map((e) => e.text as string).find((t) => /^\[agent \S+ finished, status error\]/.test(t));
     await expect.poll(report).toBeTruthy();
     expect(report()).toContain('[pipeline throws] "i1" step a attempt 1/2');
@@ -340,9 +340,9 @@ test.describe('restart', () => {
   test('chat: plain moves and a user pause say nothing, an escalation is one line without a table, and no arbiter turn', async ({ page }) => {
     await start();
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: uniq('pipechat') })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: uniq('pipechat') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const script = async (...lines: string[]) => { const mark = uniq('mk'); await post('/say', { ws, text: [...lines, `say ${mark}`].join('\n') }); await expect.poll(() => log().some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text === mark)).toBe(true); };
+    const script = async (...lines: string[]) => { const mark = uniq('mk'); await post('/api/say', { ws, text: [...lines, `say ${mark}`].join('\n') }); await expect.poll(() => log().some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text === mark)).toBe(true); };
     const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
     await script(tool('pipeline_start', { spec: specFile() }));
     const ids = (item: string) => itemAgent(log(), item);
@@ -366,7 +366,7 @@ test('reuse: a parked step agent takes the next item instead of a new agent, and
   const ws = await createWs(page, uniq('pipereuse'));
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
   const file = join(tmp('pipe'), 'reuse.yaml');
-  writeFileSync(file, SPEC.replace('pipeline: demo', 'pipeline: reuse').replace('agent: {name: wa}', 'agent: {name: wa, reuse: true}'));
+  writeFileSync(file, SPEC.replace('pipeline: demo', 'pipeline: reuse').replace('agent: {name: wa, role: coder}', 'agent: {name: wa, role: coder, reuse: true}'));
   await call('pipeline_start', { spec: file });
   expect(named(events(ws), 'wa')).toHaveLength(2);
   const first = itemAgent(events(ws), 'i1');

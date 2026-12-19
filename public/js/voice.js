@@ -5,10 +5,10 @@ import { ARBITER, nameOf, parentOf, selected, voiceAutosend, voiceMaxS, WS } fro
 import { $, saveJson } from './util/dom.js';
 import { note, toast } from './util/toast.js';
 
-// ---- voice input: the server records the default microphone (pw-record) between POST /voice/start and /voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
+// ---- voice input: the server records the default microphone (pw-record) between POST /api/voice/start and /api/voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
 // The button is hidden unless the server reports voice.
 /** @type {any} */
-let rec = null; // {starting: true, cancelled?} while /voice/start is in flight, then {id, key, to, timer, poll, busy}
+let rec = null; // {starting: true, cancelled?} while /api/voice/start is in flight, then {id, key, to, timer, poll, busy}
 const MIC_TAP_MS = 400, MIC_AWAY_PX = 60; // a release sooner than MIC_TAP_MS after the press is a tap (cancel); a pointer further than MIC_AWAY_PX from the button is in the cancel state
 function micIdle() { $('mic').className = ''; $('mic').style.removeProperty('--lvl'); $('direct').classList.remove('vbar'); }
 // The strip that replaces SEND while recording or transcribing.
@@ -29,22 +29,22 @@ const micCall = async (path, body = {}) => { // the server answers 409 to a seco
 const micDrop = (r) => { clearTimeout(r.timer); clearTimeout(r.poll); clearInterval(r.clock); };
 function micCancel() {
   const r = rec; if (!r || r.busy) return; // while it transcribes the text is on its way: Esc and blur leave it alone
-  if (r.starting) return void (r.cancelled = true); // micStart cancels the recording when /voice/start returns; rec stays set until then, so a new press cannot hit a 409
+  if (r.starting) return void (r.cancelled = true); // micStart cancels the recording when /api/voice/start returns; rec stays set until then, so a new press cannot hit a 409
   rec = null; micIdle(); micDrop(r);
-  micCall('/voice/cancel', { id: r.id }).catch(() => {});
+  micCall('/api/voice/cancel', { id: r.id }).catch(() => {});
 }
 async function micStart() {
   if (!WS || !selected || rec) return;
   const key = draftKey(), to = { ws: WS, id: selected }, me = /** @type {any} */ (rec = { starting: true }); // set before the await: a second start or Esc while the recorder opens sees it
   let id;
-  try { ({ id } = await (await micCall('/voice/start')).json()); }
+  try { ({ id } = await (await micCall('/api/voice/start')).json()); }
   catch (e) { rec = null; return me.cancelled || toast(`Microphone unavailable: ${e.message}`); }
-  if (me.cancelled) { rec = null; return void micCall('/voice/cancel', { id }).catch(() => {}); } // released or cancelled while it started
+  if (me.cancelled) { rec = null; return void micCall('/api/voice/cancel', { id }).catch(() => {}); } // released or cancelled while it started
   const r = /** @type {any} */ (rec = { id, key, to, busy: false, t0: Date.now(), clock: setInterval(() => micPaint(), 250), timer: setTimeout(() => { held = null; micFinish(); }, voiceMaxS * 1000) });
   let fails = 0;
   const tick = async () => { // the meter, and the keep-alive: the server drops a recording nobody polls. One request at a time.
     let j;
-    try { j = await (await micCall('/voice/level', { id })).json(); fails = 0; } catch { j = ++fails >= 3 ? { recording: false } : undefined; }
+    try { j = await (await micCall('/api/voice/level', { id })).json(); fails = 0; } catch { j = ++fails >= 3 ? { recording: false } : undefined; }
     if (rec !== r || r.busy) return;
     if (j && !j.recording) { // the server ended it (lease, restart, another tab): do not stay red
       held = null; rec = null; micIdle(); micDrop(r);
@@ -63,12 +63,12 @@ async function micFinish() {
   $('mic').className = 'busy'; micPaint();
   const draft = (r.key === draftKey() ? $('dinput').value : drafts[r.key] ?? '').trim(); // what stood in the box when recording stopped: it goes ahead of the transcript, text typed later does not
   try {
-    const { text } = await (await micCall('/voice/stop', { id: r.id })).json();
+    const { text } = await (await micCall('/api/voice/stop', { id: r.id })).json();
     if (r.discard) return; // Esc while it transcribed: the sidecar finished, the text is dropped
     if (!text.trim()) note('No speech recognized');
     else if (voiceAutosend) { // the agent selected at press time, draft first; the draft stays untouched unless the message could not be sent
       if (guarded(r.to)) { toast('Agent is guarded: double-click its input to unlock, then talk'); micInsert(r.key, text.trim()); }
-      else if (!await post('/send', { ...r.to, text: draft ? `${draft}\n\n${text.trim()}` : text.trim() })) micInsert(r.key, text.trim());
+      else if (!await post('/api/send', { ...r.to, text: draft ? `${draft}\n\n${text.trim()}` : text.trim() })) micInsert(r.key, text.trim());
       else if (draft) { // sent with the transcript: clear the box like a normal send, minus any text typed after it
         if (r.key !== draftKey()) { if (drafts[r.key]?.trim() === draft) { delete drafts[r.key]; saveJson('jarvis.drafts', drafts); } }
         else if ($('dinput').value.trimStart().startsWith(draft)) { $('dinput').value = $('dinput').value.trimStart().slice(draft.length).trimStart(); $('dinput').oninput(); setDraft(); } // keep only what was typed after the sent draft

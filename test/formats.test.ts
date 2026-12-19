@@ -40,9 +40,9 @@ test('a newer version is refused and says to update Jarvis', () => {
   assert.match(e.message, /is version 4, this Jarvis knows up to 3: update Jarvis, or write the file in version 3/);
 });
 
-test('JARVIS_FORMATS_FILE replaces the table; without it both formats are at 1', () => {
-  assert.equal(formats().spec.current, 1); assert.equal(formats().manifest.current, 1);
-  assert.deepEqual([formats().spec.supported, formats().manifest.field], [[1], 'schema']);
+test('JARVIS_FORMATS_FILE replaces the table; without it the spec is at 2 and the manifests at 1', () => {
+  assert.equal(formats().spec.current, 2); assert.equal(formats().manifest.current, 1);
+  assert.deepEqual([formats().spec.supported, formats().manifest.field], [[2], 'schema']);
   withFormats({ spec: { current: 2, supported: [1, 2] } }, () => { assert.equal(formats().spec.current, 2); assert.equal(formats().manifest.current, 1); });
   assert.throws(() => withFormats({ spec: { current: 2, supported: [1] } }, formats), /JARVIS_FORMATS_FILE spec/);
 });
@@ -63,7 +63,7 @@ test('the docs that name the current versions match the table', () => {
   const rd = (n: string) => readFileSync(new URL(`../${n}`, import.meta.url), 'utf8');
   const docs = { changes: rd('docs/FORMAT-CHANGES.md'), pipelines: rd('docs/PIPELINES.md'), runnerSources: rd('docs/RUNNERS.md'), metricCollectors: rd('docs/METRIC-COLLECTORS.md') };
   assert.deepEqual(currentVersionProblems(docs, formats()), []);
-  const f: Formats = { spec: { ...def, current: 2, supported: [1, 2] }, manifest: { ...def, name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} }, collector: { ...def, name: 'metric collector manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
+  const f: Formats = { spec: { ...def, current: 3, supported: [2, 3] }, manifest: { ...def, name: 'runner manifest', field: 'schema', current: 1, supported: [1], changes: {} }, collector: { ...def, name: 'metric collector manifest', field: 'schema', current: 1, supported: [1], changes: {} } };
   assert.equal(currentVersionProblems(docs, f).length, 2); // spec row, PIPELINES
   assert.deepEqual(currentVersionProblems({ ...docs, runnerSources: docs.runnerSources.replace('Jarvis is at `1`', 'Jarvis is at `2`') }, formats()), ['docs/RUNNERS.md, "Jarvis is at": says 2, current is 1']);
 });

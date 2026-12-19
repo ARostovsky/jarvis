@@ -7,9 +7,9 @@ import { $ } from './util/dom.js';
 export function connect() {
   es?.close();
   panelMap.clear(); panelStatus.clear(); rowSeen.clear(); hotRows.clear(); $('panels').replaceChildren(); $('asks').replaceChildren(); // the old workspace's blocks must not show until the new snapshot arrives
-  const mine = setEs(new EventSource(`/events?ws=${encodeURIComponent(WS)}`));
+  const mine = setEs(new EventSource(`/api/events?ws=${encodeURIComponent(WS)}`));
   es.onopen = () => {
-    $('conn').textContent = 'LINK ONLINE';
+    $('conn').textContent = 'Link online';
     // Snapshot is replayed on every connect, so start clean.
     dropAgents();
     $('asks').replaceChildren();

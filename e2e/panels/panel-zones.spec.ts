@@ -20,14 +20,14 @@ const zone = (loc: ReturnType<Page['locator']>, sel: string) => loc.evaluate((el
 }, sel);
 
 const ZONES = `pipeline: zones
-version: 1
+version: 2
 source: {kind: list, items: [${Array.from({ length: 10 }, (_, i) => `{id: i${i}, title: Item ${i}}`).join(', ')}]}
 goal: {done: 10}
 pool: 10
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, partial: a, failed: escalate}

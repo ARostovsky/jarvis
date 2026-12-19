@@ -41,7 +41,7 @@ export const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status)
 function loadLog(id) {
   const a = agents.get(id), ws = WS;
   if (!a || a.loaded) return Promise.resolve();
-  return (a.loading ??= fetch(`/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
+  return (a.loading ??= fetch(`/api/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
     if (WS !== ws) return;
     if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
     let st;

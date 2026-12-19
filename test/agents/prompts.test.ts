@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-prompts-test-')); // read when agents.ts loads
-const { ARBITER_PROMPT, SKILLS_PLUGIN, rolePrompt, capReport, agentRow, readSlice } = await import('../../src/agents/agents.ts');
+const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../../src/agents/agents.ts');
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../../src/notes/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
@@ -28,7 +28,7 @@ test('capReport marks a cut report loudly and leaves a short one alone', () => {
 
 // BOARD_PROMPT is not exported: check the source text. The notes paragraph and the save turn are pure builders.
 test('notes paragraph, save turn and agent report prompt carry the verification wording', () => {
-  const src = readFileSync(new URL('../../src/agents/agents.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8') + readFileSync(new URL('../../src/agents/agents.ts', import.meta.url), 'utf8'); // BOARD_PROMPT moved to the prompts module, the notes paragraph stayed in agentOptions
   for (const s of [
     'Do not re-run a check whose result is already in your brief or this turn, unless the brief asks you to verify it or you changed code since.',
     'Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md',
@@ -101,10 +101,46 @@ test('arbiter prompt: files for the user are absolute paths in backticks, saved 
   }
 });
 
-test('arbiter prompt: git housekeeping goes through the gitops skill to one reused git-ops agent whose id is kept in status.md', () => {
+test('arbiter prompt: git housekeeping goes through the gitops skill to the git-ops logist', () => {
   assert.ok(ARBITER_PROMPT.includes('invoke the skill "jarvis-skills:gitops"'));
   const skill = readFileSync(join(import.meta.dirname, '..', '..', 'plugins', 'jarvis-skills', 'skills', 'gitops', 'SKILL.md'), 'utf8');
-  for (const s of ['named "git-ops"', 'model sonnet, effort low, repo = the project', 'Do not spawn a new agent per task', 'Record its id in status.md', 'templates/agents/git-ops.md']) assert.ok(skill.includes(s), s);
+  for (const s of ['Message the logist named "git-ops"', 'its logist entry in the squads file', 'Never spawn it with `spawn_agent`', 'never record its id anywhere']) assert.ok(skill.includes(s), s);
+});
+
+// The lead-first delegation policy: multi-part work goes to a lead, briefs stay small, the review-split rule folded into the lead rule.
+test('arbiter prompt: lead-first delegation, small briefs, no separate review-split rule', () => {
+  for (const s of [
+    'One small or clear task (one area, a few files) goes straight to one plain agent.',
+    'Work with several parts, scattered or not - a fix list, a fold pass, a review, a feature across areas - goes to one lead agent (lead=true), one per big area: the lead writes the sub-briefs, runs its own sub-agents and returns one report.',
+    'Never manage more than two plain agents for one goal: the third spawn is a lead.',
+    'For an unclear goal, first spawn one planner agent for the task list with acceptance criteria, then hand that list to a lead.',
+    "A lead's brief stays a few lines: goal, constraints, acceptance criteria, paths; the lead expands them into sub-briefs.",
+    'Keep briefs under about 1 KB: paths, constraints, acceptance criteria; a bigger task goes to a lead.',
+  ]) assert.ok(ARBITER_PROMPT.includes(s), s);
+  assert.ok(!ARBITER_PROMPT.includes('Split a large review into one reviewer per diff area'), 'the review-split rule is folded into the lead rule');
+  const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8');
+  const lead = src.match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
+  assert.ok(lead.includes('When a sub-agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", restart it with a short summary of its state and the remaining work, instead of letting it continue.'), 'the lead restarts its overflowed sub-agents');
+});
+
+test('spawn_agent lead parameter: default false, true for multi-part or scattered work', () => {
+  const src = readFileSync(new URL('../../src/agents/agents-spawn.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('true for multi-part or scattered work the agent should split into sub-agents; the default once the work needs more than two agents.'), 'the new lead description');
+  assert.ok(!src.includes('true only for a large multi-part area'), 'the old lead description is gone');
+});
+
+// Plan 3.11: the role list lives only in the spawn_agent tool description; the prompts carry the two picking rules and point at it.
+test('the role list lives only in the spawn_agent tool description; the prompts only point at it', () => {
+  const src = [readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents.ts'), 'utf8'), readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents-spawn.ts'), 'utf8')].join('\n'); // the tool description moved to agents-spawn.ts in the decision-18 split
+  assert.equal(src.split('Roles of your squad:').length - 1, 1); // once, in the tool description
+  assert.equal(src.split('roleLines(').length - 1, 1); // built there and nowhere else
+  for (const p of [ARBITER_PROMPT]) for (const s of ["Pick each agent by role with spawn_agent's role parameter: choose the role whose description fits the task, from the role list in that tool's description.", 'A task that must read screenshots or other images goes to a role marked [sees images] in that list.']) assert.ok(p.includes(s), s);
+  const lead = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents-prompts.ts'), 'utf8').match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
+  for (const s of ["Pick sub-agents by role with spawn_agent's role parameter: the role whose description fits the task, from the role list in that tool's description", 'a task that must read images goes to a role marked [sees images] in that list']) assert.ok(lead.includes(s), s);
+  for (const p of [ARBITER_PROMPT, lead]) {
+    assert.ok(!p.includes('Roles of your squad:'), 'the list itself stays out of the prompts');
+    assert.ok(!/\n- \w+ \(.+\): /.test(p), 'no role lines in the prompts');
+  }
 });
 
 test('every skill a prompt names ships in the jarvis-skills plugin', async () => {
@@ -128,19 +164,4 @@ test('the arbiter prompt gives the path of the pipeline-authoring skill, which e
   assert.ok(pipelinePrompt('/n').split(/(?<=\.) /).length <= 7);
   assert.match(readFileSync(path, 'utf8'), /^---\nname: pipeline\n/);
   assert.match(readFileSync(join(SKILLS_PLUGIN.path, 'skills', 'pipeline', 'SKILL.md'), 'utf8'), /Read and follow `<jarvis repo>\/templates\/pipelines\/SKILL\.md`/);
-});
-
-test('git-ops role prompt: carries the key rules and is attached by agent name', () => {
-  const root = join(import.meta.dirname, '..', '..');
-  const t = readFileSync(join(root, 'templates', 'agents', 'git-ops.md'), 'utf8');
-  for (const s of ['Never push without the user\'s explicit word', 'backup branch', 'Never delete your own worktree']) assert.ok(t.includes(s), s);
-  assert.equal(rolePrompt('Git-Ops'), t.trim());
-  assert.ok(!t.includes('VERDICT'));
-});
-
-test('role prompts: advisor and reviewer load, unknown names and missing templates give none', () => {
-  assert.match(rolePrompt('advisor')!, /150 words/);
-  assert.match(rolePrompt('reviewer')!, /file:line/);
-  assert.equal(rolePrompt('coder'), undefined);
-  assert.equal(rolePrompt('advisor', join(tmpdir(), 'no-such-root')), undefined);
 });

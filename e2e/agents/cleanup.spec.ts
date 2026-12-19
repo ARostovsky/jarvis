@@ -35,8 +35,8 @@ test('stopping an agent removes a merged or empty worktree and branch, and keeps
 
   for (const a of [empty, merged, unmerged]) await say(page, ws, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: a.id })}`);
   for (const a of [empty, merged]) {
-    await expect.poll(() => existsSync(a.cwd)).toBe(false);
-    expect(hasBranch(g, a.id)).toBe(false);
+    // the worktree and the branch go in two steps: the branch delete trails the worktree removal, so poll both
+    await expect.poll(() => `${existsSync(a.cwd)} ${hasBranch(g, a.id)}`).toBe('false false');
   }
   await expect(page.locator('#nodes .node', { hasText: 'unmerged' })).toHaveClass(/\bstopped\b/);
   await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === unmerged.id).pop()?.status).toBe('stopped');

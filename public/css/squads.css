@@ -1,0 +1,671 @@
+/* The squad pickers and dialogs (plan 3.12): the status-bar squad picker first; the list and edit
+   dialogs build on the same row look. */
+
+/* the picker head (F9): the subtitle "Workspace X. Now: Y." sits on its own line under the title */
+#squadPick .dlg-head {
+  display: block;
+  height: auto;
+  padding: 14px 20px 10px;
+}
+#squadPick .dlg-head .dlg-sub {
+  display: block;
+  max-width: none;
+  margin-top: 1px;
+}
+#squadPick .dlg-head .dlg-x {
+  position: absolute;
+  top: 15px;
+  right: 20px;
+}
+#squadPickQ {
+  flex: none;
+  padding: 0 6px 10px;
+  font-size: 15px;
+  color: var(--text);
+}
+/* the picker rows (F9): bordered rows, the selected one carries the cyan border highlight */
+#squadPick .sp-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 6px 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+#squadPick .sp-row:hover {
+  background: var(--raised);
+}
+#squadPick .sp-row.sel {
+  border-color: var(--cyan);
+  background: var(--cyan-a08);
+}
+#squadPick .sp-row input {
+  flex: none;
+  margin: 0;
+}
+#squadPick .sp-txt {
+  flex: 1;
+  min-width: 0;
+}
+#squadPick .sp-name {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadPick .sp-sub {
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadPick .sp-tag {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px 1px; /* Rajdhani caps sit above the line-box centre: the tilt drops them level */
+  font: 600 11px var(--font-ui);
+  line-height: 1; /* after the font shorthand, which would reset it */
+  letter-spacing: .08em;
+  color: var(--cyan);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+#squadPick .warnbar {
+  margin: 4px 6px 12px;
+}
+/* CHANGE AND RESTART wears the danger outline (F9): the restart stops live agents */
+#squadPick .btn.danger {
+  color: var(--fail-text);
+  border-color: rgba(242, 120, 120, .6);
+  background: transparent;
+}
+
+/* ---- the dialog widths (F6): the mockup width of the list and the edit dialog ---- */
+#squads,
+#squadEdit {
+  width: min(800px, 94vw);
+}
+/* the squad name is its own subtitle line under the title; the close cross stays top right.
+   The head and foot sit on the body's 14px padding, so title, rows and footer buttons share one
+   left edge (F3/F4/F5/F6); the dlgkit default of 20px would step them 6px right of the body */
+#squadEdit .dlg-head {
+  display: block;
+  height: auto;
+  padding: 14px 14px 10px;
+}
+#squadEdit .dlg-head .dlg-sub {
+  display: block;
+  max-width: none;
+  margin-top: 1px;
+}
+#squadEdit .dlg-head .dlg-x {
+  position: absolute;
+  top: 15px;
+  right: 14px;
+}
+#squads .dlg-foot,
+#squadEdit .dlg-foot {
+  padding: 0 14px;
+}
+/* the tab row sits in the dialog padding, the underline of the active tab stays off the border */
+#squadEditBody .dtabs {
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---- the Squads list dialog (F6): the Default column header, bold names, the dirty row marking ---- */
+/* the subtitle always sits under the title, filled list or empty (F6 and F10 panel 7 stack it the
+   same way as the Edit squad header); the head and foot share the body's 14px edge */
+#squads .dlg-head {
+  display: block;
+  height: auto;
+  padding: 14px 14px 10px;
+}
+#squads .dlg-head .dlg-sub {
+  display: block;
+  max-width: none;
+  margin-top: 1px;
+}
+#squads .dlg-head .dlg-x {
+  position: absolute;
+  top: 15px;
+  right: 14px;
+}
+#squadList .sq-head {
+  padding: 0 6px 6px;
+  font-size: 12px;
+  color: var(--label);
+}
+#squadList .sq-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 6px;
+  border: 1px solid transparent;
+  border-bottom: 1px solid var(--line);
+}
+#squadList .sq-row.dirty {
+  border-color: var(--warn);
+  box-shadow: inset 3px 0 0 var(--warn);
+  background: var(--warn-bg);
+}
+#squadList .sq-row input {
+  flex: none;
+  margin: 0;
+}
+#squadList .sq-row .btn {
+  margin-left: auto;
+}
+/* the small right-aligned buttons must sit flush: the dialog.css "dialog button" margin-right of
+   6px would push the roles-tab EDIT, ADD ROLE/LOGIST/SERVER, REMOVE ROLE and DONE 6px off the edge
+   they share with the form column and the card padding (F4/F5) */
+#squadEdit .btn.sm,
+#squads .btn.sm {
+  margin-right: 0;
+}
+#squadList .sp-name {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadList .sq-newdef {
+  margin-left: 10px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px 1px; /* the same caps tilt as .sp-tag */
+  font: 600 11px var(--font-ui);
+  line-height: 1; /* after the font shorthand, which would reset it */
+  letter-spacing: .08em;
+  color: var(--warn);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+/* the empty-state text sits flush with the ADD SQUAD box below it, not on the connections
+   dialog's 16px indent (F10 panel 7 .empty has no side padding) */
+#squadList .cd-empty {
+  margin: 10px 0;
+}
+#squadList .sq-note {
+  margin: 4px 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadList .sq-add {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  padding: 8px 0;
+  text-align: center;
+  font: 600 13px var(--font-ui);
+  letter-spacing: .08em;
+  color: var(--cyan);
+  border: 1px solid var(--cyan);
+  background: var(--cyan-a08);
+}
+#squadList .sq-add:disabled {
+  color: var(--muted);
+  border: var(--rule);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+/* ---- the squad edit dialog ---- */
+#squadEditBody {
+  display: flex;
+  flex-direction: column;
+}
+#squadEdit .se-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 0 14px;
+}
+#squadEdit .se-result {
+  flex: none;
+  margin: 0 14px 10px; /* an inset guard card inside the body padding (F10 .guard), not a full-bleed band */
+  padding: 9px 12px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* a refused save renders as a tinted guard card (F10): red left edge, the names in a real bullet list
+   that scrolls on its own, the fix sentence after it never below the fold */
+#squadEdit .se-result.bad {
+  color: var(--fail-text);
+  border-left: 3px solid var(--red);
+  background: rgba(242, 120, 120, .08);
+}
+#squadEdit .se-result .se-names {
+  max-height: 110px;
+  overflow-y: auto;
+  margin: 4px 0;
+  padding-left: 22px;
+  /* a visible thumb (F10): the global scrollbar-width: thin would force the standard hard-to-see
+     bar, so this box falls back to auto and pins its own track and thumb. scrollbar-color: auto is
+     the load-bearing line: the universal "* {scrollbar-color}" in base.css would otherwise make
+     Chromium 121+ paint the standard bar and ignore every webkit rule below */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+#squadEdit .se-result .se-names::-webkit-scrollbar {
+  width: 8px;
+}
+#squadEdit .se-result .se-names::-webkit-scrollbar-track {
+  background: var(--raised);
+}
+#squadEdit .se-result .se-names::-webkit-scrollbar-thumb {
+  background: #2f8fb3; /* the mockup thumb (F10 .sl): brighter than --cyan-dim, readable on the track */
+  border-radius: 2px;
+}
+#squadEdit .se-result .se-names li {
+  padding: 1px 0;
+}
+#squadEdit .se-result > * + * {
+  margin-top: 4px;
+}
+#squadEdit .se-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+#squadEdit .se-l {
+  flex: none;
+  width: 130px;
+  font-size: 12px;
+  letter-spacing: .15em;
+  color: var(--label);
+}
+#squadEdit .se-f {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#squadEdit .se-f input,
+#squadEdit .se-f select,
+#squadEdit .se-f textarea,
+#squadEdit .se-rf input,
+#squadEdit .se-rf select,
+#squadEdit .se-rf textarea,
+#squadEdit .se-lform input,
+#squadEdit .se-lform select,
+#squadEdit .se-lform textarea,
+#squadEdit .se-cat input {
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03); /* background-color keeps the select arrow of base.css */
+  color: var(--text);
+  font-family: var(--font-ui); /* names, labels and descriptions are UI font (F3/F4) */
+  font-size: 13.5px;
+}
+/* ids, numbers and commands are mono (F3/F4/F5): the unit-box values, role and logist ids, catalog
+   fields; input.se-mono ties the shared field rule and wins by source order */
+#squadEdit input.se-mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+/* placeholders in the house blue-grey like the other dialogs (F3 .in.ph), not the UA grey */
+#squadEdit input::placeholder {
+  color: var(--placeholder);
+}
+#squadEdit .se-f input:focus,
+#squadEdit .se-f select:focus,
+#squadEdit .se-f textarea:focus,
+#squadEdit .se-rf input:focus,
+#squadEdit .se-rf select:focus,
+#squadEdit .se-rf textarea:focus,
+#squadEdit .se-lform input:focus,
+#squadEdit .se-lform select:focus,
+#squadEdit .se-lform textarea:focus,
+#squadEdit .se-cat input:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
+#squadEdit .se-f input:not([type='checkbox']),
+#squadEdit .se-f textarea {
+  flex: 1 1 200px;
+  min-width: 120px;
+}
+#squadEdit .se-f select {
+  flex: none;
+  min-width: 140px;
+}
+/* fields sized to content (F3): the width class wins over the flexible defaults above */
+#squadEdit .se-f .se-w240,
+#squadEdit .se-f .se-w220,
+#squadEdit .se-f .se-w180,
+#squadEdit .se-f .se-w150,
+#squadEdit .se-f .se-w130 {
+  flex: none;
+  min-width: 0;
+}
+#squadEdit .se-f .se-w240 { width: 240px; }
+#squadEdit .se-f .se-w220 { width: 220px; }
+#squadEdit .se-f .se-w180 { width: 180px; }
+#squadEdit .se-f .se-w150 { width: 150px; }
+#squadEdit .se-f .se-w130 { width: 130px; }
+/* the unit box: the unit tag at left, the right-aligned number in it */
+#squadEdit .se-unit {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  border: var(--rule);
+  background: var(--cyan-a03);
+}
+#squadEdit .se-unit .un {
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* must outrank the flexible .se-f input rule above, or its min-width pushes the typed value out of
+   the narrow box, into the hint text next to it */
+#squadEdit .se-f .se-unit input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  text-align: right;
+  height: 30px; /* the box lands at 32px outer, level with the Name input and the selects (F3) */
+}
+#squadEdit .se-unit:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+#squadEdit .cf-chip.on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: var(--cyan-a08);
+}
+/* a hover must not read as the lit state: the border says "clickable", the lit look keeps the
+   cyan text and the tinted background */
+#squadEdit .cf-chip:hover:not(.on) {
+  color: var(--muted);
+  border-color: var(--cyan);
+}
+#squadEdit .se-hint {
+  margin: 6px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-chips {
+  display: inline-flex;
+  gap: 6px;
+}
+/* a Limits row (F3): the field and its chips stay on one line at the dialog width, the hint sits
+   under its own row above the rule, so it never reads as belonging to the next row */
+#squadEdit .se-lr {
+  border-bottom: 1px solid var(--line);
+}
+#squadEdit .se-lr .se-row {
+  border-bottom: none;
+}
+#squadEdit .se-lr .se-f {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+#squadEdit .se-lr .se-chips {
+  min-width: 0;
+  gap: 4px; /* tight enough that the five preset chips never overhang the field column at 800px,
+     even when the body scroll bar eats its 15px of width (F3: the chips end inside the column) */
+}
+#squadEdit .se-lr .cf-chip {
+  padding: 2px 4px;
+}
+#squadEdit .se-lr .se-hint {
+  margin: 0 4px 8px 170px;
+}
+/* the General tab groups (F3): title and caption left, the label/field rows right */
+#squadEdit .se-sec {
+  display: flex;
+  gap: 24px;
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+#squadEdit .se-sec-h {
+  flex: none;
+  width: 200px;
+}
+#squadEdit .se-sec-t {
+  margin: 0;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadEdit .se-sec-c {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-sec-b {
+  flex: 1;
+  min-width: 0;
+  margin-top: -6px;
+}
+#squadEdit .se-sec .se-l {
+  width: 150px;
+  font-size: 13.5px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* one rule between the groups (F3): the group's own border closes a section, so its last row drops
+   the row border that would sit a few pixels above it */
+#squadEdit .se-sec-b > :last-child {
+  border-bottom: none;
+}
+/* the Roles tab (F4): bordered summary rows, two lines (id, label, description / one summary line),
+   EDIT on the right; the open form takes the row with a cyan edge */
+#squadEdit .se-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 10px 12px 11px; /* odd card centred the 26px EDIT button on a half pixel, caps sat 1px high */
+  border: 1px solid var(--line);
+}
+#squadEdit .se-item.open {
+  display: block;
+  border-color: var(--cyan);
+  background: var(--cyan-a07);
+}
+#squadEdit .se-sum {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+#squadEdit .se-sum:hover {
+  background: var(--raised);
+}
+#squadEdit .se-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#squadEdit .se-id {
+  font: 600 14px var(--font-mono, monospace);
+  color: var(--text);
+}
+#squadEdit .se-lab {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadEdit .se-dim {
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-form {
+  padding: 0;
+}
+/* the open role form (F4): "id editing" with REMOVE ROLE and DONE top right, the compact grid */
+#squadEdit .se-rhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#squadEdit .se-rhead .se-id {
+  color: var(--cyan);
+}
+#squadEdit .se-racts {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+#squadEdit .se-rgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+#squadEdit .se-rf {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 10px;
+}
+#squadEdit .se-rgrid .se-rf {
+  margin-top: 0;
+}
+#squadEdit .se-rl {
+  font-size: 12.5px;
+  color: var(--label);
+}
+#squadEdit .se-rf input,
+#squadEdit .se-rf select,
+#squadEdit .se-rf textarea {
+  width: 100%;
+}
+/* DELETE SQUAD red-outlined (F3) */
+#squadEdit .btn.danger {
+  color: var(--fail-text);
+  border-color: rgba(242, 120, 120, .6);
+  background: transparent;
+}
+/* the Logists and catalog tab (F5): section head with count and action, then the logist forms */
+#squadEdit .se-lhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+#squadEdit .se-lhead h4 {
+  margin: 0;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#squadEdit .se-lhead small {
+  color: var(--muted);
+  font-size: 12px;
+}
+#squadEdit .se-lhead .btn {
+  margin-left: auto;
+}
+#squadEdit .se-lform {
+  padding: 10px;
+  border: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+#squadEdit .se-lgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr 1.15fr .85fr 82px;
+  gap: 8px;
+  align-items: center;
+}
+#squadEdit .se-lgrid > *,
+#squadEdit .se-cat > * {
+  min-width: 0;
+  width: 100%;
+}
+#squadEdit .se-lmeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+#squadEdit .se-lm {
+  font-size: 12px;
+  color: var(--label);
+}
+#squadEdit .se-lmeta select {
+  flex: none;
+  width: 150px;
+}
+#squadEdit .se-lmeta textarea {
+  flex: 1 1 300px;
+  min-height: 40px;
+}
+#squadEdit .se-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+/* the tool names read as ids next to their boxes (F5 tools row): mono, not the 14.5px UI label
+   look, with the box after the name */
+#squadEdit .se-tools .cf-vis {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+/* the shared mcpServers catalog (F5): column labels Name / Command / Args, one grid row per server */
+#squadEdit .se-cat-head,
+#squadEdit .se-cat {
+  display: grid;
+  grid-template-columns: 150px 110px 1fr 82px;
+  gap: 8px;
+  align-items: center;
+}
+#squadEdit .se-cat-head {
+  padding: 8px 11px 4px 0;
+  font-size: 12px;
+  color: var(--label);
+}
+#squadEdit .se-cat {
+  padding: 4px 11px 4px 0; /* the logist grid ends at card border 1 + padding 10; 11 aligns both REMOVE columns */
+  border-bottom: 1px solid var(--line);
+}
+#squadEdit .se-cat input {
+  font-size: 13px;
+}
+/* ADD SERVER keeps air below the last row rule (F5) */
+#squadEdit .se-addsrv {
+  margin-top: 12px;
+}
+
+/* the squad radio list of the New workspace dialog: compact bordered rows (F7), not the picker's flat list */
+#wsSquads .sp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+#wsSquads .sp-row:hover {
+  background: var(--raised);
+}
+#wsSquads .sp-row.sel {
+  border-color: var(--cyan);
+  background: var(--cyan-a08);
+}
+#wsSquads .sp-row input {
+  flex: none;
+  margin: 3px 0 0;
+}
+#wsSquads .sp-txt {
+  flex: 1;
+  min-width: 0;
+}
+#wsSquads .sp-name {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+#wsSquads .sp-sub {
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--muted);
+}

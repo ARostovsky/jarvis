@@ -83,10 +83,12 @@ dialog .dlg-x:hover {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: scroll;
+  scrollbar-width: none; /* the mockup bodies: the region scrolls but no bar shows and none takes width */
   padding: 14px;
 }
 .dlg-scroll {
   overflow-y: scroll;
+  scrollbar-width: none;
   padding: 14px;
 }
 .dlg-foot {
@@ -147,6 +149,7 @@ button.dlg-next {
 .md-list {
   min-height: 0;
   overflow-y: scroll;
+  scrollbar-width: none; /* like the dialog bodies: no track, no arrows, no width taken */
   border-right: 1px solid var(--line);
   background: var(--raised);
 }

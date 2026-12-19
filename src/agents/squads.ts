@@ -1,0 +1,195 @@
+// Squads: how the arbiter and its agents of a workspace run (the role pool, the logists, the cost ceiling).
+// Stored in $XDG_DATA_HOME/jarvis/squads.json, read at every call, never cached. The file is plain data (no
+// secrets, unlike connections.json) and is auto-created from templates/squads/squads.example.json at boot
+// (src/agents/squads-config.ts). Every API write validates first: a must-have fault is refused to the caller
+// with its plain message, never written. Pure Node: no SDK and no import of agents.ts.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { readStore as readConnectionsStore, type Efforts } from './connections.ts';
+import { squadsProblems } from './squads-config.ts';
+
+export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
+export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string };
+export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; alwaysOn?: boolean; tools?: string[]; prompt?: string };
+export type SquadArbiter = { connection?: string; model: string; effort?: Efforts };
+export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
+// The squad reset block is timing ONLY: the soft and hard bounds live on the connection model entry (plan 3.3).
+export type SquadReset = { saveTimeoutMs?: number };
+export type Squad = { id: string; name: string; costCeilingUsd?: number; leadMaxEffort?: Efforts; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
+export type McpServer = { command: string; args?: string[] };
+export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
+export type SquadInput = Partial<Omit<Squad, 'id'>>;
+
+export const squadsFile = () => join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'jarvis', 'squads.json');
+
+// Tolerant parse of the entries: the file is validated at boot and at every write, this only keeps a hand edit from crashing a read.
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const one = <T extends string>(v: unknown, allowed: readonly T[]): T | undefined => (allowed as readonly string[]).includes(v as string) ? v as T : undefined;
+const EFFORTS: readonly Efforts[] = ['low', 'medium', 'high'];
+const BASES: readonly Base[] = ['searcher', 'coder', 'vision', 'planner', 'reviewer'];
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+const roleOf = (r: any): Role => ({
+  id: r.id, description: str(r.description), model: str(r.model),
+  ...(str(r.label) ? { label: str(r.label) } : {}), ...(str(r.connection) ? { connection: str(r.connection) } : {}),
+  ...(one(r.effort, EFFORTS) ? { effort: one(r.effort, EFFORTS) } : {}), ...(one(r.base, BASES) ? { base: one(r.base, BASES) } : {}),
+  ...(str(r.prompt) ? { prompt: str(r.prompt) } : {}),
+});
+const logistOf = (g: any): Logist => ({
+  id: g.id, description: str(g.description), model: str(g.model),
+  ...(str(g.label) ? { label: str(g.label) } : {}), ...(str(g.connection) ? { connection: str(g.connection) } : {}),
+  ...(one(g.effort, EFFORTS) ? { effort: one(g.effort, EFFORTS) } : {}), ...(one(g.scope, ['workspace', 'server'] as const) ? { scope: one(g.scope, ['workspace', 'server'] as const) } : {}),
+  ...(g.alwaysOn === true ? { alwaysOn: true } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
+  ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}),
+});
+const arbiterOf = (a: any): SquadArbiter | undefined =>
+  isObj(a) ? { model: str(a.model), ...(str(a.connection) ? { connection: str(a.connection) } : {}), ...(one(a.effort, EFFORTS) ? { effort: one(a.effort, EFFORTS) } : {}) } : undefined;
+const limitsOf = (v: unknown): SquadLimits | undefined =>
+  isObj(v) ? { ...(num(v.maxTurns) !== undefined ? { maxTurns: num(v.maxTurns) } : {}), ...(num(v.maxBudgetUsd) !== undefined ? { maxBudgetUsd: num(v.maxBudgetUsd) } : {}) } : undefined;
+const resetOf = (v: unknown): SquadReset | undefined => (isObj(v) && num(v.saveTimeoutMs) !== undefined ? { saveTimeoutMs: num(v.saveTimeoutMs) } : undefined);
+const mcpOf = (v: unknown): Record<string, McpServer> => {
+  const out: Record<string, McpServer> = {};
+  if (isObj(v)) for (const [k, e] of Object.entries(v)) if (isObj(e) && str(e.command)) out[k] = { command: str(e.command), ...(Array.isArray(e.args) ? { args: e.args.filter((x: unknown): x is string => typeof x === 'string') } : {}) };
+  return out;
+};
+const squadOf = (q: any): Squad => {
+  const arbiter = arbiterOf(q.arbiter), limits = limitsOf(q.limits), reset = resetOf(q.reset);
+  const logists = (Array.isArray(q.logists) ? q.logists : []).filter(isObj).map(logistOf);
+  return {
+    id: q.id, name: str(q.name) || q.id,
+    ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}), ...(one(q.leadMaxEffort, EFFORTS) ? { leadMaxEffort: one(q.leadMaxEffort, EFFORTS) } : {}),
+    ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}),
+    roles: (Array.isArray(q.roles) ? q.roles : []).filter(isObj).map(roleOf), ...(logists.length ? { logists } : {}),
+  };
+};
+
+// Internal: ok is false when the file is missing or unparseable. Callers that must not act on a broken file
+// (pruneLogists) check it; readStore keeps its tolerant empty-store contract for everyone else.
+export function parseStore(): { ok: boolean; store: SquadsStore } {
+  try {
+    const j = JSON.parse(readFileSync(squadsFile(), 'utf8'));
+    const mcp = mcpOf(j.mcpServers);
+    return {
+      ok: true,
+      store: {
+        version: 1,
+        ...(str(j.defaultSquadId) ? { defaultSquadId: str(j.defaultSquadId) } : {}),
+        ...(Array.isArray(j.plugins) ? { plugins: j.plugins.filter((x: unknown): x is string => typeof x === 'string') } : {}),
+        ...(num(j.logistIdleTtlMinutes) !== undefined ? { logistIdleTtlMinutes: num(j.logistIdleTtlMinutes) } : {}),
+        ...(Number.isInteger(j.maxLiveLogists) ? { maxLiveLogists: j.maxLiveLogists } : {}),
+        ...(Object.keys(mcp).length ? { mcpServers: mcp } : {}),
+        squads: (Array.isArray(j.squads) ? j.squads : []).filter((q: any) => q && typeof q.id === 'string').map(squadOf),
+      },
+    };
+  } catch { return { ok: false, store: { version: 1, squads: [] } }; }
+}
+
+export function readStore(): SquadsStore {
+  return parseStore().store;
+}
+
+// Temp file + rename, so a reader never sees half a file. Plain data: no secret mode, unlike connections.json.
+function writeStore(s: SquadsStore) {
+  const file = squadsFile();
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n');
+  renameSync(tmp, file);
+}
+
+// Every API write validates first: a must-have fault (schema or cross-field rule) is refused with its plain message.
+function checked(s: SquadsStore): SquadsStore {
+  const fatal = squadsProblems(s, readConnectionsStore().connections).filter((p) => p.mustHave);
+  if (fatal.length) throw new Error(fatal[0].message);
+  return s;
+}
+
+// The whole store is public (no secrets in it); the squad dialog and the API read it as-is.
+export const listSquads = () => readStore();
+
+// The squad of a workspace: its own id, else the default squad, else the first squad.
+// An unknown id (hand edit, restored archive) counts as no choice, same as connections today.
+export function resolveSquad(id?: string | null): Squad | undefined {
+  const s = readStore();
+  return s.squads.find((q) => q.id === id) ?? s.squads.find((q) => q.id === s.defaultSquadId) ?? s.squads[0];
+}
+
+const squadFields = (q: SquadInput) => {
+  const arbiter = q.arbiter ? arbiterOf(q.arbiter) : undefined;
+  const limits = q.limits ? limitsOf(q.limits) : undefined;
+  const reset = q.reset ? resetOf(q.reset) : undefined;
+  const logists = Array.isArray(q.logists) ? q.logists.filter(isObj).map(logistOf) : undefined;
+  return {
+    name: str(q.name), roles: Array.isArray(q.roles) ? q.roles.filter(isObj).map(roleOf) : [],
+    ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}),
+    ...(one(q.leadMaxEffort, EFFORTS) ? { leadMaxEffort: one(q.leadMaxEffort, EFFORTS) } : {}),
+    ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}), ...(logists ? { logists } : {}),
+  };
+};
+
+export function createSquad(q: SquadInput): Squad {
+  const s = readStore();
+  if (!str(q.name)) throw new Error('name is empty');
+  const fields = squadFields(q);
+  if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
+  const sq: Squad = { id: `s-${randomBytes(4).toString('hex')}`, ...fields };
+  s.squads.push(sq);
+  writeStore(checked(s));
+  return sq;
+}
+
+// Replaces the squad's fields (the dialog sends the whole squad body).
+export function updateSquad(id: string, q: SquadInput): Squad {
+  const s = readStore(), sq = s.squads.find((x) => x.id === id);
+  if (!sq) throw new Error(`no squad ${id}`);
+  if (!str(q.name)) throw new Error('name is empty');
+  const fields = squadFields(q);
+  if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
+  // The dialog sends the whole squad body: an optional field left out is cleared, not kept.
+  for (const k of ['costCeilingUsd', 'leadMaxEffort', 'arbiter', 'limits', 'reset', 'logists'] as const) if (!(k in fields)) delete sq[k];
+  Object.assign(sq, fields);
+  writeStore(checked(s));
+  return sq;
+}
+
+// Refused while a live workspace names the squad (the caller passes the workspace names) and for the last squad
+// (every workspace needs one). Deleting the default clears the mark: the first squad is the default then.
+export function deleteSquad(id: string, workspaces: string[] = []) {
+  const s = readStore();
+  const sq = s.squads.find((q) => q.id === id);
+  if (!sq) throw new Error(`no squad ${id}`);
+  if (workspaces.length) throw new Error(`Cannot delete squad ${sq.name}. Used by workspaces:\n${workspaces.map((w) => `- ${w}`).join('\n')}\nSwitch them to another squad first.`);
+  if (s.squads.length === 1) throw new Error('Cannot delete the last squad. Every workspace needs one.');
+  s.squads = s.squads.filter((q) => q.id !== id);
+  if (s.defaultSquadId === id) delete s.defaultSquadId;
+  writeStore(s);
+}
+
+export function setDefaultSquad(id: string) {
+  const s = readStore();
+  if (!s.squads.some((q) => q.id === id)) throw new Error(`no squad ${id}`);
+  s.defaultSquadId = id;
+  writeStore(s);
+}
+
+// The squads that name this connection, one line each with their arbiter, roles and logists: what the delete guard shows.
+export function connectionReferrers(connectionId: string): string[] {
+  return readStore().squads.flatMap((q) => {
+    const names = [
+      ...(q.arbiter?.connection === connectionId ? ['arbiter'] : []),
+      ...q.roles.filter((r) => r.connection === connectionId).map((r) => `role ${r.id}`),
+      ...(q.logists ?? []).filter((g) => g.connection === connectionId).map((g) => `logist ${g.id}`),
+    ];
+    return names.length ? [`${q.name}: ${names.join(', ')}`] : [];
+  });
+}
+
+// A connection delete is refused while any squad role or logist names it. The caller runs this before
+// deleteConnection (src/agents/connections.ts), whose own guard counts workspaces.
+export function guardConnectionDelete(connectionId: string) {
+  const refs = connectionReferrers(connectionId);
+  if (refs.length) throw new Error(`${refs.length === 1 ? '1 squad uses' : `${refs.length} squads use`} this connection:\n${refs.map((r) => `- ${r}`).join('\n')}\nPoint them to another connection first.`);
+}

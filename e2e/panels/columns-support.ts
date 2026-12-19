@@ -5,14 +5,14 @@ import { caller, agentOf } from '../pipeline/panel-support.ts';
 
 // The Jobs panel with two jobs and the Pipelines panel with three items, shared by the columns spec and scripts/panel-shots.spec.ts.
 export const TIX = `pipeline: tix
-version: 1
+version: 2
 source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}]}
 goal: {done: 3}
 pool: 3
 start: a
 steps:
   a:
-    agent: {name: coder}
+    agent: {name: coder, role: coder}
     workdir: none
     prompt: say working on {{item.id}}
     on: {verified: done, partial: a, failed: escalate}

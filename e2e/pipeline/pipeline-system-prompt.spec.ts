@@ -9,20 +9,20 @@ import { writeServerConfigs } from '../runners-config-file.ts';
 // A step system_prompt: appended to the step agent's system prompt, never sent in a message, and a reused agent keeps it.
 const TEXT = 'You review one item. Be terse.';
 const SPEC = (pid: string) => `pipeline: ${pid}
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
 goal: {done: all}
 pool: 1
 start: a
 steps:
   a:
-    agent: {name: ${pid}a, reuse: true}
+    agent: {name: ${pid}a, role: coder, reuse: true}
     workdir: none
     system_prompt: ${JSON.stringify(TEXT)}
     prompt: "option systemPrompt\\nsay go {{item.id}}"
     on: {verified: b, failed: escalate}
   b:
-    agent: {name: ${pid}b}
+    agent: {name: ${pid}b, role: coder}
     workdir: none
     prompt: option systemPrompt
     on: {verified: done}
@@ -57,7 +57,7 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   const b = named(events(ws), `${pid}b`)[0].agent;
   await expect.poll(() => appends(events(ws), b.id).length).toBe(1);
   expect(appends(events(ws), b.id)[0]).not.toContain(TEXT); // a step without system_prompt
-  expect(b.stepPrompt).toBeUndefined();
+  expect(b.stepPrompt).toMatch(/coder/); // no step system_prompt: the coder role's own static prompt (its base hint)
   await expect.poll(() => events(ws).some((e) => e.type === 'result' && e.agentId === b.id)).toBe(true);
   await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'verified', agent: b.id });
   await expect.poll(() => appends(events(ws), first.id).length).toBe(2); // item 2 went to the same agent
@@ -73,7 +73,8 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   await page.locator('#stepprompt summary').click();
   await expect(page.locator('#stepprompt pre')).toHaveText(TEXT);
   await node(page, `${pid}b`).press('Enter');
-  await expect(page.locator('#stepprompt')).toBeHidden();
+  await expect(page.locator('#stepprompt')).toBeVisible(); // the role's static prompt shows too
+  await expect(page.locator('#stepprompt pre')).toHaveText(/coder/);
 });
 
 // A restart needs a server of its own.
@@ -84,7 +85,7 @@ test.describe('restart', () => {
   const start = async () => {
     writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   test.afterEach(stop);
@@ -94,9 +95,9 @@ test.describe('restart', () => {
     await start();
     const pid = uniq('sr').slice(0, 10);
     const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const ws = (await (await post('/workspaces', { name: pid })).json()).id;
+    const ws = (await (await post('/api/workspaces', { name: pid })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
-    const call = caller((...l) => post('/say', { ws, text: l.join('\n') }), log);
+    const call = caller((...l) => post('/api/say', { ws, text: l.join('\n') }), log);
     await call('pipeline_start', { spec: writeSpec(pid) });
     const id = named(log(), `${pid}a`)[0].agent.id;
     await expect.poll(() => appends(log(), id).length).toBe(1);

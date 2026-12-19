@@ -19,7 +19,7 @@ function start(data: string, file?: string) {
   server.stderr!.on('data', (d) => { err += d; });
   return server;
 }
-const up = () => fetch(`${URL}/health`).then((r) => r.ok, () => false);
+const up = () => fetch(`${URL}/api/health`).then((r) => r.ok, () => false);
 test.afterEach(async () => {
   if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; }
   server = undefined;

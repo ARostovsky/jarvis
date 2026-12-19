@@ -12,7 +12,7 @@ import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); // maxPool 50, like every other test here
 
 const spec = (head = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2') =>
-  `pipeline: t\nversion: 1\n${head}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`;
+  `pipeline: t\nversion: 2\n${head}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`;
 const errs = (text: string) => { try { parse(text); } catch (e) { assert.ok(e instanceof PipelineSpecError); return e.errors.join('\n'); } assert.fail('parse accepted the spec'); return ''; };
 
 test('parse: pool_autoscale defaults, bounds and refusals', () => {
@@ -124,7 +124,7 @@ function fakeClock() {
 }
 
 const AUTO_SPEC = `pipeline: demo
-version: 1
+version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}, {id: i5, title: Five}]}
 goal: {done: all}
 pool: 1

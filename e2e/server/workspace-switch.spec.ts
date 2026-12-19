@@ -5,7 +5,7 @@ import { test, expect, createWs, open, tab, tmp, uniq, post, say, DATA } from '.
 // A workspace of 6 leads with 14 sub-agents each (90 agents), idle for an hour. Restore resets a running agent to idle, so every lead is folded: Jarvis shows its 6 leads.
 async function bigWorkspace(page: any, name: string) {
   const ws = await createWs(page, name);
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const cwd = tmp('agent'), old = Date.now() - 3600_000, lines: string[] = [];
   const add = (id: string, parentId: string, i: number) => {
     const agent = { id, name: id, task: 't', cwd, status: 'idle', lastText: '', costUsd: 0, parentId, lead: parentId === 'arbiter' };
@@ -18,7 +18,7 @@ async function bigWorkspace(page: any, name: string) {
   }
   lines.push(JSON.stringify({ type: 'status', at: Date.now(), agentId: 'sub0-0', status: 'running' })); // restore turns it idle again
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.join('\n') + '\n');
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   return ws;
 }
 
@@ -60,14 +60,14 @@ test('switching to a workspace of 90 agents renders the tree once, without fold 
 
 test('the snapshot carries the current version of a panel, not every version of the log', async ({ page }) => {
   const ws = await createWs(page, uniq('pan'));
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const at = Date.now() - 3600_000;
   const panel = (v: number) => JSON.stringify({ type: 'panel', at: at + v, panelId: 'p1', kind: 'unknown-kind', title: 'P', data: { v } });
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), [1, 2, 3, 4, 5].map(panel).join('\n') + '\n');
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   await page.goto('/');
   const sse = await page.evaluate(async (ws) => {
-    const r = await fetch(`/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
+    const r = await fetch(`/api/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
     let text = '';
     while (!text.includes('"type":"ready"')) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); }
     rd.cancel();
@@ -79,7 +79,7 @@ test('the snapshot carries the current version of a panel, not every version of 
 
 test('the snapshot holds the log of Jarvis only: another agent log is fetched when it is opened, with log events of the rest', async ({ page }) => {
   const name = uniq('lazy'), ws = await createWs(page, name);
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const cwd = tmp('agent'), at = Date.now() - 3600_000;
   const agent = { id: 'w1', name: 'w1', task: 't', cwd, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
   const lines = [
@@ -90,10 +90,10 @@ test('the snapshot holds the log of Jarvis only: another agent log is fetched wh
     { type: 'result', at: at + 4, agentId: 'w1', costUsd: 0.5, text: 'x' },
   ].map((e) => JSON.stringify(e));
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.join('\n') + '\n');
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   await open(page, name);
   const sse = await page.evaluate(async (ws) => {
-    const r = await fetch(`/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
+    const r = await fetch(`/api/events?ws=${ws}`), rd = r.body!.getReader(), dec = new TextDecoder();
     let text = '';
     while (!text.includes('"type":"ready"')) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); }
     rd.cancel();
@@ -112,7 +112,7 @@ test('the snapshot holds the log of Jarvis only: another agent log is fetched wh
 // An archived log with idle agents `ids` that each wrote 'old <id> line', and `extra` more arbiter lines; restored, so a page can open it.
 async function lazyWorkspace(page: any, ids: string[], extra = 0) {
   const name = uniq('lz'), ws = await createWs(page, name);
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const at = Date.now() - 3600_000, lines: object[] = [];
   for (const id of ids) {
     lines.push({ type: 'spawned', at, agent: { id, name: id, task: 't', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } });
@@ -120,7 +120,7 @@ async function lazyWorkspace(page: any, ids: string[], extra = 0) {
   }
   for (let i = 0; i < extra; i++) lines.push({ type: 'text', at: at + 10 + i, agentId: 'arbiter', text: `arbiter line ${i}` });
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   await open(page, name);
   return ws;
 }
@@ -132,16 +132,16 @@ test('a line that arrives live while a log loads shows once, whichever of the st
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   // wa: the server answers first, the page gets the answer after the live line; wb: the server answers after the live line
-  await page.route('**/agent-log**', async (route) => {
+  await page.route('**/api/agent-log**', async (route) => {
     if (route.request().url().includes('id=wa')) { const res = await route.fetch(); await gate; await route.fulfill({ response: res }); }
     else { await gate; await route.continue(); }
   });
   await selectAgent(page, 'wa');
   await expect(page.locator('#log')).toContainText('loading the log');
-  expect((await post(page, '/send', { ws, id: 'wa', text: 'say live A' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws, id: 'wa', text: 'say live A' })).ok()).toBe(true);
   await expect.poll(() => page.evaluate(() => (0, eval)('agents').get('wa').log.length)).toBeGreaterThan(0);
   await selectAgent(page, 'wb');
-  expect((await post(page, '/send', { ws, id: 'wb', text: 'say live B' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws, id: 'wb', text: 'say live B' })).ok()).toBe(true);
   await expect.poll(() => page.evaluate(() => (0, eval)('agents').get('wb').log.length)).toBeGreaterThan(0);
   release();
   await expect(page.locator('#log')).toContainText('old wb line');
@@ -161,7 +161,7 @@ test('after the event stream reconnects, the open agent log shows new lines', as
   await expect(page.locator('#log')).toContainText('old wr line');
   await page.evaluate(() => (0, eval)('connect')()); // what the browser does after a dropped stream
   await expect(page.locator('#log')).toContainText('old wr line');
-  expect((await post(page, '/send', { ws, id: 'wr', text: 'say after reconnect' })).ok()).toBe(true);
+  expect((await post(page, '/api/send', { ws, id: 'wr', text: 'say after reconnect' })).ok()).toBe(true);
   await expect(page.locator('#log')).toContainText('after reconnect');
   await expect(page.locator('#log')).not.toContainText('loading the log');
   expect(await count(page, /^old wr line$/)).toBe(1);
@@ -180,7 +180,7 @@ test('a log of more than 300 lines builds the last 300 and an "earlier lines" li
 
 test('a live board note shows its note number, not its position in the log', async ({ page }) => {
   const ws = await lazyWorkspace(page, [], 40);
-  expect((await post(page, '/board', { ws, to: ['all'], text: 'hello note' })).ok()).toBe(true);
+  expect((await post(page, '/api/board', { ws, to: ['all'], text: 'hello note' })).ok()).toBe(true);
   await expect(page.locator('#log')).toContainText(/✎ board #1 from .*: hello note/);
 });
 
@@ -203,7 +203,7 @@ test('a switch opens the chat at once with a placeholder, drops the old workspac
   await expect(page.locator('#log')).toContainText(old);
   let release = () => {};
   const held = new Promise<void>((r) => { release = r; });
-  await page.route((u) => u.pathname === '/events' && u.searchParams.get('ws') === wb, async (route) => { await held; await route.continue(); }); // a busy server: the snapshot is late
+  await page.route((u) => u.pathname === '/api/events' && u.searchParams.get('ws') === wb, async (route) => { await held; await route.continue(); }); // a busy server: the snapshot is late
   await tab(page, b).click();
   await expect(page.locator('#panel')).toHaveClass(/open/);
   await expect(page.locator('#log')).toContainText('loading…');
@@ -220,7 +220,7 @@ test('after a switch the header and the core show the real model, effort and sta
   const a = uniq('ha'), b = uniq('hb');
   await createWs(page, a);
   const wb = await createWs(page, b);
-  expect((await post(page, '/config', { ws: wb, id: 'arbiter', effort: 'high' })).ok()).toBe(true);
+  expect((await post(page, '/api/config', { ws: wb, id: 'arbiter', effort: 'high' })).ok()).toBe(true);
   await say(page, wb, 'sleep 15000'); // a turn that keeps Jarvis running
   await open(page, a);
   await expect(page.locator('#pmeta')).not.toContainText('high');

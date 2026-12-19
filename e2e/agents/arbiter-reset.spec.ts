@@ -1,13 +1,15 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, open, post, uniq, tmp, say, events, type Page } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
+import { testSquad, writeSquadsFile } from '../write-squads-file.ts';
 
-// Default bounds: soft 150k, hard 200k, each at most 60% of the window. The fake reports a 200k window until `window` says otherwise,
-// so a first turn widens it to 1M and waits for the server to know. The reset acts one quiet second after a result.
+// The bounds (src/agents/reset.ts, resetBounds): percents of the context window the session reports, defaults 50 and 75,
+// each lowered to at most 60% of the window. The fake reports a 200k window until `window` says otherwise, so a first
+// turn widens it to 1M and waits for the server to know: soft 500k, hard 600k. The reset acts one quiet second after a result.
 async function workspace(page: Page) {
   const project = tmp('rstproj'), notes = tmp('rstnotes');
   const ws = await createWs(page, uniq('rst'), { project, notes });
@@ -25,13 +27,13 @@ const helperTask = (ms: number, word = 'CHILD-REPORT-OK') => `tool mcp__jarvis__
 
 test('hard bound: reset with a busy agent, state saved once, child report still arrives', async ({ page }) => {
   const { ws, notes } = await workspace(page);
-  await say(page, ws, 'usage 210000', helperTask(4500), 'say first');
+  await say(page, ws, 'usage 650000', helperTask(4500), 'say first');
 
   await expect.poll(() => arbiter(ws, 'session').length, { timeout: 10_000 }).toBe(2); // the new session started
   expect(saves(ws)).toHaveLength(1);
   expect(saves(ws)[0].text).toContain(`${notes}/workspaces/${ws}/status.md`);
   expect(saves(ws)[0].text).toContain(`${notes}/workspaces/${ws}/open-items.md`);
-  expect(resets(ws)[0]).toMatchObject({ agentId: 'arbiter', pre: 210_000 });
+  expect(resets(ws)[0]).toMatchObject({ agentId: 'arbiter', pre: 650_000 });
   const [old, fresh] = arbiter(ws, 'session').map((e) => e.sessionId);
   expect(old).not.toBe(fresh);
   // The UI does not keep the old size.
@@ -50,7 +52,7 @@ test('hard bound: reset with a busy agent, state saved once, child report still 
 
 test('soft bound: no reset while an agent runs, reset after it has reported', async ({ page }) => {
   const { ws } = await workspace(page);
-  await say(page, ws, 'usage 160000', helperTask(2500), 'say first');
+  await say(page, ws, 'usage 550000', helperTask(2500), 'say first');
   await expect.poll(() => arbiter(ws, 'result').length).toBe(2);
   await new Promise((r) => setTimeout(r, 1500));
   expect(resets(ws)).toHaveLength(0);
@@ -70,7 +72,7 @@ for (const fold of ['', ' fold']) {
   test(`a message sent during the save turn${fold} is listed as already handled`, async ({ page }) => {
     const { ws } = await workspace(page);
     try {
-      await say(page, ws, `savedelay 1500${fold}`, 'usage 210000', 'say first');
+      await say(page, ws, `savedelay 1500${fold}`, 'usage 650000', 'say first');
       await expect.poll(() => saves(ws).length).toBe(1);
       await say(page, ws, 'say SENT-DURING-SAVE');
       await expect.poll(() => echoed(ws), { timeout: 15_000 }).toContain('SENT-DURING-SAVE');
@@ -90,7 +92,7 @@ test('a child report during the save turn is not lost, and mail waits for the se
   const { ws } = await workspace(page);
   const other = await createWs(page, uniq('rstmail'));
   try {
-    await say(page, ws, 'savedelay 2500 fold', 'usage 210000', helperTask(1800, 'HELPER-DONE-DURING-SAVE'), 'say first');
+    await say(page, ws, 'savedelay 2500 fold', 'usage 650000', helperTask(1800, 'HELPER-DONE-DURING-SAVE'), 'say first');
     await expect.poll(() => saves(ws).length, { timeout: 10_000 }).toBe(1);
     await say(page, other, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [ws], text: 'MAIL-DURING-SAVE', urgent: false })}`);
     await expect.poll(() => echoed(ws), { timeout: 20_000 }).toContain('MAIL-DURING-SAVE'); // unread mail rides with the seed
@@ -103,7 +105,7 @@ test('a child report during the save turn is not lost, and mail waits for the se
 
 test('a message queued behind the crossing turn runs before the save request', async ({ page }) => {
   const { ws } = await workspace(page);
-  await say(page, ws, 'usage 210000', 'sleep 1500', 'say first');
+  await say(page, ws, 'usage 650000', 'sleep 1500', 'say first');
   await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === 'arbiter' && e.status === 'running').length).toBeGreaterThan(1);
   await say(page, ws, 'say QUEUED-DURING-TURN');
   await expect.poll(() => resets(ws).length, { timeout: 15_000 }).toBe(1);
@@ -116,7 +118,7 @@ test('a message queued behind the crossing turn runs before the save request', a
 
 test('a notification after the result does not stop the reset', async ({ page }) => {
   const { ws } = await workspace(page);
-  await say(page, ws, 'trailing', 'usage 210000', 'say first'); // the fake sends session_state_changed idle after this result
+  await say(page, ws, 'trailing', 'usage 650000', 'say first'); // the fake sends session_state_changed idle after this result
   await expect.poll(() => saves(ws).length, { timeout: 10_000 }).toBe(1);
   await expect.poll(() => resets(ws).length, { timeout: 10_000 }).toBe(1);
 });
@@ -124,7 +126,7 @@ test('a notification after the result does not stop the reset', async ({ page })
 // The fake opens that turn with a status message and sends its first output 1.5 s later, longer than the quiet second.
 test('a result nobody asked for delays the save request until it is quiet', async ({ page }) => {
   const { ws } = await workspace(page);
-  await say(page, ws, 'usage 210000', 'later 300 say SPONTANEOUS', 'say first');
+  await say(page, ws, 'usage 650000', 'later 300 say SPONTANEOUS', 'say first');
   await expect.poll(() => saves(ws).length, { timeout: 10_000 }).toBe(1);
   const log = events(ws);
   const spont = log.findIndex((e) => e.type === 'text' && e.text === 'SPONTANEOUS');
@@ -135,18 +137,18 @@ test('a result nobody asked for delays the save request until it is quiet', asyn
 
 test('a second reset happens after real growth, not at once; a session that starts large does not loop', async ({ page }) => {
   const { ws } = await workspace(page);
-  await say(page, ws, 'usage 210000', 'say first');
+  await say(page, ws, 'usage 650000', 'say first');
   await expect.poll(() => resets(ws).length, { timeout: 10_000 }).toBe(1);
   await expect.poll(() => arbiter(ws, 'session').length).toBe(2);
-  await say(page, ws, 'usage 260000', 'say again');
+  await say(page, ws, 'usage 750000', 'say again');
   await expect.poll(() => resets(ws).length, { timeout: 10_000 }).toBe(2);
   await expect.poll(() => arbiter(ws, 'session').length).toBe(3);
 
   const big = await workspace(page);
   try {
-    await say(page, big.ws, 'resetusage 210000', 'usage 210000', 'say first');
+    await say(page, big.ws, 'resetusage 650000', 'usage 650000', 'say first');
     await expect.poll(() => big.ws && resets(big.ws).length, { timeout: 10_000 }).toBe(1);
-    await expect.poll(() => echoed(big.ws)).toContain('[context reset]'); // the fresh session's first turn already reports 210k
+    await expect.poll(() => echoed(big.ws)).toContain('[context reset]'); // the fresh session's first turn already reports 650k
     await new Promise((r) => setTimeout(r, 3500));
     expect(resets(big.ws)).toHaveLength(1);
     expect(saves(big.ws)).toHaveLength(1);
@@ -155,11 +157,11 @@ test('a second reset happens after real growth, not at once; a session that star
   }
 });
 
-async function startServer(page: Page, port: number, data: string, env: Record<string, string>) {
+async function startServer(page: Page, port: number, data: string, env: Record<string, string>, config?: string) {
   writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
   const url = `http://127.0.0.1:${port}`;
-  const server: ChildProcess = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), ...env }, stdio: 'ignore' });
-  await expect.poll(() => fetch(`${url}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  const server: ChildProcess = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), ...env, ...(config ? { XDG_CONFIG_HOME: config } : {}) }, stdio: 'ignore' });
+  await expect.poll(() => fetch(`${url}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   const stop = async () => { if (server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   return { url, stop };
 }
@@ -170,8 +172,8 @@ test('after a reset a restart resumes the new session', async ({ page }) => {
   let server = await startServer(page, port, data, {});
   try {
     const headers = { origin: server.url };
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rstrestart') } })).json()).id; // no notes: reset without a save turn
-    await page.request.post(`${server.url}/say`, { headers, data: { ws, text: 'usage 210000\nsay first' } });
+    const ws = (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq('rstrestart') } })).json()).id; // no notes: reset without a save turn
+    await page.request.post(`${server.url}/api/say`, { headers, data: { ws, text: 'usage 210000\nsay first' } });
     await expect.poll(() => logOf(data, ws).some((e) => e.type === 'text' && e.text?.includes('[context reset]')), { timeout: 15_000 }).toBe(true);
     const ids = () => logOf(data, ws).filter((e) => e.type === 'session').map((e) => e.sessionId);
     await expect.poll(() => ids().length).toBe(3); // old, cleared, new
@@ -179,7 +181,7 @@ test('after a reset a restart resumes the new session', async ({ page }) => {
     expect([typeof old, cleared, typeof fresh]).toEqual(['string', undefined, 'string']);
     await server.stop();
     server = await startServer(page, port, data, {});
-    await page.request.post(`${server.url}/say`, { headers: { origin: server.url }, data: { ws, text: 'option resume' } });
+    await page.request.post(`${server.url}/api/say`, { headers: { origin: server.url }, data: { ws, text: 'option resume' } });
     await expect.poll(() => logOf(data, ws).some((e) => e.type === 'text' && e.text === `resume="${fresh}"`)).toBe(true);
   } finally {
     await server.stop();
@@ -191,18 +193,18 @@ test('a restart resumes the session without counting its earlier cost twice, a r
   let server = await startServer(page, port, data, {});
   try {
     const headers = { origin: server.url };
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rstcost') } })).json()).id;
+    const ws = (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq('rstcost') } })).json()).id;
     const costs = () => logOf(data, ws).filter((e) => e.type === 'result' && e.agentId === 'arbiter').map((e) => e.costUsd);
-    await page.request.post(`${server.url}/say`, { headers, data: { ws, text: 'cost 2\nsay one' } });
+    await page.request.post(`${server.url}/api/say`, { headers, data: { ws, text: 'cost 2\nsay one' } });
     await expect.poll(() => costs().at(-1)).toBe(2);
     await server.stop();
     server = await startServer(page, port, data, {});
-    await page.request.post(`${server.url}/say`, { headers: { origin: server.url }, data: { ws, text: 'say two' } }); // the resumed session reports its saved total, 2
+    await page.request.post(`${server.url}/api/say`, { headers: { origin: server.url }, data: { ws, text: 'say two' } }); // the resumed session reports its saved total, 2
     await expect.poll(() => costs().length).toBe(2);
     expect(costs().at(-1)).toBe(2);
-    await page.request.post(`${server.url}/say`, { headers: { origin: server.url }, data: { ws, text: 'usage 210000\nsay three' } });
+    await page.request.post(`${server.url}/api/say`, { headers: { origin: server.url }, data: { ws, text: 'usage 210000\nsay three' } });
     await expect.poll(() => logOf(data, ws).some((e) => e.type === 'text' && e.text?.includes('[context reset]')), { timeout: 15_000 }).toBe(true);
-    await page.request.post(`${server.url}/say`, { headers: { origin: server.url }, data: { ws, text: 'cost 0.5\nsay four' } }); // the fresh session starts at 0: its spend is added to the base
+    await page.request.post(`${server.url}/api/say`, { headers: { origin: server.url }, data: { ws, text: 'cost 0.5\nsay four' } }); // the fresh session starts at 0: its spend is added to the base
     await expect.poll(() => costs().at(-1), { timeout: 15_000 }).toBe(2.5);
   } finally {
     await server.stop();
@@ -217,16 +219,16 @@ test('an agent over the budget is alerted once, not again after a restart and re
   let server = await startServer(page, port, data, {});
   try {
     const headers = { origin: server.url };
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rstbudget'), project: repo } })).json()).id;
+    const ws = (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq('rstbudget'), project: repo } })).json()).id;
     const task = 'cost 11\nsay big done';
-    await page.request.post(`${server.url}/say`, { headers, data: { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'big', task })}` } });
+    await page.request.post(`${server.url}/api/say`, { headers, data: { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'big', task })}` } });
     const alerts = () => logOf(data, ws).filter((e) => e.type === 'routed' && /^\[agent \S+ cost \$11\.00, over \$10\]/.test(e.text ?? ''));
     const results = () => logOf(data, ws).filter((e) => e.type === 'result' && e.agentId !== 'arbiter');
     await expect.poll(() => alerts().length).toBe(1);
     const id = results()[0].agentId;
     await server.stop();
     server = await startServer(page, port, data, {});
-    await page.request.post(`${server.url}/say`, { headers: { origin: server.url }, data: { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id, message: 'say again' })}` } });
+    await page.request.post(`${server.url}/api/say`, { headers: { origin: server.url }, data: { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id, message: 'say again' })}` } });
     await expect.poll(() => results().length, { timeout: 15_000 }).toBe(2);
     await new Promise((r) => setTimeout(r, 1000));
     expect(results().at(-1).costUsd).toBe(11);
@@ -236,17 +238,35 @@ test('an agent over the budget is alerted once, not again after a restart and re
   }
 });
 
-test('JARVIS_RESET_HARD_TOKENS=0 disables the reset', async ({ page }) => {
-  const data = tmp('rstoff');
-  const server = await startServer(page, MAIN_PORT + 1100, data, { JARVIS_RESET_HARD_TOKENS: '0' });
+test('the bounds come from the percents of the arbiter model entry; a login arbiter from the session window', async ({ page }) => {
+  const data = tmp('rstpct'), config = tmp('rstpctc');
+  writeServerConfigs(data);
+  // One connection whose model entry declares the window and the percents (src/agents/reset.ts, resetBounds). The
+  // arbiter runs on its squad's arbiter.connection (plan 3.4), so the gateway squad names the connection and its
+  // model 'sonnet'; a workspace without it keeps the Anthropic login.
+  mkdirSync(join(config, 'jarvis'), { recursive: true });
+  writeFileSync(join(config, 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [
+    { id: 'gw', name: 'Gateway', baseUrl: 'http://127.0.0.1:1', apiKey: 'k', harness: 'claude-code', models: [{ id: 'sonnet', capabilities: { vision: false }, contextWindow: 1_000_000, reset: { softPercent: 30, hardPercent: 60 } }] },
+  ] }, null, 2));
+  writeSquadsFile(data, { squads: [
+    testSquad(), // the file default: no arbiter block, the login
+    testSquad({ id: 'gwarb', name: 'Gateway arbiter', arbiter: { connection: 'gw', model: 'sonnet' } }),
+  ] });
+  const server = await startServer(page, MAIN_PORT + 1100, data, {}, config);
   try {
     const headers = { origin: server.url };
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rstoff'), notes: tmp('rstoffn') } })).json()).id;
-    await page.request.post(`${server.url}/say`, { headers, data: { ws, text: 'usage 210000\nsay hi' } });
-    await expect.poll(() => logOf(data, ws).some((e) => e.text === 'hi')).toBe(true);
+    const mk = async (name: string, squadId?: string) => (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq(name), ...(squadId ? { squadId } : {}) } })).json()).id;
+    const onGw = await mk('rstg', 'gwarb'), login = await mk('rstl');
+    const say = (ws: string, text: string) => page.request.post(`${server.url}/api/say`, { headers, data: { ws, text } });
+    for (const ws of [onGw, login]) await say(ws, 'window 1000000\nsay warm'); // both sessions report a 1M window
+    for (const ws of [onGw, login]) await expect.poll(() => logOf(data, ws).some((e) => e.type === 'context' && e.agentId === 'arbiter' && e.max === 1_000_000)).toBe(true);
+    await say(onGw, 'usage 350000\nsay hi');
+    await say(login, 'usage 350000\nsay hi');
+    // 350k of the model entry's window: over its soft 30% (300k), under the login defaults (soft 50% = 500k).
+    await expect.poll(() => logOf(data, onGw).filter((e) => e.trigger === 'reset').length, { timeout: 15_000 }).toBe(1);
     await new Promise((r) => setTimeout(r, 3000));
-    expect(logOf(data, ws).filter((e) => e.trigger === 'reset')).toHaveLength(0);
-    expect(logOf(data, ws).filter((e) => e.type === 'session')).toHaveLength(1);
+    expect(logOf(data, login).filter((e) => e.trigger === 'reset')).toHaveLength(0);
+    expect(logOf(data, login).filter((e) => e.type === 'session')).toHaveLength(1);
   } finally {
     await server.stop();
   }
@@ -298,13 +318,14 @@ test('RESET button: the ordered reset still happens when the save turn ends in a
 
 test('RESET button: a save turn that hangs is cut off by the timeout and the reset happens', async ({ page }) => {
   const data = tmp('rsthang');
-  const server = await startServer(page, MAIN_PORT + 1100, data, { JARVIS_RESET_SAVE_TIMEOUT_MS: '1500' });
+  writeSquadsFile(data, { squads: [testSquad({ reset: { saveTimeoutMs: 1500 } })] }); // the timeout lives on the squad's reset block now
+  const server = await startServer(page, MAIN_PORT + 1100, data, {});
   try {
     const headers = { origin: server.url };
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rsthang'), notes: tmp('rsthangn') } })).json()).id;
-    await page.request.post(`${server.url}/say`, { headers, data: { ws, text: 'savedelay 20000\nsay warm' } });
+    const ws = (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq('rsthang'), notes: tmp('rsthangn') } })).json()).id;
+    await page.request.post(`${server.url}/api/say`, { headers, data: { ws, text: 'savedelay 20000\nsay warm' } });
     await expect.poll(() => logOf(data, ws).some((e) => e.text === 'warm')).toBe(true);
-    await expect.poll(async () => (await page.request.post(`${server.url}/reset`, { headers, data: { ws } })).status(), { timeout: 10_000 }).toBe(204);
+    await expect.poll(async () => (await page.request.post(`${server.url}/api/reset`, { headers, data: { ws } })).status(), { timeout: 10_000 }).toBe(204);
     await expect.poll(() => logOf(data, ws).filter((e) => e.type === 'compacted' && e.trigger === 'reset').length, { timeout: 10_000 }).toBe(1);
   } finally {
     await server.stop();
@@ -313,14 +334,15 @@ test('RESET button: a save turn that hangs is cut off by the timeout and the res
 
 test('RESET button: the save timeout guards the save turn only, a turn queued behind it is not cut off', async ({ page }) => {
   const data = tmp('rstqueue');
-  const server = await startServer(page, MAIN_PORT + 1100, data, { JARVIS_RESET_SAVE_TIMEOUT_MS: '1500' });
+  writeSquadsFile(data, { squads: [testSquad({ reset: { saveTimeoutMs: 1500 } })] });
+  const server = await startServer(page, MAIN_PORT + 1100, data, {});
   try {
     const headers = { origin: server.url };
-    const say = (ws: string, text: string) => page.request.post(`${server.url}/say`, { headers, data: { ws, text } });
-    const ws = (await (await page.request.post(`${server.url}/workspaces`, { headers, data: { name: uniq('rstq'), notes: tmp('rstqn') } })).json()).id;
+    const say = (ws: string, text: string) => page.request.post(`${server.url}/api/say`, { headers, data: { ws, text } });
+    const ws = (await (await page.request.post(`${server.url}/api/workspaces`, { headers, data: { name: uniq('rstq'), notes: tmp('rstqn') } })).json()).id;
     await say(ws, 'savedelay 1000\nsay warm');
     await expect.poll(() => logOf(data, ws).some((e) => e.text === 'warm')).toBe(true);
-    await expect.poll(async () => (await page.request.post(`${server.url}/reset`, { headers, data: { ws } })).status(), { timeout: 10_000 }).toBe(204);
+    await expect.poll(async () => (await page.request.post(`${server.url}/api/reset`, { headers, data: { ws } })).status(), { timeout: 10_000 }).toBe(204);
     await expect.poll(() => logOf(data, ws).some((e) => e.type === 'routed' && e.from === 'system')).toBe(true);
     await say(ws, 'sleep 4000\nsay QUEUED-AFTER-SAVE'); // queued behind the save turn; the 1.5 s timer must not reset during it
     await expect.poll(() => logOf(data, ws).filter((e) => e.type === 'compacted' && e.trigger === 'reset').length, { timeout: 15_000 }).toBe(1);
@@ -352,7 +374,7 @@ test('RESET button: dismissed dialog does nothing; busy arbiter hides it and /re
 
   await say(page, ws, 'sleep 1500');
   await expect(page.locator('#preset')).toBeHidden();
-  const r = await post(page, '/reset', { ws });
+  const r = await post(page, '/api/reset', { ws });
   expect(r.status()).toBe(400);
   expect(await r.text()).toContain('is busy');
   expect(resets(ws)).toHaveLength(0);

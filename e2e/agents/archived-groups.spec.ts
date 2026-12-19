@@ -5,7 +5,7 @@ import { test, expect, createWs, uniq, tmp, post, openArchive, DATA, type Page }
 // Archive one workspace in project folder `proj`; `at` rewrites archivedAt so the order does not depend on the clock.
 async function archived(page: Page, name: string, proj: string, at?: string) {
   const ws = await createWs(page, name, { project: proj });
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   if (at) {
     const f = join(DATA, 'archive', ws, 'meta.json');
     writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), archivedAt: at }));

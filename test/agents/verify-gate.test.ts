@@ -15,7 +15,6 @@ const repos = Object.fromEntries(['pass', 'fail', 'slow', 'off', 'stopg', 'delg'
 }));
 process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 process.env.JARVIS_VERIFY_GATE_TIMEOUT_S = '3';
 process.env.JARVIS_VERIFY_GATE = JSON.stringify({ [repos.pass]: 'echo all green', [repos.broken]: 'echo broken ok', [repos.detach]: 'echo detach ok', [repos.fail]: 'echo one; echo boom >&2; exit 2', [repos.slow]: 'echo started; sleep 30', ...Object.fromEntries(['stopg', 'delg', 'rest', 'canc'].map((k) => [repos[k], `echo $$ > ${tmp}/${k}.pid; sleep 60`])), [repos.hold]: 'sleep 1.5; echo held ok', [repos.nfenv]: 'echo from env', [repos.queue]: `echo x >> ${tmp}/queue.cnt` }); // 'off' has no gate
 const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../../src/agents/agents.ts');

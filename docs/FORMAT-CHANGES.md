@@ -16,9 +16,37 @@ Three files you write carry a format version: a pipeline spec (`version`), a run
 
 | Format | Field | Version |
 |---|---|---|
-| Pipeline spec | `version` | 1 |
+| Pipeline spec | `version` | 2 |
 | Runner manifest | `schema` | 1 |
 | Metric collector manifest | `schema` | 1 |
 
-All three formats are at version 1. The first breaking change adds a section here, newest first, titled `## Spec N (from N-1)` for the pipeline spec or `## Manifest N (from N-1)` for a runner or metric collector manifest: the one-line summary, then one `- [ ] step` line per migration step (the same words as the `migrate` list in `src/formats.ts`), and last the line "Set `version: N`" (`schema: N` for a manifest) once done. Before and after snippets belong here only.
+The pipeline spec is at version 2; the two manifests are at version 1. The next breaking change adds a section here, newest first, titled `## Spec N (from N-1)` for the pipeline spec or `## Manifest N (from N-1)` for a runner or metric collector manifest: the one-line summary, then one `- [ ] step` line per migration step (the same words as the `migrate` list in `src/formats.ts`), and last the line "Set `version: N`" (`schema: N` for a manifest) once done. Before and after snippets belong here only.
+
+## Spec 2 (from 1)
+
+step agents and intake agents name a squad role instead of a model
+
+- [ ] replace `model` under every step agent and the intake agent with `role`, a role id of the squad of the workspace (searcher, coder, reviewer, vision, planner or a custom one)
+- [ ] keep `effort` at low, medium or high: xhigh and max are gone (a connection effort map translates them)
+- [ ] set the version to 2
+
+Before:
+
+```yaml
+steps:
+  code:
+    agent: {name: code, model: sonnet, effort: medium}
+```
+
+After:
+
+```yaml
+steps:
+  code:
+    agent: {name: code, role: coder}
+```
+
+The `budget_usd` field is unchanged: it pauses the pipeline on the computed cost of the step agents (models without pricing cost $0 and never reach it; the built-in Anthropic login's real dollars do count).
+
+Set `version: 2` once done.
 

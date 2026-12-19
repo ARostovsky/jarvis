@@ -1,0 +1,50 @@
+// Role-based spawn (plan 3.4/3.11, decision 18 leaf): the spawn_agent tool with its role list, and the role
+// resolution of spawnAgent. Leaf: no import of agents.ts; everything closure-bound arrives in the ctx.
+import { tool } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
+import { resolveConnection, type Efforts } from './connections.ts';
+import type { Role, Squad } from './squads.ts';
+import { roleLines, rolePromptOf, resolveSpawn } from './agents-roles.ts';
+import { ARBITER, EFFORTS, type Agent } from './agents-types.ts';
+import type { ItemWorkdir } from './agents-worktree.ts';
+
+export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string };
+
+// spawnAgent's role resolution: the role of the squad (unknown id refused), and the step prompt from the role's
+// own prompt plus the hint of its base (spec.stepPrompt wins).
+export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec): { role: Role | undefined; stepPrompt: string | undefined } {
+  const role = spec.role === undefined ? undefined : squad?.roles.find((r) => r.id === spec.role);
+  if (spec.role !== undefined && !role) throw new Error(`unknown role "${spec.role}"`);
+  const rolePromptText = rolePromptOf(role);
+  const stepPrompt = spec.stepPrompt ?? (rolePromptText || undefined);
+  return { role, stepPrompt };
+}
+
+export type SpawnToolCtx = {
+  squadOf: () => Squad | undefined;
+  agents: Map<string, Agent>;
+  owner: string;
+  spawnAgent: (name: string, task: string, repo?: string, parentId?: string, spec?: SpawnSpec, workdir?: ItemWorkdir) => Agent;
+  ok: (v: unknown) => { content: { type: 'text'; text: string }[] };
+};
+
+export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: SpawnToolCtx) => {
+  // The role list lives only here, per 3.11: the prompts carry the rules and point at it.
+  const squad = squadOf(), ids = (squad?.roles ?? []).map((r) => r.id);
+  const lines = roleLines(squad);
+  const sees = (squad?.roles ?? []).some((r) => r.base === 'vision' || resolveConnection(r.connection)?.models.find((m) => m.id === r.model)?.capabilities.vision);
+  return tool('spawn_agent', `Start a new coding agent session. It runs in its own git worktree when repo is a git repo. You are notified automatically when it finishes a turn. Pick the role whose description fits the task.${lines.length ? `\nRoles of your squad:\n${lines.join('\n')}` : ''}${lines.length && !sees ? '\nNo role of your squad sees images.' : ''}`, {
+    name: z.string().describe('short name for this agent, e.g. "tests" or "backend"'),
+    task: z.string().describe('full self-contained instructions; the agent sees nothing else'),
+    repo: z.string().optional().describe('absolute path of the repository to work on'),
+    role: (ids.length ? z.enum(ids as [string, ...string[]]) : z.string()).optional().describe('squad role from the list above; without it the agent runs on the workspace default model'),
+    lead: z.boolean().optional().describe('default false: the agent has no spawn_agent and works alone. true for multi-part or scattered work the agent should split into sub-agents; the default once the work needs more than two agents.'),
+    effort: z.enum(EFFORTS).optional().describe('reasoning effort, an override of the role\'s own'),
+  }, async ({ name, task, repo, role, effort, lead }) => {
+    const parent = agents.get(owner)!;
+    const choice = resolveSpawn(squadOf(), role, effort, owner === ARBITER ? undefined : parent.role, parent.effort);
+    if (!choice.ok) throw new Error(choice.error);
+    const a = spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead });
+    return ok({ id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) });
+  });
+};

@@ -8,7 +8,6 @@ import { join, resolve } from 'node:path';
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-oi-wiring-test-')));
 process.env.XDG_DATA_HOME = join(tmp, 'data');
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
-process.env.JARVIS_PLAYWRIGHT = '0';
 const { archiveWorkspace, restoreWorkspace, addWorkspace, setWorkspaceNotes, loadWorkspaces, workspaces, ARBITER } = await import('../../src/agents/agents.ts');
 const { openItemsPrompt, OPEN_ITEMS_RULES, openItemsSeed, createLintHint } = await import('../../src/notes/openitems-wiring.ts');
 const { resetSeed } = await import('../../src/agents/reset.ts');

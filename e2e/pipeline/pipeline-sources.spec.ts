@@ -24,22 +24,22 @@ const specFile = (name: string, text: string) => { const f = join(tmp('pipesrc')
 const STEP = `start: a
 steps:
   a:
-    agent: {name: wa}
+    agent: {name: wa, role: coder}
     workdir: none
     prompt: say work {{item.id}}
     on: {verified: done, failed: escalate}
 `;
 const COUNTER = `pipeline: cnt
-version: 1
+version: 2
 source: {kind: counter, title: "attempt {{n}}"}
 goal: {done: 3}
 pool: 2
 ${STEP}`;
 const INTAKE = `pipeline: tk
-version: 1
+version: 2
 source:
   kind: agent
-  agent: {name: intake}
+  agent: {name: intake, role: coder}
   prompt: say fetch, taken {{seen}}
 goal: {done: all}
 pool: 2
@@ -99,7 +99,7 @@ test('@add queues an item when the pool is full: it starts when a slot frees, a 
   const ws = await createWs(page, uniq('pipeadd'));
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
   const spec = specFile('addl', `pipeline: addl
-version: 1
+version: 2
 source: {kind: list, items: [{id: L-1, title: one}]}
 goal: {done: all}
 pool: 1
@@ -159,7 +159,7 @@ test.describe('restart', () => {
   const start = async () => {
     writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
     server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
-    await expect.poll(() => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
   test.afterEach(stop);
@@ -168,9 +168,9 @@ test.describe('restart', () => {
 
   test('a restart keeps the counter, the taken ids and the exhausted flag of a source', async () => {
     await start();
-    const mk = async (name: string) => { const ws = (await (await post('/workspaces', { name: uniq(name) })).json()).id as string; return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) }; };
+    const mk = async (name: string) => { const ws = (await (await post('/api/workspaces', { name: uniq(name) })).json()).id as string; return { ws, log: (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) }; };
     const c = await mk('pipercnt'), t = await mk('piperint');
-    const callC = caller((...l) => post('/say', { ws: c.ws, text: l.join('\n') }), c.log), callT = caller((...l) => post('/say', { ws: t.ws, text: l.join('\n') }), t.log);
+    const callC = caller((...l) => post('/api/say', { ws: c.ws, text: l.join('\n') }), c.log), callT = caller((...l) => post('/api/say', { ws: t.ws, text: l.join('\n') }), t.log);
     await callC('pipeline_start', { spec: specFile('cnt', COUNTER) });
     await callC('pipeline_advance', { pipeline: 'cnt', item: 'cnt-1', verdict: 'verified', agent: itemAgent(c.log(), 'cnt-1') });
     await callT('pipeline_start', { spec: specFile('tk', INTAKE) });

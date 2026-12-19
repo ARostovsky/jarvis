@@ -84,6 +84,9 @@ export function specWarnings(spec: Spec, text: string, file: string): string[] {
   }
   const fromStart = reach(spec.start);
   for (const n of names) if (!fromStart.has(n)) out.push(`step "${n}" is not reachable from start "${spec.start}"`);
+  // Role ids are checked where the pipeline starts, against the squad of that workspace: this check runs without one.
+  if (Object.values(spec.steps).some((s) => s.agent?.role) || (spec.source.kind === 'agent' && !!spec.source.agent?.role))
+    out.push('the step and intake roles resolve against the squad of the workspace when the pipeline starts: pipeline-check cannot resolve the squad here, so it cannot tell whether it knows those roles (an unknown role fails the spawn, which pauses the pipeline)');
   // A loop that a `failed` move closes leaves after the smallest max_attempts of its steps: warn when even that is above the default.
   const seen = new Set<string>();
   for (const u of names) {

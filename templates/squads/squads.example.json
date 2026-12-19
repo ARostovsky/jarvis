@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "defaultSquadId": "default",
+  "plugins": [
+    "caveman@caveman",
+    "ponytail@ponytail",
+    "frontend-design@claude-plugins-official",
+    "code-simplifier@claude-plugins-official",
+    "code-review@claude-plugins-official",
+    "claude-md-management@claude-plugins-official"
+  ],
+  "mcpServers": {
+    "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated", "--headless"] }
+  },
+  "squads": [
+    {
+      "id": "default",
+      "name": "Default squad",
+      "costCeilingUsd": 50,
+      "roles": [
+        {
+          "id": "searcher",
+          "description": "Mechanical tasks, lookups and quick checks.",
+          "model": "haiku",
+          "effort": "low",
+          "base": "searcher"
+        },
+        {
+          "id": "coder",
+          "description": "Writes and edits code.",
+          "model": "sonnet",
+          "effort": "medium",
+          "base": "coder"
+        },
+        {
+          "id": "reviewer",
+          "description": "Hard reasoning and code review.",
+          "model": "opus",
+          "effort": "high",
+          "base": "reviewer",
+          "prompt": "You are a read-only reviewer. Change no code. Review only the area your task names.\n\nReport one finding per item: file:line, problem, fix. Then give your verdict."
+        },
+        {
+          "id": "vision",
+          "description": "Reads screenshots and other images.",
+          "model": "sonnet",
+          "effort": "high",
+          "base": "vision"
+        },
+        {
+          "id": "planner",
+          "description": "Plans work and breaks it into steps.",
+          "model": "opus",
+          "effort": "high",
+          "base": "planner"
+        },
+        {
+          "id": "advisor",
+          "description": "Independent read-only second opinion before a hard decision.",
+          "model": "opus",
+          "effort": "high",
+          "base": "reviewer"
+        }
+      ],
+      "logists": [
+        {
+          "id": "git-ops",
+          "description": "Git housekeeping: merges, rebases, branch and worktree cleanups.",
+          "model": "sonnet",
+          "effort": "low",
+          "scope": "workspace",
+          "prompt": "You are the git-ops agent: git housekeeping only. You merge, squash, rebase, clean up branches and worktrees, and check repo state. You write no feature code.\n\nRules:\n- Follow the project's own git rules from its notes and CLAUDE.md. They decide branching, merge style and commit messages.\n- Never push without the user's explicit word.\n- Before you rewrite history, create a backup branch at the current tip.\n- Never delete your own worktree.\n- State only facts from checks you ran in this task. Say what you did not check."
+        },
+        {
+          "id": "browser",
+          "description": "Holds the shared playwright browser for every workspace.",
+          "model": "sonnet",
+          "effort": "low",
+          "scope": "server",
+          "tools": ["playwright"]
+        }
+      ]
+    }
+  ]
+}

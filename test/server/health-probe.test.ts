@@ -8,7 +8,7 @@ process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-probe-test-'));
 process.env.JARVIS_STATUS_URL = 'http://127.0.0.1:1/';
 process.env.JARVIS_FAKE_SDK = resolve('test/fake-throw-sdk.ts');
 await import('../../src/agents/agents.ts'); // registers the probe
-const { maybeProbe, resetOutcome, health } = await import('../../src/server/health.ts');
+const { runProbe, resetOutcome, health } = await import('../../src/server/health.ts');
 
 const probe = async (code: string, thrown: string) => {
   resetOutcome();
@@ -16,7 +16,7 @@ const probe = async (code: string, thrown: string) => {
   process.env.FAKE_THROW = thrown;
   const client = () => {};
   health.on('change', client);
-  await maybeProbe();
+  await runProbe();
   health.off('change', client);
   return (await import('../../src/server/health.ts')).current;
 };

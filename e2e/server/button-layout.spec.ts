@@ -52,7 +52,7 @@ test('archived list: a /workspaces poll keeps the rows and the scroll position',
   });
   const before = await page.evaluate(() => document.getElementById('archivedList')!.scrollTop);
   expect(before).toBeGreaterThan(0); // a list that cannot scroll would pass trivially
-  await page.waitForResponse((r) => r.url().endsWith('/workspaces')); // the next 2 s poll
+  await page.waitForResponse((r) => r.url().endsWith('/api/workspaces')); // the next 2 s poll
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => document.getElementById('archivedList')!.scrollTop)).toBe(before);
 });

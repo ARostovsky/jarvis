@@ -30,7 +30,7 @@ async function turn(page: import('@playwright/test').Page, w: typeof a, ...lines
 
 test.beforeAll(async ({ request }) => {
   for (const w of [a, b]) {
-    const r = await request.post('/workspaces', { headers: { origin: ORIGIN }, data: { name: w.name, notes } });
+    const r = await request.post('/api/workspaces', { headers: { origin: ORIGIN }, data: { name: w.name, notes } });
     expect(r.ok()).toBe(true);
     w.id = (await r.json()).id;
   }
@@ -108,7 +108,7 @@ test('a commit after a rename names the new workspace name', async ({ page, requ
 const dayFile = (w: typeof a) => journal(w);
 async function fresh(request: import('@playwright/test').APIRequestContext, prefix: string) {
   const w = { name: uniq(prefix), id: '' };
-  const r = await request.post('/workspaces', { headers: { origin: ORIGIN }, data: { name: w.name, notes } });
+  const r = await request.post('/api/workspaces', { headers: { origin: ORIGIN }, data: { name: w.name, notes } });
   expect(r.ok()).toBe(true);
   w.id = (await r.json()).id;
   return w;
@@ -116,7 +116,7 @@ async function fresh(request: import('@playwright/test').APIRequestContext, pref
 // Journal files of a workspace under any name, found by the id's suffix.
 const journals = (w: typeof a) => readdirSync(join(notes, 'journal')).filter((f) => f.endsWith(`${w.id.slice(w.id.lastIndexOf('-'))}.md`)).map((f) => `journal/${f}`).sort();
 const rename = async (request: import('@playwright/test').APIRequestContext, w: typeof a, name: string) => {
-  expect((await request.post('/workspaces/rename', { headers: { origin: ORIGIN }, data: { ws: w.id, name } })).ok()).toBe(true);
+  expect((await request.post('/api/workspaces/rename', { headers: { origin: ORIGIN }, data: { ws: w.id, name } })).ok()).toBe(true);
   w.name = name;
 };
 // The files of the last commit with their status, renames shown as a delete and an add.
@@ -172,8 +172,8 @@ test('journals survive archive and restore under the current name', async ({ pag
   const first = dayFile(w);
   await turn(page, w, `bash echo before >> ${notes}/${first}`);
   await rename(request, w, uniq('ncr'));
-  expect((await request.post('/workspaces/archive', { headers: { origin: ORIGIN }, data: { ws: w.id, commit: true } })).ok()).toBe(true);
-  expect((await request.post('/workspaces/restore', { headers: { origin: ORIGIN }, data: { id: w.id } })).ok()).toBe(true);
+  expect((await request.post('/api/workspaces/archive', { headers: { origin: ORIGIN }, data: { ws: w.id, commit: true } })).ok()).toBe(true);
+  expect((await request.post('/api/workspaces/restore', { headers: { origin: ORIGIN }, data: { id: w.id } })).ok()).toBe(true);
   await turn(page, w, `bash echo after >> ${notes}/${dayFile(w)}`);
   expect(journals(w)).toEqual([dayFile(w)]);
   expect(readFileSync(join(notes, dayFile(w)), 'utf8')).toBe('before\nafter\n');

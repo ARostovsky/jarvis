@@ -17,8 +17,14 @@ export const itemSchema = z.strictObject({ id: z.string().min(1).max(200), title
 // Paths and names from a spec reach prompts and git: plain characters only, no `..`.
 const absPath = z.string().max(500).refine((p) => /^\/[A-Za-z0-9_.\/-]+$/.test(p) && !p.split('/').includes('..'), { error: (i) => `${JSON.stringify(i.input)} must be an absolute path of a-z A-Z 0-9 _ . / - without ..` });
 const baseName = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.\/-]*$/, 'must be a branch name of a-z A-Z 0-9 _ . / -, not starting with - or .').refine((b) => !/\.\.|\/\/|\/\.|\.lock(\/|$)|[\/.]$/.test(b), 'is not a valid git branch name');
-// The same lists as MODELS and EFFORTS in agents.ts (a test compares them): an unknown name is an error, not a silent default.
-const agentSchema = z.strictObject({ name: z.string().min(1).max(60), model: z.enum(['haiku', 'sonnet', 'opus']).optional(), effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional() });
+// A step agent and the intake agent name a squad role by id (a step names the squad role directly): the squad of
+// the workspace resolves the id into connection, model and effort at spawn time, and an unknown role fails the
+// spawn. `effort` is an optional per-step override of the role's effort, in the Jarvis vocabulary (low, medium,
+// high); the connection's effort map translates it at session start.
+export const Efforts = z.enum(['low', 'medium', 'high']);
+export type Effort = z.output<typeof Efforts>;
+const roleId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'must be a role id of a-z 0-9 -, at most 40 chars');
+const agentSchema = z.strictObject({ name: z.string().min(1).max(60), role: roleId, effort: Efforts.optional() });
 // `reuse` on a step agent: after its step the agent waits for the next item of the same step instead of stopping, until a limit is hit (items served, context tokens, optional spend).
 export const REUSE_ITEMS = 5, REUSE_TOKENS = 80_000;
 const reuseSchema = z.union([z.literal(true), z.strictObject({ items: z.number().int().min(1).max(100).optional(), tokens: z.number().int().min(1000).optional(), usd: z.number().min(0).optional() })]);
@@ -107,6 +113,24 @@ export type Verdict = 'verified' | 'partial' | 'failed';
 export const VERDICTS: readonly Verdict[] = ['verified', 'partial', 'failed'];
 // Who routes a step: the step's own `arbiter` when it has one, else the pipeline's value.
 export const arbiterOf = (s: Spec, step: string) => own(s.steps, step)?.arbiter ?? s.arbiter;
+
+// ---- Squad roles ----
+// A spec names a squad role by id; the squad of the workspace turns the id into connection, model and effort at
+// spawn time. The squad module is a parallel task and lands apart, so the resolver is injected: `resolve` looks a
+// role id up in the squad of the workspace and returns what that role declares (a role without `connection` runs
+// through the built-in Anthropic login, whose turns cost the SDK's total_cost_usd), or undefined when the squad has
+// no such role. The core tasks wire this helper into the pipeline spawn closure and spawn_agent; an unknown role
+// fails the spawn, which pauses the pipeline through the existing failed-spawn path. A step `effort` overrides the
+// role's; the returned effort stays in the Jarvis vocabulary, the connection's effort map applies at session start.
+export type RoleResolution = { connection?: string; model: string; effort: Effort };
+export type RoleResolver = (role: string) => RoleResolution | undefined;
+export type ResolvedRoleSpec = { name: string; role?: string } & Partial<RoleResolution>;
+export function resolveRoleSpec(a: { name: string; role?: string; effort?: Effort }, resolve: RoleResolver): { ok: true; spec: ResolvedRoleSpec } | { ok: false; error: string } {
+  if (!a.role) return { ok: true, spec: { name: a.name } }; // the step names no role: the workspace default, as a step without an agent block before it
+  const r = resolve(a.role);
+  if (!r) return { ok: false, error: `unknown role "${a.role}"` };
+  return { ok: true, spec: { name: a.name, role: a.role, ...r, effort: a.effort ?? r.effort } };
+}
 
 export class PipelineSpecError extends Error {
   errors: string[];

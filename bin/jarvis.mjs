@@ -17,7 +17,7 @@ const DATA = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'
 const PID = join(DATA, 'server.pid');
 const LOG = join(DATA, 'server.log');
 
-const up = () => fetch(`${URL}/workspaces`).then((r) => r.ok, () => false);
+const up = () => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false);
 const pid = () => { try { return Number(readFileSync(PID, 'utf8')); } catch { return 0; } };
 
 async function start() {

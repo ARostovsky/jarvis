@@ -7,6 +7,7 @@ import { extname, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
+import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad } from '../agents/squads.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
 import { startTelegram } from '../telegram/telegram-autostart.ts';
@@ -14,12 +15,24 @@ import { createIntent } from './create-intent.ts';
 import { initRunnersConfig } from '../runners/runners-config.ts';
 import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
 import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
-import { health, current as healthNow, maybeProbe } from './health.ts';
-import { SETTINGS_MODEL, COST_CEILING_USD, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceCeiling, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
+import { initConnectionsConfig } from '../agents/connections-config.ts';
+import { initSquadsConfig } from '../agents/squads-config.ts';
+import { health, current as healthNow } from './health.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
 initPipelinesConfig(); // the same for a must-have fault in pipelines.json
+// connections.json and squads.json: warnings and the create line go to the log, a must-have fault ends the process here. A missing connections.json is fine (only the login runs), a missing squads.json is created from the example.
+const connectionsBoot = initConnectionsConfig();
+const squadsBoot = initSquadsConfig();
+for (const w of [...connectionsBoot.warnings, ...squadsBoot.warnings]) logLine(w);
+if (squadsBoot.created) logLine('squads config: created squads.json from the example squad');
+const fatalConfig = [...connectionsBoot.fatal, ...squadsBoot.fatal];
+if (fatalConfig.length) {
+  for (const m of fatalConfig) process.stderr.write(`${m}\n`);
+  process.exit(1);
+}
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // GETs that read local data (files, screenshots): a foreign page can embed them as <img>/<iframe> and learn from onload/size what exists. Only our own page may read them.
@@ -29,7 +42,7 @@ function ownPage(req: IncomingMessage): boolean {
   const from = req.headers.origin ?? req.headers.referer; // no fetch metadata (old clients, tests): a sent Origin/Referer must be ours
   return !from || ORIGINS.has(from.replace(/^(https?:\/\/[^/]+).*$/, '$1'));
 }
-// Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /voice routes and `voice` in /workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
+// Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /api/voice routes and `voice` in /api/workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
 let voice: { maxS: number } | undefined;
 const PUBLIC = resolve(import.meta.dirname, '..', '..', 'public');
 const ASSET_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -43,7 +56,7 @@ function asset(pathname: string): { file: string; type: string; etag: string } |
   return { file, type: ASSET_TYPES[extname(file)], etag: `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"` };
 }
 
-const MAX_PINS_BODY = 1_000_000; // characters; only /pins/* is capped, /send and /say carry pasted text of any size
+const MAX_PINS_BODY = 1_000_000; // characters; only /api/pins/* is capped, /api/send and /api/say carry pasted text of any size
 async function body(req: IncomingMessage, max = Infinity): Promise<any> {
   let s = '', big = false;
   for await (const chunk of req) { if (!big) s += chunk; if (s.length > max) { big = true; s = ''; } } // an oversized body is read and dropped, not kept, so the client still gets the 413
@@ -78,51 +91,59 @@ function logSnapshot(ws: string, events: number, bytes: number, took: number) {
 
 // Each returns a JSON-able value or nothing (204).
 const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
-  '/workspaces': (b) => addWorkspace(String(b.name || 'Untitled'), b.project ? String(b.project) : undefined, { model: b.model || undefined, effort: b.effort || undefined }, b.notes ? String(b.notes) : undefined, undefined, b.connectionId ? String(b.connectionId) : undefined, b.ceiling).meta,
-  // For the Telegram bridge: is this text a request to create a workspace, and with what. The answer is only data; the bridge checks it and calls /workspaces.
-  '/intent/create': (b) => createIntent(String(b.text ?? ''), askHaiku),
-  '/workspaces/rename': (b) => renameWorkspace(String(b.ws), String(b.name ?? '')),
-  '/workspaces/reorder': (b) => reorderWorkspaces(Array.isArray(b.ids) ? b.ids.map(String) : []),
-  '/workspaces/notes': (b) => setWorkspaceNotes(String(b.ws), b.notes ? String(b.notes) : undefined),
-  '/workspaces/ceiling': (b) => setWorkspaceCeiling(String(b.ws), b.ceiling),
-  '/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
-  '/connections/create': (b) => createConnection(b),
-  '/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
-  '/connections/delete': (b) => removeConnection(String(b.id)),
-  '/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
-  '/connections/test': (b) => testConnection(b),
-  '/pins/add': (b) => addPin(pinScope(b.ws), b),
-  '/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
-  '/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
-  '/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : [], b.sides && typeof b.sides === 'object' ? b.sides : {}),
-  '/workspaces/archive': (b) => archiveWorkspace(String(b.ws), b.commit === true),
-  '/workspaces/archive/preview': (b) => archivePreview(String(b.ws)),
-  '/workspaces/restore': (b) => restoreWorkspace(String(b.id)),
-  '/workspaces/archived/info': (b) => archivedInfo(String(b.id)),
-  '/workspaces/archived/delete': (b) => deleteArchived(String(b.id), String(b.name ?? '')),
-  // Relative chat paths to absolute ones (null = no match), for the links; the policy is the one of /local-file. At most 50 per call.
-  '/local-file/resolve': (b) => { const bases = ws(b.ws).fileBases(); return Object.fromEntries((Array.isArray(b.paths) ? b.paths.slice(0, 50) : []).map((p: unknown) => [String(p), resolveRelative(String(p), bases) ?? null])); },
-  '/say': (b) => ws(b.ws).tellArbiter(String(b.text)),
-  '/answer': (b) => ws(b.ws).answerAsk(String(b.reqId), Boolean(b.allow), replyOf(b)),
-  '/send': (b) => ws(b.ws).sendToAgent(String(b.id), String(b.text), 'user'),
-  '/stop': (b) => ws(b.ws).stopAgent(String(b.id)),
-  '/compact': (b) => ws(b.ws).compactAgent(String(b.id)),
-  '/reset': (b) => ws(b.ws).resetArbiterNow(),
-  '/stopall': (b) => ws(b.ws).stopAll(),
-  '/config': (b) => ws(b.ws).configure(String(b.id), { model: b.model ? String(b.model) : undefined, effort: b.effort || undefined }),
-  '/delete': (b) => ws(b.ws).deleteAgent(String(b.id), b.dirty === 'commit' || b.dirty === 'discard' ? b.dirty : undefined),
+  '/api/workspaces': (b) => addWorkspace(String(b.name || 'Untitled'), b.project ? String(b.project) : undefined, { model: b.model || undefined, effort: b.effort || undefined }, b.notes ? String(b.notes) : undefined, undefined, b.connectionId ? String(b.connectionId) : undefined, undefined, b.squadId ? String(b.squadId) : undefined).meta,
+  // For the Telegram bridge: is this text a request to create a workspace, and with what. The answer is only data; the bridge checks it and calls /api/workspaces.
+  '/api/intent/create': (b) => createIntent(String(b.text ?? ''), askHaiku),
+  '/api/workspaces/rename': (b) => renameWorkspace(String(b.ws), String(b.name ?? '')),
+  '/api/workspaces/reorder': (b) => reorderWorkspaces(Array.isArray(b.ids) ? b.ids.map(String) : []),
+  '/api/workspaces/notes': (b) => setWorkspaceNotes(String(b.ws), b.notes ? String(b.notes) : undefined),
+  '/api/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
+  '/api/connections/create': (b) => createConnection(b),
+  '/api/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
+  '/api/connections/delete': (b) => removeConnection(String(b.id)),
+  '/api/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
+  '/api/connections/test': (b) => testConnection(b),
+  // The health dot's explicit probe (the click). {ws}: the plan 3.9 status probe, one cheap call through the
+  // connection of that workspace's squad; the outcome lands like a real run. Any other body: the /api/connections/test
+  // shape, a full unsaved connection input the dialog checks (an id probes the stored entry).
+  '/api/connections/probe': (b) => b.ws !== undefined ? probeSquad(ws(b.ws).meta.squadId) : testConnection({ ...b, ...(b.model ? { models: [{ id: String(b.model), capabilities: {} }] } : {}) }),
+  '/api/squads/create': (b) => createSquad(b),
+  '/api/squads/update': (b) => { const squad = updateSquad(String(b.id), b); pruneLogists(); return squad; }, // a logist dropped from the squad releases its registry entry at once
+  // The delete is refused while a live workspace names the squad; the guard's message names them.
+  '/api/squads/delete': (b) => { deleteSquad(String(b.id), [...workspaces.values()].filter((w) => w.meta.squadId === String(b.id)).map((w) => w.meta.name)); pruneLogists(); },
+  '/api/squads/default': (b) => setDefaultSquad(String(b.id)),
+  '/api/pins/add': (b) => addPin(pinScope(b.ws), b),
+  '/api/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
+  '/api/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
+  '/api/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : [], b.sides && typeof b.sides === 'object' ? b.sides : {}),
+  '/api/workspaces/archive': (b) => archiveWorkspace(String(b.ws), b.commit === true),
+  '/api/workspaces/archive/preview': (b) => archivePreview(String(b.ws)),
+  '/api/workspaces/restore': (b) => restoreWorkspace(String(b.id)),
+  '/api/workspaces/archived/info': (b) => archivedInfo(String(b.id)),
+  '/api/workspaces/archived/delete': (b) => deleteArchived(String(b.id), String(b.name ?? '')),
+  // Relative chat paths to absolute ones (null = no match), for the links; the policy is the one of /api/local-file. At most 50 per call.
+  '/api/local-file/resolve': (b) => { const bases = ws(b.ws).fileBases(); return Object.fromEntries((Array.isArray(b.paths) ? b.paths.slice(0, 50) : []).map((p: unknown) => [String(p), resolveRelative(String(p), bases) ?? null])); },
+  '/api/say': (b) => ws(b.ws).tellArbiter(String(b.text)),
+  '/api/answer': (b) => ws(b.ws).answerAsk(String(b.reqId), Boolean(b.allow), replyOf(b)),
+  '/api/send': (b) => ws(b.ws).sendToAgent(String(b.id), String(b.text), 'user'),
+  '/api/stop': (b) => ws(b.ws).stopAgent(String(b.id)),
+  '/api/compact': (b) => ws(b.ws).compactAgent(String(b.id)),
+  '/api/reset': (b) => ws(b.ws).resetArbiterNow(),
+  '/api/stopall': (b) => ws(b.ws).stopAll(),
+  '/api/config': (b) => ws(b.ws).configure(String(b.id), { model: b.model ? String(b.model) : undefined, effort: b.effort || undefined }),
+  '/api/delete': (b) => ws(b.ws).deleteAgent(String(b.id), b.dirty === 'commit' || b.dirty === 'discard' ? b.dirty : undefined),
   '/api/runner-sources/approve': (b) => approveRunnerSource(String(b.name), String(b.hash)),
   '/api/runner-sources/reject': (b) => rejectRunnerSource(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/metric-collectors/approve': (b) => approveMetricCollector(String(b.name), String(b.hash)),
   '/api/metric-collectors/reject': (b) => rejectMetricCollector(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/runners/cancel': (b) => cancelRunner(b.ws, b.source, b.runnerId),
-  '/panels/action': ({ ws: id, panelId, action, ...args }) => {
+  '/api/panels/action': ({ ws: id, panelId, action, ...args }) => {
     const p = String(panelId);
     // The pipeline panel's controls live under /api/pipelines now; a stale UI gets a loud 404, not a silent no-op.
     if (p.startsWith('pipeline:')) throw Object.assign(new Error(`pipeline actions moved to /api/pipelines (panel ${p})`), { status: 404 });
     return ws(id).panels.runAction(p, String(action), args);
   },
-  '/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
+  '/api/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
 };
 
 // Same checks as `commands`, for PATCH.
@@ -134,6 +155,8 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
   '/api/pipelines/settings': (b) => setPipelineSpecSettings(b),
+  // undefined squadId = the squads file's default; agents.ts restarts the sessions under the new squad.
+  '/api/workspaces/squad': (b) => setWorkspaceSquad(String(b.ws), b.squadId ? String(b.squadId) : undefined),
 };
 
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.
@@ -154,10 +177,10 @@ const statusOf = (e: unknown) => { const s = (e as any)?.status; return Number.i
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
-  // DNS rebinding: a foreign site resolved to 127.0.0.1 sends its own name as Host, and could otherwise read /workspaces and /events.
+  // DNS rebinding: a foreign site resolved to 127.0.0.1 sends its own name as Host, and could otherwise read /api/workspaces and /api/events.
   if (!ORIGINS.has(`http://${req.headers.host}`)) return void res.writeHead(403).end();
   // Slow-request log: method, path (no query, no body) and status; the long-lived streams are not requests in this sense.
-  if (url.pathname !== '/events' && url.pathname !== '/health') {
+  if (url.pathname !== '/api/events' && url.pathname !== '/api/health') {
     const t0 = performance.now();
     res.on('close', () => logSlow(`request ${req.method} ${url.pathname} ${res.statusCode}`, undefined, performance.now() - t0, res.writableFinished, slowRequestMs()));
   }
@@ -167,17 +190,27 @@ createServer(async (req, res) => {
     const headers = { 'content-type': `${page.type}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', etag: page.etag };
     if (req.headers['if-none-match'] === page.etag) res.writeHead(304, headers).end();
     else res.writeHead(200, headers).end(readFileSync(page.file));
-  } else if (req.method === 'GET' && url.pathname === '/workspaces') {
-    const body = { workspaces: [...workspaces.values()].map((w) => w.summary()), archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS, arbiterModel: ARBITER_MODEL, ceilingDefault: COST_CEILING_USD };
+  } else if (req.method === 'GET' && url.pathname === '/api/workspaces') {
+    // Each workspace carries its squad (resolved: own id, else the file's default) and the arbiter model of that squad.
+    const body = {
+      workspaces: [...workspaces.values()].map((w) => {
+        const squad = resolveSquad(w.meta.squadId);
+        return { ...w.summary(), squadId: squad?.id ?? null, squadLabel: squad?.name ?? null, arbiterModel: squad?.arbiter?.model ?? ARBITER_MODEL };
+      }),
+      archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS,
+    };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-  } else if (req.method === 'GET' && url.pathname === '/connections') {
+  } else if (req.method === 'GET' && url.pathname === '/api/connections') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listConnections()));
-  } else if (req.method === 'GET' && url.pathname === '/pins') {
+  } else if (req.method === 'GET' && url.pathname === '/api/squads') {
+    // The whole store is public (no secrets in it, unlike connections.json): the squad dialog reads it as-is.
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listSquads()));
+  } else if (req.method === 'GET' && url.pathname === '/api/pins') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try { const body = JSON.stringify(listPins(pinScope(url.searchParams.get('ws')))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(body); }
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && url.pathname === '/panels') {
+  } else if (req.method === 'GET' && url.pathname === '/api/panels') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     w.refreshOpenItems(); // re-read the file: the watcher may lag
@@ -231,12 +264,12 @@ createServer(async (req, res) => {
       const { type, data } = getMetricCollectorScreenshot(url.searchParams.get('name') ?? '');
       res.writeHead(200, { 'content-type': type, 'content-length': data.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'no-cache' }).end(data);
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && url.pathname === '/local-file') {
+  } else if (req.method === 'GET' && url.pathname === '/api/local-file') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     const f = localFile(url.searchParams.get('path') ?? '');
     if (!f) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': f.type, 'content-length': f.data.length, 'content-disposition': 'inline', 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache', ...(f.csp && { 'content-security-policy': f.csp }) }).end(f.data);
-  } else if (url.pathname === '/local-file/open') {
+  } else if (url.pathname === '/api/local-file/open') {
     // Triggers a local action, so same-origin JSON POST only (a cross-site form cannot set this Origin or content type).
     if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
     if (!ORIGINS.has(req.headers.origin ?? '') || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end();
@@ -248,21 +281,21 @@ createServer(async (req, res) => {
     if (r === 'view-only') return void res.writeHead(415).end();
     if (r) res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify(r));
     else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
-  } else if (req.method === 'GET' && url.pathname === '/recent') {
+  } else if (req.method === 'GET' && url.pathname === '/api/recent') {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...recentFolders(), projectNotes: projectNotes(), ...(url.searchParams.has('project') ? { projectNote: projectNotes()[normPath(url.searchParams.get('project')!.trim())] ?? '' } : {}) }));
-  } else if (req.method === 'GET' && url.pathname === '/health') {
+  } else if (req.method === 'GET' && url.pathname === '/api/health') {
     // Global (not per workspace) and never persisted: the current state, then each change.
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     const send = () => res.write(`data: ${JSON.stringify(healthNow)}\n\n`);
     send();
     health.on('change', send);
-    maybeProbe(); // a client appeared: probe now if nothing ran lately, not at the next poll
+    // No probe here: a probe runs only when the user asks for one (/api/connections/probe).
     req.on('close', () => health.off('change', send));
-  } else if (req.method === 'GET' && url.pathname === '/agent-log') {
+  } else if (req.method === 'GET' && url.pathname === '/api/agent-log') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? ''));
-  } else if (req.method === 'GET' && url.pathname === '/events') {
+  } else if (req.method === 'GET' && url.pathname === '/api/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -283,7 +316,7 @@ createServer(async (req, res) => {
     }
     try {
       const route = req.method === 'PATCH' ? patches[url.pathname] : pipelinePost(url.pathname) ?? commands[url.pathname];
-      const out = await route(await body(req, url.pathname.startsWith('/pins/') ? MAX_PINS_BODY : undefined));
+      const out = await route(await body(req, url.pathname.startsWith('/api/pins/') ? MAX_PINS_BODY : undefined));
       if (out === undefined) res.writeHead(204).end();
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) {
@@ -308,10 +341,10 @@ if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {
     if (!v) return;
     // Same Origin and content-type checks as every POST (the commands table), level included: it renews the lease. One recording at a time; start returns an id that the other calls must pass.
     Object.assign(commands, {
-      '/voice/start': async () => ({ id: await v.start() }),
-      '/voice/stop': async (b: any) => ({ text: await v.stop(b.id) }),
-      '/voice/cancel': (b: any) => v.cancel(b.id),
-      '/voice/level': (b: any) => v.level(b.id),
+      '/api/voice/start': async () => ({ id: await v.start() }),
+      '/api/voice/stop': async (b: any) => ({ text: await v.stop(b.id) }),
+      '/api/voice/cancel': (b: any) => v.cancel(b.id),
+      '/api/voice/level': (b: any) => v.level(b.id),
     });
     voice = v;
   }, (e) => console.error(`voice disabled: ${(e as Error).message}`));

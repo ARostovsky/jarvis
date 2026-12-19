@@ -1,15 +1,14 @@
 import { postJson } from './api.js';
 import { openArchived } from './archived.js';
 import { openDlg } from './dlgkit.js';
-import { ceilShow, ceilText } from './ceiling.js';
-import { loadConnections } from './connections.js';
-import { ceilingDefault } from './state.js';
+import { loadSquads, connName } from './squads.js';
+import { connList, squadList, squadsStore } from './state.js';
 import { ui } from './ui.js';
-import { $ } from './util/dom.js';
+import { $, arr, h } from './util/dom.js';
 import { toast } from './util/toast.js';
 
-// New workspace dialog: themed dropdowns. Folder fields are editable comboboxes over the recent lists, model and effort are
-// selects; the real <select> stays hidden as the value holder, so the form code reads .value as before.
+// New workspace dialog: folder fields are editable comboboxes over the recent lists; the model, effort,
+// connection and ceiling fields are gone, one squad radio list picks the squad (plan 3.12).
 const shortPath = (p, max = 34) => { // keep head and tail, ellipsis in the middle: /home/…/last/segments
   if (p.length <= max) return p;
   const segs = p.split('/'), n = p.startsWith('/') ? 2 : 1, head = segs.slice(0, n).join('/');
@@ -71,16 +70,31 @@ const syncShort = (input) => { // blurred long path: show head and tail instead 
   const box = input.closest('.cb'), v = input.value, s = shortPath(v, 40);
   box.querySelector('.short').textContent = s; box.classList.toggle('shortened', s !== v); input.title = v;
 };
+// The one-line summary under a squad name (F7): ceiling, role and logist counts, the connections
+// they use, the arbiter model. Logists are named only when the squad has any.
+const wsSquadLine = (s) => {
+  const roles = arr(s.roles), logists = arr(s.logists);
+  const conns = [...new Set([...roles, ...logists].map((m) => connName(connList.connections.find((c) => c.id === m.connection))))];
+  const counts = [`${roles.length} role${roles.length === 1 ? '' : 's'}`];
+  if (logists.length) counts.push(`${logists.length} logist${logists.length === 1 ? '' : 's'}`);
+  return `Ceiling ${s.costCeilingUsd ? `$${s.costCeilingUsd}` : 'off'}. ${counts.join(' and ')}${conns.length ? ` on ${conns.join(' and ')}` : ''}. Arbiter: ${s.arbiter?.model ?? 'sonnet'}.`;
+};
+let wsSquadId = null; // the picked squad id; a rebuild (a squads reload) must not reset it
+function renderWsSquads() {
+  const squads = squadList();
+  if (!squads.some((s) => s.id === wsSquadId)) wsSquadId = squadsStore?.defaultSquadId ?? squads[0]?.id ?? null;
+  $('wsSquads').replaceChildren(...squads.map((s) => {
+    const row = h('label', `sp-row${s.id === wsSquadId ? ' sel' : ''}`);
+    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'wsSquad', checked: s.id === wsSquadId });
+    radio.onchange = () => { wsSquadId = s.id; renderWsSquads(); };
+    row.append(radio, h('div', 'sp-txt', h('div', 'sp-name', s.name), h('div', 'sp-sub', wsSquadLine(s))));
+    return row;
+  }));
+}
 for (const [id, list] of [['wsProject', 'recentProject'], ['wsNotes', 'recentNotes']]) {
   const input = $(id);
   dropdown(input.closest('.cb'), { editable: true, items: () => [...$(list).children].map((o) => ({ value: o.value })), current: () => input.value, pick: (v) => { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); } });
   input.addEventListener('input', () => syncShort(input));
-}
-for (const id of ['wsModel', 'wsEffort', 'wsConn']) {
-  const sel = $(id), btn = $(id + 'Btn'), paint = () => { btn.textContent = sel.selectedOptions[0].textContent; };
-  dropdown(btn.closest('.dd'), { items: () => [...sel.options].map((o) => ({ value: o.value, label: o.textContent })), current: () => sel.value, pick: (v) => { sel.value = v; paint(); } });
-  btn.setAttribute('aria-labelledby', `${btn.parentElement.parentElement.querySelector('label').id ||= id + 'Lbl'} ${id}Btn`);
-  paint();
 }
 const hintNotes = () => { $('notesHint').hidden = !prefilled || $('wsNotes').value !== prefilled; };
 const syncNewWs = () => { syncShort($('wsProject')); syncShort($('wsNotes')); hintNotes(); };
@@ -90,14 +104,13 @@ $('wsNotes').addEventListener('input', hintNotes);
 let prefilled = ''; // the value we filled in, so a manual edit is never overwritten
 export async function openNewWs() {
   try {
-    const recent = await (await fetch('/recent')).json();
+    const recent = await (await fetch('/api/recent')).json();
     for (const [id, k] of [['recentProject', 'project'], ['recentNotes', 'notes']]) $(id).replaceChildren(...recent[k].map((p) => Object.assign(document.createElement('option'), { value: p })));
     prefilled = '';
   } catch {}
-  await loadConnections(); // local and quick: the dropdown is complete before the dialog opens, so a pick cannot be reset under the user
+  await loadSquads(); // local and quick: the radio list is complete before the dialog opens, so a pick cannot be reset under the user
   syncNewWs();
-  $('wsCeil').placeholder = `default (${ceilingDefault > 0 ? ceilingDefault : 'none'})`;
-  ceilShow($('wsCeil'), $('wsCeilErr'));
+  renderWsSquads();
   openDlg($('newws'));
 }
 
@@ -105,7 +118,7 @@ let prefillSeq = 0; // the server normalizes the typed path; only the newest ans
 $('wsProject').addEventListener('input', async () => {
   const q = $('wsProject').value.trim(), seq = ++prefillSeq;
   let n = '';
-  if (q) try { n = (await (await fetch(`/recent?project=${encodeURIComponent(q)}`)).json()).projectNote ?? ''; } catch {}
+  if (q) try { n = (await (await fetch(`/api/recent?project=${encodeURIComponent(q)}`)).json()).projectNote ?? ''; } catch {}
   if (seq !== prefillSeq) return;
   const cur = $('wsNotes').value;
   if (cur === prefilled || !cur) { $('wsNotes').value = prefilled = n; syncShort($('wsNotes')); } // no history clears an auto-prefill, a typed value stays
@@ -115,10 +128,9 @@ $('emptyNew').onclick = openNewWs;
 $('emptyArchive').onclick = openArchived;
 $('newwsForm').onsubmit = async (ev) => {
   if (ev.submitter?.value !== 'ok') return;
-  const c = ceilText($('wsCeil').value);
-  if (c.err) { ev.preventDefault(); ceilShow($('wsCeil'), $('wsCeilErr'), c.err); return $('wsCeil').focus(); }
-  const r = await postJson('/workspaces', { ceiling: c.v, name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), model: $('wsModel').value, effort: $('wsEffort').value, connectionId: $('wsConn').value });
+  // squadId only: the model, effort, connection and ceiling fields died with the squad (plan 3.1)
+  const r = await postJson('/api/workspaces', { name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), squadId: wsSquadId });
   if (!r.ok) return toast(`create failed: ${await r.text()}`);
-  $('wsName').value = $('wsProject').value = $('wsNotes').value = $('wsCeil').value = ''; prefilled = ''; syncNewWs();
+  $('wsName').value = $('wsProject').value = $('wsNotes').value = ''; prefilled = ''; syncNewWs();
   ui.switchTo((await r.json()).id);
 };

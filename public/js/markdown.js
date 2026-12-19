@@ -4,7 +4,7 @@ import { note, toast } from './util/toast.js';
 
  // total and ceiling of the open workspace, from the tab poll
 export const atBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-// Relative chat paths: one batched POST /local-file/resolve per 50 ms of rendering (per workspace), answers cached 30 s (misses too), so a long log is a few requests, not one per word.
+// Relative chat paths: one batched POST /api/local-file/resolve per 50 ms of rendering (per workspace), answers cached 30 s (misses too), so a long log is a few requests, not one per word.
 const relCache = new Map(), relWait = new Map();
 let relTimer = 0;
 function resolveRel(q, found) {
@@ -20,7 +20,7 @@ function resolveRel(q, found) {
       const mine = batch.filter((b) => b.ws === ws);
       for (let i = 0; i < mine.length; i += 50) {
         const part = mine.slice(i, i + 50);
-        const got = await postJson('/local-file/resolve', { ws, paths: part.map((b) => b.p) }).then((r) => (r.ok ? r.json() : {}), () => ({}));
+        const got = await postJson('/api/local-file/resolve', { ws, paths: part.map((b) => b.p) }).then((r) => (r.ok ? r.json() : {}), () => ({}));
         for (const b of part) {
           const abs = got[b.p] ?? null;
           relCache.set(b.k, { abs, t: Date.now() });
@@ -33,21 +33,21 @@ function resolveRel(q, found) {
 // Markdown subset agents use: ``` fences, pipe tables, `code`, **bold**, [label](url) and bare URLs (http/https only). Built with DOM nodes, never innerHTML, so agent text cannot inject markup.
 function inlineMd(text) {
   const link = (href, label, rel = 'noopener noreferrer') => Object.assign(document.createElement('a'), { href, textContent: label, target: '_blank', rel });
-  // Path to a local file, served by /local-file (the server decides what is allowed): absolute, or relative with an optional :line[:col] (resolved lazily by resolveRel, plain text unless the server finds a file). Not after a word char, "/" or ":" so URLs stay text.
+  // Path to a local file, served by /api/local-file (the server decides what is allowed): absolute, or relative with an optional :line[:col] (resolved lazily by resolveRel, plain text unless the server finds a file). Not after a word char, "/" or ":" so URLs stay text.
   const EXT = 'png|jpe?g|webp|gif|svg|pdf|txt|md|log|json|tsx?|m?js|css|html|ya?ml|toml|py';
   const FILE = `(?:[\\w.@+~-]+\\/)*[\\w.@+~-]+\\.(?:${EXT})`;
   const PATH = new RegExp(`((?<![\\w/.:~@-])(?:\\/${FILE}|${FILE}(?::\\d+(?::\\d+)?)?)(?![\\w/]|\\.\\w))`, 'i');
-  // Plain left click opens the file in the system program (POST /local-file/open); the href stays for middle/ctrl-click.
+  // Plain left click opens the file in the system program (POST /api/local-file/open); the href stays for middle/ctrl-click.
   const openFile = (q) => (e) => {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    postJson('/local-file/open', { path: q }).then(async (r) => {
+    postJson('/api/local-file/open', { path: q }).then(async (r) => {
       if (r.ok) return note('opened in system viewer');
-      if (r.status === 415) return void window.open(`/local-file?path=${encodeURIComponent(q)}`, '_blank', 'noopener'); // html/svg: browser tab only
+      if (r.status === 415) return void window.open(`/api/local-file?path=${encodeURIComponent(q)}`, '_blank', 'noopener'); // html/svg: browser tab only
       toast(`open failed: ${r.status === 404 ? 'file not available' : r.status === 429 ? 'too many opens, wait a moment' : (await r.json().catch(() => ({}))).error ?? r.status}`);
     }, () => toast('open failed: server not reachable'));
   };
-  const fileLink = (q, abs) => { const a = link(`/local-file?path=${encodeURIComponent(abs)}`, q, 'noopener'); a.onclick = openFile(abs); return a; };
+  const fileLink = (q, abs) => { const a = link(`/api/local-file?path=${encodeURIComponent(abs)}`, q, 'noopener'); a.onclick = openFile(abs); return a; };
   const paths = (t) => t.split(PATH).map((q, i) => {
     if (i % 2 === 0) return document.createTextNode(q);
     if (q[0] === '/') return fileLink(q, q);

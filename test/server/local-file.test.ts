@@ -1,4 +1,4 @@
-// /local-file policy: roots allowlist, dot/secret names, symlinks, size, types.
+// /api/local-file policy: roots allowlist, dot/secret names, symlinks, size, types.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';

@@ -85,9 +85,9 @@ test('an agent whose branch is gone offers only discard for its parked ignored f
   const ws = await createWs(page, name, { project: repo });
   await open(page, name);
   const agent = await spawnIdle(page, ws, 'leaver', 'write .env SECRET=2\nsay done');
-  expect((await post(page, '/workspaces/archive', { ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   execFileSync('git', ['-C', repo, 'branch', '-D', `jarvis/${agent.id}`]); // merged and deleted
-  expect((await post(page, '/workspaces/restore', { id: ws })).ok()).toBe(true);
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   const parked = join(DATA, 'workspaces', ws, 'parked-ignored', agent.id, '.env');
   expect(readFileSync(parked, 'utf8')).toBe('SECRET=2');
 

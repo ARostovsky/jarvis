@@ -46,7 +46,7 @@ function drawArchived() {
       const label = Object.assign(document.createElement('span'), { className: 'arn', textContent: a.name, title: a.name });
       const date = Object.assign(document.createElement('span'), { className: 'ard', textContent: when, title: `archived ${when}` });
       const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', style: 'border:1px solid var(--line);padding:6px 12px', onclick: async () => {
-        const r = await wsPost('/workspaces/restore', { id: a.id });
+        const r = await wsPost('/api/workspaces/restore', { id: a.id });
         if (!r.ok) return toast(`restore failed: ${r.text}`);
         $('archived').close();
         ui.switchTo(a.id);

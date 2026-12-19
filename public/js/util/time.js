@@ -27,6 +27,16 @@ export function fmtRunning(ms) {
   const m = Math.floor(s / 60);
   return m < 60 ? `running ${m}m` : `running ${Math.floor(m / 60)}h ${m % 60}m`;
 }
+// "just now", "5 min ago", "2 h ago": how long ago a moment was (staleness of the health dot).
+export function fmtAgo(at, now = Date.now()) {
+  const s = Math.max(0, Math.floor((now - at) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min ago`;
+  if (s < 48 * 3600) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} days ago`;
+}
+// "3.4 s": the length of one run, one decimal.
+export const fmtTook = (ms) => `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
 // "45 s", "2 min", "3 h", "2 days" (used as "stale 2 min"). A span that is not a number renders a dash.
 export function fmtAge(ms) {
   if (!Number.isFinite(ms)) return '-';

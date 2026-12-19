@@ -1,7 +1,10 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawn as spawnProc, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, open, uniq, tmp, say, events, DATA } from '../helpers.ts';
+import { PORT as MAIN_PORT } from '../../playwright.config.ts';
+import { testSquad, writeSquadsFile } from '../write-squads-file.ts';
 
 test('spawn_agent starts an agent in a worktree of the project and its report reaches Jarvis', async ({ page }) => {
   const repo = tmp('repo');
@@ -191,28 +194,94 @@ test('a message to a held lead carries the queued child result, and no result is
   expect(t.leadResults()).toBe(2);
 });
 
-test('workspace cost ceiling: one warning at 80%, new spawns refused at 100%, running agents untouched', async ({ page }) => {
-  const repo = tmp('repo');
-  const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
-  g('init', '-q');
-  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  const id = await createWs(page, uniq('ceiling'), { project: repo });
-  const spawn = (name: string, task: string) => say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`);
-  const spawned = (name: string) => events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
-  const warnings = () => events(id).filter((e) => e.type === 'routed' && e.to === 'arbiter' && /^\[workspace cost /.test(e.text));
-  await spawn('first', 'cost 41\nsay first done'); // 82% of the default 50
-  await expect.poll(() => warnings().length).toBe(1);
-  expect(warnings()[0].text).toMatch(/^\[workspace cost \$41\.00, 82% of the \$50 ceiling\]/);
-  await spawn('second', 'cost 5\nsay second done'); // 92%: still allowed, no second warning
-  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('second')?.id)).toBe(true);
-  await spawn('third', 'sleep 15000\ncost 4\nsay third done'); // a running agent at the ceiling
-  await expect.poll(() => spawned('third')).toBeTruthy();
-  await spawn('fourth', 'cost 4\nsay fourth done'); // 100% once the third reports
-  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('fourth')?.id), { timeout: 15_000 }).toBe(true);
-  expect(warnings()).toHaveLength(1);
-  await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === spawned('third').id), { timeout: 25_000 }).toBe(true);
-  await say(page, id, 'tool mcp__jarvis__spawn_agent {"name":"blocked","task":"say no"}\nresult');
-  await expect.poll(() => events(id).some((e) => e.type === 'text' && /workspace cost ceiling reached: \$54\.00 spent, ceiling \$50.*JARVIS_WORKSPACE_COST_CEILING_USD/.test(e.text))).toBe(true);
-  expect(spawned('blocked')).toBeUndefined();
-  expect(['first', 'second', 'third', 'fourth'].every((n) => existsSync(spawned(n).cwd) && !events(id).some((e) => e.type === 'status' && e.agent === spawned(n).id && e.status === 'stopped'))).toBe(true);
+// Role-based spawn (plan 3.4/6): the shared server has no squads file, so these tests run on a server of their
+// own whose data dir carries one (searcher/haiku/low, coder/sonnet/medium, reviewer/opus/high, squad "default").
+test.describe('role-based spawn', () => {
+  const URL = `http://127.0.0.1:${MAIN_PORT + 1006}`;
+  const data = tmp('squads');
+  writeSquadsFile(data);
+  let server: ChildProcess | undefined;
+  test.use({ baseURL: URL });
+
+  test.beforeAll(async () => {
+    server = spawnProc(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(MAIN_PORT + 1006), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  });
+  test.afterAll(async () => { if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; } });
+  test.afterEach(() => writeSquadsFile(data)); // a test that rewrote the squad file restores the canonical one
+
+  const post = (page: any, path: string, body: object) => page.request.post(path, { headers: { origin: URL }, data: body });
+  const say2 = (page: any, ws: string, ...lines: string[]) => post(page, '/api/say', { ws, text: lines.join('\n') });
+  const events2 = (ws: string): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
+  const spawned = (ws: string, name: string) => events2(ws).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
+  const texts = (ws: string, agentId: string) => events2(ws).filter((e) => e.type === 'text' && e.agentId === agentId).map((e) => e.text as string).join('\n');
+
+  test('a spawn through a role runs on the role model and effort', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('role') });
+    const ws = (await r.json()).id;
+    await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'code', task: 'option model\noption effort', role: 'coder' })}`);
+    await expect.poll(() => spawned(ws, 'code')).toBeTruthy();
+    expect(spawned(ws, 'code')).toMatchObject({ role: 'coder', model: 'sonnet', effort: 'medium' });
+    await expect.poll(() => texts(ws, spawned(ws, 'code').id)).toContain('model="sonnet"');
+    expect(texts(ws, spawned(ws, 'code').id)).toContain('effort="medium"');
+  });
+
+  test('an unknown role is refused; a role of a squad changed under the live session is refused with the role list', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('norole') });
+    const ws = (await r.json()).id;
+    await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'bad', task: 'say no', role: 'nope' })}`, 'result');
+    await expect.poll(() => texts(ws, 'arbiter')).toContain('expected one of'); // the role enum of the squad
+    expect(texts(ws, 'arbiter')).toContain('reviewer');
+    expect(spawned(ws, 'bad')).toBeUndefined();
+    // The tool schema was built for the old squad; the store re-reads the file at every call, so the handler refuses a role the file no longer has, with its role list.
+    await say2(page, ws, 'say session up');
+    writeSquadsFile(data, { squads: [testSquad({ roles: [
+      { id: 'searcher', description: 'mechanical lookups', model: 'haiku', effort: 'low', base: 'searcher' },
+      { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder' },
+    ] })] });
+    await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'gone', task: 'say no', role: 'reviewer' })}`, 'result');
+    await expect.poll(() => texts(ws, 'arbiter')).toContain('unknown role "reviewer"');
+    expect(texts(ws, 'arbiter')).toContain('- searcher: mechanical lookups (effort low)');
+    expect(texts(ws, 'arbiter')).toContain('- coder: writes code (effort medium)');
+    expect(spawned(ws, 'gone')).toBeUndefined();
+  });
+
+  test('a lead cannot spawn above its base rank: the child runs under the lead role and the note says so', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('clamp') });
+    const ws = (await r.json()).id;
+    await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'boss', role: 'coder', lead: true, task: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'judge', task: 'say judged', role: 'reviewer' })}\nresult\nsay lead done` })}`);
+    await expect.poll(() => spawned(ws, 'judge')).toBeTruthy();
+    expect(spawned(ws, 'judge')).toMatchObject({ role: 'coder', model: 'sonnet' }); // under the lead's own role, not reviewer
+    await expect.poll(() => texts(ws, spawned(ws, 'boss').id)).toContain('is above your base rank: spawned under your own role');
+  });
+
+  test('a pipeline step resolves its role through the squad; an unknown role pauses the pipeline', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('piperole') });
+    const ws = (await r.json()).id;
+    const spec = (name: string, role: string) => { const f = join(tmp('pipesquad'), `${name}.yaml`); writeFileSync(f, `pipeline: ${name}\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: wa, role: ${role}}\n    workdir: none\n    prompt: |\n      say step done\n    on: {verified: done, failed: escalate}\n`); return f; };
+    await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: spec('rolestep', 'coder') })}`);
+    await expect.poll(() => spawned(ws, 'wa')).toBeTruthy();
+    expect(spawned(ws, 'wa')).toMatchObject({ role: 'coder', model: 'sonnet', effort: 'medium' });
+    // A step role the squad does not define: the spawn fails, the pipeline pauses and the arbiter is told.
+    const was = events2(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'wa').length;
+    await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: spec('rolemissing', 'nope') })}`);
+    await expect.poll(() => events2(ws).some((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text.includes('Paused after a failed start: could not start item i1: unknown role "nope"')), { timeout: 10_000 }).toBe(true);
+    expect(events2(ws).some((e) => e.type === 'pipeline_stopped' && e.reason === 'paused')).toBe(true);
+    expect(events2(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'wa').length).toBe(was); // the refused step spawned no agent
+  });
+
+  test('a pipeline step role without its own effort runs at medium', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('pipenoef') });
+    const ws = (await r.json()).id;
+    writeSquadsFile(data, { squads: [testSquad({ roles: [
+      { id: 'searcher', description: 'mechanical lookups', model: 'haiku', effort: 'low', base: 'searcher' },
+      { id: 'coder', description: 'writes code', model: 'sonnet', base: 'coder' },
+      { id: 'reviewer', description: 'reviews code', model: 'opus', effort: 'high', base: 'reviewer' },
+    ] })] }); // the coder role carries no effort of its own
+    const f = join(tmp('pipesquad'), 'noeffort.yaml');
+    writeFileSync(f, `pipeline: noeffort\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: wa, role: coder}\n    workdir: none\n    prompt: |\n      say step done\n    on: {verified: done, failed: escalate}\n`);
+    await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: f })}`);
+    await expect.poll(() => spawned(ws, 'wa')).toBeTruthy();
+    expect(spawned(ws, 'wa')).toMatchObject({ role: 'coder', effort: 'medium' });
+  });
 });

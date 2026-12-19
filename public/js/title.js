@@ -1,6 +1,6 @@
 import { $ } from './util/dom.js';
-import { agents, ARBITER, arbiterModel, kidsOf, selected, settingsModel, wsCost } from './state.js';
-import { renderVia } from './connections.js';
+import { agents, ARBITER, kidsOf, selected, settingsModel, wsArbModel, wsCost, WS } from './state.js';
+import { renderVia } from './squads.js';
 // The open chat's header: title, cost, context and the STOP/COMPACT/RESET buttons.
 // STOP only means something while an agent is working or waiting for you.
 export const stoppable = (id) => ['running', 'waiting'].includes(agents.get(id)?.agent.status);
@@ -14,7 +14,7 @@ export const ctxPct = (ag) => ag.context ? Math.round(100 * ag.context.tokens / 
 export const kTok = (n) => `${Math.round(n / 1000)}k`;
 
 // What model an agent really runs: what its session reported, else what was asked for, else the settings default.
-const modelLabel = (ag) => ag.runtimeModel ?? ag.model ?? (ag.id === ARBITER ? arbiterModel : settingsModel) ?? '';
+const modelLabel = (ag) => ag.runtimeModel ?? ag.model ?? (ag.id === ARBITER ? wsArbModel.get(WS) : settingsModel) ?? '';
 // Cost of an agent plus everything it spawned, recursively.
 const subtreeCost = (id) => (agents.get(id)?.agent.costUsd ?? 0) + kidsOf(id).reduce((s, c) => s + subtreeCost(c.agent.id), 0);
 export function renderTitle() {
