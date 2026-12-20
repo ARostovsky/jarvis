@@ -234,7 +234,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   const agents = new Map<string, Agent>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
-  type Session = { push: (text: string, track?: boolean) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout> };
+  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout> };
   const sessions = new Map<string, Session>();
   // Ends a session now and frees its slot, so a message sent after this starts a new one.
   const kill = (id: string, s: Session) => (cancelGate(id), s.abort.abort(), sessions.get(id) === s && sessions.delete(id)); // the gate dies first: archive removes the worktree right after
@@ -510,7 +510,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       },
     });
     const s: Session = {
-      push: (text, track = true) => {
+      push: (text, track = true, senderWs?: string) => {
         clearTimeout(s.settle);
         clearTimeout(s.timer);
         s.timer = undefined; // a message during the interrupt window keeps the session: its turn runs after the interrupted one
@@ -524,6 +524,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         s.pushSeq++;
         s.pushedAt = Date.now();
         if (track) s.unsettled.push({ seq: s.pushSeq, text }); // until a result with an empty SDK queue, the SDK may still fold this into a turn, run it later or merge it
+        if (a.logist) s.senders.push({ seq: s.pushSeq, ws: senderWs }); // one per push, sender or not, so results and senders stay paired
         const queued = pending.get(a.id); // results of finished children go into this turn, not a later wake
         if (queued) (pending.delete(a.id), text = [...queued, text].join('\n\n'));
         box.push(text);
@@ -533,6 +534,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       pushSeq: 0,
       seenSeq: 0,
       unsettled: [],
+      senders: [],
       handled: [],
       born: resetBorn,
     };
@@ -760,11 +762,33 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (step === 'notice') wrapNoticed = true;
           if (step === 'wrapup') (wrapNoticed = true, wrapGranted = true);
           const wrapNote = step === 'stop' ? `\n[server: stopped by the session budget, maxBudgetUsd $${budget}; counted per session, restart the agent to reset it]` : '';
+          // The workspaces whose messages the report of this turn answers: every push of a logist session recorded
+          // its sender, every report consumes the oldest entry. Consumed only when the report goes out: a finish
+          // skipped by a push or a stop during the turn-end git work leaves them for the next report, the way a
+          // parent-route report self-heals. A result with an empty SDK queue also takes the entries up to push0,
+          // the pushes the SDK folded into earlier turns.
+          // shortcut: a turn nobody sent can consume a sender's entry while its push is still queued, so one report can land on the wrong workspace; upgrade when the SDK reports which push a turn answers.
+          const logistSenders = (flush = true): string[] | undefined => {
+            if (!a.logist) return undefined;
+            let to: string[] | undefined;
+            const head = s.senders[0];
+            if (head && head.seq <= s.seenSeq) {
+              s.senders.shift();
+              if (head.ws) to = [head.ws];
+            }
+            if (flush && !m.queued_turn_count) {
+              const folded = s.senders.filter((x) => x.seq <= push0);
+              s.senders = s.senders.filter((x) => x.seq > push0);
+              to = [...(to ?? []), ...folded.map((x) => x.ws).filter((w): w is string => !!w)];
+            }
+            return to;
+          };
+          if (interrupted && a.logist) logistSenders(false); // the interrupted turn answers no one: consume its sender entry now, or the next turn's report would reach that sender; no flush, the turns queued behind it still own theirs
           const finish = (note: string) => {
             // arbiter: false: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
             let auto: boolean | { note: string } = false;
             if (sends && autoEligible({ subtype: m.subtype, verdict, text, brief, note, queued: m.queued_turn_count })) try { auto = pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
-            if (sends && auto !== true) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`, auto === false); // no [pipeline] line after a move: the agent may already serve another item
+            if (sends && auto !== true) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`, auto === false, logistSenders()); // no [pipeline] line after a move: the agent may already serve another item
             if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           };
           if (gate) { // the agent stays running until the gate ends
@@ -897,7 +921,21 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // `final`: the agent's finished report. Only that one is pipeline work for the arbiter: the context and cost alerts are plain news.
-  function report(a: Agent, text: string, final = false) {
+  // `logistTo`: the workspaces whose messages this report answers; a shared logist reports to their arbiters,
+  // not to the owner's (the agent entry is not in their workspace, so list_agents and read_agent miss it there).
+  // An own-workspace send folded into the same turn keeps the parent route below for the owner.
+  function report(a: Agent, text: string, final = false, logistTo?: string[]) {
+    const foreign = [...new Set((logistTo ?? []).filter((w) => w !== meta.id))]; // a folded turn can list a sender twice
+    if (a.logist && foreign.length) {
+      const name = meta.name.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, '\n  '); // a name with a newline must not fake a header line, as the intercom path
+      const tagged = `[report of the squad logist ${a.id} of workspace "${name}" (${meta.id}), not of this workspace]\n${text}`;
+      for (const w of foreign) {
+        const target = workspaces.get(w);
+        if (!target) { console.warn(`logist report of ${a.id} to ${w} dropped: no such workspace`); continue; }
+        try { target.sendToAgent(ARBITER, tagged, 'system'); } catch (e) { console.warn(`logist report of ${a.id} to ${w} not sent: ${(e as Error).message}`); }
+      }
+      if (!(logistTo ?? []).includes(meta.id)) return;
+    }
     let to = agents.get(a.parentId!);
     // A parent without a workdir (its branch is gone) cannot run: the nearest ancestor that can gets the report.
     while (to && !existsSync(to.cwd)) to = agents.get(to.parentId!);
@@ -934,7 +972,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
   // Every message into a session carries the board notes this agent has not seen yet.
   const lintHint = createLintHint();
-  function deliver(a: Agent, text: string) {
+  function deliver(a: Agent, text: string, senderWs?: string) {
     let hinted = false;
     if (a.id === ARBITER && meta.notes && !sessions.has(a.id)) ensureOwnNotes(); // a new session: the notice must ride on this first message
     if (a.id === ARBITER && meta.notes && openItemsOn() && !/^\[pipeline /m.test(text)) { // a pipeline report wants a silent pipeline_advance
@@ -961,7 +999,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       markSeen(a);
       text = `[board notes for you]\n${notes.map((x) => `- from ${x.from}: ${x.text}`).join('\n')}\n\n${text}`;
     }
-    session(a).push(text);
+    session(a).push(text, true, senderWs);
     if (hinted) lintHint.sent();
   }
 
@@ -1086,7 +1124,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The logist lifecycle (plan 3.5), wired onto the pure registry of logists.ts. The registry keys an entry by
   // (squad, logist id, owner workspace, scope); its hooks land here. The agent entry and its worktree survive
   // stop and respawn (tidy skips logists): only the SDK session is fresh each cycle, so the saved session id is
-  // cleared here, never resumed. The logist runs as a child of this workspace's arbiter, so its reports reach it.
+  // cleared here, never resumed. The logist runs as a child of this workspace's arbiter when it owns the entry;
+  // a send from another workspace still reports to that workspace's arbiter (see sendLogist).
   function spawnLogist(g: Logist, ctx: SpawnContext): SpawnResult {
     const existing = agents.get(ctx.logistId);
     if (existing && !existing.logist) throw new Error(`agent id ${ctx.logistId} is taken by an agent that is not a logist`); // the marker, not the registry: a released entry must not make a real logist look foreign
@@ -1114,7 +1153,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // A send to a logist id: the registry decides (reuse the live session, respawn the stopped entry, spawn fresh,
   // or refuse over the cap with its message). The message goes to the owner workspace's agent entry, whichever
-  // workspace sent it; a server-scope logist is one session for the whole squad.
+  // workspace sent it; a server-scope logist is one session for the whole squad. The sender workspace rides
+  // along, so the logist's report goes back to the sender's arbiter, not the owner's.
   function sendLogist(g: Logist, text: string, from: string) {
     const squad = squadOf();
     if (!squad) throw new Error(`no squad for logist ${g.id}`);
@@ -1123,7 +1163,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (d.kind === 'refused') throw new Error(d.message);
     const owner = workspaces.get(d.entry.workspaceId);
     if (!owner) throw new Error(`no workspace ${d.entry.workspaceId} for logist ${g.id}`);
-    owner.sendToAgent(d.agentId, text, from);
+    logLine(`logist ${g.id} ${d.kind}: scope ${d.entry.scope}, owner workspace ${d.entry.workspaceId}, sender workspace ${meta.id}`);
+    owner.sendToAgent(d.agentId, text, from, meta.id);
     return `sent to the logist ${g.id} (${d.kind})`;
   }
 
@@ -1199,7 +1240,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (!existsSync(a.cwd)) throw new Error(`${a.id} has no workdir (its branch or folder is gone); delete it`);
   }
 
-  function sendToAgent(id: string, text: string, from = ARBITER) {
+  function sendToAgent(id: string, text: string, from = ARBITER, senderWs?: string) {
     noArchive(); // systemNote, the reset seed and the other system senders catch this and keep their note queued
     if (id === ARBITER && from === 'user') {
       (fromOutside = false, created = 0);
@@ -1209,7 +1250,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const a = agent(id);
     needWorkdir(a);
     emit('routed', { from, to: id, text });
-    deliver(a, text);
+    deliver(a, text, senderWs);
   }
 
   // Model and effort can change mid-conversation; a live session switches right away.

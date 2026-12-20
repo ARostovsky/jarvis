@@ -1,7 +1,8 @@
 // Logists wiring (plan 3.5, T8): a send to a logist id spawns it once and reuses it, the idle TTL stops the
 // session and a later send respawns with a fresh SDK session id over the same entry and worktree, the live
 // cap refuses with the plain message (reuse before cap), a server-scope logist is one session across the
-// squad's workspaces and any of them may stop it, logist sessions carry exactly their declared MCP servers
+// squad's workspaces, any of them may stop it and each send's report goes to the sending workspace's arbiter,
+// logist sessions carry exactly their declared MCP servers
 // (a plain session none), alwaysOn logists spawn on their first send and are never idle-stopped, and health outcomes are keyed
 // by the connection the session went through. The registry is reconciled when its owner goes away: archiving
 // a workspace, switching its squad or dropping the logist from the squads file releases its entries (cap
@@ -33,6 +34,9 @@ const SQUADS = [
   testSquad({ id: 't7', logists: [logist('keeper', { scope: 'workspace' })] }), // same logist id as t5, not alwaysOn
   testSquad({ id: 't8', logists: [logist('switched', { scope: 'workspace' })] }),
   testSquad({ id: 't9', logists: [logist('sage', { scope: 'workspace', mode: 'fresh' })] }),
+  testSquad({ id: 't10', logists: [logist('relay', { scope: 'server' })] }),
+  testSquad({ id: 't11', logists: [logist('folda', { scope: 'server' }), logist('foldb', { scope: 'server' })] }),
+  testSquad({ id: 't12', logists: [logist('stopper', { scope: 'server' })] }),
 ];
 // logistIdleTtlMinutes: 1 comes with testSquadsConfig; maxLiveLogists 2 is the cap under test.
 writeSquadsFile(data, { mcpServers: { playwright: PW }, maxLiveLogists: 2, squads: SQUADS });
@@ -163,6 +167,80 @@ test('a server-scope logist is one session across the squad workspaces; a stop f
   await wait(() => status(w1.meta.id, 'shared') === 'stopped', 'the shared session stopped');
   assert.ok(!logists.byAgent('shared')!.live, 'the shared entry is not live');
   stopLogist('t4', 'own', w2.meta.id);
+});
+
+test('a shared logist reports each send to the arbiter of the workspace that sent it, not to the owner\'s; two sends in flight each get their own reply', async () => {
+  const w1 = ws9('t10', 'logists route one');
+  const w2 = ws9('t10', 'logists route two');
+  const arbiterGets = (ws: string, what: string) => events(ws).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes(what));
+  tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"relay","message":"say left one"}');
+  await wait(() => texts(w1.meta.id, 'relay').includes('left one'), 'the first turn runs');
+  tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"relay","message":"say right two"}'); // while the first turn is still in flight
+  await wait(() => texts(w1.meta.id, 'relay').includes('right two'), 'the second send reached the same session');
+  assert.equal(spawnCount(w1.meta.id, 'relay'), 1); // one session for the whole squad
+  assert.equal(spawnCount(w2.meta.id, 'relay'), 0);
+  await wait(() => arbiterGets(w1.meta.id, 'left one'), 'the owner arbiter got the report of its own send');
+  await wait(() => arbiterGets(w2.meta.id, 'right two'), 'the sender arbiter got the report of its send');
+  assert.ok(!arbiterGets(w2.meta.id, 'left one'), 'the second workspace did not get the first send\'s report');
+  assert.ok(!arbiterGets(w1.meta.id, 'right two'), 'the owner arbiter did not get the second send\'s report');
+  stopLogist('t10', 'relay', w2.meta.id);
+});
+
+test('a folded turn answers a foreign sender once: two sends from the second workspace get one report, the owner none', async () => {
+  const w1 = ws9('t11', 'logists fold owner');
+  const w2 = ws9('t11', 'logists fold sender');
+  tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"folda","message":"say warm up"}');
+  await wait(() => texts(w1.meta.id, 'folda').includes('warm up'), 'the owner started the logist');
+  await wait(() => status(w1.meta.id, 'folda') === 'idle', 'the warm-up turn ended');
+  tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"folda","message":"sleep 300\\nfold\\nsay left two"}');
+  tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"folda","message":"say right two"}'); // lands while the first turn sleeps, the fold runs it inside that turn
+  await wait(() => texts(w1.meta.id, 'folda').includes('right two'), 'the folded turn ran both sends');
+  const tagged = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('squad logist folda'));
+  await wait(() => tagged(w2.meta.id).length > 0, 'the sender got the report of the folded turn');
+  assert.equal(tagged(w2.meta.id).length, 1, 'one report, though the turn answered two sends');
+  assert.ok(tagged(w2.meta.id)[0]!.text.includes('left two') && tagged(w2.meta.id)[0]!.text.includes('right two'), 'the report answers both sends');
+  assert.equal(tagged(w1.meta.id).length, 0, 'the owner got no tagged report');
+  assert.ok(!events(w1.meta.id).some((e) => e.type === 'routed' && e.to === 'arbiter' && (e.text.includes('left two') || e.text.includes('right two'))), 'the owner arbiter heard nothing of the sender\'s sends');
+  stopLogist('t11', 'folda', w1.meta.id);
+});
+
+test('a folded turn with the owner\'s own send and a foreign one reports to both: the owner through the parent route, the sender tagged', async () => {
+  const w1 = ws9('t11', 'logists foldmix owner');
+  const w2 = ws9('t11', 'logists foldmix sender');
+  tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"foldb","message":"sleep 300\\nfold\\nsay owner word"}');
+  tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"foldb","message":"say sender word"}'); // lands while the owner's turn sleeps
+  await wait(() => texts(w1.meta.id, 'foldb').includes('sender word'), 'the folded turn ran both sends');
+  const own = () => events(w1.meta.id).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'foldb' && e.text.includes('owner word'));
+  await wait(own, 'the owner arbiter got its own report through the parent route');
+  const tagged = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('squad logist foldb'));
+  await wait(() => tagged(w2.meta.id).length > 0, 'the sender got the tagged report');
+  assert.equal(tagged(w2.meta.id).length, 1, 'one tagged report');
+  assert.ok(tagged(w2.meta.id)[0]!.text.includes('sender word'), 'the tagged report answers the sender\'s message');
+  assert.equal(tagged(w1.meta.id).length, 0, 'the owner got no tagged report');
+  stopLogist('t11', 'foldb', w1.meta.id);
+});
+
+test('an interrupted turn consumes its sender entry: the queued send of a third workspace reports to itself, not to the interrupted sender', async () => {
+  const w1 = ws9('t12', 'logists stop owner');
+  const w2 = ws9('t12', 'logists stop sender');
+  const w3 = ws9('t12', 'logists stop third');
+  tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"stopper","message":"say warm up"}');
+  await wait(() => texts(w1.meta.id, 'stopper').includes('warm up'), 'the owner started the logist');
+  await wait(() => status(w1.meta.id, 'stopper') === 'idle', 'the warm-up turn ended');
+  tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"stopper","message":"slowinterrupt 400\\nsleep 5000\\nsay left word"}');
+  await wait(() => status(w1.meta.id, 'stopper') === 'running', 'the sender\'s turn is in flight');
+  stopLogist('t12', 'stopper', w3.meta.id); // the stop grant: interrupts the turn in flight, its result takes 400 ms
+  tell(w3, 'tool mcp__jarvis__send_to_agent {"id":"stopper","message":"say right word"}'); // lands in the interrupt window: the same session stays, its turn queues
+  await wait(() => texts(w1.meta.id, 'stopper').includes('right word'), 'the queued send ran after the interrupted turn');
+  const tagged = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('squad logist stopper'));
+  try { await wait(() => tagged(w3.meta.id).length > 0, 'the third workspace got its report'); } catch (e) {
+    for (const w of [w1, w2, w3]) console.log('DEBUG', w.meta.id, JSON.stringify(events(w.meta.id).filter((e) => ['routed', 'status', 'session', 'spawned'].includes(e.type)).map((e) => ({ t: e.type, to: e.to, from: e.from, id: e.agentId ?? e.agent?.id, s: e.status, text: (e.text ?? '').slice(0, 120) }))));
+    throw e;
+  }
+  assert.equal(tagged(w3.meta.id).length, 1, 'one tagged report, answering its own send');
+  assert.ok(tagged(w3.meta.id)[0]!.text.includes('right word'), 'the report answers the queued send');
+  assert.equal(tagged(w2.meta.id).length, 0, 'the interrupted sender got no report of the later turn');
+  stopLogist('t12', 'stopper', w1.meta.id);
 });
 
 test('an alwaysOn logist does not spawn at workspace open: the first send spawns it, its first turn is that message, and the idle sweep never stops it', async () => {

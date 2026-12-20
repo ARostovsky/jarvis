@@ -172,34 +172,37 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(editDlg(page).getByLabel('Role description')).toBeVisible();
   await editDlg(page).getByLabel('Role description').fill('UI searcher description');
   await editDlg(page).getByRole('button', { name: 'DONE' }).click();
-  // Logists: every logist is an editable form, one Scope / Mode / Tools row each; the catalog is gone
-  // from this tab, a muted pointer names the Tools tab
+  // Logists: collapsed summary rows like the Roles tab, one click opens the form in place; the catalog
+  // is gone from this tab, the header note names the Tools tab
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   await expect(editDlg(page).locator('.se-lcount')).toHaveText('2 logists');
   await expect(editDlg(page).getByRole('button', { name: 'ADD LOGIST' })).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'ADD FROM TEMPLATE' })).toBeVisible();
-  await expect(editDlg(page).locator('.se-lform')).toHaveCount(2);
+  await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // one collapsed row per logist
+  await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
+  const gitopsRow = editDlg(page).locator('.se-item', { hasText: 'git-ops' });
+  await expect(gitopsRow.locator('.se-id')).toHaveText('git-ops'); // the mono id leads the top line
+  await expect(gitopsRow.locator('.se-dim').last()).toContainText('Anthropic login, sonnet, effort low');
+  await expect(gitopsRow.getByRole('button', { name: 'EDIT' })).toBeVisible();
+  await gitopsRow.getByRole('button', { name: 'EDIT' }).click();
   // the id and label inputs say what they are while empty
-  const gitops = editDlg(page).locator('.se-lform').nth(0);
+  const gitops = editDlg(page).locator('.se-form');
   await expect(gitops.getByLabel('Logist id')).toHaveAttribute('placeholder', 'git-ops');
   await expect(gitops.getByLabel('Logist label')).toHaveAttribute('placeholder', 'Label');
-  const browser = editDlg(page).locator('.se-lform').nth(1); // the template order: git-ops, then browser
+  await expect(editDlg(page).locator('.se-form')).toHaveCount(1); // only one logist open at a time
+  // the row text stays clickable, and a second open collapses the first
+  const browserRow = editDlg(page).locator('.se-item', { hasText: 'browser' });
+  await browserRow.locator('.se-sum').click();
+  const browser = editDlg(page).locator('.se-form'); // the template order: git-ops, then browser
+  await expect(browser.getByLabel('Logist id')).toHaveValue('browser');
   await expect(browser.getByLabel('Logist model')).toHaveValue('sonnet');
   await expect(browser.getByLabel('Scope')).toHaveValue('server');
   await expect(browser.getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Mode select sits between Scope and Tools
   await expect(browser.locator('.se-toolbtn')).toHaveText('1 tool'); // the closed Tools dropdown counts the checked
+  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await expect(editDlg(page).locator('.se-form')).toHaveCount(0); // collapsed back
   await expect(editDlg(page).locator('.se-cat')).toHaveCount(0); // the catalog moved to the Tools tab
-  const pointer = editDlg(page).locator('.se-hint');
-  await expect(pointer).toHaveText('Server catalog lives in the Tools tab');
-  // the pointer is rendered and on screen, not only in the DOM: it sits under the scroll region, so it
-  // never falls below the fold of the panel
-  await expect(pointer).toBeVisible();
-  await expect(pointer.evaluate((el) => (el as HTMLElement).offsetParent !== null)).resolves.toBe(true);
-  await expect(pointer.evaluate((el) => {
-    const b = el.getBoundingClientRect();
-    const host = el.closest('.dlg-body')!.getBoundingClientRect();
-    return b.bottom <= host.bottom && b.top >= host.top;
-  })).resolves.toBe(true);
+  await expect(editDlg(page).locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
   // Tools: the shared catalog with its column labels
   await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
   await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in Tools.');
@@ -258,11 +261,15 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
     await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   };
   await edit();
-  const gitopsForm = editDlg(page).locator('.se-lform').nth(0);
-  const mode = gitopsForm.getByLabel('Mode', { exact: true });
-  await expect(mode).toHaveValue('default');
+  const openLogist = async (idText: string) => { // a collapsed row opens its form in place, one at a time
+    const row = editDlg(page).locator('.se-item', { hasText: idText });
+    if (await row.getByRole('button', { name: 'EDIT' }).count()) await row.getByRole('button', { name: 'EDIT' }).click();
+    return editDlg(page).locator('.se-form');
+  };
+  const mode = async () => (await openLogist('git-ops')).getByLabel('Mode', { exact: true });
+  await expect(await mode()).toHaveValue('default');
   for (const v of ['alwaysOn', 'fresh', 'default']) { // every value roundtrips; the save writes mode, not alwaysOn
-    await mode.selectOption(v);
+    await (await mode()).selectOption(v);
     await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
     await expect(editDlg(page)).not.toBeVisible();
     const l = (await savedSquad()).logists.find((x: any) => x.id === 'git-ops');
@@ -271,8 +278,7 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
     await edit();
   }
   // the Tools dropdown: one checkbox per catalog server, the closed button counts the checked
-  const browserForm = editDlg(page).locator('.se-lform').nth(1);
-  const tbtn = browserForm.locator('.se-toolbtn');
+  const tbtn = (await openLogist('browser')).locator('.se-toolbtn');
   await expect(tbtn).toHaveText('1 tool');
   await tbtn.click();
   const pop = editDlg(page).locator('.se-pop');
@@ -290,7 +296,7 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
   await expect(editDlg(page)).not.toBeVisible();
   expect((await savedSquad()).logists.find((x: any) => x.id === 'browser').tools ?? []).toEqual([]); // an empty list saves as unset
   await edit();
-  await expect(editDlg(page).locator('.se-lform').nth(1).locator('.se-toolbtn')).toHaveText('none');
+  await expect((await openLogist('browser')).locator('.se-toolbtn')).toHaveText('none');
   // ADD FROM TEMPLATE: the picker lists the templates of the API payload, in its order
   const templates = (await store(page)).logistTemplates as any[];
   expect(templates.map((t) => t.id)).toEqual(expect.arrayContaining(['git-ops', 'counsel'])); // the built-ins of the API payload
@@ -309,7 +315,7 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
   await pop.locator('.se-pop-tpl', { hasText: 'counsel' }).click();
   await expect(pop).toHaveCount(0);
   const counsel = templates.find((t) => t.id === 'counsel');
-  const cform = editDlg(page).locator('.se-lform').nth(2); // the new logist form at the end
+  const cform = editDlg(page).locator('.se-form'); // the added template logist opens at once, the only open form
   await expect(cform.getByLabel('Logist id')).toHaveValue('counsel');
   await expect(cform.getByLabel('Logist description')).toHaveValue(counsel.description);
   await expect(cform.getByLabel('Scope')).toHaveValue('server');
@@ -378,7 +384,8 @@ test('the role and logist System prompt section: prefill, reset, counter, input 
   // Logists: the same section, max 8000, Reset clears (no built-in default), the save roundtrips the prompt
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
-  const lsec = editDlg(page).locator('.se-lform').nth(0).locator('.se-prompt');
+  await editDlg(page).locator('.se-item', { hasText: 'git-ops' }).getByRole('button', { name: 'EDIT' }).click();
+  const lsec = editDlg(page).locator('.se-form .se-prompt');
   await expect(lsec.getByLabel('System prompt')).toHaveValue('');
   await expect(lsec.locator('.se-count')).toHaveText('0 / 8000');
   await expect(lsec.getByRole('button', { name: 'Reset to default' })).toBeHidden();
@@ -618,9 +625,13 @@ test('the effort map: effect line, select suffix, popover with link, role meta s
     });
     expect(fGeo).toEqual({ inside: true, below: true });
     await form.getByLabel('Role effort').blur();
-    // the logist form carries the same affordances
+    // the logist form carries the same affordances; the summary row shows the sent word where the map
+    // changes it (a pass-through here), and the open form gains the select suffix and effect line
     await g.getByRole('tab', { name: 'Logists' }).click();
-    const logist = g.locator('.se-lform').first();
+    const gitopsSum = g.locator('.se-sum', { hasText: 'git-ops' });
+    await expect(gitopsSum.locator('.se-dim').last()).toHaveText("UI gateway, qwen2.5-72b, effort low, scope workspace, Default, 0 tools");
+    await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+    const logist = g.locator('.se-form');
     await expect(logist.getByLabel('Logist effort')).toHaveValue('low');
     await expect(logist.locator('.se-effline')).toHaveText("low sends 'low' to UI gateway");
     await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
