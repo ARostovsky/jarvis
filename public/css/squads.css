@@ -289,9 +289,6 @@
 #squadEdit .se-rf input,
 #squadEdit .se-rf select,
 #squadEdit .se-rf textarea,
-#squadEdit .se-lform input,
-#squadEdit .se-lform select,
-#squadEdit .se-lform textarea,
 #squadEdit .se-cat input {
   border: var(--rule);
   padding: 4px 8px;
@@ -316,9 +313,6 @@
 #squadEdit .se-rf input:focus,
 #squadEdit .se-rf select:focus,
 #squadEdit .se-rf textarea:focus,
-#squadEdit .se-lform input:focus,
-#squadEdit .se-lform select:focus,
-#squadEdit .se-lform textarea:focus,
 #squadEdit .se-cat input:focus {
   border-color: var(--cyan);
   box-shadow: 0 0 0 1px var(--cyan);
@@ -391,12 +385,6 @@
   margin: 6px 4px;
   font-size: 12px;
   color: var(--muted);
-}
-/* the Tools pointer of the Logists tab sits under the scroll region, not in it: at the fixed
-   dialog height the last line of the panel falls below the fold, this one must always be seen */
-#squadEditBody > .se-hint {
-  flex: none;
-  margin: 0 14px 10px;
 }
 #squadEdit .se-chips {
   display: inline-flex;
@@ -551,7 +539,8 @@
   border-color: rgba(242, 120, 120, .6);
   background: transparent;
 }
-/* the Logists and catalog tab (F5): section head with count and action, then the logist forms */
+/* the Logists tab (F5): section head with count, the catalog pointer and the add actions, then the
+   collapsed summary rows; the Tools tab shares the head */
 #squadEdit .se-lhead {
   display: flex;
   align-items: center;
@@ -570,63 +559,32 @@
 #squadEdit .se-lhead .btn {
   margin-left: auto;
 }
-#squadEdit .se-lform {
-  padding: 10px;
-  border: 1px solid var(--line);
-  margin-bottom: 8px;
-}
-#squadEdit .se-lgrid {
-  display: grid;
-  /* the effort cell floors at 165px: the select label "medium -> 'high'" plus its padding must fit
-     without clipping (a bare .85fr squeezed it to ~97px and clipped the label mid-glyph) */
-  grid-template-columns: 1fr 1fr 1.5fr 1.15fr minmax(165px, .85fr) 82px;
-  gap: 8px;
-  align-items: center;
-}
-#squadEdit .se-lgrid > *,
 #squadEdit .se-cat > * {
   min-width: 0;
   width: 100%;
-}
-#squadEdit .se-lmeta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-  flex-wrap: wrap;
 }
 #squadEdit .se-lm {
   font-size: 12px;
   color: var(--label);
 }
-#squadEdit .se-lmeta select {
-  flex: none;
-  width: 150px;
-}
-#squadEdit .se-lmeta textarea {
-  flex: 1 1 300px;
-  min-height: 40px;
-}
-/* the Tools dropdown of the logist row: the closed button reads like the Scope and Mode selects
-   next to it (same border, fill and 150px width), a caret says it opens */
+/* the Tools dropdown of the logist grid: the closed button reads exactly like the selects beside it
+   (same height, fill and the base.css select chevron; the value text offset matches the 4px 8px
+   padding of the grid selects, with room at right for the chevron), the cyan border marks it open */
 #squadEdit .se-toolbtn {
-  flex: none;
-  width: 150px;
+  width: 100%;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  height: 32px;
   border: var(--rule);
-  padding: 4px 8px;
+  padding: 4px 28px 4px 8px;
   background-color: var(--cyan-a03);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2393a9b9' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
   color: var(--text);
   font: 400 13.5px var(--font-ui);
   cursor: default;
-}
-#squadEdit .se-toolbtn::after {
-  content: '\25be'; /* the select-like caret */
-  color: var(--label);
-  font-size: 11px;
 }
 #squadEdit .se-toolbtn[aria-expanded='true'] {
   border-color: var(--cyan);
@@ -742,16 +700,12 @@
   align-items: flex-start;
   gap: 2px;
 }
-#squadEdit .se-rf .se-effwrap,
-#squadEdit .se-lgrid .se-effwrap {
+#squadEdit .se-rf .se-effwrap {
   width: 100%;
 }
 /* the option label carries the sent word ("medium -> 'high'"), so the select widens from 130px */
 #squadEdit .se-f .se-effsel {
   width: 170px;
-}
-#squadEdit .se-lgrid .se-effsel {
-  width: 100%;
 }
 /* the permanent effect line: the sentence form of what the select sends right now */
 #squadEdit .se-effline {

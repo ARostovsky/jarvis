@@ -119,7 +119,7 @@ test('over the live cap a spawn is refused with the plain message listing the li
   await expect.poll(() => lastStatus(ws, 'b')).toBe('stopped');
 });
 
-test('a server-scope logist is one session across the squad workspaces; a stop from the second workspace stops it', async ({ page }) => {
+test('a server-scope logist is one session across the squad workspaces; a stop from the second workspace stops it; its report goes to the sending workspace', async ({ page }) => {
   const one = await newWs(page, uniq('logistsrv1'));
   const two = await newWs(page, uniq('logistsrv2'));
   await send(page, one, 'shared', 'say from one');
@@ -130,6 +130,11 @@ test('a server-scope logist is one session across the squad workspaces; a stop f
   expect(spawnCount(one, 'shared')).toBe(1);
   expect(spawnCount(two, 'shared')).toBe(0);
   expect(sessionIds(one, 'shared')).toHaveLength(1);
+  // The report of the send from the second workspace reaches its arbiter, never the owner's.
+  const arbiterGets = (ws: string, what: string) => events(ws).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes(what));
+  await expect.poll(() => arbiterGets(two, 'from two')).toBe(true);
+  expect(arbiterGets(one, 'from two')).toBe(false);
+  expect(arbiterGets(one, 'from one')).toBe(true);
   await stop(page, two, 'shared'); // the stop grant: any workspace of the squad may stop it
   await expect.poll(() => lastStatus(one, 'shared')).toBe('stopped');
 });

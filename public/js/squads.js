@@ -95,7 +95,7 @@ loadSquads();
 // ---- the Squads list dialog (gear menu) and the squad edit dialog (plan 3.12) ----
 // The list holds one row per squad with the Default radio, the bold name, the dim summary line and
 // EDIT; a moved radio mark (amber edge, NEW DEFAULT tag) is applied by SAVE CHANGES. EDIT opens the
-// tabbed edit dialog (General / Roles / Logists and catalog); ADD SQUAD prefills it from the template.
+// tabbed edit dialog (General / Roles / Logists / Tools); ADD SQUAD prefills it from the template.
 
 // The list subtitle (the frame lives in index.html, the text here): the empty state carries the
 // shorter "Teams of agents" (F10 panel 7), the list keeps the long one.
@@ -191,6 +191,7 @@ let seDraft = null;
 let seCatalog = null; // the mcpServers catalog draft: [{ name, command, args }]
 let seTab = 'general';
 let seRoleOpen = null; // the role id whose form is expanded (one at a time)
+let seLogistOpen = null; // the logist id whose form is expanded (one at a time)
 let seResult = null; // the live result line element of the edit dialog
 let seDirty = false;
 let seName = 'New squad'; // the subtitle: the name of the squad being edited
@@ -253,6 +254,8 @@ const promptSection = (get, save, max, def) => {
 };
 const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
 const hint = (t) => h('p', 'se-hint', t);
+// A labeled field cell of the role and logist form grids (F4/F5)
+const field = (name, ...fields) => h('div', 'se-rf', h('span', 'se-rl', name), ...fields);
 // A Limits row (F3): the field and its chips stay on one line, the hint belongs to its own row and
 // sits above the rule that closes it.
 const limitRow = (label, box, chips, text) => h('div', 'se-lr', rowOf(label, box, chips), hint(text));
@@ -316,6 +319,7 @@ export function openSquadEdit(squad) {
   seCatalog = Object.entries(squadsStore?.mcpServers ?? {}).map(([name, e]) => ({ name, command: e.command, args: arr(e.args).join(' ') }));
   seTab = 'general';
   seRoleOpen = null;
+  seLogistOpen = null;
   seDirty = false;
   $('squadEditSub').textContent = seName;
   renderSquadEdit();
@@ -333,12 +337,7 @@ function renderSquadEdit() {
   if (seTab === 'general') body.append(drawGeneral(panel));
   else if (seTab === 'roles') body.append(drawRoles(panel));
   else if (seTab === 'tools') body.append(drawTools(panel));
-  else {
-    body.append(drawLogists(panel));
-    // the pointer line sits under the scroll region, not in it: at the fixed dialog height the last
-    // line of the panel falls below the fold, and this line must always be seen
-    body.append(hint('Server catalog lives in the Tools tab'));
-  }
+  else body.append(drawLogists(panel));
   body.querySelector('.dtab.on')?.focus?.();
 }
 
@@ -574,7 +573,6 @@ function roleForm(r) {
   const done = h('button', 'btn sm pri', 'DONE');
   done.type = 'button';
   done.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
-  const field = (name, ...fields) => h('div', 'se-rf', h('span', 'se-rl', name), ...fields);
   box.append(
     h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)),
     h('div', 'se-rgrid',
@@ -620,15 +618,19 @@ function sePopClose(refocus) {
 addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && sePop) { ev.preventDefault(); ev.stopPropagation(); sePopClose(true); } }, true);
 addEventListener('pointerdown', (ev) => { if (sePop && !sePop.el.contains(ev.target) && !sePop.btn?.contains(ev.target)) sePopClose(false); }, true);
 
-// The Logists tab (F5): every logist is an editable form, the built-in template picker, and the pointer
-// to the catalog that lives in the Tools tab.
+// The Logists tab (F5): the "Logists N logists" header with ADD FROM TEMPLATE and ADD LOGIST in it,
+// then summary rows like the Roles tab (id, label, description over one comma-separated meta line) with
+// EDIT on the right; EDIT expands the row in place into the logist form, one form open at a time.
+const LOGIST_MODES = { default: 'Default', fresh: 'Fresh', alwaysOn: 'Always on' };
 function drawLogists(panel) {
   const n = seDraft.logists.length;
   const add = h('button', 'btn sm', 'ADD LOGIST');
   add.type = 'button';
   add.onclick = () => {
     seDirty = true;
-    seDraft.logists.push({ id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium', scope: 'workspace' });
+    const l = { id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium', scope: 'workspace' };
+    seDraft.logists.push(l);
+    seLogistOpen = l.id;
     renderSquadEdit();
   };
   // The built-in templates of the API payload (no hardcoded UI copy): picking one prefills a new
@@ -648,12 +650,14 @@ function drawLogists(panel) {
         b.onclick = () => {
           sePopClose(false);
           seDirty = true;
-          seDraft.logists.push({
+          const l = {
             id: t.id ?? `logist-${seDraft.logists.length + 1}`, label: t.label, description: t.description ?? '',
             ...(t.connection ? { connection: t.connection } : {}), model: t.model ?? modelOptions(t.connection ?? '')[0] ?? '',
             effort: t.effort ?? 'medium', scope: t.scope ?? 'workspace', mode: t.mode ?? 'default',
             ...(arr(t.tools).length ? { tools: arr(t.tools) } : {}), prompt: t.prompt,
-          });
+          };
+          seDraft.logists.push(l);
+          seLogistOpen = l.id;
           renderSquadEdit();
         };
         p.append(b);
@@ -661,8 +665,32 @@ function drawLogists(panel) {
     });
     addTpl.setAttribute('aria-expanded', 'true'); // lit while open, like the Tools dropdown
   };
-  panel.append(h('div', 'se-lhead', h('h4', '', 'Logists'), h('small', 'se-lcount', `${n} logist${n === 1 ? '' : 's'}`), addTpl, add));
-  for (const l of seDraft.logists) panel.append(logistForm(l));
+  panel.append(h('div', 'se-lhead', h('h4', '', 'Logists'), h('small', 'se-lcount', `${n} logist${n === 1 ? '' : 's'}`), h('small', 'se-lnote', 'Server catalog lives in the Tools tab'), addTpl, add));
+  for (const l of seDraft.logists) {
+    const open = seLogistOpen === l.id;
+    const row = h('div', `se-item${open ? ' open' : ''}`);
+    if (!open) {
+      const editLogist = () => { seLogistOpen = l.id; renderSquadEdit(); };
+      const lConn = connById(l.connection ?? '');
+      const eff = l.effort ?? 'medium';
+      const sent = mapEffort(lConn, eff);
+      const tools = arr(l.tools).length;
+      const sum = h('div', 'se-sum',
+        h('div', 'se-top', h('span', 'se-id', l.id), ...(l.label ? [h('span', 'se-lab', l.label)] : []), h('span', 'se-dim', l.description)),
+        h('div', 'se-dim', `${connName(lConn)}, ${l.model}, effort ${eff}`,
+          ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
+          `, scope ${l.scope ?? 'workspace'}`, `, ${LOGIST_MODES[l.mode ?? 'default'] ?? l.mode}`,
+          `, ${tools} tool${tools === 1 ? '' : 's'}`));
+      sum.onclick = editLogist; // the text block stays clickable as a convenience; EDIT is the visible way in
+      const edit = h('button', 'btn sm', 'EDIT');
+      edit.type = 'button';
+      edit.onclick = editLogist;
+      row.append(sum, edit);
+    } else {
+      row.append(logistForm(l));
+    }
+    panel.append(row);
+  }
   return panel;
 }
 
@@ -695,13 +723,14 @@ function drawTools(panel) {
   panel.append(addSrv);
   return panel;
 }
-// One logist: the id/label/connection/model/effort grid with REMOVE (F5), then one row of Scope,
-// Mode and the Tools dropdown, and the description under it.
+// The open logist form (F5): "id editing" with REMOVE LOGIST and DONE at the top right, the compact
+// three-column grid Id / Label / Connection, Model / Effort / Scope, Mode / Tools, then the
+// description full width and the prompt section under it.
 function logistForm(l) {
-  const box = h('div', 'se-lform');
+  const box = h('div', 'se-form');
   const id = inText(l.id, { label: 'Logist id', ph: 'git-ops' });
   id.classList.add('se-mono'); // ids are mono (F5)
-  id.oninput = () => { l.id = id.value; seDirty = true; };
+  id.oninput = () => { seLogistOpen = l.id = id.value; seDirty = true; };
   const label = inText(l.label ?? '', { label: 'Logist label', ph: 'Label' });
   label.oninput = () => { l.label = label.value; seDirty = true; };
   const conn = select(l.connection ?? '', connOptions(), { label: 'Logist connection', emptyText: 'Anthropic login' });
@@ -710,18 +739,22 @@ function logistForm(l) {
   model.onchange = () => { l.model = model.value; seDirty = true; };
   const effort = effortSelect(l.connection ?? '', l.effort ?? 'medium', { label: 'Logist effort' });
   effort.sel.onchange = () => { l.effort = effort.sel.value; seDirty = true; effort.paint(); };
-  const remove = h('button', 'btn sm quiet', 'REMOVE');
+  const remove = h('button', 'btn sm danger', 'REMOVE LOGIST');
   remove.type = 'button';
-  remove.onclick = () => { seDirty = true; seDraft.logists = seDraft.logists.filter((x) => x !== l); renderSquadEdit(); };
-  box.append(h('div', 'se-lgrid', id, label, conn, model, effort.wrap, remove));
+  remove.onclick = () => { seDirty = true; seDraft.logists = seDraft.logists.filter((x) => x !== l); seLogistOpen = null; renderSquadEdit(); };
+  const done = h('button', 'btn sm pri', 'DONE');
+  done.type = 'button';
+  done.onclick = () => { seLogistOpen = null; renderSquadEdit(); };
+  box.append(
+    h('div', 'se-rhead', h('span', 'se-id', l.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)));
   const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
   scope.onchange = () => { l.scope = scope.value; seDirty = true; };
   const mode = select(l.mode ?? 'default', [
     { value: 'default', label: 'Default' }, { value: 'fresh', label: 'Fresh' }, { value: 'alwaysOn', label: 'Always on' },
   ], { label: 'Mode', allowEmpty: false });
   mode.onchange = () => { l.mode = mode.value; seDirty = true; };
-  // Tools dropdown (F5, one row with Scope and Mode): a button with the checked count, the popover one
-  // checkbox per catalog server. A toggle only repaints the summary, no redraw of the form.
+  // Tools dropdown (F5, a grid cell beside Scope and Mode): a button with the checked count, the popover
+  // one checkbox per catalog server. A toggle only repaints the summary, no redraw of the form.
   const checkedNames = () => seCatalog.map((e) => e.name).filter(Boolean).filter((t) => arr(l.tools).includes(t));
   const toolsBtn = h('button', 'se-toolbtn');
   toolsBtn.type = 'button';
@@ -750,8 +783,11 @@ function logistForm(l) {
   // A logist has no built-in default prompt: an empty one means nothing is appended, so Reset clears the textarea.
   const prompt = promptSection(() => l.prompt ?? '', (text) => { l.prompt = text; }, 8000, () => '');
   box.append(
-    h('div', 'se-lmeta', h('span', 'se-lm', 'Scope'), scope, h('span', 'se-lm', 'Mode'), mode, h('span', 'se-lm', 'Tools'), toolsBtn),
-    h('div', 'se-lmeta', h('span', 'se-lm', 'Description'), desc),
+    h('div', 'se-rgrid',
+      field('Id', id), field('Label', label),
+      field('Connection', conn), field('Model', model), field('Effort', effort.wrap),
+      field('Scope', scope), field('Mode', mode), field('Tools', toolsBtn)),
+    field('Description', desc),
     prompt.el);
   return box;
 }
