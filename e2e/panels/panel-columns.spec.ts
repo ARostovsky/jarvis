@@ -44,10 +44,10 @@ for (const P of PANELS) {
     const ess = popover(page).locator('label', { hasText: P.essential }).first();
     await expect(ess.locator('input')).toBeDisabled(); await expect(ess.locator('input')).toBeChecked(); await expect(ess.locator('.hint')).toHaveText('always');
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'true');
-    // the button sits in the pinned last track, a labeled control inside the 22px header row: no column gives way for it
+    // the button sits in the pinned last track, a compact 24px icon-slot inside the 22px header row: it never widens the grid
     const slot = await blk.evaluate((el) => { const tracks = getComputedStyle(el.querySelector('.pn-list')!).gridTemplateColumns.split(' ').map(parseFloat); return { last: tracks.at(-1)!, btn: el.querySelector('.cb')!.getBoundingClientRect() }; });
-    expect(slot.last).toBeGreaterThanOrEqual(28);
-    expect(Math.round(slot.btn.width)).toBeGreaterThanOrEqual(40); expect(Math.round(slot.btn.height)).toBe(20);
+    expect(slot.last).toBe(P.id === 'jobs' ? 28 : 24); // jobs: the 28px cross track is last; pipeline: the fixed cb icon-slot
+    expect(Math.round(slot.btn.width)).toBe(24); expect(Math.round(slot.btn.height)).toBe(19); // 19px in the 22px row: 1px of air above and below the 21px fill
     // opening the popover moves nothing
     expect(await geometry(blk)).toEqual(base);
     // hide: one click, the popover stays open and keeps the focus
@@ -59,8 +59,17 @@ for (const P of PANELS) {
     const after = await geometry(blk);
     expect(after.tracks).toBe(base.tracks - 1);
     await expect(blk.locator('.pn-cr:visible')).toHaveCount(handles - 1); await expect(blk.locator(`.pn-cr[data-col="${P.key}"]`)).toBeHidden();
-    expect(after.head).toEqual(base.head); expect(after.btn![1]).toBe(base.btn![1]); // the badge widens the last track: only the button moves
-    await expect(blk.locator('.cb-slot b')).toHaveText('1'); await expect(btn).toHaveAttribute('aria-label', 'Columns, 1 hidden');
+    expect(after.head).toEqual(base.head); expect(after.btn![1]).toBe(base.btn![1]); // the badge overhangs the corner inside the fixed 24px slot: nothing moves
+    await expect(blk.locator('.cb-slot b')).toHaveText('1'); await expect(btn).toHaveAttribute('aria-label', 'Columns'); // the count lives in the badge, the label stays the one word
+    // the badge is a notification dot overhanging the button's corner: it never touches the glyph, and the marker of the handle that sits over the button stays off
+    const dot = await btn.evaluate((b) => {
+      const range = document.createRange(); range.setStart(b.firstChild!, 0); range.setEnd(b.firstChild!, (b.firstChild as Text).length);
+      const g = range.getBoundingClientRect(), d = b.querySelector('b')!.getBoundingClientRect();
+      const hit = b.closest('.pn-wrap')!.querySelector('.pn-cr.over-cb');
+      return { inter: g.left < d.right && d.left < g.right && g.top < d.bottom && d.top < g.bottom, mark: hit ? getComputedStyle(hit, '::after').display : null };
+    });
+    expect(dot.inter).toBe(false); // zero glyph pixels under the badge
+    expect(dot.mark).toBe('none');
     await expect(blk.locator(`li.jr ${P.cell}`).first()).toBeHidden();
     // the header labels still sit over their cells
     expect((await over(blk, P.id === 'jobs' ? JOB : PIPE)).every((d) => d === 0)).toBe(true);

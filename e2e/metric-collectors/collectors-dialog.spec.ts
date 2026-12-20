@@ -80,19 +80,25 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   await expect(page.locator('dialog[open]')).toHaveCount(1); // no second dialog anywhere
   await expect.poll(async () => (await info(page, src.name))?.status).toBe('approved');
 
-  // the approved detail: the four peer tabs and the three zones of the Overview tab
-  for (const t of ['Overview', 'Manifests', 'Show Mode', 'Code']) await expect(detail(page).getByRole('tab', { name: t })).toBeVisible();
-  await expect(detail(page).locator('.coll-znote', { hasText: 'machine settings, not in manifest.json' })).toHaveCount(1);
-  await expect(detail(page).locator('.coll-znote', { hasText: 'saved into manifest.json' })).toHaveCount(2);
-  // the About zone: the description as read-mostly text, the command, the approval audit line
+  // the approved detail: the four peer tabs and the three sections of the Settings tab
+  for (const t of ['Settings', 'Manifests', 'Show Mode', 'Code']) await expect(detail(page).getByRole('tab', { name: t })).toBeVisible();
+  const secOf = (title: string) => detail(page).locator('.se-sec', { hasText: title });
+  await expect(secOf('Status and scope').locator('.se-sec-c')).toHaveText('machine settings, not in manifest.json');
+  await expect(secOf('Run settings').locator('.se-sec-c')).toHaveText('Saved into manifest.json; poll runs, timeout kills.');
+  await expect(secOf('About').locator('.se-sec-c')).toHaveText('saved into manifest.json');
+  // each caption sits under its section title, the same pattern in every section
+  const zhead = secOf('Status and scope');
+  expect((await zhead.locator('.se-sec-c').boundingBox())!.y).toBeGreaterThan((await zhead.locator('.se-sec-t').boundingBox())!.y);
+  // the About section: the description as read-mostly text, the Command row, the Commit and Approved rows
   await expect(detail(page).locator('.coll-desc')).toHaveText('Deterministic test metric collector');
   await expect(detail(page).getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-  await expect(detail(page).locator('.coll-kv-l')).toHaveText('Command');
-  await expect(detail(page).locator('.coll-audit')).toContainText('approved');
+  await expect(secOf('About').locator('.se-row', { hasText: 'Command' }).locator('.coll-kv-v')).toHaveText('node fake.ts');
+  await expect(secOf('About').locator('.se-row', { hasText: 'Commit' }).locator('.se-v')).toHaveText(/^[0-9a-f]{8}$/);
+  await expect(secOf('About').locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
   // the Runs control of the scope zone: Per workspace is the normal state
   await expect(detail(page).locator('.runs-seg .runs-b[data-val="perws"]')).toHaveAttribute('aria-checked', 'true');
   await expect(detail(page).locator('.runs-hint')).toHaveText('Per workspace: each workspace decides with its own Enabled setting.');
-  await expect(detail(page).getByLabel('Poll every')).toBeVisible(); // the manifest fields are inputs in the Run settings zone
+  await expect(detail(page).getByLabel('Poll every')).toBeVisible(); // the manifest fields are inputs in the Run settings section
   await expect(detail(page).getByLabel('Timeout')).toBeVisible();
   // the Manifests tab: the read-only manifest.json in the viewer chrome, its keys dimmed
   await detail(page).getByRole('tab', { name: 'Manifests' }).click();
@@ -478,32 +484,56 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await row(page, src.name).click();
   const d = detail(page);
 
-  // the fields render from the real manifest; the About zone carries the read-only facts
+  // the fields render from the real manifest; the About section carries the read-only rows
   await expect(d.locator('.coll-desc')).toHaveText('Deterministic test metric collector: prints FAKE_METRICS_DIR/out.json');
   await expect(d.getByLabel('Poll every')).toHaveValue('1');
   await expect(d.getByLabel('Poll every')).toHaveAttribute('min', '1'); // the client-side minimum is 1, not 0
   await expect(d.getByLabel('Timeout')).toHaveValue('5');
-  await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveValue(src.data);
-  await expect(d.getByLabel('env EXTRA', { exact: true })).toHaveValue('one');
-  await expect(d.getByRole('button', { name: 'Copy EXTRA', exact: true })).toBeVisible(); // every env row carries its Copy button
+  // the env values are shared secret/token fields: password type, the stored key never prefilled, the
+  // dim placeholder is the only hint (no Copy button, no hint line under the field)
+  await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveValue('');
+  await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveAttribute('type', 'password');
+  await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveAttribute('placeholder', 'stored, leave empty to keep');
+  await expect(d.getByLabel('env EXTRA', { exact: true })).toHaveAttribute('placeholder', 'stored, leave empty to keep');
+  await expect(d.getByRole('button', { name: 'Copy EXTRA', exact: true })).toHaveCount(0); // the env rows carry no Copy button anymore
   await expect(d.locator('.coll-kv-v')).toHaveText('node fake.ts'); // command + args joined
   const needs = d.locator('.coll-note');
   await expect(needs.locator('summary')).toHaveText('Needs (1)'); // the needs note stays collapsed until opened
   await needs.locator('summary').click();
   await expect(needs.locator('.coll-note-b')).toHaveText('vpn');
-  await expect(d.locator('.coll-audit')).toContainText('approved');
+  await expect(d.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
 
-  // an invalid value: the plain-word rule under the field, no server round trip, SAVE stays off
-  const nums = d.locator('.cfg-nums');
-  const h0 = (await nums.boundingBox())!.height;
+  // the Connections-style rows of the Run settings section: one row per field with thin dividers, the
+  // seconds fields carry the in-box unit and their preset chips
+  const runSec = d.locator('.se-sec', { hasText: 'Run settings' });
+  await expect(runSec.locator('.se-row')).toHaveCount(6); // Label, Poll every, Timeout and the three env keys
+  const pollRow = runSec.locator('.se-row[data-field="pollS"]');
+  const toRow = runSec.locator('.se-row[data-field="timeoutS"]');
+  await expect(pollRow.locator('.inp-num')).toHaveCSS('width', '84px');
+  await expect(pollRow.locator('.numwrap .unit')).toHaveText('s');
+  await expect(pollRow.locator('.pchip')).toHaveText(['15', '30', '60', '120']);
+  await expect(toRow.locator('.pchip')).toHaveText(['30', '60', '120', '300']);
+  // the label column fits the env keys together with the reserved dot slot: no key spills into its input
+  const envRow = runSec.locator('.se-row[data-field="env:FAKE_METRICS_DIR"]');
+  await expect(envRow.locator('.se-l')).toHaveCSS('width', '140px');
+  expect(await envRow.locator('.se-l').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  // one chip click sets the field value and lights the matching chip
+  await pollRow.locator('.pchip', { hasText: '30' }).click();
+  await expect(d.getByLabel('Poll every')).toHaveValue('30');
+  await expect(pollRow.locator('.pchip.on')).toHaveText('30');
+  // an invalid value: the plain-word rule in the row's second line, no server round trip, SAVE stays off
   const t0 = (await d.getByLabel('Timeout').boundingBox())!.x; // the dot of the edited field must not push this column
   const nm0 = (await row(page, src.name).locator('.md-name').boundingBox())!.x; // nor the sidebar name
   await d.getByLabel('Poll every').fill('0');
-  await expect(d.locator('.f-msg.err').first()).toHaveText('Poll every must be a number of seconds from 1 to 3600.');
+  await expect(pollRow.locator('.f-rule.err')).toHaveText('Poll every must be a number of seconds from 1 to 3600.');
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toBeDisabled();
-  await expect((await nums.boundingBox())!.height).toBe(h0); // the message takes its reserved lines, no layout jump
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change'); // the invalid value is still an edit
-  await expect(d.locator('.cfg-f.chg')).toHaveCount(1); // the amber dot of the edited number field
+  await expect(pollRow).toHaveClass(/chg/); // the amber dot of the edited number field
+  const rb = (await pollRow.locator('.f-rule.err').boundingBox())!, ib = (await pollRow.locator('.inp-num').boundingBox())!;
+  expect(rb.y).toBeGreaterThanOrEqual(ib.y + ib.height); // the rule line starts under the input
+  const ruleTextY = await pollRow.locator('.f-rule.err').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().y; });
+  expect(ruleTextY).toBeGreaterThanOrEqual(ib.y + ib.height + 5); // it breathes 6px below the input
+  expect((await toRow.boundingBox())!.y).toBeGreaterThan(ruleTextY); // and stays above the row's divider
   expect((await d.getByLabel('Timeout').boundingBox())!.x).toBe(t0); // the dot's slot is reserved: no reflow (Q10)
   expect((await row(page, src.name).locator('.md-name').boundingBox())!.x).toBe(nm0);
 
@@ -523,8 +553,8 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await d.getByLabel('env EXTRA', { exact: true }).fill('two');
   // the Q8-A amber note next to Save says what the script will read, and the collector stays approved
   await expect(page.locator('#collectors .dlg-envnote')).toHaveText('EXTRA is changing: the script will read the new value. The collector stays approved.');
-  await expect(d.locator('.coll-desc-row')).toHaveClass(/chg/); // the dot of the edited description
-  await expect(d.locator('.sbox.chg')).toHaveCount(1); // the dot of the edited env row
+  await expect(d.locator('.se-row[data-field="description"]')).toHaveClass(/chg/); // the dot of the edited description
+  await expect(d.locator('.se-row[data-field="env:EXTRA"]')).toHaveClass(/chg/); // the dot of the edited env row
   expect((await d.getByLabel('env EXTRA', { exact: true }).boundingBox())!.x).toBe(envX); // its slot is reserved too
   await d.getByLabel('env EXTRA2', { exact: true }).fill('three'); // a second env edit must not drop the first one
   await d.getByLabel('env EXTRA2', { exact: true }).fill('one'); // a reverted env key leaves the edit, the other keys stay
@@ -563,10 +593,10 @@ test('the display label: the list row, the head and the panel card show it, SAVE
   await expect(d.locator('.coll-name')).toHaveText('Disk usage');
   await expect(d.locator('.coll-name')).toHaveAttribute('title', src.name);
   await expect(d.locator('.sm-cname')).toHaveCount(0); // the Show mode tab is one tab away
-  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText('Disk usage');
-  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveAttribute('title', `${src.name} · fake.ts`);
+  await expect(metricCard(page, src.name).locator('.ms-tag')).toContainText('Disk usage');
+  await expect(metricCard(page, src.name).locator('.ms-tag')).toHaveAttribute('title', `${src.name} · fake.ts`);
 
-  // the About zone field renders the manifest value; an edit rides the same SAVE as the other manifest fields
+  // the Label field of Run settings renders the manifest value; an edit rides the same SAVE as the other manifest fields
   const lb = d.getByLabel('Label');
   await expect(lb).toHaveValue('Disk usage');
   await lb.fill('Disk space');
@@ -581,7 +611,7 @@ test('the display label: the list row, the head and the panel card show it, SAVE
 
   // the new label reaches the panel data (what the Workspace setup Metrics tab shows) and the card
   await expect.poll(async () => (await panelsOf(page, ws)).find((x: any) => x.panelId === 'metrics')?.data?.sources?.find((s: any) => s.name === src.name)?.label).toBe('Disk space');
-  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText('Disk space');
+  await expect(metricCard(page, src.name).locator('.ms-tag')).toContainText('Disk space');
 
   // an empty label removes the field: the UI shows the name again
   await openWs(page, ws);
@@ -592,7 +622,7 @@ test('the display label: the list row, the head and the panel card show it, SAVE
   expect('label' in JSON.parse(readFileSync(file, 'utf8'))).toBe(false);
   await openWs(page, ws);
   await expect(row(page, src.name).locator('.md-name')).toHaveText(src.name);
-  await expect(metricCard(page, src.name).locator('.ms-name')).toHaveText(src.name);
+  await expect(metricCard(page, src.name).locator('.ms-tag')).toContainText(src.name);
 });
 
 test('Escape and Cancel on a dirty dialog ask once; Discard closes and saves nothing', async ({ page }) => {

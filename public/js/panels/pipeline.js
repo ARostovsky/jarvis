@@ -1,5 +1,5 @@
 import { colHead, colsFor } from './columns.js';
-import { checkRow, JOB_STATES, pnBtn, progCell, tickDur, watchedRun } from './jobrows.js';
+import { checkRow, JOB_STATES, pnBtn, progCell, tickDur, tickDurAll, watchedRun } from './jobrows.js';
 import { wsPost } from '../api.js';
 import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
@@ -113,6 +113,7 @@ export const pipeline = {
     if (!d.items.length) { el.append(h('div', 'pn-empty', d.status === 'done' || d.status === 'stopped' ? 'No items.' : 'No items yet. Pipeline is idle.')); return; } // the queue and the finished items live in the Pipelines dialog, not here
     const ul = h('ul', 'pn-list pi-list'); ul.setAttribute('aria-label', `Pipeline ${d.pid}`);
     ul.append(...d.items.map(item)); // the server sends the escalated ones first
+    tickDurAll(ul); // one tier for every running row of the list
     el.append(ul);
     colHead(el, ctx, colsFor('pipeline', d));
   },

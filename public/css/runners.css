@@ -33,8 +33,8 @@
   margin: 6px 0;
 }
 
-/* The Runners dialog: the master-detail view (the frame, the list rows, the switch and the facts grid are in dlgkit.css).
-   The .rd-* rules are shared by the Metric collectors dialog. */
+/* The Runners dialog: the master-detail view (the frame, the list rows, the switch and the Connections
+   Settings section pattern are in dlgkit.css). The .rd-* rules are shared by the Metric collectors dialog. */
 .md-detail h4.rd-title {
   display: flex;
   align-items: center;
@@ -82,83 +82,8 @@
   font-size: var(--fs-body);
   color: var(--muted);
 }
-.sbox {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 54px;
-  padding: 10px 16px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-}
-.sbox .sb-txt {
-  flex: 1;
-  min-width: 0;
-}
-.sbox .sb-l {
-  font: 600 var(--fs-small) var(--font-ui);
-  color: var(--text);
-}
-.sbox.chg .sb-l::before { /* the amber dirty dot of an edited row (the Metric collectors env rows) */
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: var(--warn);
-  vertical-align: 1px;
-}
-.sbox .sb-hint {
-  font-size: var(--fs-small);
-  color: var(--muted);
-}
-.sbox .sb-ctl {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.sbox .sb-stack {
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-.sbox input[type='number'] {
-  width: 104px;
-  flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  font: 16px var(--font-ui);
-  padding: 14px 16px;
-}
-/* the Label text field keeps the app's text-input look, like the connections form fields */
-.sbox input[type='text'] {
-  width: 220px;
-  min-width: 0;
-  padding: 0 10px;
-  border: var(--rule);
-  background: var(--cyan-a03);
-  font: 15px var(--font-ui);
-  color: var(--text);
-}
-.sbox input[type='text']::placeholder {
-  color: var(--placeholder);
-}
-.sbox input[type='text']:focus {
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 1px var(--cyan);
-  outline: none;
-}
-.sb-unit {
-  font-size: var(--fs-small);
-  color: var(--muted);
-}
-.sb-note {
-  font-size: var(--fs-small);
-  color: var(--muted);
-}
+/* The Settings tab rides the shared Connections Settings pattern of dlgkit.css (se-sec/se-row,
+   secsField with its unit and preset chips, the Facts rows); the old .sbox card rows are gone. */
 .rd-shot {
   display: block;
 }

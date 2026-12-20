@@ -52,7 +52,12 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   await dlg(page).locator(`.md-row[data-name="${r.name}"]`).click();
   const poll = dlg(page).locator('input[aria-label="Poll every"]');
   await expect(poll).toHaveValue('1');
+  // an invalid value keeps the tab's Save off: the wrapped runners model reports valid()
+  await poll.fill('-1');
+  await expect(dlg(page).locator('.f-rule.err')).toHaveText('Poll every must be a number of seconds from 1 to 3600.'); // the rule quotes limits.minPollS of the test runners.json, the bounds the server enforces
+  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeDisabled();
   await poll.fill('60');
+  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeEnabled();
   await tabsBar(page).getByRole('tab', { name: 'Panel metrics' }).click();
   // N6O-2: the graphs checkbox kept its native look when the composer draft rule stopped styling every input
   const graphs = dlg(page).locator('.mt-graphs input');

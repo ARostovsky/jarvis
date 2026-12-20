@@ -110,12 +110,6 @@ export function pointTime(hist, i, pollS = 60) {
   const pts = Array.isArray(hist) ? hist : [], at = pts[i]?.[0], last = pts.at(-1)?.[0];
   return Number.isFinite(at) ? at : Number.isFinite(last) ? last - (pts.length - 1 - i) * pollS * 1000 : NaN;
 }
-// The axis label at the left end: the real span of the longest history of the source, "-30 min" or "-6 h".
-export function spanLabel(src) {
-  const t = (Array.isArray(src.metrics) ? src.metrics : []).flatMap((m) => (Array.isArray(m.hist) && m.hist.length > 1 ? [m.hist.at(-1)[0] - m.hist[0][0]] : []));
-  const min = Math.round(Math.max(0, ...t) / 60000);
-  return min < 120 ? `-${Math.max(min, 1)} min` : `-${Math.round(min / 60)} h`;
-}
 // The card time of a sample: "just now" and "N min ago" on today's samples, the moment itself on older days.
 export const agoText = (at, now = Date.now()) => {
   const t = typeof at === 'number' ? at : Date.parse(at);

@@ -737,7 +737,7 @@ test('the pipeline table: no queue line in the zone, at panel 700 the Title keep
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1400);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(0))));
-  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '700px')); return await body.evaluate((el) => el.scrollWidth - el.clientWidth); }).toBeGreaterThan(100);
+  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '700px')); return await body.evaluate((el) => el.scrollWidth - el.clientWidth); }).toBeGreaterThan(40); // the fixed columns still do not squeeze; the 24px columns-button slot shrinks the overflow the old wide button added
   const t1 = line(page, 'tix', 't1');
   expect(await t1.locator('.pt').evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBeGreaterThanOrEqual(240); // W4: the title has a min width and wins
   // nothing sticky (C4): the whole row and its header move with the scroll

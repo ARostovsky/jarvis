@@ -5,7 +5,7 @@ import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
 import { busy, poolPendingOf, poolStepper } from './panels/pipeline.js';
-import { pnBtn, tickDur, watchedRun } from './panels/jobrows.js';
+import { pnBtn, tickDur, tickDurAll, watchedRun } from './panels/jobrows.js';
 
 // The Pipelines dialog: a master-detail like Runners. The list holds the running pipelines and the
 // spec catalog (Start per spec, the "Disabled everywhere" switch in a spec's detail); the detail
@@ -304,6 +304,7 @@ function viewOf(d, redraw) {
     }
     out.append(grp);
   }
+  tickDurAll(out); // one tier for every running row of the dialog's list
   return out;
 }
 

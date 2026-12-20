@@ -1,7 +1,7 @@
 import { postJson } from './api.js';
 import { openArchived } from './archived.js';
 import { openDlg } from './dlgkit.js';
-import { loadSquads, connName } from './squads.js';
+import { loadSquads, arbiterConn, connName, modelLabelOf } from './squads.js';
 import { connList, squadList, squadsStore } from './state.js';
 import { ui } from './ui.js';
 import { $, arr, h } from './util/dom.js';
@@ -77,7 +77,7 @@ const wsSquadLine = (s) => {
   const conns = [...new Set([...roles, ...logists].map((m) => connName(connList.connections.find((c) => c.id === m.connection))))];
   const counts = [`${roles.length} role${roles.length === 1 ? '' : 's'}`];
   if (logists.length) counts.push(`${logists.length} logist${logists.length === 1 ? '' : 's'}`);
-  return `Ceiling ${s.costCeilingUsd ? `$${s.costCeilingUsd}` : 'off'}. ${counts.join(' and ')}${conns.length ? ` on ${conns.join(' and ')}` : ''}. Arbiter: ${s.arbiter?.model ?? 'sonnet'}.`;
+  return `Ceiling ${s.costCeilingUsd ? `$${s.costCeilingUsd}` : 'off'}. ${counts.join(' and ')}${conns.length ? ` on ${conns.join(' and ')}` : ''}. Arbiter: ${s.arbiter?.model ? modelLabelOf(arbiterConn(s), s.arbiter.model) : 'sonnet'}.`;
 };
 let wsSquadId = null; // the picked squad id; a rebuild (a squads reload) must not reset it
 function renderWsSquads() {

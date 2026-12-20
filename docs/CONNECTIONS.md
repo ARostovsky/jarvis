@@ -35,6 +35,7 @@ The record is never a Connection: it gains no id, name, baseUrl, apiKey, harness
 Each connection lists the models its gateway serves, one entry per model:
 
 - `id`: the model name exactly as the gateway knows it (for example `claude-sonnet-5-5` or a self-hosted name). Passed to the SDK unchanged; for the Anthropic login any name the claude CLI understands (for example `sonnet`) works.
+- `label`: optional short name the UI shows instead of the id (the agent card metadata, the node status lines, the model pickers and the squad role summaries). Without it, or blank, the id is shown as before. Where a label replaces the id, the id stays reachable in the tooltip of the agent card and the graph node; the Connections dialog always shows both. Edited per model in its models table; what squads and roles store is always the id.
 - `capabilities.vision`: true when the model can read screenshots and photos. Image tasks are routed only to roles whose model has this.
 - `contextWindow`: the model's context window in tokens. The reset percents apply to it. Without it the session-reported window is used.
 - `reset`: `{softPercent, hardPercent}`, integer percents of the context window, defaults 50 and 75, soft lower than hard (a cross-field rule checked at boot and at every save). The soft bound waits for a calm moment, the hard bound resets at the next result. When neither a declared window nor a session-reported window is known, the flat internal defaults 150000/200000 remain. Reset bounds live here, on the model entry, never on a squad or role.

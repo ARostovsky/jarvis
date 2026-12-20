@@ -23,9 +23,12 @@ export function setPanelHidden(id, hidden) {
 }
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
 // The run time of a job: "running 44m" while it runs, "finished 20:12, ran 3 min" once it ended.
-export const tickDur = (s) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = s.dataset.f ? `finished ${fmtTs(b)}` : fmtRunning(b - a); };
+// `max` is the longest running span of the same list: it picks the one tier every row of that list shows.
+export const tickDur = (s, max) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = s.dataset.f ? `finished ${fmtTs(b)}` : fmtRunning(b - a, max); };
+// Every .dur span of one list at one tier: the longest still-running span of the list decides the unit for all of its rows.
+export const tickDurAll = (scope) => { let mx = 0; scope.querySelectorAll('.dur:not([data-f])').forEach((s) => { const a = Date.parse(s.dataset.s); if (Number.isFinite(a)) mx = Math.max(mx, Date.now() - a); }); scope.querySelectorAll('.dur').forEach((s) => tickDur(s, mx)); };
 let durTick = 0; // seconds show under a minute: those tick every second, the rest every 30 s
-setInterval(() => { durTick++; document.querySelectorAll('#panels .dur').forEach((s) => { if (!s.dataset.f && (durTick % 30 === 0 || s.textContent.endsWith('s'))) tickDur(s); }); }, 1000);
+setInterval(() => { durTick++; document.querySelectorAll('#panels .pn-list').forEach((l) => { const ds = [...l.querySelectorAll('.dur')]; if (ds.some((s) => !s.dataset.f && (durTick % 30 === 0 || s.textContent.endsWith('s')))) tickDurAll(l); }); }, 1000);
 export const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-btn', label); b.type = 'button'; b.setAttribute('aria-label', aria); if (aria !== label) b.title = aria; b.dataset.fk = `b:${aria}`; b.onclick = fn; return b; };
 
 export const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);

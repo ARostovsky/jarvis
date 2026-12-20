@@ -1,8 +1,9 @@
-/* The Connections dialog: a 1200 px master-detail (plan 3.12). The left list holds the Anthropic login
-   row and one rich row per connection; the right pane is the form of the picked connection. */
+/* The Connections dialog: a master-detail (plan 3.12), 1320 px so the models table keeps room for the
+   id and label columns. The left list holds the Anthropic login row and one rich row per connection;
+   the right pane is the form of the picked connection. */
 
 #connections {
-  width: min(1200px, 96vw);
+  width: min(1320px, 96vw);
   height: min(820px, 92vh);
 }
 
@@ -188,83 +189,8 @@
   padding: 0 10px;
   font-family: var(--font-ui);
 }
-/* the Squads General section pattern (Q24 B), scoped to this dialog: the section title and its
-   purpose in a left column, label-left field-right rows with dividers in the right column */
-#connDetail .se-sec {
-  display: flex;
-  gap: 24px;
-  padding: 14px 0 8px;
-  border-bottom: 1px solid var(--line);
-}
-#connDetail .se-sec-h {
-  flex: none;
-  width: 200px;
-}
-#connDetail .se-sec-t {
-  margin: 0;
-  font: 600 15px var(--font-ui);
-  color: var(--text);
-}
-#connDetail .se-sec-c {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-#connDetail .se-sec-b {
-  flex: 1;
-  min-width: 0;
-  margin-top: -6px;
-}
-#connDetail .se-sec-b > :last-child {
-  border-bottom: none; /* the section's own rule closes it, the last row drops its border */
-}
-#connDetail .se-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--line);
-}
-#connDetail .se-sec .se-l {
-  flex: none;
-  width: 150px;
-  font-size: 13.5px;
-  letter-spacing: 0;
-  color: var(--label);
-  white-space: nowrap;
-}
-#connDetail .se-f {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#connDetail .se-f input,
-#connDetail .se-f select,
-#connDetail .se-f textarea {
-  border: var(--rule);
-  padding: 4px 8px;
-  background-color: var(--cyan-a03);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 13.5px;
-}
-#connDetail .se-f input:focus,
-#connDetail .se-f select:focus,
-#connDetail .se-f textarea:focus {
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 1px var(--cyan);
-  outline: none;
-}
-#connDetail .se-f input:not([type='checkbox']) {
-  flex: 1 1 200px;
-  min-width: 120px;
-}
-#connDetail .se-f input::placeholder {
-  color: var(--placeholder);
-}
+/* the Squads General section pattern (Q24 B) now lives unscoped in dlgkit.css (the shared
+   :is(#connDetail, ...) block), used by Connections, Squads and the two Settings tabs */
 #connDetail .se-f .cf-w140 {
   flex: none;
   width: 140px;
@@ -342,12 +268,15 @@
   background: transparent;
 }
 
-/* one-line model rows: id, vision, context window, prices; the labeled Context limits expander under
-   the row opens the reset percents */
+/* one-line model rows: id, label, vision, context window, prices; the labeled Context limits expander
+   under the row opens the reset percents. The id and label columns share the free space: the id is the
+   machine string, the label the human name the UI shows in its place. The fixed columns stay narrow so
+   both flexible columns keep a real id and label readable; a longer value ellipsises, and the full text
+   rides the title tooltip of every ellipsising field (the id and the numeric columns) */
 .cf-cols,
 .cf-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px 80px 64px 72px 84px 32px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 36px 80px 56px 64px 72px 26px;
   gap: 8px;
   align-items: center;
 }
@@ -396,7 +325,7 @@
   padding: 0 8px;
   text-overflow: ellipsis;
 }
-#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 84 px cache field fits its "optional" placeholder whole */
+#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 72 px cache field fits its "optional" placeholder whole */
   font-size: 12px;
 }
 .cf-vis {

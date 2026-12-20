@@ -15,3 +15,8 @@ export function note(text) {
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => n.classList.remove('show'), 2500);
 }
+
+// The shared clipboard copy helper: the note confirms, the toast reports a failure.
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); note('Copied'); } catch { toast('copy failed'); }
+}

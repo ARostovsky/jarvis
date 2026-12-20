@@ -93,7 +93,7 @@ test('a focused graph node has no browser outline, its ring turns cyan', async (
   expect(state.ring).toBe('rgb(79, 216, 255)');
 });
 
-test('panel controls keep their sizes: buttons 24px, stepper buttons 28x28', async ({ page }) => {
+test('panel controls keep their sizes: buttons 24px, the stepper box the same 24px, its buttons 22x22', async ({ page }) => {
   const name = uniq('ctlsize'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
@@ -102,9 +102,16 @@ test('panel controls keep their sizes: buttons 24px, stepper buttons 28x28', asy
   await expect(b).toBeVisible();
   const btn = await box(b.locator('.pn-btn').first());
   expect(btn.height).toBeGreaterThanOrEqual(24);
+  const stepBox = await box(b.locator('.pn-step'));
+  expect(stepBox.height).toBe(24); // the shared control height: flush tops and bottoms with PAUSE and PIPELINES
   const step = await box(b.locator('.pn-step-b').first());
-  expect(step.width).toBe(28);
-  expect(step.height).toBe(28);
+  expect(step.width).toBe(22);
+  expect(step.height).toBe(22);
+  // every control of the head row shares one top and one bottom edge
+  const edges = await b.evaluate((el) => { const rs = [...el.querySelectorAll('.pn-h .pn-btn, .pn-h .pn-step')].map((x) => x.getBoundingClientRect()); return { tops: new Set(rs.map((r) => Math.round(r.top * 10) / 10)).size, bottoms: new Set(rs.map((r) => Math.round(r.bottom * 10) / 10)).size, n: rs.length }; });
+  expect(edges.n).toBeGreaterThanOrEqual(3);
+  expect(edges.tops).toBe(1);
+  expect(edges.bottoms).toBe(1);
 });
 
 test('the stepper label reads Pool size in sentence case', async ({ page }) => {

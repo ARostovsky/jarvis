@@ -1,5 +1,5 @@
 import { postJson } from './api.js';
-import { openDlg } from './dlgkit.js';
+import { openDlg, rowOf, sec } from './dlgkit.js';
 import { connList, squadList, setConnList } from './state.js';
 import { ui } from './ui.js';
 import { choose } from './util/choose.js';
@@ -54,7 +54,7 @@ const call = async (path, data) => {
 const toDraft = (c) => ({
   name: c?.name ?? '', baseUrl: c?.baseUrl ?? '', apiKey: '', harness: c?.harness ?? 'claude-code',
   models: arr(c?.models).map((m) => ({
-    id: m.id ?? '', vision: !!m.capabilities?.vision,
+    id: m.id ?? '', label: m.label ?? '', vision: !!m.capabilities?.vision,
     ctx: m.contextWindow != null ? String(m.contextWindow) : '',
     soft: m.reset?.softPercent != null ? String(m.reset.softPercent) : '', hard: m.reset?.hardPercent != null ? String(m.reset.hardPercent) : '',
     pin: m.pricing?.inputUsdPerMtok != null ? String(m.pricing.inputUsdPerMtok) : '', pout: m.pricing?.outputUsdPerMtok != null ? String(m.pricing.outputUsdPerMtok) : '',
@@ -66,7 +66,7 @@ const num = (v) => { const n = Number(v); return String(v).trim() !== '' && Numb
 const bodyOf = () => ({
   name: draft.name, baseUrl: draft.baseUrl, apiKey: draft.apiKey, harness: draft.harness,
   models: draft.models.filter((m) => m.id.trim()).map((m) => ({
-    id: m.id.trim(), capabilities: { vision: m.vision },
+    id: m.id.trim(), ...(m.label.trim() ? { label: m.label.trim() } : {}), capabilities: { vision: m.vision },
     ...(num(m.ctx) !== undefined ? { contextWindow: num(m.ctx) } : {}),
     ...(num(m.soft) !== undefined || num(m.hard) !== undefined ? { reset: { ...(num(m.soft) !== undefined ? { softPercent: num(m.soft) } : {}), ...(num(m.hard) !== undefined ? { hardPercent: num(m.hard) } : {}) } } : {}),
     ...(num(m.pin) !== undefined || num(m.pout) !== undefined || num(m.pcache) !== undefined ? { pricing: { ...(num(m.pin) !== undefined ? { inputUsdPerMtok: num(m.pin) } : {}), ...(num(m.pout) !== undefined ? { outputUsdPerMtok: num(m.pout) } : {}), ...(num(m.pcache) !== undefined ? { cacheReadUsdPerMtok: num(m.pcache) } : {}) } } : {}),
@@ -155,12 +155,8 @@ const inTxt = (val, { ph = '', label = '', cls = '' } = {}) => {
   if (label) i.setAttribute('aria-label', label);
   return i;
 };
-// The Squads General section pattern (Q24 B): the section title and its one-line purpose sit in a
-// left column, the label-left field-right rows with dividers fill the right column.
-const sec = (title, caption, ...kids) => h('div', 'se-sec',
-  h('div', 'se-sec-h', h('h4', 'se-sec-t', title), typeof caption === 'string' || !caption ? h('p', 'se-sec-c', caption ?? '') : caption),
-  h('div', 'se-sec-b', ...kids));
-const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
+// The Squads General section pattern (Q24 B) now lives in dlgkit (sec/rowOf), shared with the Runners
+// and Metric collectors Settings tabs.
 // A middle-truncated URL: both ends of the host stay readable (Q24 B), the full value sits in the tooltip.
 const midTrunc = (s, max = 60) => (s.length <= max ? s : `${s.slice(0, 36)}…${s.slice(-18)}`);
 // One effort-map field row; empty value = the identity mapping. Shared by both panes.
@@ -234,7 +230,7 @@ function renderDetail() {
   url.addEventListener('blur', syncUrl);
   url.oninput = () => { draft.baseUrl = url.value; mark(); syncUrl(); };
   const urlHost = h('span', 'cf-urlhost', url, urlSnap);
-  const key = Object.assign(document.createElement('input'), { type: 'password', value: '', className: '' });
+  const key = Object.assign(document.createElement('input'), { type: 'password', value: '', className: 'secret' }); // the shared secret/token field class, also the collectors env values
   key.autocomplete = 'new-password';
   key.spellcheck = false;
   key.placeholder = stored?.hasKey ? 'stored, leave empty to keep' : '';
@@ -255,11 +251,11 @@ function renderDetail() {
   const models = h('div', 'cf-models');
   const modelsCap = h('p', 'se-sec-c', ''); // the live caption of the Models section
   const cols = h('div', 'cf-cols',
-    h('span', 'cf-l', 'Model id'), h('span', 'cf-l c-c', 'Vision'), h('span', 'cf-l c-r', 'Context'),
+    h('span', 'cf-l', 'Model id'), h('span', 'cf-l', 'Label'), h('span', 'cf-l c-c', 'Vision'), h('span', 'cf-l c-r', 'Context'),
     h('span', 'cf-l c-r', 'In $/M'), h('span', 'cf-l c-r', 'Out $/M'), h('span', 'cf-l c-r', 'Cache $/M'), h('span'));
   const drawModels = () => {
     models.replaceChildren();
-    modelsCap.textContent = `Ids this connection serves. ${draft.models.length} model${draft.models.length === 1 ? '' : 's'}.`;
+    modelsCap.textContent = `Ids this connection serves. ${draft.models.length} model${draft.models.length === 1 ? '' : 's'}. An empty Label shows the id.`;
     cols.hidden = !draft.models.length; // no models, no column header row (mockup F10)
     test.hidden = !draft.models.length; // nothing to test: no button either (mockup F10 card 6)
     if (!draft.models.length) models.append(h('p', 'cd-empty', 'No models yet. ADD MODEL and enter an id your gateway serves.'));
@@ -296,22 +292,32 @@ function renderDetail() {
 
     const idIn = inTxt(m.id, { ph: 'qwen3-max', label: 'Model id', cls: 'cf-mid' });
     idIn.title = m.id; // the column ellipsises long ids: the full value rides the tooltip
-    idIn.oninput = () => { m.id = idIn.value; idIn.title = idIn.value; mark(); };
+    // The display label: its ghost text is the id (the default value, so the untouched state reads as "id");
+    // a custom label replaces the id everywhere in the UI, the id stays reachable in tooltips.
+    const labIn = inTxt(m.label, { ph: m.id || 'id', label: 'Display label' });
+    labIn.maxLength = 60;
+    labIn.title = m.id ? `Empty shows the model id (${m.id}).` : 'Empty shows the model id.';
+    const syncLab = () => {
+      labIn.placeholder = m.id || 'id';
+      labIn.title = m.id ? `Empty shows the model id (${m.id}).` : 'Empty shows the model id.';
+    };
+    labIn.oninput = () => { m.label = labIn.value; mark(); };
+    idIn.oninput = () => { m.id = idIn.value; idIn.title = idIn.value; syncLab(); mark(); };
     const vision = Object.assign(document.createElement('input'), { type: 'checkbox', checked: m.vision });
     vision.setAttribute('aria-label', 'Vision');
     vision.onchange = () => { m.vision = vision.checked; mark(); };
-    const ctxIn = inTxt(m.ctx, { ph: 'window', label: 'Context window, tokens', cls: 'cf-num' });
-    ctxIn.inputMode = 'numeric';
-    ctxIn.oninput = () => { m.ctx = ctxIn.value; mark(); sync(); };
-    const pinIn = inTxt(m.pin, { ph: 'in $/M', label: 'Input price, USD per million tokens', cls: 'cf-num' });
-    pinIn.inputMode = 'decimal';
-    pinIn.oninput = () => { m.pin = pinIn.value; mark(); };
-    const poutIn = inTxt(m.pout, { ph: 'out $/M', label: 'Output price, USD per million tokens', cls: 'cf-num' });
-    poutIn.inputMode = 'decimal';
-    poutIn.oninput = () => { m.pout = poutIn.value; mark(); };
-    const pcacheIn = inTxt(m.pcache, { ph: 'optional', label: 'Cache read price, USD per million tokens', cls: 'cf-num' });
-    pcacheIn.inputMode = 'decimal';
-    pcacheIn.oninput = () => { m.pcache = pcacheIn.value; mark(); };
+    // the numeric columns ellipsise: the title tooltip always carries the whole value, synced on input
+    const numIn = (key, o, mode, onEdit) => {
+      const i = inTxt(m[key], o);
+      i.inputMode = mode;
+      i.title = i.value;
+      i.oninput = () => { m[key] = i.value; i.title = i.value; mark(); onEdit?.(); };
+      return i;
+    };
+    const ctxIn = numIn('ctx', { ph: 'window', label: 'Context window, tokens', cls: 'cf-num' }, 'numeric', sync);
+    const pinIn = numIn('pin', { ph: 'in $/M', label: 'Input price, USD per million tokens', cls: 'cf-num' }, 'decimal');
+    const poutIn = numIn('pout', { ph: 'out $/M', label: 'Output price, USD per million tokens', cls: 'cf-num' }, 'decimal');
+    const pcacheIn = numIn('pcache', { ph: 'optional', label: 'Cache read price, USD per million tokens', cls: 'cf-num' }, 'decimal');
 
     // deleting a model row turns the row into an inline confirm, no stacked modal
     const del = h('button', 'cf-mdel', '×');
@@ -327,7 +333,7 @@ function renderDetail() {
       row.replaceChildren(h('div', 'cf-confirm', `Remove ${m.id || 'this model'} from this connection?`, h('span', 'cf-sp'), keep, remove));
     };
 
-    row.append(h('div', 'cf-grid', idIn, h('span', 'cf-vis', vision), ctxIn, pinIn, poutIn, pcacheIn, del));
+    row.append(h('div', 'cf-grid', idIn, labIn, h('span', 'cf-vis', vision), ctxIn, pinIn, poutIn, pcacheIn, del));
 
     // the reset panel: percent inputs with the "% of window" unit, preset chips, the live token counts
     const pct = (val, label, chips, set, live) => pctInput(val, label, chips, set, live, sync);
@@ -393,7 +399,7 @@ function renderDetail() {
 
   const addModel = h('button', 'btn sm cf-add', 'ADD MODEL');
   addModel.type = 'button';
-  addModel.onclick = () => { dirty = true; draft.models.push({ id: '', vision: false, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
+  addModel.onclick = () => { dirty = true; draft.models.push({ id: '', label: '', vision: false, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
   const mfoot = h('div', 'cf-mfoot', testedEl, h('span', 'cf-sp'), addModel);
 
   // the effortMap rows: always visible; empty value = the identity mapping
@@ -444,15 +450,15 @@ function renderDetail() {
   cancel.onclick = async () => { if (dirty && !await askUnsaved()) return; closeConnForm(); renderConnections(); };
 
   form.append(
-    sec('Identity', 'Name and harness.',
+    sec('Identity', 'Name and harness.', false,
       rowOf('Name', name),
       rowOf('Harness', harnessRo, harnessNote)),
-    sec('Endpoint', 'Where to connect and the key.',
+    sec('Endpoint', 'Where to connect and the key.', false,
       rowOf('Base URL', urlHost),
       rowOf('API key', key),
       h('div', 'se-row', h('span', 'se-l'), h('div', 'se-f', test, testRes))),
-    sec('Models', modelsCap, cols, models, mfoot),
-    sec('Effort map', 'Words this connection understands for each Jarvis effort.',
+    sec('Models', modelsCap, true, cols, models, mfoot),
+    sec('Effort map', 'Words this connection understands for each Jarvis effort.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'), effExample),
     result);
   host.replaceChildren(form);
@@ -541,14 +547,14 @@ function renderLoginPane() {
   pane.onsubmit = (ev) => { ev.preventDefault(); save.onclick(); };
   pane.append(
     head,
-    sec('Identity', 'What this row is. Nothing here is editable.',
+    sec('Identity', 'What this row is. Nothing here is editable.', false,
       rowOf('What it is', ro('Your own Claude CLI login; not a stored connection')),
       rowOf('Auth', ro('your Claude CLI login (the CLI keeps the token)')),
       rowOf('Harness', ro('Claude Code')),
       rowOf('Models', ro(LOGIN_MODELS.join(', '))),
       rowOf('Health', h('span', dotCls ? `hdot ${dotCls}` : 'hdot'), ro(healthText)),
       rowOf('Used by', ro('every squad that picks no connection'))),
-    sec('Settings', 'The only editable part of this row.',
+    sec('Settings', 'The only editable part of this row.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'),
       h('p', 'cf-ex', "Example: an arbiter at medium effort sends 'high' under the login. An empty field passes the effort word unchanged."),
       h('div', 'lg-models', ...draft.models.map(limitRow))),

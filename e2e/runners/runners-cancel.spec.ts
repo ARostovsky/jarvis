@@ -34,7 +34,7 @@ test('the Runners dialog states Can cancel in the facts of the detail pane, for 
   await open(page, wsName);
   await page.waitForFunction('typeof openRunnerSources === "function" && es.readyState === 1');
   await page.evaluate(() => (window as any).openRunnerSources());
-  const canCancel = () => page.locator('#runners .md-detail .fact', { has: page.locator('.fact-l', { hasText: 'Can cancel' }) }).locator('.fact-v');
+  const canCancel = () => page.locator('#runners .md-detail .se-row', { hasText: 'Can cancel' }).locator('.se-v');
   await page.locator(`#runners .md-row[data-name="${withCancel.name}"]`).click();
   await expect(canCancel()).toHaveText('yes');
   await page.locator(`#runners .md-row[data-name="${plain.name}"]`).click();

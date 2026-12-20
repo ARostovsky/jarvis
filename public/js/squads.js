@@ -1,6 +1,6 @@
 import { patch, postJson } from './api.js';
-import { connList, setSquadsStore, squadList, squadsStore, wsNames, wsSquad, WS } from './state.js';
-import { openDlg, tabsRow } from './dlgkit.js';
+import { ARBITER, connList, setSquadsStore, squadList, squadsStore, wsNames, wsSquad, WS } from './state.js';
+import { openDlg, rowOf, sec, tabsRow } from './dlgkit.js';
 import { $, arr, h } from './util/dom.js';
 import { choose } from './util/choose.js';
 import { note, toast } from './util/toast.js';
@@ -28,6 +28,12 @@ const connById = (id) => id === ''
 // The effort word the connection actually receives (Q26): its effortMap rewrites the word, a
 // missing map or entry passes it through (mirrors effortFor of src/agents/agents-roles.ts).
 export const mapEffort = (conn, word) => (word ? (conn?.effortMap?.[word] ?? word) : word);
+// The connection an agent's model runs through: the squad's arbiter connection for Jarvis, the agent's own record else.
+export const connOfAgent = (id, ag) => (id === ARBITER ? arbiterConn(squadOf(WS)) : connList.connections.find((c) => c.id === ag?.connectionId));
+// The label of one model id on a connection: '' when the connection has no label for it.
+export const rawLabel = (conn, id) => arr(conn?.models).find((m) => m.id === id)?.label?.trim() || '';
+// The label a model id shows in the UI: the connection's display label, else the id itself (the default).
+export const modelLabelOf = (conn, id) => rawLabel(conn, id) || id || '';
 
 export function renderVia() {
   $('via').hidden = !WS;
@@ -199,7 +205,10 @@ let seName = 'New squad'; // the subtitle: the name of the squad being edited
 const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name }))];
 const modelOptions = (connId) => {
   const c = arr(connList.connections).find((x) => x.id === connId);
-  return c ? arr(c.models).map((m) => m.id) : ['haiku', 'sonnet', 'opus'];
+  // the options show the display label; the value stays the id the squad stores (an <option> title does not
+  // render in Chromium, so the id is reached in the Connections dialog, not in the select)
+  return c ? arr(c.models).map((m) => ({ value: m.id, label: modelLabelOf(c, m.id) }))
+    : ['haiku', 'sonnet', 'opus'].map((id) => ({ value: id, label: id }));
 };
 const select = (value, options, { label = '', allowEmpty = true, emptyText = 'none' } = {}) => {
   const sel = document.createElement('select');
@@ -252,7 +261,7 @@ const promptSection = (get, save, max, def) => {
   paint();
   return { el: h('div', 'se-prompt', h('div', 'se-phead', h('span', 'se-lm', 'System prompt'), reset), ta, count), set };
 };
-const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
+// rowOf and sec come from dlgkit now: the Connections Settings section pattern is shared (Q24 B).
 const hint = (t) => h('p', 'se-hint', t);
 // A labeled field cell of the role and logist form grids (F4/F5)
 const field = (name, ...fields) => h('div', 'se-rf', h('span', 'se-rl', name), ...fields);
@@ -426,8 +435,8 @@ $('squadEdit').querySelector('.dlg-x').onclick = tryCloseSquadEdit;
 
 // The General tab (F3): three groups (Squad, Arbiter, Limits), each with its title and caption at
 // left and label-left field-right rows at right; no reset fields (they belong to the connection model).
-const group = (title, caption, ...kids) =>
-  h('div', 'se-sec', h('div', 'se-sec-h', h('h4', 'se-sec-t', title), h('p', 'se-sec-c', caption)), h('div', 'se-sec-b', ...kids));
+// The markup is the shared sec builder of dlgkit (the Connections Settings pattern).
+const group = (title, caption, ...kids) => sec(title, caption, false, ...kids);
 // A numeric input with a unit tag at its left ("USD", "turns", "ms"); the width class sizes the box.
 const unitBox = (input, unit, width) => {
   input.classList.add('se-mono'); // numbers are mono (F3)
@@ -512,7 +521,7 @@ function drawRoles(panel) {
   add.type = 'button';
   add.onclick = () => {
     seDirty = true;
-    const r = { id: `role-${seDraft.roles.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium' };
+    const r = { id: `role-${seDraft.roles.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0]?.value ?? '', effort: 'medium' };
     seDraft.roles.push(r);
     seRoleOpen = r.id;
     renderSquadEdit();
@@ -528,11 +537,14 @@ function drawRoles(panel) {
       const sent = mapEffort(rConn, eff);
       // The sent word joins the meta line only where the map changes it (Q26 A, exception-driven
       // like the chips), in mono and brighter than the muted line.
+      const rLab = modelLabelOf(rConn, r.model); // the display label; the id rides the tooltip when it differs
+      const rDim = h('div', 'se-dim', `${connName(rConn)}, ${rLab}, effort ${eff}`,
+        ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
+        r.base ? `, base ${r.base}` : '');
+      if (rLab !== r.model) rDim.title = r.model;
       const sum = h('div', 'se-sum',
         h('div', 'se-top', h('span', 'se-id', r.id), ...(r.label ? [h('span', 'se-lab', r.label)] : []), h('span', 'se-dim', r.description)),
-        h('div', 'se-dim', `${connName(rConn)}, ${r.model}, effort ${eff}`,
-          ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
-          r.base ? `, base ${r.base}` : ''));
+        rDim);
       sum.onclick = editRole; // the text block stays clickable as a convenience; EDIT is the visible way in
       const edit = h('button', 'btn sm', 'EDIT');
       edit.type = 'button';
@@ -561,7 +573,7 @@ function roleForm(r) {
   base.onchange = () => { const unset = !r.prompt; r.base = base.value; seDirty = true; if (unset) prompt.set(promptDefault()); };
   const conn = select(r.connection ?? '', connOptions(), { label: 'Role connection', emptyText: 'Anthropic login' });
   const model = select(r.model, modelOptions(r.connection ?? ''), { label: 'Role model', allowEmpty: false });
-  conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
+  conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0]?.value ?? ''; seDirty = true; renderSquadEdit(); };
   model.onchange = () => { r.model = model.value; seDirty = true; };
   const effort = effortSelect(r.connection ?? '', r.effort ?? 'medium', { label: 'Role effort' });
   effort.sel.onchange = () => { r.effort = effort.sel.value; seDirty = true; effort.paint(); };
@@ -628,7 +640,7 @@ function drawLogists(panel) {
   add.type = 'button';
   add.onclick = () => {
     seDirty = true;
-    const l = { id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0] ?? '', effort: 'medium', scope: 'workspace' };
+    const l = { id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0]?.value ?? '', effort: 'medium', scope: 'workspace' };
     seDraft.logists.push(l);
     seLogistOpen = l.id;
     renderSquadEdit();
@@ -652,7 +664,7 @@ function drawLogists(panel) {
           seDirty = true;
           const l = {
             id: t.id ?? `logist-${seDraft.logists.length + 1}`, label: t.label, description: t.description ?? '',
-            ...(t.connection ? { connection: t.connection } : {}), model: t.model ?? modelOptions(t.connection ?? '')[0] ?? '',
+            ...(t.connection ? { connection: t.connection } : {}), model: t.model ?? modelOptions(t.connection ?? '')[0]?.value ?? '',
             effort: t.effort ?? 'medium', scope: t.scope ?? 'workspace', mode: t.mode ?? 'default',
             ...(arr(t.tools).length ? { tools: arr(t.tools) } : {}), prompt: t.prompt,
           };
@@ -675,12 +687,15 @@ function drawLogists(panel) {
       const eff = l.effort ?? 'medium';
       const sent = mapEffort(lConn, eff);
       const tools = arr(l.tools).length;
+      const lLab = modelLabelOf(lConn, l.model); // the display label; the id rides the tooltip when it differs
+      const lDim = h('div', 'se-dim', `${connName(lConn)}, ${lLab}, effort ${eff}`,
+        ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
+        `, scope ${l.scope ?? 'workspace'}`, `, ${LOGIST_MODES[l.mode ?? 'default'] ?? l.mode}`,
+        `, ${tools} tool${tools === 1 ? '' : 's'}`);
+      if (lLab !== l.model) lDim.title = l.model;
       const sum = h('div', 'se-sum',
         h('div', 'se-top', h('span', 'se-id', l.id), ...(l.label ? [h('span', 'se-lab', l.label)] : []), h('span', 'se-dim', l.description)),
-        h('div', 'se-dim', `${connName(lConn)}, ${l.model}, effort ${eff}`,
-          ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
-          `, scope ${l.scope ?? 'workspace'}`, `, ${LOGIST_MODES[l.mode ?? 'default'] ?? l.mode}`,
-          `, ${tools} tool${tools === 1 ? '' : 's'}`));
+        lDim);
       sum.onclick = editLogist; // the text block stays clickable as a convenience; EDIT is the visible way in
       const edit = h('button', 'btn sm', 'EDIT');
       edit.type = 'button';
@@ -735,7 +750,7 @@ function logistForm(l) {
   label.oninput = () => { l.label = label.value; seDirty = true; };
   const conn = select(l.connection ?? '', connOptions(), { label: 'Logist connection', emptyText: 'Anthropic login' });
   const model = select(l.model, modelOptions(l.connection ?? ''), { label: 'Logist model', allowEmpty: false });
-  conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0] ?? ''; seDirty = true; renderSquadEdit(); };
+  conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0]?.value ?? ''; seDirty = true; renderSquadEdit(); };
   model.onchange = () => { l.model = model.value; seDirty = true; };
   const effort = effortSelect(l.connection ?? '', l.effort ?? 'medium', { label: 'Logist effort' });
   effort.sel.onchange = () => { l.effort = effort.sel.value; seDirty = true; effort.paint(); };

@@ -1,5 +1,6 @@
 /* The dialog frame kit: one head and one close cross for every dialog, the master-detail layout,
-   list rows, the switch, the facts grid, the detail tabs, the empty state and the code viewer. */
+   list rows, the switch, the Connections Settings section pattern, the detail tabs, the empty state
+   and the code viewer. */
 
 /* ---- the frame ---- */
 dialog.dlg {
@@ -112,6 +113,14 @@ dialog .dlg-x:hover {
   padding: 0 22px;
   font-size: 13px;
   margin: 0;
+}
+/* a blocked SAVE must read blocked: the muted fill and dim text of a disabled button, never the teal
+   primary fill it would otherwise keep while a field is invalid */
+.dlg-foot .btn.pri:disabled {
+  background: var(--raised);
+  color: var(--muted);
+  border-color: var(--line);
+  opacity: 1;
 }
 .dlg-foot .dlg-right {
   margin-left: auto;
@@ -346,9 +355,6 @@ span.md-undo {
   .md-row .md-sub {
     display: none;
   }
-  .facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* ---- the switch ---- */
@@ -405,34 +411,267 @@ button.sw:disabled {
   cursor: not-allowed;
 }
 
-/* ---- facts grid, warning bar, detail tabs, empty state ---- */
-.facts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px 18px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  background: var(--raised);
+/* ---- the Connections Settings pattern (Q24 B), shared by Connections, Squads and the Runners and
+   Metric collectors Settings tabs: the section title and its caption sit in a left column, the
+   label-left field-right rows with thin dividers fill the right column. The :is() list keeps the id
+   specificity these rules had while each dialog carried its own scoped copy, so the per-dialog base
+   rules around them (like #connDetail input) keep losing to these exactly as before. ---- */
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec {
+  display: flex;
+  gap: 24px;
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--line);
 }
-.fact {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide {
+  flex-direction: column;
+  gap: 6px;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide .se-sec-h {
+  width: auto;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide .se-sec-b {
+  margin-top: 0; /* the column gap above stays: without this the caption touches the table */
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-h {
+  flex: none;
+  width: 200px;
+  box-sizing: border-box;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-t {
+  margin: 0;
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-c {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-b {
+  flex: 1;
+  min-width: 0;
+  margin-top: -6px;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-b > :last-child {
+  border-bottom: none; /* the section's own rule closes it, the last row drops its border */
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec .se-l {
+  flex: none;
+  width: 150px;
+  font-size: 13.5px;
+  letter-spacing: 0;
+  color: var(--label);
+  white-space: nowrap;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea {
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03); /* background-color keeps the select arrow of base.css */
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input:focus,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select:focus,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input:not([type='checkbox']),
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea {
+  flex: 1 1 200px;
+  min-width: 120px;
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input::placeholder {
+  color: var(--placeholder);
+}
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select {
+  flex: none;
+  min-width: 140px;
+}
+/* fields sized to content: the width class wins over the flexible defaults above */
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w240,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 {
+  flex: none;
   min-width: 0;
 }
-.fact.wide {
-  grid-column: 1 / -1;
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w240 { width: 240px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220 { width: 220px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180 { width: 180px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150 { width: 150px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 { width: 130px; }
+
+/* ---- the two Settings forms (the Connections-style restyle): the row is a grid, the label column is
+   the 140 px one (the longest env key, EU_KUBE_NAMESPACE, plus the reserved dot slot) so every field
+   starts at one x and no key spills into its input, the seconds field carries the muted unit "s"
+   inside its box and its preset chips on the right, the red rule rides the row's second grid line
+   only while a value is invalid, and the read-only values (Facts, About) share one bright style.
+   Connections and Squads carry no env keys and keep the shared flexible 150 px label above ---- */
+:is(#runners, #collectors, #wsSetup) .se-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 0;
+  align-items: center;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
 }
-.fact-l {
-  display: block;
-  font: 600 var(--fs-label) var(--font-ui);
-  color: var(--label);
+:is(#runners, #collectors, #wsSetup) .se-sec .se-l {
+  width: auto; /* the grid track sizes the label; a fixed width clipped the long env keys */
 }
-.fact-v {
-  display: block;
-  margin-top: 2px;
+/* the :not() form keeps the id-and-class specificity of the shared flexible rule above, so these win
+   its flex and min-width exactly like a width class did in Squads */
+:is(#runners, #collectors, #wsSetup) .se-f input:not([type='checkbox']) {
+  width: 84px;
+  flex: none;
+  min-width: 0;
+  box-sizing: border-box;
+}
+:is(#runners, #collectors, #wsSetup) .se-f select {
+  width: 84px;
+  flex: none;
+  min-width: 0;
+  box-sizing: border-box;
+}
+:is(#runners, #collectors, #wsSetup) .se-f input.inp-text {
+  width: 240px;
+}
+:is(#runners, #collectors, #wsSetup) .se-f input.secret {
+  width: 240px; /* one width for every stored token: the inp-text box */
+}
+:is(#runners, #collectors, #wsSetup) .se-f input[type='number'] {
+  text-align: right;
   font-family: var(--font-mono);
-  font-size: var(--fs-small);
+  font-size: 13px;
+  color: #ffffff;
+  appearance: textfield; /* no spinner space: the right-aligned value ends near the box's right edge,
+  the left hosts the muted unit */
+  -webkit-appearance: textfield;
+}
+:is(#runners, #collectors, #wsSetup) .se-f input[type='number']::-webkit-inner-spin-button,
+:is(#runners, #collectors, #wsSetup) .se-f input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+:is(#runners, #collectors, #wsSetup) .se-f input::placeholder {
+  text-align: left;
+}
+/* the unit "s" lives INSIDE the seconds box at its left edge: small, muted (var(--placeholder)),
+   dimmer than the bright right-aligned value, at the same inset as the text values' padding */
+:is(#runners, #collectors, #wsSetup) .numwrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+:is(#runners, #collectors, #wsSetup) .numwrap .unit {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 400 13px var(--font-mono);
+  color: var(--placeholder);
+  pointer-events: none;
+}
+/* a seconds box that shows its placeholder (no override yet) hides the unit: the unit sits at the
+   same left inset and would smear the placeholder digits (the Queue tick box of a runner whose
+   manifest carries a queue tick); a typed value brings it back */
+:is(#runners, #collectors, #wsSetup) .numwrap:has(input:placeholder-shown) .unit {
+  display: none;
+}
+/* the preset strip: one baseline row right of the input, the buttons vertically centered on it; the
+   unit sits inside the box, never in a chip */
+:is(#runners, #collectors, #wsSetup) .pchips {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: none;
+  margin-left: 17px;
+}
+/* the chip is a small sibling of the input box: same border and fill language as the fields, the same
+   mono 13 px as the seconds values, one fixed width for 2-3 digit numbers */
+:is(#runners, #collectors, #wsSetup) .pchip {
+  width: 53px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  margin: 0;
+  white-space: nowrap;
+  border: var(--rule);
+  border-radius: 2px;
+  background: var(--cyan-a03);
+  color: var(--label);
+  font: 600 13px var(--font-mono);
+  cursor: pointer;
+}
+:is(#runners, #collectors, #wsSetup) .pchip.on {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: var(--cyan-a08);
+}
+/* the plain-word rule shows ONLY while invalid, inside the invalid row's cell above the divider,
+   aligned with the field column: 6px below the input's bottom edge, and no bottom padding, so the gap
+   to the divider stays the same as a valid row's */
+:is(#runners, #collectors, #wsSetup) .f-rule {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--red);
+  padding: 6px 0 0;
+}
+:is(#runners, #collectors, #wsSetup) .f-rule:empty {
+  display: none;
+}
+/* the Facts and About values ride the standard rows: the shared bright data-value style */
+:is(#runners, #collectors, #wsSetup) .se-f .se-v {
+  font: 400 13.5px var(--font-mono);
   color: var(--text);
   overflow-wrap: anywhere;
 }
+/* one 20px value-line rhythm for every value row (Facts, About) and a compact EDIT button: consecutive
+   About rows get equal heights and breathing room */
+:is(#runners, #collectors, #wsSetup) .se-f .se-v,
+:is(#runners, #collectors, #wsSetup) .se-f .coll-kv-v,
+:is(#runners, #collectors, #wsSetup) .se-f .coll-desc {
+  line-height: 20px;
+}
+:is(#runners, #collectors, #wsSetup) .se-f .btn.sm {
+  height: 20px;
+  padding: 0 8px;
+}
+/* the Description prose follows the house value rhythm: UI font 13.5px, var(--text), the same weight
+   as every other read-only value; it wraps naturally in its row next to the EDIT button */
+:is(#runners, #collectors, #wsSetup) .se-f .coll-desc {
+  flex: 1 1 200px;
+  margin: 0;
+  font: 400 13.5px var(--font-ui);
+  color: var(--text);
+  white-space: pre-wrap;
+}
+:is(#runners, #collectors, #wsSetup) .se-f .coll-kv-v {
+  flex: 1 1 200px;
+}
+
+/* ---- warning bar, detail tabs, empty state ---- */
 .warnbar {
   padding: 9px 14px;
   font-size: 14.5px;

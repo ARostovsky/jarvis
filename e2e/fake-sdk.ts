@@ -13,6 +13,8 @@
 //   usage <tokens>          the later assistant messages report this many input tokens; two more optional numbers
 //                            set output and cache-read tokens the same way (priced-cost tests)
 //   window <tokens>         the context window getContextUsage reports (default 200000)
+//   rmodel <id>              the assistant messages and the init line report this model id (default claude-fake),
+//                            e.g. a suffixed runtime id like claude-fake[1m]
 //   trailing                a session_state_changed idle message follows this turn's result, as the CLI sends with state events on
 //   fold                    the sends that wait now run inside this turn: one result for several sends
 //   later <ms> <script>     a turn nobody sent starts after <ms> (the SDK runs one on a background task), so a result comes without a push; it opens
@@ -70,9 +72,10 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   let woken = Promise.resolve();
   let n = 0;
   let windowSize = 200_000, tokens = 0, lastUsage = 0, usageTokens = 0, outputTokens = 0, cacheReadTokens = 0, costUsd = Number(existsSync(totalFile) ? readFileSync(totalFile, 'utf8') : 0);
+  let reportedModel = 'claude-fake'; // rmodel: the model id the fake reports, like the runtime id a real session sends
   const base = { session_id, parent_tool_use_id: null };
   const assistant = (content: Assistant['content']): SDKAssistantMessage =>
-    ({ ...base, uuid: randomUUID(), type: 'assistant', message: { id: `msg_fake_${++n}`, type: 'message', role: 'assistant', model: 'claude-fake', content, stop_reason: null, stop_sequence: null, container: null, context_management: null, diagnostics: null, stop_details: null, usage: { input_tokens: usageTokens, output_tokens: outputTokens, cache_read_input_tokens: cacheReadTokens } as Usage } });
+    ({ ...base, uuid: randomUUID(), type: 'assistant', message: { id: `msg_fake_${++n}`, type: 'message', role: 'assistant', model: reportedModel, content, stop_reason: null, stop_sequence: null, container: null, context_management: null, diagnostics: null, stop_details: null, usage: { input_tokens: usageTokens, output_tokens: outputTokens, cache_read_input_tokens: cacheReadTokens } as Usage } });
   const result = (tool_use_id: string, text: string, is_error = false): SDKUserMessage =>
     ({ ...base, uuid: randomUUID(), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id, content: text, is_error }] } });
 
@@ -132,7 +135,7 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
       }
       yield assistant([{ type: 'text', text, citations: null }]);
     }
-    yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'init', cwd, model: 'claude-fake', tools: [], mcp_servers: [], permissionMode: options.permissionMode ?? 'default', apiKeySource: 'none', claude_code_version: 'fake', slash_commands: [], output_style: 'default', skills: [], plugins: [] };
+    yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'init', cwd, model: reportedModel, tools: [], mcp_servers: [], permissionMode: options.permissionMode ?? 'default', apiKeySource: 'none', claude_code_version: 'fake', slash_commands: [], output_style: 'default', skills: [], plugins: [] };
     if (script.trim() === '/compact') return yield* compact();
     const seed = script.includes('[context reset]');
     const lines = seed ? ['echo'] : script.split('\n');
@@ -190,6 +193,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         resetUsage = Number(rest);
       } else if (cmd === 'window') {
         windowSize = Number(rest);
+      } else if (cmd === 'rmodel') {
+        reportedModel = rest || 'claude-fake';
       } else if (cmd === 'cost') {
         costUsd = Number(rest);
         mkdirSync(dirname(totalFile), { recursive: true });

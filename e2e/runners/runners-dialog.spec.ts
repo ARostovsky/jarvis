@@ -58,7 +58,8 @@ test('global scope: frame and list rows, detail facts and code tabs, dialog geom
   await expect(detail(page).getByRole('tab', { name: 'Logs' })).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Files' })).toBeVisible();
   await expect(detail(page).getByRole('tab', { name: 'Jobs' })).toHaveCount(0); // C14: jobs belong to a workspace
-  for (const f of ['Mode', 'Timeout', 'Restart', 'Can cancel', 'Approved', 'Folder']) await expect(detail(page).locator('.fact-l', { hasText: f })).toBeVisible();
+  const facts = detail(page).locator('.se-sec', { hasText: 'Facts' });
+  for (const f of ['Mode', 'Timeout', 'Restart', 'Can cancel', 'Approved', 'Folder']) await expect(facts.locator('.se-row', { hasText: f })).toBeVisible();
   await expect(detail(page).locator('.code')).toHaveCount(0); // the code lives on its own Files tab now
   await detail(page).getByRole('tab', { name: 'Files' }).click();
   await expect(detail(page).locator('.dtab[data-tab="files"]')).toHaveAttribute('aria-selected', 'true');
@@ -233,6 +234,102 @@ test('Queue tick lives in the global scope only: the field edits, saves through 
   await row(page, p.name).click();
   await expect(detail(page).getByLabel('Queue tick')).toHaveCount(0);
   await expect(detail(page).getByLabel('Poll every')).toBeVisible();
+});
+
+// The Connections-style Settings form (the connstyle restyle): the rows share one grid with the 140 px
+// label column, the seconds fields carry the in-box unit and their preset chips, the red rule rides the
+// row's second grid line only while a value is invalid, the Facts render as rows with the exact
+// Approved stamp, and an invalid value keeps the footer Save off.
+test('number fields: the row grid, the in-box unit, the preset chips, an invalid value blocks Save', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const p = await jobsWorkspace(page, { queueTickS: 5 }); // the Queue tick box opens empty with the manifest tick as its placeholder
+  await openGlobal(page);
+  await row(page, p.name).click();
+  const d = detail(page);
+  // the section layout: the caption sits under the title, Label, Poll every, Queue tick and Keep logs
+  // are one row each in the Runner settings section
+  const sec = d.locator('.se-sec', { hasText: 'Runner settings' });
+  // the dialog rebuilds its list on every data change, which briefly detaches the rows: the geometry
+  // checks poll until the boxes exist (the rowBelow helper of this spec does the same)
+  await expect.poll(async () => {
+    const c = await sec.locator('.se-sec-c').boundingBox(), t = await sec.locator('.se-sec-t').boundingBox();
+    return c && t ? c.y - t.y : NaN;
+  }).toBeGreaterThan(0);
+  await expect(sec.locator('.se-row')).toHaveCount(4);
+  // the label and the field share one horizon, the label column is the 140 px one, all fields start at one x
+  const pollRow = sec.locator('.se-row[data-field="pollS"]');
+  const qtRow = sec.locator('.se-row[data-field="queueTickS"]');
+  await expect.poll(async () => {
+    const l = await pollRow.locator('.se-l').boundingBox(), f = await pollRow.locator('.inp-num').boundingBox();
+    return l && f ? Math.abs((l.y + l.height / 2) - (f.y + f.height / 2)) : NaN;
+  }).toBeLessThanOrEqual(1);
+  await expect(pollRow.locator('.se-l')).toHaveText('Poll every'); // plain label, no "(seconds)" suffix
+  const fldBox = (await pollRow.locator('.inp-num').boundingBox())!;
+  await expect.poll(async () => {
+    const q = await qtRow.locator('.inp-num').boundingBox();
+    return q && fldBox ? q.x - fldBox.x : NaN;
+  }).toBe(0);
+  await expect(pollRow.locator('.inp-num')).toHaveCSS('width', '84px');
+  await expect(pollRow.locator('.inp-num')).toHaveCSS('text-align', 'right');
+  await expect(pollRow.locator('.se-l')).toHaveCSS('width', '140px'); // the wide label column the long env keys of the sibling forms need
+  // the muted unit "s" sits INSIDE the box at its left, dimmer than the right-aligned mono value
+  const unit = pollRow.locator('.numwrap .unit');
+  await expect(unit).toHaveText('s');
+  await expect.poll(async () => {
+    const u = await unit.boundingBox();
+    return u && fldBox ? u.x - fldBox.x : NaN;
+  }).toBeGreaterThanOrEqual(8); // the same left inset as the text values' padding
+  const uBox = (await unit.boundingBox())!;
+  expect(uBox.x).toBeLessThan(fldBox.x + fldBox.width / 2); // inside the box, at its left half
+  // a seconds box that shows its placeholder (no override yet) hides the unit: at the same left
+  // inset it would smear the placeholder digits (the user's Queue tick report)
+  await expect(qtRow.locator('.inp-num')).toHaveValue('');
+  await expect(qtRow.locator('.inp-num')).toHaveAttribute('placeholder', '5');
+  await expect(qtRow.locator('.numwrap .unit')).toBeHidden();
+  // a typed value brings the unit back
+  await d.getByLabel('Queue tick').fill('3');
+  await expect(qtRow.locator('.numwrap .unit')).toBeVisible();
+  await d.getByLabel('Queue tick').fill('');
+  // the preset chips: bare numbers right of the field, one click sets the value and lights the match
+  await expect(pollRow.locator('.pchip')).toHaveText(['15', '30', '60', '120']);
+  await expect(qtRow.locator('.pchip')).toHaveText(['15', '30', '45']);
+  const save = page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' });
+  await pollRow.locator('.pchip', { hasText: '30' }).click();
+  await expect(pollRow.locator('.inp-num')).toHaveValue('30');
+  await expect(pollRow.locator('.pchip.on')).toHaveText('30');
+  await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
+  await expect(save).toBeEnabled();
+  // a typed value matching no preset leaves every chip unlit
+  await d.getByLabel('Poll every').fill('0.5');
+  await expect(pollRow.locator('.pchip.on')).toHaveCount(0);
+  // an invalid poll value shows the plain-word rule in the row's second line and keeps Save off
+  await d.getByLabel('Poll every').fill('-1');
+  const rule = pollRow.locator('.f-rule.err');
+  await expect(rule).toHaveText('Poll every must be a number of seconds from 1 to 3600.'); // the rule quotes limits.minPollS of the test runners.json, the bounds the server enforces
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveCSS('background-color', 'rgb(19, 30, 42)'); // var(--raised): a blocked SAVE reads blocked (D5), not the teal primary fill
+  const ruleBox = (await rule.boundingBox())!;
+  expect(ruleBox.y).toBeGreaterThanOrEqual(fldBox.y + fldBox.height); // the rule line starts under the input
+  const ruleTextY = await rule.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().y; });
+  expect(ruleTextY).toBeGreaterThanOrEqual(fldBox.y + fldBox.height + 5); // it breathes 6px below the input, never clings
+  expect((await qtRow.boundingBox())!.y).toBeGreaterThan(ruleTextY); // and stays above the row's divider
+  // a fixed value hides the rule and brings Save back
+  await d.getByLabel('Poll every').fill('60');
+  await expect(pollRow.locator('.f-rule:empty')).toBeAttached(); // nothing shows under a valid field
+  await expect(pollRow.locator('.pchip.on')).toHaveText('60');
+  await expect(save).toBeEnabled();
+  // the queue tick's own floor is the manifest schema's 0.1; empty means no override, a valid state
+  await d.getByLabel('Queue tick').fill('0');
+  await expect(qtRow.locator('.numwrap .unit')).toBeVisible(); // a value typed over the placeholder keeps the unit
+  await expect(qtRow.locator('.f-rule.err')).toHaveText('Queue tick must be a number of seconds from 0.1 to 3600.');
+  await expect(save).toBeDisabled();
+  await d.getByLabel('Queue tick').fill('');
+  await expect(qtRow.locator('.numwrap .unit')).toBeHidden(); // back to the placeholder, the unit hides again
+  await expect(save).toBeEnabled();
+  // the Facts section renders the same rows, the Approved row carries the exact stamp
+  const facts = d.locator('.se-sec', { hasText: 'Facts' });
+  await expect(facts.locator('.se-row')).toHaveCount(6); // Mode, Timeout, Restart, Can cancel, Approved, Folder
+  await expect(facts.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
 });
 
 test('the display label: rows and headers show it, the id sits in the tooltip, Save edits the manifest', async ({ page }) => {

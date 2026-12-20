@@ -31,7 +31,9 @@ test('the runner source endpoints answer under /api/', async () => {
   }
   const list = await fetch(base + '/api/runner-sources');
   assert.equal(list.status, 200);
-  assert.deepEqual(Object.keys(await list.json()).sort(), ['proposals', 'runnerSources', 'sourcesDir']);
+  const answer = await list.json();
+  assert.deepEqual(Object.keys(answer).sort(), ['limits', 'proposals', 'runnerSources', 'sourcesDir']);
+  assert.deepEqual(answer.limits, { minPollS: 1, maxPollS: 3600 }); // limits.minPollS of the test runners.json and the schema default maxPollS, the bounds the dialog's Poll every check quotes
   assert.equal((await call('POST', '/api/runner-sources/approve', { name: 'nope', hash: 'x' })).status, 400); // a command: refused by the handler, not by routing
   assert.equal((await call('POST', '/api/runner-sources/reject', { name: 'nope', hash: 'x' })).status, 400);
 });

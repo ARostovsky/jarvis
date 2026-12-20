@@ -26,7 +26,7 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   const card = metricCard(page, src.name), blk = metricsBlock(page);
   await expect(card).toHaveClass(/st-ok/);
   await expect(card.locator('.ms-script')).toHaveCount(0);
-  await expect(card.locator('.ms-name')).toHaveAttribute('title', 'fake.ts'); // the script file is only a tooltip
+  await expect(card.locator('.ms-tag')).toHaveAttribute('title', 'fake.ts'); // the script file is only a tooltip, on the identity tag
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
   // buckets by group in order of first use: the ungrouped metrics sit between the groups with no header of their own
   await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache', 'Cache used', 'Cache free']);
@@ -43,7 +43,6 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   await expect(blk.locator('.pn-sum .pn-sum-1')).toHaveAttribute('title', '1 warning, 1 ok');
   // a sparkline needs two points: the source is polled every second
   await expect(row('Queued').locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
-  await expect(card.locator('.ft .ax')).toContainText('now');
   // the panel is never logged, the samples are not in the event log; they have their own file
   const file = join(DATA, 'metric-collector-samples.jsonl');
   await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThan(1);
@@ -85,7 +84,7 @@ test('a failed collector has no card and shows as a chip that opens it in the co
   appendFileSync(join(src.dir, 'fake.ts'), '\n// edited\n');
   await expect(card).toHaveClass(/st-stale/, { timeout: 15_000 });
   await expect(card.locator('.ms-err')).toHaveCount(0); // the failure detail lives in the collectors dialog, not on the card
-  await expect(card.locator('.ms-time')).toHaveAttribute('title', 'Showing last values');
+  await expect(card.locator('.ms-tag')).toHaveAttribute('title', /Showing last values/); // the stale note rides on the identity tag
   await expect(one).toHaveClass(/warn/); // no failed or critical part: the collapsed chip is warn
   await expect(one).toHaveText('1 issue');
   await expect(card.locator('.mt', { hasText: 'Running' }).locator('.vl')).toHaveText('41');
@@ -369,18 +368,18 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   const labels = () => metricCard(page, a.name).locator('.mt .lb').allTextContents();
   await expect.poll(cards).toEqual(names);
   await expect(metricCard(page, a.name)).toHaveClass(/st-ok/);
-  await expect(page.locator('#panels .ms .ft .ax')).toHaveCount(2, { timeout: 20_000 }); // a card gains its time axis footer once it has history: drag only after that, or the layout moves under the pointer
+  for (const n of names) await expect(metricCard(page, n).locator('.sp svg').first()).toHaveCount(1, { timeout: 20_000 }); // both cards have history: drag only after that, or the layout moves under the pointer
   const base = ['Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache used', 'Cache free'];
   expect(await labels()).toEqual(base);
   const order = () => metricsUiOf(ws).order;
   expect(order()).toEqual({ s: [], m: {} }); // the layout file of this workspace holds no order
 
-  // a card by its header: the drop mark shows, the order is stored and survives a reload
-  const hd = (n: string) => metricCard(page, n).locator('.ms-h');
-  await hd(second).hover();
+  // a card by its top-rule grip: the drop mark shows over the identity tag, the order is stored and survives a reload
+  const hd = (n: string) => metricCard(page, n).locator('.ms-tag');
+  await metricCard(page, second).locator('.mo-s').hover();
   await page.mouse.down();
   await hd(first).hover({ position: { x: 40, y: 3 } });
-  await overUntil(metricCard(page, first), /mo-before/, 40, 3);
+  await expect.poll(async () => { await hd(first).hover({ position: { x: 40 + Math.floor(Math.random() * 20), y: 3 } }); return metricCard(page, first).getAttribute('class'); }).toMatch(/mo-before/);
   await page.mouse.up();
   await expect.poll(cards).toEqual([second, first]);
   await expect(page.locator('#panels .mo-before, #panels .mo-after, #panels .mo-drag')).toHaveCount(0);
@@ -394,7 +393,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await expect(tile('Cache free')).toHaveClass(/lv-bad/);
   await tile('Cache free').hover();
   await page.mouse.down();
-  await overUntil(tile('Running'), /mo-before/, 60);
+  await overUntil(tile('Running'), /mo-before/, 60, 12); // y 12: the identity tag straddles the first row's top rule
   await page.mouse.up();
   const moved = ['Cache free', ...base.slice(0, -1)];
   await expect.poll(labels).toEqual(moved);
@@ -454,12 +453,12 @@ test('with group headers on a tile moves inside its group, a drop into another g
     await overUntil(tile(to), after ? /mo-after/ : /mo-before/, 60, after ? 30 : 3);
     await page.mouse.up();
   };
-  // a drop on the card header is not a metric target: the mark of the last target goes away
+  // a drop on the card's identity tag is not a metric target: the mark of the last target goes away
   await tile('Cache free').hover();
   await page.mouse.down();
   await overUntil(tile('Cache used'), /mo-before/, 60);
-  await card.locator('.ms-h').hover({ position: { x: 60, y: 3 } });
-  await expect.poll(async () => { await card.locator('.ms-h').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
+  await card.locator('.ms-tag').hover({ position: { x: 60, y: 3 } });
+  await expect.poll(async () => { await card.locator('.ms-tag').hover({ position: { x: 60 + Math.floor(Math.random() * 20), y: 3 } }); return card.locator('.mo-before, .mo-after').count(); }).toBe(0);
   await page.mouse.up();
   await page.waitForTimeout(300);
   expect(metricsUiOf(ws).order).toEqual({ s: [], m: {} }); // a drop nowhere saves nothing
@@ -498,7 +497,7 @@ test('a wide panel tiles the card: every tile takes one grid column, a long text
   const { ws } = await metricsWorkspace(page, src, {});
   const card = metricCard(page, src.name);
   await expect(card).toHaveClass(/st-ok/);
-  await expect(card.locator('.ft')).toBeHidden(); // the wide card has no time axis
+  await expect(card.locator('.ft')).toHaveCount(0); // the axis footer is gone, in every layout
   await expect(card).toHaveCSS('display', 'grid');
   // one grid column each: the text tiles are as wide as the number tiles
   const widths = await card.locator('.mt').evaluateAll((ts) => ts.map((t) => Math.round(t.getBoundingClientRect().width)));

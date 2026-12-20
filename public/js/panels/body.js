@@ -83,13 +83,11 @@ function zoneH(p, ui, cands) {
   const cap = typeof kind.zoneRows === 'function' ? kind.zoneRows(p.body, cands) : kind.zoneRows && cands.length > kind.zoneRows ? cands[kind.zoneRows - 1] : null;
   return cap == null ? '' : `${cap}px`;
 }
-// The fade at the bottom of a zone shows only while more rows are below the fold.
-function fadeSync(p) {
-  const b = p.body;
-  b.parentElement.classList.toggle('more', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
-}
 // The stack cap leaves the log its room; what does not fit shrinks the bottom-most zone first, never below two rows.
-const stackCap = (stack) => Math.max(150, stack.parentElement.clientHeight - 380); // the CSS max-height of #panels: calc(100% - 380px)
+const stackCap = (stack) => { // the CSS max-height of #panels: calc(100% - 380px), minus the stack's own rules: the zone children live in the content room, and a 1px overshoot ends as a flexbox shave of the zone bodies
+  const cs = getComputedStyle(stack);
+  return Math.max(150, stack.parentElement.clientHeight - 380 - (parseFloat(cs.borderTopWidth) || 0) - (parseFloat(cs.borderBottomWidth) || 0));
+};
 function fitZones() {
   const stack = $('panels');
   if (!stack || stack.hidden || stack.querySelector('.dragging')) return;
@@ -99,17 +97,17 @@ function fitZones() {
     const p = panelMap.get(el.dataset.panel);
     if (!p) continue;
     fitSum(p);
-    const head = p.head.getBoundingClientRect().height;
-    if (el.classList.contains('collapsed')) { total += head; continue; }
+    const chrome = p.head.getBoundingClientRect().height + p.grip.getBoundingClientRect().height + (parseFloat(getComputedStyle(el).borderTopWidth) || 0); // the zone's real frame measured off the live boxes: the head, the divider (hidden and 0 when folded) and the rule above every zone but the first; a hardcoded sum would drift with the CSS and leave the leftover to flexbox, which clips rows
+    if (el.classList.contains('collapsed')) { total += chrome; continue; }
     const want = p.body.style.height ? parseFloat(p.body.style.height) : p.body.scrollHeight; // scrollHeight: the natural content, whatever a squeeze did to the box
-    total += head + want + 6; // 6: the divider below the zone
+    total += chrome + want;
     zones.push({ p, want });
   }
   let deficit = total - cap;
   for (let i = zones.length - 1; i >= 0 && deficit > 0; i--) {
     const z = zones[i], cands = rowCands(kindOf(z.p), z.p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
     const h = Math.max(min, snapPx(cands, z.want - deficit));
-    if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; fadeSync(z.p); }
+    if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; }
   }
 }
 // The window or the panel resized and rows rewrapped: every zone height is computed again.
@@ -121,7 +119,6 @@ function refitZones() {
     const p = panelMap.get(el.dataset.panel);
     if (!p || el.classList.contains('collapsed')) continue;
     p.body.style.height = zoneH(p, all[p.panel.panelId] ?? {}, rowCands(kindOf(p), p.body));
-    fadeSync(p);
   }
   fitZones();
 }
@@ -145,10 +142,9 @@ function gripBody(p) {
       const room = stackCap(st) - chrome - [...st.children].filter((el) => el !== p.el).reduce((a, el) => a + el.getBoundingClientRect().height, 0) - 1; // what the cap holds besides this zone: the log keeps its room
       if (ht > room) {
         const cands = rowCands(kind, p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
-        ht = Math.max(room, min); // the drag stops at the dock edge, never below the two-row floor
+        ht = Math.max(snapPx(cands, room), min); // the drag stops at the dock edge on a whole row, never below the two-row floor
       }
       p.body.style.height = `${ht}px`;
-      fadeSync(p);
       log.scrollTop = top0; // the chat box resizes with the dock: its view stays where it was
       const n = rowCands(kind, p.body).filter((y) => y <= ht + 1).length; // the rows this zone really shows at the height it really has
       tip.textContent = n === 1 ? '1 row' : `${n} rows`;
@@ -181,7 +177,7 @@ function updateBlock(p, ui) {
     const wrap = h('div', 'pn-wrap', p.body);
     p.el.append(p.head, wrap, p.grip);
     gripBody(p);
-    p.body.addEventListener('scroll', () => { p.body.classList.toggle('scrolled', p.body.scrollTop > 0); fadeSync(p); p.body.parentNode.place?.(); }, { passive: true }); // a soft shadow under the sticky column header, the bottom fade, and the handle markers follow the header row
+    p.body.addEventListener('scroll', () => { p.body.classList.toggle('scrolled', p.body.scrollTop > 0); p.body.parentNode.place?.(); }, { passive: true }); // a soft shadow under the sticky column header, and the handle markers follow the header row
   }
   const ck = cols.map((c) => c.key).join(' '); // the resize handles follow the columns (they change with the pipeline spec)
   if (p.colKeys !== `${ck}|${cid}` && !p.body.parentElement.querySelector('.pn-cr.dragging')) {
@@ -213,7 +209,6 @@ function updateBlock(p, ui) {
   p.grip.setAttribute('aria-label', `Resize ${title}`);
   if (!p.el.classList.contains('dragging') && !p.body.parentElement.querySelector('.pn-cr.dragging')) { // a re-render mid-drag must not overwrite the unsaved size
     p.body.style.height = zoneH(p, ui, rowCands(kind, p.body));
-    fadeSync(p);
   }
   if (cols.length) { // a column nobody fills starts hidden; an explicit choice in the picker (even all checked) keeps the saved list
     const cs = cols, def = colsTouched(cid) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.measure, c)).map((c) => c.key);
