@@ -9,6 +9,7 @@ import { arbiterConn, connName, squadOf } from './squads.js';
 import { $, arr, saveJson } from './util/dom.js';
 import { stopAllWs } from './wsops.js';
 import { choose } from './util/choose.js';
+import { copyText } from './util/toast.js';
 import { ui } from './ui.js';
 
 let sending = false; // a second Enter while /send is in flight would send the text twice
@@ -49,15 +50,20 @@ export async function askDirty(id, text, canCommit) {
 }
 // Picks one value of `key` for an agent and sends it to /config; the current one is ticked. Model ids
 // show in their own case (they are data the gateway expects as written), the effort words stay uppercased.
+// A model entry may carry a display label: the button shows it, the raw id rides the button tooltip.
 async function pickConfig(id, key, question, values, cur, upper) {
   const word = (x) => (upper ? x.toUpperCase() : x);
-  const v = await choose(key.toUpperCase(), '', question, values.map((x) => ({ value: x, label: x === cur ? `${word(x)} ✓` : word(x) })));
+  const items = values.map((x) => {
+    const v = x.value ?? x, l = x.label ?? v;
+    return { value: v, label: v === cur ? `${word(l)} ✓` : word(l), title: x.title ?? '' };
+  });
+  const v = await choose(key.toUpperCase(), '', question, items);
   if (v) post('/api/config', { id, [key]: v });
 }
 // The model list comes from the connection of the agent (login: haiku, sonnet, opus); the question names it.
 export const pickModel = (id) => {
   const conn = id === ARBITER ? arbiterConn(squadOf(WS)) : connList.connections.find((c) => c.id === agents.get(id)?.agent.connectionId);
-  const values = conn ? arr(conn.models).map((m) => m.id) : ['haiku', 'sonnet', 'opus'];
+  const values = conn ? arr(conn.models).map((m) => ({ value: m.id, label: m.label?.trim() || m.id, title: m.label ? m.id : '' })) : ['haiku', 'sonnet', 'opus'];
   pickConfig(id, 'model', `Model for ${nameOf(id)} on ${connName(conn)}. A running session switches right away.`, values, agents.get(id)?.agent.model, false);
 };
 export const pickEffort = (id) => pickConfig(id, 'effort', `Reasoning effort for ${nameOf(id)}. Higher is slower and pricier.`, ['low', 'medium', 'high'], agents.get(id)?.agent.effort ?? 'medium', true);
@@ -69,6 +75,7 @@ $('core').onclick = (ev) => { if (!ev.target.closest('#coreBadge')) select(ARBIT
 $('coreBadge').onclick = () => toggleJarvis();
 $('core').oncontextmenu = (ev) => menu(ev, [
   ['Open log', () => select(ARBITER)],
+  ['Copy hash id', () => copyText(WS), false, WS, WS], // the arbiter's own id is the fixed role name shared by every workspace, so the workspace id is the id that identifies it
   ['Model…', () => pickModel(ARBITER)],
   ['Effort…', () => pickEffort(ARBITER)],
   ...(idleShown().length ? [['Hide idle agents', hideIdle]] : []),
@@ -76,6 +83,13 @@ $('core').oncontextmenu = (ev) => menu(ev, [
   ['Stop all agents', () => stopAllWs(WS)],
 ]);
 $('core').onkeydown = (e) => { if (e.key === 'Enter') select(ARBITER); };
+// The chat header is the selected agent's card: right-click copies its server id, the same item the graph node menus hold.
+// The arbiter has no id of its own (the role name is fixed), so its workspace id is the id that identifies it.
+$('panel').querySelector('header').oncontextmenu = (ev) => {
+  if (!selected) return;
+  const id = selected === ARBITER ? WS : selected;
+  menu(ev, [['Copy hash id', () => copyText(id), false, id, id]]);
+};
 document.onkeydown = (e) => {
   if (e.key === 'Escape') { if (!document.querySelector('dialog[open]')) $('pclose').onclick(); } // an open dialog takes the Esc itself (the browser closes it); the chat behind it stays
   // With the panel closed, Enter or / brings back the arbiter chat.

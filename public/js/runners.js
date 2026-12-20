@@ -1,11 +1,11 @@
 import { post, postJson } from './api.js';
-import { chip, emptyState, factsGrid, guardDlg, mdRow, openDlg, sortSublists, switchRow, tabsRow, warnBar } from './dlgkit.js';
+import { chip, emptyState, guardDlg, mdRow, openDlg, rowOf, secsField, sec, sortSublists, switchRow, tabsRow, valOf, warnBar } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { agents, ARBITER, runnerSrcAt, runnerSrcList, setRunnerSrcAt, setRunnerSrcList, wsRunnerSources } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
-import { fmtAge, fmtFull, fmtMoment } from './util/time.js';
+import { fmtAge, fmtFull, fmtMoment, fmtStamp } from './util/time.js';
 
 // ---- runner sources: approval card, Runners dialog (master-detail, global and workspace scope) ----
 export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source]')].map((c) => c.dataset.runnerSource);
@@ -63,6 +63,14 @@ let runnerHost = null; // the host of the open view: #runnerBody of the standalo
 let runnerInSetup = false; // the view is hosted by the Workspace setup dialog
 let runnerDirty = null; // the Workspace setup footer redraw while the view is embedded there
 let runnerSig = ''; // what the open view was built from: a poll rebuilds only when it changed
+const runnerInvalid = new Map(); // `${name}:${field}` -> the plain-word message of a number field that fails its check; SAVE stays off until it is empty
+let runnerLimits = { minPollS: 15, maxPollS: 3600 }; // the server's poll bounds (limits of runners.json), quoted by the Poll every check until the list answer arrives
+// One check answer of a shared number field (dlgkit): the map keeps the rule text of every invalid
+// field, the footer redraw turns SAVE off and back on.
+function runnerFieldCheck(key, err) {
+  if (err) runnerInvalid.set(key, err); else runnerInvalid.delete(key);
+  refreshFoot();
+}
 
 const approvedNames = () => runnerSrcList.filter((p) => p.status === 'approved').map((p) => p.name);
 // The saved "Enabled in this workspace" value: the workspace list, unset or empty = all approved.
@@ -95,7 +103,7 @@ const undoLink = (name) => {
   u.setAttribute('role', 'button');
   u.tabIndex = 0;
   u.title = 'Revert this row';
-  const undo = (ev) => { ev.stopPropagation(); runnerEdits.delete(name); buildRunners(); refreshFoot(); };
+  const undo = (ev) => { ev.stopPropagation(); runnerEdits.delete(name); for (const k of [...runnerInvalid.keys()]) if (k.startsWith(`${name}:`)) runnerInvalid.delete(k); buildRunners(); refreshFoot(); };
   u.onclick = undo;
   u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
   return u;
@@ -107,7 +115,8 @@ function refreshFoot() { if (runnerHost && $('runners').open) guardDlg($('runner
 function runnerModel() {
   return {
     count: () => runnerEdits.size,
-    discard: () => { runnerEdits.clear(); buildRunners(); },
+    valid: () => runnerInvalid.size === 0, // a number field that fails its check keeps SAVE off (dlgkit)
+    discard: () => { runnerEdits.clear(); runnerInvalid.clear(); buildRunners(); },
     next: () => {
       const names = [...runnerEdits.keys()];
       if (!names.length || !runnerHost) return;
@@ -144,6 +153,7 @@ async function saveRunners() {
     if (Object.keys(body).length && !(await post('/api/runner-sources/settings', { name, ...body }, 'PATCH'))) return false;
   }
   runnerEdits.clear();
+  runnerInvalid.clear();
   await loadRunnerSources();
   buildRunners();
   return true;
@@ -522,48 +532,67 @@ function logViewDom() {
 }
 // A rebuild replaces the elements, so the fill runs when the element is in the document.
 function fillLogDomSoon() { setTimeout(fillLogDom, 0); }
-// One box row of the Settings tab: the label with a hint on the left, the control on the right.
-const sbox = (label, hint, ...ctl) => h('div', 'sbox', h('div', 'sb-txt', h('div', 'sb-l', label), h('div', 'sb-hint', hint)), h('div', 'sb-ctl', ...ctl));
+// The Settings tab on the Connections pattern (the connstyle restyle): one section for the editable
+// fields, one for the read-only Facts, every row the same grid with the 140px label column.
 function settingsTab(p, w) {
   const t = h('div', 'rd-tab');
-  t.append(h('h5', 'rd-h5', 'Runner', h('small', '', 'same in every workspace')));
   const shownLbl = p.label ?? '';
-  const lblIn = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).label ?? shownLbl, placeholder: p.name });
+  const lblIn = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).label ?? shownLbl, placeholder: p.name, className: 'inp-text' });
   lblIn.setAttribute('aria-label', 'Label');
   lblIn.oninput = () => { const v = lblIn.value.trim(); setEdit(p.name, 'label', v === shownLbl ? undefined : v); };
-  t.append(sbox('Label', 'shown instead of the id; the id stays the key everywhere', lblIn));
+  const lblRow = rowOf('Label', lblIn);
+  lblRow.dataset.field = 'label';
+  const rows = [lblRow];
   const shown = String(p.pollSOverride ?? p.pollS ?? '');
-  const pollIn = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: editOf(p.name).pollS ?? shown });
-  pollIn.setAttribute('aria-label', 'Poll every');
-  pollIn.oninput = () => { const v = pollIn.value.trim(); setEdit(p.name, 'pollS', v === shown ? undefined : v); };
-  t.append(sbox('Poll every', 'how often Jarvis asks the source', pollIn, h('span', 'sb-unit', 's')));
+  const pollRow = secsField({ // the server's own bounds (the Poll every override must pass pollSProblem); empty or the manifest value resets the override
+    label: 'Poll every', lo: runnerLimits.minPollS, hi: runnerLimits.maxPollS, emptyOk: true, minAttr: runnerLimits.minPollS, presets: [15, 30, 60, 120],
+    value: editOf(p.name).pollS ?? shown,
+    onChange: (v) => { const s = v.trim(); setEdit(p.name, 'pollS', s === shown ? undefined : s); },
+    onCheck: (err) => runnerFieldCheck(`${p.name}:pollS`, err),
+  });
+  pollRow.dataset.field = 'pollS';
+  rows.push(pollRow);
   if (!w) {
-    const qtIn = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', value: editOf(p.name).queueTickS ?? p.queueTickOverride ?? '', placeholder: String(p.queueTickS ?? '') });
-    qtIn.setAttribute('aria-label', 'Queue tick');
-    qtIn.oninput = () => { const v = qtIn.value.trim(); const was = p.queueTickOverride != null ? String(p.queueTickOverride) : ''; setEdit(p.name, 'queueTickS', v === was ? undefined : v); };
-    t.append(sbox('Queue tick', 'pause between two requests of this runner type', qtIn, h('span', 'sb-unit', 's')));
+    const was = p.queueTickOverride != null ? String(p.queueTickOverride) : '';
+    const qtRow = secsField({ // the manifest schema's own bounds (0.1 to 3600), the rule the server enforces
+      label: 'Queue tick', lo: 0.1, hi: 3600, emptyOk: true, minAttr: 0, presets: [15, 30, 45],
+      value: editOf(p.name).queueTickS ?? (was || undefined) ?? '',
+      placeholder: p.queueTickS ?? '',
+      onChange: (v) => { const s = v.trim(); setEdit(p.name, 'queueTickS', s === was ? undefined : s); },
+      onCheck: (err) => runnerFieldCheck(`${p.name}:queueTickS`, err),
+    });
+    qtRow.dataset.field = 'queueTickS';
+    rows.push(qtRow);
   }
   const keep = editOf(p.name).keepLogs ?? p.keepLogs ?? 50;
   const sel = document.createElement('select');
+  sel.className = 'inp-num'; // the short box, like the seconds fields
   for (const n of [10, 50, 200]) sel.append(Object.assign(document.createElement('option'), { value: String(n), textContent: `${n} runs`, selected: n === keep }));
   sel.setAttribute('aria-label', 'Keep logs');
   sel.onchange = () => setEdit(p.name, 'keepLogs', Number(sel.value) === (p.keepLogs ?? 50) ? undefined : Number(sel.value));
-  t.append(sbox('Keep logs', 'how many runs keep their log, oldest are dropped', h('div', 'sb-stack', sel, h('div', 'sb-note', 'Up to 256 KB per run and 5 MB per runner.'))));
+  const keepRow = rowOf('Keep logs', sel);
+  keepRow.dataset.field = 'keepLogs';
+  rows.push(keepRow);
+  // the caption is scope-aware (the Queue tick phrase only where that row exists) and carries the old
+  // Keep logs hints as one terse phrase (the row's select itself names the run counts)
+  const cap = w ? 'Label replaces the id; poll asks. Log cap 256 KB/run.' : 'Label replaces the id; poll asks, tick pauses. Log cap 256 KB/run.';
+  t.append(sec('Runner settings', cap, false, ...rows));
   const key = selKey();
   const det = detailCache.get(key);
   if (det) {
     let manifest;
     try { manifest = JSON.parse(det.manifestText ?? 'null'); } catch { manifest = null; }
     const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
-    t.append(factsGrid([
-      { label: 'Mode', value: p.mode ?? 'oneshot' },
-      { label: 'Timeout', value: manifest?.timeoutS != null ? `${manifest.timeoutS} s` : '-' },
-      { label: 'Restart', value: p.mode !== 'daemon' ? '-' : ({ kill_on_stop: 'on failure', survive: 'survives a restart' }[p.restartPolicy ?? 'kill_on_stop'] ?? p.restartPolicy) },
-      { label: 'Can cancel', value: p.canCancel ? 'yes' : 'no' },
-      { label: 'Approved', value: at != null ? fmtMoment(at) : 'never', ...(at != null && { title: fmtFull(at) }) },
-      ...(p.outdated ? [{ label: 'Manifest', value: `v${p.manifestVersion}, outdated` }] : []),
-      { label: 'Folder', value: det.folder ?? '', wide: true },
-    ]));
+    // Facts render as standard rows now, the same grid and value style as the About rows of the collectors
+    t.append(sec('Facts', "from the runner's manifest", false,
+      valOf('Mode', p.mode ?? 'oneshot'),
+      valOf('Timeout', manifest?.timeoutS != null ? `${manifest.timeoutS} s` : '-'),
+      valOf('Restart', p.mode !== 'daemon' ? '-' : ({ kill_on_stop: 'on failure', survive: 'survives a restart' }[p.restartPolicy ?? 'kill_on_stop'] ?? p.restartPolicy)),
+      valOf('Can cancel', p.canCancel ? 'yes' : 'no'),
+      valOf('Approved', at != null ? fmtStamp(at) : 'never', at != null ? fmtFull(at) : undefined),
+      ...(p.outdated ? [valOf('Manifest', `v${p.manifestVersion}, outdated`)] : []),
+      valOf('Folder', det.folder ?? ''),
+    ));
     if (det.screenshot) t.append(shotLink(p.name, det.currentHash));
   } else {
     t.append(h('p', 'rd-empty', 'Loading…'));
@@ -739,7 +768,7 @@ export function syncRunnersView(w) {
   renderRunnerSources();
 }
 export function openRunnerSources(w = null) {
-  if (!$('runners').open || (runnerSrcFor?.id ?? null) !== (w?.id ?? null)) { runnerEdits.clear(); runnerSel = null; runnerTab = 'settings'; closeLogView(); }
+  if (!$('runners').open || (runnerSrcFor?.id ?? null) !== (w?.id ?? null)) { runnerEdits.clear(); runnerInvalid.clear(); runnerSel = null; runnerTab = 'settings'; closeLogView(); } // a scope switch drops the edits, so it drops their failed checks too
   openDlg($('runners'));
   runnersView($('runnerBody'), { ws: w });
   guardDlg($('runners'), runnerModel());
@@ -780,6 +809,7 @@ export async function loadRunnerSources() {
     const j = await r.json();
     runnerProps = (Array.isArray(j) ? [] : j.proposals ?? []).filter((e) => e?.name);
     if (typeof j?.sourcesDir === 'string') runnerSrcDir = j.sourcesDir;
+    if (j?.limits && typeof j.limits === 'object') runnerLimits = { ...runnerLimits, ...j.limits }; // the Poll every check quotes the server's own bounds
     setRunnerSrcList((Array.isArray(j) ? j : j.runnerSources ?? []).filter((p) => p?.name));
   } catch { return; }
   if (viewOpen()) renderRunnerSources();

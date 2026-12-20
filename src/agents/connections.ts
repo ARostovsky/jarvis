@@ -15,6 +15,7 @@ export type EffortMap = Partial<Record<Efforts, string>>;
 export type Harness = 'claude-code' | 'pi' | 'junie' | 'codex';
 export type ModelEntry = {
   id: string; // the model name exactly as the gateway knows it; passed to options.model as-is
+  label?: string; // shown in the UI instead of the id; absent or blank = the id itself (the default)
   capabilities: { vision: boolean };
   contextWindow?: number; // tokens; without it the session-reported window is used
   reset?: { softPercent?: number; hardPercent?: number }; // percents of the context window, defaults 50 and 75, soft below hard
@@ -46,7 +47,7 @@ const effortMapOf = (v: unknown): EffortMap | undefined =>
     : undefined;
 const modelsOf = (v: unknown): ModelEntry[] =>
   (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
-    id: str(m.id), capabilities: { vision: !!m?.capabilities?.vision },
+    id: str(m.id), ...(str(m.label) ? { label: str(m.label) } : {}), capabilities: { vision: !!m?.capabilities?.vision },
     ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
     ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
     ...(m.pricing && typeof m.pricing === 'object' ? { pricing: { ...(typeof m.pricing.inputUsdPerMtok === 'number' ? { inputUsdPerMtok: m.pricing.inputUsdPerMtok } : {}), ...(typeof m.pricing.outputUsdPerMtok === 'number' ? { outputUsdPerMtok: m.pricing.outputUsdPerMtok } : {}), ...(typeof m.pricing.cacheReadUsdPerMtok === 'number' ? { cacheReadUsdPerMtok: m.pricing.cacheReadUsdPerMtok } : {}) } } : {}),

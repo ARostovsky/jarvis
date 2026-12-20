@@ -115,8 +115,8 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
   await expect(editDlg(page)).toBeVisible();
   await expect(page.locator('#squadEditSub')).toHaveText(uiName);
-  // the mockup width; the name is a subtitle line under the title; the tab row is inset
-  expect(await editDlg(page).evaluate((d) => d.getBoundingClientRect().width)).toBe(800);
+  // the mockup width (the edit dialog is wider than the 800px list); the name is a subtitle line under the title; the tab row is inset
+  expect(await editDlg(page).evaluate((d) => d.getBoundingClientRect().width)).toBe(1100);
   const headGeo = await editDlg(page).evaluate((d) => {
     const t = d.querySelector('.dlg-title')!.getBoundingClientRect();
     const s = d.querySelector('.dlg-sub')!.getBoundingClientRect();

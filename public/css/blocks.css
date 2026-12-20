@@ -26,7 +26,7 @@
   position: relative;
   height: 6px;
   background: var(--surface);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid transparent; /* the 1px box keeps the layout; at rest no line shows, so a snapped zone bottom reads as the row's own single border instead of a fused 2px bar */
   cursor: ns-resize;
   touch-action: none;
 }
@@ -74,7 +74,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-right: 12px; /* symmetric with the toggle's 12px text inset: the last button ends as far from the edge as the title begins */
+  padding-top: 1px; /* the control row does not touch the panel's top frame */
+  padding-right: 8px; /* the last button ends 8px from the panel's right edge */
   background: var(--surface);
   clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
 }
@@ -92,7 +93,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 8px 3px 12px;
+  padding: 2px 8px 2px 12px; /* with the 24px title line box the header row stays 29px */
   text-align: left;
   overflow: hidden;
   color: var(--text);
@@ -123,7 +124,8 @@
 }
 .pn-title {
   flex: none;
-  line-height: 1;
+  line-height: var(--ctl-min); /* the title line box joins the 24px control tier */
+  margin-right: 2px; /* 10px title-to-chips gap on the toggle's own 8px */
 }
 .pn-sum {
   flex: 0 1 auto; /* it shrinks after the meta is gone, so the chips ellipsize instead of the toggle's edge cutting them raw */
@@ -142,7 +144,8 @@
 .pn-sum .chip {
   flex: 0 1 auto;
   min-width: 0;
-  height: 21px;
+  height: 22px; /* 1px under the control tier, still centered on the same line */
+  box-sizing: border-box;
   padding: 0 8px;
   font-size: 13px;
 }
@@ -194,7 +197,8 @@
 }
 .pn-btn {
   flex: none;
-  height: 24px;
+  height: var(--ctl-min); /* every header control shares one 24px border-box tier */
+  box-sizing: border-box;
   min-height: var(--ctl-min);
   padding: 0 8px;
   border-radius: 2px;
@@ -205,9 +209,10 @@
   color: var(--cyan);
   border-color: var(--cyan) !important;
 }
-/* controls of a pipeline panel: Resume is the next action (cyan outline); the pool stepper is one bordered control as high as .pn-btn */
+/* controls of a pipeline panel: Resume is the next action; the accent reads in the fill and the text, the frame stays dim like the other controls */
 .pn-btn.pri {
-  border-color: var(--cyan) !important;
+  border-color: rgba(79, 216, 255, .4) !important;
+  background: rgba(79, 216, 255, .1);
   color: var(--cyan);
 }
 .pn-btn:disabled,
@@ -219,22 +224,19 @@
 .pn-step-b:disabled:hover {
   background: transparent;
 }
-/* the Jobs runner filter sits between the chips and the controls; the first control after it keeps its gap */
-.pn-h .jf + .pn-btn {
-  margin-left: 8px;
-}
 .pn-step {
   flex: none;
   display: inline-flex;
   align-items: stretch;
-  height: calc(var(--stepper-h) + 2px); /* the 1px frame adds to the 28px stepper buttons */
+  height: var(--ctl-min); /* the shared .pn-btn height: PAUSE, the stepper and PIPELINES sit flush; the 1px frame leaves 22px buttons inside */
   border: var(--rule);
   font-size: 11px;
 }
 .pn-ver {
   flex: none;
   padding: 0 6px;
-  height: 20px;
+  height: var(--ctl-min); /* the spec chip shares the 24px tier with the buttons and the stepper */
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   border: var(--rule);
@@ -248,11 +250,15 @@
   color: var(--label);
 }
 #panels .pn-step-b {
-  width: var(--stepper-h);
+  width: calc(var(--ctl-min) - 2px); /* square inside the 1px frame of the box */
   padding: 0;
   border: 0;
   color: var(--text);
   font: 400 14px/1 var(--font-mono);
+}
+#panels .pn-step-b:first-of-type {
+  border-left: var(--rule); /* the divider between the label and the step cells: the stepper outline is complete */
+  width: calc(var(--ctl-min) - 3px);
 }
 .pn-step-n {
   display: flex;
@@ -265,9 +271,6 @@
   font: 400 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--text);
-}
-.pn-h .pn-btn + .pn-step {
-  margin-left: 2px;
 }
 .pn-step-n.pend {
   opacity: .55;
@@ -355,6 +358,17 @@
 .pn-cr.dragging {
   filter: drop-shadow(0 0 3px var(--cyan));
 }
+/* the columns button's opaque box covers the edge this handle sits on (columns.js marks it
+   over-cb): the handle paints above the header row, so its at-rest marker and hover line stay off
+   the button; while dragging the column the line shows again, the gesture is transient */
+.pn-cr.over-cb:not(.dragging)::after {
+  display: none;
+}
+.pn-wrap:has(.ch:hover) .pn-cr.over-cb:not(.dragging),
+.pn-cr.over-cb:not(.dragging):hover,
+.pn-cr.over-cb:not(.dragging):focus-visible {
+  background: none;
+}
 .ch {
   display: none;
 }
@@ -376,17 +390,7 @@
   overscroll-behavior: auto;
 }
 /* the gutter is always reserved, so a scrollbar appearing when a zone holds more rows than it shows does not shrink the width and shift the columns; the wheel scrolls this body only; max-height keeps a dragged height inside a squeezed panel */
-.pn-wrap.more::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 24px;
-  background: linear-gradient(transparent, var(--surface));
-  pointer-events: none;
-}
-/* the fade at the bottom of a zone, only while more rows are below the fold */
+/* a zone has no bottom fade: the whole-row fit ends every zone on a full row, the scrollbar marks the fold */
 .pn-tip {
   position: fixed;
   z-index: 6;

@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
-import { test, expect, post, uniq, writeConnections, createWs, type Page } from '../helpers.ts';
+import { readFileSync } from 'node:fs';
+import { test, expect, post, uniq, writeConnections, createWs, say, open, events, type Page } from '../helpers.ts';
 
 // The rebuilt Connections dialog (plan 3.12, mockup F1, the Q24-B Squads General sections): master-detail
 // with rich list rows and the dot legend, four named form sections (Identity, Endpoint, Models, Effort
@@ -140,6 +141,11 @@ test('harness is read-only text "Claude Code" with the "only one for now" note, 
   await expect(d.locator('.cf-ro')).toHaveText('Claude Code');
   await expect(d.locator('.cf-ro-note')).toHaveText('only one for now');
   await expect(d.locator('select')).toHaveCount(0); // no select anywhere in the form
+  // the reserved dirty-dot slot of the Settings restyle must not leak into these labels: the label
+  // text starts at its box's left edge, no 7px + 7px slot in front of it
+  const lbl = d.locator('.se-row .se-l').first();
+  const txtX = await lbl.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().x; });
+  expect(txtX - (await lbl.boundingBox())!.x).toBeLessThan(2);
 });
 
 test('a stored connection opens in the form; rich list row, the labeled Context limits expander with percent inputs, chips and the live token count', async ({ page }) => {
@@ -159,12 +165,12 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   const tb = await dlg(page).getByRole('button', { name: 'TEST CONNECTION' }).boundingBox();
   const kb = await dlg(page).getByLabel('API key').boundingBox();
   expect(tb!.y).toBeGreaterThan(kb!.y + kb!.height);
-  // the unit-suffixed column headers of the models table (Q24 B)
-  for (const c of ['Model id', 'Vision', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
+  // the unit-suffixed column headers of the models table (Q24 B), with the Label column after the id
+  for (const c of ['Model id', 'Label', 'Vision', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
   // a header never wraps onto a second line, however narrow the table gets
   for (const hd of await d.locator('.cf-cols .cf-l').all()) expect((await hd.boundingBox())!.height).toBeLessThanOrEqual(20);
   // the live caption of the Models section names the count
-  await expect(d.locator('.se-sec-c', { hasText: 'Ids this connection serves' })).toHaveText('Ids this connection serves. 2 models.');
+  await expect(d.locator('.se-sec-c', { hasText: 'Ids this connection serves' })).toHaveText('Ids this connection serves. 2 models. An empty Label shows the id.');
   await expect(dlg(page).getByLabel('Name')).toHaveValue('Dialog gateway');
   await expect(dlg(page).getByLabel('API key')).toHaveAttribute('placeholder', 'stored, leave empty to keep');
   // the vision control is a small 18 px checkbox (mockup F1), cyan when checked, not the 34 px input fill
@@ -197,6 +203,8 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   await expect(model.getByLabel('Context window, tokens')).toHaveCSS('font-size', '13px');
   // an id wider than its column ellipsises, and the full value rides the title tooltip
   await expect(model.getByLabel('Model id')).toHaveAttribute('title', 'qwen3-max');
+  // the numeric columns ellipsise the same way, so they carry their whole value in the title tooltip too
+  await expect(model.getByLabel('Context window, tokens')).toHaveAttribute('title', '200000');
   await expect(model.getByLabel('Model id')).toHaveCSS('text-overflow', 'ellipsis');
   const softRow = model.locator('.cf-pct').first();
   const hardRow = model.locator('.cf-pct').nth(1);
@@ -225,6 +233,62 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   // the effortMap rows are always visible with the stored values, plus the example line (Q24 B)
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('high');
   await expect(d.locator('.cf-ex')).toContainText("An empty field passes the effort word unchanged.");
+});
+
+// The per-model display label: the Label column of the models table edits it, SAVE persists it into
+// connections.json, and every surface that showed the model id (the agent card metadata, the node
+// status line) shows the label instead, with the raw id still reachable in the tooltips.
+test('a per-model display label: edited in the models table, saved to the file, shown on the agent card and the node line', async ({ page }) => {
+  const file = writeConnections([{ id: 'e2e-lab', name: 'Label gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: [{ id: 'nvidia/qwen3-235b-a22b-nvfp4', capabilities: { vision: false } }], effortMap: {} }]);
+  await openDlg(page);
+  await dlg(page).locator('.cd-row', { hasText: 'Label gateway' }).click();
+  // untouched default: empty value, the id as its ghost text, the tooltip naming the default
+  const lab = dlg(page).locator('.cf-model').first().getByLabel('Display label');
+  await expect(lab).toHaveValue('');
+  await expect(lab).toHaveAttribute('placeholder', 'nvidia/qwen3-235b-a22b-nvfp4');
+  await expect(lab).toHaveAttribute('title', 'Empty shows the model id (nvidia/qwen3-235b-a22b-nvfp4).');
+  await lab.fill('Qwen3 Max');
+  await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+  await expect(dlg(page).locator('.cf-result')).toHaveText('Saved');
+  // persisted into connections.json (the file the server rereads at every call), exactly as saved
+  expect(JSON.parse(readFileSync(file, 'utf8')).connections[0].models[0]).toMatchObject({ id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max' });
+  await page.keyboard.press('Escape'); // the clean form closes without the ask
+  // a squad on this connection, a workspace on the squad: the arbiter card shows the label, not the id
+  const squad = (await (await post(page, '/api/squads/create', {
+    name: 'Label squad', arbiter: { connection: 'e2e-lab', model: 'nvidia/qwen3-235b-a22b-nvfp4', effort: 'medium' },
+    roles: [{ id: 'searcher', description: 'Lookups.', connection: 'e2e-lab', model: 'nvidia/qwen3-235b-a22b-nvfp4' }],
+  })).json()) as any;
+  const wsName = uniq('labws'), ws = await createWs(page, wsName, { squadId: squad.id });
+  try {
+    await open(page, wsName);
+    // the arbiter card: the metadata shows the label, the raw id stays in the header tooltip
+    await expect(page.locator('#pmeta')).toContainText('Qwen3 Max');
+    await expect(page.locator('#pmeta')).not.toContainText('nvidia/qwen3-235b-a22b-nvfp4');
+    expect(await page.locator('#ptitle').getAttribute('title')).toContain('nvidia/qwen3-235b-a22b-nvfp4');
+    // a spawned agent on the role: the node status line shows the label, the raw id line rides the node tooltip
+    await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"helper","task":"say done","role":"searcher"}');
+    const node = page.locator('#nodes .node', { hasText: 'helper' });
+    await expect(node.locator('.sub')).toHaveText(/^idle · Qwen3 Max( ·|$)/); // the label, never the id
+    await expect(node.locator('title')).toHaveText(/^idle · nvidia\/qwen3-235b-a22b-nvfp4( ·|$)/); // the id rides the node tooltip
+    // a live session reports a suffixed runtime id (claude-opus-5-5[1m], ARCHITECTURE.md) with no exact
+    // entry: the card still shows the label, and the raw runtime id stays in the header tooltip. The fake
+    // reports the model on the turn's init line, so the rmodel turn arms it and the next turn lands it
+    const agentId = events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'helper').agent.id;
+    const results = () => events(ws).filter((e) => e.type === 'result' && e.agentId === agentId).length;
+    await post(page, '/api/send', { ws, id: agentId, text: 'rmodel nvidia/qwen3-235b-a22b-nvfp4[1m]\nsay hi' });
+    await expect.poll(results).toBe(2); // the spawn's own turn is the first
+    await post(page, '/api/send', { ws, id: agentId, text: 'say hi again' });
+    await expect.poll(results).toBe(3);
+    await node.press('Enter'); // the helper's card
+    await expect(page.locator('#ptitle')).toHaveText('HELPER');
+    await expect(page.locator('#pmeta')).toContainText('Qwen3 Max');
+    await expect(page.locator('#pmeta')).not.toContainText('NVFP4');
+    await expect.poll(async () => await page.locator('#ptitle').getAttribute('title')).toContain('nvidia/qwen3-235b-a22b-nvfp4[1m]'); // the turn lands the new runtime id
+  } finally {
+    await post(page, '/api/workspaces/archive', { ws });
+    await post(page, '/api/squads/delete', { id: squad.id });
+    writeConnections([{ id: 'e2e-dlg', name: 'Dialog gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: { low: 'low', medium: 'high', high: 'max' } }]); // the serial tests after this one pick up where the models-table test left off
+  }
 });
 
 test('deleting a model row is an inline confirm, not a stacked modal', async ({ page }) => {

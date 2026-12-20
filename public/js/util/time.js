@@ -14,18 +14,38 @@ export function fmtMoment(at, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? t : `${tsDate.format(d)} ${t}`;
 }
 export const fmtTs = fmtMoment; // the old name, same format
+// "18-12-2026 14:02": the exact stamp of the Approved rows, one format in every dialog.
+export const fmtStamp = (at) => {
+  if (at == null) return '-';
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return '-';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 // "17 Dec 2026 21:25:12", for a title or a place where the day is not enough.
 export const fmtFull = (at) => {
   if (at == null) return '-';
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? '-' : `${tsDateFull.format(d)} ${tsTimeFull.format(d)}`;
 };
-// "running 44m", "running 1h 15m" (seconds while the first minute has not passed).
-export function fmtRunning(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `running ${s}s`;
+// "running 44m", "running 1h 05m", "running 1d 03h 40m" (seconds while the first minute has not
+// passed). One list shows one tier at a time: `max` is the longest span still running among the
+// rows of that list, and it picks the unit for every row of it, so a 47m row next to a 1h row
+// reads "running 0h 47m" instead of mixing formats. Without `max` the span alone picks its tier.
+// Inside the seconds and minutes tiers a single-digit value pads with a zero when the longest span
+// of the list reaches the tens ("running 08m" next to "running 48m"), the way the hour tier pads
+// its minutes: the cells are right-aligned, so the extra digit lines the "running" word up too. A
+// plain space would collapse (the cells' white-space is nowrap), a zero does not.
+export function fmtRunning(ms, max = ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), big = Math.max(0, Math.floor(max / 1000));
+  const p = (n) => String(n).padStart(2, '0');
+  const q = (n, hi) => (n < 10 && hi >= 10 ? p(n) : String(n));
+  if (big < 60) return `running ${q(s, big)}s`;
   const m = Math.floor(s / 60);
-  return m < 60 ? `running ${m}m` : `running ${Math.floor(m / 60)}h ${m % 60}m`;
+  if (big < 3600) return `running ${q(m, Math.floor(big / 60))}m`;
+  const h = Math.floor(m / 60);
+  if (big < 86400) return `running ${h}h ${p(m % 60)}m`;
+  return `running ${Math.floor(h / 24)}d ${p(h % 24)}h ${p(m % 60)}m`;
 }
 // "just now", "5 min ago", "2 h ago": how long ago a moment was (staleness of the health dot).
 export function fmtAgo(at, now = Date.now()) {

@@ -80,10 +80,12 @@
   background: transparent;
 }
 
-/* ---- the dialog widths (F6): the mockup width of the list and the edit dialog ---- */
-#squads,
-#squadEdit {
+/* ---- the dialog widths (F6): the squads list at 800px, the edit dialog at 1100px ---- */
+#squads {
   width: min(800px, 94vw);
+}
+#squadEdit {
+  width: min(1100px, 94vw);
 }
 /* the squad name is its own subtitle line under the title; the close cross stays top right.
    The head and foot sit on the body's 14px padding, so title, rows and footer buttons share one
@@ -261,31 +263,8 @@
 #squadEdit .se-result > * + * {
   margin-top: 4px;
 }
-#squadEdit .se-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--line);
-}
-#squadEdit .se-l {
-  flex: none;
-  width: 130px;
-  font-size: 12px;
-  letter-spacing: .15em;
-  color: var(--label);
-}
-#squadEdit .se-f {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#squadEdit .se-f input,
-#squadEdit .se-f select,
-#squadEdit .se-f textarea,
+/* the shared Connections Settings rows (se-row/se-l/se-f and the field boxes) live unscoped in
+   dlgkit.css now; the rules below stay squad-specific */
 #squadEdit .se-rf input,
 #squadEdit .se-rf select,
 #squadEdit .se-rf textarea,
@@ -307,9 +286,6 @@
 #squadEdit input::placeholder {
   color: var(--placeholder);
 }
-#squadEdit .se-f input:focus,
-#squadEdit .se-f select:focus,
-#squadEdit .se-f textarea:focus,
 #squadEdit .se-rf input:focus,
 #squadEdit .se-rf select:focus,
 #squadEdit .se-rf textarea:focus,
@@ -318,29 +294,10 @@
   box-shadow: 0 0 0 1px var(--cyan);
   outline: none;
 }
-#squadEdit .se-f input:not([type='checkbox']),
-#squadEdit .se-f textarea {
-  flex: 1 1 200px;
+#squadEdit .se-rf input:not([type='checkbox']),
+#squadEdit .se-rf textarea {
   min-width: 120px;
 }
-#squadEdit .se-f select {
-  flex: none;
-  min-width: 140px;
-}
-/* fields sized to content (F3): the width class wins over the flexible defaults above */
-#squadEdit .se-f .se-w240,
-#squadEdit .se-f .se-w220,
-#squadEdit .se-f .se-w180,
-#squadEdit .se-f .se-w150,
-#squadEdit .se-f .se-w130 {
-  flex: none;
-  min-width: 0;
-}
-#squadEdit .se-f .se-w240 { width: 240px; }
-#squadEdit .se-f .se-w220 { width: 220px; }
-#squadEdit .se-f .se-w180 { width: 180px; }
-#squadEdit .se-f .se-w150 { width: 150px; }
-#squadEdit .se-f .se-w130 { width: 130px; }
 /* the unit box: the unit tag at left, the right-aligned number in it */
 #squadEdit .se-unit {
   display: inline-flex;
@@ -404,7 +361,7 @@
 }
 #squadEdit .se-lr .se-chips {
   min-width: 0;
-  gap: 4px; /* tight enough that the five preset chips never overhang the field column at 800px,
+  gap: 4px; /* tight enough that the five preset chips never overhang the field column at 1100px,
      even when the body scroll bar eats its 15px of width (F3: the chips end inside the column) */
 }
 #squadEdit .se-lr .cf-chip {
@@ -413,43 +370,8 @@
 #squadEdit .se-lr .se-hint {
   margin: 0 4px 8px 170px;
 }
-/* the General tab groups (F3): title and caption left, the label/field rows right */
-#squadEdit .se-sec {
-  display: flex;
-  gap: 24px;
-  padding: 14px 0 8px;
-  border-bottom: 1px solid var(--line);
-}
-#squadEdit .se-sec-h {
-  flex: none;
-  width: 200px;
-}
-#squadEdit .se-sec-t {
-  margin: 0;
-  font: 600 15px var(--font-ui);
-  color: var(--text);
-}
-#squadEdit .se-sec-c {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-#squadEdit .se-sec-b {
-  flex: 1;
-  min-width: 0;
-  margin-top: -6px;
-}
-#squadEdit .se-sec .se-l {
-  width: 150px;
-  font-size: 13.5px;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-/* one rule between the groups (F3): the group's own border closes a section, so its last row drops
-   the row border that would sit a few pixels above it */
-#squadEdit .se-sec-b > :last-child {
-  border-bottom: none;
-}
+/* the General tab groups (F3, title and caption left, the label/field rows right) and the one rule
+   between them live in the shared :is(#connDetail, ...) block of dlgkit.css now */
 /* the Roles tab (F4): bordered summary rows, two lines (id, label, description / one summary line),
    EDIT on the right; the open form takes the row with a cyan edge */
 #squadEdit .se-item {

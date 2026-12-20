@@ -124,7 +124,7 @@ test('a hovered sparkline shows a tooltip with the value and the time, and a gui
   await expect(sp.locator('.sp-guide')).toBeVisible();
   await sp.hover({ position: { x: 4, y: 12 } });
   await expect(sp.locator('.sp-tip')).toBeVisible();
-  await card.locator('.ms-h').hover(); // the pointer leaves the plot: the tooltip goes
+  await card.locator('.ms-tag').hover(); // the pointer leaves the plot: the tooltip goes
   await expect(sp.locator('.sp-tip')).toHaveCount(0);
   // the label column never shrinks below 120px, and no text in the zone is under the 11px floor
   expect(await card.locator('.lb').first().evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThanOrEqual(120);
@@ -166,6 +166,58 @@ test('a text tile takes one grid column like the others, wraps and clamps in it,
   await expect(card.locator('.mt .more')).toHaveCount(0, { timeout: 15_000 });
 });
 
+
+test('variant B: no collector name row and no axis footer, the identity is the overlay tag with the name and the poll time', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'two', label: 'Two', value: 2 }]);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await metricsWorkspace(page, src);
+  const card = metricCard(page, src.name), blk = metricsBlock(page);
+  await expect(card.locator('.mt').first()).toBeVisible({ timeout: 15_000 });
+  await panelW(page, 900); // the wide tile grid the mockup measured
+  // the name row and the axis footer are gone from the DOM, in both layouts
+  await expect(card.locator('.ms-h, .ms-name, .ms-time, .ft, .ax')).toHaveCount(0);
+  const tag = card.locator('.ms-tag');
+  await expect(tag).toBeVisible();
+  await expect(tag).toContainText(src.name);
+  await expect(tag.locator('.tm')).toHaveText(/^\d\d:\d\d$/); // the last-poll time rides on the tag
+  await expect(card.locator('.mo-s')).toBeAttached(); // the reorder grip overlays the block's top rule
+  // the tag straddles the block's top rule: half above it, half over the first tile
+  const tb = (await tag.boundingBox())!, cb = (await card.boundingBox())!;
+  expect(Math.abs(cb.y - tb.y - 9)).toBeLessThanOrEqual(1);
+  expect(Math.abs(tb.y + tb.height - (cb.y + 9))).toBeLessThanOrEqual(1);
+  // the frame is a pseudo-element that stops exactly at the rule
+  expect(await tag.evaluate((e) => getComputedStyle(e, '::before').borderBottomWidth)).toBe('0px');
+  // narrow panel: the list rows keep the same tag, still no name row
+  await panelW(page, 440);
+  await expect(tag).toBeVisible();
+  await expect(card.locator('.ms-h, .ms-name, .ms-time, .ft, .ax')).toHaveCount(0);
+  await expectNoHOverflow(blk.locator('.pn-body'));
+});
+
+test('the universal header tier: the controls share one 24px line, the chips 22px, the row 29px', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set([{ id: 'up', label: 'Up', value: 1 }]);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await metricsWorkspace(page, src);
+  const blk = metricsBlock(page);
+  await expect(blk.locator('.ms .mt')).toHaveCount(1, { timeout: 15_000 });
+  await panelW(page, 900);
+  const head = blk.locator('.pn-h');
+  expect(Math.round((await head.boundingBox())!.height)).toBe(29); // +1px under the top frame
+  const box = (l: ReturnType<Page['locator']>) => l.boundingBox();
+  // every header control sits in the 24px tier
+  for (const b of await blk.locator('.pn-btn').all()) expect(Math.round((await box(b))!.height)).toBe(24);
+  const title = await box(blk.locator('.pn-title'));
+  expect(Math.round(title!.height)).toBe(24); // the title line box joins the tier
+  const chip = await box(blk.locator('.pn-sum .chip').first());
+  expect(Math.round(chip!.height)).toBe(22); // the summary chips sit 2px under the tier
+  // one vertical centerline: title, chip and buttons
+  const mid = (b: { y: number; height: number }) => b.y + b.height / 2;
+  for (const b of await blk.locator('.pn-btn').all()) expect(Math.abs(mid((await box(b))!) - mid(title!))).toBeLessThanOrEqual(1);
+  expect(Math.abs(mid(chip!) - mid(title!))).toBeLessThanOrEqual(1);
+  await expect(blk.locator('.pn-tog')).toHaveCSS('padding-top', '2px'); // padding 3px to 2px: the row stays one tier high
+});
 
 test('the stub: a workspace the panel payload shows with no collectors says "No collectors yet." and opens the dialog (Q5)', async ({ page }) => {
   const wsName = uniq('mx'), ws = await createWs(page, wsName);

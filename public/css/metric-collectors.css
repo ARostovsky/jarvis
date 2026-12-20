@@ -1,6 +1,6 @@
 /* The Metric collectors dialog: the master-detail view of the Runners dialog (dlgkit.css, runners.css) plus the fixed
-   pane head with its live strip, the four peer tabs, the Overview zones, the failure box of a failed collector, the
-   manifest config block of the Run settings zone and the Show mode override list (eye + effective-state label). */
+   pane head with its live strip, the four peer tabs, the Settings sections, the failure box of a failed collector, the
+   manifest config rows of the Run settings section and the Show mode override list (eye + effective-state label). */
 
 /* the fixed pane head: never scrolls, covers the pane padding so nothing scrolls past its sides; .coll-live
    is the live strip: verdict chip, last poll age, headline value, sparkline */
@@ -106,32 +106,10 @@
   color: var(--warn);
 }
 
-/* the three zones of the Overview tab (Q7), each with its storage note */
-.coll-zone {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.coll-zone + .coll-zone {
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-.coll-zhead {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.coll-ztitle {
-  margin: 0;
-  font: 600 var(--fs-heading) var(--font-ui);
-  color: var(--text);
-}
-.coll-znote {
-  font: 400 var(--fs-small) var(--font-ui);
-  color: var(--muted);
-}
+/* the three sections of the Settings tab (Q7, each with its storage note as the muted caption) ride
+   the shared Connections section pattern of dlgkit.css (se-sec/se-row) now */
 
-/* the Runs control of the Status and scope zone (Q3): the "Runs:" label, the three segments, the hint under */
+/* the Runs control of the Status and scope section (Q3): the "Runs:" label, the three segments, the hint under */
 .runs-row {
   display: flex;
   align-items: center;
@@ -149,84 +127,9 @@
   color: var(--muted);
 }
 
-/* the manifest config block: box rows shared with the Runners dialog (.sbox in runners.css); these are its own controls */
-#collectors .cfg .sbox + .sbox {
-  border-top: 0; /* one stacked group, like one card */
-}
-#collectors .cfg .cfg-err + .cfg-nums {
-  border-top: 0; /* the error bar sits tight on top of the group it names */
-}
-/* Poll every + Timeout on one boxed row (Q7): each field is a column, its message line under it.
-   Scoped to .md-detail, not #collectors: the same view is the Metric collectors tab of Workspace setup */
-.md-detail .cfg-nums {
-  display: flex;
-  gap: 28px;
-  padding: 10px 16px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-}
-.md-detail .cfg-f {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0; /* equal halves: a long message under one field never widens its half and pushes the other */
-  min-width: 0;
-}
-.md-detail .cfg-fl {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.md-detail .cfg-l {
-  font: 600 var(--fs-small) var(--font-ui);
-  color: var(--text);
-}
-.md-detail .cfg-f input[type='number'] {
-  width: 110px;
-  flex: none;
-}
-/* the message line of one field: the hint while it is valid, the plain-word rule when it is not.
-   Two lines are reserved (min-height), so an invalid value never jumps the layout */
-.md-detail .f-msg {
-  min-height: 35px;
-  margin-top: 2px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-.md-detail .f-msg.err {
-  color: var(--fail-text);
-}
-/* the env rows: the two-column form standard, the label in the first column, the field and its hint in the second */
-.md-detail .cfg .sbox.sb2 {
-  align-items: flex-start;
-}
-.md-detail .cfg .sbox.sb2 .sb-txt {
-  flex: none;
-  width: 150px;
-  padding-top: 6px;
-}
-.md-detail .cfg .sbox.sb2 .sb-ctl {
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-}
-.md-detail .cfg .sbox.sb2 .sb-inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.md-detail .cfg .sbox.sb2 input[type='text'] {
-  flex: 1;
-  min-width: 0;
-  width: auto; /* the old fixed 240px rule is replaced by the wide input */
-}
-.md-detail .cfg .sbox + .cfg-nums,
-.md-detail .cfg .cfg-nums + .sbox {
-  border-top: 1px solid var(--line); /* the stacked group keeps one card look with the numbers row */
-}
-#collectors .cfg .cfg-err {
+/* the manifest config rows ride the shared Connections Settings rows of dlgkit.css (se-row, secsField):
+   one seconds field per row with its preset chips, the env values as shared secret fields */
+.md-detail .cfg-err {
   margin: 0 0 10px;
   border-left: 3px solid var(--crit-fg);
   background: var(--crit-bg);
@@ -236,18 +139,9 @@
   overflow-wrap: anywhere;
 }
 
-/* the About zone: the read-mostly description with its Edit action, the command, the needs note, the audit line */
-.coll-desc-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
+/* the About section: the read-mostly description with its Edit action, the command row, the needs
+   note, the Commit and Approved rows; the rows ride the shared Connections Settings rows */
 .coll-desc {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  color: var(--text);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .coll-desc.empty {
@@ -257,33 +151,15 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  flex: 1 1 200px;
+  min-width: 0;
 }
 .coll-desc-edit textarea {
   flex: 1;
   min-width: 0;
   resize: none;
-  overflow: hidden; /* the textarea sizes itself to its text */
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  background: var(--bg);
-  color: var(--text);
-  font: 400 13.5px var(--font-mono);
-  padding: 6px 10px;
-}
-.coll-desc-edit textarea:focus {
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 3px var(--ring);
-  outline: none;
-}
-.coll-kv {
-  display: flex;
-  gap: 10px;
-}
-.coll-kv-l {
-  flex: none;
-  width: 150px;
-  font: 600 var(--fs-small) var(--font-ui);
-  color: var(--text);
+  overflow: hidden; /* the textarea sizes itself to its text; the shared .se-f textarea rule of
+     dlgkit.css carries its box, focus and font */
 }
 .coll-kv-v {
   font: 12.5px/1.5 var(--font-mono);
@@ -298,10 +174,6 @@
 .coll-note .coll-note-b {
   padding-top: 4px;
   font-size: var(--fs-small);
-  color: var(--muted);
-}
-.coll-audit {
-  font: 12.5px var(--font-mono);
   color: var(--muted);
 }
 
@@ -493,8 +365,9 @@
 }
 
 /* the amber dirty dot next to the label of every edited field row (Q10): the rows carry data-field, the
-   dot follows the edit map without a rebuild (the env rows' dot lives in runners.css, with their .sbox).
-   The slot is always reserved and only the colour changes, so an edit never shifts a label or a column */
+   dot follows the edit map without a rebuild (the Settings rows are the shared se-rows, their dot is
+   below). The slot is always reserved and only the colour changes, so an edit never shifts a label or a
+   column */
 .md-row .md-dot { /* the sidebar dot of an edited collector: only this dialog's rows carry the element */
   flex: none;
   width: 7px;
@@ -505,11 +378,14 @@
 .md-row.chg .md-dot {
   background: var(--warn);
 }
-.md-detail .cfg-f .cfg-l::before,
+/* the dot slot of every edited field row is reserved (Q10): the amber dot of .chg never shifts the
+   field. The Settings rows are the shared se-rows now (dlgkit.css): the dot rides their label.
+   Scoped to the restyle surfaces only (like the dlgkit block): #connDetail is an .md-detail too, and
+   a bare .md-detail selector would reserve the slot in every Connections label */
+:is(#runners, #collectors, #wsSetup) .se-row .se-l::before,
 .md-detail .runs-row .runs-l::before,
 .md-detail .sw-row .sw-l::before,
-.md-detail .sm-row .sm-name::before,
-.md-detail .coll-desc-row .coll-desc::before {
+.md-detail .sm-row .sm-name::before {
   content: '';
   display: inline-block;
   width: 7px;
@@ -519,26 +395,10 @@
   background: transparent;
   vertical-align: 1px;
 }
-.md-detail .cfg-f.chg .cfg-l::before,
+:is(#runners, #collectors, #wsSetup) .se-row.chg .se-l::before,
 .md-detail .runs-row.chg .runs-l::before,
 .md-detail .sw-row.chg .sw-l::before,
-.md-detail .sm-row.chg .sm-name::before,
-.md-detail .coll-desc-row.chg .coll-desc::before {
-  background: var(--warn);
-}
-/* the env rows reuse the Runners dialog's .sbox (its .chg dot is runners.css): inside this dialog the slot
-   is reserved as well, so the dot never shifts the field. Higher specificity: this file loads after runners.css */
-.md-detail .sbox .sb-l::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: transparent;
-  vertical-align: 1px;
-}
-.md-detail .sbox.chg .sb-l::before {
+.md-detail .sm-row.chg .sm-name::before {
   background: var(--warn);
 }
 

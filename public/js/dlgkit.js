@@ -3,8 +3,9 @@ import { $, h } from './util/dom.js';
 import { note } from './util/toast.js';
 
 // The dialog frame kit: one head, one close cross, a guarded footer, master-detail list rows, the
-// state chip map and the small builders (switch, facts grid, warning bar, detail tabs, empty state).
-// Low layer: imports only util/ and ui.js, so every dialog module may import it.
+// state chip map and the small builders (switch, the Connections Settings section pattern, warning
+// bar, detail tabs, empty state). Low layer: imports only util/ and ui.js, so every dialog module may
+// import it.
 
 // ---- state chips: one look per state, the text always says the state ----
 const CHIPS = {
@@ -97,18 +98,50 @@ export function switchRow({ on, disabled = false, label, hintOn = '', hintOff = 
   return h('div', 'sw-row', h('div', 'sw-txt', h('div', 'sw-l', label), h('div', 'sw-hint', disabled ? hintDisabled : on ? hintOn : hintOff)), sw);
 }
 
-// Summary grid: the label above the value, 4 columns (2 in a narrow dialog), `wide` items span all.
-export function factsGrid(items) {
-  const g = h('div', 'facts');
-  for (const it of items ?? []) {
-    const cell = h('div', `fact${it.wide ? ' wide' : ''}`, h('span', 'fact-l', it.label), h('span', 'fact-v', it.value ?? ''));
-    if (it.title) cell.title = it.title;
-    g.append(cell);
-  }
-  return g;
-}
-
 export const warnBar = (text) => h('div', 'warnbar', text);
+
+// ---- the Connections Settings pattern, shared by Connections, Squads and the two Settings tabs ----
+// The section builder (Q24 B): the title and its one-line purpose in a left column, the rows fill the
+// right column. A `wide` section stacks its title above the body instead: the Models table needs the
+// whole pane width. `caption` may be an element (the live caption of the Models section).
+export const sec = (title, caption, wide, ...kids) => h('div', `se-sec${wide === true ? ' wide' : ''}`,
+  h('div', 'se-sec-h', h('h4', 'se-sec-t', title), typeof caption === 'string' || !caption ? h('p', 'se-sec-c', caption ?? '') : caption),
+  h('div', 'se-sec-b', ...kids));
+// One label-left field-right row with its thin divider.
+export const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
+// One read-only value row (the Facts and About sections): the value in the shared bright data style.
+export const valOf = (label, value, title) => {
+  const row = rowOf(label, h('span', 'se-v', value ?? ''));
+  if (title) row.title = title;
+  return row;
+};
+// One seconds field of the Settings forms (the Connections-style restyle): the uniform 84 px box with
+// the muted unit "s" inside at its left and the right-aligned mono value, the preset chips right of it,
+// and the plain-word rule in the row's second grid line only while the value is invalid - nothing sits
+// under a valid field. `emptyOk` lets an empty field mean "no override" (the Runners fields); `onCheck`
+// hears every check (the rule text, or null when the value is back to valid) so the caller keeps its
+// SAVE-blocking map in sync; `onChange` hears every value, chip clicks included.
+export function secsField({ label, lo, hi, value = '', placeholder = '', emptyOk = false, minAttr, presets = [], onChange, onCheck }) {
+  const inp = Object.assign(document.createElement('input'), { type: 'number', min: String(minAttr ?? lo), step: 'any', value: String(value), placeholder: String(placeholder), className: 'inp-num' });
+  inp.setAttribute('aria-label', label);
+  const rule = h('div', 'f-rule');
+  const chips = h('span', 'pchips');
+  const chipEls = presets.map((p) => { const b = h('button', 'pchip', String(p)); b.type = 'button'; b.dataset.v = String(p); chips.append(b); return b; });
+  const sync = () => { for (const b of chipEls) b.classList.toggle('on', inp.value.trim() !== '' && Number(inp.value) === Number(b.dataset.v)); };
+  const chk = () => {
+    const n = Number(inp.value);
+    const empty = inp.value.trim() === '';
+    const bad = emptyOk ? !empty && (!Number.isFinite(n) || n < lo || n > hi) : (empty || !Number.isFinite(n) || n < lo || n > hi);
+    rule.textContent = bad ? `${label} must be a number of seconds from ${lo} to ${hi}.` : '';
+    rule.classList.toggle('err', bad);
+    onCheck?.(bad ? rule.textContent : null);
+  };
+  inp.oninput = () => { onChange?.(inp.value); chk(); sync(); }; // no rebuild: the rule and the chips update in place, the input keeps its focus
+  for (const b of chipEls) b.onclick = () => { inp.value = b.dataset.v; onChange?.(inp.value); chk(); sync(); };
+  chk();
+  sync();
+  return h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', h('div', 'numwrap', inp, h('span', 'unit', 's')), chips), rule);
+}
 
 // Detail tabs: click only (plain Tab order, no roving). tabs = [{ id?, label, count? }], `on` is the
 // active id (or label); the panel itself is the caller's element with role=tabpanel.

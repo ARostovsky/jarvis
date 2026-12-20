@@ -1,5 +1,5 @@
 import { colHead, COLS } from './columns.js';
-import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pnBtn, pdrag, setPdrag } from './jobrows.js';
+import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pnBtn, pdrag, setPdrag, tickDurAll } from './jobrows.js';
 import { hotRows, runnerSrcList, replaying, rowSeen, WS, wsRunnerSources } from '../state.js';
 import { h } from '../util/dom.js';
 
@@ -157,7 +157,7 @@ export const jobs = {
       li.ondragend = () => { setPdrag(null); clear(); ctx.rerender(); };
       ul.append(li);
     }
-    if (shown.length) el.append(ul);
+    if (shown.length) { tickDurAll(ul); el.append(ul); } // one tier for every running row of the list
     else el.append(h('div', 'pn-empty', sel ? `No jobs from ${runnerSrcLabel(sel)} yet.` : 'No jobs yet.'));
     // C4: the column defaults (an empty column hides) and the "N hidden" badge count every row of every runner of the
     // workspace, whatever the filter shows. While a filter is active the hidden rows live in a detached list the column

@@ -52,13 +52,6 @@ test('point time: the sample time, else one poll period per step back from the l
   assert.ok(Number.isNaN(M.pointTime([], 0)));
 });
 
-test('axis label follows the real span of the history', () => {
-  const hist = (min: number) => [[0, 1], [min * 60000, 2]];
-  assert.equal(M.spanLabel({ metrics: [{ hist: hist(30) }] }), '-30 min');
-  assert.equal(M.spanLabel({ metrics: [{ hist: hist(1440) }] }), '-24 h');
-  assert.equal(M.spanLabel({ metrics: [{}] }), '-1 min');
-});
-
 test('the card time: just now and ages today, the moment itself on older days', () => {
   const now = new Date(2026, 11, 3, 15, 0).getTime();
   const at = (h: number, mi: number, se = 0) => new Date(2026, 11, 3, h, mi, se).getTime();

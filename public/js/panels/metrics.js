@@ -2,13 +2,13 @@ import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
 import { dragItem } from './metrics-drag.js';
 import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, orderLoad, orderSave, overOf, setGraphs } from './metrics-ui.js';
-import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSources, spanLabel, spark, visibleOf, withOrder } from './metrics-model.js';
+import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSources, spark, visibleOf, withOrder } from './metrics-model.js';
 import { fmtMoment } from '../util/time.js';
 import { WS, wsNames } from '../state.js';
 import { openWsSetup } from '../wssetup.js';
 import { openMetricCollectors } from '../metric-collectors.js';
 
-// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One card per source; a failed collector has no card, it lives on in the header chip that opens it in Workspace setup. Everything is built with textContent (the values come from scripts).
+// The Metrics panel: data = { sources: [{ name, script, state: ok|stale|failed, at (ms of the last good poll), err?, metrics: [{ id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]] }] }] }. One tile-grid block per source, its identity an overlay tag on the block's top rule (variant B); a failed collector has no block, it lives on in the header chip that opens it in Workspace setup. Everything is built with textContent (the values come from scripts).
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, a = {}) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
 const sources = (data) => arr(data?.sources).filter((s) => s && typeof s.name === 'string').map((s) => ({ ...s, metrics: arr(s.metrics).filter((m) => m && typeof m.id === 'string') }));
@@ -74,14 +74,15 @@ function card(s, graphs, over, groups, ctx, names) {
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
-  const nm = h('span', 'ms-name', s.label ?? s.name);
-  if (s.label && s.label !== s.name) nm.title = [s.name, s.script].filter(Boolean).join(' · '); // the label replaces the name: the raw name stays in the tooltip
-  else if (s.script) nm.title = String(s.script); // the script file is only a tooltip
-  const tm = live && h('span', 'ms-time', fmtMoment(s.at), ago);
-  if (st === 'stale' && tm) tm.title = 'Showing last values';
-  const hd = h('div', 'ms-h', nm, tm);
-  c.append(hd);
-  hd.prepend(dragItem({ kind: 's', box: c, grab: hd, key: s.name, scope: undefined, group: undefined, full: undefined, label: s.label ?? s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
+  // Variant B: the collector identity is an overlay tag on the block's top rule (display label + last-poll time), zero layout space. The raw name and the script stay in the tooltip.
+  const tag = h('span', 'ms-tag', s.label ?? s.name, live && h('span', 'tm', fmtMoment(s.at), ago));
+  const tips = [];
+  if (s.label && s.label !== s.name) tips.push([s.name, s.script].filter(Boolean).join(' · ')); // the label replaces the name: the raw name stays in the tooltip
+  else if (s.script) tips.push(String(s.script)); // the script file is only a tooltip
+  if (st === 'stale') tips.push('Showing last values');
+  if (tips.length) tag.title = tips.join('\n');
+  c.append(tag);
+  c.append(dragItem({ kind: 's', box: c, key: s.name, scope: undefined, group: undefined, full: undefined, cls: 'mo mo-s', label: s.label ?? s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
   const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order; a cross-group drop hops the whole group to the target boundary, an Alt+Arrow nudge stays inside its group
   const tile = (m) => {
@@ -95,7 +96,6 @@ function card(s, graphs, over, groups, ctx, names) {
       for (const m of ms) c.append(tile(m));
     }
   } else for (const m of vis) c.append(tile(m)); // no headers: the metrics in the saved order, else the script's own
-  if (graphs && vis.some((m) => spark(m.hist, m.range))) c.append(h('div', 'ft', h('span', 'ax', h('span', '', spanLabel(s)), h('span', '', 'now'))));
   return c;
 }
 setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
@@ -143,8 +143,8 @@ function summaryParts(data) {
 
 export const metrics = {
   rank: 12,
-  // The zone snaps to the card titles, the metric rows (tiles of one grid row share a bottom), the group lines and the axis.
-  rowSel: '.ms-h, .mt, .grp, .ft',
+  // The zone snaps to the metric rows (tiles of one grid row share a bottom) and the group lines; the identity tag is an overlay with no row of its own.
+  rowSel: '.mt, .grp',
   // The auto height: two tile rows in tile mode (the 640px container), ten rows in list mode; the full content when there is less.
   zoneRows(body, cands) {
     const list = body.querySelector('.ms-list'), cont = document.getElementById('panels');

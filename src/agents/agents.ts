@@ -14,6 +14,7 @@ import { slugOf, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
 import { createPanels, type Panel } from '../panels/panels.ts';
 import { activeIn, createJobs } from '../runners/runners.ts';
+import { getRunnersConfig } from '../runners/runners-config.ts';
 import { pollSProblem, queueTickProblem, setGlobalEnabled, setKeepLogs, setPollSOverride, setQueueTickOverride } from '../runners/runner-settings.ts';
 import { pruneAllRuns, RUN_ID_RE, runLog, runsOf } from '../runners/runner-runs.ts';
 import { checkLocations, createRegistry, idOk, NAME_RE, runnerSourcesDir, type Locations, type Registry } from '../runners/runner-sources.ts';
@@ -2165,11 +2166,14 @@ function runnerSourceLocations(): Locations {
 const stale = (e: unknown) => (/^stale/.test((e as Error).message) ? Object.assign(e as Error, { status: 409 }) : e);
 
 // GET /api/runner-sources: every folder in the runner sources dir with its approval state, plus proposals whose staged copy still exists.
+// The answer also carries `limits`, the poll bounds (limits.minPollS..maxPollS of runners.json) the dialog's
+// Poll every check quotes in its message, the same pattern as the metric collectors list answer.
 export function listRunnerSources() {
   const reg = registry();
   const seen = new Map<string, any>();
   for (const w of workspaces.values()) for (const p of w.proposals()) if (p.type === 'runner_source_proposed' && existsSync(reg.stagingDir(p.name, p.hash))) seen.set(`${p.name}:${p.hash}`, { ...p, ws: w.meta.id });
-  return { runnerSources: runnerSourceList(reg), proposals: [...seen.values()].map(({ type, at, ...p }) => p), sourcesDir: runnerSourcesDir() };
+  const L = getRunnersConfig().limits;
+  return { runnerSources: runnerSourceList(reg), proposals: [...seen.values()].map(({ type, at, ...p }) => p), sourcesDir: runnerSourcesDir(), limits: { minPollS: L.minPollS, maxPollS: L.maxPollS } };
 }
 // GET /api/metric-collectors?ws=: every folder in the metric collectors dir with its approval state, plus proposals whose
 // staged copy still exists. Every row carries `runs` (the Runs choice: Everywhere / Per workspace / Nowhere) and

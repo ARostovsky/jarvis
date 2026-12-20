@@ -596,3 +596,24 @@ test('a tight jobs head ellipsizes its chips and the time cell uses the free wid
   const dur = await block.locator('.jr .dur').evaluate((e) => ({ cw: e.clientWidth, sw: e.scrollWidth }));
   expect(dur.sw).toBeLessThanOrEqual(dur.cw); // the whole text fits: no ellipsis while the table has room
 });
+
+// Every running row of one list shows one tier at a time: the longest still-running span of the
+// list picks the unit for all of its rows (fmtRunning's max), so the column never mixes formats.
+test('running rows share one duration tier: minutes only, then hours with padded minutes when one row reaches an hour', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  const block = jobsBlock(page);
+  const texts = () => block.locator('li.jr .dur').evaluateAll((els) => els.map((e) => e.textContent!.trim()).sort()); // the row order is the sort's, not the assertion's
+  // two rows under an hour: both show minutes, the single-digit one pads with a zero so both cells
+  // are one width (the "running" word starts at the same edge in the right-aligned column)
+  p.set('m1', { state: 'running', label: 'short one', startedAt: new Date(Date.now() - 3 * 60_000).toISOString() });
+  p.set('m2', { state: 'running', label: 'longer one', startedAt: new Date(Date.now() - 47 * 60_000).toISOString() });
+  await watchRunners(page, p.ws, p.name, ['m1', 'm2']);
+  await expect(block.locator('li.jr')).toHaveCount(2);
+  expect(await texts()).toEqual(['running 03m', 'running 47m']);
+  // a third row reaches an hour: every row of the list switches to hours with zero-padded minutes
+  p.set('h1', { state: 'running', label: 'over an hour', startedAt: new Date(Date.now() - 65 * 60_000).toISOString() });
+  await watchRunners(page, p.ws, p.name, ['m1', 'm2', 'h1']);
+  await expect(block.locator('li.jr')).toHaveCount(3);
+  await expect.poll(texts).toEqual(['running 0h 03m', 'running 0h 47m', 'running 1h 05m']);
+});

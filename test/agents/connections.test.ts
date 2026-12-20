@@ -29,6 +29,19 @@ test('store round trip: version 1, models, effortMap and claudePath survive a wr
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+// The optional per-model display label: kept on write and read, and a blank label stores nothing (the id shows).
+test('a model label round trips; absent or blank means absent, so the id stays the default', () => {
+  const d = home();
+  try {
+    const c = createConnection({ ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false } }] });
+    const m = readStore().connections[0].models[2]!;
+    assert.deepEqual(m, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false } });
+    assert.equal(listConnections().connections[0]!.models[2]!.label, 'Qwen3 Max'); // the public view carries it
+    updateConnection(c.id, { ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: '   ', capabilities: { vision: false } }] });
+    assert.equal('label' in readStore().connections[0].models[2]!, false); // blank stores nothing
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('claudePath: absent or blank means no override; the accessor reads the file every call', () => {
   const d = home();
   try {

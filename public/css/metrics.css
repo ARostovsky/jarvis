@@ -1,6 +1,6 @@
-/* Metrics panel: one card per metric collector, rows of label | sparkline | value; a wide panel lays the rows out as a grid of tiles. */
+/* Metrics panel: one tile grid per metric collector, the block identity an overlay tag on its top rule; a narrow panel lays the tiles out as list rows. */
 .ms-list {
-  padding: 6px 6px 8px;
+  padding: 10px 10px 12px; /* symmetric insets: the grid aligns with the panel's inner edges */
   --mt-cols: minmax(120px, 2fr) minmax(60px, 3fr) minmax(96px, auto);
 }
 .ms-list.no-spark,
@@ -24,8 +24,8 @@
   --e: var(--cyan);
   --sp: var(--cyan);
   position: relative;
-  padding: 3px 0 3px 16px;
-  margin-bottom: 10px;
+  padding: 0 0 3px 16px; /* the left gutter holds the list-mode row grips; the wide grid drops it */
+  margin-bottom: 16px; /* blocks sit 16px apart, tile rows only 8: the gap is the grouping */
 }
 .ms:last-child {
   margin-bottom: 0;
@@ -34,25 +34,59 @@
   --e: var(--amber);
   --sp: var(--amber);
 }
-.ms-h {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font: 400 14px/1.35 var(--font-ui);
+/* Variant B: the collector identity is an overlay tag on the block's first tile top rule, zero layout
+   space, 9px above the rule and 9px over it. The frame is a pseudo-element that stops exactly at the
+   rule, so the vertical strokes never cross it; only the fill and the text overhang below. The tag
+   sits at the tile's inner padding edge, never over the tile's left border. Neutral on a fresh card. */
+.ms-tag {
+  position: absolute;
+  top: -9px;
+  left: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 18px;
+  padding: 0 8px;
+  background: var(--surface);
+  font: 500 11px/1 var(--font-mono);
+  color: var(--muted);
+  letter-spacing: .02em;
+  white-space: nowrap;
 }
-.ms-name {
-  font: 600 14px var(--font-ui);
+.ms-tag::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  height: 9px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
 }
-.ms-time {
-  flex: none;
-  margin-left: auto;
-  font: 400 12px var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  opacity: .85;
+.ms-tag .tm {
+  font-weight: 400;
+  color: var(--placeholder);
 }
-.st-stale .ms-time {
+/* a grouped card starts on a group line, not on a tile rule: the tag straddles that line instead of
+   floating above the block. The line is the centered rule of the 16px group row (the group's 12px
+   margin-top collapses out of the unpadded block), so the tag sits at -1px, its frame ending at the
+   line like it ends at a tile rule. The overlay tag and the grip sit in front of the rows, so the
+   group line is the first row child (first-of-type over the row divs) exactly when it leads the card */
+.ms:has(> .grp:first-of-type) .ms-tag {
+  top: -1px;
+}
+/* a stale card flips the tag to the warn map: amber frame, amber-tinted fill, amber text */
+.st-stale .ms-tag {
   color: var(--warn);
-  opacity: 1;
+  background: var(--warn-bg);
+}
+.st-stale .ms-tag::before {
+  border-color: rgba(255, 181, 71, .4);
+}
+.st-stale .ms-tag .tm {
+  color: rgba(240, 180, 90, .75);
 }
 /* group heading */
 .ms .grp {
@@ -78,12 +112,8 @@
   padding: 5px 0;
   border-top: 1px solid rgba(79, 216, 255, .1);
 }
-.ms-h + .mt,
 .ms .grp + .mt {
   border-top: 0;
-}
-.ms-h + .mt {
-  margin-top: 2px;
 }
 .ms .lb {
   font: 500 14px var(--font-ui);
@@ -241,22 +271,6 @@
 .st-stale .sp .dot {
   box-shadow: none;
 }
-/* footer: the time axis under the sparklines, on the row tracks */
-.ms .ft {
-  display: grid;
-  grid-template-columns: var(--mt-cols);
-  column-gap: 12px;
-  align-items: center;
-  min-height: 18px;
-  margin-top: 2px;
-}
-.ms .ft .ax {
-  display: flex;
-  justify-content: space-between;
-  min-width: 0;
-  font: 400 11px var(--font-mono);
-  color: var(--placeholder);
-}
 /* Graphs off: no sparkline column, no axis */
 .no-spark .ms .sp {
   display: none;
@@ -264,7 +278,7 @@
 .no-spark .ms .mt {
   grid-template-columns: var(--mt-cols);
 }
-/* Reordering. The grips sit in the gutter left of the cards (the column between the state edge and the rows): a dotted handle on every card header, one on a row while it is hovered or focused. A wide tile has its grip on the top border instead. The drop mark is a glowing cyan line where the item lands. */
+/* Reordering. A row's grip sits in the gutter left of the card (the column between the state edge and the rows) while it is hovered or focused; a wide tile has its grip on the top border instead. The card's own grip overlays the block's top rule: centered, hover-only, no layout cost. The drop mark is a glowing cyan line where the item lands. */
 .ms .mo {
   position: absolute;
   left: -15px;
@@ -282,17 +296,21 @@
   top: 50%;
   margin-top: -7px;
 }
-.ms .ms-h {
-  position: relative;
-  cursor: grab;
+.ms > .mo {
+  left: 50%;
+  top: -8px;
+  margin-left: -11px;
+  width: 22px;
+  height: 7px;
+  z-index: 2; /* over the identity tag when a long name reaches the centered grip */
+  background-position: 0 1px;
+  background-size: 5px 5px;
 }
-.ms .ms-h .mo {
-  top: 3px;
-  opacity: .6;
+.ms:hover > .mo {
+  opacity: .8;
 }
 .ms .mt:hover .mo,
-.ms .mo:focus-visible,
-.ms .ms-h:hover .mo {
+.ms .mo:focus-visible {
   opacity: 1;
 }
 .ms .mo:hover,
@@ -304,15 +322,14 @@
   outline: var(--focus);
   outline-offset: 3px;
 }
-.ms .mt:active,
-.ms .ms-h:active {
+.ms .mt:active {
   cursor: grabbing;
 }
 .ms.mo-drag,
 .ms .mt.mo-drag {
   opacity: .35;
 }
-.ms.mo-drag .ms-h {
+.ms.mo-drag > .mo {
   cursor: grabbing;
 }
 .ms .mt.mo-drag {
@@ -344,21 +361,19 @@
 .ms .mt.mo-after::after {
   bottom: -1px;
 }
-/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); headers, group lines and the footer span the full width. Min tile 180px, the last row left aligned. */
+/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); group lines span the full width. Min tile 180px, the last row left aligned. */
 @container panels (min-width: 640px) {
   .ms {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 8px;
     align-items: stretch;
+    padding: 0; /* no gutter: the grid insets sit symmetric on the list padding */
   }
-  .ms > .ms-h,
-  .ms > .grp,
-  .ms > .ft {
+  .ms > .grp {
     grid-column: 1 / -1;
   }
   .ms .mt,
-  .ms .ms-h + .mt,
   .ms .grp + .mt {
     grid-template-columns: minmax(3em, 1fr) minmax(0, auto);
     grid-template-areas: 'lb vl' 'sp sp';
@@ -371,6 +386,7 @@
   }
   .ms .mt.lv-warn {
     background: var(--warn-bg);
+    border-color: rgba(255, 181, 71, .4);
     margin: 0; /* the boxed rows of a wide panel keep the box metrics; only the tint differs */
     padding: 8px 12px;
   }
@@ -447,9 +463,6 @@
   .no-spark .ms .txt {
     grid-area: auto;
     grid-column: 1 / -1;
-  }
-  .ms .ft {
-    display: none; /* the time axis is only for the list: an empty row would leave a gap under the last tile */
   }
 }
 /* the MORE popover of a cut text tile */

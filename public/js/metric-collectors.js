@@ -1,12 +1,12 @@
 import { post, postJson } from './api.js';
-import { chip, guardDlg, mdRow, openDlg, switchRow, tabsRow } from './dlgkit.js';
+import { chip, guardDlg, mdRow, openDlg, rowOf, secsField, sec, switchRow, tabsRow, valOf } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { fmtNum, spark } from './panels/metrics-model.js';
 import { wsMetricCollectors, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
-import { fmtAgo, fmtFull, fmtMoment } from './util/time.js';
+import { fmtAgo, fmtFull, fmtMoment, fmtStamp } from './util/time.js';
 
 // ---- metric collectors: the settings dialog (master-detail, global and workspace scope), mirrored on runners.js ----
 let collList = [], collProps = [], collAt = 0;
@@ -104,7 +104,7 @@ const undoLink = (name) => {
   u.setAttribute('role', 'button');
   u.tabIndex = 0;
   u.title = UNDO_TITLE;
-  const undo = (ev) => { ev.stopPropagation(); collEdits.delete(name); buildCollectors(); refreshFoot(); };
+  const undo = (ev) => { ev.stopPropagation(); collEdits.delete(name); for (const k of [...collInvalid.keys()]) if (k.startsWith(`${name}:`)) collInvalid.delete(k); buildCollectors(); refreshFoot(); };
   u.onclick = undo;
   u.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); undo(ev); } };
   return u;
@@ -355,9 +355,10 @@ setInterval(() => {
     fetchMetrics(collSel).then(() => renderMetricCollectors());
   }
 }, 15_000);
-// One titled zone of the Overview tab (Q7); the note says where the zone's fields live.
-const ZNOTE = { scope: 'machine settings, not in manifest.json', run: 'saved into manifest.json', about: 'saved into manifest.json' };
-const zone = (id, title, ...kids) => h('section', 'coll-zone', h('div', 'coll-zhead', h('h5', 'coll-ztitle', title), h('span', 'coll-znote', ZNOTE[id])), ...kids);
+// One titled section of the Settings tab: the shared Connections pattern (the connstyle restyle),
+// the muted caption says where the section's fields live.
+const ZNOTE = { scope: 'machine settings, not in manifest.json', run: 'Saved into manifest.json; poll runs, timeout kills.', about: 'saved into manifest.json' };
+const zone = (id, title, ...kids) => sec(title, ZNOTE[id], false, ...kids);
 // The opened-files rule (Q4, kept): Approve unlocks once every file was on screen. The reason sits
 // next to the button ("Both files opened (1 of 2)"), and turns into the plain goal once it unlocks.
 const seenOf = (hash) => {
@@ -393,7 +394,7 @@ function collDetail(w) {
   d.append(collHead(p.label ?? p.name, p.name, collStrip(p), chip(p.status), ...(p.fail ? [chip('failed')] : [])));
   if (p.status === 'not-approved' || p.status === 'changed') { d.append(...reviewDetail(p)); return d; } // the code-first review flip: no tab row (Q1)
   d.append(tabsRow([
-    { id: 'overview', label: 'Overview' }, { id: 'manifests', label: 'Manifests' },
+    { id: 'overview', label: 'Settings' }, { id: 'manifests', label: 'Manifests' },
     { id: 'show', label: 'Show Mode' }, { id: 'code', label: 'Code' },
   ], collTab, (id) => { collTab = id; buildCollectors(); }));
   d.append(collTabBody(p, w));
@@ -405,7 +406,8 @@ function collTabBody(p, w) {
   if (collTab === 'code') return codeTab(p);
   return h('div', 'coll-body', overviewTab(p, w));
 }
-// The Overview tab: the three zones of Q7, each mirroring where its fields live.
+// The Settings tab (named "Overview" before the Q53-Q56 alignment): the three sections of Q7, each
+// mirroring where its fields live, on the Connections section pattern.
 function overviewTab(p, w) {
   const scope = zone('scope', 'Status and scope');
   if (p.fail) {
@@ -435,7 +437,7 @@ function overviewTab(p, w) {
     scope.append(sw);
   } else scope.append(runsControl(p));
   if (!metricsCache.has(p.name)) fetchMetrics(p.name).then(() => renderMetricCollectors());
-  return h('div', 'rd-tab', scope, zone('run', 'Run settings', configBlock(p)), aboutZone(p));
+  return h('div', 'rd-tab', scope, zone('run', 'Run settings', labelBlock(p), ...configRows(p)), aboutZone(p));
 }
 
 // ---- Runs: the tri-state segmented control of the global scope (Q3), stored as globalEnabled ----
@@ -472,69 +474,56 @@ function runsControl(p) {
   return row;
 }
 
-// ---- the manifest config block of the Run settings zone: the real manifest.json fields as plain form
-// fields, saved by the dialog's SAVE ----
+// ---- the manifest config rows of the Run settings section: the real manifest.json fields as plain
+// form rows, saved by the dialog's SAVE ----
 // Editable: pollS, timeoutS and the value of each env.set key the manifest already has (no new keys);
-// the description lives in the About zone as read-mostly text with an Edit action.
-// One number field with its attached unit and the message line under it: the hint while it is valid,
-// the plain-word rule when it is not. The line is always there, so an invalid value never jumps the layout.
-function numField(p, field, label, hint, shown) {
+// the description lives in the About section as read-mostly text with an Edit action.
+// One seconds field per row with its preset chips (the shared secsField of dlgkit); an invalid field
+// shows its plain-word rule in the row's second line and keeps SAVE off through collInvalid.
+function numField(p, field, label, shown) {
   const [lo, hi] = field === 'pollS' ? [collLimits.minPollS, collLimits.maxPollS] : [collLimits.minTimeoutS, collLimits.maxTimeoutS];
-  const inp = Object.assign(document.createElement('input'), { type: 'number', min: '1', step: 'any', value: String(editOf(p.name).config?.[field] ?? shown) });
-  inp.setAttribute('aria-label', label);
-  const msg = h('div', 'f-msg', hint);
   const key = `${p.name}:${field}`;
-  const chk = () => {
-    const n = Number(inp.value);
-    if (inp.value.trim() === '' || !Number.isFinite(n) || n < lo || n > hi) {
-      msg.textContent = `${label} must be a number of seconds from ${lo} to ${hi}.`;
-      msg.classList.add('err');
-      collInvalid.set(key, msg.textContent);
-    } else {
-      msg.textContent = hint;
-      msg.classList.remove('err');
-      collInvalid.delete(key);
-    }
-    refreshFoot(); // an invalid field keeps SAVE off, a fixed one brings it back
-  };
-  inp.oninput = () => {
-    setCfgEdit(p.name, { [field]: inp.value === String(shown) ? undefined : Number(inp.value) });
-    chk(); // no rebuild: the message updates in place, the input keeps its focus
-  };
-  chk();
-  const box = h('span', 'cfg-f', h('span', 'cfg-fl', h('span', 'cfg-l', label), inp, h('span', 'sb-unit', 's')), msg);
+  const box = secsField({
+    label, lo, hi, minAttr: lo, // the field cannot step below the validated floor
+    presets: field === 'pollS' ? [15, 30, 60, 120] : [30, 60, 120, 300],
+    value: editOf(p.name).config?.[field] ?? shown,
+    onChange: (v) => setCfgEdit(p.name, { [field]: v === String(shown) ? undefined : Number(v) }),
+    onCheck: (err) => {
+      if (err) collInvalid.set(key, err); else collInvalid.delete(key);
+      refreshFoot(); // an invalid field keeps SAVE off, a fixed one brings it back
+    },
+  });
   box.dataset.field = field;
   return box;
 }
-// The two-column form standard (like the Squads General tab): the label in the first column, the field
-// and its hint in the second.
-const sbox2 = (label, hint, ...ctl) => h('div', 'sbox sb2', h('div', 'sb-txt', h('div', 'sb-l', label)), h('div', 'sb-ctl', h('div', 'sb-inline', ...ctl), h('div', 'sb-hint', hint)));
-function configBlock(p) {
-  const box = h('div', 'cfg');
-  if (collCfgErr?.name === p.name) box.append(h('div', 'cfg-err', collCfgErr.msg));
-  box.append(h('div', 'cfg-nums',
-    numField(p, 'pollS', 'Poll every', 'how often the collector runs', p.pollS ?? 60),
-    numField(p, 'timeoutS', 'Timeout', 'a run is killed after this', p.timeoutS ?? 20)));
+function configRows(p) {
+  const rows = [];
+  if (collCfgErr?.name === p.name) rows.push(h('div', 'cfg-err', collCfgErr.msg));
+  rows.push(
+    numField(p, 'pollS', 'Poll every', p.pollS ?? 60),
+    numField(p, 'timeoutS', 'Timeout', p.timeoutS ?? 20));
   for (const [key, val] of Object.entries(p.envSet ?? {})) {
-    const inp = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).config?.env?.[key] ?? val });
+    // The shared secret/token field of the Connections API key row: password type, no reveal or copy
+    // buttons, and the dim "stored, leave empty to keep" placeholder IS the hint while a value is
+    // stored and the field is empty (an empty field keeps the stored value).
+    const stored = val != null && String(val) !== '';
+    const inp = Object.assign(document.createElement('input'), { type: 'password', value: editOf(p.name).config?.env?.[key] ?? '', className: 'inp-text secret' }); // the pending edit redraws after the poll rebuild, not an empty box
+    inp.autocomplete = 'new-password';
     inp.setAttribute('aria-label', `env ${key}`);
-    inp.title = inp.value; // the full value in the tooltip while the wide input may still clip it
-    const cp = h('button', 'btn sm quiet', 'Copy');
-    cp.type = 'button';
-    cp.setAttribute('aria-label', `Copy ${key}`);
-    cp.onclick = async () => { try { await navigator.clipboard.writeText(inp.value); note('Copied'); } catch { toast('copy failed'); } };
-    inp.oninput = () => { setCfgEdit(p.name, { env: { [key]: inp.value === val ? undefined : inp.value } }); inp.title = inp.value; };
-    const row = sbox2(key, 'the value this environment variable gets when the collector runs', inp, cp);
+    inp.placeholder = stored ? 'stored, leave empty to keep' : '';
+    inp.oninput = () => { setCfgEdit(p.name, { env: { [key]: inp.value === '' || inp.value === val ? undefined : inp.value } }); };
+    const row = rowOf(key, inp);
     row.dataset.field = `env:${key}`;
-    box.append(row);
+    rows.push(row);
   }
-  return box;
+  return rows;
 }
 
-// ---- the About zone: the description, the command, the needs and the approval audit line ----
+// ---- the About section: the description, the command, the needs and the approval rows ----
 // The description as wrapped read-mostly text with an Edit action; the Edit opens an auto-sized
 // textarea (it grows with its text), Done returns to the text. The value shown is the saved one or the
-// unsaved edit, so a changed description reads even before the save.
+// unsaved edit, so a changed description reads even before the save. The row keeps the same padding and
+// one equal height as the Command and other About rows (the connstyle restyle).
 function descBlock(p) {
   const cur = editOf(p.name).config?.description ?? p.description ?? '';
   if (collDescEditing.has(p.name)) {
@@ -545,7 +534,7 @@ function descBlock(p) {
     const done = h('button', 'btn sm', 'Done');
     done.type = 'button';
     done.onclick = () => { collDescEditing.delete(p.name); buildCollectors(); };
-    const row = h('div', 'coll-desc-edit', ta, done);
+    const row = rowOf('Description', h('div', 'coll-desc-edit', ta, done));
     row.dataset.field = 'description';
     requestAnimationFrame(fit); // once it is in the layout
     return row;
@@ -555,34 +544,36 @@ function descBlock(p) {
   const ed = h('button', 'btn sm quiet', 'Edit');
   ed.type = 'button';
   ed.onclick = () => { collDescEditing.add(p.name); buildCollectors(); };
-  const row = h('div', 'coll-desc-row', txt, ed);
+  const row = rowOf('Description', txt, ed);
   row.dataset.field = 'description';
   return row;
 }
-// The display label of the About zone: an optional user-facing name; empty or absent, the UI shows the name itself.
-// Saved through the same config PATCH as the other manifest fields, so the approval is re-pinned and stays.
+// The display label, a manifest field of the Run settings section: an optional user-facing name; empty
+// or absent, the UI shows the name itself. Saved through the same config PATCH as the other manifest
+// fields, so the approval is re-pinned and stays.
 function labelBlock(p) {
-  const inp = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).config?.label ?? p.label ?? '', maxLength: 80 });
+  const inp = Object.assign(document.createElement('input'), { type: 'text', value: editOf(p.name).config?.label ?? p.label ?? '', maxLength: 80, className: 'inp-text' });
   inp.setAttribute('aria-label', 'Label');
   inp.oninput = () => setCfgEdit(p.name, { label: inp.value === (p.label ?? '') ? undefined : inp.value });
-  const row = sbox2('Label', 'shown instead of the name everywhere; empty shows the name itself', inp);
+  const row = rowOf('Label', inp);
   row.dataset.field = 'label';
   return row;
 }
 function aboutZone(p) {
-  const z = zone('about', 'About');
-  z.append(labelBlock(p), descBlock(p));
+  const rows = [descBlock(p)];
   const cmd = [...(p.command ?? []), ...(p.args ?? [])].join(' ') || '-';
-  const kv = h('div', 'coll-kv', h('span', 'coll-kv-l', 'Command'), h('code', 'coll-kv-v', cmd));
-  if (cmd !== '-') kv.title = cmd;
-  z.append(kv);
-  if (p.needs?.length) z.append(h('details', 'coll-note', h('summary', '', `Needs (${p.needs.length})`), h('div', 'coll-note-b', p.needs.join(', '))));
+  const kvRow = rowOf('Command', h('code', 'coll-kv-v', cmd));
+  if (cmd !== '-') kvRow.title = cmd;
+  rows.push(kvRow);
+  const kids = [...rows];
+  if (p.needs?.length) kids.push(h('details', 'coll-note', h('summary', '', `Needs (${p.needs.length})`), h('div', 'coll-note-b', p.needs.join(', '))));
+  // the approval audit as standard rows: the manifest hash in its own Commit row, the exact stamp in
+  // the Approved row, no relative "N days ago" wording
   const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
   const hash = p.approvedHash ?? p.hash;
-  const audit = h('div', 'coll-audit', [hash ? hash.slice(0, 8) : '-', at != null ? `approved ${fmtAgo(at)}` : 'never approved'].join(' · '));
-  audit.title = [hash && `${hash} (${p.status})`, at != null && `approved ${fmtFull(at)}`].filter(Boolean).join(' · ');
-  z.append(audit);
-  return z;
+  kids.push(valOf('Commit', hash ? hash.slice(0, 8) : '-', hash ? `${hash} (${p.status})` : undefined));
+  kids.push(valOf('Approved', at != null ? fmtStamp(at) : 'never approved', at != null ? fmtFull(at) : undefined));
+  return zone('about', 'About', ...kids);
 }
 
 // ---- the Code and Manifests tabs and the review code: one fill-height host, the code is the only scroller ----

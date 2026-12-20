@@ -7,7 +7,9 @@ import { menu } from './menu.js';
 import { select } from './select.js';
 import { deleteAgentUi, pickEffort, pickModel } from './sidebar.js';
 import { agents, ARBITER, kidsOf, pos, replaying, selected, WS } from './state.js';
+import { connOfAgent, modelLabelOf } from './squads.js';
 import { $, el, saveJson, short } from './util/dom.js';
+import { copyText } from './util/toast.js';
 import { savedPos } from './viewport.js';
 import { ctxPct, stoppable, syncStop } from './title.js';
 
@@ -32,6 +34,7 @@ export function addAgent(agent, at = Date.now()) {
   draggable(g, agent.id);
   g.oncontextmenu = (ev) => menu(ev, [
     ['Open log', () => select(agent.id)],
+    ['Copy hash id', () => copyText(agent.id), false, agent.id, agent.id],
     ['Model…', () => pickModel(agent.id)],
     ['Effort…', () => pickEffort(agent.id)],
     ...(kidsOf(agent.id).length ? [[isFolded(agent.id) ? 'Expand sub-agents' : 'Collapse sub-agents', () => toggleCollapse(agent.id)]] : []),
@@ -74,7 +77,13 @@ export function setStatus(id, status, at = Date.now()) {
   }
   a.g.classList.remove('running', 'idle', 'waiting', 'error', 'stopped');
   a.g.classList.add(status);
-  if (a.sub) a.sub.textContent = [status, a.agent.model, a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
+  if (a.sub) {
+    // The model shows its display label; the raw id line rides a <title> tooltip on the node (never inside
+    // the text element: its textContent stays what the line shows, so text assertions see the label only).
+    const raw = [status, a.agent.model, a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
+    a.sub.textContent = [status, a.agent.model ? modelLabelOf(connOfAgent(id, a.agent), a.agent.model) : '', a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
+    (a.tip ??= el('title', {}, a.g)).textContent = raw;
+  }
   if (a.link) a.link.style.stroke = status === 'running' ? 'var(--cyan)' : '';
   a.link?.classList.toggle('stopped', status === 'stopped');
   if (id === selected) syncStop();
