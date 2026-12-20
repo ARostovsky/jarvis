@@ -8,10 +8,11 @@ import type { Role, Squad } from './squads.ts';
 // A lead cannot spawn a role above its own base rank; a role without a base has no rank and may be spawned by anyone.
 export const BASE_RANK: Record<string, number> = { searcher: 0, coder: 1, vision: 1, planner: 2, reviewer: 3 };
 
-// The static system prompt a role gives a spawned agent: its own prompt plus the hint of its base. Empty when the role has neither.
-export const rolePromptOf = (r: Role | undefined): string => [r?.prompt, ...(r?.base !== undefined && BASE_HINT[r.base] ? [BASE_HINT[r.base]] : [])].filter(Boolean).join('\n\n');
+// The full system prompt a role gives a spawned agent: its own prompt when set (nothing is appended to it), else
+// the hint of its base. Empty when the role has neither.
+export const rolePromptOf = (r: Role | undefined): string => r?.prompt || (r?.base !== undefined ? BASE_HINT[r.base] ?? '' : '');
 
-// The one-line hint a role's base appends to the spawned agent's system prompt (plan 3.4).
+// The one-line hint a role's base gives the spawned agent's system prompt when the role has no prompt of its own (plan 3.4).
 export const BASE_HINT: Record<string, string> = {
   searcher: 'Your role kind is searcher: quick lookups and light checks, keep each task small.',
   coder: 'Your role kind is coder: you write and edit code.',

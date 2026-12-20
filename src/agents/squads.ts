@@ -8,11 +8,14 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readStore as readConnectionsStore, type Efforts } from './connections.ts';
-import { squadsProblems } from './squads-config.ts';
+import { migrateSquads, squadsProblems } from './squads-config.ts';
 
 export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
 export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string };
-export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; alwaysOn?: boolean; tools?: string[]; prompt?: string };
+// How the session lives (task 6): default reuses the live session until the idle TTL stops it, fresh starts a
+// new session on every message (the counsel template), alwaysOn never stops for idling.
+export type LogistMode = 'default' | 'fresh' | 'alwaysOn';
+export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string };
 export type SquadArbiter = { connection?: string; model: string; effort?: Efforts };
 export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 // The squad reset block is timing ONLY: the soft and hard bounds live on the connection model entry (plan 3.3).
@@ -20,7 +23,9 @@ export type SquadReset = { saveTimeoutMs?: number };
 export type Squad = { id: string; name: string; costCeilingUsd?: number; leadMaxEffort?: Efforts; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
 export type McpServer = { command: string; args?: string[] };
 export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
-export type SquadInput = Partial<Omit<Squad, 'id'>>;
+// The catalog is store-level (shared by every squad), but it travels in the squad create/update body:
+// the Tools tab of the edit dialog is the only writer, and the save button sends one body.
+export type SquadInput = Partial<Omit<Squad, 'id'>> & { mcpServers?: Record<string, McpServer> };
 
 export const squadsFile = () => join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'jarvis', 'squads.json');
 
@@ -29,6 +34,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const one = <T extends string>(v: unknown, allowed: readonly T[]): T | undefined => (allowed as readonly string[]).includes(v as string) ? v as T : undefined;
 const EFFORTS: readonly Efforts[] = ['low', 'medium', 'high'];
+const LOGIST_MODES: readonly LogistMode[] = ['default', 'fresh', 'alwaysOn'];
 const BASES: readonly Base[] = ['searcher', 'coder', 'vision', 'planner', 'reviewer'];
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -42,7 +48,7 @@ const logistOf = (g: any): Logist => ({
   id: g.id, description: str(g.description), model: str(g.model),
   ...(str(g.label) ? { label: str(g.label) } : {}), ...(str(g.connection) ? { connection: str(g.connection) } : {}),
   ...(one(g.effort, EFFORTS) ? { effort: one(g.effort, EFFORTS) } : {}), ...(one(g.scope, ['workspace', 'server'] as const) ? { scope: one(g.scope, ['workspace', 'server'] as const) } : {}),
-  ...(g.alwaysOn === true ? { alwaysOn: true } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
+  ...(one(g.mode, LOGIST_MODES) ? { mode: one(g.mode, LOGIST_MODES) } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
   ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}),
 });
 const arbiterOf = (a: any): SquadArbiter | undefined =>
@@ -70,7 +76,7 @@ const squadOf = (q: any): Squad => {
 // (pruneLogists) check it; readStore keeps its tolerant empty-store contract for everyone else.
 export function parseStore(): { ok: boolean; store: SquadsStore } {
   try {
-    const j = JSON.parse(readFileSync(squadsFile(), 'utf8'));
+    const j = migrateSquads(JSON.parse(readFileSync(squadsFile(), 'utf8')));
     const mcp = mcpOf(j.mcpServers);
     return {
       ok: true,
@@ -137,6 +143,7 @@ export function createSquad(q: SquadInput): Squad {
   if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
   const sq: Squad = { id: `s-${randomBytes(4).toString('hex')}`, ...fields };
   s.squads.push(sq);
+  if (q.mcpServers !== undefined) s.mcpServers = mcpOf(q.mcpServers); // the catalog body rides along on the create too
   writeStore(checked(s));
   return sq;
 }
@@ -151,6 +158,10 @@ export function updateSquad(id: string, q: SquadInput): Squad {
   // The dialog sends the whole squad body: an optional field left out is cleared, not kept.
   for (const k of ['costCeilingUsd', 'leadMaxEffort', 'arbiter', 'limits', 'reset', 'logists'] as const) if (!(k in fields)) delete sq[k];
   Object.assign(sq, fields);
+  // The catalog is store-level and shared, so a body without it leaves the catalog alone (unlike the
+  // squad's own optional fields); an empty object clears it, and the checked write below refuses a
+  // catalog that drops a server a logist still names.
+  if (q.mcpServers !== undefined) s.mcpServers = mcpOf(q.mcpServers);
   writeStore(checked(s));
   return sq;
 }

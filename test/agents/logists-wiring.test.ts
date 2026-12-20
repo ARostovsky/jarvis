@@ -32,6 +32,7 @@ const SQUADS = [
   testSquad({ id: 't6', logists: [logist('probe', { scope: 'workspace', connection: 'c1' })] }),
   testSquad({ id: 't7', logists: [logist('keeper', { scope: 'workspace' })] }), // same logist id as t5, not alwaysOn
   testSquad({ id: 't8', logists: [logist('switched', { scope: 'workspace' })] }),
+  testSquad({ id: 't9', logists: [logist('sage', { scope: 'workspace', mode: 'fresh' })] }),
 ];
 // logistIdleTtlMinutes: 1 comes with testSquadsConfig; maxLiveLogists 2 is the cap under test.
 writeSquadsFile(data, { mcpServers: { playwright: PW }, maxLiveLogists: 2, squads: SQUADS });
@@ -277,6 +278,29 @@ test('two workspaces keep their own live entries for the same workspace-scope lo
   logists.endTurn('own', wB.meta.id);
   stopLogist('t4', 'own', wA.meta.id);
   stopLogist('t4', 'own', wB.meta.id);
+});
+
+test('a fresh logist starts a new SDK session on every send, over the same entry and worktree', async () => {
+  const w = ws9('t9', 'logists fresh');
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"sage","message":"say fresh one"}');
+  await wait(() => texts(w.meta.id, 'sage').includes('fresh one'), 'the fresh logist said fresh one');
+  await wait(() => (status(w.meta.id, 'sage') ?? 'idle') === 'idle', 'the first turn ended');
+  const one = sessionIds(w.meta.id, 'sage').length;
+  const cwd = agentOf(w.meta.id, 'sage').cwd;
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"sage","message":"say fresh two"}');
+  await wait(() => texts(w.meta.id, 'sage').includes('fresh two'), 'the fresh logist said fresh two');
+  await wait(() => sessionIds(w.meta.id, 'sage').length > one, 'the second send started a new SDK session');
+  assert.equal(spawnCount(w.meta.id, 'sage'), 1); // the same agent entry, no new one
+  assert.equal(agentOf(w.meta.id, 'sage').cwd, cwd); // the same worktree
+  assert.equal(status(w.meta.id, 'sage'), 'idle');
+  stopLogist('t9', 'sage', w.meta.id);
+});
+
+test('send_to_agent to a missing logist id fails cleanly: no agent, no spawn', async () => {
+  const w = ws9('t3', 'logists missing id');
+  tell(w, 'tool mcp__jarvis__send_to_agent {"id":"nobody","message":"say hi"}\nresult');
+  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t.includes('no agent nobody')), 'the missing id failed cleanly');
+  assert.equal(logists.entries().filter((e) => e.workspaceId === w.meta.id).length, 0, 'no registry entry was made');
 });
 
 test('a released logist keeps its worktree through the restart stop, and list_agents still marks it', async () => {

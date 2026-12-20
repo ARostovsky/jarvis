@@ -73,13 +73,13 @@ test('seed without a workspace notes folder warns about staleness but names no o
 });
 
 test('seed names workspace, notes, agents and last text, and is capped', () => {
-  const agents = [{ id: 'a-1', name: 'A', status: 'running', repo: '/r', lastText: 'x'.repeat(500) }, { id: 'b-2', name: 'B', status: 'idle', lastText: '' }];
+  const agents = [{ id: 'a-1', name: 'A', status: 'running', repo: '/r', branch: 'jarvis/a-1', lastText: 'x'.repeat(500) }, { id: 'b-2', name: 'B', status: 'idle', branch: 'jarvis/b-2', lastText: '' }, { id: 'g-7', name: 'G', status: 'idle', repo: '/r', branch: 'jarvis/g-7-1a2b3c4d', lastText: '' }]; // a logist: the branch ends in the workspace hash
   const seed = resetSeed({ workspace: 'W', project: '/p', notes: '/n', wsNotes: '/n/workspaces/w-1', agents, last: 'LAST', unhandled: ['REPORT'], handled: [] });
   assert.match(seed, /may be stale/);
   assert.match(seed, /Treat every '- \[ \]' item as not verified: keep its '\[ \]' state\. Do not sweep all items or spawn check agents for all of them; a check delegated to an agent for one item you act on is fine\. Close an item only on evidence already present in an agent report of this goal \(VERDICT: verified naming its check\) or from a check an agent was delegated; never run the check yourself\. Write it as '- \[x\] <text> verified <date>: <check>'\. Never drop an item you did not verify, unless the user says it is done\./);
-  for (const s of ['[context reset]', 'same workspace "W"', 'do not tell the user to start a new workspace', '/n', 'status.md', '- a-1 (A): running, repo /r, branch jarvis/a-1', '- b-2 (B): idle', 'LAST', 'REPORT']) assert.ok(seed.includes(s), s);
+  for (const s of ['[context reset]', 'same workspace "W"', 'do not tell the user to start a new workspace', '/n', 'status.md', '- a-1 (A): running, repo /r, branch jarvis/a-1', '- g-7 (G): idle, repo /r, branch jarvis/g-7-1a2b3c4d', '- b-2 (B): idle', 'LAST', 'REPORT']) assert.ok(seed.includes(s), s);
   assert.ok(!seed.includes('x'.repeat(301)));
-  const many = Array.from({ length: 100 }, (_, i) => ({ id: `i${i}`, name: 'n', status: 'idle', lastText: 'y'.repeat(400) }));
+  const many = Array.from({ length: 100 }, (_, i) => ({ id: `i${i}`, name: 'n', status: 'idle', branch: `jarvis/i${i}`, lastText: 'y'.repeat(400) }));
   const big = resetSeed({ workspace: 'W', agents: many, last: 'z'.repeat(5000), unhandled: ['q'.repeat(5000)], handled: [{ text: 'h'.repeat(900), reply: 'r'.repeat(900) }] });
   assert.ok(big.length <= 16_001);
   assert.match(big, /… and \d+ more/);

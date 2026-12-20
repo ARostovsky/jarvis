@@ -33,8 +33,10 @@ export const hasBranchA = async (repo: string, branch: string) => {
 };
 
 // The repo's main branch, or undefined when it has none of the usual names.
-// The branch of an agent's worktree: jarvis/<id>, or the item branch of a pipeline worktree.
-export const branchOf = (a: Agent) => a.branch ?? `jarvis/${a.id}`;
+// The branch of an agent's worktree: jarvis/<name of its folder under worktrees/>, or the item branch of a pipeline worktree.
+// Derived from the folder name, never recomputed from the bare id: a logist's folder is <id>-<hash8 of its workspace>,
+// and entries from before that keep working (their folder name is the id).
+export const branchOf = (a: Agent) => a.branch ?? `jarvis/${basename(a.cwd)}`;
 export const mainBranch = (repo: string) => ['main', 'master'].find((b) => hasBranch(repo, b));
 export const mainBranchA = async (repo: string) => { for (const b of ['main', 'master']) if (await hasBranchA(repo, b)) return b; };
 // Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
@@ -59,7 +61,7 @@ function removeCleanWorktree(a: Wd): string | undefined {
 // and the worktree has no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force, never -D unless cherry proved the commits are on main.
 export function cleanupWorktree(a: Agent): string | undefined {
   if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return; // a pipeline item's worktree outlives its step agents: only the pipeline frees it, when the item ends
-  const branch = `jarvis/${a.id}`;
+  const branch = branchOf(a);
   try {
     if (!hasBranch(a.repo, branch)) return;
     const main = mainBranch(a.repo);
@@ -103,7 +105,7 @@ async function removeCleanWorktreeA(a: Wd): Promise<string | undefined> {
 }
 export async function cleanupWorktreeA(a: Agent): Promise<string | undefined> {
   if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return;
-  const branch = `jarvis/${a.id}`;
+  const branch = branchOf(a);
   try {
     if (!(await hasBranchA(a.repo, branch))) return;
     const main = await mainBranchA(a.repo);
@@ -200,12 +202,16 @@ export function workCommit(a: Agent): string {
 }
 
 // owner: the repo to record instead of repo, when repo is another agent's worktree.
-export function makeWorkdir(id: string, repo?: string, from?: string, owner?: string): { cwd: string; repo?: string; base?: string } {
+// ws: the workspace id of a logist (the only caller that passes it): its folder and branch end in a hash of the
+// workspace id, as itemDir's do, so two workspaces with the same logist id and the same git project never share a
+// folder or a branch; the readable part is for the user. Other agents keep the plain id.
+export function makeWorkdir(id: string, repo?: string, from?: string, owner?: string, ws?: string): { cwd: string; repo?: string; base?: string } {
   mkdirSync(WORKTREES, { recursive: true });
-  const dir = join(WORKTREES, id);
+  const name = ws ? `${id}-${createHash('sha256').update(ws).digest('hex').slice(0, 8)}` : id;
+  const dir = join(WORKTREES, name);
   // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
   if (repo && existsSync(join(repo, '.git'))) {
-    git(repo, 'worktree', 'add', '-b', `jarvis/${id}`, dir, ...(from ? [from] : []));
+    git(repo, 'worktree', 'add', '-b', `jarvis/${name}`, dir, ...(from ? [from] : []));
     return { cwd: dir, repo: owner ?? resolve(repo), base: git(dir, 'rev-parse', 'HEAD').trim() };
   }
   // shortcut: non-git repo is used in place (no isolation), add copy/sandbox if this bites

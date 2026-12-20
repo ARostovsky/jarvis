@@ -10,8 +10,8 @@ import type { ItemWorkdir } from './agents-worktree.ts';
 
 export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string };
 
-// spawnAgent's role resolution: the role of the squad (unknown id refused), and the step prompt from the role's
-// own prompt plus the hint of its base (spec.stepPrompt wins).
+// spawnAgent's role resolution: the role of the squad (unknown id refused), and the step prompt from the
+// role: its own prompt when set, else the hint of its base (spec.stepPrompt wins).
 export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec): { role: Role | undefined; stepPrompt: string | undefined } {
   const role = spec.role === undefined ? undefined : squad?.roles.find((r) => r.id === spec.role);
   if (spec.role !== undefined && !role) throw new Error(`unknown role "${spec.role}"`);

@@ -392,6 +392,12 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* the Tools pointer of the Logists tab sits under the scroll region, not in it: at the fixed
+   dialog height the last line of the panel falls below the fold, this one must always be seen */
+#squadEditBody > .se-hint {
+  flex: none;
+  margin: 0 14px 10px;
+}
 #squadEdit .se-chips {
   display: inline-flex;
   gap: 6px;
@@ -601,16 +607,106 @@
   flex: 1 1 300px;
   min-height: 40px;
 }
-#squadEdit .se-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
+/* the Tools dropdown of the logist row: the closed button reads like the Scope and Mode selects
+   next to it (same border, fill and 150px width), a caret says it opens */
+#squadEdit .se-toolbtn {
+  flex: none;
+  width: 150px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03);
+  color: var(--text);
+  font: 400 13.5px var(--font-ui);
+  cursor: default;
 }
-/* the tool names read as ids next to their boxes (F5 tools row): mono, not the 14.5px UI label
-   look, with the box after the name */
-#squadEdit .se-tools .cf-vis {
+#squadEdit .se-toolbtn::after {
+  content: '\25be'; /* the select-like caret */
+  color: var(--label);
+  font-size: 11px;
+}
+#squadEdit .se-toolbtn[aria-expanded='true'] {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+/* the popover of the squad edit dialog (Tools dropdown, template picker): a child of #squadEdit,
+   fixed coordinates, the cpop look */
+.se-pop {
+  position: fixed;
+  z-index: 30;
+  min-width: 200px;
+  max-width: 420px;
+  padding: 4px 0;
+  background: var(--panel-solid);
+  border: 1px solid rgba(79, 216, 255, .4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .65), 0 0 0 1px rgba(3, 8, 15, .8), 0 0 14px var(--cyan-a10);
+  font: 400 13.5px var(--font-ui);
+}
+/* one checkbox per catalog server: the name first in mono, the box after it (the old F5 tools row) */
+.se-pop .se-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding: 0 12px;
+  cursor: pointer;
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 13px;
+}
+.se-pop .se-pop-item:hover,
+.se-pop .se-pop-item:has(input:focus-visible) {
+  background: var(--cyan-a10);
+}
+.se-pop .se-pop-item:has(input:focus-visible) {
+  outline: var(--focus);
+  outline-offset: -1px;
+}
+.se-pop .se-pop-empty {
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* the picker's own header (Q8-C): the label style of the dialog section heads */
+.se-pop .se-pop-head {
+  padding: 6px 12px 4px;
+  font: 600 11px var(--font-ui);
+  letter-spacing: .08em;
+  color: var(--label);
+}
+/* one built-in template per row: the mono id, then its one-line description on the same line */
+.se-pop .se-pop-tpl {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+.se-pop .se-pop-tpl:hover {
+  background: var(--cyan-a10);
+}
+.se-pop .se-pop-id {
+  flex: none;
+  font: 600 13px var(--font-mono);
+}
+.se-pop .se-pop-desc {
+  flex: 1;
+  min-width: 0; /* long descriptions wrap inside the row, the id stays on the first line, nothing is cut */
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* ADD FROM TEMPLATE sits left of ADD LOGIST: only the first head button pushes right */
+#squadEdit .se-lhead .btn + .btn {
+  margin-left: 0;
 }
 /* the shared mcpServers catalog (F5): column labels Name / Command / Args, one grid row per server */
 #squadEdit .se-cat-head,
@@ -785,4 +881,56 @@
   margin-top: 1px;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* the System prompt section of a role or logist form: the label and the ghost Reset to default in its header,
+   a full-width mono textarea of six rows, the char counter as a boxed badge inside the textarea bottom right
+   (amber near the limit, red at it) */
+#squadEdit .se-prompt {
+  position: relative; /* the counter badge is placed inside the textarea */
+  margin-top: 8px;
+}
+#squadEdit .se-phead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+#squadEdit .se-prompt textarea {
+  width: 100%;
+  min-height: 110px;
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  resize: vertical;
+}
+#squadEdit .se-prompt textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
+#squadEdit .se-count {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--frame);
+  background-color: var(--raised);
+  pointer-events: none; /* never blocks typing into the textarea under it */
+  font-size: 13px;
+  color: var(--muted);
+}
+#squadEdit .se-count.warn {
+  color: var(--amber);
+  border-color: var(--amber);
+  background-color: color-mix(in srgb, var(--amber) 12%, var(--raised)); /* opaque: textarea text never bleeds through */
+}
+#squadEdit .se-count.over {
+  color: var(--red);
+  border-color: var(--red);
+  background-color: color-mix(in srgb, var(--red) 12%, var(--raised));
 }

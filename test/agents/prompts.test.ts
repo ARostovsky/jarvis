@@ -101,10 +101,14 @@ test('arbiter prompt: files for the user are absolute paths in backticks, saved 
   }
 });
 
-test('arbiter prompt: git housekeeping goes through the gitops skill to the git-ops logist', () => {
-  assert.ok(ARBITER_PROMPT.includes('invoke the skill "jarvis-skills:gitops"'));
-  const skill = readFileSync(join(import.meta.dirname, '..', '..', 'plugins', 'jarvis-skills', 'skills', 'gitops', 'SKILL.md'), 'utf8');
-  for (const s of ['Message the logist named "git-ops"', 'its logist entry in the squads file', 'Never spawn it with `spawn_agent`', 'never record its id anywhere']) assert.ok(skill.includes(s), s);
+test('arbiter prompt: git housekeeping goes to the git-ops logist when the squad has one, else a dedicated spawned agent', () => {
+  for (const s of ['send_to_agent("git-ops", <task>)', 'its logist entry in the squads file already carries its rules', 'Never spawn the git-ops logist with spawn_agent', 'With no git-ops logist, run the housekeeping through a dedicated spawned agent']) assert.ok(ARBITER_PROMPT.includes(s), s);
+  assert.ok(!ARBITER_PROMPT.includes('jarvis-skills:gitops'), 'the gitops skill is gone');
+});
+
+test('arbiter prompt: counsel goes to the counsel logist when the squad has one, else a one-shot advisor role agent', () => {
+  for (const s of ['send_to_agent("counsel", <brief>)', 'the brief states the problem, the options, the constraints and the relevant facts with absolute paths', 'With no counsel logist, spawn a one-shot advisor: spawn_agent with role "advisor" and name "advisor", no lead', 'tell the user the decision and the advice in one or two lines']) assert.ok(ARBITER_PROMPT.includes(s), s);
+  assert.ok(!ARBITER_PROMPT.includes('jarvis-skills:counsel'), 'the counsel skill is gone');
 });
 
 // The lead-first delegation policy: multi-part work goes to a lead, briefs stay small, the review-split rule folded into the lead rule.
@@ -151,7 +155,8 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   const { pipelinePrompt } = await import('../../src/pipeline/pipeline-wiring.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), pipelinePrompt('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
-  assert.ok(names.has('pipeline') && names.size >= 6, [...names].join(','));
+  assert.ok(names.has('pipeline') && names.size >= 4, [...names].join(',')); // workspace-intercom, notes, pipeline, runner-offer
+  assert.ok(!names.has('gitops') && !names.has('counsel'), 'the removed skills are no longer named');
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
 

@@ -812,7 +812,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
   }
 
-  const seedFacts = (a: Agent, s?: Session) => ({ workspace: meta.name, project: meta.project, notes: meta.notes, wsNotes: meta.notes && workspaceDir(meta as { id: string; notes: string }), openItems: openItemTexts(), pipelines: pipelines.seedLines(), agents: [...agents.values()].filter((x) => x.id !== a.id).map((x) => (restartCut.has(x.id) && x.status === 'idle' ? { ...x, status: 'idle (interrupted by a server restart, no report will come)' } : x)), last: a.lastText, unhandled: s?.unsettled.map((u) => u.text) ?? [], handled: s?.handled ?? [] });
+  const seedFacts = (a: Agent, s?: Session) => ({ workspace: meta.name, project: meta.project, notes: meta.notes, wsNotes: meta.notes && workspaceDir(meta as { id: string; notes: string }), openItems: openItemTexts(), pipelines: pipelines.seedLines(), agents: [...agents.values()].filter((x) => x.id !== a.id).map((x) => ({ ...x, branch: branchOf(x), status: restartCut.has(x.id) && x.status === 'idle' ? 'idle (interrupted by a server restart, no report will come)' : x.status })), last: a.lastText, unhandled: s?.unsettled.map((u) => u.text) ?? [], handled: s?.handled ?? [] });
 
   // Ends the bloated arbiter session and starts a fresh one in the same workspace. Synchronous, so a report arriving now goes to the new session.
   // The empty session id logged here keeps a restart before the new init from resuming the old session (restore resends the seed then).
@@ -1056,7 +1056,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (ceiling > 0 && total >= ceiling) throw new Error(ceilingRefusal(squadOf()!, total, ceiling));
   }
   // What a spawn uses. `role` names a squad role of this workspace (its model, effort and connection apply, and its
-  // prompt plus the base hint become the step prompt); model/effort/connectionId override it, and stepPrompt wins over
+  // prompt, the full text with the base hint as the fallback, becomes the step prompt); model/effort/connectionId override it, and stepPrompt wins over
   // the role's own prompt text. Without a role the agent runs on the workspace's own choice, as before squads.
   function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Agent {
     noArchive();
@@ -1100,7 +1100,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A server-scope logist has no worktree: its state is its MCP server, not a folder.
       const wd = ctx.scope === 'server'
         ? (mkdirSync(join(dir, 'logists', ctx.logistId), { recursive: true }), { cwd: join(dir, 'logists', ctx.logistId) })
-        : makeWorkdir(ctx.logistId, meta.project);
+        : makeWorkdir(ctx.logistId, meta.project, undefined, undefined, ctx.workspaceId);
       a = { id: ctx.logistId, name: g.label ?? ctx.logistId, task: g.description, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId: ARBITER,
         model: g.model, effort: g.effort, connectionId: g.connection ?? '', logist: true, ...(g.prompt ? { stepPrompt: g.prompt } : {}) };
       agents.set(a.id, a);
@@ -1193,7 +1193,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (cleaned.delete(a.id) && !existsSync(a.cwd)) {
       // Its worktree was freed on stop, with nothing in it that main lacks: a new one from main, so a stopped agent still resumes.
       try {
-        git(a.repo!, 'worktree', 'add', '-b', `jarvis/${a.id}`, a.cwd, mainBranch(a.repo!)!);
+        git(a.repo!, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, mainBranch(a.repo!)!);
       } catch {} // the error below names the missing workdir
     }
     if (!existsSync(a.cwd)) throw new Error(`${a.id} has no workdir (its branch or folder is gone); delete it`);
@@ -1304,7 +1304,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // A transcript must not continue under another provider: forget every session id, let working turns end like stopAgent does (their cost is counted, tidy and dropTmp run), then end what is left.
   async function restartSessions(why: string) {
-    // A squad switch leaves this workspace's old-squad logist entries unreachable but live (alwaysOn ones would
+    // A squad switch leaves this workspace's old-squad logist entries unreachable but live (mode alwaysOn ones would
     // hold their cap slots forever): release them before the sessions die, so byAgent and the cap see the truth.
     const keep = squadOf()?.id;
     for (const e of logists.entries()) if (e.workspaceId === meta.id && e.squadId !== keep) logists.release(e);
@@ -1511,7 +1511,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         }, async ({ message }) => (notesMessage(message), ok('noted'))),
       ] : []), ...(team ? [
         spawnAgentTool({ squadOf, agents, owner, spawnAgent, ok }),
-        tool('send_to_agent', 'Send a follow-up message or context to an existing agent. A stopped agent is resumed with its previous conversation. A logist id of your squad addresses that long-lived session: it is started or reused, and a stopped one respawns with a fresh session.', {
+        tool('send_to_agent', 'Send a follow-up message or context to an existing agent. A stopped agent is resumed with its previous conversation. A logist id of your squad addresses that long-lived session: it is started or reused, and a stopped one respawns with a fresh session; a logist of mode fresh starts a new session on every message.', {
           id: z.string(),
           message: z.string(),
         }, async ({ id, message }) => {
@@ -1563,7 +1563,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // ---- archive support ----
   const PARKED = join(dir, 'parked-workdirs'); // plain (non-git) agent workdirs travel with the archive
-  const ownPlainDir = (a: Agent) => !a.repo && resolve(a.cwd) === join(WORKTREES, a.id);
+  // The agent's own plain workdir under worktrees/: the id, or a logist's <id>-<hash8 of its workspace>.
+  // Only a direct child of worktrees/ counts: a sub-agent of a non-git parent works inside the parent's dir.
+  const ownPlainDir = (a: Agent) => !a.repo && dirname(resolve(a.cwd)) === resolve(WORKTREES) && new RegExp(`^${a.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-[0-9a-f]{8})?$`).test(basename(a.cwd));
   // One agent per shared item worktree (the first), so archive and restore handle that folder once.
   const workers = () => {
     const seen = new Set<string>();

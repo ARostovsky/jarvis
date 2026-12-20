@@ -124,13 +124,34 @@ test('the cap refuses the ninth live logist with a plain message that lists the 
 
 test('an alwaysOn logist spawns on its first send like any other, then never idles out', () => {
   const { L, advance } = rig();
-  const on = logist({ id: 'browser', alwaysOn: true });
+  const on = logist({ id: 'browser', mode: 'alwaysOn' });
   assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'spawn'); // the first send spawns it, no eager start
   advance(600);
   assert.equal(L.sweep().length, 0); // alwaysOn is never TTL-stopped
   assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'reuse'); // a later send reuses the live session
   assert.equal(L.requestStop('sq', on, 'ws1').kind, 'stopped'); // an explicit stop still stops it
   assert.equal(L.resolveSend('sq', on, 'ws1').kind, 'respawn'); // the next send respawns through the same entry
+});
+
+test('a fresh logist starts a new session on every send: the live one is stopped first, the entry and worktree stay', () => {
+  const { L, advance, spawns, stops } = rig();
+  const sage = logist({ id: 'sage', mode: 'fresh' });
+  const a = L.resolveSend('sq', sage, 'ws1');
+  assert.equal(a.kind, 'spawn');
+  assert.equal(entryOf(a)?.mode, 'fresh');
+  const b = L.resolveSend('sq', sage, 'ws1');
+  assert.equal(b.kind, 'respawn'); // never a reuse: the previous session was stopped, a fresh one spawned
+  assert.equal(agentOf(b), agentOf(a)); // the same entry
+  assert.deepEqual(stops.map((e) => e.logistId), ['sage']); // one idle-sweep-style stop per send
+  assert.equal(spawns.length, 2); // the respawn reused the agent entry id it was handed
+  assert.equal(entryOf(b)?.worktree, entryOf(a)?.worktree);
+  assert.equal(L.resolveSend('sq', logist({ id: 'plain' }), 'ws2').kind, 'spawn'); // a default logist still reuses
+  assert.equal(L.resolveSend('sq', logist({ id: 'plain' }), 'ws2').kind, 'reuse');
+  assert.equal(stops.length, 1); // only the fresh mode stopped something
+  L.requestStop('sq', logist({ id: 'plain' }), 'ws2');
+  advance(31);
+  assert.equal(L.sweep().length, 1); // an idle fresh logist is still TTL-stopped like a default one
+  assert.equal(L.resolveSend('sq', sage, 'ws1').kind, 'respawn');
 });
 
 test('a server-scope logist is one session for the whole squad, owned by the first workspace; any workspace of the squad may stop it', () => {

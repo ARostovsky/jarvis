@@ -44,10 +44,34 @@ test('a missing squads.json is created from the example, and the canonical squad
       ['searcher', 'low', 'searcher'], ['coder', 'medium', 'coder'], ['reviewer', 'high', 'reviewer'], ['vision', 'high', 'vision'], ['planner', 'high', 'planner'], ['advisor', 'high', 'reviewer'],
     ]);
     assert.ok(sq.roles.find((r) => r.id === 'reviewer')?.prompt?.includes('read-only reviewer'));
-    assert.deepEqual(sq.logists?.map((g) => [g.id, g.model, g.effort, g.scope]), [['git-ops', 'sonnet', 'low', 'workspace'], ['browser', 'sonnet', 'low', 'server']]);
+    assert.deepEqual(sq.logists?.map((g) => [g.id, g.model, g.effort, g.scope, g.mode]), [
+      ['git-ops', 'sonnet', 'low', 'workspace', 'default'],
+      ['counsel', 'opus', 'high', 'server', 'fresh'],
+      ['browser', 'sonnet', 'low', 'server', 'default'],
+    ]);
     assert.ok(sq.logists?.[0].prompt?.includes('git housekeeping only')); // today's templates/agents/git-ops.md text
-    assert.deepEqual(sq.logists?.[1].tools, ['playwright']);
+    assert.ok(sq.logists?.[1].prompt?.includes('independent, fresh question')); // the counsel template ports the advisor rules
+    assert.deepEqual(sq.logists?.[2].tools, ['playwright']);
     assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false }); // present now: not recreated, still valid
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('an old alwaysOn logist file reads as mode and still boots; a write stores the new field only', () => {
+  const d = home();
+  try {
+    const old = { version: 1, squads: [{ id: 'a', name: 'A', roles: [ROLE], logists: [
+      { id: 'keep', description: 'd', model: 'sonnet', alwaysOn: true },
+      { id: 'plain', description: 'd', model: 'sonnet' },
+      { id: 'off', description: 'd', model: 'sonnet', alwaysOn: false },
+    ] }] };
+    writeFile(JSON.stringify(old));
+    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false }); // the old file still boots
+    const s = readStore();
+    assert.deepEqual(s.squads[0].logists?.map((g) => [g.id, g.mode]), [['keep', 'alwaysOn'], ['plain', 'default'], ['off', 'default']]);
+    assert.ok(s.squads[0].logists?.every((g) => !('alwaysOn' in g)), 'the read store carries mode only');
+    updateSquad('a', squad({ logists: [{ id: 'keep', description: 'd', model: 'sonnet', mode: 'alwaysOn' }] }));
+    const raw = JSON.parse(readFileSync(squadsFile(), 'utf8'));
+    assert.ok(raw.squads[0].logists.every((g: Record<string, unknown>) => !('alwaysOn' in g) && typeof g.mode === 'string'), 'the write stored the new field only');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -98,9 +122,18 @@ test('CRUD round trip: create makes an id, update replaces and clears, a refused
     assert.deepEqual([stored.costCeilingUsd, stored.leadMaxEffort, stored.arbiter, stored.limits, stored.reset?.saveTimeoutMs, stored.logists?.length], [10, 'high', { model: 'sonnet' }, { maxTurns: 5 }, 1000, 1]);
     const cleared = updateSquad(sq.id, squad({ name: 'Bare' })); // optional fields left out are cleared, not kept
     assert.deepEqual([cleared.costCeilingUsd, cleared.leadMaxEffort, cleared.arbiter, cleared.limits, cleared.reset, cleared.logists], [undefined, undefined, undefined, undefined, undefined, undefined]);
+    // the catalog is store-level and travels in the create/update body: a present body replaces it,
+    // an absent key leaves the shared catalog alone, and a logist naming a catalog entry that is not
+    // there any more is refused, so a half-edited catalog never lands in the file
+    updateSquad(sq.id, squad({ mcpServers: { ui: { command: 'node', args: ['s.js'] } } }));
+    assert.deepEqual(readStore().mcpServers, { ui: { command: 'node', args: ['s.js'] } });
+    assert.throws(() => updateSquad(sq.id, squad({ logists: [{ id: 'g', description: 'd', model: 'sonnet', tools: ['gone'] }] })), /which is not in the MCP server catalog/);
+    updateSquad(sq.id, squad({ name: 'Bare 2' })); // no catalog key in the body: the catalog stays as it is
+    assert.deepEqual(readStore().mcpServers, { ui: { command: 'node', args: ['s.js'] } });
     setDefaultSquad(sq.id);
     assert.equal(readStore().defaultSquadId, sq.id);
-    createSquad(squad({ name: 'Other' }));
+    createSquad(squad({ name: 'Other', mcpServers: { seeded: { command: 'run' } } })); // the create body carries the catalog too
+    assert.deepEqual(readStore().mcpServers, { seeded: { command: 'run' } });
     deleteSquad(sq.id, []);
     assert.deepEqual(readStore().squads.map((q) => q.name), ['Other']);
   } finally { rmSync(d, { recursive: true, force: true }); }
