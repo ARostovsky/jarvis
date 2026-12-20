@@ -11,7 +11,7 @@ process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-roles-test-')); /
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 const data = process.env.XDG_DATA_HOME;
 writeSquadsFile(data); // one squad "default": searcher/haiku/low, coder/sonnet/medium, reviewer/opus/high
-const { resolveSpawn, effortFor, roleLines } = await import('../../src/agents/agents-roles.ts');
+const { resolveSpawn, effortFor, roleLines, rolePromptOf, BASE_HINT } = await import('../../src/agents/agents-roles.ts');
 type SpawnChoice = Awaited<ReturnType<typeof resolveSpawn>>;
 const { addWorkspace, workspaces, setWorkspaceSquad, askQuick } = await import('../../src/agents/agents.ts');
 type Squad = Parameters<typeof resolveSpawn>[0];
@@ -42,6 +42,14 @@ test('roleLines marks a vision base, its label and effort', () => {
     { id: 'eyes', label: 'Eyes', description: 'reads images', model: 'haiku', base: 'vision' },
   ] }));
   assert.deepEqual(lines, ['- seek: finds things (effort low)', '- eyes (Eyes): reads images [sees images]']);
+});
+
+test('rolePromptOf: a set prompt is the full prompt, an empty one falls back to the base hint', () => {
+  assert.equal(rolePromptOf({ id: 'write', description: 'writes code', model: 'sonnet', base: 'coder' }), BASE_HINT.coder);
+  assert.equal(rolePromptOf({ id: 'write', description: 'writes code', model: 'sonnet', base: 'coder', prompt: 'House rules.' }), 'House rules.'); // nothing appended
+  assert.equal(rolePromptOf({ id: 'free', description: 'no base', model: 'sonnet', prompt: 'Own text.' }), 'Own text.');
+  assert.equal(rolePromptOf({ id: 'free', description: 'no base', model: 'sonnet' }), '');
+  assert.equal(rolePromptOf(undefined), '');
 });
 
 test('a lead cannot spawn a role above its base rank: it spawns its own role instead, with a note', () => {

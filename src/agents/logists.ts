@@ -4,7 +4,7 @@
 // whole squad, owned by the first workspace that used it. A stopped entry survives with its worktree; a later
 // send respawns through the same entry (no new agent entry, no new worktree per cycle). No import of
 // agents.ts: the wiring into spawnAgent, send_to_agent and stop_agent is T8's.
-import type { Logist } from './squads.ts';
+import type { Logist, LogistMode } from './squads.ts';
 
 export type LogistScope = 'workspace' | 'server';
 
@@ -20,7 +20,7 @@ export type LogistEntry = {
   live: boolean; // false = stopped: the SDK session is gone, the entry and the worktree stay
   lastWriteMs: number; // the clock of the spawn or the last write; the idle TTL measures from here
   turnInFlight: boolean; // a logist with a turn in flight is never TTL-stopped
-  alwaysOn: boolean; // skips the idle TTL
+  mode: LogistMode; // alwaysOn skips the idle TTL; fresh starts a new session on every send
 };
 
 // What the spawn hook gets. agentId set means respawn: reuse that agent entry and its worktree, fresh session.
@@ -48,7 +48,7 @@ export type Logists = {
   // (stop_agent grant). Nothing live under the key gives kind "none" and the caller falls back to its own
   // unknown path.
   requestStop(squadId: string, logist: Logist, workspaceId: string): StopDecision;
-  // Stops every idle logist (no turn in flight, no write for ttlMinutes, not alwaysOn); returns what it stopped.
+  // Stops every idle logist (no turn in flight, no write for ttlMinutes, not mode alwaysOn); returns what it stopped.
   sweep(): LogistEntry[];
   noteWrite(agentId: string, workspaceId?: string): void; // any write to the session resets its idle clock
   beginTurn(agentId: string, workspaceId?: string): void;
@@ -77,6 +77,7 @@ export function createLogists(opts: {
   const entries = new Map<string, LogistEntry>();
   const now = opts.now ?? (() => Date.now());
   const scopeOf = (g: Logist): LogistScope => g.scope ?? 'workspace';
+  const modeOf = (g: Logist): LogistMode => g.mode ?? 'default';
   // A server-scope entry is keyed without the workspace: one per (squad, logist id), whoever owns it.
   const key = (squadId: string, logistId: string, workspaceId?: string) => JSON.stringify([squadId, logistId, workspaceId]);
   const find = (squadId: string, logistId: string, scope: LogistScope, workspaceId: string): LogistEntry | undefined =>
@@ -97,6 +98,10 @@ export function createLogists(opts: {
   function resolveSend(squadId: string, logist: Logist, workspaceId: string): SendDecision {
     const scope = scopeOf(logist);
     const found = find(squadId, logist.id, scope, workspaceId);
+    // Fresh mode (task 6): every message starts a new session, nothing is reused. The live entry is stopped the
+    // way an idle sweep stop works (the entry and worktree survive, only the SDK session ends) and the respawn
+    // path below makes the fresh one. A turn in flight keeps the session: a stop would race the running turn.
+    if (found?.live && modeOf(logist) === 'fresh' && !found.turnInFlight) doStop(found);
     if (found?.live) {
       found.lastWriteMs = now(); // the send is a write: the idle clock starts over
       return { kind: 'reuse', agentId: found.agentId, entry: found };
@@ -115,13 +120,13 @@ export function createLogists(opts: {
       if (made.worktree) found.worktree = made.worktree;
       found.live = true;
       found.turnInFlight = false;
-      found.alwaysOn = !!logist.alwaysOn;
+      found.mode = modeOf(logist);
       found.lastWriteMs = now();
       return { kind: 'respawn', agentId: found.agentId, entry: found };
     }
     const entry: LogistEntry = {
       squadId, logistId: logist.id, workspaceId: ctx.workspaceId, scope, agentId: made.id,
-      live: true, lastWriteMs: now(), turnInFlight: false, alwaysOn: !!logist.alwaysOn,
+      live: true, lastWriteMs: now(), turnInFlight: false, mode: modeOf(logist),
       ...(made.worktree ? { worktree: made.worktree } : {}),
     };
     entries.set(key(squadId, logist.id, scope === 'server' ? undefined : ctx.workspaceId), entry);
@@ -140,7 +145,7 @@ export function createLogists(opts: {
   function sweep(): LogistEntry[] {
     const out: LogistEntry[] = [];
     for (const e of live()) {
-      if (e.alwaysOn || e.turnInFlight) continue;
+      if (e.mode === 'alwaysOn' || e.turnInFlight) continue;
       if (now() - e.lastWriteMs < L.ttlMinutes * 60_000) continue;
       // A stop that cannot run (the owner workspace is gone, the agent entry was deleted) must not kill the
       // caller: the entry is dead either way, remove it so its cap slot frees.
@@ -174,12 +179,12 @@ export function createLogists(opts: {
     const scope = scopeOf(logist);
     const found = find(squadId, logist.id, scope, workspaceId);
     if (found) {
-      Object.assign(found, { agentId, live: true, turnInFlight: false, lastWriteMs: now(), alwaysOn: !!logist.alwaysOn, ...(worktree ? { worktree } : {}) });
+      Object.assign(found, { agentId, live: true, turnInFlight: false, lastWriteMs: now(), mode: modeOf(logist), ...(worktree ? { worktree } : {}) });
       return found;
     }
     const entry: LogistEntry = {
       squadId, logistId: logist.id, workspaceId, scope, agentId, live: true, lastWriteMs: now(),
-      turnInFlight: false, alwaysOn: !!logist.alwaysOn, ...(worktree ? { worktree } : {}),
+      turnInFlight: false, mode: modeOf(logist), ...(worktree ? { worktree } : {}),
     };
     entries.set(key(squadId, logist.id, scope === 'server' ? undefined : workspaceId), entry);
     return entry;

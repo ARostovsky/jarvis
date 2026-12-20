@@ -40,7 +40,7 @@ export type SeedFacts = {
   project?: string;
   notes?: string;
   wsNotes?: string; // this workspace's own folder under notes
-  agents: { id: string; name: string; status: string; repo?: string; lastText: string }[];
+  agents: { id: string; name: string; status: string; repo?: string; branch: string; lastText: string }[]; // branch: branchOf, never recomputed from the bare id (a logist's branch ends in a hash)
   openItems?: string[]; // texts of the open and parked items of the panel (only with notes)
   pipelines?: string[]; // one line per pipeline that still works
   last: string; // the arbiter's last assistant text
@@ -67,7 +67,7 @@ export function resetSeed(f: SeedFacts): string {
   const lines: string[] = [];
   let size = 0;
   for (const a of f.agents) {
-    const line = `- ${a.id} (${a.name}): ${a.status}${a.repo ? `, repo ${a.repo}, branch jarvis/${a.id}` : ''}${a.lastText ? `; last: ${clip(a.lastText.replace(/\s+/g, ' '), 300)}` : ''}`;
+    const line = `- ${a.id} (${a.name}): ${a.status}${a.repo ? `, repo ${a.repo}, branch ${a.branch}` : ''}${a.lastText ? `; last: ${clip(a.lastText.replace(/\s+/g, ' '), 300)}` : ''}`;
     if ((size += line.length) > AGENTS_CAP) break;
     lines.push(line);
   }

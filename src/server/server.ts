@@ -8,6 +8,7 @@ import { localFile, openLocal, openAllowed, resolveRelative } from './local-file
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection, updateLoginSettings } from '../agents/connections.ts';
 import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad } from '../agents/squads.ts';
+import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
 import { startTelegram } from '../telegram/telegram-autostart.ts';
@@ -209,7 +210,8 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listConnections()));
   } else if (req.method === 'GET' && url.pathname === '/api/squads') {
     // The whole store is public (no secrets in it, unlike connections.json): the squad dialog reads it as-is.
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listSquads()));
+    // logistTemplates ride along so the "Add from template" picker needs no hardcoded UI copy.
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ...listSquads(), logistTemplates: LOGIST_TEMPLATES }));
   } else if (req.method === 'GET' && url.pathname === '/api/pins') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try { const body = JSON.stringify(listPins(pinScope(url.searchParams.get('ws')))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(body); }

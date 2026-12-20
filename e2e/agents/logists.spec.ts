@@ -4,9 +4,11 @@
 // the squad's workspaces and any of them may stop it, and a logist session carries exactly its declared MCP
 // servers while a plain agent's carries none. Runs on a server of its own whose data dir carries the squads file.
 import { spawn as spawnProc, type ChildProcess } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { basename, join } from 'node:path';
 import { test, expect, uniq, tmp } from '../helpers.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { testSquad, writeSquadsFile } from '../write-squads-file.ts';
@@ -24,6 +26,8 @@ writeSquadsFile(data, {
     { id: 'a', description: 'the a logist', model: 'haiku' },
     { id: 'b', description: 'the b logist', model: 'haiku' },
     { id: 'c', description: 'the c logist', model: 'haiku' },
+    { id: 'ruled', description: 'the ruled logist', model: 'haiku', prompt: 'House rules of the logist.' },
+    { id: 'pair', description: 'the pair logist', model: 'haiku' },
     { id: 'shared', description: 'the shared logist', model: 'haiku', scope: 'server' },
   ] })],
 });
@@ -39,6 +43,7 @@ test.afterAll(async () => { if (server && server.exitCode === null) { const exit
 const post = (page: any, path: string, body: object) => page.request.post(path, { headers: { origin: URL }, data: body });
 const say = (page: any, ws: string, ...lines: string[]) => post(page, '/api/say', { ws, text: lines.join('\n') });
 const newWs = async (page: any, name: string) => (await post(page, '/api/workspaces', { name })).json().then((r: any) => r.id) as Promise<string>;
+const newWsIn = async (page: any, name: string, project: string) => (await post(page, '/api/workspaces', { name, project })).json().then((r: any) => r.id) as Promise<string>;
 const events = (ws: string): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
 const texts = (ws: string, agentId: string) => events(ws).filter((e) => e.type === 'text' && e.agentId === agentId).map((e) => e.text as string).join('\n');
 const sessionIds = (ws: string, id: string) => events(ws).filter((e) => e.type === 'session' && e.agentId === id && e.sessionId).map((e) => e.sessionId);
@@ -127,4 +132,55 @@ test('a server-scope logist is one session across the squad workspaces; a stop f
   expect(sessionIds(one, 'shared')).toHaveLength(1);
   await stop(page, two, 'shared'); // the stop grant: any workspace of the squad may stop it
   await expect.poll(() => lastStatus(one, 'shared')).toBe('stopped');
+});
+
+test('a logist prompt is the session step prompt; the description stays its task', async ({ page }) => {
+  const ws = await newWs(page, uniq('logistprompt'));
+  await send(page, ws, 'ruled', 'option systemPrompt');
+  await expect.poll(() => texts(ws, 'ruled')).toContain('House rules of the logist.'); // the prompt reaches the session's system prompt
+  const ruled = agentOf(ws, 'ruled');
+  expect(ruled.stepPrompt).toBe('House rules of the logist.');
+  expect(ruled.task).toBe('the ruled logist'); // the description is the user-facing task, not the prompt
+  // a logist without a prompt: nothing is appended to the session's system prompt
+  await send(page, ws, 'pair', 'option systemPrompt');
+  await expect.poll(() => texts(ws, 'pair')).toContain('claude_code');
+  expect(texts(ws, 'pair')).not.toContain('House rules of the logist.');
+  expect('stepPrompt' in agentOf(ws, 'pair')).toBe(false);
+  await stop(page, ws, 'ruled');
+  await stop(page, ws, 'pair');
+  await expect.poll(() => lastStatus(ws, 'ruled')).toBe('stopped');
+  await expect.poll(() => lastStatus(ws, 'pair')).toBe('stopped');
+});
+
+test('two workspaces of a squad with the same logist id and the same project never share a folder or a branch', async ({ page }) => {
+  const repo = tmp('collrepo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  g('init', '-q');
+  writeFileSync(join(repo, 'f.txt'), 'one\n');
+  g('add', '.');
+  g('commit', '-qm', 'init');
+  const one = await newWsIn(page, uniq('coll1'), repo);
+  const two = await newWsIn(page, uniq('coll2'), repo);
+  const hash = (ws: string) => createHash('sha256').update(ws).digest('hex').slice(0, 8);
+  await send(page, one, 'pair', 'say one up');
+  await expect.poll(() => texts(one, 'pair')).toContain('one up');
+  await send(page, two, 'pair', 'say two up'); // the second workspace starts its own logist, not blocked by the first
+  await expect.poll(() => texts(two, 'pair')).toContain('two up');
+  const dirOne = agentOf(one, 'pair').cwd as string, dirTwo = agentOf(two, 'pair').cwd as string;
+  expect(dirOne).not.toBe(dirTwo);
+  expect(basename(dirOne)).toBe(`pair-${hash(one)}`); // the logist id slug plus hash8 of its workspace id
+  expect(basename(dirTwo)).toBe(`pair-${hash(two)}`);
+  expect(existsSync(dirOne)).toBe(true);
+  expect(existsSync(dirTwo)).toBe(true);
+  const branches = g('branch', '--list', 'jarvis/pair-*');
+  expect(branches).toContain(`jarvis/pair-${hash(one)}`);
+  expect(branches).toContain(`jarvis/pair-${hash(two)}`);
+  // a dead session of the one never blocks the other: a stop and a respawn of the first leave the second's session alone
+  await stop(page, one, 'pair');
+  await expect.poll(() => lastStatus(one, 'pair')).toBe('stopped');
+  await send(page, two, 'pair', 'say two again');
+  await expect.poll(() => texts(two, 'pair')).toContain('two again');
+  expect(sessionIds(two, 'pair')).toHaveLength(1); // still the same live session, no respawn
+  await stop(page, two, 'pair');
+  await expect.poll(() => lastStatus(two, 'pair')).toBe('stopped');
 });

@@ -73,6 +73,23 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[]): Pro
 
 export type SquadsBoot = { fatal: string[]; warnings: string[]; created: boolean };
 
+// Read migration (task 6): a logist written before the mode field carries the boolean alwaysOn instead. True
+// maps to mode "alwaysOn", absent or false to "default", and the old field is dropped, so a file rewritten by
+// the next write carries mode only. Mutates in place: the caller passes a fresh JSON.parse result, never a
+// shared object. Applied before validation, so an old file still boots and every read sees the new field.
+export function migrateSquads(raw: unknown): Record<string, any> {
+  if (!isObj(raw) || !Array.isArray(raw.squads)) return raw as Record<string, any>;
+  for (const q of raw.squads) {
+    if (!isObj(q) || !Array.isArray(q.logists)) continue;
+    for (const g of q.logists) {
+      if (!isObj(g)) continue;
+      if (g.mode === undefined) g.mode = g.alwaysOn === true ? 'alwaysOn' : 'default';
+      delete g.alwaysOn;
+    }
+  }
+  return raw;
+}
+
 // Reads the file, creating it from the example when missing. Anything broken comes back as `fatal` (must-have: the
 // server must not start) or `warnings` (optional faults). Never exits and never logs: the caller prints and decides.
 export function readSquadsConfig(file = squadsConfigFile(), connections: ConnectionLike[] = readConnectionsStore().connections): SquadsBoot {
@@ -85,7 +102,7 @@ export function readSquadsConfig(file = squadsConfigFile(), connections: Connect
     created = true;
   }
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+  try { raw = migrateSquads(JSON.parse(readFileSync(file, 'utf8'))); } catch (e) {
     return { fatal: [`${SQUADS_FILE}: ${file} is not valid JSON (${(e as Error).message}). Fix the file or delete it to get the example squad back. Jarvis does not start.`], warnings: [], created };
   }
   const problems = squadsProblems(raw, connections);
