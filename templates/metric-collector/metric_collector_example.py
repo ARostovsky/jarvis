@@ -18,14 +18,15 @@ def now() -> str:
 def read_metrics() -> list[dict]:
     """Return the current metrics. Replace with a real read (one scrape per poll)."""
     queued, running, hit_ratio = 4, 12, 0.83
-    verdict = "ok" if queued < 20 else "hold"
+    warn_queued, bad_queued = 20, 100
+    verdict = "ok" if queued < warn_queued else "hold" if queued < bad_queued else "bad"
     return [
         {"id": "running", "label": "Running requests", "group": "Load", "value": running, "always": True},
         {"id": "queued", "label": "Queued requests", "group": "Load", "value": queued},
         # ratios 0..1 are printed as 0..100 with unit "%"
         {"id": "hit_ratio", "label": "Cache hit rate", "group": "Cache", "value": round(hit_ratio * 100, 1), "unit": "%", "range": [0, 100], "default": False},
-        {"id": "verdict", "label": "Verdict", "value": verdict, "state": "ok" if verdict == "ok" else "warn", "always": True},
-        {"id": "reason", "label": "Reason", "value": "queue below 20", "text": True},
+        {"id": "verdict", "label": "Verdict", "value": verdict, "state": {"ok": "ok", "hold": "warn", "bad": "bad"}[verdict], "always": True},
+        {"id": "reason", "label": "Reason", "value": f"queued {queued}", "text": True},
     ]
 
 

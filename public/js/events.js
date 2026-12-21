@@ -1,6 +1,7 @@
 import { showAsk } from './ask.js';
 import { autoFold, override, saveOverride } from './fold.js';
 import { layout } from './graph.js';
+import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
 import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
 import { appendLog, logEvent, showLog } from './log.js';
 import { atBottom } from './markdown.js';
@@ -117,6 +118,8 @@ Object.assign(handlers, {
   panel_status: (e) => { if (!replaying && Array.isArray(e.detail) && e.detail.some((d) => d?.ok === false)) runnerSrcSoon(); panelStatus.set(e.panelId, e); schedulePanels(); },
   runner_source_proposed: (e) => { showProposal(e); runnerSrcSoon(); },
   runner_source_decided: (e) => { document.querySelector(`[data-runner-source="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); runnerSrcSoon(); },
+  metric_collector_proposed: (e) => { showCollProposal(e); metricCollectorsSoon(); },
+  metric_collector_decided: (e) => { document.querySelector(`[data-metric-collector="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); metricCollectorsSoon(); },
 });
 const ready = handlers.ready;
 handlers.ready = () => { ready(); schedulePanels(); };
