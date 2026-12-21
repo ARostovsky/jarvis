@@ -37,9 +37,9 @@ test('columns button and popover', async ({ page }) => {
 test('pipeline panels', async ({ page }) => {
   test.setTimeout(120_000);
   mkdirSync(dir!, { recursive: true });
-  const src = await jobsWorkspace(page, {}, {}, 'zenml-runs'), { ws } = src;
+  const src = await jobsWorkspace(page, {}, {}, 'train-runs'), { ws } = src;
   const call = caller(page, ws);
-  const ultimate = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: IDEA-379106, title: "Spring 7: prepare the migration of the build to the new framework", link: "https://tracker.test/IDEA-379106"}, {id: IJPL-67480, title: "Kubernetes: show and choose the active namespace from the editor", link: "https://tracker.test/IJPL-67480"}, {id: IJPL-71002, title: "Gradle: keep the daemon alive between two sync runs", link: "https://tracker.test/IJPL-71002"}, {id: IDEA-380221, title: "Refactoring: rename a record component in the call hierarchy", link: "https://tracker.test/IDEA-380221"}]}\ngoal: {done: all}\npool: 4\nstart: launch\nsteps:\n  launch:\n    agent: {name: launch, role: coder}\n    workdir: none\n    prompt: say launching {{item.id}}\n    on: {verified: wait, partial: launch, failed: escalate}\n  wait:\n    kind: watch\n    status_source: ${src.name}\n    max_attempts: 3\n    on: {verified: done, failed: launch}\n`;
+  const ultimate = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: PROJ-71, title: "Spring 7: prepare the migration of the build to the new framework", link: "https://tracker.test/PROJ-71"}, {id: PROJ-72, title: "Kubernetes: show and choose the active namespace from the editor", link: "https://tracker.test/PROJ-72"}, {id: PROJ-73, title: "Gradle: keep the daemon alive between two sync runs", link: "https://tracker.test/PROJ-73"}, {id: PROJ-74, title: "Refactoring: rename a record component in the call hierarchy", link: "https://tracker.test/PROJ-74"}]}\ngoal: {done: all}\npool: 4\nstart: launch\nsteps:\n  launch:\n    agent: {name: launch, role: coder}\n    workdir: none\n    prompt: say launching {{item.id}}\n    on: {verified: wait, partial: launch, failed: escalate}\n  wait:\n    kind: watch\n    status_source: ${src.name}\n    max_attempts: 3\n    on: {verified: done, failed: launch}\n`;
   const shoot = async (file: string, width: number) => {
     await page.setViewportSize({ width: 2200, height: 1400 });
     // set the width on every try: a late resize event clamps the panel and resets --panel-w
@@ -47,7 +47,7 @@ test('pipeline panels', async ({ page }) => {
     await page.locator('#panels').screenshot({ path: join(dir!, file) });
   };
   // plain jobs in the Jobs panel above, to compare the rows
-  src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://zenml.test/runs/nightly' });
+  src.set('nightly-4127', { state: 'running', label: 'Nightly build', step: 'compile', progress: { done: 3, total: 8 }, startedAt: new Date(Date.now() - 1_500_000).toISOString(), link: 'https://runs.test/runs/nightly' });
   src.set('lint-88', { state: 'waiting', label: 'Lint and format', step: 'queue', startedAt: new Date(Date.now() - 300_000).toISOString() });
   await watchRunners(page, ws, src.name, ['nightly-4127', 'lint-88']);
   // 1: one pipeline, four items running
@@ -56,13 +56,13 @@ test('pipeline panels', async ({ page }) => {
   await shoot('1-running-wide.png', 1800);
   await shoot('1-running-narrow.png', 440);
   // 2: one item waits on a run, one is escalated, two keep running
-  src.set('8c574c9e-4f3a', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString(), link: 'https://zenml.test/runs/8c574c9e' });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IDEA-379106', verdict: 'verified', ref: '8c574c9e-4f3a', agent: agentOf(ws, 'IDEA-379106') });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-67480', verdict: 'failed', agent: agentOf(ws, 'IJPL-67480') });
-  await call('pipeline_advance', { pipeline: 'ultimate', item: 'IJPL-71002', verdict: 'partial', agent: agentOf(ws, 'IJPL-71002') });
-  await expect(line(page, 'ultimate', 'IJPL-71002').locator('.prt')).toHaveText('retry 2/2');
-  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('zenml-runs');
-  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.prog .bar')).toHaveAttribute('title', '0 of 8 Running');
+  src.set('8c574c9e-4f3a', { state: 'running', step: 'generate_examples', progress: { done: 0, total: 8 }, startedAt: new Date(Date.now() - 180_000).toISOString(), link: 'https://runs.test/runs/8c574c9e' });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'PROJ-71', verdict: 'verified', ref: '8c574c9e-4f3a', agent: agentOf(ws, 'PROJ-71') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'PROJ-72', verdict: 'failed', agent: agentOf(ws, 'PROJ-72') });
+  await call('pipeline_advance', { pipeline: 'ultimate', item: 'PROJ-73', verdict: 'partial', agent: agentOf(ws, 'PROJ-73') });
+  await expect(line(page, 'ultimate', 'PROJ-73').locator('.prt')).toHaveText('retry 2/2');
+  await expect(line(page, 'ultimate', 'PROJ-71').locator('.pst')).toHaveText('train-runs');
+  await expect(line(page, 'ultimate', 'PROJ-71').locator('.prog .bar')).toHaveAttribute('title', '0 of 8 Running');
   await shoot('2-escalated-wide.png', 1800);
   await shoot('2-escalated-narrow.png', 440);
   // the status column dragged wider, the mouse on its resize line (back to the wide layout, where the handles are)
@@ -86,18 +86,18 @@ test('pipeline panels', async ({ page }) => {
 async function checksPipeline(page: Page) {
   mkdirSync(dir!, { recursive: true });
   const a = await jobsWorkspace(page), b = fakeRunnerSource(); await b.approve(page);
-  const items = [['api-1', 'Roll out the API service'], ['web-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
+  const items = [['api-1', 'Roll out the API service'], ['edge-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
   a.set('api-1', { state: 'running', fields: { ready: '3/3', namespace: 'prod-eu' } });
-  a.set('web-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });
+  a.set('edge-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });
   b.set('api-1', { state: 'done', progress: { done: 4, total: 4 } });
-  b.set('web-2', { state: 'running', progress: { done: 1, total: 4 } });
+  b.set('edge-2', { state: 'running', progress: { done: 1, total: 4 } });
   const yaml = `pipeline: deploys\nversion: 2\nsource: {kind: list, items: [${items.map(([id, title]) => `{id: ${id}, title: ${title}}`).join(', ')}]}\ngoal: {done: all}\npool: 3\nstart: deploy\nsteps:\n  deploy:\n    agent: {name: deployer, role: coder}\n    workdir: none\n    prompt: say deploying {{item.id}}\n    on: {verified: done, failed: escalate}\nchecks:\n  pods:\n    source: ${a.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: ready, label: Pods ready, field: fields.ready}\n      - {key: ns, label: Namespace, field: fields.namespace}\n  rollout:\n    source: ${b.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: state, label: Rollout, field: state}\n      - {key: prog, label: Waves, field: progress}\n`;
   await caller(page, a.ws)('pipeline_start', { spec: specFile('deploys', yaml) });
-  await expect(line(page, 'deploys', 'web-2').locator('[data-ck="c-pods-ready"]')).toHaveText('1/4');
-  await expect(line(page, 'deploys', 'web-2').locator('[data-ck="c-rollout-prog"]')).toHaveText('1/4');
+  await expect(line(page, 'deploys', 'edge-2').locator('[data-ck="c-pods-ready"]')).toHaveText('1/4');
+  await expect(line(page, 'deploys', 'edge-2').locator('[data-ck="c-rollout-prog"]')).toHaveText('1/4');
   await expect(line(page, 'deploys', 'jobs-3').locator('[data-ck="c-pods-ready"]')).toHaveText('-');
 }
-test('pipeline-checks.png: the checks columns beside the pipeline items @docs', async ({ page }) => {
+test('pipeline-checks.png: the checks columns beside the pipeline items', async ({ page }) => {
   await checksPipeline(page);
   await shootPanels(page, 'pipeline-checks.png', 1100);
 });
@@ -109,7 +109,7 @@ test('pipeline-checks-narrow.png: the checks columns at the narrow width', async
 
 const DEMO = (extra = '') => `pipeline: demo
 version: 2
-source: {kind: list, items: [{id: DEMO-14, title: Add retry to webhook sender}, {id: DEMO-15, title: Fix flaky date parser}, {id: DEMO-16, title: Rename config keys}, {id: DEMO-17, title: Update the docs}, {id: DEMO-18, title: Drop the old cache}]}
+source: {kind: list, items: [{id: PROJ-81, title: Add retry to webhook sender}, {id: PROJ-82, title: Fix flaky date parser}, {id: PROJ-83, title: Rename config keys}, {id: PROJ-84, title: Update the docs}, {id: PROJ-85, title: Drop the old cache}]}
 goal: {done: all}
 pool: 3
 start: implement
@@ -121,13 +121,13 @@ steps:
     on: {verified: done, failed: escalate}
 ${extra}`;
 // pipeline-queue.png (docs image): a serial step with two items in line.
-test('pipeline-queue.png: a serial step with two items in line @docs', async ({ page }) => {
+test('pipeline-queue.png: a serial step with two items in line', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   const qn = `shotq${Date.now().toString(36)}`, q = await createWs(page, qn);
   await open(page, qn);
-  const queue = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: IDEA-380221, title: Rename a record component, link: "https://tracker.test/IDEA-380221"}, {id: IJPL-71002, title: Keep the Gradle daemon alive, link: "https://tracker.test/IJPL-71002"}, {id: IDEA-379106, title: Migrate the build to Spring 7, link: "https://tracker.test/IDEA-379106"}]}\ngoal: {done: all}\npool: 3\nstart: review\nsteps:\n  review:\n    agent: {name: reviewer, role: reviewer, reuse: true, serial: true}\n    workdir: none\n    prompt: say reviewing {{item.id}}\n    on: {verified: done, failed: escalate}\n`;
+  const queue = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: PROJ-74, title: Rename a record component, link: "https://tracker.test/PROJ-74"}, {id: PROJ-73, title: Keep the Gradle daemon alive, link: "https://tracker.test/PROJ-73"}, {id: PROJ-71, title: Migrate the build to Spring 7, link: "https://tracker.test/PROJ-71"}]}\ngoal: {done: all}\npool: 3\nstart: review\nsteps:\n  review:\n    agent: {name: reviewer, role: reviewer, reuse: true, serial: true}\n    workdir: none\n    prompt: say reviewing {{item.id}}\n    on: {verified: done, failed: escalate}\n`;
   await caller(page, q)('pipeline_start', { spec: specFile('ultimate', queue) });
-  await expect(line(page, 'ultimate', 'IDEA-379106').locator('.pst')).toHaveText('In line for review');
+  await expect(line(page, 'ultimate', 'PROJ-71').locator('.pst')).toHaveText('In line for review');
   await shootPanels(page, 'pipeline-queue.png', 440);
   await post(page, '/api/workspaces/archive', { ws: q });
 });

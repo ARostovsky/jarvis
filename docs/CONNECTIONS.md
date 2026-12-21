@@ -15,6 +15,8 @@ The code: `src/agents/connections.ts` (the connection store), `src/agents/squads
 
 ## Connections
 
+![The Connections dialog: the login row, a gateway, its model table and the Settings block](screenshots/connections-dialog.png)
+
 A **connection** is one gateway that speaks the Anthropic protocol through a proxy (LiteLLM and similar), or the built-in Anthropic login (no connection at all). Fields per connection:
 
 - `id`: what squads name.
@@ -47,6 +49,8 @@ There is no default connection: the squad of a workspace picks the connection of
 - The squads file is validated the same way at boot: a squad whose arbiter, role or logist names a model the named connection, or the login catalog, does not serve does not start.
 
 ## The Anthropic login and its settings record
+
+![The login pane of the Connections dialog: identity facts and the editable Settings block](screenshots/connections-login-pane.png)
 
 The built-in **Anthropic login** is not a stored connection: it is the absence of one (its key is the empty string). It runs under your own Claude CLI login with its own model catalog. `resolveConnection` with no picked id resolves to no connection: the login.
 
@@ -109,6 +113,8 @@ The Jarvis vocabulary itself is only low, medium and high everywhere (spawn role
 
 ## Squads
 
+![The Squads dialog: one row per squad, the default radio, the dim summary lines](screenshots/squads-list.png)
+
 A **squad** says how the arbiter and its agents of a workspace run: the role pool, the logists, the cost ceiling. A workspace belongs to one squad (`WorkspaceMeta.squadId`); several workspaces may share one.
 
 Resolution: the workspace's own id, else the file's `defaultSquadId`, else the first squad. An unknown id (hand edit, restored archive) counts as no choice.
@@ -133,6 +139,8 @@ Top-level file fields besides `squads`:
 - `agentIdleTtlMinutes`: default 90; minutes a regular agent may sit idle before the server stops its session, `0` turns the sweep off, see Roles
 - `mcpServers`: the MCP catalog, see [Logists](#logists)
 
+![The squad edit dialog: the General tab with the arbiter, the ceiling and the limit chips](screenshots/squad-edit.png)
+
 Guards:
 
 - A squad delete is refused while a live workspace uses it (the message lists the workspace names) and for the last squad ("Cannot delete the last squad. Every workspace needs one.").
@@ -140,6 +148,8 @@ Guards:
 - Deleting the default squad clears the mark; the first squad is the default then.
 
 ## Roles
+
+![The Roles tab: five roles, the custom one on the gateway expanded, its Id/Label/Base grid and effort-map line](screenshots/squad-roles.png)
 
 A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?}`.
 
@@ -150,11 +160,15 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
 
+![The System prompt section of a role form: the base-hint default and its character counter](screenshots/squad-role-prompt.png)
+
 The canonical six (searcher, coder, reviewer, vision, planner, advisor) are the template, not a limit; add any number of your own.
 
 A regular agent (any role) that sits idle or in error for `agentIdleTtlMinutes` (default 90) is stopped by a 30 s server sweep; the next message resumes its transcript. `0` turns the sweep off, an out-of-range value falls back to the default, and the file is re-read on every sweep, so an edit needs no restart.
 
 ## Logists
+
+![The Logists tab: collapsed summary rows with id, description and meta line](screenshots/squad-logists.png)
 
 A **logist** is a long-lived named support agent the arbiter messages by id instead of spawning per task: `{id, label?, description, connection?, model, effort?, scope, mode?, tools?, prompt?}`. The example squad ships `git-ops` (git housekeeping), `counsel` (an independent second opinion on hard decisions) and `browser` (the shared Playwright browser); `git-ops` and `counsel` are the built-in templates (`src/agents/logist-templates.ts`) the Squads dialog offers in its "Add from template" picker.
 
@@ -167,6 +181,8 @@ A **logist** is a long-lived named support agent the arbiter messages by id inst
 - **Respawn**: a fresh SDK session, no resume, no seed; the logist prompt is static and self-contained. What survives a respawn: the worktree and branch, and the event log lines. A respawn reuses the stopped entry and its existing worktree (no new entry, no new worktree per cycle).
 - **Removal**: deleting the logist from the squads file (Squads dialog or by hand) releases its registry entry at the next write or within the 30 s sweep: a live session is stopped, and the leftover agent node can then be deleted. While an entry exists, deleting the agent is refused with a pointer at `stop_agent`.
 - **Tools**: the squad file holds an `mcpServers` catalog `{name: {command, args}}` (the example file holds the Playwright browser server). A logist lists catalog names in `tools`; its session gets exactly those MCP servers and the matching `mcp__<name>` allowed tools. Regular agents and the arbiter get no extra MCP servers by default: a squad that wants browser access for everyone defines the browser logist.
+
+  ![The open logist form with its Tools dropdown and the template picker](screenshots/squad-logist-tools-open.png)
 
 ## Cost
 
@@ -184,6 +200,8 @@ Session budget (squad `limits.maxBudgetUsd`, default 50): the graceful stop. At 
 - The per-agent `costUsd`, `removedUsd` (the spend of deleted agents), the workspace total and the $10 per-agent budget alert all follow the rules above.
 
 ## Status and health
+
+![The status strip: the via line with the squad and connection, and the health dot](screenshots/status-bar.png)
 
 - The status bar shows `via <squad label> (connection name)` or `via <squad label> (Anthropic login)`; a click opens the squad picker.
 - The health dot shows the outcome of recent real runs through the connection of the open workspace, keyed by connection:

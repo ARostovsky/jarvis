@@ -20,6 +20,8 @@ Metric collectors are their own feature, separate from runners: own folder, own 
 
 ## How it works
 
+![The Metric collectors dialog: the cluster-health collector with its healthy verdict strip, headline value and sparkline](screenshots/collectors-dialog.png)
+
 1. The user approves the folder once, in the UI. Approval pins the program file the manifest's `command` points at by hash.
 2. On every tick (`pollS`, default 60 s) the server starts the program: `command` plus `args`, no shell, no arguments, cwd the collector folder unless `cwd` says otherwise. `timeoutS` (default 20 s) kills it. At most `limits.maxConcurrent` collector programs run at once.
 3. The server validates the answer and shows it in the Metrics panel of every workspace that allows the collector. A good poll records one sample in the shared history.
@@ -68,8 +70,11 @@ One JSON object on stdout, exit 0; logs go to stderr:
 - The folder rules still run: plain files, no symlinks, no `.venv` or `node_modules`, the file and size caps. `__pycache__` folders and `.pyc` files are skipped by the hash.
 - The arbiter offers a finished folder with `propose_metric_collector` (needs a notes folder; the decision is recorded in `metric-collectors.md` there).
 - A hand-placed folder shows as `not approved`, and APPROVE in the dialog pins it as it is. A folder that changed since answers 409.
+- An update proposal of an installed collector lists as its own row under the installed one, its "Not approved" chip beside the same name. Its review pane holds the code-first review: **Approve** stays off until every file was opened, and the reason counts what you opened.
 - Before every poll the server hashes the pinned program again. On a mismatch the collector stops, its card goes stale ("files changed, approve again") and each workspace whose pipelines tick on it is told once (see [the dependents guard](#the-dependents-guard)).
 - A poll can never cause that stop by itself: collector processes run with `PYTHONDONTWRITEBYTECODE=1`, and the hash skips `__pycache__` folders and `.pyc` files, so Python bytecode caches are invisible to the approval state.
+
+![An update proposal in the list: its row under the installed one, the review pane with the opened-file count next to Approve](screenshots/collectors-proposal.png)
 
 ## The dependents guard
 
@@ -81,6 +86,8 @@ A pipeline whose `pool_autoscale.metrics` names a collector ticks on it ([PIPELI
 - The review pane of a not-approved or changed collector, the proposal detail and the approval card show an amber warning bar: "Changing this collector affects N pipelines: ..." (no "running": the join counts catalog specs, which may never have started).
 - Notes: the approve or reject note of a decision names the pipelines of each workspace that reference the collector. When an out-of-band edit flips an approved collector to changed, every workspace whose pipelines tick on it gets one system note naming them; a collector nothing depends on stays quiet.
 - The guard is informational: no action (approve, reject, the Runs control, the workspace switch) is refused because of dependents.
+
+![The review pane of a proposal a pipeline ticks on: the cyan "1 pipeline" chip, the muted pipeline names line under the head, the amber warning bar](screenshots/collectors-dependents.png)
 
 ## The Metric collectors dialog
 

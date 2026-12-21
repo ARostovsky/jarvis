@@ -21,6 +21,8 @@ This page is the reference for the notes folder: use, layout, open items, commit
 
 ## Setting it up
 
+![The New workspace dialog: the squad radio list, the file default preselected](screenshots/new-workspace.png)
+
 Set the folder in the **+** (New workspace) dialog, or later in the tab's right-click menu (`Notes folder…`, empty clears it). Checks at set-up:
 
 - The server creates a missing folder.
@@ -106,6 +108,8 @@ Apart from these moves, the archive and restore moves below, and the index renam
 - Jarvis sets the commit message of its turn with the `notes_message` MCP tool (see [Commits](#commits)).
 
 ## Open items
+
+![The Open items panel: five items, the you badge first, the parked reason, the header counts](screenshots/open-items.png)
 
 `workspaces/<id>/open-items.md` is one line per item:
 

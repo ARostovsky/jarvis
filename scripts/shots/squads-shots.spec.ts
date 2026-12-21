@@ -19,8 +19,9 @@ const openSquadsUi = async (page: Page) => {
 };
 const rowOf = (page: Page, name: string) => squadsDlg(page).locator('.sq-row', { hasText: name });
 
-// Night shift: the canonical template of e2e/agents/squad-ui.spec.ts (5 roles incl. vision, 2 logists incl. the
-// playwright one, ceiling 50) plus an arbiter on the login and limits, so the General tab shows every field filled.
+// Night shift: the canonical template of e2e/agents/squad-ui.spec.ts (5 roles incl. vision, 7 logists of
+// varied scopes, modes and tools incl. the playwright one, ceiling 50) plus an arbiter on the login and
+// limits, so the General tab shows every field filled.
 const NIGHT = {
   name: 'Night shift',
   costCeilingUsd: 50,
@@ -34,12 +35,35 @@ const NIGHT = {
     { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'opus', effort: 'high', base: 'planner' },
   ],
   logists: [
-    { id: 'git-ops', description: 'Git operations for this workspace.', model: 'sonnet', effort: 'low', scope: 'workspace' },
+    { id: 'git-ops', description: 'Git operations for this workspace: branches, rebases, a clean history.', model: 'sonnet', effort: 'low', scope: 'workspace' },
     { id: 'browser', description: 'Drives a browser through the Playwright MCP server.', model: 'sonnet', effort: 'low', scope: 'server', tools: ['playwright'] },
+    { id: 'release-notes', description: 'Drafts release notes and changelog entries from the merged tickets.', model: 'haiku', effort: 'low', scope: 'workspace', mode: 'fresh' },
+    { id: 'on-call', description: 'Watches the alert feed and sums up each incident timeline.', model: 'haiku', effort: 'low', scope: 'server', mode: 'alwaysOn' },
+    { id: 'db-migrator', description: 'Plans database migrations and walks them through review.', model: 'sonnet', effort: 'medium', scope: 'workspace' },
+    { id: 'load-tests', description: 'Reads the k6 runs and reports where the latency budget went.', model: 'sonnet', effort: 'low', scope: 'workspace', mode: 'fresh' },
+    { id: 'cost-watch', description: 'Reads the squad spend and flags the runs over budget.', model: 'haiku', effort: 'low', scope: 'server' },
   ],
 };
 
 let nightId = '';
+// Migration crew: the squad the Roles shot opens (its custom role runs on a gateway connection) and a row
+// of the list shot - one story across the squad pictures. The gateway is the connections shot's Team
+// gateway, its one model the one the migration role uses.
+const MIG_GW = { id: 'docs-gw', name: 'Team gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-docs-0123456789', harness: 'claude-code', models: [{ id: 'qwen2.5-72b', capabilities: { vision: true } }], effortMap: { medium: 'high' } };
+const MIGRATION = {
+  name: 'Migration crew',
+  costCeilingUsd: 40,
+  roles: [
+    { id: 'searcher', description: 'Lookups and quick checks.', model: 'haiku', effort: 'low', base: 'searcher' },
+    { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', base: 'coder' },
+    { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'opus', effort: 'high', base: 'reviewer' },
+    { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'opus', effort: 'high', base: 'planner' },
+    { id: 'migration-coder', label: 'Migration coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen2.5-72b', connection: 'docs-gw', effort: 'medium', base: 'coder' },
+  ],
+  logists: [
+    { id: 'git-ops', description: 'Git housekeeping for the migration branches.', model: 'qwen2.5-72b', connection: 'docs-gw', effort: 'low', scope: 'workspace' },
+  ],
+};
 test.describe.configure({ mode: 'serial' });
 // The afterEach cleanup removes the squad after every test, so each test (re)creates it first.
 const ensureNight = async (page: Page) => {
@@ -68,20 +92,25 @@ test.afterEach(async ({ page }) => {
     nightId = '';
   }
   for (const id of made.splice(0).reverse()) await post(page, '/api/squads/delete', { id });
+  writeConnections([]); // the gateway of the roles shot never leaks into the next test
 });
 
 // squads-list.png: one row per squad, the Default column header, the default radio, the dim summary line, EDIT on the right.
 test('squads list dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await ensureNight(page);
+  writeConnections([MIG_GW]); // the Migration crew row: the Roles shot below opens this squad
+  await makeSquad(page, MIGRATION);
   await page.setViewportSize({ width: 1280, height: 1000 });
   await openSquadsUi(page);
   await expect(squadsDlg(page).locator('.dlg-sub')).toHaveText('Teams of agents and the connections they use');
   await expect(squadsDlg(page).locator('.sq-head')).toHaveText('Default');
-  // The shared server may still carry squads other specs left (misc-shots keeps its Shots squad for its
+  // The shared server may still carry squads other specs left (misc-shots keeps its Migration crew for its
   // later pickers), so the row count is not a constant: assert the rows of this state by name instead.
   await expect(rowOf(page, 'Default squad')).toHaveCount(1);
   await expect(rowOf(page, 'Night shift')).toHaveCount(1);
+  await expect(rowOf(page, 'Migration crew')).toHaveCount(1);
+  await expect(rowOf(page, 'Migration crew').locator('.sp-sub')).toHaveText('ceiling $40, 5 roles, 1 logist');
   const def = rowOf(page, 'Default squad');
   await expect(def.locator('input[type="radio"]')).toBeChecked();
   await expect(def.locator('.pbadge')).toHaveCount(0); // the radio alone marks the default
@@ -89,12 +118,12 @@ test('squads list dialog @docs', async ({ page }) => {
   const night = rowOf(page, 'Night shift');
   await expect(night.locator('input[type="radio"]')).not.toBeChecked();
   await expect(night.getByRole('button', { name: 'SET AS DEFAULT' })).toHaveCount(0);
-  await expect(night.locator('.sp-sub')).toHaveText('ceiling $50, 5 roles, 2 logists');
+  await expect(night.locator('.sp-sub')).toHaveText('ceiling $50, 5 roles, 7 logists');
   await expect(squadsDlg(page).locator('.sq-add')).toHaveText('ADD SQUAD');
   await expect(squadsDlg(page).locator('.sq-note')).toHaveText('The default squad is preselected in new workspaces. The radio change applies on save.');
   await expect(squadsDlg(page).locator('#squadClose')).toBeVisible(); // clean footer: no SAVE CHANGES
   await page.mouse.move(1, 1); // a click leaves the pointer on the dialog: no hover state in the shot
-  await squadsDlg(page).screenshot({ path: join(dir!, 'squads-list.png') });
+  await squadsDlg(page).screenshot({ path: join(dir!, 'squads-list.png') }).then(() => took.add('squads-list'));
 });
 
 // squad-edit.png: the edit dialog on Night shift, General tab (three groups, ceiling USD unit tag, limits with
@@ -124,16 +153,21 @@ test('squad edit dialog @docs', async ({ page }) => {
   const budgetRow = editDlg(page).locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
   for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'DELETE SQUAD' })).toBeVisible();
+  // the Effective efforts block rides below the fold of the capped dialog frame: stretch the frame to its
+  // content, so the whole block (the arbiter, 5 roles, 7 logists) is in the shot, cut at no row
+  await editDlg(page).evaluate((el) => { el.style.height = 'fit-content'; el.style.maxHeight = 'none'; });
+  await expect(editDlg(page).locator('.se-effsum-r')).toHaveCount(13);
   await page.mouse.move(1, 1); // the EDIT click parks the pointer on a chip of the new dialog
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-edit.png') });
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-edit.png') }).then(() => took.add('squad-edit'));
+  await editDlg(page).evaluate((el) => { el.style.height = ''; el.style.maxHeight = ''; }); // back to the capped frame for the tab shots
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
-  await expect(editDlg(page).locator('.se-lcount')).toHaveText('2 logists');
-  await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // collapsed summary rows, no form open
+  await expect(editDlg(page).locator('.se-lcount')).toHaveText('7 logists');
+  await expect(editDlg(page).locator('.se-item')).toHaveCount(7); // collapsed summary rows, no form open
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
   await expect(editDlg(page).locator('.se-item .se-sum').first()).toBeVisible();
   await expect(editDlg(page).locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
   await page.mouse.move(1, 1);
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-logists.png') }); // the collapsed rows: id, description, meta line, EDIT
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-logists.png') }).then(() => took.add('squad-logists')); // the collapsed rows: id, description, meta line, EDIT
   const pop = editDlg(page).locator('.se-pop');
   await editDlg(page).locator('.se-item', { hasText: 'browser' }).getByRole('button', { name: 'EDIT' }).click(); // the row expands in place
   await expect(editDlg(page).locator('.se-form').getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Scope / Mode / Tools row
@@ -142,14 +176,29 @@ test('squad edit dialog @docs', async ({ page }) => {
   await expect(pop).toBeVisible();
   await expect(pop.getByLabel('playwright')).toBeChecked();
   await page.mouse.move(1, 1);
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-logist-tools-open.png') });
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-logist-tools-open.png') }).then(() => took.add('squad-logist-tools-open'));
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squad-template-pop.png and squad-tools-tab.png: raw dialog states of the Logists template picker and the
+// Tools tab, no docs prose references them (the docs family owns the docs images now).
+test('squad edit dialog: the template picker and the Tools tab (design states)', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  const pop = editDlg(page).locator('.se-pop');
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   await editDlg(page).getByRole('button', { name: 'ADD FROM TEMPLATE' }).click(); // the built-in template picker
   await expect(pop).toBeVisible();
   await expect(pop.locator('.se-pop-id')).toHaveText(['git-ops', 'counsel']);
   await page.mouse.move(1, 1);
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-template-pop.png') });
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-template-pop.png') }).then(() => took.add('squad-template-pop'));
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
   await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
@@ -159,14 +208,23 @@ test('squad edit dialog @docs', async ({ page }) => {
   await expect(editDlg(page).getByLabel('Server name')).toHaveValue('playwright');
   await expect(editDlg(page).getByLabel('Command')).toHaveValue('npx');
   await page.mouse.move(1, 1);
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-tools-tab.png') });
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-tools-tab.png') }).then(() => took.add('squad-tools-tab'));
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
   await expect(editDlg(page)).not.toBeVisible();
 });
 
-// squad-role-prompt*.png and squad-logist-prompt.png: the System prompt section of a role form (the base-hint
-// default, an edited prompt, the char counter near its limit and red at it) and of a logist form.
-test('squad prompt sections @docs', async ({ page }) => {
+// squad-role-prompt.png: the System prompt section of the coder role form with a real working prompt
+// (the base-hint default is proved first, then replaced by squad guidance) and its counter.
+const CODER_PROMPT = [
+  'You are the coder of a release engineering squad.',
+  'Read the ticket and its linked context before you touch any code.',
+  'Work only inside the worktree Jarvis gives you; never edit files outside it.',
+  'Keep every change small: one concern per change, with a test that fails without it.',
+  'Run the local checks before you report, and paste the command with its result.',
+  'When a task needs a decision you cannot make, stop and ask the arbiter one clear question.',
+  'Finish with a short report: what changed, why, and what you verified.',
+].join('\n');
+test('squad-role-prompt.png: the role System prompt with real guidance and its counter @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await ensureNight(page);
   await page.setViewportSize({ width: 1280, height: 1200 });
@@ -177,22 +235,80 @@ test('squad prompt sections @docs', async ({ page }) => {
   await editDlg(page).locator('.se-item', { hasText: 'coder' }).getByRole('button', { name: 'EDIT' }).click();
   const sec = editDlg(page).locator('.se-form .se-prompt');
   await expect(sec.getByLabel('System prompt')).toHaveValue('Your role kind is coder: you write and edit code.'); // the base-hint default
+  await sec.getByLabel('System prompt').fill(CODER_PROMPT); // a real prompt replaces the one-line default
+  await expect(sec.locator('.se-count')).toHaveText(`${CODER_PROMPT.length} / 4000`);
+  await expect(sec.getByRole('button', { name: 'Reset to default' })).toBeVisible(); // the text differs from the default
+  await sec.getByLabel('System prompt').evaluate((t) => {
+    t.scrollTop = 0; // fill() parks the cursor at the end and scrolls the tail up: back to the top, so the shot holds the prompt's first line whole
+    t.style.height = `${Math.ceil(t.scrollHeight) + 6}px`; // the frame grows with the form (the squad-edit stretch): the seventh line is never half-cut at the box edge
+  });
+  await expect.poll(() => sec.getByLabel('System prompt').evaluate((t) => t.scrollHeight <= t.clientHeight)).toBe(true); // every prompt line is inside the box
   await page.mouse.move(1, 1);
-  await sec.screenshot({ path: join(dir!, 'squad-role-prompt.png') });
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt.png') }).then(() => took.add('squad-role-prompt'));
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // the filled prompt is a draft: the guard asks
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squad-roles.png: the Roles tab of a squad that shows the whole register - the stock roles on the login and
+// a custom one on a gateway connection - with one role expanded: the Id/Label/Base grid, the
+// Connection/Model/Effort selects and the effort-map suffix line.
+test('squad-roles.png: the Roles tab, five roles, the custom one on the gateway expanded @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  writeConnections([MIG_GW]); // the list shot's Migration crew, its gateway and its custom role
+  await makeSquad(page, MIGRATION);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Migration crew').getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  const rolesHead = g.locator('.se-lhead', { hasText: 'Roles' });
+  await expect(rolesHead.locator('.se-lcount')).toHaveText('5 roles');
+  await expect(rolesHead.getByRole('button', { name: 'ADD ROLE' })).toBeVisible();
+  await expect(g.locator('.se-sum')).toHaveCount(5);
+  await expect(g.locator('.se-sum', { hasText: 'searcher' })).toContainText('Anthropic login, haiku, effort low, base searcher');
+  await expect(g.locator('.se-sum', { hasText: 'migration-coder' })).toContainText('Team gateway, qwen2.5-72b'); // the custom role names its connection
+  await g.locator('.se-item', { hasText: 'migration-coder' }).getByRole('button', { name: 'EDIT' }).click();
+  await expect(g.getByLabel('Role id')).toHaveValue('migration-coder'); // the Id / Label / Base grid
+  await expect(g.getByLabel('Label')).toHaveValue('Migration coder');
+  await expect(g.getByLabel('Base')).toHaveValue('coder');
+  await expect(g.getByLabel('Connection')).toHaveValue('docs-gw'); // the Connection / Model / Effort row
+  await expect(g.getByLabel('Model')).toHaveValue('qwen2.5-72b');
+  await expect(g.locator('.se-effline')).toHaveText("medium sends 'high' to Team gateway"); // the effort-map suffix
+  await expect(g.getByLabel('Role description')).toHaveValue('Ports modules to the new API, on the team gateway.');
+  await page.mouse.move(1, 1);
+  await g.screenshot({ path: join(dir!, 'squad-roles.png') }).then(() => took.add('squad-roles'));
+  await g.getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
+  await expect(g).not.toBeVisible();
+});
+
+// squad-role-prompt-edit/count/max.png and squad-logist-prompt.png: raw prompt states (an edited prompt, the
+// counter amber near its limit and red at it, a logist prompt), no docs prose references them.
+test('squad prompt states (design states)', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'coder' }).getByRole('button', { name: 'EDIT' }).click();
+  const sec = editDlg(page).locator('.se-form .se-prompt');
   await sec.getByLabel('System prompt').fill('You write and edit code.\nHouse rules:\n- stay on the branch\n- no pushes');
   await expect(sec.locator('.se-count')).toHaveText('70 / 4000');
   await expect(sec.getByRole('button', { name: 'Reset to default' })).toBeVisible(); // differs from the default
   await page.mouse.move(1, 1);
-  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-edit.png') });
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-edit.png') }).then(() => took.add('squad-role-prompt-edit'));
   await sec.getByLabel('System prompt').fill('a'.repeat(3950));
   await expect(sec.locator('.se-count')).toHaveClass(/warn/); // amber near the limit
   await page.mouse.move(1, 1);
-  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-count.png') });
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-count.png') }).then(() => took.add('squad-role-prompt-count'));
   await sec.getByLabel('System prompt').fill('b'.repeat(4000)); // maxlength holds it at exactly 4000
   await expect(sec.locator('.se-count')).toHaveText('4000 / 4000');
   await expect(sec.locator('.se-count')).toHaveClass(/over/); // red at the limit
   await page.mouse.move(1, 1);
-  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-max.png') });
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-max.png') }).then(() => took.add('squad-role-prompt-max'));
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   await editDlg(page).locator('.se-item', { hasText: 'git-ops' }).getByRole('button', { name: 'EDIT' }).click();
   const lsec = editDlg(page).locator('.se-form .se-prompt');
@@ -200,7 +316,7 @@ test('squad prompt sections @docs', async ({ page }) => {
   await lsec.getByLabel('System prompt').fill('You run git for this workspace.\nAsk before any destructive command.');
   await expect(lsec.locator('.se-count')).toHaveText('67 / 8000');
   await page.mouse.move(1, 1);
-  await lsec.screenshot({ path: join(dir!, 'squad-logist-prompt.png') });
+  await lsec.screenshot({ path: join(dir!, 'squad-logist-prompt.png') }).then(() => took.add('squad-logist-prompt'));
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
   await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
   await expect(editDlg(page)).not.toBeVisible();
@@ -212,7 +328,7 @@ test('squad prompt sections @docs', async ({ page }) => {
 const shot = async (page: Page, name: string, loc?: Locator) => {
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
-  await (loc ?? page).screenshot({ path: join(dir!, `${name}.png`) });
+  await (loc ?? page).screenshot({ path: join(dir!, `${name}.png`) }).then(() => took.add(name));
 };
 
 // The effortMap-carrying gateway of the states-shots pattern: the effort surfaces need a mapped connection.
@@ -405,10 +521,12 @@ const SHOTS = [
   'squads-effort-popover', 'squads-effort-popover-above', 'squads-save-error-card', 'squads-add-prefill',
   'squads-role-long-id', 'squads-catalog-long-args', 'squads-edit-900', 'squads-effective-efforts',
 ];
+const took = new Set<string>(); // what this run's tests actually shot: a grep run checks only these
 test.afterAll(() => {
   if (!dir) return;
+  const names = took.size ? [...took] : SHOTS; // a grep run checks only the pngs its tests took
   const map: Record<string, string> = {};
-  for (const s of SHOTS) {
+  for (const s of names) {
     const f = join(dir, `${s}.png`);
     if (!existsSync(f)) continue; // npm run shots greps @docs: the full-UI states never ran, their pngs are not there to stat
     const size = statSync(f).size; // a missing png fails the run here

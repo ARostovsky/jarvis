@@ -33,7 +33,7 @@ const settled = (page: import('@playwright/test').Page) => expect.poll(() => pag
   requestAnimationFrame(() => requestAnimationFrame(() => resolve(now === read())));
 })), { timeout: 15_000 }).toBe(true);
 
-test('hero.png: Jarvis in the middle, two agents around it, the chat on the right @docs', async ({ page }) => {
+test('hero.png: Jarvis in the middle, two agents around it, the chat on the right', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const name = uniq('shothero'), ws = await createWs(page, name, { project: gitRepo() });
   await open(page, name);
@@ -51,7 +51,7 @@ test('hero.png: Jarvis in the middle, two agents around it, the chat on the righ
   await page.screenshot({ path: join(dir!, 'hero.png') });
 });
 
-test('agent.png: an agent log with its task, messages to its helper, a board note and the cost @docs', async ({ page }) => {
+test('agent.png: an agent log with its task, messages to its helper, a board note and the cost', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const name = uniq('shotagent'), ws = await createWs(page, name, { project: gitRepo() });
   await open(page, name);
@@ -75,7 +75,7 @@ test('agent.png: an agent log with its task, messages to its helper, a board not
   await page.screenshot({ path: join(dir!, 'agent.png') });
 });
 
-test('menu.png: the right-click menu on an agent node @docs', async ({ page }) => {
+test('menu.png: the right-click menu on an agent node', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const name = uniq('shotmenu'), ws = await createWs(page, name, { project: gitRepo() });
   await open(page, name);

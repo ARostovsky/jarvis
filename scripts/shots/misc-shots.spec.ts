@@ -1,20 +1,38 @@
 // Screenshots of four smaller UI areas for a human to look at (and the docs images): the New workspace
 // dialog, the gear menu, the status bar and the Workspace setup dialog. Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, openSetup, post, say, uniq, fakeRunnerSource, fakeMetricCollector } from '../../e2e/helpers.ts';
+import { test, expect, createWs, open, openSetup, post, patch, tmp, uniq, callTool, say, fakeRunnerSource, fakeMetricCollector, DATA } from '../../e2e/helpers.ts';
+import { CONFIG_HOME, DATA_HOME } from '../../playwright.config.ts';
+import { DOCS_GATEWAY, seedDocsGateway, draftFolder, user, said, reported } from './docs/scene.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc');
+if (dir) seedDocsGateway(DATA_HOME, CONFIG_HOME, true); // the via line of status-bar.png and the squad summaries name the generic gateway, never the built-in login; the free class puts the arbiter on the gateway's qwen flagship, the one model family the connections shot lists
 
 // One server for the whole file: the second squad of the first test is what makes the pickers of the later shots show a choice.
 test.describe.configure({ mode: 'serial' });
-const SQUAD = 'Shots squad';
+// The squad the squad pictures know (squads-shots' Migration crew, the one the connections shot's Team
+// gateway is "Used by"): one story across the gallery, never a squad only this dialog has heard of.
+const SQUAD = 'Migration crew';
 
 test('new-workspace.png: the squad radio list of the New workspace dialog, the file default preselected @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
-  expect((await post(page, '/api/squads/create', { name: SQUAD, costCeilingUsd: 30, roles: [{ id: 'coder', description: 'Writes code.', model: 'sonnet' }] })).ok()).toBe(true);
+  expect((await post(page, '/api/squads/create', {
+    name: SQUAD, costCeilingUsd: 40,
+    arbiter: { model: 'qwen3-max', effort: 'high', connection: DOCS_GATEWAY.id },
+    roles: [ // the whole crew on the team gateway, the free class of this server: one story with the $0.000 chats
+      { id: 'searcher', description: 'Lookups and quick checks.', model: 'qwen-flash', effort: 'low', base: 'searcher', connection: DOCS_GATEWAY.id },
+      { id: 'coder', description: 'Writes and edits code.', model: 'qwen3-max', effort: 'medium', base: 'coder', connection: DOCS_GATEWAY.id },
+      { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'qwen3-max', effort: 'high', base: 'reviewer', connection: DOCS_GATEWAY.id },
+      { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'qwen3-max', effort: 'high', base: 'planner', connection: DOCS_GATEWAY.id },
+      { id: 'migration-coder', label: 'Migration coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen3-max', connection: DOCS_GATEWAY.id, effort: 'medium', base: 'coder' },
+    ],
+    logists: [
+      { id: 'git-ops', description: 'Git housekeeping for the migration branches.', model: 'qwen3-max', connection: DOCS_GATEWAY.id, effort: 'low', scope: 'workspace' },
+    ],
+  })).ok()).toBe(true);
   await page.goto('/');
   await page.locator('#tabs button', { hasText: '+' }).click();
   const dlg = page.locator('#newws');
@@ -24,7 +42,7 @@ test('new-workspace.png: the squad radio list of the New workspace dialog, the f
   await expect(rows.first()).toContainText('Default squad');
   await expect(rows.first().locator('input[type="radio"]')).toBeChecked(); // the file default is preselected
   await expect(rows.nth(1)).toContainText(SQUAD);
-  await expect(rows.nth(1).locator('.sp-sub')).toContainText('Ceiling $30. 1 role on Anthropic login. Arbiter: sonnet.');
+  await expect(rows.nth(1).locator('.sp-sub')).toContainText('Ceiling $40. 5 roles and 1 logist on Team gateway. Arbiter: Qwen3 Max.'); // the arbiter names a model of the gateway it runs on
   // N1: the radio renders as a small circle, not a stretched field
   expect((await rows.first().locator('input[type="radio"]').boundingBox())!.width).toBeLessThan(30);
   // N3: the footer buttons fit inside the dialog
@@ -45,9 +63,81 @@ test('gear-menu.png: the Settings gear menu with its entries @docs', async ({ pa
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Archived workspaces…', 'Runners…', 'Metric collectors…', 'Connections…', 'Squads…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  for (const item of ['Archived workspaces…', 'Runners…', 'Metric collectors…', 'Connections…', 'Squads…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible(); // the five entries: memory promotes moved to the Questions dialog
   await menu.screenshot({ path: join(dir!, 'gear-menu.png') });
   await page.keyboard.press('Escape');
+});
+
+// gear-menu-pending.png: the same gear while proposals wait. One runner source and one metric collector
+// offered from a notes workspace put two approval cards in the chat, and the gear answers with its amber
+// dot and the count in the tooltip ("Settings, 2 proposals waiting for approval"). The chat tells the
+// scene the way a person lived it - the request, the answer - never the raw tool lines of the offers, so
+// the story is rewritten into the log around the kept proposal events. The capture is the whole desk
+// with the menu open: the dot on the gear, the menu under it and the two waiting cards in the chat,
+// because the dot alone is a 7 px mark a tight crop would render meaningless.
+test('gear-menu-pending.png: the amber dot on the Settings gear while two proposals wait, the count in the tooltip @docs', async ({ page }) => {
+  const name = 'Approvals desk', notes = tmp('notes'), ws = await createWs(page, name, { notes });
+  // the two offers as hand-written drafts: the cards and their file viewers read like real offers, with
+  // plausible manifests and programs, none of the e2e fixture vocabulary
+  const bots = { name: 'release-bots', dir: draftFolder('release-bots', {
+    'manifest.json': JSON.stringify({ schema: 1, name: 'release-bots', label: 'Release bots', description: 'Release pipeline runs: queued, running or failed, with the failing step, refreshed every minute.', mode: 'oneshot', command: ['node', 'poll.js'], args: ['{id}'], pollS: 60, timeoutS: 30 }, null, 2) + '\n',
+    'poll.js': '// Polls one release run of the pipeline service and prints its row: state, the current step and\n// the elapsed time. The run id arrives as the first argument, the way the runner queue passes it.\nasync function main() {\n  const [id] = process.argv.slice(2);\n  const r = await fetch(`${process.env.RELEASE_API ?? \'http://release.internal\'}/api/runs/${id}`);\n  if (!r.ok) { console.error(\'release service refused the poll\'); process.exit(1); }\n  const run = await r.json();\n  console.log(`${run.state} ${run.step} ${run.elapsed}s`);\n}\nmain();\n',
+  }) };
+  const depth = { name: 'queue-depth', dir: draftFolder('queue-depth', {
+    'manifest.json': JSON.stringify({ schema: 1, name: 'queue-depth', label: 'Pending tasks', description: 'Waiting, running and done counts of the release queue, one sample per poll.', command: ['node', 'sample.js'], pollS: 15, timeoutS: 30 }, null, 2) + '\n',
+    'sample.js': '// Reads the release queue counters once per poll and prints them as metric rows: waiting,\n// running and done today. A refused read exits 1, so the panel names the failed poll.\nimport { readFileSync } from \'node:fs\';\nconst q = JSON.parse(readFileSync(\'/var/lib/release/queue.json\', \'utf8\'));\nconsole.log(JSON.stringify({ schema: 1, metrics: [\n  { id: \'waiting\', label: \'Waiting\', value: q.waiting },\n  { id: \'running\', label: \'Running\', value: q.running },\n  { id: \'done\', label: \'Done today\', value: q.done },\n] }));\n',
+  }) };
+  await callTool(page, ws, 'propose_runner_source', { name: bots.name, dir: bots.dir, report: 'runner-check OK: reads one run id, prints one row' });
+  await callTool(page, ws, 'propose_metric_collector', { name: depth.name, dir: depth.dir, report: 'metric-collector-check OK: 3 rows, no warnings' });
+  // The offers went through the arbiter\'s tool calls, and the chat would show every raw line of them.
+  // The log is the source of truth: the scene is rewritten the way it reads when a person asks - the
+  // request, the answer, the two proposals waiting - while the proposal events stay word for word.
+  await expect.poll(async () => (await post(page, '/api/workspaces/archive', { ws })).ok(), { timeout: 30_000 }).toBe(true);
+  const log = join(DATA, 'archive', ws, 'events.jsonl');
+  const kept = readFileSync(log, 'utf8').split('\n').filter(Boolean).filter((l) => !['routed', 'tool', 'text', 'result'].includes(JSON.parse(l).type));
+  const chat = [user('Please add the release bots runner and the queue depth collector, both drafts are ready.'), said('arbiter', 'Both are up for approval: the Release bots runner and the Pending tasks collector, with their checks green. They wait for your word.'), reported('arbiter', '', 0)];
+  writeFileSync(log, [...kept, ...chat.map((e, i) => JSON.stringify({ at: Date.now() - (chat.length - i) * 1500, ...e }))].join('\n') + '\n');
+  await post(page, '/api/workspaces/restore', { id: ws });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/');
+  // the only workspace of this server opens itself: with the two cards over the corner of the tab row
+  // the tab itself is under them, so the shot takes the state the boot replay builds, no tab click
+  await expect(page.locator('#tabs button.active .tn')).toHaveText(name);
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  // the snapshot replays the proposals, so the two cards rebuild above the chat
+  const cards = page.locator('#asks [data-runner-source], #asks [data-metric-collector]');
+  await expect(cards).toHaveCount(2, { timeout: 30_000 }); // both cards above the chat, the subject of the dot
+  await expect(page.locator('#log')).toContainText('Both are up for approval'); // the chat tells the scene, not the raw tool lines
+  for (const bad of ['mcp__jarvis__', '/tmp', 'FAKE_', 'e2e']) await expect(page.locator('#log')).not.toContainText(bad); // no raw tool names, no scratch paths, no fixture vocabulary
+  for (let i = 0; i < 2; i++) {
+    await expect(cards.nth(i).getByRole('button', { name: 'Approve' })).toBeEnabled(); // the draft\'s files are on screen, so the card is fully built
+    for (const bad of ['/tmp', 'FAKE_', 'e2e', 'fake.']) await expect(cards.nth(i)).not.toContainText(bad); // the cards read like real offers too
+  }
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const gear = page.locator('#gear'); // the metrics panel's own settings gear answers the same role name now
+  await expect(gear).toHaveAttribute('title', 'Settings, 2 proposals waiting for approval'); // the count in the tooltip
+  await expect(page.locator('#gear')).toHaveClass(/pending/); // the dot is its own class, so the capture keeps it
+  await gear.click();
+  const menu = page.locator('#menu');
+  await expect(menu).toHaveClass(/open/);
+  await expect(menu.getByRole('menuitem')).toHaveCount(5); // the open menu stays part of the shot: five entries, memory promotes sit in the Questions dialog
+  // every subject inside the frame: the gear with its dot, the menu under it, the first card whole.
+  // The asks column is bottom-anchored with its own scroll and two tall offers never fit one screen:
+  // the second card shows its head (its own name and label), its tail sits in the column's scroll.
+  const inView = async (loc: any) => { const b = (await loc.boundingBox())!; expect(b.y).toBeGreaterThanOrEqual(0); expect(b.y + b.height).toBeLessThanOrEqual(900); };
+  await inView(gear); await inView(menu); await inView(cards.nth(0));
+  const second = (await cards.nth(1).boundingBox())!;
+  expect(second.y).toBeGreaterThan(0); expect(second.y).toBeLessThan(900); // the head of the second card is on screen
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: join(dir!, 'gear-menu-pending.png') });
+  await page.keyboard.press('Escape');
+  // the two offers are this scene's props, not a decision to keep: reject both and archive, so nothing stays installed
+  const rp = (await (await page.request.get('/api/runner-sources')).json()).proposals.find((p: any) => p.name === bots.name);
+  expect((await post(page, '/api/runner-sources/reject', { name: bots.name, hash: rp.hash, reason: 'the bots land with the next release' })).ok()).toBe(true);
+  const cp = (await (await page.request.get('/api/metric-collectors')).json()).proposals.find((p: any) => p.name === depth.name);
+  expect((await post(page, '/api/metric-collectors/reject', { name: depth.name, hash: cp.hash, reason: 'the queue rows land with the next release' })).ok()).toBe(true);
+  await post(page, '/api/stopall', { ws }); // the arbiter is still in its turn after the two offers; the archive refuses while it works
+  await expect.poll(async () => (await post(page, '/api/workspaces/archive', { ws })).ok(), { timeout: 30_000 }).toBe(true);
 });
 
 // The status strip is small and flat, so at the file's 2x scale its png lands under 10 KB: shoot it at 4x.
@@ -57,7 +147,7 @@ test.describe(() => {
   const name = uniq('shotstatus');
   await createWs(page, name);
   await open(page, name);
-  await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
+  await expect(page.locator('#via')).toHaveText('via Default squad (Team gateway)');
   const dot = page.locator('#health');
   await expect(dot).toBeVisible();
   await dot.click(); // the probe run paints the dot green, like a workspace that just worked
@@ -87,28 +177,51 @@ test('approve.png: the Questions dialog on a permission ask, ALLOW and DENY in t
   await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
-test('workspace-setup.png: the Workspace setup dialog with its tabs, no Cost ceiling tab @docs', async ({ page }) => {
-  // the Runners and Metric collectors tabs show only when the server has one approved of each
-  const src = fakeRunnerSource(); await src.approve(page);
-  const col = fakeMetricCollector(); await col.approve(page);
-  const name = uniq('shotsetup');
+test('workspace-setup.png: the Panel metrics tab, two curated collectors, search and shown counts @docs', async ({ page }) => {
+  // the Runners and Metric collectors tabs show only when the server has one approved of each; the
+  // collectors carry human labels, so no generated id reads in the shot
+  const src = fakeRunnerSource({}, undefined, 'ci-runs'); await src.approve(page);
+  const flow = fakeMetricCollector({ label: 'Main cluster' }, undefined, 'main-cluster'); await flow.approve(page);
+  const load = fakeMetricCollector({ label: 'LLM pool' }, undefined, 'llm-pool'); await load.approve(page);
+  flow.set([
+    { id: 'queue_depth', label: 'Pending tasks', value: 3 },
+    { id: 'p95_latency', label: 'p95 latency', unit: 'ms', value: 412 },
+    { id: 'error_rate', label: 'Error rate', unit: '%', value: 0.4 },
+    { id: 'pod_restarts', label: 'Pod restarts', value: 2 },
+    { id: 'node_saturation', label: 'Node saturation', unit: '%', value: 71 },
+  ]);
+  load.set([
+    { id: 'throughput', label: 'Throughput', unit: 'req/s', value: 121 },
+    { id: 'uptime', label: 'Uptime', unit: '%', value: 99.98 },
+    { id: 'cache_hit', label: 'Cache hit rate', unit: '%', value: 94.2 },
+    { id: 'active_sessions', label: 'Active sessions', value: 48 },
+    { id: 'tokens_per_min', label: 'Tokens per minute', unit: 'k', value: 18.4 },
+  ]);
+  const name = 'Release ops';
   const ws = await createWs(page, name);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [flow.name, load.name] })).ok()).toBe(true);
   await open(page, name);
-  // W1: the default viewport cuts the Mode/Timeout/Restart/Can cancel row at the bottom of the detail
-  // pane; a taller viewport grows the dialog (its height caps at 860px) so the whole row shows
   await page.setViewportSize({ width: 1280, height: 1000 });
-  await openSetup(page, ws);
+  await openSetup(page, ws, 'metrics');
   const dlg = page.locator('#wsSetup');
   await expect(dlg).toBeVisible();
   const tabs = dlg.locator('.ws-tabs .dtab');
   await expect(tabs).toHaveCount(3);
   for (const [i, label] of ['Runners', 'Metric collectors', 'Panel metrics'].entries()) await expect(tabs.nth(i)).toHaveText(label);
   await expect(dlg.getByText('Cost ceiling')).toHaveCount(0); // the tab is gone with the workspace ceiling
-  const detail = dlg.locator('.md-detail').first(); // the Runners pane; the Metric collectors one is display:none next to it
-  const cell = detail.locator('.se-row', { hasText: 'Can cancel' });
+  const top = dlg.locator('.mt-top');
+  await expect(top.locator('.mt-search')).toBeVisible(); // the Find a metric search
+  await expect(top.locator('.mt-graphs')).toBeVisible(); // the graphs-by-default switch
+  for (const b of ['Show all', 'Reset defaults', 'Reset order']) await expect(top.getByRole('button', { name: b })).toBeVisible();
+  const rows = dlg.locator('.mt-crow');
+  await expect(rows).toHaveCount(2); // the left pane: one row per enabled collector, in panel order
+  await expect(rows.first().locator('.mt-cname')).toHaveText('LLM pool'); // the labels read, not the folder ids (panel order: alphabetical)
+  await expect(rows.nth(1).locator('.mt-cname')).toHaveText('Main cluster');
+  const first = rows.first();
+  await expect(first.locator('.mt-grip')).toBeVisible(); // the drag handle of the panel order
+  await expect(first.locator('.mt-csub')).toHaveText('5 of 5 shown'); // the shown count of an untouched collector
+  const cell = dlg.locator('.mt-rpane .mt-mrow').first(); // the right pane: the metrics of the selected collector
   await expect(cell).toBeVisible();
-  const pane = (await detail.boundingBox())!;
-  const row = (await cell.boundingBox())!; // the whole Facts row sits inside the detail pane, nothing cut
-  expect(row.y + row.height).toBeLessThanOrEqual(pane.y + pane.height + 1);
+  await page.mouse.move(1, 1);
   await dlg.screenshot({ path: join(dir!, 'workspace-setup.png') });
 });

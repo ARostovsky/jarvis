@@ -2,23 +2,26 @@
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:connections
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, writeConnections, type Page } from '../../e2e/helpers.ts';
+import { test, expect, post, writeConnections, type Page } from '../../e2e/helpers.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:connections');
 
-// The seeded gateway: three models that show what a row carries (vision flag, context window, prices,
-// reset percents, a display label on the first row), plus a non-default effortMap.
+// The seeded gateway: three models that show what a row carries (vision flag, context window, prices incl.
+// the cache read, reset percents, a display label on the first row), plus a non-default effortMap. One name
+// across every docs shot ('Team gateway', the squads shots name it too) and a squad that uses it, so the
+// row never says 'Not used by any squad'; every model carries its full pricing, so no 'optional' placeholder
+// peeks out of a price field.
 const GATEWAY = {
   id: 'company-gw',
-  name: 'Company gateway',
+  name: 'Team gateway',
   baseUrl: 'https://llm.example.com',
   apiKey: 'sk-shots-0123456789abcdef',
   harness: 'claude-code',
   models: [
-    { id: 'qwen3-max', label: 'Qwen3 Max', capabilities: { vision: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2 } },
-    { id: 'qwen-flash', capabilities: { vision: false }, contextWindow: 128000, reset: { softPercent: 30, hardPercent: 60 }, pricing: { inputUsdPerMtok: 0.15, outputUsdPerMtok: 0.8 } },
-    { id: 'legacy-4', capabilities: { vision: false }, contextWindow: 1000000, pricing: { inputUsdPerMtok: 1, outputUsdPerMtok: 3 } },
+    { id: 'qwen3-max', label: 'Qwen3 Max', capabilities: { vision: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2, cacheReadUsdPerMtok: 0.06 } },
+    { id: 'qwen-flash', capabilities: { vision: false }, contextWindow: 128000, reset: { softPercent: 30, hardPercent: 60 }, pricing: { inputUsdPerMtok: 0.15, outputUsdPerMtok: 0.8, cacheReadUsdPerMtok: 0.015 } },
+    { id: 'qwen2.5-72b', label: 'Qwen2.5 72B', capabilities: { vision: false }, contextWindow: 128000, pricing: { inputUsdPerMtok: 1, outputUsdPerMtok: 3, cacheReadUsdPerMtok: 0.1 } },
   ],
   effortMap: { low: 'low', medium: 'high', high: 'max' },
 };
@@ -45,6 +48,8 @@ const fits = async (page: Page) => {
 test('connections dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   writeConnections([GATEWAY]);
+  // the squad of the squads shots: the gateway is in use, its row says so
+  expect((await post(page, '/api/squads/create', { name: 'Migration crew', costCeilingUsd: 40, roles: [{ id: 'migration-coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen2.5-72b', connection: 'company-gw' }] })).ok()).toBe(true);
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -52,11 +57,12 @@ test('connections dialog @docs', async ({ page }) => {
   // the dialog opened with the built-in login row and the rich gateway row beside it
   await expect(dlg(page)).toBeVisible();
   await expect(dlg(page).locator('.cd-row.login .cd-name')).toHaveText('Anthropic login');
-  const row = dlg(page).locator('.cd-row', { hasText: 'Company gateway' });
+  const row = dlg(page).locator('.cd-row', { hasText: 'Team gateway' });
   await expect(row).toContainText('3 models, Claude Code');
+  await expect(row).toContainText('Used by Migration crew');
   await row.click();
   // the form of the picked connection: the four sections, the read-only harness, the one TEST CONNECTION button
-  await expect(dlg(page).getByLabel('Name')).toHaveValue('Company gateway');
+  await expect(dlg(page).getByLabel('Name')).toHaveValue('Team gateway');
   await expect(dlg(page).locator('.cf-model')).toHaveCount(3);
   // the Label column: the first row's display label is set, the others fall back to their ids
   await expect(dlg(page).locator('.cf-model').first().getByLabel('Display label')).toHaveValue('Qwen3 Max');

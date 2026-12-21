@@ -112,6 +112,8 @@ A **check** shows live values of a runner source next to each item, as columns o
 - `checks.<check>.source` names an approved runner source. `id` is the id template (`{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}`), `every` paces the poll, `steps` limits where it is active, `columns` (1 to 8) names the shown fields.
 - A check only displays: it never moves an item and never tells the arbiter.
 
+![A rollout pipeline with one check: Pods running, Pods pending and Region beside the items](screenshots/pipeline-checks.png)
+
 ## Steps without the arbiter
 
 A step with `arbiter: false` (its own flag, or the pipeline's) never waits for a `pipeline_advance` call: on a clean `verified` report the server makes the move itself, so the arbiter spends no turn on the mechanical case. This is what makes per-trial pipelines cheap: launch, wait and collect of a clean item cost zero arbiter turns. It happens only when all of this holds, else the arbiter gets the report:
@@ -195,6 +197,8 @@ The budget counts the spend of step agents and intake agents, not the arbiter. E
 - **Resume** starts items again.
 - A step with `agent.serial: true` works its items one at a time, first in first out, at most one agent at work. An escalated item at a serial step blocks the line until you resolve it. Recommended: `serial: true` with `max_attempts: 1` and `on.partial`/`on.failed` unset or `escalate`, so a failure stops the queue instead of looping.
 
+  ![A serial review step: one ticket in review, five in line](screenshots/pipeline-queue.png)
+
 ## Spec reload
 
 - The spec is a snapshot taken at start, but you never reload by hand: while a pipeline runs or is paused, the server hashes its spec file (and a list source's items file) every few seconds and applies a change at once, logged as `pipeline_reloaded` with `reason: auto`.
@@ -209,6 +213,8 @@ The budget counts the spend of step agents and intake agents, not the arbiter. E
 - The stepper sets it from 1 to `limits.maxPool`. A bigger pool starts items at once; a smaller one stops nothing (running agents finish, nothing new starts until fewer items than the pool are in flight).
 - The value is stored as an event, so it survives a restart and a reload.
 - A spec without a `pool` starts with `defaults.pool` of the config.
+
+![The pool line of an autoscaled pipeline: the state chip, Pool: auto, the stepper, the pressed Auto toggle, the limits text](screenshots/pipeline-autoscale.png)
 
 A spec section `pool_autoscale` lets metric collectors scale the pool:
 
@@ -282,15 +288,24 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 
 ### Pipeline panel
 
+![A pipeline panel: a needs-you row first, the review line behind it, CI check columns on every row](screenshots/pipeline-panel.png)
+
 - Each pipeline is a collapsible section titled with its id, beside Jobs.
 - The summary is count chips: `N needs you` first, then `N running`, `N queued`, `N done` and `paused`; a part with 0 is left out. Every further chip (`N skipped`, `N total`, `goal N`) also renders, and whatever the head row cannot fit by measured width folds into one `+N` chip, with the tooltip holding the full text.
 - There is no pool chip: the stepper at the right edge shows the effective number.
 - Controls: Pause/Resume, the pool stepper, the amber `Auto` button while a manual value suspends autoscale, and a `Pipelines` button that opens the Pipelines dialog at this pipeline. The header itself folds the section like every panel.
+- While autoscale owns the pool the stepper carries the cyan `AUTO` tag beside it; a manual value takes the tag away and puts the amber `Auto` button in its place.
 - The queue and the finished items live in the dialog, not the panel; the panel zone draws only the in-flight rows.
 - A paused pipeline dims the progress bars of its in-progress items.
 - An escalated item keeps its step name in the Step column and shows its reason on the second line of the Title cell. A `Decide` button in its row opens the escalation dialog when its own route is `user` or `both` (`escalate.rules` may route single items differently from `escalate.to`).
 
+![A pipeline panel of an autoscaled pool: the cyan AUTO tag beside the stepper](screenshots/pipeline-autoscale-panel.png)
+
+![The same pool after a manual change: the stepper turns amber with the Auto button](screenshots/pipeline-autoscale-manual.png)
+
 ### Pipelines dialog
+
+![The Pipelines dialog: the rail with the running pipeline, its amber chip and the catalog, the Needs you block with its five answers, the queue](screenshots/pipelines-dialog.png)
 
 - Opened by the `Pipelines` button of a pipeline panel. A master-detail: the list holds the running pipelines (state chip, an amber "N need you" chip) and, under "Start a pipeline", the spec catalog as plain rows (name, chip, a one-line reason or description).
 - An invalid spec sorts after the valid ones: grey, chip "Invalid", a one-line reason that names the file only.
@@ -311,22 +326,30 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
   - Skipped and Done: each collapsed, the finished rows grouped by state, never merged. The panel payload carries the full finished list, so every section shows all of its rows, no truncation.
 - The five answers of an escalated item are one row of equal buttons with hover tooltips instead of printed hints: Retry, Skip, Move to a step (an inline picker; Cancel or a scoped Escape restores the answers), Mark done (asks for a note), Rerun.
 
+![The RUNS tab with its Skipped and Done sections unfolded under the running rows](screenshots/pipelines-runs-finished.png)
+
 ### MANAGE tab
 
 - The pool line ("Pool: auto" or "Pool: manual") with the stepper, which is the single carrier of the pool number, the Auto toggle of a spec with `pool_autoscale` (pressed while autoscale owns the pool) and the limits text. The pool line holds no state button; Pause/Resume lives in the head band.
 - A spec with `pool_autoscale` also shows the "Pool autoscale" section in the Metric collectors Settings formation: the title and its caption ("Workspace overrides of the spec's pool_autoscale values; a shrink steps the pool down, 0 holds it.") in a left column, one label-left field row right.
   - `every` is the 84 px seconds box with the muted unit "s" inside and the preset chips 60 / 120 / 300 / 900; min and max are the same box without unit or chips; on shrink ("shrink the pool by N") and on grow ("raise the pool by N") are compact steppers.
-  - All commit at once; a bad value is refused with the bound named and nothing is sent.
+  - Nothing leaves the page as you type: every edit stages into one batch, and the footer answers with "N fields staged". A bad value is refused with the bound named and nothing is staged.
   - A row whose value differs from the spec keeps an amber tint and its hint names the spec value. There is no hold row; the caption carries the rule.
 - Below it the metric targets: the effective list as compact rows (collector, action row id, a live value chip, a remove x) in their own box, then "+ Add target" as its own quiet row below the box. It unfolds the installed collectors of this workspace, each expanding to its live rows (id, label, value, state).
   - A collector this workspace does not show is not offered; a row that is already a target is not; a target whose collector prints no matching row says so loudly.
-- The overrides footer counts the overridden fields and its Revert clears the whole entry.
+- The overrides footer: "N fields staged" with **Confirm** (applies the whole batch, a staged pool number rides the pool route inside it) and **Revert** (drops the batch) while edits wait; with nothing staged it counts the overridden fields and its **Revert to spec** clears the whole stored entry.
+- A manual pool above the autoscale max shows the amber strip "Pool N sits above autoscale max M". What to do about it stays with you: the stepper, the Auto button, the next tick.
+
+![The MANAGE tab with a staged batch: the amber staged row, the footer's "1 field staged" with Confirm and Revert, the over-ceiling strip above](screenshots/pipeline-autoscale-staged.png)
+
 - A pipeline that has ended shows only "The pipeline has ended. Start it again from the list."
 
 ### SPEC tab
 
 - Read-only: one block per flow step in the order the spec walks from start (name, kind, every `on` target, the exhausted route, the checks), then the `pool_autoscale` config with the effective values.
 - Every field the workspace entry changes carries an "overridden" marker that names the spec value. No inputs anywhere on this tab.
+
+![The SPEC tab: the flow steps with a script step's exit-code routes, the autoscale config with its two overridden markers](screenshots/pipelines-spec-tab.png)
 
 ### Escalation dialog
 

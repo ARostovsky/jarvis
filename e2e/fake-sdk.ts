@@ -19,8 +19,8 @@
 //   usage <tokens>          the later assistant messages report this many input tokens; two more optional numbers
 //                            set output and cache-read tokens the same way (priced-cost tests)
 //   window <tokens>         the context window getContextUsage reports (default 200000)
-//   rmodel <id>              the assistant messages and the init line report this model id (default claude-fake),
-//                            e.g. a suffixed runtime id like claude-fake[1m]
+//   rmodel <id>              the assistant messages and the init line report this model id (default claude-fake, or
+//                            JARVIS_FAKE_SDK_MODEL), e.g. a suffixed runtime id like claude-fake[1m]
 //   trailing                a session_state_changed idle message follows this turn's result, as the CLI sends with state events on
 //   fold                    the sends that wait now run inside this turn: one result for several sends
 //   later <ms> <script>     a turn nobody sent starts after <ms> (the SDK runs one on a background task), so a result comes without a push; it opens
@@ -39,6 +39,9 @@
 // The message /compact (what the server sends for COMPACT) compacts instead: a compact_boundary, then an empty success result.
 // Context: each other turn adds 30k tokens. getContextUsage 'full' counts what the session holds now; 'summary' reports the last
 // response's usage, which after a compact is still the pre-compact size, as in the real SDK.
+// A session whose XDG_DATA_HOME holds fake-sdk-reply-<id> answers each turn whose script says nothing (a pushed
+// report, a plain user line) with the next block of that file, in order: blocks separated by a `---` line, each
+// `<input> [output] [cacheRead]` on its first line, the said text below.
 // Messages come in the real SDK's order: system init, then per tool an assistant tool_use, the tool runs, a user tool_result; then the result.
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -63,6 +66,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   // A plain string prompt (askQuick's one-shot probe) becomes the single message of an inbox, as the real SDK accepts it.
   const inbox = typeof prompt === 'string' ? (async function* () { yield { session_id, parent_tool_use_id: null, uuid: randomUUID(), type: 'user', message: { role: 'user', content: prompt } } as SDKUserMessage; })() : prompt;
   const totalFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-total-${session_id}`); // the real SDK keeps the total in the transcript
+  const modelFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-model-${session_id}`); // the docs shots name each seeded session's own model
+  const replyFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-reply-${session_id}`); // the docs shots give a session's silent turns (a routed report no script line can answer) their own reply and usage
   const cwd = options.cwd ?? process.cwd();
   // The real SDK rejects with this when its abortController fires (stop, archive).
   const aborted = new Promise<never>((_, reject) => {
@@ -82,7 +87,22 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   let woken = Promise.resolve();
   let n = 0;
   let windowSize = 200_000, tokens = 0, lastUsage = 0, usageTokens = 0, outputTokens = 0, cacheReadTokens = 0, costUsd = Number(existsSync(totalFile) ? readFileSync(totalFile, 'utf8') : 0);
-  let reportedModel = 'claude-fake'; // rmodel: the model id the fake reports, like the runtime id a real session sends
+  let reportedModel = (existsSync(modelFile) ? readFileSync(modelFile, 'utf8').trim() : '') || process.env.JARVIS_FAKE_SDK_MODEL || 'claude-fake'; // rmodel: the model id the fake reports, like the runtime id a real session sends; a per-session file (the docs shots' seeded sessions, each named for its scene's model class) wins over JARVIS_FAKE_SDK_MODEL, so no "fake" id ever lands in a screenshot
+  // The session's own answers to its silent turns, in order: blocks separated by a `---` line, each
+  // `<input> [output] [cacheRead]` on its first line and the said text below. A pushed report or a plain
+  // user line renders no command the loop can run, so without a queued block such a turn answers
+  // nothing and a priced connection bills it $0.000; with one it speaks and carries that usage, the
+  // way a real relay would. Every silent turn pops the next block.
+  const defaultReplies: { usage: [number, number, number]; text: string }[] = [];
+  if (existsSync(replyFile)) {
+    for (const raw of readFileSync(replyFile, 'utf-8').split(/^---$/m)) {
+      const block = raw.trim();
+      if (!block) continue;
+      const [head, ...body] = block.split('\n');
+      const [i, o = '0', c = '0'] = head.trim().split(/\s+/);
+      if (i) defaultReplies.push({ usage: [Number(i) || 0, Number(o) || 0, Number(c) || 0], text: body.join('\n').trim() });
+    }
+  }
   const base = { session_id, parent_tool_use_id: null };
   const assistant = (content: Assistant['content']): SDKAssistantMessage =>
     ({ ...base, uuid: randomUUID(), type: 'assistant', message: { id: `msg_fake_${++n}`, type: 'message', role: 'assistant', model: reportedModel, content, stop_reason: null, stop_sequence: null, container: null, context_management: null, diagnostics: null, stop_details: null, usage: { input_tokens: usageTokens, output_tokens: outputTokens, cache_read_input_tokens: cacheReadTokens } as Usage } });
@@ -204,7 +224,7 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
       } else if (cmd === 'window') {
         windowSize = Number(rest);
       } else if (cmd === 'rmodel') {
-        reportedModel = rest || 'claude-fake';
+        reportedModel = rest || process.env.JARVIS_FAKE_SDK_MODEL || 'claude-fake';
       } else if (cmd === 'cost') {
         costUsd = Number(rest);
         mkdirSync(dirname(totalFile), { recursive: true });
@@ -270,6 +290,11 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
           yield* say(`deny ${r?.message}`);
         }
       }
+    }
+    if (!texts.length && defaultReplies.length) { // the turn's script (a pushed report, a plain user line) said nothing: the session's next queued reply answers with its usage
+      const reply = defaultReplies.shift()!;
+      [usageTokens, outputTokens, cacheReadTokens] = reply.usage;
+      yield* say(reply.text);
     }
     lastUsage = tokens += 30_000;
     yield end(texts.join('\n'));

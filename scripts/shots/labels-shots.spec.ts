@@ -171,7 +171,7 @@ test('scene: one workspace with the checklist, jobs, metrics and a project', asy
   await MSRC.approve(page);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws: WS, metricCollectors: [MSRC.name] })).ok()).toBe(true);
   MSRC.set([
-    { id: 'queue', label: 'Queue depth', group: 'Throughput', value: 42, unit: 'jobs' },
+    { id: 'queue', label: 'Pending tasks', group: 'Throughput', value: 42, unit: 'jobs' },
     { id: 'lat', label: 'p95 latency', group: 'Throughput', value: 1.4, unit: 's' },
   ]);
   await metricsUiOn(page, WS, { groups: true });
@@ -249,7 +249,7 @@ test('labels-metrics-tiles-4: the tile captions, group heading and row labels of
   const card = page.locator('section.pn[data-panel="metrics"] .ms');
   await expect(card.locator('.ms-tag')).toBeVisible();
   await expect(card.locator('.grp')).toHaveText('Throughput');
-  await expect(card.locator('.mt .lb')).toHaveText(['Queue depth', 'p95 latency']);
+  await expect(card.locator('.mt .lb')).toHaveText(['Pending tasks', 'p95 latency']);
   await audit(page, 'labels-metrics-tiles-4', card, [
     { sel: '.ms-tag', tier: 'tag-11', size: '11px', weight: '500', color: '--muted', mono: true, h: 18, pad: '0px 8px' },
     { sel: '.grp', size: '12.5px', weight: '600', color: '--muted', mt: '12px', gap: '8px' },

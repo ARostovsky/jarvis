@@ -198,7 +198,7 @@ test('scene: a connection, an approved runner, an approved collector with a secr
   const manifest = JSON.parse(readFileSync(mf, 'utf8'));
   manifest.env.set.API_TOKEN = 'tok-connstyle-42';
   writeFileSync(mf, JSON.stringify(manifest));
-  col.set([{ id: 'depth', label: 'Queue depth', value: 12 }]);
+  col.set([{ id: 'depth', label: 'Pending tasks', value: 12 }]);
   await col.approve(page);
   ws = await createWs(page, 'connstyle');
   expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [runner.name] })).ok()).toBe(true);
