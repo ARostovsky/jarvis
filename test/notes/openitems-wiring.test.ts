@@ -115,7 +115,7 @@ test('restore from the archive shows the panel without a panel_removed', async (
   w.refreshOpenItems();
   const before = log(w.meta.id).length;
   assert.deepEqual((await archiveWorkspace(w.meta.id)).notes.result, 'moved');
-  restoreWorkspace(w.meta.id);
+  await restoreWorkspace(w.meta.id);
   const after = log(w.meta.id).slice(before);
   assert.ok(!after.some((e) => e.type === 'panel_removed'), 'no spurious removal');
   assert.ok(items(workspaces.get(w.meta.id))?.length);

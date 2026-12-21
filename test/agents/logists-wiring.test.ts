@@ -113,7 +113,7 @@ test('the idle TTL stops the session; a later send respawns: a fresh SDK session
   now += 61_000; // past the 1-minute TTL of the test squads file
   const stopped = logists.sweep();
   assert.deepEqual(stopped.map((e) => e.logistId), ['gitops']);
-  assert.equal(status(w.meta.id, 'gitops'), 'stopped');
+  await wait(() => status(w.meta.id, 'gitops') === 'stopped', 'the stopped logist shows stopped'); // the sweep's stop is async now
   assert.ok(existsSync(cwd), 'the worktree stays after the stop');
   assert.ok(!logists.byAgent('gitops')!.live, 'the entry is not live');
   tell(w, 'tool mcp__jarvis__send_to_agent {"id":"gitops","message":"say second"}');
@@ -208,6 +208,7 @@ test('a folded turn with the owner\'s own send and a foreign one reports to both
   const w1 = ws9('t11', 'logists foldmix owner');
   const w2 = ws9('t11', 'logists foldmix sender');
   tell(w1, 'tool mcp__jarvis__send_to_agent {"id":"foldb","message":"sleep 300\\nfold\\nsay owner word"}');
+  await wait(() => logists.byAgent('foldb', w1.meta.id)?.live === true, 'the owner logist is live'); // the spawn is async: without this the sender would spawn a session of its own
   tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"foldb","message":"say sender word"}'); // lands while the owner's turn sleeps
   await wait(() => texts(w1.meta.id, 'foldb').includes('sender word'), 'the folded turn ran both sends');
   const own = () => events(w1.meta.id).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'foldb' && e.text.includes('owner word'));
@@ -292,7 +293,7 @@ test('deleting a logist agent is refused with a pointer at stop_agent', async ()
   const w = ws9('t2', 'logists delete guard');
   tell(w, 'tool mcp__jarvis__send_to_agent {"id":"gitops","message":"say guarded"}');
   await wait(() => texts(w.meta.id, 'gitops').includes('guarded'), 'the logist said guarded');
-  assert.throws(() => w.deleteAgent('gitops'), /is a logist of squad t2, stop it with stop_agent/);
+  await assert.rejects(() => w.deleteAgent('gitops'), /is a logist of squad t2, stop it with stop_agent/);
   stopLogist('t2', 'gitops', w.meta.id);
 });
 
@@ -411,15 +412,15 @@ test('a logist dropped from the squads file releases its entry: deleteAgent work
   tell(w, 'tool mcp__jarvis__send_to_agent {"id":"switched","message":"say n3"}');
   await wait(() => texts(w.meta.id, 'switched').includes('n3'), 'the switched logist said n3');
   assert.ok(logists.byAgent('switched', w.meta.id)?.live, 'the entry is live');
-  assert.throws(() => w.deleteAgent('switched'), /is a logist of squad t8/); // the entry still claims the agent
+  await assert.rejects(() => w.deleteAgent('switched'), /is a logist of squad t8/); // the entry still claims the agent
   // The squads file without the t8 logist, as the Squads dialog would write it.
   writeSquadsFile(data, { mcpServers: { playwright: PW }, maxLiveLogists: 2, squads: SQUADS.map((s) => s.id === 't8' ? testSquad({ id: 't8' }) : s) });
   const gone = pruneLogists();
   assert.deepEqual(gone.map((e) => [e.logistId, e.workspaceId]), [['switched', w.meta.id]], 'only the dropped logist was released');
   assert.equal(logists.byAgent('switched', w.meta.id), undefined, 'its entry is gone');
-  assert.equal(status(w.meta.id, 'switched'), 'stopped', 'its live session was stopped by the release');
+  await wait(() => status(w.meta.id, 'switched') === 'stopped', 'its live session was stopped by the release'); // the release's stop is async
   // The earlier test's kept git worktree sits in the same worktrees dir: discard is about those files, not the logist refusal.
-  w.deleteAgent('switched', 'discard'); // no registry entry claims it any more: the leftover agent deletes
+  await w.deleteAgent('switched', 'discard'); // no registry entry claims it any more: the leftover agent deletes
 });
 
 // The fake sessions keep the process alive: end it once the report is out (a failure keeps its exit code).

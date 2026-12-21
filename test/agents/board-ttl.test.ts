@@ -32,7 +32,7 @@ test('a note to all older than a day is not delivered; a direct note and a fresh
   loadWorkspaces();
   const w2 = workspaces.get(w.meta.id)!;
   w2.postNote('user', ['all'], 'fresh for all');
-  w2.tellArbiter('echo');
+  await w2.tellArbiter('echo'); // the send is chained: only a resolved send has delivered the board notes, and idle() would see no running turn before that
   await idle(w2);
   const texts = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string);
   const echo = texts.find((t) => t.includes('echo')) ?? '';

@@ -126,7 +126,7 @@ test('workspaces sharing notes each commit only their own arbiter\'s changes, an
   write(notes, 'a', 'gone.md', 'gone\n');
   await commitNotes(notes, 'a', 'A');
   // b's Bash call moves and deletes files and writes both journals, while a writes status.md by name.
-  const done = notesBash(notes, 'b');
+  const done = await notesBash(notes, 'b');
   write(notes, 'a', 'status.md', 'a\n');
   renameSync(join(notes, 'old.md'), join(notes, 'new.md'));
   rmSync(join(notes, 'gone.md'));
@@ -172,7 +172,7 @@ test('a commit subject is the arbiter\'s message or a file list, then a Workspac
 });
 
 // What the pump does for a sub-agent's tool call: returns the claim-on-end function of a Bash call.
-const sub = (notes: string, ws: string, name: string, input: object) => notesToolUse(notes, ws, false, name, input);
+const sub = async (notes: string, ws: string, name: string, input: object) => notesToolUse(notes, ws, false, name, input);
 
 test('a sub-agent\'s Write and Bash on the notes path are claimed and committed by its workspace, a Bash elsewhere claims nothing', async () => {
   const notes = join(tmp, 'sub');
@@ -185,12 +185,12 @@ test('a sub-agent\'s Write and Bash on the notes path are claimed and committed 
   writeFileSync(join(notes, 'w.md'), 'w\n');
   sub(notes, 'a', 'Write', { file_path: join(notes, 'w.md') });
   // Bash naming the notes path: claimed. Bash without it, running while b edits: not claimed.
-  const named = sub(notes, 'a', 'Bash', { command: `rm ${notes}/gone.md; sed -i s/old/new/ ${notes}/old.md` })!;
-  const other = sub(notes, 'a', 'Bash', { command: 'npm test' });
+  const named = (await sub(notes, 'a', 'Bash', { command: `rm ${notes}/gone.md; sed -i s/old/new/ ${notes}/old.md` }))!;
+  const other = await sub(notes, 'a', 'Bash', { command: 'npm test' });
   assert.equal(other, undefined);
   rmSync(join(notes, 'gone.md'));
   writeFileSync(join(notes, 'old.md'), 'new\n');
-  named();
+  await named();
   write(notes, 'b', 'b.md', 'b\n');
   await commitNotes(notes, 'b', 'B');
   assert.deepEqual(files(), ['A\tb.md']);
@@ -233,11 +233,11 @@ test('archive moves the notes folder to workspaces/_archive and commits it; rest
   assert.ok(existsSync(join(parked, 'status.md')) && !existsSync(dir));
   assert.ok(!readFileSync(join(notes, 'workspaces', 'index.md'), 'utf8').includes(w.meta.id));
   assert.match(git(tmp, '--git-dir', own, 'ls-tree', '-r', '--name-only', 'HEAD'), new RegExp(`workspaces/_archive/${w.meta.id}/status.md`));
-  restoreWorkspace(w.meta.id);
+  await restoreWorkspace(w.meta.id);
   assert.ok(existsSync(join(dir, 'status.md')) && !existsSync(parked));
   await archiveWorkspace(w.meta.id);
   mkdirSync(dir, { recursive: true });
-  restoreWorkspace(w.meta.id); // collision on restore: both stay
+  await restoreWorkspace(w.meta.id); // collision on restore: both stay
   assert.ok(existsSync(dir) && existsSync(parked));
   assert.equal((await archiveWorkspace(w.meta.id)).notes.result, 'collision'); // target exists: nothing overwritten, archive done
   assert.ok(existsSync(dir) && existsSync(parked));
@@ -272,7 +272,7 @@ test('a restore move is committed with the deletion of the old _archive path', a
 
 // A Bash call of workspace `ws` that runs `change`, then the notes commit of `ws`; returns the paths of HEAD's last commit as name-status lines.
 async function bashThenCommit(notes: string, ws: string, change: () => void) {
-  const done = notesBash(notes, ws);
+  const done = await notesBash(notes, ws);
   change();
   await done();
   await commitNotes(notes, ws, ws);
@@ -308,7 +308,7 @@ test('a Bash call claims what it staged with git mv, git rm and git add', async 
 test('a folder that is not a repo is snapshotted by a walk, and the claim holds for the commit', async () => {
   const notes = join(tmp, 'norepo');
   mkdirSync(notes);
-  const done = notesBash(notes, 'w');
+  const done = await notesBash(notes, 'w');
   writeFileSync(join(notes, 'a.md'), 'a\n');
   await done();
   prepareNotes(notes);
@@ -318,7 +318,7 @@ test('a folder that is not a repo is snapshotted by a walk, and the claim holds 
 
 test('snapshots of two kinds are never compared: git failing after a call claims nothing', async () => {
   const notes = await seed('mixed', { 'a.md': 'a\n', 'b.md': 'b\n' });
-  const done = notesBash(notes, 'w');
+  const done = await notesBash(notes, 'w');
   renameSync(join(notes, '.git'), join(notes, '.git-off')); // git fails for the after snapshot
   writeFileSync(join(notes, 'new.md'), 'n\n');
   await done();
@@ -346,7 +346,7 @@ test('a notes folder inside a parent repo is snapshotted with paths relative to 
   const parent = join(tmp, 'parent-repo'), notes = join(parent, 'sub');
   mkdirSync(notes, { recursive: true });
   git(parent, 'init', '-q');
-  const done = notesBash(notes, 'w');
+  const done = await notesBash(notes, 'w');
   writeFileSync(join(notes, 'a.md'), 'a\n');
   await done();
   prepareNotes(notes); // its own repo now, as the server makes it

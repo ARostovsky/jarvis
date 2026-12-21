@@ -33,8 +33,8 @@ const make = () => {
   const log: any[] = [];
   return { log, p: createPipelines({
     emit: (_t, e) => log.push(e),
-    spawn: () => 'ag-1',
-    stop: () => {},
+    spawn: async () => "ag-1",
+    stop: async () => {},
     costOf: () => undefined,
     reportsDir: (pid: string) => `/reports/${pid}`,
     data: () => tmp,
@@ -43,7 +43,7 @@ const make = () => {
 };
 const spec = () => { const f = join(tmp, 'demo.yaml'); writeFileSync(f, SPEC); return f; };
 
-test('every spec is enabled by default and only false is stored', () => {
+test('every spec is enabled by default and only false is stored', async () => {
   assert.equal(globalEnabledOf('demo'), true);
   assert.equal(existsSync(file), false);
   setGlobalEnabled('demo', false);
@@ -57,18 +57,18 @@ test('every spec is enabled by default and only false is stored', () => {
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {}); // an empty map is left out
 });
 
-test('start refuses a spec disabled everywhere with 409 and works again once it is enabled', () => {
+test('start refuses a spec disabled everywhere with 409 and works again once it is enabled', async () => {
   const { p, log } = make();
   setGlobalEnabled('demo', false);
   try {
-    assert.throws(() => p.start({ spec: spec() }), (e: any) => e.status === 409 && e.message === 'demo is disabled everywhere');
+    await assert.rejects(p.start({ spec: spec() }), (e: any) => e.status === 409 && e.message === 'demo is disabled everywhere');
     assert.equal(log.length, 0); // nothing was logged, no agent started
   } finally { setGlobalEnabled('demo', true); }
-  assert.match(p.start({ spec: spec() }), /^started demo/);
+  assert.match(await p.start({ spec: spec() }), /^started demo/);
   // a running pipeline of a spec that is disabled afterwards keeps running and resumes as before
   setGlobalEnabled('demo', false);
   try {
-    assert.match(p.pause('demo', undefined, 'you'), /paused demo/);
-    assert.equal(p.resume('demo').status, 'running');
+    assert.match(await p.pause('demo', undefined, 'you'), /paused demo/);
+    assert.equal((await p.resume('demo')).status, 'running');
   } finally { setGlobalEnabled('demo', true); }
 });

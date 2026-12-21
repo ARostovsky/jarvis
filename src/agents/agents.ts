@@ -61,7 +61,7 @@ import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTIN
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
-import { WORKTREES, hasBranch, hasBranchA, branchOf, mainBranch, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChanges, wtChangesA, wtIgnored, wtIgnoredA, commitWork, commitWorkA, workCommit, makeWorkdir, itemDir, itemWorkdir, freeItemWorkdir, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
+import { WORKTREES, hasBranchA, branchOf, mainBranchA, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChangesA, wtIgnoredA, commitWorkA, workCommitA, makeWorkdirA, itemDir, itemWorkdirA, freeItemWorkdirA, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
 
 // Permanent facade re-exports: the symbols live in the leaf modules, the imports of this module stay unchanged.
 export type { Status, Agent, WorkspaceMeta, AskReply } from './agents-types.ts';
@@ -69,7 +69,7 @@ export { ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS_MODE
 export { squadCeiling, ceilingWarning, ceilingRefusal } from './agents-ceiling.ts';
 export { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, agentRow, readSlice, capReport } from './agents-prompts.ts';
 export { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse } from './agents-notes.ts';
-export { workCommit, DirtyWorktree, itemDir, itemWorkdir } from './agents-worktree.ts';
+export { workCommitA, DirtyWorktree, itemDir, itemWorkdirA } from './agents-worktree.ts';
 export { askQuick, askQuick as askHaiku, probeSquad } from './agents-probe.ts'; // askHaiku: the old name server.ts still imports, T9 renames the caller
 
 // Every SDK session jarvis spawns joins the machine-global harness session registry (cc-socks), where it is listed
@@ -304,7 +304,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     else if (status === 'stopped') idleSince.delete(a.id);
     if (status === 'running') restartCut.delete(a.id);
     emit('status', { agentId: a.id, status });
-    if (status === 'stopped' || status === 'error') pipelines.sweep(); // a parked agent that was stopped leaves its pool
+    if (status === 'stopped' || status === 'error') void pipelines.sweep().catch((e) => logLine(`pipeline sweep of ${meta.id}: ${(e as Error).message}`)); // a parked agent that was stopped leaves its pool; on the chain, so it runs after the stop that caused it
   }
 
   // While this workspace is being archived nothing may start a turn, spawn an agent or change it (see archiveWorkspace).
@@ -334,7 +334,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return [...out, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
   };
   // Everything the log of one agent is made of, as one JSON object `{pos, events}`; `pos` is the position in the log it is complete up to. `status` is there for the text of a result.
-  const agentLog = (id: string) => `{"pos":${history.length},"events":[${history.filter((en) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id))).map((en) => en.line).join(',')}]}`;
+  // `from` is the position the client already holds (0 or missing: the whole log); the history is append-only, so indices are stable and a slice is enough.
+  const agentLog = (id: string, from = 0) => `{"pos":${history.length},"events":[${history.slice(Math.max(0, from)).filter((en) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id))).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
@@ -361,28 +362,35 @@ export function createWorkspace(meta: WorkspaceMeta) {
     for (const v of views) panels.setPanel({ panelId: v.panelId, kind: 'pipeline', title: v.title, data: v.data, ...(v.badge && { badge: v.badge }) }, null);
     for (const p of panels.panels()) if (p.panelId.startsWith('pipeline:') && !keep.has(p.panelId)) panels.removePanel(p.panelId);
   };
+  // The per-workspace mutex of the pipeline api and the spawn/stop/send facades: every task runs on this chain, in
+  // call order, so two spawns or moves of one workspace can never interleave (the async git of a worktree add made
+  // that possible). Created before createPipelines and createJobs: their closures capture it.
+  let chain: Promise<unknown> = Promise.resolve();
+  const chained = <T>(task: () => T | Promise<T>): Promise<T> => { const run = chain.then(task, task); chain = run.then(() => {}, () => {}); return run; };
   const pipelines = createPipelines({
     emit,
+    chain: chained,
     changed: () => publishPipelines(),
     // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch. The step names a squad role, resolved here into connection, model and effort (resolveRoleSpec); an unknown role fails the spawn and pauses the pipeline. shortcut: with no squads file at all (a server booted before the squad wiring creates one) a role step runs on the workspace default model, as a step without a role.
-    spawn: (s) => {
-      ceilingCheck(); // before itemWorkdir() makes a worktree and branch that a refused spawn would leave behind
+    spawn: async (s) => {
+      ceilingCheck(); // before itemWorkdirA() makes a worktree and branch that a refused spawn would leave behind
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
       const squad = squadOf();
       const effort = EFFORTS.includes(s.effort as Efforts) ? (s.effort as Efforts) : undefined;
       const r = squad ? resolveRoleSpec({ name: s.name, role: s.role, effort }, (role) => { const hit = squad.roles.find((x) => x.id === role); return hit ? { connection: hit.connection, model: hit.model, effort: hit.effort ?? 'medium' } : undefined; }) : { ok: true as const, spec: { name: s.name } };
       if (!r.ok) throw new Error(r.error);
-      return spawnAgent(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, { role: r.spec.role, model: r.spec.model, effort: effort ?? r.spec.effort, stepPrompt: s.stepPrompt }, repo ? itemWorkdir(repo, meta.id, s.pid, s.branch) : undefined).id;
+      const workdir = repo ? await itemWorkdirA(repo, meta.id, s.pid, s.branch) : undefined; // the raw core: this hook already runs inside a chained task
+      return (await spawnAgentCore(s.name, s.task, s.workdir === 'none' ? '' : undefined, ARBITER, { role: r.spec.role, model: r.spec.model, effort: effort ?? r.spec.effort, stepPrompt: s.stepPrompt }, workdir)).id;
     },
     prepare: (pid, base) => { const r = projectRepo(); if (r) return prepareIntegration(r, pid, base); },
     branchTaken: (b) => { const r = projectRepo(); return !!r && branchTaken(r, b); },
-    collect: (pid, branch, base) => { const r = projectRepo(); return r ? collect(r, branch, integrationBranch(pid), base) : { ok: true, picked: 0 }; },
-    finish: (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdir(r, meta.id, pid, branch) : undefined; },
-    stop: (id) => stopAgent(id),
+    collect: async (pid, branch, base) => { const r = projectRepo(); return r ? await collect(r, branch, integrationBranch(pid), base) : { ok: true, picked: 0 }; },
+    finish: async (pid, branch) => { const r = projectRepo(); return r ? freeItemWorkdirA(r, meta.id, pid, branch) : undefined; },
+    stop: (id) => stopAgentCore(id), // the raw core: this hook runs inside chained api tasks
     // Agent reuse: a parked agent must be idle (and not cut off by a restart) to take the next item.
     // stepPrompt is the step's own system_prompt as written: the role text the spawn merged into the agent's prompt cancels out of the comparison (the pipeline pins the role itself).
     agentInfo: (id) => { const a = agents.get(id); if (!a || a.status === 'stopped' || a.status === 'error') return undefined; const role = a.role ? squadOf()?.roles.find((r) => r.id === a.role) : undefined; return { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, stepPrompt: a.stepPrompt === rolePromptOf(role) ? undefined : a.stepPrompt, cwd: a.cwd }; },
-    send: (id, text) => sendToAgent(id, text),
+    send: (id, text) => sendToAgentCore(id, text), // the raw core: begin() runs it inside chained api tasks
     checkSource: (source) => { jobs.check(source); },
     canCancel: (source) => { try { return !!jobs.check(source).manifest.cancel; } catch { return false; } },
     watching: (source, ref) => jobs.has(source, ref),
@@ -404,10 +412,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     },
     // A script step runs one argv command, never a shell. workdir item: the item's own worktree, or (with no project repo) a plain folder of the item's name; workdir none: a fresh empty folder that goes when the command ends.
     exec: (argv, o) => runScriptCommand(argv, o),
-    scriptDir: (pid, branch, workdir) => {
-      if (workdir === 'none') return makeWorkdir(`script-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 100)).cwd;
+    scriptDir: async (pid, branch, workdir) => {
+      if (workdir === 'none') return (await makeWorkdirA(`${`script-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 90)}-${randomBytes(4).toString('hex')}`)).cwd; // a fresh folder per run: a reroute kills the older command, and its cleanup must not delete the folder of the replacement
       const repo = projectRepo();
-      if (repo) return itemWorkdir(repo, meta.id, pid, branch).cwd;
+      if (repo) return (await itemWorkdirA(repo, meta.id, pid, branch)).cwd;
       const dir = itemDir(meta.id, pid, branch);
       return mkdirSync(dir, { recursive: true }) ?? dir; // no project repo: a plain folder, as any agent step without one
     },
@@ -627,7 +635,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const track = (p: Promise<void>) => { claims.push(p); void p.finally(() => { const i = claims.indexOf(p); if (i >= 0) claims.splice(i, 1); }); };
     const bash = new Map<string, () => Promise<void>>(); // Bash calls in flight that may change notes: tool_use id -> claims the notes files the call changed; key '' is a sub-agent's whole turn
     // One quiet second after an arbiter result (no push, no message from the SDK): nothing is running, so it is safe to ask for the notes or reset.
-    const settleCheck = () => {
+    const settleCheck = async () => {
       if (sessions.get(a.id) !== s || a.status === 'stopped') return;
       const force = !!s.force; // the RESET button: no size guard, and it acts once
       if (force) forced = true; // the user ordered this reset: the save turn cannot stop it, see below
@@ -648,8 +656,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const text = saveTurnText(forced ? 'forced' : 'auto', workspaceDir(meta as { id: string; notes: string }), ctx);
           emit('routed', { from: 'system', to: ARBITER, text });
           s.push(text, false); // not deliver(): unread mail and board notes must wait for the seed
-          if (forced) s.saveTimer = setTimeout(settleCheck, squadOf()?.reset?.saveTimeoutMs ?? RESET_SAVE_TIMEOUT_MS); // a save turn that hangs must not keep the ordered reset waiting
-        } else if (step.act === 'reset') resetArbiter(a, s, ctx);
+          if (forced) s.saveTimer = setTimeout(() => void settleCheck().catch((e) => console.warn(`arbiter reset of ${meta.id} failed: ${(e as Error).message}`)), squadOf()?.reset?.saveTimeoutMs ?? RESET_SAVE_TIMEOUT_MS); // a save turn that hangs must not keep the ordered reset waiting
+        } else if (step.act === 'reset') await resetArbiter(a, s, ctx);
       } catch (e) { // a timer callback: a throw here would be an uncaught exception
         console.warn(`arbiter reset of ${meta.id} failed: ${(e as Error).message}`);
       }
@@ -716,8 +724,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
               emit('tool', { agentId: a.id, name: block.name, input: block.input, toolUseId: block.id });
               if (!meta.notes) continue;
               // A sub-agent can write notes in ways its tool calls do not show (a script, a path read from a file): claim whatever changed during its turn.
-              if (a.parentId && !bash.has('')) bash.set('', notesBash(meta.notes, meta.id));
-              const done = notesToolUse(meta.notes, meta.id, a.id === ARBITER, block.name, block.input as object);
+              if (a.parentId && !bash.has('')) bash.set('', await notesBash(meta.notes, meta.id));
+              const done = await notesToolUse(meta.notes, meta.id, a.id === ARBITER, block.name, block.input as object);
               if (done) bash.set(block.id, done);
             }
           }
@@ -809,7 +817,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // An ordered reset also follows a save turn that ended in an error.
           if (a.id === ARBITER && !interrupted && (m.subtype === 'success' || (forced && resetPhase === 'saving')) && a.status !== 'stopped') {
             if (s.born && !floorSet) (floor = ctx, floorSet = true);
-            if (!m.queued_turn_count) s.settle = setTimeout(settleCheck, 1000); // else another turn is queued: its result arms the timer, a reset must not kill it
+            if (!m.queued_turn_count) s.settle = setTimeout(() => void settleCheck().catch((e) => console.warn(`arbiter reset of ${meta.id} failed: ${(e as Error).message}`)), 1000); // else another turn is queued: its result arms the timer, a reset must not kill it
           }
           // 'summary' reads the last response's usage, which after /compact is the pre-compact history: count instead.
           q.getContextUsage({ detail: compacted ? 'full' : 'summary' }).then((u) => {
@@ -873,10 +881,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
             return to;
           };
           if (interrupted && a.logist) logistSenders(false); // the interrupted turn answers no one: consume its sender entry now, or the next turn's report would reach that sender; no flush, the turns queued behind it still own theirs
-          const finish = (note: string) => {
+          const finish = async (note: string) => {
             // arbiter: false: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
             let auto: boolean | { note: string } = false;
-            if (sends && autoEligible({ subtype: m.subtype, verdict, text, brief, note, queued: m.queued_turn_count })) try { auto = pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
+            if (sends && autoEligible({ subtype: m.subtype, verdict, text, brief, note, queued: m.queued_turn_count })) try { auto = await pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
             if (sends && auto !== true) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`, auto === false, logistSenders()); // no [pipeline] line after a move: the agent may already serve another item
             if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           };
@@ -884,13 +892,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
             const run = runGate(gate, a.cwd), g = { kill: run.kill };
             gating.set(a.id, g);
             emit('text', { agentId: a.id, text: `gate running: ${gate}` });
-            run.then((r) => {
+            run.then(async (r) => {
               if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
               gating.delete(a.id);
               setStatus(a, 'idle');
-              finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
+              await finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
             }).catch((e) => logLine(`gate report of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)); // a throw here must not become an unhandled rejection
-          } else if (!gone && !pushed) finish((verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`) + wrapNote);
+          } else if (!gone && !pushed) await finish((verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`) + wrapNote);
           // The wrap-up notice and the one granted wrap-up turn go into the session as their own message, so the
           // agent wraps up on its own; after the wrap-up turn the session stops here, at the boundary.
           if (step === 'notice' || step === 'wrapup') {
@@ -899,7 +907,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             s.push(text);
           } else if (step === 'stop' && current()) {
             const g = a.logist ? squadOf()?.logists?.find((x) => x.id === a.id) : undefined; // the marker, not the registry: a released entry must not hide a live logist
-            (g ? stopLogist(g) : stopAgent(a.id)); // a logist stops through its registry so its entry dies with the session
+            await (g ? stopLogist(g) : stopAgent(a.id)); // a logist stops through its registry so its entry dies with the session
           }
         }
       }
@@ -920,7 +928,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         held.delete(a.id); // queued results stay in `pending`: the next message to a resumed session carries them
         releaseParent(a); // the session ended (stopped or failed): its parent must not wait for it
         sessions.delete(a.id);
-        if (a.status === 'stopped') (tidy(a), dropTmp(a));
+        if (a.status === 'stopped') (await tidyA(a), dropTmp(a));
         compacting.delete(a.id); // a /compact that died without a result must not swallow the next session's report
       }
     }
@@ -928,11 +936,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   const seedFacts = (a: Agent, s?: Session) => ({ workspace: meta.name, project: meta.project, notes: meta.notes, wsNotes: meta.notes && workspaceDir(meta as { id: string; notes: string }), openItems: openItemTexts(), pipelines: pipelines.seedLines(), agents: [...agents.values()].filter((x) => x.id !== a.id).map((x) => ({ ...x, branch: branchOf(x), status: restartCut.has(x.id) && x.status === 'idle' ? 'idle (interrupted by a server restart, no report will come)' : x.status })), last: a.lastText, unhandled: s?.unsettled.map((u) => u.text) ?? [], handled: s?.handled ?? [] });
 
-  // Ends the bloated arbiter session and starts a fresh one in the same workspace. Synchronous, so a report arriving now goes to the new session.
+  // Ends the bloated arbiter session and starts a fresh one in the same workspace. The old session dies before the first await, so a report arriving now goes to the new session.
   // The empty session id logged here keeps a restart before the new init from resuming the old session (restore resends the seed then).
-  function resetArbiter(a: Agent, s: Session | undefined, tokens: number) {
+  async function resetArbiter(a: Agent, s: Session | undefined, tokens: number) {
     try {
-      needWorkdir(a);
+      await needWorkdir(a);
     } catch (e) {
       return void console.warn(`arbiter reset of ${meta.id} skipped: ${(e as Error).message}`);
     }
@@ -948,7 +956,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     resetBorn = true;
     lintHint.reset();
     try {
-      sendToAgent(ARBITER, resetSeed(facts), 'system');
+      await sendToAgent(ARBITER, resetSeed(facts), 'system'); // the facade: this runs from a timer or the RESET button, never inside a chain task
     } catch (e) {
       resetBorn = false;
       a.sessionId = old;
@@ -1022,7 +1030,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       for (const w of foreign) {
         const target = workspaces.get(w);
         if (!target) { console.warn(`logist report of ${a.id} to ${w} dropped: no such workspace`); continue; }
-        try { target.sendToAgent(ARBITER, tagged, 'system'); } catch (e) { console.warn(`logist report of ${a.id} to ${w} not sent: ${(e as Error).message}`); }
+        try { void target.sendToAgent(ARBITER, tagged, 'system').catch((e) => console.warn(`logist report of ${a.id} to ${w} not sent: ${(e as Error).message}`)); } catch (e) { console.warn(`logist report of ${a.id} to ${w} not sent: ${(e as Error).message}`); }
       }
       if (!(logistTo ?? []).includes(meta.id)) return;
     }
@@ -1152,17 +1160,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
   function wake(fromId: string) {
     const a = agent(ARBITER);
     if (a.status !== 'idle') return false;
-    sendToAgent(ARBITER, 'Urgent message from another workspace, see above.', fromId);
+    void sendToAgent(ARBITER, 'Urgent message from another workspace, see above.', fromId).catch((e) => console.warn(`urgent wake of ${meta.id} not sent: ${(e as Error).message}`));
     return true;
   }
 
   // A message from Jarvis itself to the arbiter ([runners], [runner sources]): an idle arbiter is woken, a busy one gets it queued in its inbox,
   // a stopped or failed one is not woken and gets it in front of its next message (the 10 newest are kept).
-  function systemNote(text: string) {
+  // Async, and on the raw core: it runs inside chained pipeline tasks too (d.notice, d.arbiterNote), where the chained facade would deadlock.
+  async function systemNote(text: string) {
     if (closed) return;
     const a = agents.get(ARBITER);
     if (!a) return;
-    if (a.status !== 'stopped' && a.status !== 'error') try { return void sendToAgent(ARBITER, text, 'system'); } catch (e) { console.warn(`${meta.id}: ${text.slice(0, 20)} queued, not sent: ${(e as Error).message}`); }
+    if (a.status !== 'stopped' && a.status !== 'error') try { return void await sendToAgentCore(ARBITER, text, 'system'); } catch (e) { console.warn(`${meta.id}: ${text.slice(0, 20)} queued, not sent: ${(e as Error).message}`); }
     jobsNotes.push(text);
     if (jobsNotes.length > 10) jobsNotes.splice(0, jobsNotes.length - 10);
   }
@@ -1205,7 +1214,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // What a spawn uses. `role` names a squad role of this workspace (its model, effort and connection apply, and its
   // prompt, the full text with the base hint as the fallback, becomes the step prompt); model/effort/connectionId override it, and stepPrompt wins over
   // the role's own prompt text. Without a role the agent runs on the workspace's own connection choice, else the squad arbiter's connection and model.
-  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Agent {
+  async function spawnAgentCore(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
     noArchive();
     const parent = agent(parentId);
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
@@ -1224,13 +1233,20 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // Another agent's worktree as repo: record that agent's repo, since archive or delete may remove the worktree first.
     const owner = [...agents.values()].find((x) => x.repo && x.cwd === at);
     // In the parent's repo or its worktree, start from what the parent has now, uncommitted work included, not from a HEAD.
-    const from = parent.repo && (at === parent.repo || at === parent.cwd) ? workCommit(parent) : undefined;
-    Object.assign(a, workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : makeWorkdir(id, base, from, owner?.repo)); // workdir: an existing item worktree, none is made
-    agents.set(id, a);
+    const from = parent.repo && (at === parent.repo || at === parent.cwd) ? await workCommitA(parent) : undefined;
+    Object.assign(a, workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : await makeWorkdirA(id, base, from, owner?.repo)); // workdir: an existing item worktree, none is made
+    agents.set(id, a); // the workdir is made and awaited before this: a reported agent always has its folder
     emit('spawned', { agent: a });
     emit('routed', { from: parentId, to: id, text: task });
     deliver(a, task);
     return a;
+  }
+
+  // The chained facade: every spawn of this workspace runs as one task of the per-workspace chain, in call order, so
+  // two spawns can never interleave. Call only from outside the chain (tool handlers, routes, the boot seed); the
+  // pipeline deps hooks and systemNote call the raw core, which they already run inside.
+  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
+    return chained(() => spawnAgentCore(name, task, repo, parentId, spec, workdir));
   }
 
   // The logist lifecycle (plan 3.5), wired onto the pure registry of logists.ts. The registry keys an entry by
@@ -1238,7 +1254,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // stop and respawn (tidy skips logists): only the SDK session is fresh each cycle, so the saved session id is
   // cleared here, never resumed. The logist runs as a child of this workspace's arbiter when it owns the entry;
   // a send from another workspace still reports to that workspace's arbiter (see sendLogist).
-  function spawnLogist(g: Logist, ctx: SpawnContext): SpawnResult {
+  async function spawnLogist(g: Logist, ctx: SpawnContext): Promise<SpawnResult> {
     // Refused before any workdir is made (offCatalog above); a respawn of a stopped entry is refused the same way.
     offCatalog(resolveConnection(g.connection ?? ''), g.model);
     const existing = agents.get(ctx.logistId);
@@ -1253,7 +1269,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A server-scope logist has no worktree: its state is its MCP server, not a folder.
       const wd = ctx.scope === 'server'
         ? (mkdirSync(join(dir, 'logists', ctx.logistId), { recursive: true }), { cwd: join(dir, 'logists', ctx.logistId) })
-        : makeWorkdir(ctx.logistId, meta.project, undefined, undefined, ctx.workspaceId);
+        : await makeWorkdirA(ctx.logistId, meta.project, undefined, undefined, ctx.workspaceId);
       a = { id: ctx.logistId, name: g.label ?? ctx.logistId, task: g.description, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId: ARBITER,
         model: g.model, effort: g.effort, connectionId: g.connection ?? '', logist: true, ...(g.prompt ? { stepPrompt: g.prompt } : {}) };
       agents.set(a.id, a);
@@ -1269,28 +1285,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // or refuse over the cap with its message). The message goes to the owner workspace's agent entry, whichever
   // workspace sent it; a server-scope logist is one session for the whole squad. The sender workspace rides
   // along, so the logist's report goes back to the sender's arbiter, not the owner's.
-  function sendLogist(g: Logist, text: string, from: string) {
+  async function sendLogist(g: Logist, text: string, from: string) {
     const squad = squadOf();
     if (!squad) throw new Error(`no squad for logist ${g.id}`);
     refreshLogistKnobs(); // the send decision reads the current TTL and cap, with no eager start to refresh them
-    const d = logists.resolveSend(squad.id, g, meta.id);
+    const d = await logists.resolveSend(squad.id, g, meta.id);
     if (d.kind === 'refused') throw new Error(d.message);
     const owner = workspaces.get(d.entry.workspaceId);
     if (!owner) throw new Error(`no workspace ${d.entry.workspaceId} for logist ${g.id}`);
     logLine(`logist ${g.id} ${d.kind}: scope ${d.entry.scope}, owner workspace ${d.entry.workspaceId}, sender workspace ${meta.id}`);
-    owner.sendToAgent(d.agentId, text, from, meta.id);
+    await owner.sendToAgent(d.agentId, text, from, meta.id); // the facade of the OTHER workspace's chain: this runs from a tool handler, never inside a chain task
     return `sent to the logist ${g.id} (${d.kind})`;
   }
 
   // The stop_agent grant: any workspace of the squad may stop a shared server-scope logist by naming it. The
   // registry's stop hook ends the owner workspace's session; the entry and the worktree stay for the next send.
-  function stopLogist(g: Logist) {
+  async function stopLogist(g: Logist) {
     const squad = squadOf();
     if (!squad) throw new Error(`no squad for logist ${g.id}`);
     const d = logists.requestStop(squad.id, g, meta.id);
     if (d.kind === 'none') { // nothing live under the key: the local agent entry, if any, takes the normal stop
       if (!agents.has(g.id)) throw new Error(`no agent ${g.id}`);
-      return (stopAgent(g.id), 'stopped');
+      await stopAgent(g.id);
+      return 'stopped';
     }
     return 'stopped';
   }
@@ -1298,7 +1315,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Stops the agent and deletes its workdir. Its jarvis/<id> branch is kept, so committed work survives.
   // A worktree with uncommitted changes needs an explicit choice: commit them to the branch, or discard them.
   // Files that would go without a commit (ignored by git, parked ignored files, a plain workdir) need that choice too.
-  function deleteAgent(id: string, dirty?: 'commit' | 'discard') {
+  // Async: its git (status, commit, worktree remove) runs off the event loop, a big repo blocked it for seconds.
+  async function deleteAgent(id: string, dirty?: 'commit' | 'discard') {
     noArchive();
     const a = agents.get(id);
     if (!a || id === ARBITER) throw new Error(`cannot delete ${id}`);
@@ -1307,8 +1325,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (children(id).length) throw new Error(`${id} has sub-agents, delete them first`);
     const there = existsSync(a.cwd);
     const shared = !!a.sharedWorkdir; // a pipeline item's worktree: deleting a step agent never touches it, uncommitted files included
-    const changes = a.repo && there && !shared ? wtChanges(a) : '';
-    const ignored = a.repo && there && !shared ? wtIgnored(a) : [];
+    const changes = a.repo && there && !shared ? await wtChangesA(a) : '';
+    const ignored = a.repo && there && !shared ? await wtIgnoredA(a) : [];
     const parked = a.repo && !shared ? parkedIgnored(a.id) : []; // the agent has no workdir, or a restore could not put them back
     const plain = ownPlainDir(a) && there ? readdirSync(a.cwd) : [];
     if (plain.length && dirty === 'commit') throw new Error(`${id}'s workdir is not in git, there is no branch to commit it to`);
@@ -1319,14 +1337,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
       plain.length && `${id}'s workdir is not in git, its files are deleted with it:\n${head(plain)}`,
     ].filter(Boolean);
     if (why.length && !dirty) throw new DirtyWorktree(why.join('\n\n'), !!changes);
-    stopAgent(id);
+    await stopAgent(id);
     if (shared) { /* the worktree stays */ } else if (a.repo && there) {
-      if (changes && dirty === 'commit') commitWork(a, `jarvis: save uncommitted work of ${id} before delete`);
+      if (changes && dirty === 'commit') await commitWorkA(a, `jarvis: save uncommitted work of ${id} before delete`);
       // --force only for changes the user chose to discard: without changes it would also delete populated submodules.
-      git(a.repo, 'worktree', 'remove', ...(changes && dirty === 'discard' ? ['--force'] : []), a.cwd);
+      await gitA(a.repo, 'worktree', 'remove', ...(changes && dirty === 'discard' ? ['--force'] : []), a.cwd);
     } else if (a.repo) {
       try {
-        git(a.repo, 'worktree', 'remove', a.cwd); // the folder is gone: drop only its own stale registration
+        await gitA(a.repo, 'worktree', 'remove', a.cwd); // the folder is gone: drop only its own stale registration
       } catch {} // not registered, or the repo is gone too
     }
     if (a.repo && !shared) {
@@ -1339,24 +1357,25 @@ export function createWorkspace(meta: WorkspaceMeta) {
     removedUsd += a.costUsd;
     agents.delete(id);
     idleSince.delete(id);
-    pipelines.sweep(); // a deleted agent leaves its pipeline pool
+    await pipelines.sweep(); // a deleted agent leaves its pipeline pool
     if (!sessions.has(id)) dropTmp(a); // a session still ending writes there: pump's end drops it then
     emit('removed', { agentId: id });
   }
 
   // In the callers, not in deliver(): report() delivers from inside a child's pump, which a throw would end.
-  function needWorkdir(a: Agent) {
+  // Async: recreating a worktree checks out the repo, which must not block the event loop.
+  async function needWorkdir(a: Agent) {
     if (cleaned.delete(a.id) && !existsSync(a.cwd)) {
       if (!a.repo) mkdirSync(a.cwd, { recursive: true }); // its plain workdir was empty when tidy freed it: a stopped agent still resumes
       else try {
         // Its worktree was freed on stop, with nothing in it that main lacks: a new one from main, so a stopped agent still resumes.
-        git(a.repo, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, mainBranch(a.repo)!);
+        await gitA(a.repo, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, (await mainBranchA(a.repo))!);
       } catch {} // the error below names the missing workdir
     }
     if (!existsSync(a.cwd)) throw new Error(`${a.id} has no workdir (its branch or folder is gone); delete it`);
   }
 
-  function sendToAgent(id: string, text: string, from = ARBITER, senderWs?: string) {
+  async function sendToAgentCore(id: string, text: string, from = ARBITER, senderWs?: string) {
     noArchive(); // systemNote, the reset seed and the other system senders catch this and keep their note queued
     if (id === ARBITER && from === 'user') {
       (fromOutside = false, created = 0);
@@ -1364,13 +1383,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
     else if (id === ARBITER && from !== 'system') fromOutside = true;
     const a = agent(id);
-    needWorkdir(a);
+    await needWorkdir(a);
     // The wrong-catalog refusal of a send that would start a session (offCatalog above): the arbiter's own path
     // included, with the model it would run. Like needWorkdir it lives in the caller, not deliver(): report()
     // delivers from inside a child's pump, which a throw would end.
     offCatalog(connectionOf(a), a.model ?? (a.id === ARBITER ? (squadOf()?.arbiter?.model ?? ARBITER_MODEL) : undefined));
     emit('routed', { from, to: id, text });
     deliver(a, text, senderWs);
+  }
+
+  // The chained facade, like spawnAgent: every send of this workspace runs as one task of the per-workspace chain.
+  // The pipeline deps hooks and systemNote call the raw core, which they already run inside.
+  function sendToAgent(id: string, text: string, from = ARBITER, senderWs?: string): Promise<void> {
+    return chained(() => sendToAgentCore(id, text, from, senderWs));
   }
 
   // Model and effort can change mid-conversation; a live session switches right away.
@@ -1387,18 +1412,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // Sent straight to the session: deliver() would put board notes in front of the slash command.
-  function compactAgent(id: string) {
+  async function compactAgent(id: string) {
     noArchive();
     const a = agent(id);
     if (working(a)) throw new Error(`${id} is busy, compact it when it is idle`);
-    needWorkdir(a);
+    await needWorkdir(a);
     compacting.add(id);
     emit('routed', { from: 'user', to: id, text: '/compact' });
     session(a).push('/compact');
   }
 
   // The RESET button. A live session saves its notes first, as the automatic reset does; after a restart there is no session to ask.
-  function resetArbiterNow() {
+  async function resetArbiterNow() {
     noArchive();
     const a = agent(ARBITER);
     if (working(a)) throw new Error('the arbiter is busy, reset it when it is idle');
@@ -1406,7 +1431,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const s = sessions.get(a.id);
     if (!s || s.interrupting) return resetArbiter(a, s, a.context?.tokens ?? 0); // no live session to ask: reset at once
     s.force = true;
-    s.check!();
+    await s.check!();
   }
 
   // Frees the worktree and branch of a stopped agent when that loses nothing; the reason it stayed is logged.
@@ -1443,7 +1468,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return kept;
   }
 
-  function stopAgent(id: string) {
+  async function stopAgentCore(id: string) {
     const a = agent(id);
     const s = sessions.get(id);
     const gated = gating.has(id) || (!!s && turnEnding.get(id) === s); // its turn is over: nothing to interrupt
@@ -1457,7 +1482,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     let asked = false;
     // Its permission prompts die with the session.
     for (const [reqId, p] of pendingAsks) if ((p.event as { agentId: string }).agentId === id) { asked = true; pendingAsks.delete(reqId); emit('answered', { reqId }); }
-    if (!s) (tidy(a), dropTmp(a)); // a live session still writes to the worktree: pump's end cleans up then
+    if (!s) (await tidyA(a), dropTmp(a)); // a live session still writes to the worktree: pump's end cleans up then
     if (s?.interrupting && s.timer) return; // already interrupted, its result is on the way: aborting now would lose that turn's cost
     if (s && wasWorking && !gated && !asked) {
       // Interrupt instead of abort: the turn ends with a result carrying its cost, then pump ends the session. Abort anyway if none comes.
@@ -1467,11 +1492,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
     } else if (s) kill(id, s); // a turn blocked on a prompt cannot end by itself
   }
 
+  // The chained facade, like spawnAgent: every stop of this workspace runs as one task of the per-workspace chain.
+  // The pipeline deps hooks call the raw core, which they already run inside.
+  function stopAgent(id: string): Promise<void> {
+    return chained(() => stopAgentCore(id));
+  }
+
   // The idle-TTL sweep of this workspace's regular agents (src/agents/idle-ttl.ts): stops idle or error agents
-  // past the TTL, oldest first, at most the remaining round budget (stopping is synchronous, so the round caps
-  // the total, see sweepIdleAgents). stopAgent keeps the session id, so the next send resumes the transcript;
-  // tidy frees only clean worktrees. One log line per stop.
-  const idleSweep = (ttlMinutes: number, budget: number, now = Date.now()): number => {
+  // past the TTL, oldest first, at most the remaining round budget (the stops run one after another on the
+  // workspace chain, so the round caps the total, see sweepIdleAgents). stopAgent keeps the session id, so the
+  // next send resumes the transcript; tidy frees only clean worktrees. One log line per stop.
+  const idleSweep = async (ttlMinutes: number, budget: number, now = Date.now()): Promise<number> => {
     const ids = idleToStop([...agents.values()].map((a) => ({
       id: a.id, status: a.status, idleSinceMs: idleSince.get(a.id), arbiter: a.id === ARBITER, logist: !!a.logist,
       pipelineManaged: pipelines.managed(a.id), liveChildren: children(a.id).some((c) => c.status !== 'stopped'),
@@ -1479,7 +1510,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     let stopped = 0;
     for (const id of ids) {
       try {
-        stopAgent(id);
+        await stopAgent(id);
         stopped++;
         console.log(`idle sweep: agent ${id} of workspace ${meta.id} stopped, idle for over ${ttlMinutes} min`);
       } catch (e) {
@@ -1496,7 +1527,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const keep = squadOf()?.id;
     for (const e of logists.entries()) if (e.workspaceId === meta.id && e.squadId !== keep) logists.release(e);
     for (const a of agents.values()) if (a.sessionId) { a.sessionId = undefined; emit('session', { agentId: a.id, sessionId: undefined, connection: a.connection ?? '' }); }
-    stopAll();
+    await stopAll();
     const until = Date.now() + 5200;
     while (sessions.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
     for (const [id, s] of [...sessions]) kill(id, s);
@@ -1504,7 +1535,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
-  const stopAll = () => [...agents.values()].filter((a) => working(a) || sessions.has(a.id)).forEach((a) => stopAgent(a.id));
+  const stopAll = async () => { for (const a of [...agents.values()].filter((x) => working(x) || sessions.has(x.id))) await stopAgent(a.id); };
 
   // Soft restart (POST /api/restart in server.ts): let the running turns end within the grace, then cut what is left
   // the way stopAgent does, interrupt and not abort, so every cut turn still logs a result with its cost. The agent
@@ -1574,7 +1605,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const differs = project !== undefined && (!meta.project || normPath(project) !== normPath(meta.project));
     const notes = (differs ? projectNotes()[normPath(project!)] : undefined) ?? meta.notes; // another project: its own notes folder, as the create dialog prefills it; none known: the creator's
     const next = addWorkspace(name, project ?? meta.project, {}, notes, meta.runnerSources, meta.connectionId, meta.metricCollectors, meta.squadId);
-    next.sendToAgent(ARBITER, `[task from workspace "${meta.name}" (${meta.id})]\nThis comes from the Jarvis of another workspace, not from the user.${meta.notes ? `\n${creatorNotesLine(workspaceDir(meta as { id: string; notes: string }))}` : ''}\n\n${task}`, `workspace:${meta.id}`);
+    void next.sendToAgent(ARBITER, `[task from workspace "${meta.name}" (${meta.id})]\nThis comes from the Jarvis of another workspace, not from the user.${meta.notes ? `\n${creatorNotesLine(workspaceDir(meta as { id: string; notes: string }))}` : ''}\n\n${task}`, `workspace:${meta.id}`).catch((e) => console.warn(`task for the new workspace ${next.meta.id} not sent: ${(e as Error).message}`));
     created++;
     return next.meta;
   }
@@ -1663,7 +1694,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       spec: z.string().optional().describe('spec name (a-z 0-9 -), or absolute path of a .yaml file'),
       pid: z.string().optional().describe('pipeline id, for resume'),
       resume: z.boolean().optional(),
-    }, async (a) => ok(pipelines.start(a))),
+    }, async (a) => ok(await pipelines.start(a))),
     tool('pipeline_list', 'List the specs in the pipelines folder of this workspace\'s data folder: name, description, steps, source, goal, whether each is valid (else its first error) and which pipelines of this workspace use it. Starts nothing.', {}, async () => ok(pipelines.list())),
     tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". A skipped item is rerun with resolve "retry" (the step it was skipped at) or "step:<name>", only when the user asks and only while the pipeline is working; with no free pool slot it waits before the queued items; a paused pipeline refuses it (resume first); at a serial step retry lands at the head of the line of that step. A done item is run again with resolve "retry" or "step:<name>" and rerun: true, only when the user asks and while the pipeline is working (refused when the goal is covered; it waits like a skipped rerun when the pool is full); the earlier refs of the item stay as its previous runs and a move with one of them is refused, as is a ref another item holds or held unless ref_reuse: true. resolve "done" with note (why) finishes an escalated or skipped item without a step agent, also while paused, when the user says its work is already done; its branch is collected as for any done item unless collect: false, and a failed collect refuses the call. It is refused when it would reach a numeric goal while other items are in progress (the pipeline would end and stop their agents): wait for them to finish, or resolve skip. resolve "skip" also removes an item that waits and never started, while the pipeline runs or is paused: an "@add" item still in the queue, a waiting rerun (the item stays as it was: skipped or done) or an item in line at a serial step with no agent yet (it is skipped; the next in line gets the agent). Unstarted items of a list source stay in the spec file: edit it, and the server applies the change on its own. An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room, also while the pipeline is paused (it starts on resume; refused for a duplicate id, the id of a list source item that has not started (it starts by itself), an invalid new_item, a bad position or a pipeline that has ended).', {
       pipeline: z.string(),
@@ -1682,9 +1713,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
       rerun: z.boolean().optional().describe('with resolve "retry" or "step:<name>": required to run a done item again (its done count drops by 1; the new run must report a new ref)'),
       ref_reuse: z.boolean().optional().describe('allows a ref that another item of the pipeline holds or held'),
       collect: z.boolean().optional().describe('resolve "done" only: false skips collecting the item branch onto the integration branch, for an item whose result is not in git'),
-    }, async (a) => ok(pipelines.advance({ ...a, resolve: a.resolve as 'retry' | 'skip' | 'done' | `step:${string}` | undefined }))),
+    }, async (a) => ok(await pipelines.advance({ ...a, resolve: a.resolve as 'retry' | 'skip' | 'done' | `step:${string}` | undefined }))),
     tool('pipeline_status', 'The status table of a pipeline, or of all pipelines of this workspace without pid.', { pid: z.string().optional() }, async ({ pid }) => ok(pipelines.status(pid))),
-    tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items (and hold the queue of a serial step: no item gets an agent until resume). A pause may say why with a reason; the pause note names who paused.', { pid: z.string(), pause: z.boolean().optional(), reason: z.string().max(200).optional() }, async ({ pid, pause, reason }) => ok(pause ? pipelines.pause(pid, reason, ARBITER) : pipelines.stop(pid))),
+    tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items (and hold the queue of a serial step: no item gets an agent until resume). A pause may say why with a reason; the pause note names who paused.', { pid: z.string(), pause: z.boolean().optional(), reason: z.string().max(200).optional() }, async ({ pid, pause, reason }) => ok(await (pause ? pipelines.pause(pid, reason, ARBITER) : pipelines.stop(pid)))),
   ];
 
   // The arbiter manages every agent; a lead agent only manages its own sub-agents; everyone gets the board.
@@ -1743,10 +1774,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
           message: z.string(),
         }, async ({ id, message }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
-          if (g) return ok(sendLogist(g, message, owner));
+          if (g) return ok(await sendLogist(g, message, owner));
           const to = mine(id);
           if (pipelines.parked(to)) throw new Error(`agent ${to} waits in a pipeline pool and belongs to the server: it takes no messages`);
-          sendToAgent(to, message, owner);
+          await sendToAgent(to, message, owner);
           return ok('sent');
         }),
         tool('list_agents', `List agents you manage: id, name, status, repo, cost and the first ${LIST_TEXT} chars of the last message. Logists are marked with "logist". Not the task text. Use read_agent for the full message.`, {}, async () =>
@@ -1758,8 +1789,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
         }, async ({ id, offset, max }) => ok(readSlice(id, agents.get(mine(id))?.lastText ?? 'no such agent', offset, max))),
         tool('stop_agent', 'Stop an agent session. Its worktree and branch are removed when merged or empty and clean, else kept. A logist id stops that long-lived session (any workspace of the squad may stop a shared one); its entry and worktree stay for the next send.', { id: z.string() }, async ({ id }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
-          if (g) return ok(stopLogist(g));
-          return (stopAgent(mine(id)), ok('stopped'));
+          if (g) return ok(await stopLogist(g));
+          await stopAgent(mine(id));
+          return ok('stopped');
         }),
       ] : [])],
     });
@@ -1832,20 +1864,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Moves what git ignores out of a worktree before git worktree remove would delete it.
   // The list is written before the first move, so a crash midway loses nothing.
-  function park(a: Agent) {
-    const paths = wtIgnored(a);
-    if (!paths.length) return;
-    mkdirSync(join(IGNORED, a.id), { recursive: true });
-    listParked(a.id, [...new Set([...parkedIgnored(a.id), ...paths])]);
-    for (const p of paths) {
-      const to = join(IGNORED, a.id, p);
-      if (found(to)) throw new Error(`${a.id}: ${p} is already parked, from an earlier archive`); // a rename would replace it
-      mkdirSync(dirname(to), { recursive: true });
-      renameSync(join(a.cwd, p), to);
-    }
-  }
-
-  // Async twin of park: keep in step.
+  // Async: it runs on request paths (archive, restore rollback) that must not block the event loop on a big repo.
   async function parkA(a: Agent) {
     const paths = await wtIgnoredA(a);
     if (!paths.length) return;
@@ -1914,7 +1933,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   if (!jobsOn()) panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
-        reattach(); // sync on purpose: only on a failed archive, shared with restore
+        await reattach(); // rolls back a half-finished archive, shared with restore
       } catch (r) {
         throw new Error(`archive aborted (${(e as Error).message.trim()}), and ${(r as Error).message}`);
       }
@@ -1925,7 +1944,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Puts workdirs back after a restore: worktrees from their branches plus their parked ignored files, plain dirs from the archive.
   // Tries every agent before it throws, so a rollback puts back as much as it can.
   // undo (a failing restore): before throwing, takes back only what this call put back; workdirs that were already there stay as they are.
-  function reattach(undo = false) {
+  // Async: the worktree adds and removes run off the event loop, a checkout from a big repo blocked it for tens of seconds.
+  async function reattach(undo = false) {
     const failed: string[] = [];
     const put: Agent[] = [];
     for (const a of workers()) {
@@ -1936,9 +1956,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // the item ended: the pipeline freed its worktree on purpose
         } else if (a.repo) {
           try {
-            git(a.repo, 'worktree', 'remove', a.cwd); // a folder deleted by hand leaves its registration, which blocks add; drop only this one
+            await gitA(a.repo, 'worktree', 'remove', a.cwd); // a folder deleted by hand leaves its registration, which blocks add; drop only this one
           } catch {} // not registered
-          git(a.repo, 'worktree', 'add', a.cwd, branchOf(a));
+          await gitA(a.repo, 'worktree', 'add', a.cwd, branchOf(a));
           put.push(a);
           unpark(a);
         } else if (ownPlainDir(a) && existsSync(join(PARKED, a.id))) {
@@ -1949,7 +1969,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       } catch (e) {
         const msg = (e as Error).message.trim();
         // Branch merged and deleted, or repo gone: the agent stays, without a workdir.
-        if (a.repo && !hasBranch(a.repo, branchOf(a))) console.warn(`no workdir for ${a.id}: ${msg}`);
+        if (a.repo && !(await hasBranchA(a.repo, branchOf(a)))) console.warn(`no workdir for ${a.id}: ${msg}`);
         // An item's worktree is made again from its branch at the item's next step, which then names the problem: one item must not roll back the whole restore.
         else if (a.sharedWorkdir) console.warn(`no item workdir for ${a.id}: ${msg}`);
         // Anything the user can fix (branch checked out elsewhere, a locked stale worktree, a permission error under worktrees/) fails loudly; the callers roll back.
@@ -1961,8 +1981,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
         try {
           if (!a.repo) renameSync(a.cwd, join(PARKED, a.id));
           else {
-            park(a); // the remove below would delete what unpark() put back
-            git(a.repo, 'worktree', 'remove', a.cwd); // just checked out, so no --force
+            await parkA(a); // the remove below would delete what unpark() put back
+            await gitA(a.repo, 'worktree', 'remove', a.cwd); // just checked out, so no --force
           }
         } catch (e) {
           console.warn(`cannot take back the workdir of ${a.id}: ${(e as Error).message.trim()}`);
@@ -1978,16 +1998,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const jobs = createJobs({
     ws: meta.id, panels, registry: registry(), allowed: () => meta.runnerSources,
     always: (source, id) => pipelines.watching(source, id),
-    onChanges: (changes) => {
+    onChanges: async (changes) => {
       // externalLine() first for every change: it applies the auto-move of an arbiter: false watch step itself, so filtering before it would kill those moves. Its verdict then splits the batch: true (a pipeline-owned id whose change needs no arbiter turn) drops the change whole, so a part of only such changes wakes nobody; false (no item waits: the arbiter may watch the id itself) and { line } (a watch step the arbiter routes, or a dirty auto-move) keep it, the line following the status message with the exact pipeline_advance call.
+      // One change at a time, in order: each auto-move runs on the workspace chain. A failed move keeps the change, with no line: the arbiter reads the status itself.
       const kept: typeof changes = [], lines: string[] = [];
       for (const c of changes) {
-        const v = pipelines.externalLine(c);
+        const v = await pipelines.externalLine(c).catch(() => false as const);
         if (v === true) continue;
         kept.push(c);
         if (v !== false) lines.push(v.line);
       }
-      if (kept.length) systemNote(jobsMessage(kept) + lines.map((l) => `\n${l}`).join(''));
+      if (kept.length) await systemNote(jobsMessage(kept) + lines.map((l) => `\n${l}`).join(''));
     },
     onNotice: (n) => systemNote(`[runners] ${n.text}`),
     onCancel: (c) => emit('runner_cancel_requested', c),
@@ -2013,14 +2034,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const openItemTexts = () => { openItems?.refresh(); return ((panelsLast.get(OPEN_ITEMS_PANEL_ID)?.data as { items?: { kind: string; text: string }[] } | undefined)?.items ?? []).filter((i) => i.kind !== 'done').map((i) => i.text); };
   syncOpenItems();
   const restartCovered = new Set<string>(); // agents the pipeline restart notes below already tell the arbiter of
-  const interruptedSteps = pipelines.restartNotes((id) => restartCut.has(id) && !!restartCovered.add(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
-  if (interruptedSteps.length) setImmediate(() => interruptedSteps.forEach(systemNote)); // after the workspace is registered, one note per item
-  const cutNote = restartCutNote(restartCut, restartCovered, (id) => !!agents.get(id)?.logist);
-  if (cutNote) setImmediate(() => systemNote(cutNote)); // one note for cut agents no pipeline note covers: without it their arbiter would wait for a report that never comes
+  // After the workspace is registered. restartNotes runs on the workspace chain (its watch auto-moves are chained
+  // api calls) and fills restartCovered, so the cut note must be computed after it: without it their arbiter would
+  // wait for a report that never comes. One note per item, then the one cut note.
+  setImmediate(() => void (async () => {
+    const interruptedSteps = await pipelines.restartNotes((id) => restartCut.has(id) && !!restartCovered.add(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
+    for (const l of interruptedSteps) await systemNote(l);
+    const cutNote = restartCutNote(restartCut, restartCovered, (id) => !!agents.get(id)?.logist);
+    if (cutNote) await systemNote(cutNote);
+  })().catch((e) => console.warn(`restart notes of ${meta.id} failed: ${(e as Error).message}`)));
   if (resetUnseeded && agents.get(ARBITER)) setImmediate(() => { // after the workspace is registered
     resetUnseeded = false;
     resetBorn = true; // the floor guard applies to the resent session too
-    try { sendToAgent(ARBITER, resetSeed({ ...seedFacts(agent(ARBITER)), ...lastReset }), 'system'); } catch (e) { (resetBorn = false, console.warn(`seed of ${meta.id} not resent: ${(e as Error).message}`)); }
+    sendToAgent(ARBITER, resetSeed({ ...seedFacts(agent(ARBITER)), ...lastReset }), 'system').then(() => {}, (e) => { resetBorn = false; console.warn(`seed of ${meta.id} not resent: ${(e as Error).message}`); }); // the seed was silently lost without the await
   });
   if (agents.get(ARBITER)?.cwd !== ARBITER_HOME) {
     // SDK sessions are stored per folder, so a moved arbiter starts a fresh conversation.
@@ -2112,7 +2138,7 @@ export const logistClock = { now: () => Date.now() };
 // session (the worktree stays: tidy skips logists). A throw from a hook leaves the registry unchanged.
 export const logists = createLogists({
   now: () => logistClock.now(),
-  spawn: (g, ctx) => {
+  spawn: async (g, ctx) => {
     const w = workspaces.get(ctx.workspaceId);
     if (!w) throw new Error(`no workspace ${ctx.workspaceId} for logist ${ctx.logistId}`);
     return w.spawnLogist(g, ctx);
@@ -2120,7 +2146,7 @@ export const logists = createLogists({
   stop: (e) => {
     const w = workspaces.get(e.workspaceId);
     if (!w) throw new Error(`no workspace ${e.workspaceId} for logist ${e.logistId}`);
-    w.stopAgent(e.agentId);
+    void w.stopAgent(e.agentId).catch((x) => logLine(`stop of logist ${e.logistId}: ${(x as Error).message}`)); // fire-and-forget: the registry entry is dead either way, its worktree stays
   },
 });
 
@@ -2178,7 +2204,7 @@ setInterval(sweepLogists, 30_000).unref();
 // MAX_STOPS_PER_TICK agents across ALL workspaces (a per-workspace cap would scale with the workspace count
 // and re-create the one-round lag): workspaces drain in map order, oldest idle first within each, the rest
 // next tick. Exported for the round-budget test.
-export const sweepIdleAgents = (now = Date.now()): void => {
+export const sweepIdleAgents = async (now = Date.now()): Promise<void> => {
   const ttl = agentIdleTtlMinutes(readStore().agentIdleTtlMinutes);
   if (!ttl) return;
   let budget = MAX_STOPS_PER_TICK;
@@ -2186,10 +2212,10 @@ export const sweepIdleAgents = (now = Date.now()): void => {
     // detach's error flips stamp the TTL clock while the archive is removing the agents' worktrees; a stop now would race that removal.
     if (archiving.has(w.meta.id)) continue;
     if (budget <= 0) break;
-    try { budget -= w.idleSweep(ttl, budget, now); } catch (e) { console.error(`idle sweep failed in workspace ${w.meta.id}: ${(e as Error).message}`); }
+    try { budget -= await w.idleSweep(ttl, budget, now); } catch (e) { console.error(`idle sweep failed in workspace ${w.meta.id}: ${(e as Error).message}`); }
   }
 };
-setInterval(sweepIdleAgents, 30_000).unref();
+setInterval(() => void sweepIdleAgents().catch((e) => console.error(`idle sweep failed: ${(e as Error).message}`)), 30_000).unref();
 
 // Server shutdown: stops every workspace's runners (kill_on_stop daemons are killed, survive daemons keep running).
 export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => w.jobs.stop()));
@@ -2605,7 +2631,7 @@ export const listRunners = (ws: unknown) => wsOrFail(ws).jobs.runners();
 // GET /api/pipelines?ws=: the spec catalog and the running pipelines of one workspace.
 export const pipelineOverview = (ws: unknown) => wsOrFail(ws).pipelines.overview();
 // POST /api/pipelines/start: the same start as the arbiter's pipeline_start tool, from the UI.
-export const pipelineStart = (ws: unknown, spec: unknown) => wsOrFail(ws).pipelines.start({ spec: spec === undefined ? undefined : String(spec) });
+export const pipelineStart = async (ws: unknown, spec: unknown) => wsOrFail(ws).pipelines.start({ spec: spec === undefined ? undefined : String(spec) });
 // PATCH /api/pipelines/settings: the global enabled flag of one pipeline spec ("Disabled everywhere"). 204; a spec no workspace has in its catalog is 404.
 export function setPipelineSpecSettings(b: { name?: unknown; globalEnabled?: unknown }) {
   if (typeof b.name !== 'string' || !SPEC_NAME.test(b.name)) throw fail(400, `pipeline settings: name is ${JSON.stringify(b.name) ?? 'missing'}. Allowed: a spec name of a-z 0-9 -, at most 40 chars.`);
@@ -2614,14 +2640,14 @@ export function setPipelineSpecSettings(b: { name?: unknown; globalEnabled?: unk
   setSpecGlobalEnabled(b.name as string, b.globalEnabled);
 }
 // POST /api/pipelines/<pid>/pause: the pipeline panel's old pause action, with an optional reason that becomes the pause note.
-export const pipelinePause = (ws: unknown, pid: string, reason?: unknown) => wsOrFail(ws).pipelines.pause(pid, reason === undefined ? undefined : String(reason));
+export const pipelinePause = async (ws: unknown, pid: string, reason?: unknown) => wsOrFail(ws).pipelines.pause(pid, reason === undefined ? undefined : String(reason));
 // POST /api/pipelines/<pid>/resume: the panel's old resume action.
-export const pipelineResume = (ws: unknown, pid: string) => wsOrFail(ws).pipelines.resume(pid);
+export const pipelineResume = async (ws: unknown, pid: string) => wsOrFail(ws).pipelines.resume(pid);
 // POST /api/pipelines/<pid>/pool: the panel's old pool action (the stepper). Body {auto: true} hands the pool back to autoscale after a manual set suspended it.
-export const pipelineSetPool = (ws: unknown, pid: string, value: unknown) => wsOrFail(ws).pipelines.setPool(pid, value);
-export const pipelinePoolAuto = (ws: unknown, pid: string) => wsOrFail(ws).pipelines.setPoolAuto(pid);
+export const pipelineSetPool = async (ws: unknown, pid: string, value: unknown) => wsOrFail(ws).pipelines.setPool(pid, value);
+export const pipelinePoolAuto = async (ws: unknown, pid: string) => wsOrFail(ws).pipelines.setPoolAuto(pid);
 // POST /api/pipelines/<pid>/resolve: the user answers an escalated or waiting item from the UI, a thin adapter over the arbiter's pipeline_advance resolve moves. First answer wins: the item state refuses a stale resolve with the same plain message the arbiter gets, and an escalation routed to the arbiter (the pipeline's escalate.to, or the item's own escalate.rules match) is refused here (the UI hides its buttons; the arbiter's own pipeline_advance resolve still works). The QUIET tail line is arbiter-only text and is left out.
-export function pipelineResolve(ws: unknown, pid: string, b: { item?: unknown; action?: unknown; step?: unknown; note?: unknown }): string {
+export async function pipelineResolve(ws: unknown, pid: string, b: { item?: unknown; action?: unknown; step?: unknown; note?: unknown }): Promise<string> {
   const pipelines = wsOrFail(ws).pipelines;
   const bad = (m: string) => Object.assign(new Error(m), { status: 400 });
   if (typeof b.item !== 'string' || !b.item) throw bad('resolve needs item: the id of the item to answer');
@@ -2641,10 +2667,10 @@ export function pipelineResolve(ws: unknown, pid: string, b: { item?: unknown; a
     }
     throw bad('resolve action must be retry, skip, step, done or rerun');
   };
-  return pipelines.advance(resolve()).split('\n').filter((l) => l !== QUIET).join('\n');
+  return (await pipelines.advance(resolve())).split('\n').filter((l) => l !== QUIET).join('\n');
 }
 // POST /api/pipelines/<pid>/next: the panel's "add next from queue", starts the head of the queue, also while paused.
-export const pipelineNext = (ws: unknown, pid: string) => wsOrFail(ws).pipelines.next(pid);
+export const pipelineNext = async (ws: unknown, pid: string) => wsOrFail(ws).pipelines.next(pid);
 // PATCH /api/runners: the tick of one runner (null removes it). The row keeps it, so it survives a restart.
 export function setRunnerPollS(ws: unknown, runnerId: unknown, pollS: unknown) {
   const w = wsOrFail(ws);
@@ -2787,7 +2813,7 @@ export function deleteArchived(id: string, confirmName: string) {
   rmSync(join(ARCHIVE, id), { recursive: true });
 }
 
-export function restoreWorkspace(id: string) {
+export async function restoreWorkspace(id: string) {
   if (archiving.has(id)) throw new ArchiveInProgress(id); // the notes move of the archive is still pending
   const from = join(ARCHIVE, id);
   if (!existsSync(join(from, 'meta.json')) || workspaces.has(id)) throw new Error(`cannot restore ${id}`);
@@ -2801,7 +2827,7 @@ export function restoreWorkspace(id: string) {
   let w: Workspace;
   try {
     w = createWorkspace(meta);
-    w.reattach(true);
+    await w.reattach(true);
   } catch (e) {
     renameSync(to, from); // a failed restore must stay in the archive, not vanish from both lists
     throw e;

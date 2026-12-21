@@ -46,12 +46,12 @@ test('the event loop keeps running during an archive, a second archive of the wo
     try {
       const inProgress = (e: unknown) => e instanceof ArchiveInProgress && (e as { status?: number }).status === 409 && /archive in progress/.test((e as Error).message);
       await assert.rejects(archiveWorkspace('slow', true), inProgress);
-      assert.throws(() => w.sendToAgent('a1', 'hello', 'user'), inProgress); // no turn may start while the worktrees are being removed
-      assert.throws(() => w.deleteAgent('a1'), inProgress);
-      assert.throws(() => w.compactAgent('a1'), inProgress);
-      assert.throws(() => w.resetArbiterNow(), inProgress);
-      assert.throws(() => w.sendToAgent('arbiter', 'note', 'system'), inProgress); // system senders catch it and queue
-      assert.throws(() => restoreWorkspace('slow'), inProgress); // its notes move is still pending
+      await assert.rejects(w.sendToAgent('a1', 'hello', 'user'), inProgress); // no turn may start while the worktrees are being removed
+      await assert.rejects(() => w.deleteAgent('a1'), inProgress);
+      await assert.rejects(w.compactAgent('a1'), inProgress);
+      await assert.rejects(w.resetArbiterNow(), inProgress);
+      await assert.rejects(w.sendToAgent('arbiter', 'note', 'system'), inProgress); // system senders catch it and queue
+      await assert.rejects(() => restoreWorkspace('slow'), inProgress); // its notes move is still pending
     } finally {
       await first; // never leave the archive running into the next test
     }

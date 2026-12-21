@@ -306,7 +306,8 @@ const server = createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/api/agent-log') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? ''));
+    const from = Number(url.searchParams.get('pos')) || 0; // the log position the client already holds; missing or 0 answers the whole log
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from));
   } else if (req.method === 'GET' && url.pathname === '/api/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();

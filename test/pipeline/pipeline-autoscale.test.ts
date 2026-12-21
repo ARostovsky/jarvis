@@ -15,7 +15,7 @@ const spec = (head = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal:
   `pipeline: t\nversion: 2\n${head}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`;
 const errs = (text: string) => { try { parse(text); } catch (e) { assert.ok(e instanceof PipelineSpecError); return e.errors.join('\n'); } assert.fail('parse accepted the spec'); return ''; };
 
-test('parse: pool_autoscale defaults, bounds and refusals', () => {
+test('parse: pool_autoscale defaults, bounds and refusals', async () => {
   const s = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load, queue]}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
   assert.deepEqual(s.pool_autoscale, { metrics: ['load', 'queue'], every: 300, min: 1, max: 50 }, 'defaults: every 300, min 1, max limits.maxPool');
   const full = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load], every: 3600, min: 2, max: 3}'));
@@ -33,7 +33,7 @@ test('parse: pool_autoscale defaults, bounds and refusals', () => {
   assert.equal(parse(spec()).pool_autoscale, undefined, 'the section is optional: a spec without it is manual, the plain stepper');
 });
 
-test('autoscaleStep: worst wins, ok grows by 1 up to max, bad drops to min at once, warn and missing hold', () => {
+test('autoscaleStep: worst wins, ok grows by 1 up to max, bad drops to min at once, warn and missing hold', async () => {
   const a: NonNullable<Spec['pool_autoscale']> = { metrics: ['m', 'n'], every: 300, min: 2, max: 4 };
   const v = (name: string, verdict?: MetricVerdict) => ({ name, verdict });
   assert.deepEqual(autoscaleStep(2, a, [v('m', 'ok'), v('n', 'ok')]), { missing: [], pool: 3 }, 'ok grows by 1');
@@ -48,7 +48,7 @@ test('autoscaleStep: worst wins, ok grows by 1 up to max, bad drops to min at on
   assert.deepEqual(autoscaleStep(3, a, [v('m'), v('n', 'bad')]), { missing: ['m'], pool: 2 }, 'a real bad wins over a missing one');
 });
 
-test('autoscaleStep: every decision clamps into [min, max]: below min rises at once, above max falls at once', () => {
+test('autoscaleStep: every decision clamps into [min, max]: below min rises at once, above max falls at once', async () => {
   const a: NonNullable<Spec['pool_autoscale']> = { metrics: ['m'], every: 300, min: 3, max: 5 };
   const calls = (verdict?: MetricVerdict) => [{ name: 'm', verdict }];
   assert.deepEqual(autoscaleStep(1, a, calls('ok')), { missing: [], pool: 3 }, 'below min: the first ok decision rises to min at once, not by 1');
@@ -60,7 +60,7 @@ test('autoscaleStep: every decision clamps into [min, max]: below min rises at o
   assert.deepEqual(autoscaleStep(2, a, calls('bad')), { missing: [], pool: 3 }, 'bad below min rises to min');
 });
 
-test('the autoscale flag: active from start, a manual set suspends, an auto event keeps it active, pipeline_autoscale resumes, a reload keeps or drops it', () => {
+test('the autoscale flag: active from start, a manual set suspends, an auto event keeps it active, pipeline_autoscale resumes, a reload keeps or drops it', async () => {
   const started = (text: string) => [{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(text), at: 1 } as PipelineEvent];
   const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load]}';
   const st = reduce(started(spec(withSection)));
@@ -96,7 +96,7 @@ test('the autoscale flag: active from start, a manual set suspends, an auto even
   assert.equal(gained.autoscale, 'active', 'a section that arrives by reload starts active');
 });
 
-test('status and panel show the one effective pool and who owns it', () => {
+test('status and panel show the one effective pool and who owns it', async () => {
   const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load]}';
   const st = reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(spec(withSection)), at: 1 }]);
   assert.match(renderStatus(st), /, pool 2 \(auto\) ·/);
@@ -119,7 +119,7 @@ function fakeClock() {
   return {
     now: () => t,
     after: (ms: number, fn: () => void) => { const x = { at: t + ms, fn }; timers.push(x); return () => { timers = timers.filter((y) => y !== x); }; },
-    advance(ms: number) { t += ms; for (const x of timers.filter((y) => y.at <= t).sort((a, b) => a.at - b.at)) { timers = timers.filter((y) => y !== x); x.fn(); } },
+    async advance(ms: number) { t += ms; for (const x of timers.filter((y) => y.at <= t).sort((a, b) => a.at - b.at)) { timers = timers.filter((y) => y !== x); x.fn(); } await new Promise((r) => setImmediate(r)); },
   };
 }
 
@@ -144,8 +144,8 @@ function setup(text = AUTO_SPEC, verdicts: Record<string, MetricVerdict | undefi
   let n = 0;
   const p = createPipelines({
     emit: (_t, e) => log.push(e as PipelineEvent),
-    spawn: (s) => { void s; const id = `ag-${++n}`; spawned.push(id); return id; },
-    stop: () => {},
+    spawn: async (s) => { void s; const id = `ag-${++n}`; spawned.push(id); return id; },
+    stop: async () => {},
     costOf: () => 0,
     reportsDir: (pid) => `/reports/${pid}`,
     data: () => '/r',
@@ -159,78 +159,78 @@ const poolEvents = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipel
 const autos = (log: PipelineEvent[]) => poolEvents(log).filter((e) => (e as { source?: string }).source === 'auto');
 const pools = (log: PipelineEvent[]) => autos(log).map((e) => (e as { pool: number }).pool);
 
-test('wiring: ok grows the pool by 1 per interval up to max, the grown pool starts items at once, the event is source: auto', () => {
+test('wiring: ok grows the pool by 1 per interval up to max, the grown pool starts items at once, the event is source: auto', async () => {
   const { p, log, spawned, clock, file } = setup();
-  p.start({ spec: file });
+  await p.start({ spec: file });
   assert.equal(spawned.length, 1, 'pool 1 starts one item');
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2]);
   assert.equal(spawned.length, 2, 'the grown pool starts the next item at once');
   assert.match(p.status('demo'), /, pool 2 \(auto\) ·/);
   assert.equal(p.views()[0].data.pool, 2, 'the panel shows the same single number');
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 3]);
   assert.equal(spawned.length, 3);
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 3], 'at max: no further event');
   assert.equal(p.views()[0].data.autoscale, 'active');
 });
 
-test('wiring: bad drops the pool to min at once, warn holds, a missing collector holds with one note under the status', () => {
+test('wiring: bad drops the pool to min at once, warn holds, a missing collector holds with one note under the status', async () => {
   const { p, log, clock, file, setVerdicts } = setup();
-  p.start({ spec: file });
-  clock.advance(60_000);
+  await p.start({ spec: file });
+  await clock.advance(60_000);
   setVerdicts({ load: 'bad', queue: 'ok' });
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 1], 'the worst verdict drops the pool to min');
   setVerdicts({ load: 'warn', queue: 'ok' });
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.equal(pools(log).length, 2, 'warn holds: no event');
   setVerdicts({ load: 'bad', queue: undefined }); // a missing one counts as warn, but bad still wins
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 1], 'bad at min already: nothing left to drop');
   setVerdicts({ load: undefined, queue: undefined });
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.equal(pools(log).length, 2, 'all missing: hold');
   assert.match(p.status('demo'), /autoscale holds the pool: collector load, queue is missing or stale/);
   setVerdicts({ load: 'ok', queue: 'ok' });
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.doesNotMatch(p.status('demo'), /autoscale holds/, 'the note goes when the collectors answer again');
 });
 
-test('wiring: a manual set suspends autoscale, the suspension is visible in status and panel, and setPoolAuto resumes it mid-run', () => {
+test('wiring: a manual set suspends autoscale, the suspension is visible in status and panel, and setPoolAuto resumes it mid-run', async () => {
   const { p, log, clock, file } = setup();
-  p.start({ spec: file });
-  clock.advance(60_000);
-  assert.deepEqual(p.setPool('demo', 1), { pool: 1 });
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.deepEqual(await p.setPool('demo', 1), { pool: 1 });
   assert.match(p.status('demo'), /, pool 1 \(auto suspended\) ·/);
   assert.equal(p.views()[0].data.autoscale, 'suspended');
   assert.equal(p.views()[0].data.pool, 1, 'the panel shows the one effective number the manual set wrote');
-  clock.advance(180_000);
+  await clock.advance(180_000);
   assert.equal(pools(log).length, 1, 'suspended: no tick changes the pool');
   assert.equal((poolEvents(log).at(-1) as { source?: string }).source, undefined, 'the manual event has no source');
-  assert.deepEqual(p.setPoolAuto('demo'), { autoscale: 'active' });
-  assert.deepEqual(p.setPoolAuto('demo'), { autoscale: 'active' }, 'a second hand-back logs nothing and stays ok');
+  assert.deepEqual(await p.setPoolAuto('demo'), { autoscale: 'active' });
+  assert.deepEqual(await p.setPoolAuto('demo'), { autoscale: 'active' }, 'a second hand-back logs nothing and stays ok');
   assert.equal(log.filter((e) => e.type === 'pipeline_autoscale').length, 1);
   assert.match(p.status('demo'), /, pool 1 \(auto\) ·/);
   assert.equal(p.views()[0].data.autoscale, 'active');
-  clock.advance(60_000);
+  await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 2], 'resumed mid-run: the next tick scales again');
 });
 
-test('wiring: a spec without the section never autoscales and setPoolAuto is refused; a paused pipeline stops ticking', () => {
+test('wiring: a spec without the section never autoscales and setPoolAuto is refused; a paused pipeline stops ticking', async () => {
   const { p, log, clock, file } = setup(plain(AUTO_SPEC));
-  p.start({ spec: file });
-  clock.advance(300_000);
+  await p.start({ spec: file });
+  await clock.advance(300_000);
   assert.equal(poolEvents(log).length, 0, 'no section: no autoscale at all');
   assert.doesNotMatch(p.status('demo'), /\(auto\)/);
-  assert.throws(() => p.setPoolAuto('demo'), (e: unknown) => /no pool_autoscale section/.test((e as Error).message) && (e as { status?: number }).status === 409);
+  await assert.rejects(p.setPoolAuto('demo'), (e: unknown) => /no pool_autoscale section/.test((e as Error).message) && (e as { status?: number }).status === 409);
   const a = setup();
-  a.p.start({ spec: a.file });
-  a.p.pause('demo');
-  a.clock.advance(300_000);
+  await a.p.start({ spec: a.file });
+  await a.p.pause('demo');
+  await a.clock.advance(300_000);
   assert.equal(poolEvents(a.log).length, 0, 'paused: no tick');
-  a.p.resume('demo');
-  a.clock.advance(60_000);
+  await a.p.resume('demo');
+  await a.clock.advance(60_000);
   assert.deepEqual(pools(a.log), [2], 'resumed: the timer runs again');
 });

@@ -48,11 +48,11 @@ export function toolDone(e) {
     if (dur) dur.textContent = a.durs.get(e.toolUseId); // absent: the line is not on screen (another agent, outside the built tail); a later render reads `durs`
   }
 }
-// The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). Lines that came live meanwhile and are not in the answer follow it.
+// The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). The fetch sends the log position the entry already holds, so it needs only the lines after it (a snapshot rebuild makes a new entry without one: 0, the whole log). Lines that came live meanwhile and are not in the answer follow it.
 function loadLog(id) {
   const a = agents.get(id), ws = WS;
   if (!a || a.loaded) return Promise.resolve();
-  return (a.loading ??= fetch(`/api/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
+  return (a.loading ??= fetch(`/api/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&pos=${a.pos ?? 0}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
     if (WS !== ws) return;
     if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
     let st;

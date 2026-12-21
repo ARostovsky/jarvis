@@ -24,7 +24,7 @@ export type SpawnToolCtx = {
   squadOf: () => Squad | undefined;
   agents: Map<string, Agent>;
   owner: string;
-  spawnAgent: (name: string, task: string, repo?: string, parentId?: string, spec?: SpawnSpec, workdir?: ItemWorkdir) => Agent;
+  spawnAgent: (name: string, task: string, repo?: string, parentId?: string, spec?: SpawnSpec, workdir?: ItemWorkdir) => Promise<Agent>;
   ok: (v: unknown) => { content: { type: 'text'; text: string }[] };
 };
 
@@ -44,7 +44,7 @@ export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: Spawn
     const parent = agents.get(owner)!;
     const choice = resolveSpawn(squadOf(), role, effort, owner === ARBITER ? undefined : parent.role, parent.effort);
     if (!choice.ok) throw new Error(choice.error);
-    const a = spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead });
+    const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead });
     return ok({ id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) });
   });
 };

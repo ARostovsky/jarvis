@@ -55,11 +55,11 @@ async function roundTrip(ws: string, leadId: string, childId: string) {
   await archiveWorkspace(ws);
   assert.ok(!existsSync(wt(leadId)) && !existsSync(wt(childId)));
   assert.deepEqual(archivedInfo(ws).branches, [`${repo}: jarvis/${leadId}`, `${repo}: jarvis/${childId}`]);
-  restoreWorkspace(ws);
+  await restoreWorkspace(ws);
   assert.equal(readFileSync(join(wt(childId), 'f'), 'utf8'), `${leadId}\n`);
   const w = workspaces.get(ws)!;
-  w.deleteAgent(leadId);
-  w.deleteAgent(childId);
+  await w.deleteAgent(leadId);
+  await w.deleteAgent(childId);
   assert.ok(!registered(wt(leadId)) && !registered(wt(childId)));
   assert.equal(git(repo, 'show', `jarvis/${childId}:f`), leadId); // branches stay
 }

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { lstat as lstatP, rm as rmP, unlink as unlinkP } from 'node:fs/promises';
@@ -7,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DATA_DIR } from '../server/local-file.ts';
 import { STATUS_ARGS } from './verdict.ts';
 import { integrationBranch } from '../pipeline/pipeline-git.ts';
-import { ARBITER, git, gitA, exists, type Agent } from './agents-types.ts';
+import { ARBITER, git, gitA, exists, execFileP, type Agent } from './agents-types.ts';
 
 export const WORKTREES = join(DATA_DIR, 'worktrees');
 let seq = 0; // workCommit's throwaway index files
@@ -165,10 +164,7 @@ function ignoredPaths(raw: string) {
   return paths;
 }
 
-const addAll = (g: (...args: string[]) => string) =>
-  g('add', '-A', '--', '.', ...g('ls-files', '-s', '-z').split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
-
-// Async twin of addAll and commitWork: keep in step.
+// Commits everything in the worktree, async: it runs on request paths (agent delete) that must not block the event loop on a big repo.
 const addAllA = async (g: (...args: string[]) => Promise<string>) =>
   g('add', '-A', '--', '.', ...(await g('ls-files', '-s', '-z')).split('\0').filter((l) => l.startsWith('160000 ')).map((l) => `:(exclude,literal)${l.split('\t')[1]}`));
 export async function commitWorkA(a: Agent, message: string) {
@@ -178,24 +174,18 @@ export async function commitWorkA(a: Agent, message: string) {
   await g('commit', '-m', message);
 }
 
-export function commitWork(a: Agent, message: string) {
-  const at = wtGit(a);
-  const g = (...args: string[]) => git(a.cwd, ...at, ...args);
-  addAll(g);
-  g('commit', '-m', message);
-}
-
 // The worktree's HEAD plus its uncommitted work (untracked files too) as a commit, built in a throwaway index so the checkout itself is untouched.
-export function workCommit(a: Agent): string {
-  const at = wtGit(a);
-  const head = git(a.cwd, ...at, 'rev-parse', 'HEAD').trim();
-  if (!wtChanges(a, at)) return head;
+// Async: it runs on the spawn path, where a git worktree add on a big repo must not block the event loop.
+export async function workCommitA(a: Agent): Promise<string> {
+  const at = await wtGitA(a);
+  const head = (await gitA(a.cwd, ...at, 'rev-parse', 'HEAD')).trim();
+  if (!(await wtChangesA(a, at))) return head;
   const env = { ...process.env, GIT_INDEX_FILE: join(tmpdir(), `jarvis-index-${process.pid}-${++seq}`) };
-  const g = (...args: string[]) => execFileSync('git', ['-C', a.cwd, ...at, ...args], { encoding: 'utf8', stdio: 'pipe', env }).trim();
+  const g = (...args: string[]) => execFileP('git', ['-C', a.cwd, ...at, ...args], { encoding: 'utf8', env }).then((r) => r.stdout.trim());
   try {
-    g('read-tree', head);
-    addAll(g);
-    return g('commit-tree', g('write-tree'), '-p', head, '-m', 'jarvis: uncommitted work of the parent at spawn');
+    await g('read-tree', head);
+    await addAllA(g);
+    return await g('commit-tree', await g('write-tree'), '-p', head, '-m', 'jarvis: uncommitted work of the parent at spawn');
   } finally {
     rmSync(env.GIT_INDEX_FILE, { force: true });
   }
@@ -205,14 +195,15 @@ export function workCommit(a: Agent): string {
 // ws: the workspace id of a logist (the only caller that passes it): its folder and branch end in a hash of the
 // workspace id, as itemDir's do, so two workspaces with the same logist id and the same git project never share a
 // folder or a branch; the readable part is for the user. Other agents keep the plain id.
-export function makeWorkdir(id: string, repo?: string, from?: string, owner?: string, ws?: string): { cwd: string; repo?: string; base?: string } {
+// Async: the worktree add of a spawn checks out a big repo, which must not block the event loop.
+export async function makeWorkdirA(id: string, repo?: string, from?: string, owner?: string, ws?: string): Promise<{ cwd: string; repo?: string; base?: string }> {
   mkdirSync(WORKTREES, { recursive: true });
   const name = ws ? `${id}-${createHash('sha256').update(ws).digest('hex').slice(0, 8)}` : id;
   const dir = join(WORKTREES, name);
   // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
   if (repo && existsSync(join(repo, '.git'))) {
-    git(repo, 'worktree', 'add', '-b', `jarvis/${name}`, dir, ...(from ? [from] : []));
-    return { cwd: dir, repo: owner ?? resolve(repo), base: git(dir, 'rev-parse', 'HEAD').trim() };
+    await gitA(repo, 'worktree', 'add', '-b', `jarvis/${name}`, dir, ...(from ? [from] : []));
+    return { cwd: dir, repo: owner ?? resolve(repo), base: (await gitA(dir, 'rev-parse', 'HEAD')).trim() };
   }
   // shortcut: non-git repo is used in place (no isolation), add copy/sandbox if this bites
   if (repo) return { cwd: resolve(repo) };
@@ -226,31 +217,32 @@ export type ItemWorkdir = { cwd: string; repo: string; branch: string };
 // The folder name ends in a hash of workspace, pipeline and branch (joined by a character none of them holds), so `demo` + `2-x` and `demo-2` + `x`, or two workspaces with the same pid, never share a folder; the readable part is for the user.
 export const itemDir = (ws: string, pid: string, branch: string) => join(WORKTREES, `${`item-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 100)}-${createHash('sha256').update([ws, pid, branch].join('\0')).digest('hex').slice(0, 8)}`);
 // The branch a registered worktree of the repo has at that path, '' for a detached one, undefined when none is registered there.
-function worktreeBranch(repo: string, cwd: string): string | undefined {
+// Async twin of the porcelain read: the item worktree add of a spawn checks out a big repo, which must not block the event loop.
+async function worktreeBranchA(repo: string, cwd: string): Promise<string | undefined> {
   const at = join(realpathSync(dirname(cwd)), basename(cwd)); // git lists real paths
-  for (const block of git(repo, 'worktree', 'list', '--porcelain').split('\n\n')) {
+  for (const block of (await gitA(repo, 'worktree', 'list', '--porcelain')).split('\n\n')) {
     const lines = block.split('\n');
     if (lines[0] === `worktree ${at}`) return lines.find((l) => l.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length) ?? '';
   }
 }
 // Makes or finds the item's worktree. Refuses a folder that is not the item's own, so two items never share one by a name clash.
-export function itemWorkdir(repo: string, ws: string, pid: string, branch: string): ItemWorkdir {
+export async function itemWorkdirA(repo: string, ws: string, pid: string, branch: string): Promise<ItemWorkdir> {
   mkdirSync(WORKTREES, { recursive: true });
-  const cwd = itemDir(ws, pid, branch), at = worktreeBranch(repo, cwd);
+  const cwd = itemDir(ws, pid, branch), at = await worktreeBranchA(repo, cwd);
   if (at === branch && existsSync(cwd)) return { cwd, repo, branch };
   if (existsSync(cwd)) throw new Error(`${cwd} exists and is not the worktree of ${branch}`);
   if (at !== undefined && at !== branch) throw new Error(`${cwd} is registered as a worktree of ${at || 'a detached head'}, not of ${branch}: left as it is`);
-  if (at !== undefined) git(repo, 'worktree', 'remove', cwd); // registered for this branch, but the folder is gone: drop only this registration
-  if (hasBranch(repo, branch)) git(repo, 'worktree', 'add', cwd, branch); // the branch outlived its worktree (item ended, archive)
-  else git(repo, 'worktree', 'add', '-b', branch, cwd, integrationBranch(pid));
+  if (at !== undefined) await gitA(repo, 'worktree', 'remove', cwd); // registered for this branch, but the folder is gone: drop only this registration
+  if (await hasBranchA(repo, branch)) await gitA(repo, 'worktree', 'add', cwd, branch); // the branch outlived its worktree (item ended, archive)
+  else await gitA(repo, 'worktree', 'add', '-b', branch, cwd, integrationBranch(pid));
   return { cwd, repo, branch };
 }
 // The end of an item: its worktree is removed when it has nothing uncommitted or ignored, the branch always stays. Returns why the worktree stayed, or undefined.
-export function freeItemWorkdir(repo: string, ws: string, pid: string, branch: string): string | undefined {
+export async function freeItemWorkdirA(repo: string, ws: string, pid: string, branch: string): Promise<string | undefined> {
   const cwd = itemDir(ws, pid, branch);
   try {
-    if (!existsSync(cwd) || worktreeBranch(repo, cwd) !== branch) return;
-    const kept = removeCleanWorktree({ cwd, repo });
+    if (!existsSync(cwd) || (await worktreeBranchA(repo, cwd)) !== branch) return;
+    const kept = await removeCleanWorktreeA({ cwd, repo });
     return kept && `item worktree ${kept}; branch ${branch} stays`;
   } catch (e) {
     return `item worktree ${cwd} kept: ${(e as Error).message.trim().split('\n')[0]}`;

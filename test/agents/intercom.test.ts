@@ -11,6 +11,8 @@ process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 const { addWorkspace, loadWorkspaces, workspaces, URGENT_WAKE_MAX, URGENT_WAKE_WINDOW_MS, URGENT_PAIR_CHAIN_MAX, wakeClock, ARBITER } = await import('../../src/agents/agents.ts');
 
 const idle = async (...ws: ReturnType<typeof addWorkspace>[]) => { for (let i = 0; i < 200 && ws.some((w) => w.summary().running); i++) await new Promise((r) => setTimeout(r, 50)); };
+// A send returns before its turn starts (spawn and the session begin are async): wait for the turn to begin, so the next wake finds a busy then an idle arbiter.
+const started = async (w: ReturnType<typeof addWorkspace>) => { for (let i = 0; i < 40 && !w.summary().running; i++) await new Promise((r) => setTimeout(r, 50)); };
 
 test('a reply to an urgent message wakes the idle sender, and the result says so', async () => {
   const a = addWorkspace('ra'), b = addWorkspace('rb');
@@ -28,7 +30,8 @@ test('a reply to an urgent message wakes the idle sender, and the result says so
 test('urgent wakes of the same workspace beyond the limit are queued only', async () => {
   const a = addWorkspace('la'), b = addWorkspace('lb');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) {
-    assert.deepEqual(a.tellWorkspace([b.meta.id], `n${i}`, true).woken, [b.meta.id]);
+    assert.deepEqual(a.tellWorkspace([b.meta.id], `n`, true).woken, [b.meta.id]);
+    await started(b);
     await idle(a, b);
   }
   const over = a.tellWorkspace([b.meta.id], 'too many', true);
@@ -40,7 +43,7 @@ test('urgent wakes of the same workspace beyond the limit are queued only', asyn
 // Fake clock for the window; every test starts it at 0.
 let t = 0;
 wakeClock.now = () => t;
-const wake = async (from: ReturnType<typeof addWorkspace>, to: ReturnType<typeof addWorkspace>, text = 'n') => { const r = from.tellWorkspace([to.meta.id], text, true); await idle(from, to); return r; };
+const wake = async (from: ReturnType<typeof addWorkspace>, to: ReturnType<typeof addWorkspace>, text = 'n') => { const r = from.tellWorkspace([to.meta.id], text, true); await started(to); await idle(from, to); return r; };
 
 test('window: entries older than the window drop out', async () => {
   t = 0;
@@ -57,6 +60,7 @@ test('a busy or stopped target gets the not-idle result, never counts and is nev
   t = 0;
   const a = addWorkspace('ba'), b = addWorkspace('bb');
   b.tellArbiter('sleep 1500\nresult');
+  await started(b);
   for (let i = 0; i < URGENT_WAKE_MAX + 2; i++) {
     const r = a.tellWorkspace([b.meta.id], `busy${i}`, true);
     assert.deepEqual([r.woken, r.limited, r.notWoken], [[], [], [b.meta.id]]);
@@ -92,9 +96,11 @@ test('chain cap counts both directions of a pair, a user message to either arbit
   };
   await pingPong();
   a.tellArbiter('echo'); // the user writes to A: the pair starts over
+  await started(a);
   await idle(a, b);
   await pingPong();
   b.tellArbiter('echo'); // either one resets
+  await started(b);
   await idle(a, b);
   assert.deepEqual((await wake(a, b)).woken, [b.meta.id]);
   // another pair is unaffected
@@ -108,11 +114,13 @@ test('create_workspace is refused after an urgent wake and after mail from anoth
   const create = (name: string) => `tool mcp__jarvis__create_workspace ${JSON.stringify({ name, task: 'x' })}\nresult`;
   // urgent wake: the woken turn runs the indented lines of the message
   a.tellWorkspace([b.meta.id], `go\n${create('woken child').replace(/^/gm, '  ')}`, true);
+  await started(b);
   await idle(a, b);
   assert.ok(texts(b).some((x) => /refused while working on a message from another workspace/.test(x)), texts(b).join('|'));
   // mail of another workspace delivered with a turn started by someone else (system send keeps the flag): the sender here is a workspace
   c.receive(a.meta.id, 'ua', 'fyi');
   c.sendToAgent(ARBITER, create('mail child'), `workspace:${a.meta.id}`);
+  await started(c);
   await idle(c);
   assert.ok(texts(c).some((x) => /refused while working on a message from another workspace/.test(x)), texts(c).join('|'));
   assert.equal([...workspaces.values()].some((w) => /child/.test(w.meta.name)), false);
