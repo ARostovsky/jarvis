@@ -17,6 +17,8 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 
 ## How it works
 
+![The Runners dialog: three sources, GitHub PRs selected with its running count, the Jobs tab with the inline Cancel confirm](screenshots/runners-dialog.png)
+
 1. The user approves the folder once, in the UI. Approval pins the exact files by hash.
 2. The arbiter calls `watch_runners {source, ids}`. The server starts one runner per id (at most `maxIds` per workspace) and returns the rows with `id`, `runnerId` and `state`, plus a `stale` reason when the source cannot run.
 3. The server validates every status object and shows it in the Jobs panel.
@@ -24,6 +26,8 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 5. Exception: an id a pipeline item waits on at an `arbiter: false` watch step. The server moves the item itself, so its changes wake nobody and are left out of the message. Every other id, one the arbiter watches through `watch_runners` included, is batched as usual.
 6. Tradeoff: when the arbiter watches an id itself and a pipeline item later binds it, the arbiter hears nothing about that id while the item waits.
 7. A pipeline step of kind `watch` or a [check](PIPELINES.md#watch-steps-and-checks) can use a runner source. Nothing lets a pipeline approve one.
+
+![The Jobs panel a runner source feeds: the failed build with its error inline, two running, one waiting on a person, the header chips](screenshots/jobs-panel.png)
 
 ## Modes
 

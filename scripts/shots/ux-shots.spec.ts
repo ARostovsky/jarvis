@@ -231,7 +231,7 @@ test('scene: runners, collectors, a workspace, jobs and a pipeline', async ({ pa
     { id: 'disk', label: 'Disk free', value: 214, unit: 'GB' },
   ]);
   c.fp.set([{ id: 'probe', label: 'Probe latency', value: 12, unit: 'ms' }]);
-  c.qd.set([{ id: 'depth', label: 'Queue depth', value: 12 }]);
+  c.qd.set([{ id: 'depth', label: 'Pending tasks', value: 12 }]);
   c.wsv.set([{ id: 'uptime', label: 'Uptime', value: 99.98, unit: '%' }, { id: 'slow', label: 'Slow requests', value: 3, default: false }]);
   for (const k of ['ch', 'fp', 'qd', 'wsv'] as const) await c[k].approve(page);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws: scene.ws, metricCollectors: [C.ch, C.fp, C.qd, C.ws] })).ok()).toBe(true);
@@ -690,23 +690,23 @@ test('doc shots: the serial queue and the checks columns for docs/PIPELINES.md',
   // the queue: the first item works, the two behind it wait in line
   const q = await createWs(page, 'docqueue');
   await open(page, 'docqueue');
-  const queue = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: IDEA-380221, title: Rename a record component, link: "https://tracker.test/IDEA-380221"}, {id: IJPL-71002, title: Keep the Gradle daemon alive, link: "https://tracker.test/IJPL-71002"}, {id: IDEA-379106, title: Migrate the build to Spring 7, link: "https://tracker.test/IDEA-379106"}]}\ngoal: {done: all}\npool: 3\nstart: review\nsteps:\n  review:\n    agent: {name: reviewer, role: reviewer, reuse: true, serial: true}\n    workdir: none\n    prompt: say reviewing {{item.id}}\n    on: {verified: done, failed: escalate}\n`;
+  const queue = `pipeline: ultimate\nversion: 2\nsource: {kind: list, items: [{id: PROJ-74, title: Rename a record component, link: "https://tracker.test/PROJ-74"}, {id: PROJ-73, title: Keep the Gradle daemon alive, link: "https://tracker.test/PROJ-73"}, {id: PROJ-71, title: Migrate the build to Spring 7, link: "https://tracker.test/PROJ-71"}]}\ngoal: {done: all}\npool: 3\nstart: review\nsteps:\n  review:\n    agent: {name: reviewer, role: reviewer, reuse: true, serial: true}\n    workdir: none\n    prompt: say reviewing {{item.id}}\n    on: {verified: done, failed: escalate}\n`;
   await caller(page, q)('pipeline_start', { spec: specFile('ultimate', queue) });
-  await expect(line(page, 'ultimate', 'IJPL-71002').locator('.pst')).toHaveText('In line for review');
+  await expect(line(page, 'ultimate', 'PROJ-73').locator('.pst')).toHaveText('In line for review');
   await panelWidth(page, 440);
   await shot(page, 'doc-pipeline-queue.png', page.locator('#panels'));
   await post(page, '/api/workspaces/archive', { ws: q });
   // the checks: generic cluster and rollout sources, the columns beside the items
   const a = await jobsWorkspace(page), b = fakeRunnerSource();
   await b.approve(page);
-  const items = [['api-1', 'Roll out the API service'], ['web-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
+  const items = [['api-1', 'Roll out the API service'], ['edge-2', 'Roll out the web frontend'], ['jobs-3', 'Roll out the batch workers']];
   a.set('api-1', { state: 'running', fields: { ready: '3/3', namespace: 'prod-eu' } });
-  a.set('web-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });
+  a.set('edge-2', { state: 'running', fields: { ready: '1/4', namespace: 'prod-eu' } });
   b.set('api-1', { state: 'done', progress: { done: 4, total: 4 } });
-  b.set('web-2', { state: 'running', progress: { done: 1, total: 4 } });
+  b.set('edge-2', { state: 'running', progress: { done: 1, total: 4 } });
   const yaml = `pipeline: deploys\nversion: 2\nsource: {kind: list, items: [${items.map(([id, title]) => `{id: ${id}, title: ${title}}`).join(', ')}]}\ngoal: {done: all}\npool: 3\nstart: deploy\nsteps:\n  deploy:\n    agent: {name: deployer, role: coder}\n    workdir: none\n    prompt: say deploying {{item.id}}\n    on: {verified: done, failed: escalate}\nchecks:\n  pods:\n    source: ${a.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: ready, label: Pods ready, field: fields.ready}\n      - {key: ns, label: Namespace, field: fields.namespace}\n  rollout:\n    source: ${b.name}\n    id: "{{item.id}}"\n    columns:\n      - {key: state, label: Rollout, field: state}\n      - {key: prog, label: Waves, field: progress}\n`;
   await caller(page, a.ws)('pipeline_start', { spec: specFile('deploys', yaml) });
-  await expect(line(page, 'deploys', 'web-2').locator('[data-ck="c-pods-ready"]')).toHaveText('1/4');
+  await expect(line(page, 'deploys', 'edge-2').locator('[data-ck="c-pods-ready"]')).toHaveText('1/4');
   await panelWidth(page, 1100);
   await shot(page, 'doc-pipeline-checks.png', page.locator('#panels'));
 });

@@ -980,7 +980,7 @@ test('the metric targets picker: add and remove write the override layer, the li
   const src = fakeMetricCollector();
   src.set([
     { id: 'action', label: 'Script action', value: 'grow' },
-    { id: 'queue', label: 'Queue depth', value: 7 },
+    { id: 'queue', label: 'Pending tasks', value: 7 },
   ]);
   const bare = fakeMetricCollector();
   bare.set([]); // a collector this workspace shows but that prints no row
@@ -1054,7 +1054,7 @@ test('the metric targets picker: add and remove write the override layer, the li
   // the live chip follows the payload: the row's value changes, the chip changes
   src.set([
     { id: 'action', label: 'Script action', value: 'grow' },
-    { id: 'queue', label: 'Queue depth', value: 'hold' },
+    { id: 'queue', label: 'Pending tasks', value: 'hold' },
   ]);
   await expect.poll(() => added.locator('.chip').textContent(), { timeout: 15_000 }).toBe('hold');
   await expect(added.locator('.chip')).toHaveClass(/warn/);

@@ -7,7 +7,7 @@ import { test, expect, createWs, open, post, uniq, tmp } from '../../e2e/helpers
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4746 npm run shots:pins');
 
-test('pins.png: three pins on the orbit around Jarvis, the Status pin just sent @docs', async ({ page }) => {
+test('pins.png: three pins on the orbit around Jarvis, the Status pin just sent', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const name = uniq('shotpins'), ws = await createWs(page, name, { project: tmp('pins-project') }); // own project: its own pin list
   const add = (label: string, text: string, side: string) => post(page, '/api/pins/add', { ws, label, text, side });

@@ -9,7 +9,7 @@
     "test": "r=$(mktemp -d \"${TMPDIR:-/tmp}/jarvis-tmp-test-XXXXXX\"); mkdir $r/runner-sources; trap 'rm -rf $r' EXIT INT TERM; TMPDIR=$r PULSE_SERVER=unix:$r/no-pulse PIPEWIRE_REMOTE=$r/no-pipewire XDG_CONFIG_HOME=$r/config node --import ./test/setup-env.ts --test 'test/**/*.test.ts'",
     "start": "node src/server/server.ts",
     "e2e": "playwright test",
-    "shots": "for a in connections squads misc panel app pins; do SHOTS_DIR=docs/screenshots playwright test -c scripts/shots/shots.config.ts $a-shots.spec.ts --grep @docs || exit 1; done",
+    "shots": "for a in connections squads misc; do SHOTS_DIR=docs/screenshots playwright test -c scripts/shots/shots.config.ts $a-shots.spec.ts --grep @docs || exit 1; done && SHOTS_DIR=docs/screenshots npm run shots:docs",
     "shots:panels": "playwright test -c scripts/shots/shots.config.ts panel-shots.spec.ts",
     "shots:app": "playwright test -c scripts/shots/shots.config.ts app-shots.spec.ts",
     "shots:pins": "playwright test -c scripts/shots/shots.config.ts pins-shots.spec.ts",
@@ -40,6 +40,7 @@
     "shots:scroll": "playwright test -c scripts/shots/shots.config.ts scroll-shots.spec.ts",
     "shots:icons": "playwright test -c scripts/shots/shots.config.ts icons-shots.spec.ts",
     "shots:focus": "playwright test -c scripts/shots/shots.config.ts focus-shots.spec.ts",
+    "shots:docs": "playwright test -c scripts/shots/shots.config.ts docs/",
     "telegram": "node src/telegram/telegram-bridge.ts"
   },
   "keywords": [

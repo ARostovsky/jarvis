@@ -863,7 +863,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - Then the pool_autoscale config with the effective values and an "overridden" marker on every field the workspace entry changes (`autoOverrideDiff`).
 - One section break (the md-detail 14 px gap) under the steps and the first metric target value on the "metric targets" label's own line (`pl-spec-m` rows only for the second and later targets); no inputs.
 - An open without a pid auto-selects the pipeline with items in flight, else the first running one, else the first startable spec, and a pipeline opened from its panel stays on it.
-- The step tabs and the queue read two additive payload fields, `stepName` (the raw step behind the "Waiting on X" / "In line for X" wordings) and `queueAll` (every waiting id; `queueIds` holds only the hand-added ones), which the dock panels never read.
+- The step tabs and the queue read two additive payload fields, `stepName` (the raw step behind the "Waiting on X" / "In line for X" wordings) and `queueAll` (every waiting id with its title; `queueIds` holds only the hand-added ones), which the dock panels never read.
 - The MANAGE and SPEC views read the overview entry's `defaults` (the effective autoscale, `effectiveAutoscale`) and `overrides` (the stored entry, present only when one is stored).
 - The answers are one shared `answerBox()`: five equal buttons in one row with their hints as hover tooltips of the house `.cf-tip` pattern (Retry, Skip, Move to a step, Mark done with its note input and Done, Rerun).
 - Move to a step and Mark done replace the row in place at the same height, and the move box restores the five answers on Cancel or a scoped Escape (the dialog stays open).

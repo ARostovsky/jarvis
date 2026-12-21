@@ -92,11 +92,16 @@ export function fakeRunnerSource(manifest: object = {}, into = RUNNER_SOURCES_DI
 
 const metricMade: { name: string; dir: string; ws: string[] }[] = [];
 // A copy of e2e/fake-metric-collector under a unique name in the metric collectors folder. `set(metrics)` is what it prints, `mode(m)` makes it fail (exit, badjson, nometrics) or work again ('ok').
-export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOURCES_DIR, name = uniq('fm')) {
+// `envKey` names the env var that carries the samples dir (the docs shots pass a product-plausible name, so no FAKE_* key lands in a screenshot; fake.ts reads both).
+export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOURCES_DIR, name = uniq('fm'), envKey = 'FAKE_METRICS_DIR') {
   const dir = join(into, name), data = tmp('metrics');
   cpSync(join(import.meta.dirname, 'fake-metric-collector'), dir, { recursive: true });
+  // The docs shots pass their own env key: rename the script with it, so the dialog's Command row shows a
+  // product-plausible file, never fake.ts (the e2e default keeps the plain copy).
+  const script = envKey === 'FAKE_METRICS_DIR' ? 'fake.ts' : 'sample.ts';
+  if (script !== 'fake.ts') renameSync(join(dir, 'fake.ts'), join(dir, script));
   const base = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, name, env: { set: { FAKE_METRICS_DIR: data } }, ...manifest }));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...base, command: ['node', script], name, env: { set: { [envKey]: data } }, ...manifest }));
   // written to a temp file and renamed, so the collector (polling every second) never reads half a file
   const put = (f: string, text: string) => { writeFileSync(join(data, `${f}.tmp`), text); renameSync(join(data, `${f}.tmp`), join(data, f)); };
   const set = (metrics: object[]) => put('out.json', JSON.stringify({ schema: 1, metrics }));
@@ -135,12 +140,14 @@ export async function metricsUiOn(page: Page, ws: string, opts: { groups?: boole
   const ui = await r.json();
   expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, panel: true, ...(opts.groups ? { groups: true } : {}) } })).ok()).toBe(true);
 }
-// Switches the Metrics panel off in the workspace's server-side layout: for the specs that measure the geometry of the other panels (the panel is on by default now).
-export async function metricsUiOff(page: Page, ws: string) {
-  const r = await page.request.get(`/api/metric-collectors/ui?ws=${ws}`);
+// Switches the Metrics panel off in the workspace's server-side layout: for the specs that measure the geometry of the other panels (the panel is on by default now). `o.url` targets another server of the run (a spec's extra server).
+export async function metricsUiOff(page: Page, ws: string, o: { url?: string } = {}) {
+  const base = o.url ?? '', origin = o.url ?? ORIGIN;
+  const r = await page.request.get(`${base}/api/metric-collectors/ui?ws=${ws}`, { headers: { origin } });
   expect(r.ok(), await r.text()).toBe(true);
   const ui = await r.json();
-  expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, panel: false } })).ok()).toBe(true);
+  const p = await page.request.patch(`${base}/api/metric-collectors/ui`, { headers: { origin }, data: { ws, ui: { ...ui, panel: false } } });
+  expect(p.ok(), await p.text()).toBe(true);
 }
 // A workspace that shows only that metric collector (the specs on one server share the approved collectors), opened on the arbiter.
 export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricCollector>, opts: { groups?: boolean } = {}) {

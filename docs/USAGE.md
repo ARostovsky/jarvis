@@ -36,6 +36,10 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ![An agent's log: the task, messages to its helpers, a board note, the cost](screenshots/agent.png)
 
+![An agent's tool calls: the Read of the fixture and the Bash rerun, each with its wall time](screenshots/agent-tools.png)
+
+Tool calls are off by default. The shot above shows a log with the VIEW menu's **Tool calls** toggle turned on; the wall times ride the same lines only after you enable them.
+
 ### Approvals
 
 - Agents run in Claude Code's `auto` mode. Only actions its classifier cannot decide show up: permission prompts, the agent's questions and memory promotes arrive in the Questions dialog.
@@ -44,12 +48,16 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ![A permission pane in the Questions dialog: the tests agent wants to run a shell command, ALLOW and DENY below it](screenshots/approve.png)
 
+An agent can also propose a runner source or a metric collector for you to approve: the card lists its files, and the same review pane lives in the Runners and Metric collectors dialogs. A collector a pipeline's autoscale ticks on carries a "N pipelines" chip and a warning bar before you decide.
+
+![The update proposal of an installed collector: its row under the installed one, the review pane with the opened-file count, the dependents chip](screenshots/collectors-proposal.png)
+
 ### Controls
 
 - Drag a tab left or right to reorder workspaces; the order is kept across restarts.
 - Right-click an agent, Jarvis or a tab: model, effort, stop, delete, hide, rename, archive.
 
-![Right-click menu on the frontend agent: Open log, Model, Effort, Hide, Stop, Delete agent](screenshots/menu.png)
+![Right-click menu on the auth agent: Open log, Copy hash id, Model, Effort, Hide, Delete agent](screenshots/menu.png)
 
 **Messages between workspaces.**
 
@@ -67,7 +75,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ### Pins
 
-![Three pins on the orbit around Jarvis; the Status pin has just been sent](screenshots/pins.png)
+![Three pins on the orbit around Jarvis; the Status pin's prompt and its answer in the chat](screenshots/pins.png)
 
 Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin.
 
@@ -93,7 +101,7 @@ Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis cir
 - A lead shows as running until its helpers are done, then reports to Jarvis once. A restart in between loses that report.
 - Jarvis hides agents that were idle over 10 minutes once it has more than 8. Long-stopped top agents sit behind the gray `+N` handle parked at Jarvis's rim: one click opens their gray arc around the ring with the three newest, a `+N` remainder at the arc's end brings the next three, and the gray `−` that stays at Jarvis's rim while the arc is open closes it fully, nothing gray left on the map. The cyan badge's `−` hides like **Hide idle agents**: the fresh idle ones and the whole stopped generation behind the gray handle at once; its `+N` brings back exactly the fresh agents hidden by hand and never opens or closes the gray pool, and the gray handle never touches the cyan side. Right-click Jarvis for **Hide idle agents** (idle groups, the idle and stopped helpers of busy leads, idle and stopped singles, and the whole stopped generation behind the gray handle) or **Show all agents**, which clears every hide, gray hand-hides included: every pool counts its gray agents again and nothing stays hidden for good. A hidden agent is back the moment it works again.
 
-![One lead's fan split into a bright inner arc and a gray outer arc of the newest three, behind the gray minus handle that closes the pool, another lead folded into +2, a long-stopped agent behind the core's gray handle](screenshots/fold.png)
+![A big team: two leads folded into +6 and +5, and Jarvis hiding 10 idle agents](screenshots/fold.png)
 
 ### Voice input (optional)
 
@@ -107,7 +115,13 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 - Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
 - Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
 
+![The Connections dialog: the login row, a gateway, its model table and the Settings block](screenshots/connections-dialog.png)
+
+![The squad edit dialog: the General tab with the arbiter, the ceiling and the limit chips](screenshots/squad-edit.png)
+
 ### Health dot
+
+![The status strip: the via line with the squad and connection, and the health dot](screenshots/status-bar.png)
 
 - The dot at the bottom left shows whether the connection of the open workspace works, from the outcome of real runs. It follows the open workspace, not a global state.
 - Green: the last run through it succeeded. Amber: slow or rate limited. Red: auth, network or server error. Grey: nothing has run through it yet.
@@ -127,11 +141,15 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 - Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
 - The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.
 
+![The Settings gear menu with its entries](screenshots/gear-menu.png)
+
+![The Panel metrics tab of Workspace setup: two curated collectors, the search, the shown counts](screenshots/workspace-setup.png)
+
 ### Panels and jobs
 
 Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the center circle) is selected and at least one panel has something to show.
 
-![The panel zones: the Jobs table, the Metrics tiles and a pipeline above Jarvis's chat](screenshots/panels.png)
+![The Metrics tiles with their sparklines and one pipeline above Jarvis's chat, on a wide screen](screenshots/panels.png)
 
 **The Jobs panel.**
 
@@ -143,6 +161,8 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - Each panel has a header with its summary as count chips (`1 failed`, `2 running`, `1 done`; hover lists every count) and a fold arrow. A Jobs panel with nothing running or failed starts folded.
 - Folding and hiding are kept per workspace in your browser, except the Metrics switch, which Jarvis keeps per workspace on the server (a new workspace of a project starts with the layout you last used there). Hide or show a panel in **VIEW**, group **Panels**.
 - The tab shows a badge for Jobs: `✕2` failed, `⚠` stale, `◐1` waiting, `▶3` running. With nothing failed, stale, waiting or running there is no badge.
+
+![The Jobs panel of a release evening: a failed build with its error inline, two running, one waiting on a person, the header chips counting the states](screenshots/jobs-panel.png)
 
 **Panel zones and heights.**
 
@@ -179,6 +199,8 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - While proposals wait, the SETTINGS button shows an amber dot and the waiting count in its tooltip.
 - The **Runners** tab of **Workspace setup** picks which runner sources one workspace may use; no choice means all approved ones. The contract, the dialogs, the approval flow and how to write one: [RUNNERS.md](RUNNERS.md).
 
+![The Settings gear with its amber dot while two proposals wait; the menu open under it and the two approval cards above the chat](screenshots/gear-menu-pending.png)
+
 **The Metrics panel.**
 
 - **Metrics** shows the numbers and verdicts of systems you want to keep an eye on (a cluster, a web service) as one card per metric collector: values with a graph of the last 24 hours, text values as colored chips. **Graphs** hides the graphs.
@@ -193,15 +215,19 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - The tab badge shows `✕N` for failed collectors, else `⚠` for stale ones; it counts all collectors the workspace allows, also those you hid in the panel.
 - Turn the whole feature off with `enabled: false` in `metric-collectors.json` (see Settings); there is no env flag for the Metrics panel. Cards, staleness, the dialog and the contract: [METRIC-COLLECTORS.md](METRIC-COLLECTORS.md).
 
+![The Metric collectors dialog: the cluster-health collector with its healthy verdict strip, headline value and sparkline](screenshots/collectors-dialog.png)
+
 **The Pipeline panel.**
 
 - Each running pipeline gets its own panel section: its items, a Pause/Resume button and a pool stepper.
 - The Pipelines button of the header opens the Pipelines dialog: one overlay with the whole pipeline (the RUNS tab: steps, items, queue, escalations; the MANAGE tab: pool, autoscale overrides and metric targets; the read-only SPEC tab) and the spec catalog with a Start button. An escalation routed to you shows answer buttons there.
 - Turn pipelines off with `enabled: false` in `pipelines.json` (see Settings); there is no env flag. Everything about pipelines: [PIPELINES.md](PIPELINES.md).
 
-<!-- screenshot TBD: The Runners dialog: one master-detail list of all runner sources, github-prs selected with its Settings tab, code and facts -->
+![The Runners dialog: three sources, GitHub PRs selected with its running count, the Jobs tab with the inline Cancel confirm](screenshots/runners-dialog.png)
 
 ### Open items
+
+![The Open items panel: five items, the you badge first, the parked reason, the header counts](screenshots/open-items.png)
 
 With a notes folder, the read-only **Open items** panel shows the workspace's `open-items.md` above the chat. Tell Jarvis in chat that an item is done and it edits the file. Details: [NOTES.md](NOTES.md#open-items). Turn it off with `JARVIS_OPEN_ITEMS=0` (see Settings).
 
@@ -272,6 +298,8 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 - Archiving a workspace moves its memory folders with it; the project and global folders stay.
 
 `JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.
+
+![The chat pane of a context past its soft bound: the amber ctx figure in the header with the COMPACT and RESET slots](screenshots/context-record.png)
 
 ## Settings
 

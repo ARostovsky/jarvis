@@ -6,7 +6,8 @@ The UI pngs are taken by Playwright specs in `scripts/shots/`, one spec per UI a
 
 | Command | What it does |
 | --- | --- |
-| `npm run shots` | Retakes every `@docs` png straight into `docs/screenshots`. One server per area, areas sequential. Afterwards `git diff` shows exactly which pngs moved; a human reviews them before commit. |
+| `npm run shots` | Retakes every `@docs` png straight into `docs/screenshots`: the `@docs` tests of the area specs (connections, squads, misc), then the whole docs family through `shots:docs`. One server per spec file, sequential. Afterwards `git diff` shows exactly which pngs moved; a human reviews them before commit. |
+| `SHOTS_DIR=<folder> npm run shots:docs` | The docs family (`scripts/shots/docs/`): every committed image of `docs/screenshots` under its exact name, so the md references stay valid - the flat pngs, the `voice/` and `telegram/` folders and the animations. Point it at `docs/screenshots` to retake the lot in one run, or at a scratch folder to review first. The voice spec boots its own voice server, the telegram spec runs the real bridge in-process against a fake Telegram and draws the chat pictures with a mock client (`telegram-mock.html`); the animations (`demo.webp`, the two gifs) are recorded as Playwright videos and need `ffmpeg` - without it they skip with a message and every png still comes out. |
 | `SHOTS_DIR=<folder> npm run shots:<area>` | One area into an explicit folder: a scratch dir while iterating, or `docs/screenshots` to retake just that area. |
 | `npm run shots:metrics-dialog` | Shell wrapper (`scripts/shots/metrics-dialog-shots.sh`) around the Metric collectors spec; also has a live mode (see Live shots). |
 | `npm run shots:ui-live` | Shell wrapper (`scripts/shots/ui-live-shots.sh`) for live shots of a RUNNING instance (see Live shots). |
@@ -18,8 +19,9 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | Alias | Spec or script | Tests | Covers |
 | --- | --- | --- | --- |
 | `connections` | `connections-shots.spec.ts` | 2 | the Connections dialog and its login pane |
-| `squads` | `squads-shots.spec.ts` | 9 | the squads list and squad edit dialogs, popovers, error cards |
-| `misc` | `misc-shots.spec.ts` | 5 | chrome bits: menus, status strip, the Questions dialog on a permission ask, setup dialogs |
+| `squads` | `squads-shots.spec.ts` | 12 | the squads list and squad edit dialogs, popovers, error cards |
+| `misc` | `misc-shots.spec.ts` | 7 | chrome bits: menus, the pending gear dot, status strip, the Questions dialog on a permission ask, setup dialogs |
+| `docs` | `docs/` (7 specs) | 37 | every committed image `docs/*.md` references: the flat pngs, `voice/`, `telegram/` and the animations, under their exact names; scenes seeded through the event log (`scene.ts`) |
 | `panels` | `panel-shots.spec.ts` | 6 | the panel columns popover, pipeline panels, checks and queue columns, controls |
 | `app` | `app-shots.spec.ts` | 4 | whole-app views: hero, an agent log, the node menu, a folded team |
 | `pins` | `pins-shots.spec.ts` | 1 | the pin orbit around Jarvis |
@@ -49,6 +51,8 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | `ui-live` | `ui-live-shots.sh` | 50 | live shots of a RUNNING instance, 12 live specs (see Live shots) |
 
 The corpus galleries from `connstyle` on are never `@docs`: their pngs live in the notes gallery, not in `docs/`.
+
+The `docs` family is `@docs` by definition: it retakes every committed image of `docs/screenshots` under its exact name, so the md references stay valid. The whole-app, pin and pipeline panel pngs the `panels`, `app` and `pins` specs used to carry as `@docs` now come from the docs family; those specs remain design states.
 
 ## Suite rules
 
