@@ -4,6 +4,7 @@ export const wsMetricCollectors = new Map(); // workspace id -> its metric colle
 export const wsProject = new Map(); // workspace id -> project folder
 export const wsNames = new Map(); // workspace id -> name, for messages between workspaces
 export const wsSquad = new Map(); // workspace id -> the id of its squad, resolved by the server (own, else the file default)
+export const wsConn = new Map(); // workspace id -> its own connection choice (unset = none; agents fall to it, then the squad arbiter's)
 export const wsArbModel = new Map(); // workspace id -> the arbiter model of its squad
 export let connList = { connections: [] }; // from /api/connections: { connections: PublicConnection[] }, never a key
 export const wsNotes = new Map(); // workspace id -> notes folder, for the RESET warning

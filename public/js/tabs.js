@@ -11,7 +11,7 @@ import { select } from './select.js';
 import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey } from './panels/jobrows.js';
 import { renderPanels } from './panels/body.js';
-import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsArbModel, wsCost, wsMetricCollectors, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject, wsSquad } from './state.js';
+import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, setServerInfo, setWS, voice, WS, wsArbModel, wsConn, wsCost, wsMetricCollectors, wsRunnerSources, wsLive, wsNames, wsNotes, wsProject, wsSquad } from './state.js';
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
 import { $, loadJson } from './util/dom.js';
@@ -37,9 +37,9 @@ export async function refreshTabs() {
   const cur = list.find((w) => w.id === WS);
   if (cur) { wsCost.usd = cur.costUsd ?? 0; wsCost.ceiling = cur.ceiling; renderTitle(); }
   const proj = wsProject.get(WS);
-  wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsSquad.clear(); wsArbModel.clear();
+  wsNames.clear(); wsProject.clear(); wsRunnerSources.clear(); wsSquad.clear(); wsArbModel.clear(); wsConn.clear();
   wsNotes.clear(); wsLive.clear(); wsMetricCollectors.clear();
-  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.metricCollectors?.length && wsMetricCollectors.set(w.id, w.metricCollectors), wsSquad.set(w.id, w.squadId), wsArbModel.set(w.id, w.arbiterModel), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
+  list.forEach((w) => (wsNames.set(w.id, w.name), w.project && wsProject.set(w.id, w.project), w.runnerSources?.length && wsRunnerSources.set(w.id, w.runnerSources), w.metricCollectors?.length && wsMetricCollectors.set(w.id, w.metricCollectors), wsSquad.set(w.id, w.squadId), wsArbModel.set(w.id, w.arbiterModel), w.connectionId && wsConn.set(w.id, w.connectionId), w.notes && wsNotes.set(w.id, w.notes), w.arbiterLive && wsLive.add(w.id)));
   if (wsProject.get(WS) !== proj) renderPanels(); // the Metrics switch is per project: the panel drew with the fallback before the project was known
   renderTitle();
   renderVia(); // the label of the open workspace, also at load before the first connections answer

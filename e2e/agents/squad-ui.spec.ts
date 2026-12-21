@@ -663,6 +663,18 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await choice.getByRole('button', { name: 'qwen-flash' }).click();
       await expect(choice).not.toBeVisible();
       await expect.poll(() => config).toMatchObject({ id: 'arbiter', model: 'qwen-flash' });
+      // a role-less spawned agent: the picker lists the models of the connection it runs on (the squad
+      // arbiter's, resolved like the server does), not the login list
+      await post(page, '/api/say', { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'pickme', task: 'say done' })}` });
+      const node = page.locator('#nodes .node', { hasText: 'pickme' });
+      await expect(node).toBeVisible();
+      // the node pulses and sits under the core disc, so a real right-click cannot hit it: open its menu from the node itself
+      await node.evaluate((el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 30, clientY: r.y + 5 })); });
+      await page.locator('#menu.open').getByRole('menuitem', { name: 'Model…' }).click();
+      await expect(choice.locator('#choiceQuestion')).toHaveText('Model for pickme on UI gateway. A running session switches right away.');
+      await expect(choice.getByRole('button', { name: 'qwen2.5-72b' })).toBeVisible();
+      await expect(choice.getByRole('button', { name: 'qwen-flash' })).toBeVisible();
+      await choice.getByRole('button', { name: 'qwen2.5-72b' }).click(); // picks and closes; a live session switches right away
       await page.locator('#core').click({ button: 'right', force: true }); // the node pulses, so it is never stable
       await page.locator('#menu.open').getByRole('menuitem', { name: 'Effort…' }).click();
       for (const w of ['LOW', 'MEDIUM', 'HIGH']) await expect(choice.getByRole('button', { name: w })).toBeVisible();

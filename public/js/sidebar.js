@@ -4,8 +4,8 @@ import { anyHidden, idleShown } from './fold.js';
 import { hideIdle, showAll, toggleJarvis } from './foldops.js';
 import { menu } from './menu.js';
 import { markSelected, select } from './select.js';
-import { agents, ARBITER, connList, nameOf, selected, setSelected, WS } from './state.js';
-import { arbiterConn, connName, squadOf } from './squads.js';
+import { agents, ARBITER, nameOf, selected, setSelected, WS } from './state.js';
+import { connName, connOfAgent } from './squads.js';
 import { askTwice, disarmAll } from './title.js';
 import { $, arr, saveJson } from './util/dom.js';
 import { stopAllWs } from './wsops.js';
@@ -61,9 +61,10 @@ async function pickConfig(id, key, question, values, cur, upper) {
   const v = await choose(key.toUpperCase(), '', question, items);
   if (v) post('/api/config', { id, [key]: v });
 }
-// The model list comes from the connection of the agent (login: haiku, sonnet, opus); the question names it.
+// The model list comes from the connection the agent actually runs on (connOfAgent, the shared resolution;
+// login: haiku, sonnet, opus); the question names it.
 export const pickModel = (id) => {
-  const conn = id === ARBITER ? arbiterConn(squadOf(WS)) : connList.connections.find((c) => c.id === agents.get(id)?.agent.connectionId);
+  const conn = connOfAgent(id, agents.get(id)?.agent);
   const values = conn ? arr(conn.models).map((m) => ({ value: m.id, label: m.label?.trim() || m.id, title: m.label ? m.id : '' })) : ['haiku', 'sonnet', 'opus'];
   pickConfig(id, 'model', `Model for ${nameOf(id)} on ${connName(conn)}. A running session switches right away.`, values, agents.get(id)?.agent.model, false);
 };

@@ -32,7 +32,7 @@ import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-s
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
-import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginEffortMap, loginModelEntry, type Efforts } from './connections.ts';
+import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginEffortMap, loginModelEntry, type Connection, type Efforts } from './connections.ts';
 import { guardConnectionDelete, listSquads, parseStore, readStore, resolveSquad, type Logist } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
@@ -458,8 +458,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // maxTurns 1000 and maxBudgetUsd 50. No squad at all (no squads file) keeps no limits.
   const squadLimits = () => { const s = squadOf(); return s ? { maxTurns: s.limits?.maxTurns ?? 1000, maxBudgetUsd: s.limits?.maxBudgetUsd ?? 50 } : undefined; };
   // The connection of an agent's session: the arbiter runs on its squad's arbiter.connection (absent = the Anthropic
-  // login, plan 3.4); any other agent on its own role connection, else the workspace's own choice.
-  const connectionOf = (a: Agent) => resolveConnection(a.id === ARBITER ? squadOf()?.arbiter?.connection : (a.connectionId ?? meta.connectionId));
+  // login, plan 3.4); any other agent on its own role connection, else the workspace's own choice, else the squad
+  // arbiter's connection, so a role-less spawn of a workspace without its own choice still reaches a working gateway.
+  const connectionOf = (a: Agent) => resolveConnection(a.id === ARBITER ? squadOf()?.arbiter?.connection : (a.connectionId ?? meta.connectionId ?? squadOf()?.arbiter?.connection));
+  // The wrong-catalog refusal shared by the spawn and send paths: a model the resolved connection does not
+  // serve would die on its first turn with a misleading model error. No connection (the built-in login, which
+  // serves any model name) and no model are never refused. Config typos of the arbiter, roles and logists die
+  // at boot in the squads validation; this catches what slips past it (a role-less spawn's default model, a
+  // hand edit of the plain squads or connections file while the server runs).
+  const offCatalog = (conn: Connection | undefined, model?: string) => {
+    if (conn && model && !conn.models.some((m) => m.id === model)) throw new Error(`model "${model}" which connection "${conn.name}" does not serve. Allowed: one of the models of connection "${conn.name}".`);
+  };
   // The model entry of the arbiter's model: the context window and reset percents of its gateway entry, when it has one;
   // under no connection (the Anthropic login) the login settings record's entry for the same model id applies.
   // The login entry applies only under no connection, like effortFor's login map: a stored connection
@@ -478,7 +487,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const box = inbox();
     const abort = new AbortController();
     // Built at every session start: a changed connection or key applies to the next session, never to a running one.
-    // The connection of the agent itself: the arbiter's squad pick, a role's own ('' = Anthropic login), else the workspace's own choice.
+    // The connection of the agent itself: the arbiter's squad pick, a role's own ('' = Anthropic login), else the workspace's own choice, else the squad arbiter's.
     const resolved = connectionOf(a), key = connectionKey(resolved);
     // A session id is only valid at the endpoint it was made at: after a change of connection (also by hand or at a restart) start a fresh one.
     if (a.sessionId && (a.connection ?? '') !== key) { a.sessionId = undefined; emit('session', { agentId: a.id, sessionId: undefined, connection: key }); }
@@ -1131,7 +1140,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
   // What a spawn uses. `role` names a squad role of this workspace (its model, effort and connection apply, and its
   // prompt, the full text with the base hint as the fallback, becomes the step prompt); model/effort/connectionId override it, and stepPrompt wins over
-  // the role's own prompt text. Without a role the agent runs on the workspace's own choice, as before squads.
+  // the role's own prompt text. Without a role the agent runs on the workspace's own connection choice, else the squad arbiter's connection and model.
   function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Agent {
     noArchive();
     const parent = agent(parentId);
@@ -1140,6 +1149,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const { role, stepPrompt } = spawnRoleParts(squadOf(), spec); // the role rules live in agents-spawn.ts
     // Time suffix keeps ids, worktree dirs and jarvis/<id> branches unique across server restarts.
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-4)}${++seq}`;
+    const model = spec.model ?? role?.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL;
+    const a: Agent = { id, name, task, cwd: '', status: 'idle', lastText: '', costUsd: 0, parentId, model, effort: spec.effort ?? role?.effort, lead: !!spec.lead,
+      ...(role && { role: role.id, connectionId: role.connection ?? '' }), ...(spec.connectionId !== undefined && { connectionId: spec.connectionId }), ...(stepPrompt && { stepPrompt }) };
+    // Refused before any worktree or work commit is made (offCatalog above).
+    offCatalog(connectionOf(a), model);
     // Arbiter's agents default to the workspace project; sub-agents to their parent's checkout so they see its work.
     const base = repo ?? (parentId === ARBITER ? meta.project : parent.repo ?? parent.cwd);
     const at = base && resolve(base);
@@ -1147,9 +1161,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const owner = [...agents.values()].find((x) => x.repo && x.cwd === at);
     // In the parent's repo or its worktree, start from what the parent has now, uncommitted work included, not from a HEAD.
     const from = parent.repo && (at === parent.repo || at === parent.cwd) ? workCommit(parent) : undefined;
-    const wd: Partial<Agent> & { cwd: string } = workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : makeWorkdir(id, base, from, owner?.repo); // workdir: an existing item worktree, none is made
-    const a: Agent = { id, name, task, ...wd, status: 'idle', lastText: '', costUsd: 0, parentId, model: spec.model ?? role?.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL, effort: spec.effort ?? role?.effort, lead: !!spec.lead,
-      ...(role && { role: role.id, connectionId: role.connection ?? '' }), ...(spec.connectionId !== undefined && { connectionId: spec.connectionId }), ...(stepPrompt && { stepPrompt }) };
+    Object.assign(a, workdir ? { cwd: workdir.cwd, repo: workdir.repo, branch: workdir.branch, sharedWorkdir: true } : makeWorkdir(id, base, from, owner?.repo)); // workdir: an existing item worktree, none is made
     agents.set(id, a);
     emit('spawned', { agent: a });
     emit('routed', { from: parentId, to: id, text: task });
@@ -1163,6 +1175,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // cleared here, never resumed. The logist runs as a child of this workspace's arbiter when it owns the entry;
   // a send from another workspace still reports to that workspace's arbiter (see sendLogist).
   function spawnLogist(g: Logist, ctx: SpawnContext): SpawnResult {
+    // Refused before any workdir is made (offCatalog above); a respawn of a stopped entry is refused the same way.
+    offCatalog(resolveConnection(g.connection ?? ''), g.model);
     const existing = agents.get(ctx.logistId);
     if (existing && !existing.logist) throw new Error(`agent id ${ctx.logistId} is taken by an agent that is not a logist`); // the marker, not the registry: a released entry must not make a real logist look foreign
     // A stale entry of ANOTHER squad with the same logist id must not shadow this spawn in byAgent. The key
@@ -1287,6 +1301,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     else if (id === ARBITER && from !== 'system') fromOutside = true;
     const a = agent(id);
     needWorkdir(a);
+    // The wrong-catalog refusal of a send that would start a session (offCatalog above): the arbiter's own path
+    // included, with the model it would run. Like needWorkdir it lives in the caller, not deliver(): report()
+    // delivers from inside a child's pump, which a throw would end.
+    offCatalog(connectionOf(a), a.model ?? (a.id === ARBITER ? (squadOf()?.arbiter?.model ?? ARBITER_MODEL) : undefined));
     emit('routed', { from, to: id, text });
     deliver(a, text, senderWs);
   }

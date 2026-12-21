@@ -28,7 +28,7 @@ export type Agent = {
   lead?: boolean; // the arbiter opted in: this agent has spawn_agent and may coordinate sub-agents
   model?: string; // alias (haiku | sonnet | opus) or a gateway model id; unset = model from settings
   effort?: Efforts; // unset = the default for its role
-  connectionId?: string; // the connection its squad role names ('' = the built-in Anthropic login); unset (agents from before squads, the arbiter) = the workspace's own choice
+  connectionId?: string; // the connection its squad role names ('' = the built-in Anthropic login); unset (agents from before squads, the arbiter) = the workspace's own choice, else the squad arbiter's connection
   logist?: boolean; // made by spawnLogist: its id is a squad logist id. Registry entries come and go (a squad switch releases them); this marker stays
   runtimeModel?: string; // the model the SDK session actually reports, e.g. claude-opus-5-5[1m]
   repo?: string; // set when cwd is a git worktree of this repo

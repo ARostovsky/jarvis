@@ -55,7 +55,7 @@ test('a priced model accrues from the token counts; 80% of the squad ceiling war
   await spawnP(page, ws, 'sleeper', 'sleep 30000'); // still under the ceiling: it starts and keeps running
   await expect.poll(() => spawned(ws, 'sleeper')).toBeTruthy();
   await spawnP(page, ws, 'a100', 'usage 2000000\nsay hundred done'); // $2 more: the workspace total is $10
-  await expect.poll(() => texts(ws, spawned(ws, 'a100').id)).toContain('hundred done');
+  await expect.poll(() => texts(ws, spawned(ws, 'a100')?.id ?? '')).toContain('hundred done');
   expect(warnings(ws)).toHaveLength(1); // no second warning
   await post(page, '/api/say', { ws, text: 'tool mcp__jarvis__spawn_agent {"name":"blocked","task":"say no","role":"p"}\nresult' });
   await expect.poll(() => texts(ws, 'arbiter')).toContain('squad "Default" cost ceiling reached: $10.00 spent, ceiling $10.');

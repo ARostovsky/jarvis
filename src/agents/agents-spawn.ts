@@ -37,7 +37,7 @@ export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: Spawn
     name: z.string().describe('short name for this agent, e.g. "tests" or "backend"'),
     task: z.string().describe('full self-contained instructions; the agent sees nothing else'),
     repo: z.string().optional().describe('absolute path of the repository to work on'),
-    role: (ids.length ? z.enum(ids as [string, ...string[]]) : z.string()).optional().describe('squad role from the list above; without it the agent runs on the workspace default model'),
+    role: (ids.length ? z.enum(ids as [string, ...string[]]) : z.string()).optional().describe('squad role from the list above; without it the agent runs on the workspace\'s own connection choice, else the squad arbiter\'s connection and model'),
     lead: z.boolean().optional().describe('default false: the agent has no spawn_agent and works alone. true for multi-part or scattered work the agent should split into sub-agents; the default once the work needs more than two agents.'),
     effort: z.enum(EFFORTS).optional().describe('reasoning effort, an override of the role\'s own'),
   }, async ({ name, task, repo, role, effort, lead }) => {
