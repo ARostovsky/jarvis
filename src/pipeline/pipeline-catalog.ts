@@ -87,15 +87,15 @@ export function specWarnings(spec: Spec, text: string, file: string): string[] {
   // Role ids are checked where the pipeline starts, against the squad of that workspace: this check runs without one.
   if (Object.values(spec.steps).some((s) => s.agent?.role) || (spec.source.kind === 'agent' && !!spec.source.agent?.role))
     out.push('the step and intake roles resolve against the squad of the workspace when the pipeline starts: pipeline-check cannot resolve the squad here, so it cannot tell whether it knows those roles (an unknown role fails the spawn, which pauses the pipeline)');
-  // A loop that a `failed` move closes leaves after the smallest max_attempts of its steps: warn when even that is above the default.
+  // A loop that a move closes leaves after the smallest max_attempts of its steps: warn when even that is above the default. An agent or watch step closes a loop only through `failed`; a script step may close one through any of its `on` keys (an exit code, a verdict or else).
   const seen = new Set<string>();
-  for (const u of names) {
-    const v = spec.steps[u].on.failed;
+  for (const u of names) for (const k of spec.steps[u].kind === 'script' ? Object.keys(spec.steps[u].on) : ['failed']) {
+    const v = spec.steps[u].on[k];
     if (!v || !Object.hasOwn(spec.steps, v) || !reach(v).has(u)) continue;
     const loop = names.filter((x) => reach(v).has(x) && reach(x).has(u)).sort(), key = loop.join(',');
     if (seen.has(key)) continue;
     seen.add(key);
-    if (Math.min(...loop.map((x) => spec.steps[x].max_attempts)) > DEFAULT_MAX_ATTEMPTS) out.push(`steps ${loop.join(', ')} loop through failed and every one allows more than ${DEFAULT_MAX_ATTEMPTS} attempts: lower max_attempts of one of them`);
+    if (Math.min(...loop.map((x) => spec.steps[x].max_attempts)) > DEFAULT_MAX_ATTEMPTS) out.push(`steps ${loop.join(', ')} loop through ${k} and every one allows more than ${DEFAULT_MAX_ATTEMPTS} attempts: lower max_attempts of one of them`);
   }
   text.split('\n').forEach((l, i) => { if (SECRET.test(l)) out.push(`${file}:${i + 1}: text that looks like a secret; name an environment variable the step agent reads instead`); });
   return out;

@@ -14,9 +14,10 @@
         "maxPool": { "title": "largest pool", "type": "integer", "minimum": 1, "maximum": 500, "x-required-group": "must-have", "description": "Upper bound for the pool of any pipeline spec, stepper value and autoscale value.", "x-allowed": "a whole number from 1 to 500" },
         "gitTimeoutMs": { "title": "git timeout", "type": "integer", "minimum": 1000, "maximum": 600000, "default": 120000, "description": "How long one git command on the project repo may take.", "x-allowed": "a number of milliseconds from 1000 to 600000" }
       } },
-    "defaults": { "title": "defaults", "type": "object", "additionalProperties": false, "description": "Values used when a spec leaves a setting out.", "x-allowed": "an object with pool",
+    "defaults": { "title": "defaults", "type": "object", "additionalProperties": false, "description": "Values used when a spec leaves a setting out.", "x-allowed": "an object with pool and scriptTimeoutS",
       "properties": {
-        "pool": { "title": "default pool", "type": "integer", "minimum": 1, "maximum": 500, "default": 1, "description": "Pool of a pipeline when its spec has no pool. The effective value (stepper, autoscale) stays the single source of truth for a running pipeline.", "x-allowed": "a whole number from 1 to limits.maxPool" }
+        "pool": { "title": "default pool", "type": "integer", "minimum": 1, "maximum": 500, "default": 1, "description": "Pool of a pipeline when its spec has no pool. The effective value (stepper, autoscale) stays the single source of truth for a running pipeline.", "x-allowed": "a whole number from 1 to limits.maxPool" },
+        "scriptTimeoutS": { "title": "script step timeout", "type": "integer", "minimum": 1, "maximum": 86400, "default": 600, "description": "Seconds a script step command may work when its step sets no timeout_s. After it the command is killed and its item fails.", "x-allowed": "a whole number of seconds from 1 to 86400" }
       } }
   }
 }

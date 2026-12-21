@@ -1,11 +1,13 @@
 // Pipeline wiring: the per-workspace controller that persists pipeline events, spawns step agents from the spec and routes the arbiter's moves through the pure core (src/pipeline/pipeline.ts). No SDK: agents and the event log are injected, so a test needs no server.
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { REPO_ROOT } from '../runners/runners-wiring.ts';
 import { reportLines } from '../agents/verdict.ts';
 import { formats } from '../formats.ts';
+import { type ScriptHandle, type ScriptRun } from './pipeline-script.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
 
@@ -21,6 +23,16 @@ export const PIPELINE_RULES = `A "[pipeline <id>]" line in an agent report is wo
 export const writeRules = (root = REPO_ROOT) => `To suggest or write a pipeline, invoke the same skill and tell the agent that writes a spec "Read and follow ${join(root, 'templates', 'pipelines', 'SKILL.md')}."`;
 // The arbiter's pipeline paragraph, or '' when the pipelines config has enabled: false. The spec-writing instructions need a notes folder.
 export const pipelinePrompt = (notes?: string, root = REPO_ROOT) => (pipelinesOn() ? `\n${PIPELINE_RULES} ${notes ? writeRules(root) : ''}` : '');
+
+// The verdict of a finished script command. A timeout fails with the signature script-timeout; a spawn failure or a killed child (no exit code) fails with script-error; both carry no exit. Otherwise the last valid VERDICT line of stdout classifies the move and the exit code settles the rest: 0 is verified, anything else failed. A SIGNATURE line passes on (no automatic exit-code signatures: apply() counts signatures on every move, an invented one would trip the same-failure rule on plain routing).
+export function classifyScript(r: ScriptRun): { verdict: Verdict; signature?: string } {
+  if (r.timedOut) return { verdict: 'failed', signature: 'script-timeout' };
+  if (r.error || r.code === null) return { verdict: 'failed', signature: 'script-error' };
+  const lines = (k: string) => reportLines(r.stdout, k);
+  const said = lines('VERDICT').map((v) => v.trim().toLowerCase()).filter((v) => (VERDICTS as readonly string[]).includes(v)).at(-1) as Verdict | undefined;
+  const signature = sigOf(lines('SIGNATURE').at(-1));
+  return { verdict: said ?? (r.code === 0 ? 'verified' : 'failed'), ...(signature && { signature }) };
+}
 
 export type StepSpawn = { name: string; task: string; stepPrompt?: string /* the step's system_prompt as written */; role?: string /* the squad role the step names; the spawn closure resolves it into connection, model and effort */; effort?: string; workdir: 'item' | 'none'; pid: string; branch: string }; // pid and branch: where a workdir item step works
 export type PipelineDeps = {
@@ -48,10 +60,14 @@ export type PipelineDeps = {
     drop(parent: string, check?: string): void; // removes the check rows of an item
     poll(source: string): void; // polls the source now (fire and forget)
   };
+  // Script steps, optional like the watch deps (a workspace always has both; a test can inject a fake). exec runs one argv command, never a shell; scriptDir is the working folder of one command, made for it.
+  exec?(argv: string[], o: { cwd: string; timeoutMs: number }): ScriptHandle;
+  scriptDir?(pid: string, branch: string, workdir: 'item' | 'none'): string;
   costOf(agentId: string): number | undefined;
   reportsDir(pid: string): string;
   data(): string; // the workspace's data folder (absolute), where the spec catalog lives
   notice(text: string): void; // a chat line from Jarvis: no arbiter turn
+  arbiterNote?(text: string): void; // wakes the arbiter with a system note, the delivery a dirty watch auto-move line gets through onChanges: a dirty outcome of a server-applied script move (an escalation, a pause, a budget line) reaches the arbiter through it, never through the chat notice
   // Pool autoscale reads the verdict of a metric collector of this workspace, read-only: 'ok', 'warn' or 'bad'. Undefined: the collector is missing, not allowed here or stale. The metric-collectors side never imports pipeline code.
   collectorVerdict?(name: string): MetricVerdict | undefined;
   elsewhere?(name: string): string[]; // other workspaces with the same notes folder that already work on a pipeline of this name
@@ -177,6 +193,56 @@ export function createPipelines(d: PipelineDeps) {
   // An item with its own worktree ended: the agents parked for it go before the worktree does.
   const releaseItem = (st: PipelineState, item: string) => release(st, Object.entries(st.parked).filter(([step]) => st.spec.steps[step]?.workdir === 'item').flatMap(([, l]) => l).filter((a) => servedBy(st, a).at(-1) === item), 'item');
 
+  // The command of a script step, one handle per item in flight, so stop() and the pipeline's own end can kill what runs. `it` is the item's state as the move entering the step leaves it (the start step passes none: a fresh item has no history).
+  const handles = new Map<string, ScriptHandle>();
+  function startScript(st: PipelineState, item: Item, branch: string, stepName: string, it?: ItemState): void {
+    const step = st.spec.steps[stepName]!, timeoutS = step.timeout_s ?? getPipelinesConfig().defaults.scriptTimeoutS;
+    const vars: Record<string, string> = {
+      'item.id': item.id, 'item.title': item.title, 'item.link': item.link ?? '', 'item.payload': item.payload ?? '', 'item.slug': itemSlug(item),
+      attempt: String(it?.attempts[stepName] ?? 1), branch, base: st.spec.base, pid: st.pid,
+      reports_dir: st.spec.reports_dir ?? d.reportsDir(st.pid), last_report: it?.lastReport ?? '', ref: it?.ref ?? '', prev_refs: (it?.prevRefs ?? []).join(', ') || 'none',
+    };
+    const argv = step.command!.map((w) => w.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m))); // a placeholder fills one whole word: item text reaches argv, never a shell
+    const key = `${st.pid}\0${item.id}`;
+    const old = handles.get(key);
+    if (old) { handles.delete(key); old.kill(); } // a reroute back into the step while its command runs: the old command dies, its late result is stale below, and the handle map must name the command that runs
+    const cwd = d.scriptDir!(st.pid, branch, step.workdir);
+    const h = d.exec!(argv, { cwd, timeoutMs: timeoutS * 1000 });
+    handles.set(key, h);
+    void h.done.then((run) => {
+      try {
+        if (handles.get(key) !== h) return; // a newer command took the item over: this result is stale, only its folder goes below
+        handles.delete(key);
+        const cur = itemOf(st, item.id);
+        if (!cur || cur.step !== stepName || cur.state !== 'in_flight') return; // moved by hand while the command worked: the result is stale, the log below is what stays
+        if (st.status !== 'running' && st.status !== 'paused') return; // stopped or ended (stop or the goal end kills the child): the item stays where it is
+        const dir = st.spec.reports_dir ?? d.reportsDir(st.pid);
+        let log: string | undefined;
+        try {
+          mkdirSync(dir, { recursive: true });
+          log = join(dir, `${branch.replace(/^hatari\//, '').replace(/\//g, '-')}.${stepName}.log`); // the branch carries the -2, -3 a same-titled pair gets, so two items never share a log
+          const text = run.stderr ? `${run.stdout}${run.stdout.endsWith('\n') || !run.stdout ? '' : '\n'}[stderr]\n${run.stderr}` : run.stdout;
+          writeFileSync(log, text.slice(-256 * 1024)); // evidence for a reader, capped to a tail: an unwritable folder must not eat the move
+        } catch { log = undefined; }
+        const c = classifyScript(run);
+        const one = (k: string) => { const v = reportLines(run.stdout, k).at(-1); return v && !/\s/.test(v) ? v : undefined; }; // REPORT and REF are one word each: a path, an external id
+        const from = stepName;
+        let out = '', threw: string | undefined;
+        try {
+          out = api.advance({ pipeline: st.pid, item: item.id, verdict: c.verdict, report: one('REPORT'), ref: one('REF'), signature: c.signature, ...(run.code !== null && !run.timedOut && !run.error && { exit: run.code }), ...(log && { log }) });
+        } catch (e) { threw = (e as Error).message; } // a pause came back as a return with its ESCALATE line, not as a throw; a throw leaves the item at this step, as any interrupted step agent does
+        const moved = itemOf(st, item.id);
+        if (moved && (moved.step !== from || moved.state !== 'in_flight')) commit([{ type: 'pipeline_advanced', pid: st.pid, item: item.id, step: from, to: moved.step, source: 'auto', at: now() }]);
+        if (threw || /ESCALATE:|budget:/.test(out)) // a dirty outcome wakes the arbiter the way a dirty watch auto-move does: the same system note, the same [pipeline] line with the move output
+          d.arbiterNote?.(`[pipeline ${st.pid}] ${JSON.stringify(item.id)} step ${stepName}: the command ${run.error ? 'failed to start' : run.timedOut ? 'hit its timeout' : `ended with exit ${run.code}`}.${threw ? ` The server could not apply the move: ${threw}.` : ''}${out ? `\n${out}` : ''}`);
+      } finally {
+        if (step.workdir === 'none') try { rmSync(cwd, { recursive: true, force: true }); } catch {} // the folder was made for this one command and goes on every exit path
+      }
+    }).catch((e) => { // a throw from the log write, the commit or the note inside then is an unhandled rejection otherwise: it reaches the arbiter like a dirty move, never kills the server
+      try { d.arbiterNote?.(`[pipeline ${st.pid}] ${JSON.stringify(item.id)} step ${stepName}: the server failed to apply the command result: ${(e as Error).message}`); } catch {}
+    });
+  }
+
   // Fills free slots and ends the pipeline at its goal. A new item is added only after its first step agent started.
   function settle(pid: string): string[] {
     const st = get(pid), notes: string[] = [];
@@ -194,7 +260,15 @@ export function createPipelines(d: PipelineDeps) {
     const used = new Set<string>(), r = refill(st, now(), taken, (step, item) => reusable(st, step, item, used));
     for (const ev of r.events) {
       if (ev.type === 'pipeline_item_added') {
-        if (!isSerial(st, st.spec.start)) try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) { // a serial start step queues the item: dispatch gives it an agent
+        const start = st.spec.steps[st.spec.start];
+        if (start?.kind === 'script') {
+          try { startScript(st, ev.item, ev.branch, st.spec.start); } catch (e) {
+            const note = `Paused after a failed start: could not start item ${ev.item.id}: ${(e as Error).message}`;
+            commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
+            notes.push(`ESCALATE: ${note}`);
+            break;
+          }
+        } else if (!isSerial(st, st.spec.start)) try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } catch (e) { // a serial start step queues the item: dispatch gives it an agent
           // Nothing would start the item later: pause with the error as the note, so it shows in the chat and resume tries again.
           const note = `Paused after a failed start: could not start item ${ev.item.id}: ${(e as Error).message}`;
           commit([{ type: 'pipeline_stopped', pid, reason: 'paused', note, at: now() }]);
@@ -205,7 +279,7 @@ export function createPipelines(d: PipelineDeps) {
       if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) ev.costUsd = liveCost(st);
       commit([ev]);
       if (ev.type === 'pipeline_stopped' && ev.note) notes.push(`ESCALATE: ${ev.note}`); // a cap or another reason paused it
-      if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); releaseAll(st, 'ended'); }
+      if (ev.type === 'pipeline_stopped' && (ev.reason === 'goal' || ev.reason === 'exhausted')) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); for (const [k, h] of handles) if (k.startsWith(`${pid}\0`)) h.kill(); releaseAll(st, 'ended'); } // a running command dies with the pipeline, as with a stop: it would otherwise outlive the goal by up to its timeout
     }
     if (r.intake && st.status === 'running' && !st.intake) { // an agent source: one intake agent fetches the next item
       try { const intake = d.spawn(intakeTask(st)); spawnedAs.set(intake, st.spec.source.kind === 'agent' ? st.spec.source.agent?.role : undefined); commit([{ type: 'pipeline_source', pid, agent: intake, at: now() }]); } catch (e) {
@@ -262,6 +336,10 @@ export function createPipelines(d: PipelineDeps) {
         d.checkSource(st.status_source!);
       } catch (e) { throw new Error(`step "${n}" waits on status source "${st.status_source}", which cannot be used here: ${(e as Error).message}`); }
     }
+  }
+  // Every script step needs the exec and scriptDir deps: a workspace without them cannot run one command.
+  function checkScripts(spec: Spec) {
+    for (const [n, st] of Object.entries(spec.steps)) if (st.kind === 'script' && (!d.exec || !d.scriptDir)) throw new Error(`step "${n}" runs a command, which this workspace cannot do`);
   }
   // Every check of the spec must be usable here now. The id is checked with a sample item when it does not depend on `{{ref}}` (known only once an item has an external id) and the sample is a real id: an inline list item or the first counter id. An agent source (or a list without items here) has none: enlistCheck tells a refused id per item.
   function checkChecks(spec: Spec) {
@@ -327,7 +405,7 @@ export function createPipelines(d: PipelineDeps) {
     if (!st.file) throw refuse(`pipeline ${st.pid} has no spec file to reload`);
     const loaded = load(st.file), { spec, hash } = loaded;
     if (hash === st.specHash) return `${st.pid}: the file has not changed since start; nothing to reload`;
-    checkSources(spec); checkChecks(spec);
+    checkSources(spec); checkChecks(spec); checkScripts(spec);
     if (spec.pipeline !== st.spec.pipeline) throw refuse(`the file now names the pipeline ${JSON.stringify(spec.pipeline)}, not ${JSON.stringify(st.spec.pipeline)}: start it as a new pipeline`);
     const gone = Object.values(st.items).find((it) => (it.state === 'in_flight' || it.state === 'escalated') && !Object.hasOwn(spec.steps, it.step));
     if (gone) throw refuse(`cannot reload: item ${gone.item.id} is in step ${gone.step}, which the file no longer has`);
@@ -483,7 +561,12 @@ export function createPipelines(d: PipelineDeps) {
     const st = get(a.pipeline), prev = st.intake, was = st.status;
     const r = intake(st, { agent: a.agent, verdict: a.verdict, item: a.new_item, exhausted: a.exhausted, costUsd: prev ? d.costOf(prev) : undefined }, now(), taken);
     if (!r.ok) throw new Error(r.error);
-    try { for (const ev of r.events) if (ev.type === 'pipeline_item_added' && !isSerial(st, st.spec.start)) ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the first step agent starts before the item is logged: a failed spawn pauses and the move is not logged
+    try {
+      for (const ev of r.events) if (ev.type === 'pipeline_item_added') {
+        if (st.spec.steps[st.spec.start].kind === 'script') startScript(st, ev.item, ev.branch, st.spec.start); // a script start step runs the command, no agent
+        else if (!isSerial(st, st.spec.start)) ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); // the first step agent starts before the item is logged: a failed spawn pauses and the move is not logged
+      }
+    }
     catch (e) { return pauseOnSpawn(st, was, `could not start the first step of the new item: ${(e as Error).message}`, a); }
     commit(r.events);
     if (prev) stopQuiet(prev);
@@ -509,7 +592,7 @@ export function createPipelines(d: PipelineDeps) {
       const loaded = load(a.spec), { file, hash, spec } = loaded;
       const specName = basename(file, '.yaml');
       if (!globalEnabledOf(specName)) throw Object.assign(new Error(`${specName} is disabled everywhere`), { status: 409 });
-      checkSources(spec); checkChecks(spec);
+      checkSources(spec); checkChecks(spec); checkScripts(spec);
       let pid = spec.pipeline;
       for (let n = 2; states.has(pid); n++) pid = `${spec.pipeline}-${n}`;
       const taken = d.prepare?.(pid, spec.base) || undefined; // before the start is logged: no base branch, no pipeline
@@ -558,7 +641,7 @@ export function createPipelines(d: PipelineDeps) {
       return it?.state === 'escalated' && it.escTo ? it.escTo : st.spec.escalate.to;
     },
 
-    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean; rerun?: boolean; ref_reuse?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
+    advance(a: { pipeline: string; item: string; new_item?: Item; position?: number | 'front' | 'end'; exhausted?: boolean; verdict?: Verdict; report?: string; ref?: string; signature?: string; agent?: string; exit?: number; log?: string; retry?: boolean; resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; note?: string; collect?: boolean; rerun?: boolean; ref_reuse?: boolean }, inner = false /* settle's own call for a waiting rerun: no announce, no nested settle, no closing lines */): string {
       if (a.item === SOURCE) return advanceSource(a);
       if (a.item === ADD) return advanceAdd(a);
       const st = get(a.pipeline), it = itemOf(st, a.item), prev = it?.agent, was = st.status;
@@ -586,7 +669,7 @@ export function createPipelines(d: PipelineDeps) {
         commit(q.events);
         return `ok: ${a.item} is ${it.state} and the pool is full (${st.counts.inFlight} of ${st.spec.pool}): it is rerun (${a.resolve}) before the queued items as soon as a slot is free${a.resolve === 'retry' && isSerial(st, it.step) ? ', at the head of the line of step ' + it.step : ''}`;
       }
-      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, retry: a.retry, resolve: a.resolve, note: a.note, rerun: a.rerun, refReuse: a.ref_reuse, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
+      const move = { reusable: (step: string) => !!it && reusable(st, step, a.item), item: a.item, verdict: a.verdict, report: a.report, ref: a.ref, signature: a.signature, agent: a.agent, exit: a.exit, log: a.log, retry: a.retry, resolve: a.resolve, note: a.note, rerun: a.rerun, refReuse: a.ref_reuse, costUsd: !a.resolve && prev ? unbooked(st, prev, d.costOf(prev)) : undefined };
       // The external run of an item that leaves by a resolve (escalated at a watch step, or skipped or done after one) may still run: only a hint, nothing is cancelled.
       const wstep = it && a.resolve && it.ref ? (it.state === 'escalated' ? it.step : it.history.at(-1)?.verdict === 'resolve' ? it.history.at(-1)?.step : undefined) : undefined, wsrc = wstep ? st.spec.steps[wstep] : undefined;
       let cancelHint = it?.ref && wsrc?.kind === 'watch' && wsrc.status_source && d.canCancel?.(wsrc.status_source) ? `external run ${it.ref} may still run: cancel_runner with source ${JSON.stringify(wsrc.status_source)} and the runnerId of item ${JSON.stringify(it.ref)} from runners_status` : '';
@@ -603,6 +686,13 @@ export function createPipelines(d: PipelineDeps) {
       if (it && Object.hasOwn(st.spec.steps, r.to)) { // the next step agent starts before the move is logged: a failed spawn pauses and the move is not logged
         const step = st.spec.steps[r.to];
         if (step.kind === 'watch') { ev.ref = bind(st, it, r.to, a.ref, ev.rerun); if (ev.ref === it.ref && step.status_source === wsrc?.status_source) cancelHint = ''; } // the same run watched again is not left // a watch step starts no agent: its external id is watched instead
+        else if (step.kind === 'script') try { // a script step runs its command instead of starting an agent: a resolve or retry that enters it runs it too
+          const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
+          startScript(st, it.item, it.branch, r.to, itemOf(next, a.item));
+        } catch (e) {
+          if (inner) { const note = `Paused after a failed start: could not start the rerun of item ${a.item} at step ${r.to}: ${(e as Error).message}; resume the pipeline and the rerun starts again`; commit([{ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at: now() }]); return `ESCALATE: ${note}`; }
+          return pauseOnSpawn(st, was, `could not start step ${r.to} for item ${a.item}: ${(e as Error).message}; item ${a.item} stays at step ${it.step}`, a);
+        }
         else if (!(step.agent?.serial && (a.resolve || r.to !== it.step))) try { // entering a serial step queues the item: dispatch gives it an agent
           const next = r.events.reduce((s, e) => apply(s, e), structuredClone(st));
           const sp = task(next, it.item, it.branch, r.to, itemOf(next, a.item));
@@ -703,6 +793,7 @@ export function createPipelines(d: PipelineDeps) {
             if (typeof r === 'object') out.push(r.line);
           }
         } else if (it.state === 'in_flight' && it.agent && interrupted(it.agent)) out.push(`[pipeline ${st.pid}] ${JSON.stringify(it.item.id)} step ${it.step}: agent ${it.agent} interrupted by a restart; call pipeline_advance(${JSON.stringify(st.pid)},${JSON.stringify(it.item.id)}, retry: true, agent: ${JSON.stringify(it.agent)}).`);
+        else if (it.state === 'in_flight' && st.spec.steps[it.step]?.kind === 'script') out.push(`[pipeline ${st.pid}] ${JSON.stringify(it.item.id)} step ${it.step}: the command was interrupted by a restart and no answer will come from it; call pipeline_advance(${JSON.stringify(st.pid)},${JSON.stringify(it.item.id)}, verdict: "failed", signature: "script-error").`);
       }
       return out;
     },
@@ -785,7 +876,11 @@ export function createPipelines(d: PipelineDeps) {
       const r = addItem(st, head, now(), taken, { whilePaused: true });
       if (!r.ok) throw Object.assign(new Error(r.error), { status: 409 });
       const ev = r.events[0] as Extract<PipelineEvent, { type: 'pipeline_item_added' }>;
-      if (!isSerial(st, st.spec.start)) {
+      const start = st.spec.steps[st.spec.start];
+      if (start?.kind === 'script') {
+        try { startScript(st, ev.item, ev.branch, st.spec.start); } // the command starts before the item is logged: a failed start changes nothing
+        catch (e) { throw Object.assign(new Error(`could not start item ${ev.item.id}: ${(e as Error).message}`), { status: 409 }); }
+      } else if (!isSerial(st, st.spec.start)) {
         const hit = capHit(st, reusable(st, st.spec.start, ev.item.id) ? 0 : 1); // the same check dispatch makes: a budget or spawn-cap pause answers before a new agent starts, a parked agent that fits needs no room
         if (hit) throw Object.assign(new Error(hit), { status: 409 });
         try { ev.agent = begin(st, ev.item.id, task(st, ev.item, ev.branch, st.spec.start), st.spec.start); } // the agent starts before the item is logged: a failed spawn changes nothing
@@ -796,17 +891,17 @@ export function createPipelines(d: PipelineDeps) {
       const notes: string[] = [];
       if (st.status === 'running') dispatch(st, notes); // a serial start step: its head gets an agent; a paused pipeline holds the line
       announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
-      // No agent only at a serial start step: a paused pipeline holds the line until resume, a running one only until the step frees up (the item ahead finishes or its escalation is resolved).
+      // No agent only at a serial start step: a paused pipeline holds the line until resume, a running one only until the step frees up (the item ahead finishes or its escalation is resolved). A script start step says the command works, not an agent.
       const got = itemOf(st, ev.item.id)?.agent;
       const wait = st.status === 'paused' ? ' (in line; it gets an agent on resume)' : ' (in line; it gets an agent when the line moves)';
-      return `ok: item ${ev.item.id} of pipeline ${pid} started${got ? `, agent ${got}` : wait}`;
+      return `ok: item ${ev.item.id} of pipeline ${pid} started${got ? `, agent ${got}` : start?.kind === 'script' ? ', the command runs' : wait}`;
     },
 
     stop(pid: string, pause?: boolean): string {
       const st = get(pid);
       if (st.status === 'done' || st.status === 'stopped') throw new Error(`pipeline ${pid} is already ${st.status}`);
       commit([{ type: 'pipeline_stopped', pid, reason: pause ? 'paused' : 'user', costUsd: pause ? undefined : liveCost(st), at: now() }]);
-      if (!pause) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); releaseAll(st, 'ended'); }
+      if (!pause) { for (const it of Object.values(st.items)) if (it.state === 'in_flight' && it.agent) stopQuiet(it.agent); if (st.intake) stopQuiet(st.intake); for (const [k, h] of handles) if (k.startsWith(`${pid}\0`)) h.kill(); releaseAll(st, 'ended'); } // a pause lets a running command finish; a stop kills it (its completion then moves nothing: the pipeline is stopped)
       return `${pause ? 'paused' : 'stopped'} ${pid}`;
     },
   };
