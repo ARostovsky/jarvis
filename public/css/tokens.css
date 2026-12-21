@@ -15,14 +15,18 @@
   --red: #f27878;
   --crit-fg: var(--red);
   --red-soft: #ff9a9a;
+  --send-hover: #9aeaff; /* the hero hover fill of the send button */
+  --send-press: #2fb5dc; /* the hero press fill of the send button */
   --rec: #ff4d4d;
   --ok: #5fd39a;
   --crit: #a01818;
   --gray: #4a5a66;
   --away: #888;
+  --away-soft: #aaa;
   --muted: #93a9b9;
   --text: #d6e6f0;
   --code: #e8d2a8;
+  --num-ink: #ffffff;
   --label: #8aa3b5;
   --placeholder: #7d93a4;
   --font-ui: Rajdhani, sans-serif;
@@ -35,10 +39,14 @@
   --cyan-a10: rgba(79, 216, 255, .1);
   --cyan-a12: rgba(79, 216, 255, .12);
   --cyan-a14: rgba(79, 216, 255, .14);
+  --cyan-a18: rgba(79, 216, 255, .18);
   --cyan-a22: rgba(79, 216, 255, .22);
   --cyan-a42: rgba(79, 216, 255, .42);
+  --cyan-a70: rgba(79, 216, 255, .7); /* the hover glow of the send button */
   --black-a60: rgba(0, 0, 0, .6);
   --rec-a12: rgba(255, 77, 77, .12);
+  --rec-a25: rgba(255, 77, 77, .25); /* the press fill of the recording mic */
+  --red-a16: rgba(255, 90, 90, .16); /* the hover fill of the job row cross */
   --amber-a12: rgba(255, 181, 71, .12);
 
   /* surfaces and rules */
@@ -49,12 +57,15 @@
   --panel: rgba(14, 23, 33, .92);
   --panel-solid: #0e1721;
   --pop-bg: #131e2a;
+  --tip-bg: #e8f8ff;
+  --tip-ink: #03121a;
   --line: #22364a;
   --line-strong: #3a5a78;
   --frame: rgba(79, 216, 255, .42);
   --rule: 1px solid var(--line);
   --focus: 2px solid var(--cyan);
   --ring: rgba(79, 216, 255, .3);
+  --op-disabled: .45; /* the one dim level of every disabled control */
   --ch-bg: #091c29;
   --ch-fg: #5e9ab3;
   --ch-rule: rgba(79, 216, 255, .16);
@@ -79,19 +90,41 @@
   --fs-display: 22px;
   --fs-heading: 16px;
   --fs-body: 15px;
+  --fs-caption: 14px;
   --fs-small: 13.5px;
   --fs-label: 12.5px;
   --fs-mono: 12.5px;
   --fs-min: 11px;
+  --fs-ctl: 11.5px;
   --btn-h: 30px;
   --btn-h-sm: 26px;
   --btn-h-lg: 38px;
+  --btn-pad-sm: 10px;
+  --btn-pad-lg: 22px;
   --ctl-min: 24px;
   --stepper-h: 28px;
   --radius: 2px;
   --gap: 8px;
   --pad: 14px;
-  --scroll-w: 10px;
+  --sec-gap: 24px; /* the section gap of the Connections Settings pattern: title column to body */
+  --lab-gap: 16px; /* the label-to-field gap of the settings rows */
+  --cf-tip-x: 34px; /* the left shift of the Connections cache tooltip under the row's result line */
+  --chip-in: 9px; /* the base chip side inset */
+  --chip-in-sm: 8px; /* the panel-head summary chip */
+  --chip-in-xs: 6px; /* the ask chip */
+
+  /* icons: the svg glyph sizes and their square frames */
+  --icon-md: 18px; /* the glyph of the 32px dialog frames: the close cross and the gear */
+  --icon-sm: 16px;
+  --icon-xs: 14px;
+  --icon-box-sm: 24px; /* the text cross slots: the job rows and the Connections model rows */
+  --icon-box-lg: 28px; /* the close cross slots of the panel header and the toast */
+  --icon-box: 32px; /* the square slot of the dialog head buttons */
+
+  /* data-URI glyphs: a data URI cannot read a CSS variable, so each hex mirrors its palette token
+     (--chevron strokes --muted, --check strokes --ink); the token single-sources the one URI */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2393a9b9' stroke-width='1.5'/%3E%3C/svg%3E");
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='%2303141c' stroke-width='2.5'/%3E%3C/svg%3E");
 
   /* motion */
   --t-fast: .12s;

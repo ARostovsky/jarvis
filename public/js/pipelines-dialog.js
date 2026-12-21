@@ -140,15 +140,19 @@ const midTrunc = (t, n = 26) => (t.length > n ? `${t.slice(0, n - 10)}\u2026${t.
 // One row of the dialog's table list (Q40 A): a flat 2px status bar on the left edge, the mono cyan
 // id, the step, the title, the elapsed time right-aligned. No glow, no card chrome; a queued row
 // (an item waiting for a pool slot or in line at a serial step) shows dashes where nothing runs yet.
-function tableRow(item, { state = '', step = '', time = null, title = '-' } = {}) {
+// A failed watched run names its error in the Title cell, one line with the row: the cell's
+// ellipsis clips it, the full text is in the title.
+function tableRow(item, { state = '', step = '', time = null, title = '-', err = '' } = {}) {
   const row = h('div', `pl-trow${state ? ` ${state}` : ''}`);
   row.dataset.item = item.id;
   let idEl;
   if (item.link) { idEl = Object.assign(h('a', 'pl-tid', midTrunc(item.id)), { href: item.link, target: '_blank', rel: 'noopener noreferrer' }); }
   else idEl = h('span', 'pl-tid', midTrunc(item.id));
   idEl.title = item.id;
-  row.append(idEl, h('span', 'pl-tstep', step), h('span', 'pl-ttitle', title));
-  if (time) { const t = h('span', 'pl-ttime dur'); t.dataset.s = time; tickDur(t); row.append(t); }
+  const t = h('span', 'pl-ttitle', title);
+  if (err) { t.append(' \u00b7 ', Object.assign(h('span', 'pl-terr', err), { title: err })); t.title = `${title} \u00b7 ${err}`; }
+  row.append(idEl, h('span', 'pl-tstep', step), t);
+  if (time) { const t2 = h('span', 'pl-ttime dur'); t2.dataset.s = time; tickDur(t2); row.append(t2); }
   else row.append(h('span', 'pl-ttime', '-'));
   return row;
 }
@@ -159,7 +163,7 @@ function itemRow(i) {
   const run = i.state === 'running' && !i.cut && i.run ? watchedRun(i.run.source, i.run.ref) : null;
   const st = i.queued ? 'q' : i.state === 'running' ? 'run' : i.state === 'escalated' ? 'esc' : 'done';
   const step = `${i.step}${i.attempt > 1 ? ` (retry ${i.attempt}/${i.max})` : ''}`;
-  return tableRow(i, { state: st, step, time: run && Date.parse(run.startedAt) ? run.startedAt : null, title: i.title ?? '-' });
+  return tableRow(i, { state: st, step, time: run && Date.parse(run.startedAt) ? run.startedAt : null, title: i.title ?? '-', err: run?.state === 'failed' && run.error ? run.error : '' });
 }
 
 // The sticky column header of the list (Q40 A): the committed columns Item / Step / Title / Time.
@@ -245,7 +249,7 @@ function viewOf(d, redraw) {
       out.append(h('div', 'pl-filter', `Showing the ${n} item${n === 1 ? '' : 's'} in step ${filter}`, clear));
     }
   }
-  if (esc.length) out.append(h('div', '', h('div', 'pl-lbl', 'Needs you', chip('warn', String(esc.length))), h('div', 'esc-list', ...esc.map((i) => escItem(d, i, redraw)))));
+  if (esc.length) out.append(h('div', '', h('div', 'pl-lbl', 'Needs you', chip('needs-you', String(esc.length))), h('div', 'esc-list', ...esc.map((i) => escItem(d, i, redraw))))); // needs-you is the state that maps to the warn look: 'warn' itself is not a chip state, the map would fall back to the neutral n
   // the list owns the remaining height and scrolls on its own; the headers stick to its top
   const list = h('div', 'pl-scroll', THEAD());
   const secHead = (title, ...side) => h('div', 'pl-sec', h('span', 'pl-sec-t', title), ...side);

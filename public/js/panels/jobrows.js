@@ -83,7 +83,7 @@ export function jobRow(r, o) {
   else idEl = h('span', 'id', sid);
   idEl.title = r.id;
   const label = r.label || '';
-  const l1 = h('div', 'l1', h('span', 'lab', label || idEl));
+  const l1 = h('div', 'l1', Object.assign(h('span', 'lab', label || idEl), label ? { title: label } : {}));
   if (Date.parse(r.startedAt) && (!end || Date.parse(r.finishedAt))) {
     const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt; tickDur(d); l1.append(d);
   }
@@ -97,23 +97,25 @@ export function jobRow(r, o) {
   l1.append(slot);
   const l2 = h('div', 'l2', Object.assign(h('span', 'runner-source', r.source), { title: r.source }));
   if (label) l2.append(idEl);
-  if (r.step) l2.append(h('span', 'step', r.step));
-  if (r.detail) l2.append(Object.assign(h('span', 'det', r.detail), { title: r.detail }));
+  if (r.step) l2.append(Object.assign(h('span', 'step', r.step), { title: r.step }));
+  // The extras of the Detail column share its one cell: a run is one visual line, so the detail,
+  // the error, the failed chip and the stale note ride the same line and long text clips with an
+  // ellipsis (the full text is in each span's title). The box is the column's cell, so it hides
+  // with a hidden Detail column; the empty-column auto-hide keeps the column up while any run
+  // carries one, so an error never paints over the title or the time cell.
+  const jx = [];
+  if (r.detail) jx.push(Object.assign(h('span', 'det', r.detail), { title: r.detail }));
+  if (r.error) jx.push(Object.assign(h('span', 'err', r.error), { title: r.error }));
+  if (state === 'failed') jx.push(chip('failed'));
+  if (state === 'unknown') jx.push(h('span', 'stword', 'unknown'));
+  if (r.stale) jx.push(Object.assign(h('span', 'det sw', r.stale), { title: r.stale }));
+  if (jx.length) l2.append(h('span', 'jx', ...jx));
   l2.append(progCell(r.progress, state) ?? '');
   if (Number.isFinite(r.costUsd)) {
     const at = typeof r.asOf === 'string' ? r.asOf : r.asOf?.costUsd ?? r.asOf?.cost, c = h('span', 'cost', `$${r.costUsd.toFixed(2)}`);
     if (hm(at)) c.title = `Cost as of ${hm(at)}`;
     l2.append(c);
   }
-  // The row's second-line extras share one flex line: as grid cells of the Detail column they all
-  // landed in the same cell and drew over each other. The error leads (the spanning line starts at
-  // the cell's left edge), the failed chip closes it; the error grows to fill what is left.
-  const jx = [];
-  if (r.error) jx.push(Object.assign(h('span', 'err', r.error), { title: r.error }));
-  if (state === 'failed') jx.push(chip('failed'));
-  if (state === 'unknown') jx.push(h('span', 'stword', 'unknown'));
-  if (r.stale) jx.push(h('span', 'det sw', r.stale));
-  if (jx.length) l2.append(h('span', 'jx', ...jx));
   li.append(h('span', 'dgrip', '⋮⋮'), l1, l2);
   li.querySelector('.dgrip').setAttribute('aria-hidden', 'true');
   return li;

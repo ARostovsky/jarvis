@@ -82,6 +82,7 @@ export const jobs = {
   rowSel: 'li.jr',
   zoneRows: 8, // the auto height of the zone: 8 rows, else the content
   colsId: () => 'jobs', // one column state per workspace: the list is flat, the runner is a column
+  keepRows: true, // render reuses the row list across redraws: a poll tick must not destroy a hovered row
   summary(data, status) {
     const rows = jobRows(data), n = (f) => rows.filter(f).length;
     const parts = [
@@ -117,27 +118,31 @@ export const jobs = {
     const names = runnerNames(rows), sel = names.includes(ctx.ui.runner) ? ctx.ui.runner : null;
     const keys = () => ordered.map(jobKey), ordered = jobOrder(rows, st, ctx.ui.order);
     // Lines above the list: a banner for the selected stale or failed runner, and the notes that belong to no single runner.
+    const above = []; // rebuilt every render; only the row list below is reused
     const staleOf = (name) => (st.bad.has(name) ? `stale since ${hm(st.bad.get(name).at)}${st.bad.get(name).error ? `: ${st.bad.get(name).error}` : ''}` : st.marked.has(name) ? `stale: ${st.marked.get(name)}` : st.changed.has(name) ? 'stale: files changed, approve again' : '');
     if (sel && staleOf(sel)) {
       const b = h('div', 'jb warn', staleOf(sel));
       b.title = staleOf(sel);
       b.append(pnBtn('Refresh', () => act('refresh'), 'Check now'));
-      el.append(b);
+      above.push(b);
     } else if (sel) {
       const nf = rows.filter((r) => r.source === sel && r.state === 'failed').length;
-      if (nf) { const t = `${nf} ${nf === 1 ? 'job' : 'jobs'} failed`; el.append(Object.assign(h('div', 'jb crit', t), { title: t })); }
+      if (nf) { const t = `${nf} ${nf === 1 ? 'job' : 'jobs'} failed`; above.push(Object.assign(h('div', 'jb crit', t), { title: t })); }
     }
-    if (st.all) el.append(Object.assign(h('div', 'jb warn', `Check failed${status.error ? `: ${status.error}` : ''}`), { title: `Check failed${status.error ? `: ${status.error}` : ''}` }));
-    if (!status && !replaying && rows.length) el.append(Object.assign(h('div', 'jb warn', 'Not checked since restart'), { title: 'Not checked since restart' }));
+    if (st.all) above.push(Object.assign(h('div', 'jb warn', `Check failed${status.error ? `: ${status.error}` : ''}`), { title: `Check failed${status.error ? `: ${status.error}` : ''}` }));
+    if (!status && !replaying && rows.length) above.push(Object.assign(h('div', 'jb warn', 'Not checked since restart'), { title: 'Not checked since restart' }));
     const shown = sel ? ordered.filter((r) => r.source === sel) : ordered;
-    const ul = h('ul', 'pn-list');
+    // The list lives across renders (keepRows): a poll tick rebuilds the panel around it but reuses
+    // every row whose data did not change, so a row the pointer rests on keeps its element and its
+    // :hover (a browser that updates hover only on mouse moves, like Firefox, drops it on a rebuilt
+    // row) and a press in progress is not pulled out from under the pointer. The cache on the list
+    // holds the last drawn li per row key with the signature of the row data it was drawn from.
+    const ul = el.querySelector(':scope > .pn-list') ?? h('ul', 'pn-list');
+    const cache = ul._jr ?? (ul._jr = new Map());
+    ul.querySelector(':scope > .ch')?.remove(); // the column header is prepended again below
     const clear = () => ul.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
     const stale = (r) => st.bad.has(r.source) || st.changed.has(r.source) || st.marked.has(r.source) || st.all;
-    for (const r of shown) {
-      const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key));
-      if (sn.turned) { sn.turned = false; if (manual && r.state === 'failed' && sn.fresh) hotRows.add(`${key}@${sn.t}`); } // only a live turn to failed, not an old failure seen after a reload
-      const li = jobRow(r, { key, act, stale: stale(r), hot: manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`) });
-      if (!sn.shown) { sn.shown = true; if (!replaying && sn.fresh) li.classList.add('new'); }
+    const bind = (li, r, key) => { // the drag and remove handlers rebind every render: their closures hold this render's ctx and order
       li.ondragstart = (ev) => { if (ev.target !== li) return; setPdrag({ key, panelId: ctx.panelId }); ev.dataTransfer.setData('text/plain', key); ev.dataTransfer.effectAllowed = 'move'; };
       li.ondragover = (ev) => {
         if (!pdrag || pdrag.tab || pdrag.panelId !== ctx.panelId || pdrag.key === key) return;
@@ -155,10 +160,39 @@ export const jobs = {
         ctx.rerender();
       };
       li.ondragend = () => { setPdrag(null); clear(); ctx.rerender(); };
-      ul.append(li);
+      const xb = li.querySelector('.xb');
+      if (xb) xb.onclick = () => act('unwatch', { ids: [r.id], source: r.source });
+    };
+    const lis = shown.map((r) => {
+      const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key));
+      if (sn.turned) { sn.turned = false; if (manual && r.state === 'failed' && sn.fresh) hotRows.add(`${key}@${sn.t}`); } // only a live turn to failed, not an old failure seen after a reload
+      const hot = manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`);
+      const sig = JSON.stringify([r, stale(r), hot]);
+      let c = cache.get(key);
+      if (!c || c.sig !== sig) {
+        const li = jobRow(r, { key, act, stale: stale(r), hot });
+        cache.set(key, c = { li, sig });
+        if (!sn.shown) { sn.shown = true; if (!replaying && sn.fresh) li.classList.add('new'); }
+      } else {
+        c.li.classList.remove('new'); // the one-render highlights of the first draw must not stick to a reused row
+        if (c.li.classList.contains('chg') && !(sn.fresh && Date.now() - jobChangeTime(r) < 1500)) c.li.classList.remove('chg');
+      }
+      bind(c.li, r, key);
+      return c.li;
+    });
+    let at = ul.firstChild; // place the rows in order, touching only what moved
+    for (const li of lis) { if (li === at) at = at.nextSibling; else ul.insertBefore(li, at); }
+    while (at) { const n = at.nextSibling; at.remove(); at = n; } // rows this render does not show (a filtered-out row stays in the cache)
+    for (const k of cache.keys()) if (!ordered.some((r) => jobKey(r) === k)) cache.delete(k); // a row the workspace lost
+    for (const c of [...el.children]) if (c !== ul) c.remove(); // the banners rebuild, the list stays attached
+    if (shown.length) {
+      if (ul.parentElement !== el) el.append(ul);
+      ul.before(...above);
+      tickDurAll(ul); // one tier for every running row of the list
+    } else {
+      ul.remove();
+      el.append(...above, h('div', 'pn-empty', sel ? `No jobs from ${runnerSrcLabel(sel)} yet.` : 'No jobs yet.'));
     }
-    if (shown.length) { tickDurAll(ul); el.append(ul); } // one tier for every running row of the list
-    else el.append(h('div', 'pn-empty', sel ? `No jobs from ${runnerSrcLabel(sel)} yet.` : 'No jobs yet.'));
     // C4: the column defaults (an empty column hides) and the "N hidden" badge count every row of every runner of the
     // workspace, whatever the filter shows. While a filter is active the hidden rows live in a detached list the column
     // code measures against; the shown ones are already in the DOM, and a hidden column's cells stay in it either way.

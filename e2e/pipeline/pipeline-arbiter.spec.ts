@@ -119,14 +119,16 @@ steps:
 `);
   src.set('W-1', { state: 'running' });
   await post('/api/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec })}` });
-  // the clean report of step a moves the item into the watch step on its REF line, no arbiter turn
+  // the clean report of step a moves the item into the watch step on its REF line, no arbiter turn.
+  // Every event is polled, not sampled: the moved event and the advanced event are two writes, one
+  // one-shot read between them can see the first and miss the second under load (the pipeline-checks fix)
   await expect.poll(() => log().some((e) => e.type === 'pipeline_moved' && e.item === 'i1' && e.to === 'wait'), { timeout: 15_000 }).toBe(true);
-  expect(log().some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'i1' && e.step === 'a' && e.agent)).toBe(true);
+  await expect.poll(() => log().some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'i1' && e.step === 'a' && e.agent)).toBe(true);
   // the final external status moves the item out the same way
   src.set('W-1', { state: 'done' });
   await expect.poll(() => log().some((e) => e.type === 'pipeline_moved' && e.item === 'i1' && e.to === 'done'), { timeout: 15_000 }).toBe(true);
-  expect(log().some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'i1' && e.step === 'wait' && e.agent === undefined)).toBe(true);
-  expect(log().some((e) => e.type === 'pipeline_stopped' && e.reason === 'goal')).toBe(true);
+  await expect.poll(() => log().some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'i1' && e.step === 'wait' && e.agent === undefined)).toBe(true);
+  await expect.poll(() => log().some((e) => e.type === 'pipeline_stopped' && e.reason === 'goal'), { timeout: 15_000 }).toBe(true);
   await sleep(2500); // more than one poll round after the final
   expect(log().filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'system')).toEqual([]); // zero wakes the whole way
 });

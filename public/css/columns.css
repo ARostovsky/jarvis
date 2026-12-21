@@ -136,15 +136,16 @@
   z-index: 11;
   width: 216px;
   padding: 4px 0;
-  background: var(--panel-solid);
-  border: 1px solid rgba(79, 216, 255, .4);
+  background: var(--pop-bg);
+  border: 1px solid var(--frame);
+  border-radius: var(--radius);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .65), 0 0 0 1px rgba(3, 8, 15, .8), 0 0 14px var(--cyan-a10);
   font: 400 14px var(--font-ui);
 }
 .cpop[hidden] {
   display: none;
 }
-/* the columns popover is a child of body (like #tip): #panels would clip it */
+/* the columns popover is a child of body: #panels would clip it */
 .cpop h3 {
   margin: 0;
   padding: 3px 12px 5px;
@@ -198,7 +199,7 @@
   clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 70%);
 }
 .cpop input:disabled {
-  opacity: .45;
+  opacity: var(--op-disabled);
 }
 .cpop label:has(input:disabled) {
   cursor: default;

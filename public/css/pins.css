@@ -180,8 +180,7 @@
 #pinDlg textarea:focus {
   outline: none;
   border-color: var(--cyan);
-  background: var(--cyan-a07);
-  box-shadow: 0 0 0 1px var(--cyan), 0 0 12px var(--line);
+  box-shadow: 0 0 0 1px var(--cyan);
 }
 #pinDlg .err {
   margin: 6px 0 0;

@@ -24,13 +24,13 @@ dialog pre {
 }
 dialog button {
   border: var(--rule);
-  padding: 8px 14px;
+  padding: 8px var(--pad);
   margin-right: 6px;
 }
 /* the gear shares the square icon button look with the dialogs' close cross (dlgkit.css) */
 #gear {
-  width: 32px;
-  height: 32px;
+  width: var(--icon-box);
+  height: var(--icon-box);
   padding: 0;
   display: grid;
   place-items: center;
@@ -52,10 +52,6 @@ dialog button {
 }
 dialog form[method="dialog"]:not(.dlg-body) {
   margin-top: 14px;
-}
-/* air between the list or text above and the CLOSE / footer buttons */
-.dlg-actions {
-  margin-top: 16px;
 }
 .dlg-note {
   font-size: 13px;

@@ -36,10 +36,15 @@ function sparkBox(m) {
     let bi = 0;
     for (let i = 1; i < d.pts.length; i++) if (Math.abs(d.pts[i][0] - x) < Math.abs(d.pts[bi][0] - x)) bi = i;
     const p = pts[bi], at = pointTime(pts, bi, m.pollS);
-    if (!tip) { tip = h('span', 'sp-tip'); guide = h('i', 'sp-guide'); box.append(guide, tip); }
+    if (!tip) {
+      tip = h('span', 'sp-tip'); guide = h('i', 'sp-guide'); box.append(guide); document.body.append(tip); // the tip is fixed on the body like .pn-tip: it must escape the panel body's scroll clip
+      // the fixed tip does not scroll with the plot: a wheel on the panel body drops it, the next pointer move opens it again at the right spot
+      box.closest('.pn-body')?.addEventListener('scroll', () => { tip?.remove(); guide?.remove(); tip = guide = null; }, { passive: true });
+    }
     guide.style.left = `${d.pts[bi][0]}%`;
     tip.textContent = `${fmtNum(p[1])}${m.unit ? ` ${m.unit}` : ''}${Number.isFinite(at) ? ` at ${fmtMoment(at)}` : ''}`;
-    tip.style.left = `${Math.min(Math.max(d.pts[bi][0] / 100 * r.width - tip.offsetWidth / 2, 0), Math.max(r.width - tip.offsetWidth, 0))}px`;
+    tip.style.left = `${Math.round(r.left + Math.min(Math.max(d.pts[bi][0] / 100 * r.width - tip.offsetWidth / 2, 0), Math.max(r.width - tip.offsetWidth, 0)))}px`;
+    tip.style.top = `${Math.round(r.top - tip.offsetHeight - 2)}px`;
   });
   box.addEventListener('pointerleave', () => { tip?.remove(); guide?.remove(); tip = guide = null; });
   return box;
@@ -51,7 +56,7 @@ function row(m, st = 'ok') {
   const r = h('div', 'mt'), v = m.value, state = ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
   r.append(h('span', 'lb', String(m.label ?? m.id)));
   if (typeof v === 'string' && m.text) r.append(h('span', 'txt', v));
-  else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', `chip ${state || 'none'}`, v)));
+  else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', state ? `chip ${state === 'bad' ? 'crit' : state}` : 'chip', v))); // the shared chip family: the collector's 'bad' is the chip family's crit, a stateless text value carries no state class
   else if (typeof v === 'number' && Number.isFinite(v)) {
     if (state && st === 'ok') r.classList.add(`lv-${state}`);
     r.append(sparkBox(m));
@@ -169,6 +174,7 @@ export const metrics = {
   },
   deps: () => metricsUiSig(), // the workspace config (overrides, hidden sources, order, groups, graphs) is part of the redraw signature
   render(el, data, status, act, ctx) {
+    document.querySelectorAll('.sp-tip').forEach((e) => e.remove()); // a redraw replaces the plots: a fixed tip of the old hover must not linger on the body (the .pn-tip pattern)
     const graphs = graphsOn(), all = applyOrder(cardSources(data), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
     for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));

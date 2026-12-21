@@ -50,7 +50,7 @@
   opacity: .55;
 }
 .jr:hover {
-  background: var(--raised);
+  background: var(--cyan-a08); /* the one row-hover tier of every row list */
 }
 /* the row is read only: the cross slot exists in every row, ended rows carry the remove button in it */
 .jr .x {
@@ -65,8 +65,8 @@
   justify-content: center;
 }
 .jr .xb {
-  width: 24px;
-  height: 24px;
+  width: var(--icon-box-sm);
+  height: var(--icon-box-sm);
   margin: 0;
   padding: 0;
   opacity: .5;
@@ -75,15 +75,23 @@
 .jr .xb:hover,
 .jr .xb:focus-visible {
   opacity: 1;
-  background: rgba(255, 90, 90, .16);
+  background: var(--red-a16);
   box-shadow: inset 0 0 0 1px var(--red);
 }
 .jr:not(:hover):not(:focus-within) .x:not(:hover) .xb {
   opacity: .35;
 }
-.jr:has(> .l1 > .x) .l1,
-.jr:has(> .l1 > .x) .l2 {
-  padding-right: 34px;
+@container (max-width: 639px) {
+  .jr:has(> .l1 > .x) {
+    padding-right: 34px; /* the absolute cross slot at the right edge; the wide grid gives it a track */
+  }
+  /* the narrow flex line overflows on rich rows: a basis-0 label next to the wide detail text
+     collapsed to zero, so the title vanished while the detail kept its width. The label keeps a
+     small floor and clips with its ellipsis; the detail and the error shrink first
+     (.l1 > for specificity: the base .jr .lab rule below re-declares min-width 0) */
+  .jr .l1 > .lab {
+    min-width: 6ch;
+  }
 }
 .jr.hot::before {
   width: 5px;
@@ -112,33 +120,27 @@
 .jr:focus-within .dgrip {
   opacity: .9;
 }
-.jr .l1,
-.jr .l2 {
+/* one line per run: the row itself is the single flex line, the cells of both l1 and l2 flow in it
+   (the wide grid below turns the same structure into one grid row); long text clips, the full text in the title */
+.jr {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  min-width: 0;
+}
+.jr .l1,
+.jr .l2 {
+  display: contents;
 }
 .jr .l2 {
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  margin-top: 2px;
   font: 400 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .jr .lab {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
-}
-/* narrow: a long label clamps to two lines, the full text in the title */
-@container (max-width: 639px) {
-  .jr .lab {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .jr .runner-source {
   flex: none;
@@ -174,9 +176,13 @@
   white-space: nowrap;
 }
 /* the whole id; only a narrow line or column cuts it, at the end */
-.jr .det {
+/* one line per run: the detail and the error clip with an ellipsis, the full text in the title */
+.jr .det,
+.jr .err {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .jr.st-failed .det,
 .jr .err {
@@ -185,11 +191,12 @@
 .jr .stword {
   color: var(--muted);
 }
-/* the second-line extras of a row in one flex line, so the failed chip never draws over the error text */
+/* the extras of the Detail column in one flex line: the detail and the error lead, the failed chip closes */
 .jr .jx {
+  flex: 0 1 auto;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--gap);
   min-width: 0;
 }
 .jr .jx > * {
@@ -199,10 +206,22 @@
 .jr .jx .stword {
   flex: none;
 }
-/* the error and the stale note fill what the chip leaves, like the grid cell they used to stretch into */
+/* the error and the stale note fill what the chip leaves */
 .jr .jx .err,
 .jr .jx .det {
   flex: 1 1 auto;
+}
+.jr .step {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jr .cost {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 /* the exact progress: one thin bar, no text in the cell; the counts live in the title */
 .jr .prog {
@@ -232,12 +251,6 @@
 .jr.drop-after {
   box-shadow: inset 0 -2px 0 var(--cyan);
 }
-@container (max-width: 639px) {
-  .jr .cost {
-    flex-basis: 100%;
-  }
-}
-/* narrow: the cost takes its own line */
 @container panels (min-width: 640px) {
   /* one line per job, columns: label, source, id, step, detail, progress, duration, cost, x */
   /* a shared grid: the list owns the tracks, each row takes them as a subgrid, so every column starts at the same x in all rows; a column nobody fills is 0 wide */
@@ -251,33 +264,14 @@
     display: grid;
     grid-template-columns: subgrid;
     align-items: baseline;
+    gap: 0; /* the narrow flex line carries the 8px gap; the tracks own the spacing here */
     margin-bottom: 2px;
     padding-left: 13px;
-  }
-  .jr .l1,
-  .jr .l2 {
-    display: contents;
   }
   .jr .l1 > *,
   .jr .l2 > * {
     grid-row: 1;
     min-width: 0;
-  }
-  .jr .lab,
-  .jr .runner-source,
-  .jr .id,
-  .jr .step {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* detail and failure text clamp to two lines, the full text in the title */
-  .jr .det,
-  .jr .err {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
   /* every cell of both grid panels keeps 10px of air on each side, so text never touches a column's resize line ; a narrow column cuts its text inside the air, never over the next column (W4: the padding is inside the cell box) */
   .jr .l1 > *,
@@ -289,20 +283,8 @@
   .pi .dur,
   .pi .pwho,
   .pi .pck,
-  .pi .pt,
-  .pi .err {
-    padding-inline: 10px;
-  }
-  .jr .l1 > *,
-  .jr .l2 > *,
-  .pi .ptk,
-  .pi .pst,
-  .pi .prt,
-  .pi .prog,
-  .pi .dur,
-  .pi .pwho,
-  .pi .pck,
   .pi .pt {
+    padding-inline: 10px;
     min-width: 0;
     overflow: hidden;
   }
@@ -314,9 +296,16 @@
     align-self: stretch;
     margin: 2px 0;
     grid-column: var(--g-x);
-    grid-row: 1 / span 2;
+    grid-row: 1;
     width: 28px;
     min-width: 28px;
+  }
+  /* one line per run: the 24px remove button centers in the cell instead of setting the row's height */
+  .jr .x .xb {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
   }
   /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
   /* a column dragged to 0 still holds its 20px of air: it is cut at the list's edge instead of widening the list; the zone scrolls sideways as a whole (nothing sticky, C4) */
@@ -341,12 +330,11 @@
   .jr .step {
     grid-column: var(--g-step);
   }
-  .jr .det {
-    grid-column: var(--g-det);
-  }
+  /* the detail cell: the one jx box (detail, error, chip, stale note); with the Detail column
+     hidden the whole box hides with it (its COLS cell is the box itself), a full-row span would
+     paint the error and the chip over the title and the time cell */
   .jr .l2 > .jx {
     grid-column: var(--g-det);
-    grid-row: 2;
   }
   .jr .prog {
     grid-column: var(--g-prog);
@@ -358,9 +346,6 @@
   }
   .jr .cost {
     grid-column: var(--g-cost);
-  }
-  .jr:has(> .l1 > .x) .l1 {
-    padding-right: 0;
   }
   /* relative, not static: the cross is drawn by pseudo-elements positioned against the button; top and bottom reset because a relative box would shift down by the narrow layout's top: 2px */
 }
@@ -389,13 +374,13 @@
   padding: 4px 0;
   background: var(--pop-bg);
   border: 1px solid var(--line-strong);
-  border-radius: 2px;
+  border-radius: var(--radius);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .7);
 }
 .jf-pop .jf-it {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap);
   width: 100%;
   padding: 8px 14px;
   border: 0;
@@ -405,7 +390,7 @@
 }
 .jf-pop .jf-it:hover,
 .jf-pop .jf-it:focus-visible {
-  background: var(--selected);
+  background: var(--cyan-a10); /* the one menu-item hover tier */
 }
 .jf-pop .jf-it[aria-selected='true'] {
   background: var(--selected);

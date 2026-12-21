@@ -446,9 +446,10 @@ const unitBox = (input, unit, width) => {
   const box = h('span', `se-unit ${width}`, h('span', 'un', unit), input);
   return box;
 };
-// Preset chips; the chip of the current value lights, a custom value lights none.
-const chipRow = (vals, cur, set) => h('span', 'se-chips', ...vals.map(({ v, t }) => {
-  const c = h('button', `cf-chip${cur !== '' && Number(cur) === v ? ' on' : ''}`, t);
+// Preset chips of the canonical connstyle tier (.pchips/.pchip of dlgkit); the chip of the current
+// value lights, a custom value lights none.
+const chipRow = (vals, cur, set) => h('span', 'pchips', ...vals.map(({ v, t }) => {
+  const c = h('button', `pchip${cur !== '' && Number(cur) === v ? ' on' : ''}`, t);
   c.type = 'button';
   c.dataset.v = String(v);
   c.onclick = () => { set(String(v)); seDirty = true; renderSquadEdit(); };
@@ -456,7 +457,7 @@ const chipRow = (vals, cur, set) => h('span', 'se-chips', ...vals.map(({ v, t })
 }));
 // A typed value lights its chip too, without a re-render: the panel rebuild would steal the focus
 // from the input being typed in.
-const litChips = (row, val) => { for (const c of row.querySelectorAll('.cf-chip')) c.classList.toggle('on', val !== '' && Number(val) === Number(c.dataset.v)); };
+const litChips = (row, val) => { for (const c of row.querySelectorAll('.pchip')) c.classList.toggle('on', val !== '' && Number(val) === Number(c.dataset.v)); };
 
 function drawGeneral(panel) {
   const name = inText(seDraft.name, { label: 'Squad name', ph: 'Default squad' });

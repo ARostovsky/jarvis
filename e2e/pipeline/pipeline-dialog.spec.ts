@@ -80,9 +80,14 @@ test('the master-detail frame: widths, the rail with chips, the detail head, the
   await expect(d.locator('.pl-trow.run')).toHaveCount(1);
   await expect(d.locator('.pl-trow.run .pl-tid')).toHaveText('d2');
   await expect(d.locator('.pl-sec-t').last()).toHaveText('Queued 1');
+  // one line per run: every item row of the dialog list keeps the single-row tier
+  const ths = await d.locator('.pl-scroll .pl-trow').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+  expect(Math.max(...ths) - Math.min(...ths)).toBeLessThanOrEqual(1);
   // needs you: the warn count, the reason, the who-decides line, five answers of equal height, each with a hint
   const need = d.locator('.esc-item', { hasText: 'd1' });
-  await expect(d.locator('.pl-lbl', { hasText: 'Needs you' }).locator('.chip')).toHaveText('1');
+  const needChip = d.locator('.pl-lbl', { hasText: 'Needs you' }).locator('.chip');
+  await expect(needChip).toHaveText('1');
+  await expect(needChip).toHaveClass(/warn/); // the count chip is a needs-you state: the warn look, never the neutral fallback
   await expect(need.locator('.esc-why')).toContainText('step a verdict failed: no transition');
   await expect(need.locator('.esc-who')).toHaveText('Waiting for you');
   const answers = need.locator('.ans .btn');

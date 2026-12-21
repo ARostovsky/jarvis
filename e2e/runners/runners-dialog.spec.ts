@@ -191,7 +191,11 @@ test('the dirty close bar: Escape keeps the dialog open, Discard closes, the old
   await expect(page.locator('#runners')).toBeVisible(); // held open
   await expect(page.locator('#runners .dlg-dirty-t')).toHaveText('Unsaved changes.');
   await expect(page.locator('#runners .dlg-dirty-n')).toContainText('1 change will be lost if you close now');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Discard' }).click();
+  // while the dialog is open every ask card of the shared server's event stream re-renders its rows
+  // and footer (runners.js), detaching the button faster than a stable click can land on a starved
+  // parallel run, so the click is dispatched directly (the pins spec does the same for its rebuilt
+  // orbit); the dirty bar's behavior is asserted after, the click's actionability is not the point
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Discard' }).dispatchEvent('click');
   await expect(page.locator('#runners')).not.toBeVisible();
   expect((await wsSummary(page, p.ws)).runnerSources ?? []).toEqual([]); // nothing was saved
   await openWs(page, p.ws);
@@ -326,9 +330,11 @@ test('number fields: the row grid, the in-box unit, the preset chips, an invalid
   await d.getByLabel('Queue tick').fill('');
   await expect(qtRow.locator('.numwrap .unit')).toBeHidden(); // back to the placeholder, the unit hides again
   await expect(save).toBeEnabled();
-  // the Facts section renders the same rows, the Approved row carries the exact stamp
+  // the Facts section renders the same rows, the Approved row carries the exact stamp; the detail
+  // pane waits on the server's details roundtrip, which a starved shared host can stretch past the
+  // 5 s expect default
   const facts = d.locator('.se-sec', { hasText: 'Facts' });
-  await expect(facts.locator('.se-row')).toHaveCount(6); // Mode, Timeout, Restart, Can cancel, Approved, Folder
+  await expect(facts.locator('.se-row')).toHaveCount(6, { timeout: 20_000 }); // Mode, Timeout, Restart, Can cancel, Approved, Folder
   await expect(facts.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
 });
 

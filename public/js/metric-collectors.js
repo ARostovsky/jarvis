@@ -70,8 +70,8 @@ function setEdit(name, k, v) {
   markRowChanged(name);
   markFieldDots(name);
 }
-// The amber dot next to the label of every edited field row (Q10): the rows carry data-field, so the
-// dots follow the edit map without a rebuild (a rebuild would take the focus of an open input).
+// The amber tint of every edited field row (Q10): the rows carry data-field, so the chg class
+// follows the edit map without a rebuild (a rebuild would take the focus of an open input).
 function markFieldDots(name) {
   if (!collHost || collSel !== name) return; // the field rows exist only for the selected collector
   const e = editOf(name);
@@ -229,7 +229,6 @@ function collListRow(p, w) {
   if (dis || failText) row.dataset.down = '1';
   if (p.status !== 'approved') row.dataset.na = '1'; // C13: the global scope groups them apart from Running
   if (failing) row.dataset.fail = '1';
-  row.querySelector('.md-top')?.prepend(h('span', 'md-dot')); // the amber dot of an edited row (Q10); .chg shows it
   return row;
 }
 // A proposal's row key carries its hash: an update of an installed collector sits next to the installed
@@ -413,12 +412,15 @@ function collTabBody(p, w) {
 // The Settings tab (named "Overview" before the Q53-Q56 alignment): the three sections of Q7, each
 // mirroring where its fields live, on the Connections section pattern.
 function overviewTab(p, w) {
-  const scope = zone('scope', 'Status and scope');
+  // the scope rows are kids of the section's body column, like every other zone: appended to the
+  // section element itself they landed as a squeezed second flex column next to the 200 px header
+  // (a stray indent) and kept their own rule on top of the section's (a doubled strip)
+  const scopeKids = [];
   if (p.fail) {
     const at = typeof p.fail.at === 'number' ? p.fail.at : null;
     const box = h('div', 'fail-box', h('div', 'fail-at', at != null ? `Failed ${fmtMoment(at)}` : 'Failed'), h('div', 'fail-err', p.fail.error ?? ''));
     if (at != null) box.title = fmtFull(at);
-    scope.append(box);
+    scopeKids.push(box);
   }
   if (w) {
     // the per-workspace switch, held while Runs is Everywhere or Nowhere (Q3): the stored value stays visible
@@ -438,8 +440,9 @@ function overviewTab(p, w) {
       onChange: (next) => setEdit(p.name, 'enabled', next === savedCollEnabled(p.name) ? undefined : next),
     });
     sw.dataset.field = 'enabled';
-    scope.append(sw);
-  } else scope.append(runsControl(p));
+    scopeKids.push(sw);
+  } else scopeKids.push(runsControl(p));
+  const scope = zone('scope', 'Status and scope', ...scopeKids);
   if (!metricsCache.has(p.name)) fetchMetrics(p.name).then(() => renderMetricCollectors());
   return h('div', 'rd-tab', scope, zone('run', 'Run settings', labelBlock(p), ...configRows(p)), aboutZone(p));
 }
@@ -473,7 +476,7 @@ function runsControl(p) {
     };
     g.append(b);
   }
-  const row = h('div', 'runs-row', h('span', 'runs-l', 'Runs:'), g, h('div', 'runs-hint', RUNS_HINT[cur]));
+  const row = h('div', 'runs-ctl', h('span', 'runs-l', 'Runs:'), g, h('div', 'runs-hint', RUNS_HINT[cur]));
   row.dataset.field = 'globalEnabled';
   return row;
 }
@@ -679,9 +682,9 @@ function smFilter(list) {
 // The eye of one row: open while the metric is effectively shown, crossed while hidden (it inherits the color).
 function eyeSvg(shown) {
   const svg = sv('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
-  svg.append(sv('path', { d: 'M1.5 8s2.5-4 6.5-4 6.5 4 6.5 4-2.5 4-6.5 4S1.5 8 1.5 8z', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
-  svg.append(sv('circle', { cx: 8, cy: 8, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
-  if (!shown) svg.append(sv('path', { d: 'M3 13 13 3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2' }));
+  svg.append(sv('path', { d: 'M1.5 8s2.5-4 6.5-4 6.5 4 6.5 4-2.5 4-6.5 4S1.5 8 1.5 8z', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4' }));
+  svg.append(sv('circle', { cx: 8, cy: 8, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4' }));
+  if (!shown) svg.append(sv('path', { d: 'M3 13 13 3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4' }));
   return svg;
 }
 function showModeTab(p) {

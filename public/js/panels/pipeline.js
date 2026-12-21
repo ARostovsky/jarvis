@@ -145,7 +145,7 @@ export function itemCells(d, i, o = {}) {
     : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: an escalated row names its step, never the words "needs you" (P5)
   const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : Object.assign(cell('pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
   st.style.minWidth = 'var(--ckmin-status, 0px)'; // the content-sized Step column keeps its header label readable, like a check column
-  if (i.reason) pt.append(Object.assign(h('div', 'pwhy', i.reason), { title: i.reason })); // the reason of an escalated item: the second line of the Title cell, one left edge (W11)
+  if (i.reason) { pt.append(' · ', Object.assign(h('span', 'pwhy', i.reason), { title: i.reason })); pt.title = `${i.title ?? ''} · ${i.reason}`; } // the reason of an escalated item rides the Title cell's one line after the title, like a failed run's error: the cell's ellipsis clips, the full text in the title
   if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
   if (run) {
     st.title = `${i.run.source}: run ${i.run.ref}${run.step ? ` · ${run.step}` : ''}`;
@@ -155,7 +155,8 @@ export function itemCells(d, i, o = {}) {
     const ref = ln ? Object.assign(h('a', '', sid), { href: ln, target: '_blank', rel: 'noopener noreferrer' }) : h('span', '', sid);
     ref.title = `${i.run.source}: run ${i.run.ref}`; if (ln) ref.dataset.fk = `r:${i.id}`;
     const who = cell('pwho', ref); if (run.srcLabel && run.srcLabel !== i.title && run.srcLabel !== run.watchLabel) who.append(Object.assign(h('span', 'plab', run.srcLabel), { title: run.srcLabel })); l2.append(who);
-    if (run.state === 'failed' && run.error) l2.append(cell('err', run.error));
+    // the failed run's error rides the item's one line in the Title cell: the cell's ellipsis clips it, the full text in the title
+    if (run.state === 'failed' && run.error) { pt.append(' \u00b7 ', Object.assign(h('span', 'err', run.error), { title: run.error })); pt.title = `${i.title ?? ''} \u00b7 ${run.error}`; }
   } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
   for (const col of cols) l2.append(checkCell(col) ?? '');
   li.append(l1, l2);

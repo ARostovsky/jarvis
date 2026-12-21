@@ -9,9 +9,14 @@
 #archSearch {
   flex: none;
 }
+/* the body column has no padding of its own (the list carries the 14 px), so the note and the search
+   take the side air themselves: without these they touch the dialog frame while the list sits 14 px in */
+#archived .dlg-body > p {
+  margin: 0 14px 10px;
+}
 #archSearch {
-  width: 100%;
-  margin: 0 0 10px;
+  width: auto; /* stretch of the column flex: full width minus the side margins */
+  margin: 0 14px 10px;
   padding: 8px 10px;
   background: var(--bg);
   color: var(--text);
@@ -47,11 +52,11 @@
 #archivedList .agh svg {
   position: static;
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 2.4; /* the select chevron geometry (base.css) at a heavier stroke: an actual 1.4px at the 14px render, not the select's own actual 1.5px */
   stroke-linecap: round;
   stroke-linejoin: round;
   transition: transform var(--t-fast);
@@ -90,7 +95,11 @@
 #archivedList .ari button {
   flex: none;
 }
+#archivedList .ari .sbtn {
+  padding: 6px 12px;
+}
 #archivedList .are {
   padding: 16px 4px;
-  opacity: .7;
+  font-size: var(--fs-small);
+  color: var(--muted); /* the line tier of every empty message, instead of the old .7 opacity over --text */
 }

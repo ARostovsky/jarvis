@@ -161,7 +161,7 @@ const inTxt = (val, { ph = '', label = '', cls = '' } = {}) => {
 const midTrunc = (s, max = 60) => (s.length <= max ? s : `${s.slice(0, 36)}…${s.slice(-18)}`);
 // One effort-map field row; empty value = the identity mapping. Shared by both panes.
 const effIn = (k, ph) => {
-  const i = inTxt(draft.effortMap[k], { ph, label: `${k} sends`, cls: 'cf-w140' });
+  const i = inTxt(draft.effortMap[k], { ph, label: `${k} sends`, cls: 'se-w140' });
   i.oninput = () => { draft.effortMap[k] = i.value; mark(); };
   return rowOf(`${k[0].toUpperCase()}${k.slice(1)} sends`, i);
 };

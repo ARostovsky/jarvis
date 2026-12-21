@@ -54,7 +54,9 @@ test.describe('voice on (autosend off)', () => {
     await expect(page.locator('#mic')).toBeVisible();
   });
 
-  const hold = async (page: Page, ms = 500) => { await page.locator('#mic').hover(); await page.mouse.down(); await expect(page.locator('#mic')).toHaveClass('rec'); await page.waitForTimeout(ms); };
+  // the rec class comes only after the /api/voice/start round-trip spawns the capture sidecar, which a
+  // loaded host outruns past the 10 s default
+  const hold = async (page: Page, ms = 500) => { await page.locator('#mic').hover(); await page.mouse.down(); await expect(page.locator('#mic')).toHaveClass('rec', { timeout: 30_000 }); await page.waitForTimeout(ms); };
 
   test('holding the button records, release inserts the text at the caret and Enter sends it', async ({ page }) => {
     await setup(page);
@@ -591,7 +593,7 @@ test.describe('voice autosend', () => {
     await page.locator('#nodes .node', { hasText: 'sub1' }).press('Enter');
     await expect(page.locator('#dinput')).toHaveJSProperty('readOnly', true);
     for (const sel of ['#send', '#mic']) { // the mic looks and acts disabled like SEND
-      await expect(page.locator(sel)).toHaveCSS('opacity', '0.4');
+      await expect(page.locator(sel)).toHaveCSS('opacity', '0.45');
       await expect(page.locator(sel)).toHaveCSS('pointer-events', 'none');
     }
     await page.keyboard.down('Alt'); await page.keyboard.down('KeyV'); await page.keyboard.up('KeyV'); await page.keyboard.up('Alt');

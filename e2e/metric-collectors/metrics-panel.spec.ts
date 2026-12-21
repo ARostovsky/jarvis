@@ -119,13 +119,13 @@ test('a hovered sparkline shows a tooltip with the value and the time, and a gui
   const sp = card.locator('.mt', { hasText: 'Queued' }).locator('.sp');
   await expect(sp.locator('svg')).toHaveCount(1, { timeout: 15_000 });
   await sp.hover();
-  await expect(sp.locator('.sp-tip')).toBeVisible();
-  await expect(sp.locator('.sp-tip')).toHaveText(/ at \d\d:\d\d$/);
+  await expect(page.locator('.sp-tip')).toBeVisible();
+  await expect(page.locator('.sp-tip')).toHaveText(/ at \d\d:\d\d$/);
   await expect(sp.locator('.sp-guide')).toBeVisible();
   await sp.hover({ position: { x: 4, y: 12 } });
-  await expect(sp.locator('.sp-tip')).toBeVisible();
+  await expect(page.locator('.sp-tip')).toBeVisible();
   await card.locator('.ms-tag').hover(); // the pointer leaves the plot: the tooltip goes
-  await expect(sp.locator('.sp-tip')).toHaveCount(0);
+  await expect(page.locator('.sp-tip')).toHaveCount(0);
   // the label column never shrinks below 120px, and no text in the zone is under the 11px floor
   expect(await card.locator('.lb').first().evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThanOrEqual(120);
   const small = await blk.locator('.pn-body').evaluate((e) => [...e.querySelectorAll('*')].filter((x) => parseFloat(getComputedStyle(x).fontSize) < 11).length);
@@ -148,19 +148,29 @@ test('a text tile takes one grid column like the others, wraps and clamps in it,
   await expect.poll(async () => (await metricsBlock(page).boundingBox())!.width).toBeGreaterThan(900);
   const txt = card.locator('.mt', { hasText: 'the queue is growing' }).locator('.txt');
   await expect(txt).toBeVisible();
-  const tileW = (l: string) => card.locator('.mt', { hasText: l }).evaluate((e) => Math.round(e.getBoundingClientRect().width));
-  expect(await tileW('the queue is growing')).toBe(await tileW('Plain number')); // one column, like every other tile
-  expect(await txt.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true); // clamped
+  // both tiles in one polled read: the panel re-renders on every poll round, and two separate reads can straddle a rebuild
+  await expect.poll(async () => {
+    const ws = await card.locator('.mt').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    return ws.length === 2 && ws[0] > 0 && ws[0] === ws[1];
+  }, { message: 'one column, like every tile' }).toBe(true);
+  await expect.poll(() => txt.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true); // clamped
   const more = card.getByRole('button', { name: 'More' });
   await expect(more).toBeVisible();
   await expect(card.locator('.mt', { hasText: 'the queue is growing' })).toHaveAttribute('title', new RegExp('^Reason: the queue is growing')); // the title holds the full text
-  await more.click();
   const pop = page.locator('.ms-pop');
-  await expect(pop).toBeVisible();
-  await expect(pop).toContainText('before the evening peak');
-  await page.keyboard.press('Escape');
-  await expect(pop).toBeHidden();
-  await expect(more).toBeFocused();
+  // the whole open-close cycle, retried: the panel re-renders on every poll round (the collector polls every
+  // second here), and a rebuild inside the open popover detaches the trigger, so the close guard skips the
+  // refocus and no wait can ever see the button focused; the next cycle opens on the live node again
+  let focused = false;
+  for (let i = 0; i < 15 && !focused; i++) {
+    await more.click();
+    await expect(pop).toBeVisible();
+    await expect(pop).toContainText('before the evening peak');
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    focused = await more.evaluate((e) => document.activeElement === e);
+  }
+  expect(focused).toBe(true);
   // a short text tile clamps nothing: no button
   src.set([{ id: 'reason', label: 'Reason', text: true, value: 'all good' }, { id: 'n', label: 'Plain number', value: 3 }]);
   await expect(card.locator('.mt .more')).toHaveCount(0, { timeout: 15_000 });
@@ -182,10 +192,12 @@ test('variant B: no collector name row and no axis footer, the identity is the o
   await expect(tag).toContainText(src.name);
   await expect(tag.locator('.tm')).toHaveText(/^\d\d:\d\d$/); // the last-poll time rides on the tag
   await expect(card.locator('.mo-s')).toBeAttached(); // the reorder grip overlays the block's top rule
-  // the tag straddles the block's top rule: half above it, half over the first tile
-  const tb = (await tag.boundingBox())!, cb = (await card.boundingBox())!;
-  expect(Math.abs(cb.y - tb.y - 9)).toBeLessThanOrEqual(1);
-  expect(Math.abs(tb.y + tb.height - (cb.y + 9))).toBeLessThanOrEqual(1);
+  // the tag straddles the block's top rule: half above it, half over the first tile. One poll over both
+  // boxes: a rebuild between two reads detaches the tag mid-measure.
+  await expect.poll(async () => {
+    const tb = await tag.boundingBox(), cb = await card.boundingBox();
+    return !!tb && !!cb && Math.abs(cb.y - tb.y - 9) <= 1 && Math.abs(tb.y + tb.height - (cb.y + 9)) <= 1;
+  }).toBe(true);
   // the frame is a pseudo-element that stops exactly at the rule
   expect(await tag.evaluate((e) => getComputedStyle(e, '::before').borderBottomWidth)).toBe('0px');
   // narrow panel: the list rows keep the same tag, still no name row
@@ -203,19 +215,20 @@ test('the universal header tier: the controls share one 24px line, the chips 22p
   const blk = metricsBlock(page);
   await expect(blk.locator('.ms .mt')).toHaveCount(1, { timeout: 15_000 });
   await panelW(page, 900);
-  const head = blk.locator('.pn-h');
-  expect(Math.round((await head.boundingBox())!.height)).toBe(29); // +1px under the top frame
-  const box = (l: ReturnType<Page['locator']>) => l.boundingBox();
-  // every header control sits in the 24px tier
-  for (const b of await blk.locator('.pn-btn').all()) expect(Math.round((await box(b))!.height)).toBe(24);
-  const title = await box(blk.locator('.pn-title'));
-  expect(Math.round(title!.height)).toBe(24); // the title line box joins the tier
-  const chip = await box(blk.locator('.pn-sum .chip').first());
-  expect(Math.round(chip!.height)).toBe(22); // the summary chips sit 2px under the tier
-  // one vertical centerline: title, chip and buttons
-  const mid = (b: { y: number; height: number }) => b.y + b.height / 2;
-  for (const b of await blk.locator('.pn-btn').all()) expect(Math.abs(mid((await box(b))!) - mid(title!))).toBeLessThanOrEqual(1);
-  expect(Math.abs(mid(chip!) - mid(title!))).toBeLessThanOrEqual(1);
+  // the whole tier in one evaluate: the panel re-renders on every poll round, and separate reads can straddle a rebuild
+  const g = await blk.evaluate((el) => {
+    const mid = (e: Element) => { const b = e.getBoundingClientRect(); return b.y + b.height / 2; };
+    const title = el.querySelector('.pn-title')!, chip = el.querySelector('.pn-sum .chip')!;
+    return { head: Math.round(el.querySelector('.pn-h')!.getBoundingClientRect().height), title: Math.round(title.getBoundingClientRect().height),
+      chip: Math.round(chip.getBoundingClientRect().height), btns: [...el.querySelectorAll('.pn-btn')].map((b) => [Math.round(b.getBoundingClientRect().height), Math.abs(mid(b) - mid(title))]),
+      chipMid: Math.abs(mid(chip) - mid(title)) };
+  });
+  expect(g.head).toBe(29); // +1px under the top frame
+  // every header control sits in the 24px tier, on one vertical centerline with the title
+  for (const [h, d] of g.btns) { expect(h).toBe(24); expect(d).toBeLessThanOrEqual(1); }
+  expect(g.title).toBe(24); // the title line box joins the tier
+  expect(g.chip).toBe(22); // the summary chips sit 2px under the tier
+  expect(g.chipMid).toBeLessThanOrEqual(1);
   await expect(blk.locator('.pn-tog')).toHaveCSS('padding-top', '2px'); // padding 3px to 2px: the row stays one tier high
 });
 

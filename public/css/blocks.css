@@ -43,7 +43,7 @@
 }
 .pn-grip:hover,
 .pn-grip.dragging {
-  background: rgba(79, 216, 255, .22);
+  background: var(--cyan-a22);
   border-top-color: var(--cyan);
   border-bottom: 1px solid var(--cyan);
 }
@@ -146,7 +146,7 @@
   min-width: 0;
   height: 22px; /* 1px under the control tier, still centered on the same line */
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 var(--chip-in-sm);
   font-size: 13px;
 }
 /* a tight head shrinks the chips and ellipsizes their text, never a hard cut at the toggle's edge */
@@ -192,7 +192,7 @@
 .pn-btn,
 .pn-note button {
   border: var(--rule) !important;
-  font: 600 11.5px var(--font-ui);
+  font: 600 var(--fs-ctl) var(--font-ui);
   letter-spacing: .08em;
 }
 .pn-btn {
@@ -200,24 +200,24 @@
   height: var(--ctl-min); /* every header control shares one 24px border-box tier */
   box-sizing: border-box;
   min-height: var(--ctl-min);
-  padding: 0 8px;
+  padding: 0 var(--gap);
   border-radius: 2px;
   text-transform: uppercase;
 }
 .pn-btn[aria-pressed='true'] {
-  background: rgba(79, 216, 255, .18);
+  background: var(--cyan-a18);
   color: var(--cyan);
   border-color: var(--cyan) !important;
 }
 /* controls of a pipeline panel: Resume is the next action; the accent reads in the fill and the text, the frame stays dim like the other controls */
 .pn-btn.pri {
-  border-color: rgba(79, 216, 255, .4) !important;
-  background: rgba(79, 216, 255, .1);
+  border-color: var(--frame) !important;
+  background: var(--cyan-a10);
   color: var(--cyan);
 }
 .pn-btn:disabled,
 .pn-step-b:disabled {
-  opacity: .45;
+  opacity: var(--op-disabled);
   cursor: not-allowed;
 }
 .pn-btn:disabled:hover,
@@ -230,7 +230,7 @@
   align-items: stretch;
   height: var(--ctl-min); /* the shared .pn-btn height: PAUSE, the stepper and PIPELINES sit flush; the 1px frame leaves 22px buttons inside */
   border: var(--rule);
-  font-size: 11px;
+  font-size: var(--fs-min);
 }
 .pn-ver {
   flex: none;
@@ -241,7 +241,7 @@
   align-items: center;
   border: var(--rule);
   color: var(--amber);
-  font-size: 11px;
+  font-size: var(--fs-min);
 }
 .pn-step-l {
   display: flex;
@@ -395,10 +395,10 @@
   position: fixed;
   z-index: 6;
   padding: 4px 10px;
-  border-radius: 2px;
-  background: #e8f8ff;
-  color: #03121a;
-  font: 600 15px var(--font-ui);
+  border-radius: var(--radius);
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  font: 600 var(--fs-caption) var(--font-ui);
   pointer-events: none;
 }
 /* the row count beside the pointer while a divider is dragged */

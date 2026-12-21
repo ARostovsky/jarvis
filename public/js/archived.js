@@ -31,7 +31,7 @@ function drawArchived() {
     const head = Object.assign(document.createElement('button'), { type: 'button', className: 'agh', title: path || name });
     head.setAttribute('aria-expanded', String(open));
     if (q) head.setAttribute('aria-disabled', 'true'); // a search shows every match open, so the header does not toggle
-    head.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+    head.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6-6 6"/></svg>';
     head.append(Object.assign(document.createElement('span'), { className: 'agn', textContent: name }), Object.assign(document.createElement('span'), { className: 'agc', textContent: items.length }));
     const body = Object.assign(document.createElement('div'), { className: 'agb', hidden: !open });
     head.onclick = () => {
@@ -45,13 +45,13 @@ function drawArchived() {
       const when = new Date(a.archivedAt).toLocaleString();
       const label = Object.assign(document.createElement('span'), { className: 'arn', textContent: a.name, title: a.name });
       const date = Object.assign(document.createElement('span'), { className: 'ard', textContent: when, title: `archived ${when}` });
-      const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', style: 'border:1px solid var(--line);padding:6px 12px', onclick: async () => {
+      const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', className: 'sbtn', onclick: async () => {
         const r = await wsPost('/api/workspaces/restore', { id: a.id });
         if (!r.ok) return toast(`restore failed: ${r.text}`);
         $('archived').close();
         ui.switchTo(a.id);
       } });
-      const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'danger', style: 'border:1px solid var(--line);padding:6px 12px', onclick: () => deleteArchivedUi(a) });
+      const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'sbtn danger', onclick: () => deleteArchivedUi(a) });
       row.append(label, date, btn, del);
       return row;
     }));

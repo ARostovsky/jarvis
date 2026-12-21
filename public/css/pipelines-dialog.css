@@ -30,9 +30,9 @@
   color: var(--muted);
 }
 .pl-empty {
-  padding: 8px 14px;
+  padding: var(--gap) var(--pad);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-small);
 }
 
 /* the detail head: pid, state chip, Pause/Resume */
@@ -58,7 +58,7 @@
 .pl-lbl {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap);
   margin-bottom: 6px;
   color: var(--label);
   font: 600 13px var(--font-ui);
@@ -240,6 +240,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* the error of a failed watched run rides the Title cell's one line, clipped with the cell's ellipsis */
+.pl-terr {
+  color: var(--red);
 }
 .pl-ttime {
   text-align: right;
