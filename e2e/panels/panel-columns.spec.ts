@@ -18,7 +18,7 @@ const over = (blk: ReturnType<typeof block>, cells: Record<string, string>) => b
   const row = el.querySelector('li.jr')!;
   return [...el.querySelectorAll('.ch > .chc')].filter((c) => (c as HTMLElement).offsetWidth).map((c) => { const k = (c as HTMLElement).dataset.col!, cell = row.querySelector(m[k]) as HTMLElement | null; return cell && cell.offsetWidth ? Math.round(c.getBoundingClientRect().left - cell.getBoundingClientRect().left) : 0; });
 }, cells);
-const JOB = { name: '.lab', runnerSource: '.runner-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.det', prog: '.prog', dur: '.dur', cost: '.cost' };
+const JOB = { name: '.lab', runnerSource: '.runner-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.jx', prog: '.prog', dur: '.dur', cost: '.cost' }; // Detail: the one jx box (detail, error, chip, stale note)
 const PIPE = { ticket: '.ptk', status: '.pst', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' };
 const PANELS = [
   { name: 'Jobs', id: 'jobs', block: (p: Page) => jobsBlock(p), essential: 'Job', hide: 'Step', key: 'step', cell: '.step', all: ['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost'] },
@@ -104,7 +104,7 @@ for (const P of PANELS) {
 const spans = (blk: ReturnType<typeof block>, row: string, line: string) => blk.evaluate((el, [r, q]) => { const li = el.querySelector(r)!, a = li.getBoundingClientRect(), n = li.querySelector(q)!.getBoundingClientRect(); return { left: Math.round(n.left - a.left), right: Math.round(a.right - n.right) }; }, [row, line]);
 
 for (const P of PANELS) {
-  test(`${P.name}: stored hidden columns are read gracefully; a hidden first, last or Title-adjacent column leaves no empty track and the labels stay over their cells; the spanning line stays the width of the row; the essential column never hides`, async ({ page }) => {
+  test(`${P.name}: stored hidden columns are read gracefully; a hidden first, last or Title-adjacent column leaves no empty track and the labels stay over their cells; a hidden Detail never paints over the row; the essential column never hides`, async ({ page }) => {
     const s = await setup(page), blk = P.block(page), cells = P.id === 'jobs' ? JOB : PIPE;
     const essKey = P.id === 'jobs' ? 'name' : 'ticket', total = (await geometry(blk)).tracks;
     const check = async (raw: string, shown: string[], tracks: number) => {
@@ -125,14 +125,16 @@ for (const P of PANELS) {
     await page.evaluate((k) => localStorage.removeItem(k), `jarvis.colorder.${s.ws}.${P.id}`);
     await check(`["${last}"]`, P.all.filter((l) => l !== lastLabel), total - 1);
     await check(`["${P.key}"]`, P.all.filter((l) => l !== P.hide), total - 1);
-    // the spanning line: the reason of an escalated item, the error of a job
+    // the in-cell line: the reason of an escalated item, the error of a job
     if (P.id !== 'jobs') {
-      const one = await blk.evaluate((el) => { const li = el.querySelector('li.pi[data-item="t2"]')!, pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, pt.bottom, why.left, why.top]; });
-      expect(Math.abs(one[3] - one[0] - 10)).toBeLessThanOrEqual(1); expect(one[4]).toBeGreaterThanOrEqual(one[1] - 1); // the reason is the second line of the Title cell: one left edge behind the same 10px air
+      const one = await blk.evaluate((el) => { const li = el.querySelector('li.pi[data-item="t2"]')!, pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
+      expect(Math.abs(one[3] - one[1])).toBeLessThanOrEqual(1); expect(one[2]).toBeGreaterThan(one[0]); // the reason rides the Title cell's one line, after the title text, never a wrapped second line
     } else {
       expect((await spans(blk, 'li.jr', '.err')).left).toBeGreaterThan(150); // beside the detail column
       await check('["det"]', P.all.filter((l) => l !== 'Detail'), total - 1); // the Job column is flexible: no filler track, the freed room goes into it
-      const sp = await spans(blk, 'li.jr', '.err'); expect(sp.left).toBeLessThanOrEqual(24); expect(sp.right).toBeGreaterThanOrEqual(26); // detail hidden: the error takes the row up to the 28px cross slot
+      // detail hidden: the whole extras box (error, chip, stale note) hides with the column, nothing spans the row over the other cells
+      const jx = await blk.evaluate((el) => { const jx = el.querySelector('li.jr .jx') as HTMLElement | null; return jx ? { w: jx.offsetWidth, o: !!jx.offsetParent } : null; });
+      expect(jx).toEqual({ w: 0, o: false });
     }
     // every column that can hide, hidden: the essential column (and the cross) stays
     const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['status', 'retry', 'prog', 'who', 'title', 'dur'];
@@ -222,6 +224,7 @@ for (const P of PANELS) {
     }
     expect(r.lines.length).toBeGreaterThan(0);
     for (const l of r.lines.filter((x) => x.w > 0)) { expect(l.w).toBeGreaterThan(200); if (l.x !== null) expect(l.right).toBeLessThanOrEqual(l.x + 0.5); else expect(l.right).toBeLessThanOrEqual(l.row + 0.5); } // the pipeline's reason sits in the hidden Title cell here: width 0, nothing spans
+    if (P.id === 'jobs') for (const l of r.lines) expect(l.w).toBe(0); // the hidden Detail takes its extras with it: no error, no stale note spans the row
     if (P.id === 'jobs') expect(r.hasX).toBe(true);
   });
 

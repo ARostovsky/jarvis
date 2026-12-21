@@ -127,7 +127,7 @@ test('the words and the exact progress: the unknown word, a bar of 56 px with no
   for (const id of ['u1', 'p1', 'c1']) await expect(jobRow(page, p.name, id)).not.toContainText('(as of');
 });
 
-test('sideways scroll with nothing sticky at 700 px, every row at most two lines', async ({ page }) => {
+test('sideways scroll with nothing sticky at 700 px, every row one line', async ({ page }) => {
   const p = await jobsWorkspace(page);
   const long = `a long detail line that would wrap over several lines if the column were narrow ${'x'.repeat(200)}`;
   for (const [id, state, end] of [['s-run', 'running', ''], ['s-wait', 'waiting', ''], ['s-done', 'done', new Date().toISOString()]] as const) {
@@ -146,7 +146,8 @@ test('sideways scroll with nothing sticky at 700 px, every row at most two lines
   expect(m.over).toBeGreaterThan(0); // the tracks are wider than the zone: it scrolls sideways
   expect(Math.abs(m.x0 - m.x1 - 200)).toBeLessThanOrEqual(1); // the Job cell moved with the scroll: nothing is sticky
   expect(m.head).toBe('relative');
-  for (const h of m.hs) expect(h).toBeLessThanOrEqual(70); // two text lines at most, the long detail clamps
+  for (const h of m.hs) expect(h).toBeLessThan(34); // one line per run, the long detail clips with an ellipsis
+  expect(Math.max(...m.hs) - Math.min(...m.hs)).toBeLessThanOrEqual(3); // the long detail adds no line
 });
 
 test('the head summary is chips: the failed one first, at most three chips and one +N, the full text in the title', async ({ page }) => {

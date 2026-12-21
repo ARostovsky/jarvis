@@ -1,6 +1,6 @@
 #gear svg {
-  width: 20px;
-  height: 20px;
+  width: var(--icon-md);
+  height: var(--icon-md);
   cursor: inherit;
   stroke-linejoin: round;
 }
@@ -72,7 +72,7 @@
 /* with a badge the name gives way, the badge does not; without one the tab is as before */
 #tabs .tcost {
   flex: none;
-  font-size: 11px;
+  font-size: var(--fs-min);
   letter-spacing: .02em;
   padding: 0 5px;
   border: 1px solid currentColor;
@@ -87,10 +87,10 @@
   background: rgba(255, 90, 90, .18);
 }
 #tabs .mail {
-  font-size: 11px;
+  font-size: var(--fs-min);
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 8px;
   background: var(--amber);
-  color: #000;
+  color: var(--ink);
 }

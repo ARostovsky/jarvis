@@ -82,7 +82,20 @@ test('a focused graph node has no browser outline, its ring turns cyan', async (
   await open(page, name);
   const node = page.locator('#nodes .node', { hasText: 'helper' });
   await expect(node).toBeVisible();
-  for (let i = 0; i < 30 && !(await node.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+  // the ring turns cyan on :focus-visible (graph.css), so the node must be focused by a real key.
+  // The tab strip legitimately rebuilds whenever anything in its signature changes (workspaces,
+  // runner source statuses, refreshTabs in tabs.js) and a rebuild resets focus to the body; on a
+  // shared e2e server the sibling specs churn both constantly, so freeze both polls before the walk.
+  const wsBody = await (await page.request.get('/api/workspaces')).text();
+  const rsBody = await (await page.request.get('/api/runner-sources')).text();
+  await page.route('**/api/workspaces', (r) => r.fulfill({ body: wsBody, contentType: 'application/json' }));
+  await page.route('**/api/runner-sources', (r) => r.fulfill({ body: rsBody, contentType: 'application/json' }));
+  await expect.poll(async () => {
+    // a burst of presses per poll tick: a shared-server tab strip runs to forty-plus workspaces, and
+    // one press per roundtrip cannot cross it inside the timeout when the host is starved
+    for (let i = 0; i < 4 && !(await node.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    return node.evaluate((el) => el === document.activeElement);
+  }, { timeout: 30_000, intervals: [100] }).toBe(true); // a fixed 100ms cadence: the default backoff starves a long walk
   const state = await node.evaluate((el) => ({
     focused: el === document.activeElement,
     outline: getComputedStyle(el).outlineStyle,
@@ -127,8 +140,13 @@ test('panel controls keep their sizes: buttons 24px, the stepper box the same 24
   const stepBox = await box(b.locator('.pn-step'));
   expect(stepBox.height).toBe(24); // the shared control height: flush tops and bottoms with PAUSE and PIPELINES
   const step = await box(b.locator('.pn-step-b').first());
-  expect(step.width).toBe(22);
+  // the first cell carries the divider to the label (blocks.css .pn-step-b:first-of-type: one pixel
+  // narrower inside the same frame), so its box is 21 while the second cell is the square 22
+  expect(step.width).toBe(21);
   expect(step.height).toBe(22);
+  const second = await box(b.locator('.pn-step-b').nth(1));
+  expect(second.width).toBe(22);
+  expect(second.height).toBe(22);
   // every control of the head row shares one top and one bottom edge
   const edges = await b.evaluate((el) => { const rs = [...el.querySelectorAll('.pn-h .pn-btn, .pn-h .pn-step')].map((x) => x.getBoundingClientRect()); return { tops: new Set(rs.map((r) => Math.round(r.top * 10) / 10)).size, bottoms: new Set(rs.map((r) => Math.round(r.bottom * 10) / 10)).size, n: rs.length }; });
   expect(edges.n).toBeGreaterThanOrEqual(3);

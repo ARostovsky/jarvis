@@ -47,15 +47,15 @@
 }
 #toast #toastClose {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--icon-box-lg);
+  height: var(--icon-box-lg);
   padding: 0;
 }
 #hint {
   position: fixed;
   bottom: 36px;
   left: 16px;
-  font-size: 11px;
+  font-size: var(--fs-min);
   letter-spacing: .2em;
   color: var(--label);
   opacity: .6;
@@ -125,9 +125,9 @@
   bottom: calc(100% + 12px);
   z-index: 30;
   display: none;
-  background: var(--raised);
+  background: var(--pop-bg); /* the opaque popover fill like every menu, not the --raised surface token */
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 10px 14px;
   white-space: nowrap;
   color: var(--text);

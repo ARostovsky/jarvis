@@ -301,7 +301,10 @@ function jrRow(p, w, r, { cancel = false } = {}) {
   const row = h('div', 'jr-tab');
   row.dataset.job = r.id;
   row.dataset.runnerId = r.runnerId ?? '';
-  row.append(h('div', 'jr-main', h('div', 'jr-line', h('span', 'jr-id', r.id), chip(r.state)), h('div', 'jr-sub', jrSub(r))));
+  // one line per run: the error rides the id line, clipped with an ellipsis, the full text in the title
+  const line = h('div', 'jr-line', h('span', 'jr-id', r.id), chip(r.state));
+  if (END.has(r.state) && r.error) line.append(Object.assign(h('span', 'jr-err', r.error), { title: r.error }));
+  row.append(h('div', 'jr-main', line, h('div', 'jr-sub', jrSub(r))));
   const btns = h('div', 'jr-btns');
   if (cancel && p.canCancel && !END.has(r.state)) {
     const c = h('button', 'btn sm', 'Cancel job');
@@ -314,7 +317,6 @@ function jrRow(p, w, r, { cancel = false } = {}) {
   openLog.onclick = () => openLogOf(p, w, r.id);
   btns.append(openLog);
   row.append(btns);
-  if (END.has(r.state) && r.error) row.append(h('div', 'jr-err', r.error));
   return row;
 }
 function jobsTab(p, w) {

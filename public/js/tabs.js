@@ -22,6 +22,9 @@ import { ui } from './ui.js';
 
 // ---- workspaces (tabs) ----
 
+// One text for the disabled Archiving menu item: its title and its visible sub line cannot drift apart.
+const ARCHIVING_HINT = 'an archive of this workspace is running';
+
 let tabsSig = '';
 let shownWs = null;
 let dragId = null;
@@ -99,15 +102,19 @@ export async function refreshTabs() {
       wsPost('/api/workspaces/reorder', { ids }).then(refreshTabs);
     };
     b.ondblclick = () => renameWs(w);
-    b.oncontextmenu = (ev) => menu(ev, [
-      ['Rename', () => renameWs(w)],
-      ['Workspace setup…', () => openWsSetup(w)],
-      ['Notes folder…', () => notesWs(w)],
-      ['Squad…', () => squadPicker(w.id)],
-      ['Stop all agents', () => stopAllWs(w.id)],
-      ['-'],
-      [archiving.has(w.id) ? 'Archiving…' : 'Archive workspace', archiving.has(w.id) ? null : () => archiveWs(w), true, archiving.has(w.id) ? 'an archive of this workspace is running' : undefined],
-    ], null, b); // anchored to the tab: the menu opens below it, never over it
+    b.oncontextmenu = (ev) => {
+      // read when the menu opens, not when the tab renders: no re-render happens when an archive starts
+      const arch = archiving.has(w.id), hint = arch ? ARCHIVING_HINT : undefined; // one text, the title and the visible sub line cannot drift apart
+      return menu(ev, [
+        ['Rename', () => renameWs(w)],
+        ['Workspace setup…', () => openWsSetup(w)],
+        ['Notes folder…', () => notesWs(w)],
+        ['Squad…', () => squadPicker(w.id)],
+        ['Stop all agents', () => stopAllWs(w.id)],
+        ['-'],
+        [arch ? 'Archiving…' : 'Archive workspace', arch ? null : () => archiveWs(w), true, hint, hint],
+      ], null, b); // anchored to the tab: the menu opens below it, never over it
+    };
     return b;
   }), Object.assign(document.createElement('button'), { textContent: '+', title: 'New workspace', onclick: openNewWs }));
   if ($('runners').open) renderRunnerSources();
@@ -119,7 +126,7 @@ export async function refreshTabs() {
 }
 
 export function switchTo(id) {
-  $('tip').hidden = true; closeMenu();
+  closeMenu();
   $('pclose').onclick(); // saves the open draft under the old workspace
   setWS(id);
   $('dinput').value = '';

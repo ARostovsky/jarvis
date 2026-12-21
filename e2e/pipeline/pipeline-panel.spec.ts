@@ -50,7 +50,7 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   const t2 = line(page, 'tix', 't2');
   await expect(t2).toHaveAttribute('data-state', 'escalated');
   await expect(t2).toHaveClass(/\bjr\b.*st-waiting/); // a Jobs row with the amber bar of a waiting job
-  await expect(t2.locator('.pwhy')).toHaveText('step a verdict failed: no transition'); // the reason: the second line of the Title cell
+  await expect(t2.locator('.pwhy')).toHaveText('step a verdict failed: no transition'); // the reason rides the Title cell's one line after the title
   await expect(t2.locator('.pst')).toHaveText('a'); // the Step cell keeps the step name, never the words "needs you"
   // the id sits mid-title (no link): the ticket cell carries it, the title stays whole in the Title column, not dim
   const t4 = line(page, 'tix', 't4');
@@ -61,11 +61,14 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect(t4.locator('.pa')).toHaveText(agentOf(ws, 't4')); // the id only, no label
   await expect(line(page, 'tix', 't3').locator('.prt')).toHaveText('retry 2/2'); // a retry has its own cell
   await expect(line(page, 'tix', 't3').locator('.pst')).toHaveText('a');
-  // the panel is 440 px by default: narrow, two lines (the item, then the status)
+  // the narrow panel keeps the agent button of a rich row (retry badge, agent name) on screen: its floor
+  // stops the one flex line squeezing the cell to zero width
+  await expect(line(page, 'tix', 't3').locator('.pa')).toBeVisible();
+  // the panel is 440 px by default: one line per item, the item and its status on the same row
   const box = async (sel: string) => (await t4.locator(sel).boundingBox())!;
   const spread = async () => { const bs = [await box('.pt'), await box('.pst')]; return Math.max(...bs.map((x) => x.y)) - Math.min(...bs.map((x) => x.y)); };
-  expect(await spread()).toBeGreaterThan(12);
-  // a wide panel: one line, the item, its status and the title on the same row
+  expect(await spread()).toBeLessThan(8);
+  // a wide panel keeps the same one line
   await page.setViewportSize({ width: 1800, height: 900 });
   // The app clamps the panel to the window on every resize event and resets --panel-w: set it only after that event has run (it fires before the next frame).
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1800);
@@ -105,6 +108,49 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   const t4name = events(ws).find((e: any) => e.type === 'spawned' && e.agent.id === agentOf(ws, 't4'))!.agent.name;
   await expect(page.locator('#ptitle')).toContainText(new RegExp(t4name, 'i'));
   expect(await page.locator('#ptitle').getAttribute('title')).toContain(agentOf(ws, 't4'));
+});
+
+// The collapse pin: the narrow row is one flex line, the check cells keep their label floors (the inline
+// --ckmin widths), the retry badge, the ticket and the status are fixed, so the line's whole deficit
+// landed on the only cell that could still shrink (.pwho, min-width 0) and the agent button vanished
+// while its item kept running. The cell keeps a floor, the clip chain's ellipsis cuts the name.
+test('a rich narrow row keeps its agent cell: three check floors and a retry badge never squeeze the Agent / run cell to zero width', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const call = caller(page, ws);
+  src.set('c1', { state: 'running', fields: { ready: '3/3', zone: 'eu-central-1', wave: 'blue-green' } });
+  const yaml = `pipeline: rich
+version: 2
+source: {kind: list, items: [{id: c1, title: Roll out the new payment service to production}]}
+goal: {done: all}
+pool: 1
+start: a
+steps:
+  a:
+    agent: {name: integration-specialist, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, partial: a, failed: escalate}
+checks:
+  deploy:
+    source: ${src.name}
+    id: "{{item.id}}"
+    columns:
+      - {key: ready, label: Replicas, field: fields.ready}
+      - {key: zone, label: Availability zone, field: fields.zone}
+      - {key: wave, label: Rollout wave, field: fields.wave}
+`;
+  expect(await call('pipeline_start', { spec: specFile('rich', yaml) })).toContain('started rich');
+  const row = line(page, 'rich', 'c1');
+  await expect(row.locator('[data-ck="c-deploy-ready"]')).toHaveText('3/3');
+  await expect(row.locator('[data-ck="c-deploy-zone"]')).toHaveText('eu-central-1');
+  await expect(row.locator('[data-ck="c-deploy-wave"]')).toHaveText('blue-green');
+  // the second attempt of the same step: the retry badge joins the row, the agent cell is still there
+  await call('pipeline_advance', { pipeline: 'rich', item: 'c1', verdict: 'partial', agent: agentOf(ws, 'c1') });
+  await expect(row.locator('.prt')).toHaveText('retry 2/2');
+  // the panel is 440 px by default (the one narrow flex line): the rich row keeps its agent cell on a
+  // floor, the clip chain cuts the long name, the deficit never squeezes the cell to zero width
+  await expect.poll(async () => row.locator('.pwho').evaluate((e) => Math.round(e.getBoundingClientRect().width)).catch(() => -1), { message: 'the agent cell keeps a floor', timeout: 10_000 }).toBeGreaterThanOrEqual(30);
+  await expect(row.locator('.pa')).toBeVisible();
 });
 
 test('a watch step: the run is in the item line, not a row; the Jobs panel counts the plain job only', async ({ page }) => {
@@ -161,6 +207,21 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(item.locator('.err')).toHaveText('tests failed');
   await expect(item).toHaveClass(/st-failed/);
   await expect(jobsBlock(page).locator('.pn-sum')).toHaveText('1 running'); // a watched run is no job of this panel
+  // one line per run: the error rides the Title cell's single line (the full text in the title), the row keeps the one-row tier
+  await expect(item.locator('.pt .err')).toBeVisible();
+  expect(await item.locator('.pt').getAttribute('title')).toContain('tests failed');
+  const phs = await block(page, 'cnt').locator('li.pi').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+  expect(Math.max(...phs)).toBeLessThan(34);
+  expect(Math.max(...phs) - Math.min(...phs)).toBeLessThanOrEqual(3);
+  // the Pipelines dialog shows the same error in its item row, one line there too
+  await block(page, 'cnt').getByRole('button', { name: 'Open the Pipelines dialog' }).click();
+  const drow = page.locator('#pipelinesDlg .pl-trow[data-item="cnt-1"]');
+  await expect(drow.locator('.pl-terr')).toHaveText('tests failed');
+  await expect(drow.locator('.pl-ttitle')).toHaveAttribute('title', /tests failed/);
+  const dhs = await page.locator('#pipelinesDlg .pl-scroll .pl-trow').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+  expect(Math.max(...dhs) - Math.min(...dhs)).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pipelinesDlg')).toBeHidden();
 });
 
 test('the run label beside the run id: shown from the source, hidden when empty or equal to the item title or the watch label; a short run ticks every second', async ({ page }) => {
@@ -487,10 +548,11 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']); // t3 has no ticket: its row keeps the ticket cell under the header, empty
   await expect(row.locator('.ptk')).toHaveText(''); // the ticket column shows nothing readable
   await expect(row.locator('.pt')).toHaveClass('pt ptl'); // the ticketless title is the main text of the Title column, at full strength, not dim
-  // the reason stays the second line of the Title cell, whatever the order
-  const t2row = line(page, 'tix', 't2'), edges = await t2row.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
-  expect(Math.abs(edges[2] - edges[0] - 10)).toBeLessThanOrEqual(1); // the cell's 10px air, then one left edge with the title text
-  expect(edges[3]).toBeGreaterThanOrEqual(edges[1] - 1); // the reason sits inside the Title cell (its second line when the item has a ticket; t2 has none, so the cell holds the title and the reason)
+  // the reason stays on the Title cell's one line, whatever the order
+  const t2row = line(page, 'tix', 't2'), edges = await t2row.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, pt.right, why.left, why.top, why.right]; });
+  expect(Math.abs(edges[4] - edges[1])).toBeLessThanOrEqual(1); // the reason text sits on the title's own line, never a wrapped second one
+  expect(edges[3]).toBeGreaterThan(edges[0]); // after the title text, a middot away
+  expect(edges[5]).toBeLessThanOrEqual(edges[2] + 1); // the cell's clip chain ends it with an ellipsis inside the cell
   // Title is the 1fr column wherever it is: it still takes the free room
   const title = await row.locator('.pt').evaluate((e) => e.getBoundingClientRect().width);
   expect(title).toBeGreaterThan(150);
@@ -560,7 +622,7 @@ test('the reason keeps its place in the Title cell also with the wide Title colu
   await expect(P.locator('li.pi')).toHaveCount(4);
   await caller(page, p.ws)('pipeline_advance', { pipeline: 'tix', item: 't2', verdict: 'failed', agent: agentOf(p.ws, 't2') });
   await widen(page);
-  // Title (1fr) to the first place: the reason keeps its place on the Title cell's second line, one left edge
+  // Title (1fr) to the first place: the reason keeps its place on the Title cell's one line
   const drop = await dragCol(page, P, 'title', 'ticket'); await drop();
   expect((await labels(P))[0]).toBe('Title');
   const t2 = line(page, 'tix', 't2'), edges = await t2.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });

@@ -142,12 +142,12 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   const turnsRow = editDlg(page).locator('.se-row', { hasText: 'Max turns' }); // the maxTurns preset chips
   for (const v of ['100', '250', '500', '1000', '2000']) await expect(turnsRow.getByRole('button', { name: v, exact: true })).toBeVisible();
   // the chip of the field value lights, a custom value lights none
-  await expect(turnsRow.locator('.cf-chip.on')).toHaveCount(0); // the template squad carries no limits
+  await expect(turnsRow.locator('.pchip.on')).toHaveCount(0); // the template squad carries no limits
   await editDlg(page).getByLabel('Max turns').fill('500');
-  await expect(turnsRow.locator('.cf-chip.on')).toHaveCount(1);
-  await expect(turnsRow.locator('.cf-chip.on')).toHaveText('500');
+  await expect(turnsRow.locator('.pchip.on')).toHaveCount(1);
+  await expect(turnsRow.locator('.pchip.on')).toHaveText('500');
   await editDlg(page).getByLabel('Max turns').fill('777');
-  await expect(turnsRow.locator('.cf-chip.on')).toHaveCount(0);
+  await expect(turnsRow.locator('.pchip.on')).toHaveCount(0);
   await editDlg(page).getByLabel('Max turns').fill(''); // back to no limits for the save below
   const budgetRow = editDlg(page).locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
   for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();

@@ -48,8 +48,8 @@ dialog.dlg.wide {
 dialog .dlg-x {
   flex: none;
   margin: 0 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: var(--icon-box);
+  height: var(--icon-box);
   padding: 0;
   display: grid;
   place-items: center;
@@ -61,8 +61,8 @@ dialog .dlg-x {
 }
 dialog .dlg-x svg {
   position: static;
-  width: 18px;
-  height: 18px;
+  width: var(--icon-md);
+  height: var(--icon-md);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -110,7 +110,7 @@ dialog .dlg-x:hover {
 }
 .dlg-foot .btn {
   height: var(--btn-h-lg);
-  padding: 0 22px;
+  padding: 0 var(--btn-pad-lg);
   font-size: 13px;
   margin: 0;
 }
@@ -226,7 +226,7 @@ button.dlg-next {
 .md-cap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap);
   padding: 12px 16px 8px;
   font: 600 13px var(--font-ui);
   color: var(--label);
@@ -251,7 +251,7 @@ button.dlg-next {
 .md-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap);
   min-width: 0;
 }
 .md-name {
@@ -264,7 +264,7 @@ button.dlg-next {
 }
 .md-chips {
   display: inline-flex;
-  gap: 8px;
+  gap: var(--gap);
   flex: none;
 }
 .md-sub {
@@ -407,7 +407,7 @@ button.sw[aria-checked='true'] .sw-knob {
   background: var(--ink);
 }
 button.sw:disabled {
-  opacity: .45;
+  opacity: var(--op-disabled);
   cursor: not-allowed;
 }
 
@@ -418,8 +418,8 @@ button.sw:disabled {
    rules around them (like #connDetail input) keep losing to these exactly as before. ---- */
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec {
   display: flex;
-  gap: 24px;
-  padding: 14px 0 8px;
+  gap: var(--sec-gap);
+  padding: var(--pad) 0 8px;
   border-bottom: 1px solid var(--line);
 }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide {
@@ -458,8 +458,8 @@ button.sw:disabled {
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-row {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 8px 4px;
+  gap: var(--lab-gap);
+  padding: var(--gap) 4px;
   border-bottom: 1px solid var(--line);
 }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec .se-l {
@@ -475,7 +475,7 @@ button.sw:disabled {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap);
   flex-wrap: wrap;
 }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input,
@@ -507,11 +507,14 @@ button.sw:disabled {
   flex: none;
   min-width: 140px;
 }
-/* fields sized to content: the width class wins over the flexible defaults above */
+/* fields sized to content: the width class wins over the flexible defaults above; one family for
+   every content-sized field of the five dialogs (the Connections effort-map inputs were a separate
+   cf-w140 rule with the same effect, collapsed here onto the shared family) */
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w240,
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220,
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180,
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w140,
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 {
   flex: none;
   min-width: 0;
@@ -520,21 +523,22 @@ button.sw:disabled {
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220 { width: 220px; }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180 { width: 180px; }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150 { width: 150px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w140 { width: 140px; }
 :is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 { width: 130px; }
 
 /* ---- the two Settings forms (the Connections-style restyle): the row is a grid, the label column is
-   the 140 px one (the longest env key, EU_KUBE_NAMESPACE, plus the reserved dot slot) so every field
-   starts at one x and no key spills into its input, the seconds field carries the muted unit "s"
+   the 140 px one (the longest env key, EU_KUBE_NAMESPACE) so every field starts at one x and no key
+   spills into its input, the seconds field carries the muted unit "s"
    inside its box and its preset chips on the right, the red rule rides the row's second grid line
    only while a value is invalid, and the read-only values (Facts, About) share one bright style.
    Connections and Squads carry no env keys and keep the shared flexible 150 px label above ---- */
 :is(#runners, #collectors, #wsSetup) .se-row {
   display: grid;
   grid-template-columns: 140px minmax(0, 1fr);
-  column-gap: 16px;
+  column-gap: var(--lab-gap);
   row-gap: 0;
   align-items: center;
-  padding: 8px 4px;
+  padding: var(--gap) 4px;
   border-bottom: 1px solid var(--line);
 }
 :is(#runners, #collectors, #wsSetup) .se-sec .se-l {
@@ -564,7 +568,7 @@ button.sw:disabled {
   text-align: right;
   font-family: var(--font-mono);
   font-size: 13px;
-  color: #ffffff;
+  color: var(--num-ink);
   appearance: textfield; /* no spinner space: the right-aligned value ends near the box's right edge,
   the left hosts the muted unit */
   -webkit-appearance: textfield;
@@ -601,16 +605,16 @@ button.sw:disabled {
 }
 /* the preset strip: one baseline row right of the input, the buttons vertically centered on it; the
    unit sits inside the box, never in a chip */
-:is(#runners, #collectors, #wsSetup) .pchips {
+:is(#squadEdit, #runners, #collectors, #wsSetup) .pchips {
   display: flex;
-  gap: 8px;
+  gap: var(--gap);
   align-items: center;
   flex: none;
   margin-left: 17px;
 }
 /* the chip is a small sibling of the input box: same border and fill language as the fields, the same
    mono 13 px as the seconds values, one fixed width for 2-3 digit numbers */
-:is(#runners, #collectors, #wsSetup) .pchip {
+:is(#squadEdit, #runners, #collectors, #wsSetup) .pchip {
   width: 53px;
   height: 28px;
   box-sizing: border-box;
@@ -624,7 +628,7 @@ button.sw:disabled {
   font: 600 13px var(--font-mono);
   cursor: pointer;
 }
-:is(#runners, #collectors, #wsSetup) .pchip.on {
+:is(#squadEdit, #runners, #collectors, #wsSetup) .pchip.on {
   border-color: var(--cyan);
   color: var(--cyan);
   background: var(--cyan-a08);
@@ -663,7 +667,7 @@ button.sw:disabled {
 :is(#runners, #collectors, #wsSetup) .se-f .coll-desc {
   flex: 1 1 200px;
   margin: 0;
-  font: 400 13.5px var(--font-ui);
+  font: 400 var(--fs-small) var(--font-ui);
   color: var(--text);
   white-space: pre-wrap;
 }

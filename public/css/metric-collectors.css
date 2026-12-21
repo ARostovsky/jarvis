@@ -110,7 +110,7 @@
    the shared Connections section pattern of dlgkit.css (se-sec/se-row) now */
 
 /* the Runs control of the Status and scope section (Q3): the "Runs:" label, the three segments, the hint under */
-.runs-row {
+.runs-ctl {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -144,7 +144,9 @@
 .coll-desc {
   overflow-wrap: anywhere;
 }
-.coll-desc.empty {
+/* one class above the dlgkit :is(...) .se-f .coll-desc value rule it answers, so the muted color
+   wins by specificity alone: without the :is scope here it never beat var(--text) */
+:is(#runners, #collectors, #wsSetup) .se-f .coll-desc.empty {
   color: var(--muted);
 }
 .coll-desc-edit {
@@ -344,8 +346,8 @@
   touch-action: auto;
   user-select: auto;
   display: block;
-  width: 16px;
-  height: 16px;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 .sm-state {
   flex: none;
@@ -364,42 +366,15 @@
   color: var(--muted);
 }
 
-/* the amber dirty dot next to the label of every edited field row (Q10): the rows carry data-field, the
-   dot follows the edit map without a rebuild (the Settings rows are the shared se-rows, their dot is
-   below). The slot is always reserved and only the colour changes, so an edit never shifts a label or a
-   column */
-.md-row .md-dot { /* the sidebar dot of an edited collector: only this dialog's rows carry the element */
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: transparent;
-}
-.md-row.chg .md-dot {
-  background: var(--warn);
-}
-/* the dot slot of every edited field row is reserved (Q10): the amber dot of .chg never shifts the
-   field. The Settings rows are the shared se-rows now (dlgkit.css): the dot rides their label.
-   Scoped to the restyle surfaces only (like the dlgkit block): #connDetail is an .md-detail too, and
-   a bare .md-detail selector would reserve the slot in every Connections label */
-:is(#runners, #collectors, #wsSetup) .se-row .se-l::before,
-.md-detail .runs-row .runs-l::before,
-.md-detail .sw-row .sw-l::before,
-.md-detail .sm-row .sm-name::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: transparent;
-  vertical-align: 1px;
-}
-:is(#runners, #collectors, #wsSetup) .se-row.chg .se-l::before,
-.md-detail .runs-row.chg .runs-l::before,
-.md-detail .sw-row.chg .sw-l::before,
-.md-detail .sm-row.chg .sm-name::before {
-  background: var(--warn);
+/* no dialog reserves a dot slot any more: an edited row keeps the amber tint alone, so every name
+   and label starts flush at its row's content edge. The field rows carry data-field, the tint
+   follows the edit map without a rebuild. Scoped like the block it replaces: #connDetail is an
+   .md-detail too, and a bare .md-detail selector would tint Connections rows */
+:is(#runners, #collectors, #wsSetup) .se-row.chg,
+.md-detail .runs-ctl.chg,
+.md-detail .sw-row.chg,
+.md-detail .sm-row.chg {
+  background: var(--chg-fill);
 }
 
 /* the three-segment switch: Always shown | Default | Off by default (C12) */
@@ -411,6 +386,7 @@
   flex: none;
 }
 .seg .seg-b {
+  margin: 0; /* the bare dialog button base pads every button with a 6px right margin: without this the segments drift apart and the fills stop touching the separators */
   padding: 0 13px;
   font: 600 13px var(--font-ui);
   letter-spacing: 0;
@@ -424,7 +400,7 @@
   border-right: 0;
 }
 .seg .seg-b.on {
-  background: rgba(79, 216, 255, 0.18);
+  background: var(--cyan-a18);
   color: var(--cyan);
 }
 
@@ -461,7 +437,7 @@
 .coll-foot .coll-new:hover,
 .coll-foot .coll-new:focus-visible {
   background: var(--cyan-a12);
-  outline: 2px solid var(--cyan);
+  outline: var(--focus);
 }
 .coll-copied {
   font-size: var(--fs-small);

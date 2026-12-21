@@ -60,7 +60,7 @@ body.panel-open svg {
   fill: rgba(8, 52, 80, .95);
 }
 .node.selected text:not(.sub):not(.act) {
-  fill: #fff;
+  fill: var(--text);
   font-weight: 600;
 }
 .node:focus,
@@ -154,6 +154,11 @@ body.panel-open svg {
 .node .sub {
   fill: var(--c, var(--cyan-dim));
   font-size: 12px;
+}
+/* the ring dims with the state, the caption must not: the idle and stopped inks sit under 3:1 on the graph ink */
+.idle .sub,
+.stopped .sub {
+  fill: var(--label);
 }
 .node .act {
   fill: var(--muted);

@@ -76,8 +76,10 @@ for (const id of ['archived', 'runners', 'connections']) {
       list.scrollTop = list.scrollHeight;
       return list.scrollTop; // in the same task as the rows: the list is filled and measured in one task, so no poll can run in between
     }, id);
-    const dlg = page.locator(`#${id}`), x = dlg.getByRole('button', { name: 'Close' });
-    await expect(dlg.locator('button', { hasText: /^CLOSE$/ })).toHaveCount(0);
+    // Connections keeps a CLOSE in its footer while its data list is empty (mockup F10, renderDetail in
+    // connections.js), and this test injects rows into the DOM only, so the cross is addressed directly.
+    const dlg = page.locator(`#${id}`), x = dlg.locator('.dlg-x');
+    await expect(dlg.locator('.dlg-head button', { hasText: /^CLOSE$/ })).toHaveCount(0);
     expect(scrolled).toBeGreaterThan(0); // only the list scrolls
     expect(await dlg.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true); // not the dialog, so the header, its X and the actions stay put
     const [d, b] = [await dlg.boundingBox(), await x.boundingBox()];

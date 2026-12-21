@@ -409,7 +409,7 @@ test('Runs: the three states store the tri-state; the per-workspace switch is he
   await expect(detail(page).locator('.runs-hint')).toContainText('Everywhere: runs in every workspace');
   await seg('perws').click(); // one click back to the normal state is an unsaved edit again
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
-  await expect(detail(page).locator('.runs-row')).toHaveClass(/chg/); // the amber dot of the edited Runs row
+  await expect(detail(page).locator('.runs-ctl')).toHaveClass(/chg/); // the amber dot of the edited Runs row
   await page.locator('#collectors .dlg-x').click(); // the guard holds the dirty dialog
   await expect(page.locator('#collectors .dlg-dirty-t')).toHaveText('Unsaved changes in Runs.');
   await expect(page.locator('#collectors .dlg-dim')).toBeVisible(); // the body dims under the guard

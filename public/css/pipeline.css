@@ -1,10 +1,13 @@
 /* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, step, retry, steps, agent or run, then the dim title, and the time last. Narrow, as a job: the ticket (or nothing without one), the title and the time, then a small line with the rest. */
+/* the clip chain of every text cell, the Agent button too: a flex cell's own ellipsis never paints
+   over a child box, the child carries the chain itself or a long agent name is cut bare mid-character */
 .pi .ptk,
 .pi .pt,
 .pi .prt,
 .pi .pwho,
 .pi .pwho > a,
-.pi .pwho > span {
+.pi .pwho > span,
+.pi .pwho > button {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -49,6 +52,14 @@
 .pi .pwho .plab {
   opacity: .7;
 }
+/* a rich narrow row (retry badge, check cells, a long title) squeezed the agent button or run chip to
+   zero width and hid it, the same collapse the job label escaped: a small floor, the clip chain
+   (the ellipsis rules at the top) cuts the rest */
+@container (max-width: 639px) {
+  .pi .pwho {
+    min-width: 6ch;
+  }
+}
 .pi a {
   color: var(--cyan);
 }
@@ -90,24 +101,26 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-/* the reason of an escalated item: the second line of the Title cell, one left edge with it (W11) */
+/* the reason of an escalated item rides the Title cell's one line after the title, warn-tinted like
+   the failed run's error; the inline run rides the cell's own clip chain, the full text in the title */
 .pi .pwhy {
-  display: block;
-  margin-top: 1px;
   color: var(--warn);
-  font: 400 13.5px/1.3 var(--font-ui);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 400 13.5px var(--font-ui);
 }
-/* the DECIDE button of an escalated item: the actions track at the row's right end */
+/* the failed run's error rides the Title cell's one line, clipped with the cell's ellipsis; the full text is in the title */
+.pi .pt .err {
+  color: var(--red);
+}
+/* the DECIDE button of an escalated item: the actions track at the row's right end;
+   order 4 keeps it after the time in the one-line narrow row (the wide grid places both) */
 .pi .pdecide {
   margin: 2px 0 2px 23px;
+  order: 4;
 }
 .pn-empty {
   padding: 6px 12px 8px 23px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 @container panels (min-width: 640px) {
   .pn-list.pi-list {
@@ -145,11 +158,6 @@
     grid-column: var(--g-dur);
     text-align: right;
   }
-  .pi .err {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    padding-left: 34px;
-  }
   .pi .pdecide {
     grid-column: var(--g-act);
     grid-row: 1;
@@ -157,6 +165,10 @@
     justify-self: end;
     margin: 0;
   }
+}
+/* the one-line narrow row reads in the wide column order: the time last */
+.pi .dur {
+  order: 3;
 }
 /* a paused pipeline dims the progress bars of its in-progress items (P16), narrow or wide */
 .pn[data-status='paused'] .pi .prog .bar i {

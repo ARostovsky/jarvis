@@ -20,7 +20,7 @@
 #squadPickQ {
   flex: none;
   padding: 0 6px 10px;
-  font-size: 15px;
+  font-size: var(--fs-body);
   color: var(--text);
 }
 /* the picker rows (F9): bordered rows, the selected one carries the cyan border highlight */
@@ -34,7 +34,7 @@
   cursor: pointer;
 }
 #squadPick .sp-row:hover {
-  background: var(--raised);
+  background: var(--cyan-a08); /* the one row-hover tier of every row list */
 }
 #squadPick .sp-row.sel {
   border-color: var(--cyan);
@@ -49,7 +49,7 @@
   min-width: 0;
 }
 #squadPick .sp-name {
-  font: 600 15px var(--font-ui);
+  font: 600 var(--fs-body) var(--font-ui);
   color: var(--text);
 }
 #squadPick .sp-sub {
@@ -166,7 +166,7 @@
   margin-right: 0;
 }
 #squadList .sp-name {
-  font: 600 15px var(--font-ui);
+  font: 600 var(--fs-body) var(--font-ui);
   color: var(--text);
 }
 #squadList .sq-newdef {
@@ -174,7 +174,7 @@
   display: inline-flex;
   align-items: center;
   padding: 3px 8px 1px; /* the same caps tilt as .sp-tag */
-  font: 600 11px var(--font-ui);
+  font: 600 var(--fs-min) var(--font-ui);
   line-height: 1; /* after the font shorthand, which would reset it */
   letter-spacing: .08em;
   color: var(--warn);
@@ -327,28 +327,15 @@
   border-color: var(--cyan);
   box-shadow: 0 0 0 1px var(--cyan);
 }
-#squadEdit .cf-chip.on {
-  color: var(--cyan);
-  border-color: var(--cyan);
-  background: var(--cyan-a08);
-}
-/* a hover must not read as the lit state: the border says "clickable", the lit look keeps the
-   cyan text and the tinted background */
-#squadEdit .cf-chip:hover:not(.on) {
-  color: var(--muted);
-  border-color: var(--cyan);
-}
 #squadEdit .se-hint {
   margin: 6px 4px;
   font-size: 12px;
   color: var(--muted);
 }
-#squadEdit .se-chips {
-  display: inline-flex;
-  gap: 6px;
-}
-/* a Limits row (F3): the field and its chips stay on one line at the dialog width, the hint sits
-   under its own row above the rule, so it never reads as belonging to the next row */
+/* a Limits row (F3): the field and its preset chips stay on one line at the dialog width, the hint
+   sits under its own row above the rule, so it never reads as belonging to the next row. The
+   chips are the canonical .pchip tier of the connstyle spec (dlgkit.css), like every settings
+   dialog's preset chips */
 #squadEdit .se-lr {
   border-bottom: 1px solid var(--line);
 }
@@ -357,15 +344,6 @@
 }
 #squadEdit .se-lr .se-f {
   flex-wrap: nowrap;
-  gap: 6px;
-}
-#squadEdit .se-lr .se-chips {
-  min-width: 0;
-  gap: 4px; /* tight enough that the five preset chips never overhang the field column at 1100px,
-     even when the body scroll bar eats its 15px of width (F3: the chips end inside the column) */
-}
-#squadEdit .se-lr .cf-chip {
-  padding: 2px 4px;
 }
 #squadEdit .se-lr .se-hint {
   margin: 0 4px 8px 170px;
@@ -501,7 +479,7 @@
   border: var(--rule);
   padding: 4px 28px 4px 8px;
   background-color: var(--cyan-a03);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2393a9b9' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-image: var(--chevron);
   background-repeat: no-repeat;
   background-position: right 9px center;
   color: var(--text);
@@ -521,7 +499,7 @@
   max-width: 420px;
   padding: 4px 0;
   background: var(--panel-solid);
-  border: 1px solid rgba(79, 216, 255, .4);
+  border: 1px solid var(--frame);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .65), 0 0 0 1px rgba(3, 8, 15, .8), 0 0 14px var(--cyan-a10);
   font: 400 13.5px var(--font-ui);
 }
@@ -549,7 +527,7 @@
   margin: 0;
   padding: 6px 12px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-label);
 }
 /* the picker's own header (Q8-C): the label style of the dialog section heads */
 .se-pop .se-pop-head {
@@ -605,6 +583,11 @@
   padding: 4px 11px 4px 0; /* the logist grid ends at card border 1 + padding 10; 11 aligns both REMOVE columns */
   border-bottom: 1px solid var(--line);
 }
+/* the last server row drops its divider before ADD SERVER, like the last row of every section (the
+   shared .se-sec-b > :last-child rule of dlgkit): the strip under the list read as a stray rule */
+#squadEdit .se-cat:last-of-type {
+  border-bottom: none;
+}
 #squadEdit .se-cat input {
   font-size: 13px;
 }
@@ -647,7 +630,7 @@
   display: none;
   width: 240px;
   padding: 10px 12px;
-  background: var(--raised);
+  background: var(--pop-bg); /* the opaque popover fill like every menu, not the --raised surface token */
   border: 1px solid var(--line);
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 }
@@ -735,7 +718,7 @@
   cursor: pointer;
 }
 #wsSquads .sp-row:hover {
-  background: var(--raised);
+  background: var(--cyan-a08); /* the one row-hover tier of every row list */
 }
 #wsSquads .sp-row.sel {
   border-color: var(--cyan);

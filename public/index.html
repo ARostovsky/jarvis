@@ -35,7 +35,6 @@
 </head>
 <body>
 <div id="grid"></div>
-<div id="tip" role="tooltip" hidden></div>
 <nav id="tabs" aria-label="Workspaces"></nav>
 <button id="gear" aria-label="Settings" title="Settings" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
 <div id="empty"><h2>NO WORKSPACES</h2><p>Create a workspace to start.</p><div><button id="emptyNew">NEW WORKSPACE</button><button id="emptyArchive" hidden>ARCHIVE</button></div></div>
@@ -64,7 +63,7 @@
 
 <div id="asks"></div>
 <div id="note" role="status"></div>
-<div id="toast" role="alert"><span id="toastText"></span><button id="toastClose" class="xg" aria-label="Dismiss error"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg></button></div>
+<div id="toast" role="alert"><span id="toastText"></span><button id="toastClose" class="xg" aria-label="Dismiss error"><svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg></button></div>
 <dialog id="newws" class="dlg">
   <div class="dlg-head"><h3 class="dlg-title">New workspace</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form method="dialog" id="newwsForm" class="dlg-body dlg-scroll">
@@ -87,8 +86,8 @@
     <label for="pinText">TEXT<span class="hint">sent as written, line breaks included</span></label><textarea id="pinText" rows="4" maxlength="4000" aria-describedby="pinErr"></textarea>
     <label for="pinLabel">LABEL<span class="hint">optional, shown on the tag instead of the text</span></label><input id="pinLabel" maxlength="40" autocomplete="off">
     <p class="err" id="pinErr" role="alert" hidden></p>
-    <p class="dlg-actions"><button value="ok">SAVE</button><button value="" formnovalidate>CANCEL</button></p>
   </form>
+  <footer class="dlg-foot"><div class="dlg-right"><button form="pinForm" value="" formnovalidate class="btn">CANCEL</button><button form="pinForm" value="ok" class="btn pri">SAVE</button></div></footer>
 </dialog>
 <dialog id="choice" class="dlg">
   <div class="dlg-head"><h3 id="choiceTitle" class="dlg-title"></h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -170,7 +169,7 @@
 
 <aside id="panel">
   <div id="pgrip" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripT" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripB" class="grip" title="Drag to resize · double-click to reset"></div><div id="pgripR" class="grip" title="Drag to resize · double-click to reset"></div>
-  <header title="Drag to move · double-click to reset"><h2 id="ptitle"></h2><div id="pmeta"></div><button id="pview" title="What to show in the log">VIEW</button><button id="pcompact" title="Summarize the conversation to free context (/compact)">COMPACT</button><button id="preset" title="Fresh session from the notes and a short summary">RESET</button><button id="pstop">STOP</button><button id="pdelete" class="danger">DELETE</button><button id="pclose" class="xg" aria-label="Close"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg></button></header>
+  <header title="Drag to move · double-click to reset"><h2 id="ptitle"></h2><div id="pmeta"></div><button id="pview" title="What to show in the log">VIEW</button><button id="pcompact" title="Summarize the conversation to free context (/compact)">COMPACT</button><button id="preset" title="Fresh session from the notes and a short summary">RESET</button><button id="pstop">STOP</button><button id="pdelete" class="danger">DELETE</button><button id="pclose" class="xg" aria-label="Close"><svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg></button></header>
   <div id="viewMenu"></div>
   <div id="panels" hidden></div>
   <details id="stepprompt" hidden><summary>Step system prompt</summary><pre></pre></details>

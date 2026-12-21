@@ -323,7 +323,7 @@ test('drag and drop reorders the rows per workspace; a failure keeps its place a
   await expect.poll(() => order(page)).toEqual([manual[1], ...sorted.filter((k) => k !== manual[1])]);
 });
 
-test('two-line rows with the cost on its own line at 440 px, one-line rows above 640 px', async ({ page }) => {
+test('one-line rows at every width: 440 px and above 640 px', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('w1', { state: 'running', step: 'train', progress: { done: 3, total: 6 }, costUsd: 12.4, detail: 'epoch 3' });
   await watchRunners(page, p.ws, p.name, ['w1'], { w1: 'Wide run' });
@@ -331,8 +331,9 @@ test('two-line rows with the cost on its own line at 440 px, one-line rows above
   await expect(li.locator('.cost')).toBeVisible();
   const top = async (sel: string) => { let y = NaN; await expect.poll(async () => (y = (await li.locator(sel).first().boundingBox())?.y ?? NaN), { message: `${sel} has a box` }).not.toBeNaN(); return y; }; // a poll re-renders the row: retry while it is detached
   expect((await page.locator('#panel').boundingBox())!.width).toBeCloseTo(440, 0);
-  expect(await top('.cost')).toBeGreaterThan(await top('.id')); // narrow: cost wraps to its own line
-  expect(await top('.lab')).toBeLessThan(await top('.id')); // label line above the detail line
+  expect(Math.abs((await top('.cost')) - (await top('.lab')))).toBeLessThan(6); // narrow: one line, the cost clips with the rest
+  expect(Math.abs((await top('.id')) - (await top('.lab')))).toBeLessThan(6);
+  expect((await li.boundingBox())!.height).toBeLessThan(30);
   await page.evaluate(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 760 })));
   await page.reload();
   await tabOf(page, p.wsName).click();
@@ -461,7 +462,10 @@ test('a panel can be dragged far past the old 40% limit, neighbours shrink but s
   await tabOf(page, otherName).click();
   await tabOf(page, p.wsName).click();
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(6);
-  expect(Math.abs((await bodyH()) - set)).toBeLessThanOrEqual(10); // a reload re-fits all panels together: a few px of rounding between them
+  // The event replay of the switched-back workspace settles the log's height first: while it runs
+  // the log claims extra room, fitZones shrinks the jobs zone to the smaller cap, and the refit
+  // back to the stored height lands only when the replay is done. Poll: the height must return.
+  await expect.poll(async () => Math.abs((await bodyH()) - set), { timeout: 10_000 }).toBeLessThanOrEqual(10);
   await noOverlap();
   await jobsBlock(page).locator('.pn-tog').click(); // a folded sized panel is still its header only
   await expect(jobsBlock(page)).toHaveClass(/collapsed/);

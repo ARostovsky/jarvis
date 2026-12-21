@@ -53,13 +53,15 @@
 #newws .ddb[aria-expanded="true"] {
   outline: none;
   border-color: var(--cyan);
-  background: var(--cyan-a07);
-  box-shadow: 0 0 0 1px var(--cyan), 0 0 12px var(--line);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+#newws .ddb[aria-expanded="true"] {
+  background: var(--cyan-a07); /* the open dropdown stays lit; a plain field focus carries no fill change */
 }
 #newws input:not([type="radio"])[aria-invalid="true"],
 #newws input:not([type="radio"])[aria-invalid="true"]:focus {
   border-color: var(--red);
-  box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(255, 90, 90, .25);
+  box-shadow: 0 0 0 1px var(--red);
 }
 #newws .err {
   margin: 6px 0 0;

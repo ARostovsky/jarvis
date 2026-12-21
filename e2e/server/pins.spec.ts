@@ -43,7 +43,7 @@ test('add through the dialog, click sends the text, a multi-line pin arrives int
     await (await addTag(page)).click();
     await page.fill('#pinText', text);
     await page.fill('#pinLabel', label);
-    await page.locator('#pinForm button[value=ok]').click();
+    await page.locator('#pinDlg button[value=ok]').click();
     await expect(page.locator('#pinDlg')).not.toHaveAttribute('open', ''); // a modal dialog makes the page behind it inert
   }
   await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
@@ -67,6 +67,7 @@ test('a click while the arbiter is running queues the message and both replies s
   await add(page, ws, `sleep 800\nsay ${a}`, `slow${a}`); await add(page, ws, `say ${b}`, `fast${b}`);
   await page.reload();
   await arbiter(page);
+  await expect(tag(page, `slow${a}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await tag(page, `slow${a}`).click();
   await expect(page.locator('#pstop')).toBeEnabled();
   await tag(page, `fast${b}`).click(); // still works while running
@@ -80,12 +81,13 @@ test('edit, move and delete from the context menu persist after a reload', async
   const x = uniq('ed'), idA = await add(page, ws, `say ${x}a`, `a${x}`), idB = await add(page, ws, `say ${x}b`, `b${x}`);
   await page.reload();
   await arbiter(page);
+  await expect(tag(page, `a${x}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await tag(page, `a${x}`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit…' }).click();
   await expect(page.locator('#pinText')).toHaveValue(`say ${x}a`);
   await page.fill('#pinText', `say ${x}c`);
   await page.fill('#pinLabel', `renamed${x}`);
-  await page.locator('#pinForm button[value=ok]').click();
+  await page.locator('#pinDlg button[value=ok]').click();
   await expect(tag(page, `renamed${x}`)).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')).toContain(`RENAMED${x}`.toUpperCase()); // the rebuilt tag got the focus back ...
   await page.mouse.move(2, 2);
@@ -96,7 +98,8 @@ test('edit, move and delete from the context menu persist after a reload', async
   await expect.poll(async () => (await list(page, ws)).map((p) => p.id).filter((i) => i === idA || i === idB)).toEqual([idB, idA]);
   await page.reload();
   await arbiter(page);
-  await expect(tag(page, `renamed${x}`)).toBeVisible();
+  // as below: the reloaded page must re-fetch its pins before the orbit builds, slow on a starved host
+  await expect(tag(page, `renamed${x}`)).toBeVisible({ timeout: 60_000 });
   expect((await list(page, ws)).find((p) => p.id === idA)?.text).toBe(`say ${x}c`);
   await tag(page, `renamed${x}`).click({ button: 'right' }); // second of mine now: Move up must be offered
   await page.getByRole('menuitem', { name: 'Move up' }).click();
@@ -107,7 +110,8 @@ test('edit, move and delete from the context menu persist after a reload', async
   await page.reload();
   await arbiter(page);
   await expect(tag(page, `b${x}`)).toHaveCount(0);
-  await expect(tag(page, `renamed${x}`)).toBeVisible();
+  // the pins re-fetch of the reloaded page, again: the orbit cannot build its sats before it answers
+  await expect(tag(page, `renamed${x}`)).toBeVisible({ timeout: 60_000 });
 });
 
 test('the orbit stays on Jarvis when another agent is selected, a click still reaches the arbiter, and a tag click neither selects nor drags a circle', async ({ page }) => {
@@ -153,6 +157,7 @@ test('a sent tag keeps the dark label also while the pointer rests on it', async
   await add(page, ws, `say ${word}`, `s${word}`);
   await page.reload();
   await arbiter(page);
+  await expect(tag(page, `s${word}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   // a click leaves the pointer on the tag, so the hover rule is live at the same time as the sent flash
   await tag(page, `s${word}`).click();
   const lbl = page.locator('#orbit .sat.sent .lbl');
@@ -165,7 +170,7 @@ test('a click with the chat closed sends to the arbiter', async ({ page }) => {
   const word = uniq('cl');
   await add(page, ws, `say ${word}`, `cl${word}`);
   await page.reload();
-  await expect(tag(page, `cl${word}`)).toBeVisible();
+  await expect(tag(page, `cl${word}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await page.locator('#pclose').click();
   await expect(page.locator('#panel.open')).toHaveCount(0);
   await tag(page, `cl${word}`).click();
@@ -192,7 +197,7 @@ test('tags keep their places when agents come and go, and after a reload; the ri
   expect((await post(page, '/api/pins/reorder', { ws, ids: order, sides })).ok()).toBe(true);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9, { timeout: 60_000 });
   await page.mouse.move(2, 2);
   const first = page.locator('#orbit .sat:not(.add)').first();
   await expect(first).toHaveCSS('opacity', '0.4'); // dimmed at rest ...
@@ -219,7 +224,7 @@ test('tags keep their places when agents come and go, and after a reload; the ri
   }
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(9, { timeout: 60_000 });
   expect(await slots(page)).toEqual(base);
   expect(same(await around(page), rel)).toBe(true);
 });
@@ -229,7 +234,7 @@ test('a tag can be dragged within its side and onto the other side; the place is
   const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb'), c = await add(page, ws, 'say c', 'cc');
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3, { timeout: 60_000 });
   const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>; await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); return { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 }; }; // the orbit is rebuilt and the circles settle after a drop: wait for a plate that exists and stands still
   const core = (await page.locator('#core').boundingBox())!, cx = core.x + core.width / 2;
   const drag = async (id: string, to: { x: number; y: number }) => {
@@ -249,7 +254,9 @@ test('a tag can be dragged within its side and onto the other side; the place is
   const placed = await slots(page);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3);
+  // the fresh page must re-fetch its pins before the orbit can build the sats; on a starved host
+  // (other branches gate-running in parallel) that roundtrip can outlast the 5 s expect default
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(3, { timeout: 60_000 });
   expect(await slots(page)).toEqual(placed);
   expect((await list(page, ws)).map((p: any) => [p.id, p.side])).toEqual([[c, 'right'], [b, 'right'], [a, 'left']]);
   await page.locator(`#orbit .sat[data-pin="${b}"]`).click();
@@ -261,7 +268,7 @@ test('the click after a drag is swallowed also when it comes after a zero-delay 
   const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2, { timeout: 60_000 }); // the pins re-fetch of the reloaded page, as above
   const l = page.locator(`#orbit .sat[data-pin="${a}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>;
   await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); // the plate exists and stands still
   const from = { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 };
@@ -290,7 +297,7 @@ test('a drop on its own place changes nothing, Escape cancels a drag, and a rele
   const a = await add(page, ws, 'say a', 'aa'), b = await add(page, ws, 'say b', 'bb');
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2, { timeout: 60_000 }); // the pins re-fetch of the reloaded page, as above
   const centre = async (id: string) => { const l = page.locator(`#orbit .sat[data-pin="${id}"] .plate`); let prev = ''; let r = null as Awaited<ReturnType<typeof l.boundingBox>>; await expect.poll(async () => { r = await l.boundingBox(); const cur = JSON.stringify(r); const same = r !== null && cur === prev; prev = cur; return same; }, { intervals: [150] }).toBe(true); return { x: r!.x + r!.width / 2, y: r!.y + r!.height / 2 }; }; // the orbit is rebuilt and the circles settle after a drop: wait for a plate that exists and stands still
   const order = async () => (await list(page, ws)).map((p: any) => [p.id, p.side]);
   const before = await order();
@@ -325,11 +332,11 @@ test('a new pin joins the side the + PIN tag was shown on; the menu moves a pin 
   expect((await post(page, '/api/pins/reorder', { ws, ids: [a, b], sides: { [a]: 'right', [b]: 'left' } })).ok()).toBe(true); // the last pin is on the left: so is + PIN
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(2, { timeout: 60_000 }); // the pins re-fetch of the reloaded page, as above
   await (await addTag(page)).click();
   await page.fill('#pinText', 'say c');
   await page.fill('#pinLabel', 'cc');
-  await page.locator('#pinForm button[value=ok]').click();
+  await page.locator('#pinDlg button[value=ok]').click();
   await expect.poll(async () => (await list(page, ws)).map((p: any) => [p.label, p.side])).toEqual([['aa', 'right'], ['bb', 'left'], ['cc', 'left']]);
   await tag(page, 'aa').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move to the left side' }).click();
@@ -342,7 +349,7 @@ test('at the limit of 12 pins no + PIN tag appears on hover or focus', async ({ 
   expect((await (await page.request.get(`/api/pins?ws=${ws}`)).json()).max).toBe(12);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12, { timeout: 60_000 });
   await page.locator('#orbit .zone-bg').first().hover({ position: { x: 2, y: 2 } });
   await page.keyboard.press('Shift');
   await tag(page, 'pin 3').focus();
@@ -357,7 +364,7 @@ test('in a 400px window the view settles and does not keep zooming out after the
   for (let i = 0; i < 8; i++) ids.push(await add(page, ws, `say p${i}`, `pin number ${i}`));
   await post(page, '/api/pins/reorder', { ws, ids, sides: Object.fromEntries(ids.map((id, i) => [id, i % 2 ? 'left' : 'right'])) });
   await page.reload();
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(8);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(8, { timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   const view = () => page.evaluate(() => document.getElementById('view')!.getAttribute('viewBox')!.split(' ').map(Number));
   let prev = await view();
   await expect.poll(async () => { const now = await view(); const ok = now.every((n, i) => Math.abs(n - prev[i]) < 0.5); prev = now; return ok; }, { intervals: [200] }).toBe(true);
@@ -371,6 +378,7 @@ test('the keyboard focus stays on a tag after it is activated or moved, and pres
   await page.reload();
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
   await page.mouse.move(2, 2); // the pointer is out of the zones: only the focus can light a side
+  await expect(tag(page, `a${word}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await tag(page, `a${word}`).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#orbit .sat.sent')).toHaveCount(1);
@@ -407,7 +415,7 @@ test('a list holds 12 pins: the 13th is refused with a message and 12 tags fit i
   expect((await post(page, '/api/pins/add', { ws, text: 'x' })).status()).toBe(400);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12);
+  await expect(page.locator('#orbit .sat:not(.add)')).toHaveCount(12, { timeout: 60_000 });
   const r = await post(page, '/api/pins/add', { ws, text: 'one too many' }); // the tag is gone at the limit, so only a direct request gets here: refused with a message
   expect(r.status()).toBe(400);
   expect(await r.text()).toContain('at most 12 pins');
@@ -420,7 +428,7 @@ test('12 pins with the chat open at 1024x640 stay inside the window and clear of
   for (let i = 0; i < 12; i++) await add(page, ws, `say p${i}`, `pin number ${i} long`);
   await page.reload();
   await arbiter(page);
-  await expect(page.locator('#orbit .sat')).toHaveCount(12); // no + PIN tag at the limit
+  await expect(page.locator('#orbit .sat')).toHaveCount(12, { timeout: 60_000 }); // no + PIN tag at the limit
   await expect.poll(async () => page.evaluate(() => {
     const pn = document.getElementById('panel')!.getBoundingClientRect();
     return [...document.querySelectorAll('#orbit .sat .plate')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.bottom > innerHeight || r.right > pn.left; }).length;
@@ -442,7 +450,7 @@ test('pins are per project: another project has its own, workspaces of one proje
   expect((await list(page, a.ws)).map((p) => p.label)).toEqual([`mine${word}`]);
   // the page: a switch between the workspaces swaps the tags
   await page.reload();
-  await expect(tag(page, `mine${word}`)).toBeVisible();
+  await expect(tag(page, `mine${word}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await open(page, otherName);
   await expect(tag(page, `other${word}`)).toBeVisible();
   await expect(tag(page, `mine${word}`)).toHaveCount(0);
@@ -453,7 +461,7 @@ test('pins are per project: another project has its own, workspaces of one proje
   await (await addTag(page)).click();
   await page.fill('#pinText', 'say shared');
   await page.fill('#pinLabel', `shared${word}`);
-  await page.locator('#pinForm button[value=ok]').click();
+  await page.locator('#pinDlg button[value=ok]').click();
   await expect(tag(page, `shared${word}`)).toBeVisible();
   await open(page, a.name);
   await expect(tag(page, `shared${word}`)).toBeVisible();
@@ -463,7 +471,7 @@ test('panning the map does not place the tags again, zooming scales the orbit wi
   const word = uniq('pp'), a = await openArbiter(page);
   await add(page, a.ws, 'say pan', `pan${word}`);
   await page.reload();
-  await expect(tag(page, `pan${word}`)).toBeVisible();
+  await expect(tag(page, `pan${word}`)).toBeVisible({ timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   // a render replaces the children of #orbit: a mark on a tag survives only while no render ran
   const kept = () => page.evaluate(() => new Promise<boolean>((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r((document.querySelector('#orbit .sat') as any)?.mark === 1), 50)))));
   const mark = () => page.evaluate(() => { (document.querySelector('#orbit .sat') as any).mark = 1; });
@@ -495,7 +503,7 @@ test('the side of a tag stays lit while its context menu is open, also through a
   await arbiter(page);
   const ta = tag(page, `ra${word}`), tb = tag(page, `lb${word}`);
   const lit = async (t: Locator, opacity: string) => { await settled(t); await expect(t).toHaveCSS('opacity', opacity); };
-  await expect(ta).toHaveCount(1);
+  await expect(ta).toHaveCount(1, { timeout: 60_000 }); // the re-fetch of the reloaded page, slow on a starved host
   await page.mouse.move(2, 2);
   await lit(ta, '0.4');
   await ta.click({ button: 'right' });

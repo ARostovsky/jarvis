@@ -72,9 +72,10 @@
   background: var(--selected);
   box-shadow: inset 3px 0 var(--cyan);
 }
-/* the login row opens its pane (Q52 B), so it hovers and points like every other row */
+/* the login row opens its pane (Q52 B), so it hovers and points like every other row; the cyan wash
+   reads over the list's own --raised fill, where the old --raised hover was invisible */
 #connList .cd-row:hover:not(.sel) {
-  background: var(--raised);
+  background: var(--cyan-a08);
 }
 .hdot {
   flex: none;
@@ -120,7 +121,7 @@
 }
 .cd-empty {
   margin: 10px 16px;
-  font-size: 13px;
+  font-size: var(--fs-small);
   color: var(--muted);
 }
 #connDetail .cd-empty { /* the form hints sit flush with the Models heading and ADD MODEL (mockup F10) */
@@ -141,7 +142,7 @@
 }
 #connList .cd-add:disabled {
   /* a form is open: the button waits in its own colours, dimmed, so it does not read broken (Q24 B) */
-  opacity: .55;
+  opacity: var(--op-disabled);
   color: var(--cyan);
   border-color: var(--cyan);
   background: transparent;
@@ -183,19 +184,16 @@
 #connDetail input::placeholder {
   color: var(--placeholder);
 }
-/* the composer draft no longer sets the app's input padding and font: text fields keep the 10 px box
-   padding and the UI font they had (mockup F1); ids and numbers opt back into mono below */
+/* the composer draft no longer sets the app's input font: text fields keep the UI font they had
+   (mockup F1); ids and numbers opt back into mono below. No padding here: the base input box
+   already carries the 10 px side padding every field of this pane either inherits or overrides */
 #connDetail input {
-  padding: 0 10px;
   font-family: var(--font-ui);
 }
 /* the Squads General section pattern (Q24 B) now lives unscoped in dlgkit.css (the shared
-   :is(#connDetail, ...) block), used by Connections, Squads and the two Settings tabs */
-#connDetail .se-f .cf-w140 {
-  flex: none;
-  width: 140px;
-  min-width: 0;
-}
+   :is(#connDetail, ...) block), used by Connections, Squads and the two Settings tabs; the 140 px
+   effort-map inputs ride the shared se-w* width family there too (the old cf-w140 rule was the same
+   effect under a second name) */
 /* Harness is read-only text (Q24 B): no one-choice select */
 #connDetail .cf-ro {
   font: 400 13.5px var(--font-ui);
@@ -350,17 +348,16 @@
   cursor: pointer;
 }
 #connDetail .cf-vis input:checked {
-  background: var(--cyan) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='%2303141c' stroke-width='2.5'/%3E%3C/svg%3E") center / 14px no-repeat;
+  background: var(--cyan) var(--check) center / 14px no-repeat;
   border-color: var(--cyan);
 }
 .cf-mdel {
   flex: none;
   margin: 0;
-  height: 30px;
+  height: var(--icon-box-sm);
   padding: 0;
   padding-top: 1px; /* the x glyph renders 1 px above the button centre; nudge it down */
-  font-size: 16px;
-  line-height: 1;
+  line-height: 1; /* the glyph size rides the global 600 12px button font, one text-cross tier with the row cross */
   color: var(--muted);
   border: var(--rule);
   background: transparent;
@@ -452,14 +449,14 @@
    Like the health popover it is a pure tooltip: pointer-events none, open on hover or keyboard focus. */
 .cf-tip {
   position: absolute;
-  left: 34px; /* under the row's result line, over the rows below it: the header stays readable */
+  left: var(--cf-tip-x); /* under the row's result line, over the rows below it: the header stays readable */
   top: calc(100% + 6px);
   z-index: 6;
   display: none;
   padding: 8px 12px;
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius);
   color: var(--text);
   font-size: 13.5px;
   line-height: 1.5;

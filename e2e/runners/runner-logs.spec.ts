@@ -31,6 +31,10 @@ test('the Jobs tab shows running and finished jobs; Open log opens the log view 
   await expect(detail(page).locator('.rd-h5', { hasText: 'Recent finished' })).toBeVisible();
   await expect(jrRow(page, 'ok-1').locator('.chip')).toHaveText('Running');
   await expect(jrRow(page, 'fail-1').locator('.jr-err')).toHaveText('backend refused the request');
+  // one line per run: the error rides the id line and clips with an ellipsis, the full text in the title
+  await expect(jrRow(page, 'fail-1').locator('.jr-line .jr-err')).toBeVisible();
+  await expect(jrRow(page, 'fail-1').locator('.jr-err')).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(jrRow(page, 'fail-1').locator('.jr-err')).toHaveAttribute('title', 'backend refused the request');
 
   // Open log: the Logs tab shows the log view of the newest run of fail-1
   await jrRow(page, 'fail-1').getByRole('button', { name: 'Open log' }).click();

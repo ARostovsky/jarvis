@@ -58,8 +58,8 @@
 #panel header button {
   cursor: pointer;
   flex: none; /* the buttons never shrink, never hide, never wrap: the name and the metadata give way instead */
-  min-height: 24px; /* one height for the whole row, set by the close button */
-  padding: 0 14px; /* the divider-to-label gap of a cell */
+  min-height: 24px; /* the text buttons keep the 24px tier; the close button's 28px slot sets the row height */
+  padding: 0 var(--pad); /* the divider-to-label gap of a cell */
   border-radius: var(--radius);
 }
 #panel header button:not(#pclose) {
@@ -106,20 +106,21 @@
 #pclose svg,
 #toastClose svg {
   position: static; /* the graph canvas rule fixes every bare svg to the viewport */
-  width: 14px;
-  height: 14px; /* graph.css shrinks every svg while the panel is open: the ids win over its width */
+  width: var(--icon-sm);
+  height: var(--icon-sm); /* graph.css shrinks every svg while the panel is open: the ids win over its width */
   pointer-events: none;
 }
 #panel header #pclose { /* the id alone loses to the header's own padding rule */
-  width: 28px;
-  height: 24px;
+  width: var(--icon-box-lg);
+  height: var(--icon-box-lg);
   padding: 0;
   border-left: 0;
+  margin-left: 7px;
   color: var(--cyan);
 }
-/* the buttons sit flush right as one group: the X box is 7px from the edge and its 14px cross centred in
-   the box, so the cross ink is 14px from the edge like the name's left padding, and the divider-to-cross
-   gap (7px of box) equals the box-to-edge gap */
+/* the buttons sit flush right as one group: the X box is 7px from the edge and its 16px cross centred in
+   the box (the cross ink 13px from the edge, a hair inside the name's 14px left padding), and the
+   divider-to-cross gap (6px of box) equals the box-to-edge gap minus a pixel */
 #panel header {
   cursor: move;
   padding: 8px 7px 8px 14px; /* symmetric top and bottom: the meta line shares the title's row, so no extra room below it is needed */
@@ -227,7 +228,7 @@
   padding: 2px 8px;
   background: var(--bg);
   border: var(--rule);
-  font-size: 11px;
+  font-size: var(--fs-min);
   letter-spacing: .08em;
   opacity: 0;
   user-select: none;
@@ -301,7 +302,7 @@
 }
 #log:not(.hide-ts) [data-ts]::before {
   content: attr(data-ts);
-  font-size: 11px;
+  font-size: var(--fs-min);
   color: var(--label);
   margin-right: 8px;
 }
@@ -317,9 +318,10 @@
   position: absolute;
   top: 52px;
   right: 12px;
-  z-index: 3;
-  background: var(--panel);
+  z-index: 10; /* the menu tier of the gear menu: the dock's column handles also sit at z 3 inside this panel and, winning the DOM order, painted their rest markers over the menu */
+  background: var(--pop-bg); /* opaque like every other popover: the translucent --panel let the panel show through the menu */
   border: 1px solid var(--cyan);
+  border-radius: var(--radius);
   padding: 8px 12px;
   display: none;
   font-size: 14px;
@@ -339,4 +341,9 @@
   flex: none;
   width: auto;
   accent-color: var(--cyan);
+}
+/* the RESET/DEFAULT actions of the view menu: the shared .sbtn frame, this menu's own sizing */
+#viewMenu .sbtn {
+  padding: 4px 10px;
+  margin-top: 6px;
 }

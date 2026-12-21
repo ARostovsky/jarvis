@@ -61,9 +61,11 @@ test('check columns: the values are cells of the item lines, follow the source (
   await expect(cell(line(page, 'chk', 'c1'), STATE)).toHaveText('running');
   await expect(b.locator(`.chc[data-col="${POD}"]`)).toHaveText('Pods'); // visible with no hover or click
   await expect(b.locator(`.chc[data-col="${STATE}"]`)).toHaveText('Cluster');
-  // the cell sits in its own column: left of the Time column, right of the Status column, same x in every row
-  const x = (id: string) => cell(line(page, 'chk', id), POD).evaluate((e) => Math.round(e.getBoundingClientRect().left));
-  expect(await x('c1')).toBe(await x('c2'));
+  // the cell sits in its own column: left of the Time column, right of the Status column, same x in every row. One evaluateAll read, polled: the panel re-renders on a poll and two separate reads can straddle the rebuild (a cell of the row being replaced reads 0)
+  await expect.poll(async () => {
+    const xs = await b.locator(`li.pi [data-ck="${POD}"]`).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+    return xs.length === 3 && xs.every((x) => x > 0) && new Set(xs).size === 1;
+  }, { message: 'the Pods cell keeps one column x in every row' }).toBe(true);
   // the check rows are job rows under the item, not rows of the Jobs panel
   const rows = (await jobRows(page, ws)).filter((r) => r.check === 'k8s');
   expect(rows.map((r) => r.parent).sort()).toEqual(['@pipelines:chk/c1', '@pipelines:chk/c2', '@pipelines:chk/c3']);

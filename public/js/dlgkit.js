@@ -225,10 +225,11 @@ const nextBtn = (model) => {
 // ghost button while there are none; a model may also carry an amber env note that says what a save
 // will do (Q8-A). An empty view (model.empty) keeps a Close-only footer.
 function renderFoot(dlg) {
-  const g = guards.get(dlg), f = footOf(dlg);
+  const g = guards.get(dlg);
   dlg.querySelector(':scope > .dlg-dim')?.remove(); // the guard's overlay goes with the guard bar
+  if (!g) return; // no guard: the dialog keeps the footer it built itself; footOf must not run here, it would append an empty strip to the footer-less dialogs (archived, choice) on every close
+  const f = footOf(dlg);
   f.classList.remove('guard');
-  if (!g) return; // no guard: the dialog keeps the footer it built itself
   const countText = (n) => (n === 1 ? '1 unsaved change' : `${n} unsaved changes`);
   const left = h('div', 'dlg-left'), right = h('div', 'dlg-right');
   if (g.tabs) {

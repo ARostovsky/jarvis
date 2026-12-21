@@ -36,6 +36,7 @@
   position: fixed;
   left: 16px;
   bottom: 16px;
+  z-index: 3; /* above the status strip (z 2): both sit at the same corner, the strip painted over the card's answer buttons */
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -65,7 +66,7 @@
 }
 #dinput[readonly] + button,
 #dinput[readonly] ~ #mic {
-  opacity: .4;
+  opacity: var(--op-disabled); /* the composer's own disabled pair, the same dim level as every disabled control */
   pointer-events: none;
 }
 #mic {
@@ -107,7 +108,7 @@
   border-color: var(--line-strong);
 }
 #recbar.away {
-  color: #aaa;
+  color: var(--away-soft);
   background: transparent;
 }
 #recbar b {
@@ -147,11 +148,11 @@
   box-shadow: 0 0 14px rgba(79, 216, 255, .45);
 }
 #send:hover {
-  background: #9aeaff;
-  box-shadow: 0 0 20px rgba(79, 216, 255, .7);
+  background: var(--send-hover);
+  box-shadow: 0 0 20px var(--cyan-a70);
 }
 #direct #send:active {
-  background: #2fb5dc;
+  background: var(--send-press);
 }
 #dinput:placeholder-shown ~ #send {
   color: var(--cyan);
@@ -171,7 +172,7 @@
   background: var(--cyan-a42);
 }
 #mic.rec:active {
-  background: rgba(255, 77, 77, .25);
+  background: var(--rec-a25);
 }
 #direct button:focus-visible {
   outline: var(--focus);
@@ -221,13 +222,19 @@ button:focus-visible {
 /* framed buttons: .btn is the default frame, .pri the filled primary, .quiet the borderless rest state; toggles show their pressed state */
 .btn {
   height: var(--btn-h);
-  padding: 0 14px;
+  padding: 0 var(--pad);
   border: 1px solid var(--line);
   border-radius: 2px;
   background: var(--selected);
   color: var(--text);
   text-transform: uppercase;
   letter-spacing: .08em;
+}
+a.btn {
+  /* an anchor in .btn clothes must read as the framed button it sits next to: without this the
+     UA link underline and the inherited 400 weight make DOWNLOAD plain text next to COPY */
+  text-decoration: none;
+  font-weight: 600;
 }
 .btn.pri {
   background: var(--cyan);
@@ -239,7 +246,7 @@ button:focus-visible {
 }
 .btn.sm {
   height: var(--btn-h-sm);
-  padding: 0 10px;
+  padding: 0 var(--btn-pad-sm);
   font-size: 11.5px;
 }
 .btn.warn {
@@ -248,17 +255,26 @@ button:focus-visible {
   background: transparent;
 }
 .btn:disabled {
-  opacity: .45;
+  opacity: var(--op-disabled);
   cursor: not-allowed;
 }
 .btn[aria-pressed='true'] {
-  background: rgba(79, 216, 255, .18);
+  background: var(--cyan-a18);
   color: var(--cyan);
   border-color: var(--cyan);
 }
+/* the small framed action buttons of menu strips and list rows (the view menu's RESET/DEFAULT, the
+   archived rows' RESTORE/DELETE): the bare base keeps the transparent fill, the cyan text and the
+   hover, this frame adds the outline; the surface rule sizes the padding */
+.sbtn {
+  border: 1px solid var(--line);
+}
+.sbtn:disabled {
+  opacity: var(--op-disabled); /* the one dim level of every disabled control */
+}
 .ask button {
   border: var(--rule);
-  padding: 6px 14px;
+  padding: 6px var(--pad);
   margin-right: 6px;
 }
 .ask .deny,
@@ -266,10 +282,12 @@ button:focus-visible {
   color: var(--red);
 }
 .ask button:disabled {
-  opacity: .4;
+  opacity: var(--op-disabled);
   cursor: default;
 }
-.q {
+/* scoped to the ask card: a bare .q also matches the pipeline dialog's queued rows
+   (pl-trow q), which never wanted this margin */
+.ask .q {
   margin: 10px 0;
 }
 /* the chip component: colour plus text, one map for every state */
@@ -277,7 +295,7 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 var(--chip-in);
   border: 1px solid transparent;
   border-radius: 2px;
   font: 600 12.5px var(--font-ui);
@@ -308,7 +326,7 @@ button:focus-visible {
 .q .chip {
   border: 1px solid var(--amber);
   color: var(--amber);
-  padding: 0 6px;
+  padding: 0 var(--chip-in-xs);
   margin-right: 6px;
 }
 .q .opts {

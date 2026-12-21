@@ -203,7 +203,7 @@ function updateBlock(p, ui) {
   tog.onclick = fold;
   p.head.replaceChildren(tog, ...(kind.buttons?.(data, status, act, ctx) ?? []));
   cdClean(p.body.parentElement, cid); // a drop line a column drag left behind never survives a redraw
-  p.body.replaceChildren();
+  if (!kind.keepRows) p.body.replaceChildren(); // a keepRows kind keeps its own list across renders and clears the rest itself (Jobs: a poll redraw must not drop a hovered row)
   kind.render(p.body, data, status, act, ctx);
   p.measure = ctx.measure ?? p.body; // a kind may render a detached list to measure against (Jobs under a runner filter)
   p.grip.setAttribute('aria-label', `Resize ${title}`);
@@ -214,7 +214,7 @@ function updateBlock(p, ui) {
     const cs = cols, def = colsTouched(cid) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.measure, c)).map((c) => c.key);
     if (def.join() !== [...(colsDef.get(cid) ?? [])].join()) { colsDef.set(cid, new Set(def)); ctx.rerender(); } // shortcut: one redraw; the cells stay in the DOM when hidden, so the second pass finds the same set
   }
-  p.body.scrollTop = top;
+  if (!fk) p._top = top; // the scroll comes back from renderPanels, after kind.after has given the fresh content its final height: a restore here would clamp against the still-short content (the More buttons of cut text tiles land only once the tree is attached) and drop the view
   if (fk) [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk)?.focus();
   if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another runner source tab: the popover shows the old one
   pipelinesTick(); // an open Pipelines dialog follows the panel data
@@ -232,7 +232,7 @@ export function renderPanels() {
   [...box.children].filter((c) => !vis.some((p) => p.el === c)).forEach((c) => c.remove());
   vis.forEach((p, i) => { if (box.children[i] !== p.el) box.insertBefore(p.el, box.children[i] ?? null); });
   fitZones(); // after placement: a section created this pass has its real height, or it would count as 0
-  for (const p of vis) if (p.after) { p.after = false; kindOf(p).after?.(p); fitSum(p); } // the tree is attached: measurements see real sizes
+  for (const p of vis) if (p.after) { p.after = false; kindOf(p).after?.(p); fitSum(p); if (p._top != null) { p.body.scrollTop = p._top; p._top = null; } } // the tree is attached: measurements see real sizes, and the saved scroll returns against the final content height
 }
 let panelTimer = 0; // replay delivers many events at once: render after the burst
 export const schedulePanels = () => { if (!panelTimer) panelTimer = setTimeout(() => { panelTimer = 0; renderPanels(); }, 0); };
