@@ -58,7 +58,7 @@ export async function refreshTabs() {
   $('emptyArchive').hidden = !archived.length;
   archivedCount = archived.length;
   const pend = pendingProps().length;
-  $('gear').title = pend ? `Settings, ${pend} runner${pend === 1 ? '' : 's'} waiting for approval` : 'Settings';
+  $('gear').title = pend ? `Settings, ${pend} proposal${pend === 1 ? '' : 's'} waiting for approval` : 'Settings';
   $('gear').classList.toggle('pending', !!pend);
   // Rebuilding every poll would swallow a click whose mousedown and mouseup straddle the rebuild.
   const metricsOff = (w) => panelHidden(METRICS_PANEL, loadJson(panelUiKey(w.id))); // its tab badge shows only while the panel does (the Metrics switch of the open workspace, the one config the client holds)

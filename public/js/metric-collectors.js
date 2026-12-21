@@ -232,13 +232,17 @@ function collListRow(p, w) {
   row.querySelector('.md-top')?.prepend(h('span', 'md-dot')); // the amber dot of an edited row (Q10); .chg shows it
   return row;
 }
-// A proposal (a card above the chat) that is not installed yet: its own row, approved in the detail pane.
+// A proposal's row key carries its hash: an update of an installed collector sits next to the installed
+// row instead of colliding with it (the name alone is the installed row's key).
+const propKey = (e) => `${e.name}:${e.hash ?? ''}`;
+// A proposal (a card above the chat): its own row, approved in the detail pane. An update of an already
+// approved collector shows too, next to the installed row.
 function collPropRow(e) {
   const row = mdRow({
-    key: e.name, name: e.manifest?.label ?? e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '',
+    key: propKey(e), name: e.manifest?.label ?? e.name, chips: [chip('not-approved')], sub: e.manifest?.description ?? '',
     subTitle: e.manifest?.label ? `${e.name}\n${e.manifest.description ?? ''}` : (e.manifest?.description ?? ''),
     failText: 'Approve it first, then it can be enabled',
-    selected: collSel === e.name, onSelect: () => { collSel = e.name; buildCollectors(); },
+    selected: collSel === propKey(e), onSelect: () => { collSel = propKey(e); buildCollectors(); },
   });
   if (collFor) row.dataset.down = '1'; // a proposal is never approved, so it does not run here (C9)
   else row.dataset.na = '1'; // C13: in the global scope it groups apart from Running, like every not approved row
@@ -388,7 +392,7 @@ const approveBtn = (name, hash) => {
 function collDetail(w) {
   const d = h('div', 'md-detail');
   const p = collList.find((x) => x.name === collSel);
-  const e = p ? undefined : collProps.find((x) => x.name === collSel);
+  const e = p ? collProps.find((x) => x.name === collSel && x.hash !== p.hash) : collProps.find((x) => propKey(x) === collSel);
   if (e) { d.append(collHead(e.manifest?.label ?? e.name, e.name, stripNever(), chip('not-approved')), ...proposalDetail(e)); return d; }
   if (!p) return d;
   d.append(collHead(p.label ?? p.name, p.name, collStrip(p), chip(p.status), ...(p.fail ? [chip('failed')] : [])));
@@ -583,11 +587,12 @@ const fmtJson = (f) => {
   if (f.binary || typeof f.text !== 'string') return f;
   try { return { ...f, text: JSON.stringify(JSON.parse(f.text), null, 2) }; } catch { return f; }
 };
-function filesHost(p, { warn = '', pick = null, empty = 'No files.', dim = false, fmt = false } = {}) {
+function filesHost(p, { warn = '', pick = null, omit = null, empty = 'No files.', dim = false, fmt = false } = {}) {
   const body = h('div', 'coll-body code-host');
   const files = filesCache.get(selKey(p));
   if (!files) { body.append(h('div', 'code code-empty', 'Loading files…')); loadFiles(p.name, p.hash); return body; }
-  const list = pick ? files.filter((f) => f.path?.split('/').pop() === pick) : files;
+  const base = f => f.path?.split('/').pop();
+  const list = pick ? files.filter((f) => base(f) === pick) : omit ? files.filter((f) => base(f) !== omit) : files;
   // the viewer chrome of Q4: the Wrap toggle (default on), the green viewed dots of the opened files,
   // and the open tab kept across the rebuilds; a file turning seen refreshes the Approve state in place.
   body.append(list.length ? codeView(fmt ? list.map(fmtJson) : list, {
@@ -598,7 +603,7 @@ function filesHost(p, { warn = '', pick = null, empty = 'No files.', dim = false
   return body;
 }
 // The Code tab: the viewer with the file switcher inside the Code view (Q1).
-const codeTab = (p) => filesHost(p);
+const codeTab = (p) => filesHost(p, { omit: 'manifest.json', empty: 'No code files.' }); // the manifest has its own tab
 // The Manifests tab: the read-only formatted manifest.json, its keys dimmed, in the viewer chrome of Code (Q1).
 const manifestsTab = (p) => filesHost(p, { pick: 'manifest.json', empty: 'No manifest.json.', dim: true, fmt: true });
 // The compact facts line of the review pane (Q1): poll, timeout and the command on one muted line.
@@ -792,7 +797,7 @@ function proposalDetail(e) {
   reason.oninput = () => collReason.set(e.name, reason.value);
   const rj = h('button', 'btn quiet', 'Reject');
   rj.type = 'button';
-  rj.onclick = async () => { if (await post('/api/metric-collectors/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { collProps = collProps.filter((x) => x.name !== e.name); collEdits.delete(e.name); collReason.delete(e.name); buildCollectors(); } };
+  rj.onclick = async () => { if (await post('/api/metric-collectors/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { collProps = collProps.filter((x) => propKey(x) !== propKey(e)); collEdits.delete(e.name); collReason.delete(e.name); buildCollectors(); } };
   return [
     ...(e.manifest?.description ? [h('p', 'rd-desc', e.manifest.description)] : []),
     factsLine(e.manifest ?? {}),
@@ -800,6 +805,43 @@ function proposalDetail(e) {
     h('div', 'rd-acts', reason, rj, approveBtn(e.name, e.hash)),
   ];
 }
+// ---- the approval card of a fresh proposal, above the chat, mirrored on showProposal of runners.js ----
+// The files load first: Approve stays off until they are on screen.
+async function collCardFiles(name, hash, view) {
+  try {
+    const r = await fetch(`/api/metric-collectors/files?name=${encodeURIComponent(name)}&hash=${encodeURIComponent(hash ?? '')}`);
+    if (!r.ok) { view.textContent = `files failed: ${(await r.text()) || r.status}`; view.hidden = false; return false; }
+    const list = await r.json(), arr = Array.isArray(list) ? list : [];
+    view.textContent = arr.map((x) => `── ${x.path ?? x.name}${x.truncated ? ' (cut)' : ''}\n${x.binary ? '(binary file, not shown)' : x.text ?? x.content ?? ''}`).join('\n\n');
+    view.hidden = false; return arr.length > 0;
+  } catch { view.textContent = 'files failed'; view.hidden = false; return false; }
+}
+export function showCollProposal(e) {
+  document.querySelector(`[data-metric-collector="${CSS.escape(e.name)}"]`)?.remove();
+  const m = e.manifest ?? {}, card = h('div', 'ask runner-source');
+  card.dataset.metricCollector = e.name; card.dataset.hash = e.hash ?? '';
+  const files = (Array.isArray(e.files) ? e.files : []).map((f) => (typeof f === 'string' ? { path: f } : f));
+  const view = h('pre'); view.textContent = 'Loading files…';
+  const reason = Object.assign(document.createElement('input'), { placeholder: 'Reason (optional)' });
+  const decide = (ok) => post(ok ? '/api/metric-collectors/approve' : '/api/metric-collectors/reject', { name: e.name, hash: e.hash, ...(ok ? {} : { reason: reason.value.trim() || undefined }) });
+  const approve = h('button', '', 'Approve'), reject = h('button', 'deny', 'Reject');
+  const click = async (ok) => { approve.disabled = reject.disabled = true; if (!(await decide(ok))) approve.disabled = reject.disabled = false; }; // one decision per card: a second click would race the first
+  approve.onclick = () => click(true); reject.onclick = () => click(false);
+  approve.disabled = true; // the files must be on screen before Approve works
+  collCardFiles(e.name, e.hash, view).then((ok) => { approve.disabled = !ok; });
+  card.append(...[
+    h('div', '', `New metric collector: ${m.label || e.name}`), m.description && h('small', '', m.description), e.note && h('small', '', e.note),
+    ...(e.warnings ?? []).map((w) => h('div', 'warn', String(w))),
+    h('div', 'warn', `Runs${m.pollS ? ` every ${m.pollS} s` : ' on a timer'} with your rights, outside any sandbox.`),
+    m.command && h('div', 'warn', `Runs ${[].concat(m.command ?? [], m.args ?? []).join(' ')}`),
+    h('pre', '', JSON.stringify(m, null, 2)),
+    e.hash && h('small', 'hash', `Folder hash ${String(e.hash).slice(0, 12)}`),
+    h('small', '', files.length ? `Files: ${files.map((f) => f.path ?? f.name).join(', ')}` : 'Files'), view,
+    e.report && h('pre', '', typeof e.report === 'string' ? e.report : JSON.stringify(e.report, null, 2)),
+    reason, approve, reject].filter(Boolean));
+  $('asks').append(card);
+}
+
 // One Approve click: the note says it worked, the panel counts refresh at once, a 409 (the files changed since) reloads the files.
 async function approveCollector(name, hash) {
   const r = await postJson('/api/metric-collectors/approve', { name, hash }).catch((e) => e);
@@ -837,7 +879,7 @@ async function loadFiles(name, hash) {
 // Three numbered steps, the prompt as a copyable chip, the sources folder as the footnote. The footer
 // stays Close-only (guardDlg's model.empty), so there is no Save on an empty dialog.
 // The one prompt string the empty-state chip and the "New collector" foot button copy (Q51).
-const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the disk usage of this machine';
+const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll';
 function collEmptyBox() {
   const copy = (text, label) => {
     const b = h('button', 'btn sm quiet', 'Copy');
@@ -921,7 +963,9 @@ function renderCollFoot() { collHost?.querySelector('.coll-foot')?.replaceWith(c
 function sigOf() {
   const w = collFor;
   const sel = collList.find((p) => p.name === collSel);
-  const selHash = sel?.hash ?? collProps.find((x) => x.name === collSel)?.hash ?? '';
+  const selProp = collProps.find((x) => (sel ? x.name === collSel && x.hash !== sel.hash : propKey(x) === collSel)); // what the pane may show instead of the installed entry: a pending update
+  const shown = selProp ?? sel;
+  const selHash = shown?.hash ?? '';
   const live = w ? sel?.live : collLiveList.get(collSel ?? '');
   const hm = sel ? headline(sel) : null;
   const strip = [live?.state ?? null, live?.at ?? null, live?.err ?? null, hm?.id ?? null, hm?.value ?? null,
@@ -932,7 +976,7 @@ function sigOf() {
     collProps.map((e) => [e.name, e.hash]),
     w ? wsMetricCollectors.get(w.id) ?? null : null,
     collSel, collTab,
-    filesCache.has(`${collSel}:${selHash}`),
+    filesCache.has(`${shown?.name ?? collSel}:${selHash}`),
     metricsCache.get(collSel ?? '')?.at ?? 0, // the arrival (and the 30 s refresh) of a metrics fetch rebuilds the view, not just the first one
     strip, // the strip's inputs: a new live block, headline or history rebuilds the head
   ]);
@@ -944,7 +988,7 @@ function buildCollectors() {
   $('collectorTitle').textContent = 'Metric collectors';
   $('collectorSub').textContent = w ? `Workspace ${w.name}` : 'All workspaces';
   const list = collList.filter((p) => p.name);
-  const props = collProps.filter((e) => e?.name && !list.some((p) => p.name === e.name && p.status === 'approved'));
+  const props = collProps.filter((e) => e?.name); // a same-name update of an approved collector shows next to its installed row
   const empty = !list.length && !props.length;
   if (empty !== collEmptyFoot && $('collectors').open) { collEmptyFoot = empty; refreshFoot(); } // Close-only while empty, Cancel/Save once there is something
   if (empty) { collHost.replaceChildren(collEmptyBox()); drawnCollSel = null; drawnCollTab = null; collSig = sigOf(); return; }
@@ -1007,6 +1051,10 @@ $('collectors').addEventListener('close', () => { metricsCache.clear(); histCach
 $('wsSetup').addEventListener('close', () => { collNewCopied = false; clearTimeout(collNewTimer); });
 
 // ---- the collector list: fetched from /api/metric-collectors, with the workspace's failures while its dialog is open ----
+let collSoonTimer = 0;
+// Debounced reload for the websocket events: a replay fires one metric_collector_proposed per historical
+// proposal, so one fetch serves them all (the runner sources debounce the same way).
+export const metricCollectorsSoon = () => { if (!collSoonTimer) collSoonTimer = setTimeout(() => { collSoonTimer = 0; loadMetricCollectors(); }, Math.max(0, 2000 - (Date.now() - collAt))); };
 export async function loadMetricCollectors() {
   collAt = Date.now();
   const openWs = viewOpen() && collFor ? collFor.id : null;

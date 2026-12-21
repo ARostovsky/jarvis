@@ -9,6 +9,12 @@ import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeM
 test.afterEach(({ page }) => metricsCleanup(page));
 
 const row = (page: Page, name: string) => page.locator(`#collectors .md-list .md-row[data-name="${name}"]`);
+// A proposal row keys on name and hash, so an update proposal can sit next to the installed row of the same name.
+const propRow = async (page: Page, name: string) => {
+  const p = (await (await page.request.get('/api/metric-collectors')).json()).proposals.find((x: any) => x.name === name);
+  return page.locator(`#collectors .md-list .md-row[data-name="${name}:${p?.hash}"]`);
+};
+const propRows = (page: Page, name: string) => page.locator(`#collectors .md-list .md-row[data-name^="${name}:"]`);
 const cap = (page: Page, text: string) => page.locator('#collectors .md-list .md-cap', { hasText: text });
 const detail = (page: Page) => page.locator('#collectors .md-detail');
 const info = async (page: Page, name: string) => (await (await page.request.get('/api/metric-collectors')).json()).metricCollectors.find((p: any) => p.name === name);
@@ -105,6 +111,10 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible();
   await expect(detail(page).locator('.code .code-key', { hasText: '"pollS"' })).toBeVisible();
   await expect(detail(page).getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  // the Code tab lists only the code files: the manifest has its own tab, it must not appear twice
+  await detail(page).getByRole('tab', { name: 'Code' }).click();
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toHaveCount(0);
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'fake.ts' })).toBeVisible();
 });
 
 test('the code viewer: the wrap toggle, the green viewed dots, the amber totals notice of a truncated file', async ({ page }) => {
@@ -151,8 +161,12 @@ test('a proposal shows in the dialog, Approve installs it and the arbiter is tol
   const draft = fakeMetricCollector({}, tmp('drafts'));
   await open(page, name);
   await callTool(page, ws, 'propose_metric_collector', { name: draft.name, dir: draft.dir, report: 'metric-collector-check OK' });
+  const card = page.locator(`#asks [data-metric-collector="${draft.name}"]`);
+  await expect(card).toBeVisible(); // the proposal shows an approval card above the chat
+  await expect(card.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Reject' })).toBeVisible();
   await openGlobal(page);
-  const r = row(page, draft.name);
+  const r = await propRow(page, draft.name);
   await expect(r.locator('.chip')).toHaveText('Not approved');
   await r.click();
   const ap = detail(page).getByRole('button', { name: 'Approve' });
@@ -162,6 +176,7 @@ test('a proposal shows in the dialog, Approve installs it and the arbiter is tol
   await expect(ap).toBeEnabled();
   await ap.click();
   await expect(page.locator('#note')).toHaveText(`Approved ${draft.name}`);
+  await expect(card).toHaveCount(0); // the decision removes the card
   await expect.poll(async () => (await info(page, draft.name))?.status).toBe('approved');
   await expect.poll(() => decided(ws, `[metric collectors] The user approved metric collector ${draft.name}`)).toBe(true);
   await expect(row(page, draft.name).locator('.chip')).toHaveCount(0); // Q6: approval removes the chip
@@ -174,7 +189,7 @@ test('Reject sends the reason to the arbiter and installs nothing', async ({ pag
   await open(page, name);
   await callTool(page, ws, 'propose_metric_collector', { name: draft.name, dir: draft.dir, report: 'ok' });
   await openGlobal(page);
-  const r = row(page, draft.name);
+  const r = await propRow(page, draft.name);
   await expect(r.locator('.chip')).toHaveText('Not approved');
   await r.click();
   const reason = detail(page).getByPlaceholder('Reason (optional)');
@@ -185,9 +200,36 @@ test('Reject sends the reason to the arbiter and installs nothing', async ({ pag
   await expect(reason).toHaveCSS('font-family', 'Rajdhani, sans-serif');
   await reason.fill('polls too often');
   await detail(page).getByRole('button', { name: 'Reject' }).click();
-  await expect(row(page, draft.name)).toHaveCount(0); // the proposal is gone from the list
+  await expect(propRows(page, draft.name)).toHaveCount(0); // the proposal is gone from the list
   await expect.poll(() => decided(ws, `rejected metric collector ${draft.name}`) && decided(ws, 'polls too often')).toBe(true);
   expect(await info(page, draft.name)).toBeUndefined();
+});
+
+test('an update proposal of an approved collector shows next to the installed row and approves', async ({ page }) => {
+  const name = uniq('upd');
+  const ws = await createWs(page, name, { notes: tmp('notes') });
+  const inst = fakeMetricCollector(); // straight into the sources folder, approved without a proposal
+  await inst.approve(page);
+  const upd = fakeMetricCollector({}, tmp('drafts'), inst.name); // same name, different files: an update proposal
+  await open(page, name);
+  await callTool(page, ws, 'propose_metric_collector', { name: upd.name, dir: upd.dir, report: 'update' });
+  await openGlobal(page);
+  await expect(row(page, inst.name).locator('.chip')).toHaveCount(0); // the approved row keeps its place
+  const r = await propRow(page, upd.name);
+  await expect(r.locator('.chip')).toHaveText('Not approved'); // the update proposal shows next to it
+  await r.click();
+  const ap = detail(page).getByRole('button', { name: 'Approve' });
+  await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible(); // the files must be on screen before Approve works
+  await expect(ap).toBeDisabled();
+  await detail(page).locator('.code-tab[aria-selected="false"]').first().click();
+  await expect(ap).toBeEnabled();
+  const p = (await (await page.request.get('/api/metric-collectors')).json()).proposals.find((x: any) => x.name === upd.name);
+  await ap.click();
+  await expect(page.locator('#note')).toHaveText(`Approved ${upd.name}`);
+  await expect.poll(async () => (await info(page, upd.name))?.approvedHash).toBe(p?.hash); // the update replaced the approved files
+  await expect(propRows(page, upd.name)).toHaveCount(0); // the proposal row is gone, the installed row stays
+  await expect(row(page, inst.name).locator('.chip')).toHaveCount(0);
+  await expect.poll(() => decided(ws, `[metric collectors] The user approved metric collector ${upd.name}`)).toBe(true);
 });
 
 test('workspace scope: the Enabled switch, the Not running here sublist and the save', async ({ page }) => {
@@ -669,7 +711,7 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   await expect(steps.nth(0)).toContainText('Ask Jarvis in the chat');
   await expect(steps.nth(1)).toContainText('Jarvis writes the collector files');
   await expect(steps.nth(2)).toContainText('Review the code here and approve');
-  await expect(box.locator('.es-chip')).toContainText('Create a metric collector for the disk usage of this machine');
+  await expect(box.locator('.es-chip')).toContainText('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await expect(box.locator('.es-path-t')).toHaveText(COLLECTOR_SOURCES_DIR);
   // the empty state keeps a Close-only footer: no Cancel, no Save (Q10)
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Close' })).toBeVisible();
@@ -677,7 +719,7 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toHaveCount(0);
   // the prompt chip and the folder footnote each carry a Copy button that copies their text
   await box.getByRole('button', { name: 'Copy the prompt' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await box.getByRole('button', { name: 'Copy the folder path' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COLLECTOR_SOURCES_DIR);
 });
@@ -697,7 +739,7 @@ test('the New collector foot under the list: one click copies the prompt, inline
     return r && f ? f.y - r.y : NaN;
   }).toBeGreaterThan(0);
   await btn.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await expect(foot).toContainText('Copied - paste it to the arbiter'); // inline, no toast
   await expect(foot.locator('.coll-copied b')).toHaveText('Copied'); // the ok-green word
   await expect(btn).toHaveCount(0); // the row swapped to the confirmation

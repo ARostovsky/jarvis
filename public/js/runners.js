@@ -8,7 +8,7 @@ import { note, toast } from './util/toast.js';
 import { fmtAge, fmtFull, fmtMoment, fmtStamp } from './util/time.js';
 
 // ---- runner sources: approval card, Runners dialog (master-detail, global and workspace scope) ----
-export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source]')].map((c) => c.dataset.runnerSource);
+export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source], #asks [data-metric-collector]')].map((c) => c.dataset.runnerSource ?? c.dataset.metricCollector);
 // Fetch a runner source's files into a <pre>; resolves true once shown. Approving stays off until then.
 async function loadRunnerSourceFiles(name, hash, view) {
   try {
