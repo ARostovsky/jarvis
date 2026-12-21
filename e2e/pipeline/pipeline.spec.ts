@@ -293,6 +293,8 @@ test.describe('restart', () => {
     expect(await call('pipeline_status', { pid: 'retry' })).toMatch(/\| i1 \| a \| 1\/2 \| running/); // still attempt 1 of 2
     expect(await call('pipeline_advance', { pipeline: 'retry', item: 'i1', retry: true, agent: old })).toContain('not bound'); // the old agent is gone
     expect(notes()).toHaveLength(1);
+    // the pipeline note covers the cut step agent, so the generic restart-cut note (resume with send_to_agent) must not appear on top of it
+    expect(log().filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'system' && /interrupted by the server restart/.test(e.text ?? ''))).toHaveLength(0);
   });
 
   test('two workspaces run the same spec name with separate counters, also after a restart', async ({ page }) => {

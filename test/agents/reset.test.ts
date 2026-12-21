@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed } from '../../src/agents/reset.ts';
+import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed, restartCutNote } from '../../src/agents/reset.ts';
 
 test('bounds: percents of the model entry window, defaults 50 and 75', () => {
   assert.deepEqual(resetBounds({ contextWindow: 200_000 }, undefined), { soft: 100_000, hard: 150_000 });
@@ -99,4 +99,17 @@ test('seed names each pipeline that still works, with its counts and the tools t
   assert.ok(seed.indexOf('Pipeline demo (running): 4 of all done') > 0 && seed.indexOf('Pipeline demo') < seed.indexOf('Agents:'));
   assert.match(seed, /pipeline_status\("demo"\)[^]*need pipeline_advance/);
   assert.ok(!resetSeed({ workspace: 'W', agents: [], last: 'L', unhandled: [], handled: [] }).includes('Pipeline '));
+});
+
+test('restart cut note: one note listing uncovered agents, none for covered, empty or logist-only cuts', () => {
+  const covered = new Set(['p-1']);
+  const logist = (id: string) => id.startsWith('log-');
+  // pipeline-covered agents are left out, the rest are one note
+  const note = restartCutNote(['p-1', 'c-1', 'c-2', 'arbiter', 'log-1'], covered, logist);
+  assert.match(note!, /^\[restart\] Agents c-1, c-2 were interrupted by the server restart: no report will come from them on its own\. Resume each with send_to_agent if its work matters, or stop it with stop_agent if it does not\.$/);
+  // nothing cut, only pipeline-covered cuts, only the arbiter or only logists: no note
+  assert.equal(restartCutNote([], covered, logist), undefined);
+  assert.equal(restartCutNote(['p-1'], covered, logist), undefined);
+  assert.equal(restartCutNote(['arbiter'], covered, logist), undefined);
+  assert.equal(restartCutNote(['log-1'], covered, logist), undefined);
 });

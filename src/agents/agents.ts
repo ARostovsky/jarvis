@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { DATA_DIR, isServed, fallbackRoots, shareBase, unshareBase } from '../server/local-file.ts';
-import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed, type ResetPhase } from './reset.ts';
+import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed, restartCutNote, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome } from '../server/health.ts';
 import { slugOf, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
@@ -1361,6 +1361,27 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
   const stopAll = () => [...agents.values()].filter((a) => working(a) || sessions.has(a.id)).forEach((a) => stopAgent(a.id));
 
+  // Soft restart (POST /api/restart in server.ts): let the running turns end within the grace, then cut what is left
+  // the way stopAgent does, interrupt and not abort, so every cut turn still logs a result with its cost. The agent
+  // stays 'running' in the log: the new server's replay marks it idle, like after any restart. Agents waiting on an
+  // ask are left as they are: an ask is transient and dies with the process anyway.
+  async function cutTurns(graceMs: number) {
+    const live = () => [...agents.values()].filter((a) => a.status === 'running' && !held.has(a.id));
+    const until = Date.now() + graceMs;
+    while (live().length && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    for (const a of live()) {
+      const s = sessions.get(a.id);
+      if (!s) continue; // no live session: nothing to interrupt, the process exit cuts it
+      if (gating.has(a.id) || turnEnding.get(a.id) === s) continue; // its turn is over (end-of-turn git work, conflict gate): it ends on its own, as in stopAgent
+      if (s.interrupting && s.timer) continue;
+      s.interrupting = true;
+      s.q.interrupt().catch(() => {});
+      s.timer = setTimeout(() => kill(a.id, s), 5000).unref(); // no result in time: abort, as in stopAgent
+    }
+    const cutUntil = Date.now() + 5000;
+    while ([...sessions.values()].some((s) => s.interrupting) && Date.now() < cutUntil) await new Promise((r) => setTimeout(r, 50));
+  }
+
   // Keyed by the workspace id, which is what commitNotesAsync is called with, not by the agent id.
   const notesMessage = (message: string) => void notesMessages.set(meta.id, oneLine(message));
 
@@ -1825,8 +1846,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
   const openItemTexts = () => { openItems?.refresh(); return ((panelsLast.get(OPEN_ITEMS_PANEL_ID)?.data as { items?: { kind: string; text: string }[] } | undefined)?.items ?? []).filter((i) => i.kind !== 'done').map((i) => i.text); };
   syncOpenItems();
-  const interruptedSteps = pipelines.restartNotes((id) => restartCut.has(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
+  const restartCovered = new Set<string>(); // agents the pipeline restart notes below already tell the arbiter of
+  const interruptedSteps = pipelines.restartNotes((id) => restartCut.has(id) && !!restartCovered.add(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
   if (interruptedSteps.length) setImmediate(() => interruptedSteps.forEach(systemNote)); // after the workspace is registered, one note per item
+  const cutNote = restartCutNote(restartCut, restartCovered, (id) => !!agents.get(id)?.logist);
+  if (cutNote) setImmediate(() => systemNote(cutNote)); // one note for cut agents no pipeline note covers: without it their arbiter would wait for a report that never comes
   if (resetUnseeded && agents.get(ARBITER)) setImmediate(() => { // after the workspace is registered
     resetUnseeded = false;
     resetBorn = true; // the floor guard applies to the resent session too
@@ -1882,6 +1906,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     resetArbiterNow,
     deleteAgent,
     stopAll,
+    cutTurns,
     restartSessions,
     configure,
     postNote,

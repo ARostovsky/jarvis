@@ -35,6 +35,16 @@ export function atResult(phase: ResetPhase, ctx: number, bounds: { soft: number;
   return over ? { phase: 'saving', act: hasNotes ? 'ask' : 'reset' } : { phase };
 }
 
+// The boot note for agents cut mid-turn by a restart that no pipeline restart note covers (pipelines.restartNotes
+// already tells the arbiter of those): from such an agent no report ever comes, so the arbiter must hear of it once,
+// as one note, or it waits for a report forever. The arbiter itself is left out (its own cut turn simply continues
+// with the next message), and so are logists (their next send respawns a fresh session by design, nothing to resume).
+export function restartCutNote(cut: Iterable<string>, covered: ReadonlySet<string>, logist: (id: string) => boolean): string | undefined {
+  const ids = [...cut].filter((id) => id !== 'arbiter' && !covered.has(id) && !logist(id));
+  if (!ids.length) return undefined;
+  return `[restart] Agents ${ids.join(', ')} were interrupted by the server restart: no report will come from them on its own. Resume each with send_to_agent if its work matters, or stop it with stop_agent if it does not.`;
+}
+
 export type SeedFacts = {
   workspace: string;
   project?: string;

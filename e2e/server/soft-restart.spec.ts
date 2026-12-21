@@ -1,0 +1,165 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { join } from 'node:path';
+import { PORT as MAIN_PORT } from '../../playwright.config.ts';
+import { test, expect, open, uniq, tmp } from '../helpers.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
+
+// The soft restart handoff needs a server of its own: the shared one must keep running for the other specs.
+const PORT = MAIN_PORT + 1242;
+const URL = `http://127.0.0.1:${PORT}`;
+const FAKE_SDK = join(import.meta.dirname, '..', 'fake-sdk.ts');
+const post = (path: string, data: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(data) });
+const pidFile = (data: string) => join(data, 'jarvis', 'server.pid');
+const pidOf = (data: string) => { try { return Number(readFileSync(pidFile(data), 'utf8')); } catch { return 0; } };
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const list = async () => (await (await fetch(`${URL}/api/workspaces`)).json()).workspaces[0];
+const running = () => list().then((w: any) => w.running);
+
+let server: ChildProcess | undefined;
+let dataDir: string | undefined;
+async function boot(data: string, extra: Record<string, string> = {}) {
+  dataDir = data;
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, ...extra }, stdio: 'ignore' });
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  return pidOf(data); // the server writes its own pid at listen
+}
+test.afterEach(async () => {
+  // Kill everything this test left serving: the spawned server, a handoff child, a CLI-started one (pidfile).
+  const pids = new Set<number>();
+  if (server && server.exitCode === null && server.pid) pids.add(server.pid);
+  if (dataDir) { const p = pidOf(dataDir); if (p) pids.add(p); }
+  for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+  server = undefined;
+  if (pids.size) await expect.poll(() => [...pids].every((p) => !alive(p)), { timeout: 10_000 }).toBe(true);
+});
+
+// The afterEach kills this spec's own servers while a page may still be open on them.
+test.use({ baseURL: URL, cutStream: true });
+const send = async (page: import('@playwright/test').Page, text: string) => {
+  await page.fill('#dinput', text);
+  await page.locator('#dinput').press('Enter');
+};
+const line = (page: import('@playwright/test').Page, text: string) => page.locator('#log div:not(.user)').filter({ hasText: new RegExp(`^${text}$`) });
+const arbiterSession = (data: string, id: string) =>
+  readFileSync(join(data, 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e: any) => e.type === 'session' && e.agentId === 'arbiter')?.sessionId;
+
+// A new workspace's arbiter first runs its seed turn; wait it out before the real one.
+async function quietWorkspace(name: string) {
+  const r = await post('/api/workspaces', { name });
+  expect(r.status).toBe(200);
+  return (await r.json()).id as string;
+}
+
+test('soft restart: the pid changes, the port never fails and the finished turn keeps its cost and session', async ({ page }) => {
+  const data = tmp('softrestart');
+  writeServerConfigs(data);
+  const old = await boot(data, { JARVIS_RESTART_GRACE_S: '10' });
+  expect(alive(old)).toBe(true);
+  const name = uniq('soft');
+  const id = await quietWorkspace(name);
+  await expect.poll(running, { timeout: 10_000 }).toBe(0);
+  await post('/api/say', { ws: id, text: 'cost 0.42\nsay during restart\nsleep 2500' });
+  await expect.poll(running, { timeout: 10_000 }).toBe(1);
+
+  // A tight request loop across the handoff: every request on the port must succeed. A fresh connection each time
+  // (Node's global agent keeps them alive), like a browser tab that reconnects, not one pooled socket.
+  const noKeep = new http.Agent({ keepAlive: false });
+  const failures: string[] = [];
+  let done = false;
+  const loop = (async () => {
+    while (!done) {
+      try {
+        const res = await new Promise<http.IncomingMessage>((ok, fail) => {
+          const q = http.get({ host: '127.0.0.1', port: PORT, path: '/api/workspaces', agent: noKeep }, ok);
+          q.on('error', fail);
+        });
+        if (res.statusCode !== 200) failures.push(`status ${res.statusCode}`);
+        res.resume();
+      } catch (e) { failures.push((e as Error).message); }
+    }
+  })();
+
+  const r = await post('/api/restart', {});
+  expect(r.status).toBe(200);
+  expect(await r.json()).toEqual({ restarting: true });
+  // A second restart during the handoff is an idempotent no-op, never a stop + start: the route answers 200 too.
+  const again = await post('/api/restart', {});
+  expect(again.status).toBe(200);
+  expect(await again.json()).toEqual({ restarting: true });
+  // The pidfile flips to the new, living pid while the old process is gone.
+  await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
+  done = true;
+  await loop;
+  expect(failures).toEqual([]);
+
+  // The turn finished inside the grace; its cost is in the replayed log and the agent is idle.
+  await expect.poll(running, { timeout: 10_000 }).toBe(0);
+  expect((await list()).costUsd).toBe(0.42);
+  const sessionId = arbiterSession(data, id);
+  expect(sessionId).toBeTruthy();
+
+  await open(page, name);
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+  await expect(line(page, 'during restart')).toBeVisible(); // the transcript survived
+  await send(page, 'option resume');
+  await expect(line(page, `resume="${sessionId}"`)).toBeVisible(); // the session resumes by id
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+});
+
+test('a turn still running when the grace runs out is interrupted, keeps its cost and resumes by session id', async ({ page }) => {
+  const data = tmp('softcut');
+  writeServerConfigs(data);
+  const old = await boot(data, { JARVIS_RESTART_GRACE_S: '1' });
+  const name = uniq('cut');
+  const id = await quietWorkspace(name);
+  await expect.poll(running, { timeout: 10_000 }).toBe(0);
+  await post('/api/say', { ws: id, text: 'cost 0.42\nsleep 60000' });
+  await expect.poll(running, { timeout: 10_000 }).toBe(1);
+
+  const r = await post('/api/restart', {});
+  expect(r.status).toBe(200);
+  await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
+  const sessionId = arbiterSession(data, id);
+  expect(sessionId).toBeTruthy();
+
+  // After the replay the cut agent is idle (not stopped) with its turn's cost.
+  await open(page, name);
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+  expect((await list()).costUsd).toBe(0.42);
+  await send(page, 'option resume');
+  await expect(line(page, `resume="${sessionId}"`)).toBeVisible();
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+});
+
+test('jarvis restart uses the soft path while up and a plain start while down', async () => {
+  const data = tmp('softcli');
+  writeServerConfigs(data);
+  // Tools the CLI spawns must not open a browser on the developer's machine.
+  const stubs = tmp('softcli-stubs');
+  mkdirSync(stubs, { recursive: true });
+  for (const t of ['xdg-open', 'open']) { writeFileSync(join(stubs, t), '#!/bin/sh\n'); chmodSync(join(stubs, t), 0o755); }
+  const cli = (args: string[]) => new Promise<{ code: number | null; out: string }>((done) => {
+    const c = spawn(process.execPath, ['bin/jarvis.mjs', ...args], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, PATH: `${stubs}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    c.stdout!.on('data', (d) => (out += d));
+    c.stderr!.on('data', (d) => (out += d));
+    c.on('close', (code) => done({ code, out }));
+  });
+
+  const old = await boot(data);
+  const up = await cli(['restart']);
+  expect(up.code).toBe(0);
+  expect(up.out).toContain('restarting');
+  await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
+
+  // The server down: restart degrades to the plain stop + start path.
+  try { process.kill(pidOf(data), 'SIGTERM'); } catch {}
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then(() => false, () => true), { timeout: 10_000 }).toBe(true);
+  const down = await cli(['restart']);
+  expect(down.code).toBe(0);
+  expect(down.out).toContain(URL);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  expect(alive(pidOf(data))).toBe(true);
+});
