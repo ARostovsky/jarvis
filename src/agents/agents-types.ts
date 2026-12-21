@@ -37,7 +37,7 @@ export type Agent = {
   sharedWorkdir?: boolean; // cwd belongs to a pipeline item and is used by that item's step agents one after another: stop, cleanup, delete and archive never remove or discard it
   sessionId?: string;
   connection?: string; // connectionKey the session id belongs to; '' or unset = Anthropic login
-  context?: { tokens: number; max: number }; // context window use after the last turn
+  context?: { tokens: number; max: number; window: number; cap: number; soft: number }; // context window use after the last turn: max what the session reported, window the model entry's contextWindow (else max), cap the reset's hard bound, soft its soft bound (header colors)
 };
 
 // One tab in the UI: its own arbiter, agents, board and event log.

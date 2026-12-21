@@ -57,62 +57,82 @@
 }
 #panel header button {
   cursor: pointer;
+  flex: none; /* the buttons never shrink, never hide, never wrap: the name and the metadata give way instead */
   min-height: 24px; /* one height for the whole row, set by the close button */
+  padding: 0 14px; /* the divider-to-label gap of a cell */
+  border-radius: var(--radius);
 }
 #panel header button:not(#pclose) {
   border-right: var(--rule);
   margin-left: -1px;
 }
+/* the two shared slots keep one width whatever state shows in them: COMPACT or STOP, RESET or DELETE; a
+   slot whose button does not apply holds a ghost (visibility), so the X and the slot after it never shift */
+#pcompact,
+#pstop {
+  min-width: 88px;
+}
+#preset,
+#pdelete {
+  min-width: 90px;
+}
+#panel header button.ghost {
+  visibility: hidden;
+}
+/* an armed RESET or DELETE fills its whole slot: square corners, the state color, dark ink on it */
+#panel header button.armed {
+  border-radius: 0;
+  color: var(--ink);
+}
+#panel header button.armed.amber {
+  background: var(--amber);
+}
+#panel header button.armed.red {
+  background: var(--red);
+}
 /* a divider on both sides of every button; the buttons touch and overlap one border, so the hover fill runs from border to border and no border is doubled */
 #panel header h2 {
   margin-right: 8px;
 }
-/* cross buttons: the cross is two rotated bars centred in the box, so font metrics, letter-spacing and padding cannot shift it; the glyph text stays for copy and tests */
+/* cross buttons: a centred SVG cross, so font metrics, letter-spacing and padding cannot shift it */
 .xg {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 0;
   letter-spacing: 0;
   color: var(--text);
 }
-.xg::before,
-.xg::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 12px;
-  height: 2px;
-  margin: -1px 0 0 -6px;
-  background: currentColor;
-  transform: rotate(45deg);
+#pclose svg,
+#toastClose svg {
+  position: static; /* the graph canvas rule fixes every bare svg to the viewport */
+  width: 14px;
+  height: 14px; /* graph.css shrinks every svg while the panel is open: the ids win over its width */
+  pointer-events: none;
 }
-.xg::after {
-  transform: rotate(-45deg);
-}
-#pclose {
-  position: absolute;
-  top: 9px;
-  right: 7px;
+#panel header #pclose { /* the id alone loses to the header's own padding rule */
   width: 28px;
   height: 24px;
   padding: 0;
   border-left: 0;
   color: var(--cyan);
 }
-/* pinned to the panel's top-right corner: the cross (10px, centred in the box) is 16px from the top and from the right border, like the header's side padding; the header reserves its room */
+/* the buttons sit flush right as one group: the X box is 7px from the edge and its 14px cross centred in
+   the box, so the cross ink is 14px from the edge like the name's left padding, and the divider-to-cross
+   gap (7px of box) equals the box-to-edge gap */
 #panel header {
   cursor: move;
-  padding: 8px 52px 8px 16px; /* symmetric top and bottom: the meta line shares the title's row, so no extra room below it is needed */
+  padding: 8px 7px 8px 14px; /* symmetric top and bottom: the meta line shares the title's row, so no extra room below it is needed */
   border-bottom: var(--rule);
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap; /* one row in every state: nothing ever drops to a second line */
   gap: 6px 0;
   align-items: center;
 }
-/* one row: the name, the metadata inline after it (muted, smaller), the buttons right; a very long
-   name still drops the buttons below, the metadata never takes a second row */
+/* the give order when the header runs out of room: the metadata (basis 0) gives up all of its width
+   first, the name only after it is gone; the buttons never shrink (flex: none below) */
 #panel h2 {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   font-size: 20px;
@@ -137,21 +157,22 @@
 #pmeta {
   flex: 1 1 0; /* basis 0: an auto basis as wide as its content would push the item to a second line */
   min-width: 0;
-  margin-left: 5px; /* 5px + the h2's letter-spacing overhang and its own margin = a 16px ink gap, the size of the header's left padding; the metadata leads with no separator glyph */
+  margin-left: 3px; /* 3px + the h2's letter-spacing overhang and its own margin = a 14px ink gap, the size of the header's left padding; the metadata leads with no separator glyph */
+  margin-right: 2px; /* air before the first button cell: the ellipsis of the clipped line never sits flush against its divider; a margin (not padding) so a fully given-up line keeps clientWidth 0 */
   position: relative;
   top: 0; /* flush in its flex row, 1px lower than the old optical alignment of the 12px line against the 20px name */
   font-size: 12px;
   letter-spacing: .1em;
   color: var(--label);
-  white-space: nowrap; /* inline with the title, one line, never two: overflow ellipsizes, the tooltip keeps the full text */
+  white-space: nowrap; /* inline with the title, one line, never two: the tooltip keeps the full text */
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: ellipsis; /* one whole line, the context figure included: when the room runs out the line ends in an ellipsis, never a hard clip */
 }
 #pmeta.full {
   color: var(--amber);
 }
-#pmeta span {
-  white-space: nowrap;
+#pmeta.over {
+  color: var(--red);
 }
 #pmeta span.warn {
   color: var(--amber);

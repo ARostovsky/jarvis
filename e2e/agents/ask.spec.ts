@@ -73,6 +73,8 @@ test('STOP while a prompt waits: the prompt goes away and the next message resum
   await open(page, name);
   await say(page, id, 'perm Bash {"command":"ls"}');
   await expect(page.locator('#asks .ask')).toHaveCount(1);
+  await page.locator('#pstop').click(); // STOP asks twice: the first click only arms it
+  await page.waitForTimeout(400);
   await page.locator('#pstop').click();
   await expect(page.locator('#asks .ask')).toHaveCount(0);
   await expect(page.locator('#core')).toHaveClass(/\bstopped\b/);

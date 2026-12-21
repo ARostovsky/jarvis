@@ -42,6 +42,7 @@
   --amber-a12: rgba(255, 181, 71, .12);
 
   /* surfaces and rules */
+  --node-ink: rgba(4, 30, 48, .9);
   --surface: #0e1721;
   --raised: #131e2a;
   --selected: #192735;

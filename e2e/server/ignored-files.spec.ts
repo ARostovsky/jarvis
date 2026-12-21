@@ -13,7 +13,8 @@ async function spawnIdle(page: Page, ws: string, name: string, task: string) {
 
 async function askDelete(page: Page, name: string) {
   await page.locator('#nodes .node', { hasText: name }).press('Enter'); // the graph keeps moving, so no click
-  page.once('dialog', (d) => void d.accept());
+  await page.click('#pdelete'); // DELETE asks twice: the first click only arms it
+  await page.waitForTimeout(400);
   await page.click('#pdelete');
   await expect(page.locator('#choice')).toBeVisible();
 }

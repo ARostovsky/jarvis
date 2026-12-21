@@ -2,7 +2,7 @@ import { draftKey, drafts, setDraft, setUnlocked } from './drafts.js';
 import { showLog } from './log.js';
 import { renderPanels } from './panels/body.js';
 import { agents, ARBITER, nameOf, parentOf, setSelected } from './state.js';
-import { renderTitle, syncStop } from './title.js';
+import { disarmAll, renderTitle, syncStop } from './title.js';
 import { $, el } from './util/dom.js';
 import { applyView } from './views.js';
 import { ui } from './ui.js';
@@ -31,11 +31,11 @@ export function markSelected(id) {
 
 export function select(id) {
   setDraft();
+  disarmAll(); // an armed button belongs to the agent that armed it, never to whoever is selected now
   setSelected(id);
   $('dinput').value = drafts[draftKey()] ?? '';
   markSelected(id);
   renderTitle();
-  $('pdelete').hidden = id === ARBITER;
   syncStop();
   applyView();
   renderPanels();

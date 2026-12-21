@@ -16,12 +16,17 @@ test('COMPACT on an agent: compacted in the log, context counted again, no repor
   await node.press('Enter');
   await expect(page.locator('#ptitle')).toHaveText('HELPER'); // the name only: the id lives in the tooltip
   expect(await page.locator('#ptitle').getAttribute('title')).toContain(agentId);
+  await expect(page.locator('#pmeta')).toContainText('ctx 30k/120k/200k (15%)'); // current / cap / window: the defaults without a model entry
+  await page.locator('#pcompact').click(); // COMPACT asks twice: the first click only arms it
+  await expect(page.locator('#pcompact')).toHaveText('Confirm?');
+  await page.waitForTimeout(400);
   await page.locator('#pcompact').click();
   await expect(page.locator('#log .result').filter({ hasText: '⇣ compacted 30k → 3k' })).toBeVisible();
   // 'summary' would still report the 30k of the last response; after a compact the server asks for a full count.
   await expect(node.locator('.sub')).toHaveText(/^idle · .* · 2%$/);
+  await expect(page.locator('#pmeta')).toContainText('ctx 3k/120k/200k (2%)');
   const last = events(id).filter((e) => e.agentId === agentId).at(-1);
-  expect(last).toMatchObject({ type: 'context', tokens: 3_000, max: 200_000 });
+  expect(last).toMatchObject({ type: 'context', tokens: 3_000, max: 200_000, window: 200_000, soft: 100_000, cap: 120_000 });
   expect(events(id).find((e) => e.type === 'compacted' && e.agentId === agentId)).toMatchObject({ trigger: 'manual', pre: 30_000, post: 3_000 });
   expect(reports()).toBe(1);
   expect(events(id).filter((e) => e.type === 'result' && e.agentId === 'arbiter').length).toBe(2);

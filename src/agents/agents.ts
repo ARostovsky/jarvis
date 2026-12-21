@@ -1,14 +1,14 @@
-import { tool, createSdkMcpServer, type SDKUserMessage, type Query, type Options } from '@anthropic-ai/claude-agent-sdk';
+import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { lstat as lstatP, mkdir as mkdirP, readdir as readdirP, rename as renameP, rm as rmP, unlink as unlinkP, writeFile as writeFileP } from 'node:fs/promises';
-import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
+import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, rmdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { DATA_DIR, isServed, fallbackRoots, shareBase, unshareBase } from '../server/local-file.ts';
-import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed, restartCutNote, type ResetPhase } from './reset.ts';
+import { alertThreshold, atResult, contextFigure, resetBounds, resetLimit, resetSeed, restartCutNote, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome } from '../server/health.ts';
 import { slugOf, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
@@ -35,6 +35,7 @@ import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginEffortMap, loginModelEntry, type Efforts } from './connections.ts';
 import { guardConnectionDelete, listSquads, parseStore, readStore, resolveSquad, type Logist } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
+import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
 import { effortFor, rolePromptOf } from './agents-roles.ts';
 import { budgetStep, priced, turnCost, type Pricing, type UsageCounts } from './agents-cost.ts';
 import { squadCeiling, ceilingWarning, ceilingRefusal } from './agents-ceiling.ts';
@@ -66,6 +67,17 @@ export { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, agentRow, readSlice, capRe
 export { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse } from './agents-notes.ts';
 export { workCommit, DirtyWorktree, itemDir, itemWorkdir } from './agents-worktree.ts';
 export { askQuick, askQuick as askHaiku, probeSquad } from './agents-probe.ts'; // askHaiku: the old name server.ts still imports, T9 renames the caller
+
+// Every SDK session jarvis spawns joins the machine-global harness session registry (cc-socks), where it is listed
+// next to the user's own sessions. The title tags it with the workspace and agent it belongs to, so any other
+// session can tell it apart. A session resumed with a saved id is retitled on start (renameSession): a persisted
+// title would otherwise win over options.title. A logist's workspace part is its owner workspace: a server-scope
+// logist is one session of that squad, and its report still goes to the sender's arbiter (see sendLogist).
+export const sessionTitle = (workspaceId: string, agentId: string, name: string) => `jarvis ${workspaceId}/${agentId} ${name}`;
+// The harness peer tools (BUILTIN_TOOL_NAMES of the SDK: no board built-ins exist there, jarvis's own board rides
+// mcp__jarvis__board_*): a jarvis session never talks to other harness sessions directly, its cross-session traffic
+// goes through the attributed jarvis buses (send_to_agent, tell_workspace) only.
+export const HARNESS_PEER_TOOLS = ['SendMessage', 'ListAgents'] as const;
 
 // All runtime data lives outside the repo, in the XDG data dir.
 const DATA = DATA_DIR;
@@ -234,6 +246,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const jobsNotes: string[] = []; // [runners] and [runner sources] messages for a stopped arbiter, put in front of its next message (in memory only)
 
   const agents = new Map<string, Agent>();
+  // When each agent last became idle or error (ms, in memory only): the idle-since clock the idle-TTL sweep reads.
+  const idleSince = new Map<string, number>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
   type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout> };
   const sessions = new Map<string, Session>();
@@ -275,6 +289,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   function setStatus(a: Agent, status: Status) {
     if (a.status === status) return;
     a.status = status;
+    if (status === 'idle' || status === 'error') idleSince.set(a.id, Date.now()); // the idle-TTL clock starts here
+    else if (status === 'stopped') idleSince.delete(a.id);
     if (status === 'running') restartCut.delete(a.id);
     emit('status', { agentId: a.id, status });
     if (status === 'stopped' || status === 'error') pipelines.sweep(); // a parked agent that was stopped leaves its pool
@@ -420,7 +436,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'session') (a.sessionId = e.sessionId, a.connection = e.connection, e.sessionId && (resetUnseeded = false));
       else if (e.type === 'config') Object.assign(a, { model: e.model, effort: e.effort, runtimeModel: e.model !== a.model ? undefined : a.runtimeModel });
       else if (e.type === 'runtime') a.runtimeModel = e.model;
-      else if (e.type === 'context') a.context = { tokens: e.tokens, max: e.max };
+      else if (e.type === 'context') a.context = { tokens: e.tokens, max: e.max, window: e.window ?? e.max, cap: e.cap ?? Math.round(0.6 * e.max), soft: e.soft ?? Math.round(e.max / 2) }; // lines from before window/cap/soft lack them: the session window stands in, the bounds fall back to their defaults (the cap clamped to 60% of it, the soft half)
     }
     // Logist agents that were live when the server died are adopted into the registry under their owner (this
     // workspace): their entry and worktree are what a later send reuses. A logist that was stopped is not
@@ -432,6 +448,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
     // Their processes died with the old server; they resume on the next message.
     for (const a of agents.values()) if (a.status !== 'stopped') (working(a) && restartCut.add(a.id), setStatus(a, 'idle'));
+    // An agent whose logged status already was idle never passes through setStatus here: the idle-TTL clock starts at boot for it too.
+    for (const a of agents.values()) if (a.status === 'idle') idleSince.set(a.id, Date.now());
   }
 
   // The squad of this workspace, re-read per use: the file is plain data and may change at any time.
@@ -465,7 +483,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // A session id is only valid at the endpoint it was made at: after a change of connection (also by hand or at a restart) start a fresh one.
     if (a.sessionId && (a.connection ?? '') !== key) { a.sessionId = undefined; emit('session', { agentId: a.id, sessionId: undefined, connection: key }); }
     a.connection = key;
-    const { env, settings } = withConnection(claudeEnv(), SETTINGS, resolved);
+    // A session saved before attribution kept its auto-generated title, and options.title cannot replace a
+    // persisted title on resume (SDK precedence): rename the saved session before it starts. Best effort: an id
+    // that no longer resolves (a deleted workdir, a foreign endpoint) just keeps its old title.
+    if (a.sessionId) renameSession(a.sessionId, sessionTitle(meta.id, a.id, a.name), { dir: a.cwd }).catch(() => {});
+    // crossSessionInbound 'refuse': no foreign harness session may message a jarvis session; everything jarvis
+    // delivers (user turns, tell_workspace, logist sends, board notes) rides this in-process stream, not the
+    // harness cross-session bus, so refusing costs jarvis nothing.
+    const { env, settings } = withConnection(claudeEnv(), { ...SETTINGS, crossSessionInbound: 'refuse' as const }, resolved);
     const conn = { env, settings };
     const opts = agentOptions(a);
     // A connection model without real pricing accrues $0 in jarvis's accounting, so the SDK budget backstop -
@@ -630,7 +655,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const u = m.message.usage;
           turnUsage.input += u.input_tokens ?? 0; turnUsage.output += u.output_tokens ?? 0; turnUsage.cacheRead += u.cache_read_input_tokens ?? 0;
           const used = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-          if (m.parent_tool_use_id === null) (ctx = used, a.ctxTokens = used);
+          if (m.parent_tool_use_id === null) {
+            (ctx = used, a.ctxTokens = used);
+            // Live-only refresh of the header's context figure while the turn runs (persist: null: nothing in
+            // events.jsonl, history or the snapshot); the turn-end measurement below stays the persisted source
+            // of truth, so a reload or restart never sees a mid-turn number. Skipped before the first
+            // measurement (no window known yet) and for a zero usage report, which would flash 0k.
+            if (used > 0 && a.context) emit('context', { agentId: a.id, tokens: used, max: a.context.max, window: a.context.window, cap: a.context.cap, soft: a.context.soft }, null);
+          }
           if (a.parentId && m.parent_tool_use_id === null && !ctxAlerted && used > alertAt && !pipelines.managed(a.id)) {
             ctxAlerted = true;
             report(a, `[agent ${a.id} context ${Math.round(used / 1000)}k tokens, over ${Math.round(alertAt / 1000)}k]\nEvery call re-reads this context. When it reaches a stopping point, restart it with a short summary of its state and the remaining work.`);
@@ -729,7 +761,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // 'summary' reads the last response's usage, which after /compact is the pre-compact history: count instead.
           q.getContextUsage({ detail: compacted ? 'full' : 'summary' }).then((u) => {
             if (sessions.get(a.id) !== s) return; // a reset replaced this session meanwhile: its size is gone
-            a.context = { tokens: u.totalTokens, max: u.maxTokens };
+            // The window and bounds come from the model entry (contextFigure): the session-reported max can
+            // disagree with the entry's configured window, the entry is the truth.
+            const { window, soft, cap } = contextFigure(resetEntry(a), u.maxTokens);
+            a.context = { tokens: u.totalTokens, max: u.maxTokens, window, soft, cap };
             alertAt = alertThreshold(resetEntry(a), u.maxTokens);
             emit('context', { agentId: a.id, ...a.context, categories: Object.fromEntries((u.categories ?? []).map((c) => [c.id ?? c.name, { tokens: c.tokens, kind: c.kind }])) }); // categories: scripts/token-report.ts
           }, () => {}); // only an indicator: a failed measurement is not worth an error
@@ -854,7 +889,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // The lists ride in the log so a restart before the new session starts can rebuild the seed from the current agents.
     const clipped = { unhandled: facts.unhandled.slice(-8).map((t) => t.slice(0, 600)), handled: facts.handled.slice(-8).map((h) => ({ text: h.text.slice(0, 400), reply: h.reply.slice(0, 300) })) };
     emit('compacted', { agentId: a.id, trigger: 'reset', pre: tokens, ...clipped });
-    a.context = a.context && { tokens: 0, max: a.context.max }; // the old size must not stay on screen until the new session's first result
+    a.context = a.context && { tokens: 0, max: a.context.max, window: a.context.window, cap: a.context.cap, soft: a.context.soft }; // the old size must not stay on screen until the new session's first result
     if (a.context) emit('context', { agentId: a.id, ...a.context });
     resetBorn = true;
     lintHint.reset();
@@ -1225,6 +1260,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }
     removedUsd += a.costUsd;
     agents.delete(id);
+    idleSince.delete(id);
     pipelines.sweep(); // a deleted agent leaves its pipeline pool
     if (!sessions.has(id)) dropTmp(a); // a session still ending writes there: pump's end drops it then
     emit('removed', { agentId: id });
@@ -1233,9 +1269,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // In the callers, not in deliver(): report() delivers from inside a child's pump, which a throw would end.
   function needWorkdir(a: Agent) {
     if (cleaned.delete(a.id) && !existsSync(a.cwd)) {
-      // Its worktree was freed on stop, with nothing in it that main lacks: a new one from main, so a stopped agent still resumes.
-      try {
-        git(a.repo!, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, mainBranch(a.repo!)!);
+      if (!a.repo) mkdirSync(a.cwd, { recursive: true }); // its plain workdir was empty when tidy freed it: a stopped agent still resumes
+      else try {
+        // Its worktree was freed on stop, with nothing in it that main lacks: a new one from main, so a stopped agent still resumes.
+        git(a.repo, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, mainBranch(a.repo)!);
       } catch {} // the error below names the missing workdir
     }
     if (!existsSync(a.cwd)) throw new Error(`${a.id} has no workdir (its branch or folder is gone); delete it`);
@@ -1304,6 +1341,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (parkedIgnored(a.id).length) return; // an archive parked files for a restore, which needs the branch
     const had = existsSync(a.cwd);
     const kept = cleanupWorktree(a);
+    // A plain workdir (no repo) is freed only when completely empty: anything in it is user data, deleteAgent decides. rmdir never recurses.
+    if (!a.repo && ownPlainDir(a) && existsSync(a.cwd)) { try { if (!readdirSync(a.cwd).length) rmdirSync(a.cwd); } catch {} }
     if (!kept && had && !existsSync(a.cwd)) cleaned.add(a.id);
     if (kept) console.warn(`cleanup ${a.id}: ${kept}`);
     return kept;
@@ -1315,6 +1354,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (parkedIgnored(a.id).length) return;
     const had = await exists(a.cwd);
     const kept = await cleanupWorktreeA(a);
+    // A plain workdir (no repo) is freed only when completely empty: anything in it is user data, deleteAgent decides. rmdir never recurses.
+    if (!a.repo && ownPlainDir(a) && existsSync(a.cwd)) { try { if (!readdirSync(a.cwd).length) rmdirSync(a.cwd); } catch {} }
     if (!kept && had && !(await exists(a.cwd))) cleaned.add(a.id);
     if (kept) console.warn(`cleanup ${a.id}: ${kept}`);
     return kept;
@@ -1343,6 +1384,28 @@ export function createWorkspace(meta: WorkspaceMeta) {
       s.timer = setTimeout(() => kill(id, s), 5000).unref();
     } else if (s) kill(id, s); // a turn blocked on a prompt cannot end by itself
   }
+
+  // The idle-TTL sweep of this workspace's regular agents (src/agents/idle-ttl.ts): stops idle or error agents
+  // past the TTL, oldest first, at most the remaining round budget (stopping is synchronous, so the round caps
+  // the total, see sweepIdleAgents). stopAgent keeps the session id, so the next send resumes the transcript;
+  // tidy frees only clean worktrees. One log line per stop.
+  const idleSweep = (ttlMinutes: number, budget: number, now = Date.now()): number => {
+    const ids = idleToStop([...agents.values()].map((a) => ({
+      id: a.id, status: a.status, idleSinceMs: idleSince.get(a.id), arbiter: a.id === ARBITER, logist: !!a.logist,
+      pipelineManaged: pipelines.managed(a.id), liveChildren: children(a.id).some((c) => c.status !== 'stopped'),
+    })), ttlMinutes, now).slice(0, budget);
+    let stopped = 0;
+    for (const id of ids) {
+      try {
+        stopAgent(id);
+        stopped++;
+        console.log(`idle sweep: agent ${id} of workspace ${meta.id} stopped, idle for over ${ttlMinutes} min`);
+      } catch (e) {
+        console.warn(`idle sweep: cannot stop ${id} of workspace ${meta.id}: ${(e as Error).message}`);
+      }
+    }
+    return stopped;
+  };
 
   // A transcript must not continue under another provider: forget every session id, let working turns end like stopAgent does (their cost is counted, tidy and dropTmp run), then end what is left.
   async function restartSessions(why: string) {
@@ -1613,12 +1676,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
+      title: sessionTitle(meta.id, a.id, a.name),
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
       allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
-      // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead.
-      ...(team ? { disallowedTools: ['Agent', 'Task'] } : {}),
+      // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead. The harness
+      // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
+      disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],
       ...(a.id !== ARBITER ? sdkLimits(squadLimits()) : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: a.stepPrompt ? `${prompt}\n\n${a.stepPrompt}` : prompt },
     };
@@ -1889,7 +1954,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     syncOpenItems,
     refreshOpenItems: () => openItems?.refresh(),
     // Folders chat file paths resolve against, in order: the repo, the notes folder of this workspace, the notes root, the agents' worktrees.
-    arbiterPrompt: () => (agentOptions({ id: ARBITER } as Agent).systemPrompt as { append: string }).append,
+    arbiterPrompt: () => (agentOptions({ id: ARBITER, name: 'Jarvis' } as Agent).systemPrompt as { append: string }).append,
+    // The session options of the arbiter, for the attribution test: the registry title and the tool disallow.
+    arbiterOptions: () => agentOptions(agent(ARBITER)),
     fileBases: () => [meta.project, meta.notes && workspaceDir(meta as { id: string; notes: string }), meta.notes, ...[...agents.values()].filter((a) => a.repo).map((a) => a.cwd)].filter((x): x is string => !!x),
     proposals: () => [...proposals.values()],
     systemNote,
@@ -1898,6 +1965,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     answerAsk,
     sendToAgent,
     stopAgent,
+    idleSweep,
     spawnLogist, // the spawn hook of the logists registry (plan 3.5): makes or respawns a logist agent entry
     setSquad,
     cleanup: () => workers().map(tidy).filter((k): k is string => !!k),
@@ -1998,6 +2066,28 @@ const sweepLogists = () => {
   }
 };
 setInterval(sweepLogists, 30_000).unref();
+
+// The regular agents' idle sweep: a session left idle holds a live claude subprocess with open TLS connections
+// for no benefit once the prompt-cache window (1 h) has passed, so every 30 s each workspace stops its regular
+// agents idle longer than agentIdleTtlMinutes in the squads store (default 90, 0 disables, read live each round
+// through readStore, like refreshLogistKnobs, so a file edit needs no restart). Never throws, like sweepLogists:
+// the interval must not kill the server. The arbiter, logists (their own TTL, the squad file), pipeline pool
+// agents and parents of live children are never selected (idleSweep). One round stops at most
+// MAX_STOPS_PER_TICK agents across ALL workspaces (a per-workspace cap would scale with the workspace count
+// and re-create the one-round lag): workspaces drain in map order, oldest idle first within each, the rest
+// next tick. Exported for the round-budget test.
+export const sweepIdleAgents = (now = Date.now()): void => {
+  const ttl = agentIdleTtlMinutes(readStore().agentIdleTtlMinutes);
+  if (!ttl) return;
+  let budget = MAX_STOPS_PER_TICK;
+  for (const w of workspaces.values()) {
+    // detach's error flips stamp the TTL clock while the archive is removing the agents' worktrees; a stop now would race that removal.
+    if (archiving.has(w.meta.id)) continue;
+    if (budget <= 0) break;
+    try { budget -= w.idleSweep(ttl, budget, now); } catch (e) { console.error(`idle sweep failed in workspace ${w.meta.id}: ${(e as Error).message}`); }
+  }
+};
+setInterval(sweepIdleAgents, 30_000).unref();
 
 // Server shutdown: stops every workspace's runners (kill_on_stop daemons are killed, survive daemons keep running).
 export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => w.jobs.stop()));

@@ -101,7 +101,9 @@ export const handlers = {
   context: (e) => {
     const a = agents.get(e.agentId);
     if (!a) return;
-    a.agent.context = { tokens: e.tokens, max: e.max };
+    // Old log lines lack window/cap/soft: the session window stands in, the bounds fall back to their defaults
+    // (the cap clamped to 60% of it, like a fresh measurement without an entry, the soft half).
+    a.agent.context = { tokens: e.tokens, max: e.max, window: e.window ?? e.max, cap: e.cap ?? Math.round(0.6 * e.max), soft: e.soft ?? Math.round(e.max / 2) };
     setStatus(e.agentId, a.agent.status);
     renderTitle();
   },

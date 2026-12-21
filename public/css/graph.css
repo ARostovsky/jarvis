@@ -41,7 +41,7 @@ body.panel-open svg {
   fill: var(--violet);
 }
 .node .ring {
-  fill: rgba(4, 30, 48, .9);
+  fill: var(--node-ink);
   stroke: var(--c, var(--cyan-dim));
   stroke-width: 2;
   filter: url(#glow);

@@ -4,8 +4,9 @@ import { anyHidden, idleShown } from './fold.js';
 import { hideIdle, showAll, toggleJarvis } from './foldops.js';
 import { menu } from './menu.js';
 import { markSelected, select } from './select.js';
-import { agents, ARBITER, connList, nameOf, selected, setSelected, WS, wsLive, wsNotes } from './state.js';
+import { agents, ARBITER, connList, nameOf, selected, setSelected, WS } from './state.js';
 import { arbiterConn, connName, squadOf } from './squads.js';
+import { askTwice, disarmAll } from './title.js';
 import { $, arr, saveJson } from './util/dom.js';
 import { stopAllWs } from './wsops.js';
 import { choose } from './util/choose.js';
@@ -31,12 +32,12 @@ $('direct').onsubmit = async (ev) => {
 $('dinput').ondblclick = () => { const t = $('dinput'); if (t.readOnly) { setUnlocked(`${WS}/${selected}`); t.readOnly = false; t.placeholder = 'Message the agent directly…  (Enter to send, Shift+Enter for new line)'; } };
 $('dinput').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('direct').requestSubmit(); } };
 $('dinput').oninput = () => { const t = $('dinput'); t.style.height = 'auto'; if (t.value) t.style.height = t.scrollHeight + 'px'; }; // empty: skip, a wrapped placeholder would inflate scrollHeight
-$('pclose').onclick = () => { document.activeElement?.blur(); $('panel').classList.remove('open'); document.body.classList.remove('panel-open'); setDraft(); setSelected(null); markSelected(null); };
-$('pstop').onclick = () => selected && post('/api/stop', { id: selected });
-$('pcompact').onclick = () => selected && post('/api/compact', { id: selected });
-$('preset').onclick = () => selected === ARBITER && confirm(wsNotes.has(WS)
-  ? (wsLive.has(WS) ? 'Save state to notes, then reset the arbiter?' : 'The arbiter has no live session, so it cannot save to the notes first. Reset anyway?')
-  : 'No notes folder. Only a short summary survives (agents, last message, pending messages). Decisions from the chat are lost. Use Compact to keep detail. Reset anyway?') && post('/api/reset', {});
+$('pclose').onclick = () => { document.activeElement?.blur(); disarmAll(); $('panel').classList.remove('open'); document.body.classList.remove('panel-open'); setDraft(); setSelected(null); markSelected(null); };
+// STOP, COMPACT, RESET and DELETE ask twice (title.js askTwice): the first click fills the slot with the
+// state color (STOP and DELETE red, COMPACT and RESET amber), the second fires.
+$('pstop').onclick = askTwice($('pstop'), 'red', () => selected && post('/api/stop', { id: selected }));
+$('pcompact').onclick = askTwice($('pcompact'), 'amber', () => selected && post('/api/compact', { id: selected }));
+$('preset').onclick = askTwice($('preset'), 'amber', () => selected === ARBITER && post('/api/reset', {}));
 // canCommit comes from the server: only uncommitted changes can be committed; ignored files and plain workdirs can only be discarded.
 export async function askDirty(id, text, canCommit) {
   const discard = { value: 'discard', label: 'DISCARD & DELETE', danger: true };
@@ -68,9 +69,9 @@ export const pickModel = (id) => {
 };
 export const pickEffort = (id) => pickConfig(id, 'effort', `Reasoning effort for ${nameOf(id)}. Higher is slower and pricier.`, ['low', 'medium', 'high'], agents.get(id)?.agent.effort ?? 'medium', true);
 export function deleteAgentUi(id) {
-  if (confirm(`Delete ${id}? Its session stops and its workdir is removed. If it has uncommitted changes or files git does not keep, you will be asked what to do with them. The jarvis/<id> branch is kept.`)) post('/api/delete', { id });
+  post('/api/delete', { id });
 }
-$('pdelete').onclick = () => selected && deleteAgentUi(selected);
+$('pdelete').onclick = askTwice($('pdelete'), 'red', () => selected && deleteAgentUi(selected));
 $('core').onclick = (ev) => { if (!ev.target.closest('#coreBadge')) select(ARBITER); };
 $('coreBadge').onclick = () => toggleJarvis();
 $('core').oncontextmenu = (ev) => menu(ev, [

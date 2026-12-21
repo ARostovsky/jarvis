@@ -22,7 +22,7 @@ export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 export type SquadReset = { saveTimeoutMs?: number };
 export type Squad = { id: string; name: string; costCeilingUsd?: number; leadMaxEffort?: Efforts; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
 export type McpServer = { command: string; args?: string[] };
-export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
+export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; agentIdleTtlMinutes?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
 // The catalog is store-level (shared by every squad), but it travels in the squad create/update body:
 // the Tools tab of the edit dialog is the only writer, and the save button sends one body.
 export type SquadInput = Partial<Omit<Squad, 'id'>> & { mcpServers?: Record<string, McpServer> };
@@ -86,6 +86,7 @@ export function parseStore(): { ok: boolean; store: SquadsStore } {
         ...(Array.isArray(j.plugins) ? { plugins: j.plugins.filter((x: unknown): x is string => typeof x === 'string') } : {}),
         ...(num(j.logistIdleTtlMinutes) !== undefined ? { logistIdleTtlMinutes: num(j.logistIdleTtlMinutes) } : {}),
         ...(Number.isInteger(j.maxLiveLogists) ? { maxLiveLogists: j.maxLiveLogists } : {}),
+        ...(num(j.agentIdleTtlMinutes) !== undefined ? { agentIdleTtlMinutes: num(j.agentIdleTtlMinutes) } : {}),
         ...(Object.keys(mcp).length ? { mcpServers: mcp } : {}),
         squads: (Array.isArray(j.squads) ? j.squads : []).filter((q: any) => q && typeof q.id === 'string').map(squadOf),
       },

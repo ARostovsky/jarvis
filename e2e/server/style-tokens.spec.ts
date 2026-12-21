@@ -93,6 +93,28 @@ test('a focused graph node has no browser outline, its ring turns cyan', async (
   expect(state.ring).toBe('rgb(79, 216, 255)');
 });
 
+test('graph node status labels carry no stroke halo', async ({ page }) => {
+  // the paint-order halo behind .sub/.act was removed on purpose: it must not ride back in on a
+  // rebased chain. Computed styles, so any reintroduction path (graph.css or a new sheet) fails.
+  const name = uniq('nohalo'), ws = await createWs(page, name);
+  await open(page, name);
+  await addFakeAgent(page, ws, 'helper');
+  await page.reload();
+  await open(page, name);
+  const node = page.locator('#nodes .node', { hasText: 'helper' });
+  await expect(node).toBeVisible();
+  const styles = await node.evaluate((el) => {
+    const read = (sel: string) => {
+      const e = el.querySelector(sel)!;
+      const s = getComputedStyle(e);
+      return { paintOrder: s.paintOrder, stroke: s.stroke };
+    };
+    return { sub: read('.sub'), act: read('.act') };
+  });
+  expect(styles.sub).toEqual({ paintOrder: 'normal', stroke: 'none' });
+  expect(styles.act).toEqual({ paintOrder: 'normal', stroke: 'none' });
+});
+
 test('panel controls keep their sizes: buttons 24px, the stepper box the same 24px, its buttons 22x22', async ({ page }) => {
   const name = uniq('ctlsize'), ws = await createWs(page, name);
   await open(page, name);
