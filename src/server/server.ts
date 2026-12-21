@@ -2,9 +2,10 @@
 import './local-env.ts';
 import { resolveFlag } from './env-flag.ts';
 import { createServer, type IncomingMessage } from 'node:http';
-import { readFileSync, statSync } from 'node:fs';
-import { extname, resolve, sep } from 'node:path';
-import { localFile, openLocal, openAllowed, resolveRelative } from './local-file.ts';
+import { spawn } from 'node:child_process';
+import { mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { localFile, openLocal, openAllowed, resolveRelative, DATA_DIR } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection, updateLoginSettings } from '../agents/connections.ts';
 import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad } from '../agents/squads.ts';
@@ -19,6 +20,8 @@ import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
 import { initConnectionsConfig } from '../agents/connections-config.ts';
 import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
+import { rotateLog } from './log-rotate.ts';
+import { limitsFromEnv } from './limits.ts';
 import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
@@ -147,6 +150,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
     return ws(id).panels.runAction(p, String(action), args);
   },
   '/api/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
+  // Soft restart: the answer goes out at once, the handoff runs on its own (softRestart below). All other commands answer 503 while it runs.
+  '/api/restart': () => (void softRestart(), { restarting: true }),
 };
 
 // Same checks as `commands`, for PATCH.
@@ -180,7 +185,7 @@ function pipelinePost(pathname: string): ((b: any) => unknown) | undefined {
 // Voice errors carry their own status (409 busy, 500 no pw-record); anything else is a 400.
 const statusOf = (e: unknown) => { const s = (e as any)?.status; return Number.isInteger(s) && s >= 400 && s < 600 ? s : 400; };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
   // DNS rebinding: a foreign site resolved to 127.0.0.1 sends its own name as Host, and could otherwise read /api/workspaces and /api/events.
   if (!ORIGINS.has(`http://${req.headers.host}`)) return void res.writeHead(403).end();
@@ -320,6 +325,10 @@ createServer(async (req, res) => {
       res.writeHead(403).end();
       return;
     }
+    // A soft restart is under way: no command starts or changes anything meanwhile, except /api/restart itself,
+    // which answers {restarting: true} again as an idempotent no-op (a second `jarvis restart` must not fall back
+    // to the destructive stop + start path).
+    if (restarting && url.pathname !== '/api/restart') return void res.writeHead(503).end();
     try {
       const route = req.method === 'PATCH' ? patches[url.pathname] : pipelinePost(url.pathname) ?? commands[url.pathname];
       const out = await route(await body(req, url.pathname.startsWith('/api/pins/') ? MAX_PINS_BODY : undefined));
@@ -334,26 +343,86 @@ createServer(async (req, res) => {
   } else {
     res.writeHead(404).end();
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`jarvis UI: http://127.0.0.1:${PORT}`));
+});
+
+// The pidfile bin/jarvis.mjs reads. The server writes its own pid too: across a soft restart the handoff child and
+// the old process write the same value, and a foreground start (npm start) gets a correct file for free.
+const PID_FILE = join(DATA_DIR, 'server.pid');
+const LOG_FILE = join(DATA_DIR, 'server.log');
+const PARENT_PID = process.env.JARVIS_RESTART_PARENT_PID; // set on a handoff child by the old server
+const LISTEN_FD = process.env.JARVIS_LISTEN_FD ? Number(process.env.JARVIS_LISTEN_FD) : undefined; // the inherited listening socket of a handoff restart
+function onListening() {
+  console.log(`jarvis UI: http://127.0.0.1:${PORT}`);
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(PID_FILE, String(process.pid)); } catch {}
+  if (PARENT_PID) { try { process.kill(Number(PARENT_PID), 'SIGUSR2'); } catch {} } // ready: the old server may exit
+}
+function boot() {
+  startLagMonitor();
+  loadWorkspaces();
+  startGuard(() => workspaces.values());
+  if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {
+    import('../voice/voice.ts').then((m) => m.initVoice()).then((v) => {
+      if (!v) return;
+      // Same Origin and content-type checks as every POST (the commands table), level included: it renews the lease. One recording at a time; start returns an id that the other calls must pass.
+      Object.assign(commands, {
+        '/api/voice/start': async () => ({ id: await v.start() }),
+        '/api/voice/stop': async (b: any) => ({ text: await v.stop(b.id) }),
+        '/api/voice/cancel': (b: any) => v.cancel(b.id),
+        '/api/voice/level': (b: any) => v.level(b.id),
+      });
+      voice = v;
+    }, (e) => console.error(`voice disabled: ${(e as Error).message}`));
+  }
+  // Telegram bridge: opt-in like voice, on when JARVIS_TELEGRAM is set (shell or the Jarvis env file). It runs as a child process and dies with Jarvis; a failure is one log line.
+  if (resolveFlag('JARVIS_TELEGRAM').enabled) startTelegram();
+}
+// A handoff child boots first and only then takes over the inherited socket, so no request lands on a half-loaded server; a fresh start binds the port first, as before.
+if (LISTEN_FD !== undefined) (boot(), server.listen({ fd: LISTEN_FD }, onListening));
+else (server.listen(PORT, '127.0.0.1', onListening), boot());
 
 // A stop signal ends the daemons that must not outlive the server (restart_policy kill_on_stop) before the process exits.
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { void stopRunners().catch(() => {}).finally(() => process.exit(0)); });
 
-startLagMonitor();
-loadWorkspaces();
-startGuard(() => workspaces.values());
-if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {
-  import('../voice/voice.ts').then((m) => m.initVoice()).then((v) => {
-    if (!v) return;
-    // Same Origin and content-type checks as every POST (the commands table), level included: it renews the lease. One recording at a time; start returns an id that the other calls must pass.
-    Object.assign(commands, {
-      '/api/voice/start': async () => ({ id: await v.start() }),
-      '/api/voice/stop': async (b: any) => ({ text: await v.stop(b.id) }),
-      '/api/voice/cancel': (b: any) => v.cancel(b.id),
-      '/api/voice/level': (b: any) => v.level(b.id),
+// Soft restart: let the running agent turns end (bounded by JARVIS_RESTART_GRACE_S, default 30 s, 0 cuts at once),
+// then cut what is left with an interrupt (cutTurns in agents.ts), stop the runners exactly as a stop signal does,
+// and hand the listening socket to a new server process. Zero port downtime: this process keeps serving until the
+// new one is up; if it never comes up, the restart is aborted and this one keeps serving.
+let restarting = false;
+async function softRestart(): Promise<void> {
+  if (restarting) return;
+  restarting = true;
+  try {
+    const asked = Number(process.env.JARVIS_RESTART_GRACE_S ?? 30);
+    const graceS = Number.isFinite(asked) && asked >= 0 ? asked : 30; // a bad value gets the default; 0 = no drain, cut at once
+    await Promise.all([...workspaces.values()].map((w) => w.cutTurns(graceS * 1000)));
+    await stopRunners().catch(() => {});
+    if (Object.values(limitsFromEnv()).some(Boolean)) logLine('restart: JARVIS_LIMIT_* resource limits do not carry over a handoff restart (the systemd scope is not re-applied)');
+    rotateLog(LOG_FILE); // a new log file, as on start; this process keeps writing the renamed one until it exits
+    const out = openSync(LOG_FILE, 'a');
+    const fd = (server as any)._handle?.fd; // the raw listening socket, passed to the child as an inherited fd
+    if (typeof fd !== 'number') throw new Error('cannot find the listening socket fd');
+    const ready = new Promise<boolean>((done) => {
+      const timer = setTimeout(() => done(false), 10_000).unref();
+      process.once('SIGUSR2', () => { clearTimeout(timer); done(true); }); // the child signals once it is up (onListening)
     });
-    voice = v;
-  }, (e) => console.error(`voice disabled: ${(e as Error).message}`));
+    const child = spawn(process.execPath, [join(import.meta.dirname, 'server.ts')], {
+      cwd: join(import.meta.dirname, '..', '..'),
+      stdio: ['ignore', out, out, fd], // fd 3 of the child: the inherited listening socket
+      env: { ...process.env, JARVIS_LISTEN_FD: '3', JARVIS_RESTART_PARENT_PID: String(process.pid) },
+    });
+    if (!(await ready)) {
+      try { child.kill('SIGKILL'); } catch {}
+      throw new Error('the new server did not come up');
+    }
+    try { writeFileSync(PID_FILE, String(child.pid)); } catch {}
+    server.close(); // stop accepting: every new connection lands on the new server
+    await new Promise((r) => setTimeout(r, 100)); // let the requests this server already accepted finish
+    process.exit(0);
+  } catch (e) {
+    restarting = false; // keep serving: the port never goes unserved by choice
+    // The runner stop and the log rotation already ran: the old server serves on with its kill_on_stop daemons
+    // dead (the supervisor restarts them on its next tick) and keeps writing the rotated (renamed) log file.
+    logLine(`restart aborted, keeping the old server: ${(e as Error).message} (the kill_on_stop daemons are already stopped and server.log was already rotated)`);
+  }
 }
-// Telegram bridge: opt-in like voice, on when JARVIS_TELEGRAM is set (shell or the Jarvis env file). It runs as a child process and dies with Jarvis; a failure is one log line.
-if (resolveFlag('JARVIS_TELEGRAM').enabled) startTelegram();
+

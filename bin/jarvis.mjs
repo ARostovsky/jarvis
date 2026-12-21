@@ -53,7 +53,18 @@ async function stop() {
 const cmd = process.argv[2] ?? 'start';
 if (cmd === 'start') await start();
 else if (cmd === 'stop') await stop();
-else if (cmd === 'restart') { await stop(); await start(); }
+else if (cmd === 'restart') {
+  // Up: ask the server to restart itself (soft restart: running turns drain first, the port never goes down).
+  // Down, or a server too old for the route: plain stop + start.
+  if (await up()) {
+    try {
+      const r = await fetch(`${URL}/api/restart`, { method: 'POST', headers: { origin: `http://127.0.0.1:${PORT}`, 'content-type': 'application/json' } });
+      if (r.ok) { console.log(`jarvis: restarting ${URL} (running agent turns finish first, bounded by JARVIS_RESTART_GRACE_S)`); process.exit(0); }
+    } catch {}
+  }
+  await stop();
+  await start();
+}
 else if (cmd === 'voice-setup') { // creates the voice venv and downloads the models (voice/setup.sh); the venv lives where the server looks for it
   try { execFileSync('bash', [join(ROOT, 'voice', 'setup.sh'), ...process.argv.slice(3)], { stdio: 'inherit' }); } catch (e) { process.exit(e.status ?? 1); }
 } else if (cmd === 'status') console.log((await up()) ? `running: ${URL} (pid ${pid() || '?'})` : 'stopped');
