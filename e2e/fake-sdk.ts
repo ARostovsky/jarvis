@@ -3,9 +3,15 @@
 //   say <text>              assistant text; with includePartialMessages first streamed word by word as text deltas
 //   pace <ms>               pause after each text delta of the later say lines, so the stream can be watched
 //   sleep <ms>              keeps the turn running
+//   tooldelay <ms>          every later tool result of this session is delayed by this after the tool's work (0 off),
+//                            so a call is in progress on screen for a known wall time
 //   slowinterrupt <ms>      the result of an interrupted turn takes this long
 //   write <path> <content>  Write tool: really writes the file (path relative to the session cwd)
 //   bash <command>          Bash tool: really runs the command in the session cwd
+//   bg <command>            Bash tool with run_in_background: true: an immediate tool_result names the task id (bg-1...); the command does not run
+//   bashoutput <id>         BashOutput tool: returns the scripted output of that task id
+//   bgwake <ms> <script>     after this turn's result a system task_notification (completed, the last bg task) is emitted and <ms> later the wake
+//                            turn it causes runs, in the same shape as later
 //   tool <name> <json>      calls an in-process MCP tool through an MCP client, e.g. tool mcp__jarvis__notes_message {"message":"x"}
 //   echo                    says the whole message as received, board notes and intercom prefix included; a message containing
 //                           "[context reset]" (the server's seed for a reset arbiter) is echoed without this line
@@ -68,7 +74,11 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   // interrupt(): the turn ends early with an error result that still carries the cost, as in the real SDK.
   // It ends only the running turn and does nothing when idle; queued messages still run.
   let interruptDelay = 0; // slowinterrupt: how long the interrupted result takes
+  let toolDelay = 0; // tooldelay: how long every later tool result of this session takes after the tool's work
   let interrupted = false, inTurn = false, wake = () => {};
+  let bgCount = 0; // bg: the task ids bg-1, bg-2... of this session
+  const bgOutput = new Map<string, string>(); // bg: the output BashOutput returns per task id
+  let bgWake: { ms: number; script: string; taskId: string } | null = null; // bgwake: the wake one ended background task causes after this turn
   let woken = Promise.resolve();
   let n = 0;
   let windowSize = 200_000, tokens = 0, lastUsage = 0, usageTokens = 0, outputTokens = 0, cacheReadTokens = 0, costUsd = Number(existsSync(totalFile) ? readFileSync(totalFile, 'utf8') : 0);
@@ -203,6 +213,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         interruptDelay = Number(rest);
       } else if (cmd === 'pace') {
         pace = Number(rest);
+      } else if (cmd === 'tooldelay') {
+        toolDelay = Number(rest);
       } else if (cmd === 'sleep') {
         await sleep(Number(rest));
       } else if (cmd === 'write') {
@@ -211,19 +223,35 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         yield assistant([{ type: 'tool_use', id, name: 'Write', input: { file_path, content } }]);
         mkdirSync(dirname(file_path), { recursive: true });
         writeFileSync(file_path, content);
+        if (toolDelay) await sleep(toolDelay);
         yield result(id, `File created successfully at: ${file_path}`);
       } else if (cmd === 'bash') {
         // The server snapshots notes when it sees the tool_use, so the command runs only after that message is consumed.
         yield assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: rest, description: 'fake' } }]);
         // Async: the fake runs inside the server, and a blocking command would freeze it.
         const r = await promisify(exec)(rest, { cwd }).then((o) => ({ text: o.stdout, is_error: false }), (e: Error) => ({ text: e.message, is_error: true }));
+        if (toolDelay) await sleep(toolDelay);
         yield result(id, r.text, r.is_error);
+      } else if (cmd === 'bg') {
+        const taskId = `bg-${++bgCount}`;
+        bgOutput.set(taskId, `output of background task ${taskId}: ${rest}`);
+        yield assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: rest, description: 'fake', run_in_background: true } }]);
+        yield result(id, JSON.stringify({ backgroundTaskId: taskId })); // the real SDK returns at once with the task id
+      } else if (cmd === 'bashoutput') {
+        yield assistant([{ type: 'tool_use', id, name: 'BashOutput', input: { task_id: rest } }]);
+        last = bgOutput.get(rest) ?? `no background task ${rest}`;
+        if (toolDelay) await sleep(toolDelay);
+        yield result(id, last);
+      } else if (cmd === 'bgwake') {
+        const [, ms, text = ''] = /^(\d+)\s+(.*)$/.exec(rest) ?? [];
+        bgWake = { ms: Number(ms), script: text, taskId: `bg-${bgCount}` };
       } else if (cmd === 'tool') {
         const [, name, json = '{}'] = /^(\S+)\s?(.*)$/.exec(rest) ?? [];
         const input = JSON.parse(json);
         yield assistant([{ type: 'tool_use', id, name, input }]);
         const r = await mcp(name, input).catch((e: Error) => ({ text: e.message, is_error: true }));
         last = r.text;
+        if (toolDelay) await sleep(toolDelay);
         yield result(id, r.text, r.is_error);
       } else if (cmd === 'result') {
         yield* say(last);
@@ -260,6 +288,16 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
           await new Promise((r) => setTimeout(r, 1500));
         }
         yield* turn(typeof c === 'string' ? c : c.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
+        const w = bgWake; bgWake = null;
+        if (w) { // the real SDK notifies first, then the wake turn it causes follows
+          yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'task_notification', task_id: w.taskId, status: 'completed', output_file: '', summary: 'background command completed' };
+          setTimeout(() => {
+            const uuid = randomUUID();
+            laterIds.add(uuid);
+            waiting.push({ ...base, uuid, type: 'user', message: { role: 'user', content: w.script.replace(/\\n/g, '\n') } });
+            arrived();
+          }, w.ms);
+        }
       } finally { inTurn = false; }
     }
   }

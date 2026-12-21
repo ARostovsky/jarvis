@@ -711,7 +711,7 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   await expect(steps.nth(0)).toContainText('Ask Jarvis in the chat');
   await expect(steps.nth(1)).toContainText('Jarvis writes the collector files');
   await expect(steps.nth(2)).toContainText('Review the code here and approve');
-  await expect(box.locator('.es-chip')).toContainText('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
+  await expect(box.locator('.es-chip')).toContainText('Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await expect(box.locator('.es-path-t')).toHaveText(COLLECTOR_SOURCES_DIR);
   // the empty state keeps a Close-only footer: no Cancel, no Save (Q10)
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Close' })).toBeVisible();
@@ -719,7 +719,7 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toHaveCount(0);
   // the prompt chip and the folder footnote each carry a Copy button that copies their text
   await box.getByRole('button', { name: 'Copy the prompt' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await box.getByRole('button', { name: 'Copy the folder path' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COLLECTOR_SOURCES_DIR);
 });
@@ -739,7 +739,7 @@ test('the New collector foot under the list: one click copies the prompt, inline
     return r && f ? f.y - r.y : NaN;
   }).toBeGreaterThan(0);
   await btn.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
   await expect(foot).toContainText('Copied - paste it to the arbiter'); // inline, no toast
   await expect(foot.locator('.coll-copied b')).toHaveText('Copied'); // the ok-green word
   await expect(btn).toHaveCount(0); // the row swapped to the confirmation

@@ -131,13 +131,20 @@ export async function metricsUiOn(page: Page, ws: string, opts: { groups?: boole
   const ui = await r.json();
   expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, panel: true, ...(opts.groups ? { groups: true } : {}) } })).ok()).toBe(true);
 }
+// Switches the Metrics panel off in the workspace's server-side layout: for the specs that measure the geometry of the other panels (the panel is on by default now).
+export async function metricsUiOff(page: Page, ws: string) {
+  const r = await page.request.get(`/api/metric-collectors/ui?ws=${ws}`);
+  expect(r.ok(), await r.text()).toBe(true);
+  const ui = await r.json();
+  expect((await patch(page, '/api/metric-collectors/ui', { ws, ui: { ...ui, panel: false } })).ok()).toBe(true);
+}
 // A workspace that shows only that metric collector (the specs on one server share the approved collectors), opened on the arbiter.
 export async function metricsWorkspace(page: Page, src: ReturnType<typeof fakeMetricCollector>, opts: { groups?: boolean } = {}) {
   await src.approve(page);
   const wsName = uniq('mx'), ws = await createWs(page, wsName);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [src.name] })).ok()).toBe(true);
   metricMade.find((m) => m.name === src.name)?.ws.push(ws);
-  await metricsUiOn(page, ws, opts); // the Metrics panel is off by default: switch it on in the server-side layout
+  await metricsUiOn(page, ws, opts); // the Metrics panel is on by default: this also loads the layout before the page reads it
   await open(page, wsName);
   return { ws, wsName };
 }

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchRunners, jobsBlock, archivePolling, panelsOf, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, post, say, uniq, tmp, events, jobsWorkspace, watchRunners, jobsBlock, archivePolling, panelsOf, metricsUiOff, type Page } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
 test.afterEach(({ page }) => archivePolling(page));
@@ -183,6 +183,8 @@ test('item text is shown as text: no element, no script', async ({ page }) => {
 test('two panels: jobs above items, both scroll inside the shared stack, headers pinned, collapse and hide are independent', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 672 });
   const p = await jobsWorkspace(page, {}, { notes: tmp('oinotes') });
+  await metricsUiOff(page, p.ws); // this spec measures the geometry of jobs and open items alone
+  await open(page, p.wsName);
   const meta = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: any) => x.id === p.ws);
   const file = join(meta.notes, 'workspaces', p.ws, 'open-items.md');
   const ids = Array.from({ length: 12 }, (_, i) => `t${String(i).padStart(2, '0')}`);

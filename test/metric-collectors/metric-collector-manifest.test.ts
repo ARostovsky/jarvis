@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateMetricManifest } from '../../src/metric-collectors/metric-collector-manifest.ts';
 import { createMetricCollectorRegistry, loadMetricCollector } from '../../src/metric-collectors/metric-collector-sources.ts';
-import { hashFolder } from '../../src/runners/runner-sources.ts';
+import { hashCollectorFolder } from '../../src/metric-collectors/metric-collector-sources.ts';
 import { metricCollectorList } from '../../src/metric-collectors/metric-collector-admin.ts';
 import { usableSources } from '../../src/runners/runner-source-admin.ts';
 import { metricCollectorCheck } from '../../src/metric-collectors/metric-collector-check.ts';
@@ -56,7 +56,7 @@ test('a metric collector folder loads, lists and goes through the normal approva
   assert.equal(loadMetricCollector(d).manifest.label, 'Demo collector');
   let l = metricCollectorList(registry).find((x) => x.name === 'm1')!;
   assert.deepEqual([l.status, l.pollS, l.label], ['not-approved', 60, 'Demo collector']);
-  registry.approve('m1', hashFolder(d).sha256);
+  registry.approve('m1', hashCollectorFolder(d).sha256);
   assert.equal(metricCollectorList(registry).find((x) => x.name === 'm1')!.status, 'approved');
   assert.equal(registry.use('m1').manifest.name, 'm1');
   writeFileSync(join(d, 'm.mjs'), 'console.log(2)');
@@ -73,7 +73,7 @@ test('an invalid manifest is an invalid collector', () => {
 
 test('metric-collector-check validates the folder and runs the program', async () => {
   const { d, registry } = setup();
-  registry.approve('m1', hashFolder(d).sha256);
+  registry.approve('m1', hashCollectorFolder(d).sha256);
   // the fixture program prints "1", not a metrics JSON object: the check reports the failed run
   const c = await metricCollectorCheck(d);
   assert.deepEqual([c.ok, /metric collector m1 \(d\)/.test(c.text), /run: FAILED/.test(c.text), /output is not a JSON object/.test(c.text), c.text.endsWith('FAIL')], [false, true, true, true, true]);
@@ -81,7 +81,7 @@ test('metric-collector-check validates the folder and runs the program', async (
 
 test('usableSources: only approved collectors, and the workspace allow list applies', async () => {
   const m = setup();
-  m.registry.approve('m1', hashFolder(m.d).sha256);
+  m.registry.approve('m1', hashCollectorFolder(m.d).sha256);
   const list = metricCollectorList(m.registry);
   assert.deepEqual(usableSources(list).map((x) => x.name), ['m1']);
   assert.deepEqual(usableSources(list, ['other']), [], 'the workspace allow list applies');

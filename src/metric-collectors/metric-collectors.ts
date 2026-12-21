@@ -128,6 +128,9 @@ export function createMetricCollectorsHub(o: HubOpts) {
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
   // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card; `label`: the display label of the card title.
   return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active,
+    // Whether a poll of the name has ever completed, good or failed. Without it a missing sample means nobody wants
+    // the collector (or its first poll has not finished yet), not that it went stale.
+    polled: (name: string) => { const s = st.get(name); return !!s?.last || (s?.failures ?? 0) > 0; },
     count: () => (listed ?? o.registry.list()).filter((i) => isCollector(i) && i.state !== 'unapproved').length, // the approved collectors that exist, whatever any workspace enables. Reads the cached listing, never listing(): a relist here would consume the dirty flag and the tick's own fresh look after an unavailable poll would never run.
     script: (name: string) => scripts.get(name), label: (name: string) => labels.get(name), last: (name: string) => st.get(name)?.last };
 }

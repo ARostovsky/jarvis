@@ -18,7 +18,7 @@ export function normMetricsUi(raw: unknown): MetricsUi {
   for (const [k, v] of Object.entries(over)) if (typeof v === 'boolean') own[k] = v;
   for (const [k, v] of Object.entries(m)) if (names(v).length) ids[k] = names(v);
   return {
-    panel: bool(o.panel, false),
+    panel: bool(o.panel, true),
     hidden: names(o.hidden),
     over: own,
     order: { s: names(order.s), m: ids },

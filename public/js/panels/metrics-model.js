@@ -2,7 +2,7 @@
 import { fmtAge, fmtMoment } from '../util/time.js';
 
 // ---- panel on/off ----
-// The panel id: the Metrics panel is off until switched on, and the switch lives in the per-workspace server config (metrics-ui.json, see metrics-ui.js).
+// The panel id: the Metrics panel is on until switched off, and the switch lives in the per-workspace server config (metrics-ui.json, see metrics-ui.js).
 export const METRICS_PANEL = 'metrics';
 
 // ---- source selection ----

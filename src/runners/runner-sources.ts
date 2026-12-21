@@ -318,6 +318,9 @@ export type RegistryOpts<M extends SourceManifest = RunnerManifest> = {
   data: string; dir?: string; locations: () => Locations;
   files?: Partial<RegistryFiles>; // default: the runner source names (runner-sources.json, runner-source-staging, runner-source-old)
   load?: (folder: string, opts?: { loc?: Locations; name?: string }) => Loaded<M>; // default: loadRunnerSource
+  // The hash strategy of the registry: what a staged copy is compared with and what an approval record pins.
+  // Default: hashFolder (the whole folder). A kind that pins something narrower passes its own here.
+  hash?: (dir: string) => { sha256: string; files: FileInfo[] };
   label?: string; // names the kind in every error; default: 'runner source'
   // Test hook: called between the steps of an install; throw to simulate a crash.
   onStep?: (step: 'copied' | 'backed-up' | 'moved-old' | 'swapped' | 'recorded') => void;
@@ -333,6 +336,7 @@ export interface Registry<M extends SourceManifest = RunnerManifest> {
   stage(src: string, check?: (l: Loaded<M>) => void): Loaded<M> & { stagingDir: string };
   reject(name: string, hash: string): void;
   approve(name: string, hash: string): Approval;
+  hash(dir: string): { sha256: string; files: FileInfo[] };
   approvals(): Record<string, Approval>;
   recover(): void;
   stagingDir(name: string, hash: string): string;
@@ -345,6 +349,7 @@ export function createRegistry<M extends SourceManifest = RunnerManifest>(o: Reg
   const f = { approvals: 'runner-sources.json', staging: 'runner-source-staging', old: 'runner-source-old', ...o.files };
   const file = join(o.data, f.approvals), staging = join(o.data, f.staging), old = join(o.data, f.old);
   const load = o.load ?? (loadRunnerSource as unknown as (folder: string, opts?: { loc?: Locations; name?: string }) => Loaded<M>);
+  const hashOf = o.hash ?? ((d: string) => hashFolder(d, `${label} folder`));
   const step = o.onStep ?? (() => {});
   const approvals = (): Record<string, Approval> => {
     let text: string;
@@ -405,7 +410,7 @@ export function createRegistry<M extends SourceManifest = RunnerManifest>(o: Reg
     mkdirSync(staging, { recursive: true });
     rmSync(stagingDir, { recursive: true, force: true });
     cpSync(s, stagingDir, { recursive: true });
-    if (hashFolder(stagingDir, `${label} folder`).sha256 !== l.sha256) { rmSync(stagingDir, { recursive: true, force: true }); throw new Error('the draft changed while it was copied; try again'); }
+    if (hashOf(stagingDir).sha256 !== l.sha256) { rmSync(stagingDir, { recursive: true, force: true }); throw new Error('the draft changed while it was copied; try again'); }
     return { ...l, stagingDir };
   }
   const reject = (name: string, hash: string) => rmSync(join(staging, `${name}-${hash.slice(0, 16)}`), { recursive: true, force: true });
@@ -416,10 +421,10 @@ export function createRegistry<M extends SourceManifest = RunnerManifest>(o: Reg
     const target = join(dir, name), cur = folderOf(name), staged = join(staging, `${name}-${hash.slice(0, 16)}`);
     let src: string;
     if (existsSync(staged)) {
-      const h = hashFolder(staged, `${label} folder`);
+      const h = hashOf(staged);
       if (h.sha256 !== hash) throw new Error('stale: the staged copy no longer matches the hash that was shown');
       src = staged;
-    } else if (existsSync(cur) && hashFolder(cur, `${label} folder`).sha256 === hash) src = cur;
+    } else if (existsSync(cur) && hashOf(cur).sha256 === hash) src = cur;
     else throw new Error(`stale: nothing matches the hash that was shown; propose or place the ${label} again`);
     const l = load(src, { name });
     mkdirSync(dir, { recursive: true });
@@ -428,7 +433,7 @@ export function createRegistry<M extends SourceManifest = RunnerManifest>(o: Reg
       const tmp = join(dir, `.new-${name}-${randomBytes(4).toString('hex')}`), prev = join(dir, `.prev-${name}`);
       cpSync(src, tmp, { recursive: true });
       step('copied');
-      if (hashFolder(tmp, `${label} folder`).sha256 !== hash) { rmSync(tmp, { recursive: true, force: true }); throw new Error('stale: the copy does not match the hash'); }
+      if (hashOf(tmp).sha256 !== hash) { rmSync(tmp, { recursive: true, force: true }); throw new Error('stale: the copy does not match the hash'); }
       if (existsSync(target)) {
         mkdirSync(old, { recursive: true });
         const day = new Date().toISOString().slice(0, 10);
@@ -453,5 +458,5 @@ export function createRegistry<M extends SourceManifest = RunnerManifest>(o: Reg
   }
 
   const stagingDir = (name: string, hash: string) => join(staging, `${name}-${hash.slice(0, 16)}`);
-  return { dir, folderOf, list, info, use, stage, reject, approve, approvals, recover, stagingDir };
+  return { dir, folderOf, list, info, use, stage, reject, approve, approvals, recover, stagingDir, hash: hashOf };
 }
