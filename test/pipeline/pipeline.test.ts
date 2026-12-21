@@ -121,7 +121,7 @@ test('escalate.rules: the escalation records its own route on the item, kept thr
 test('validation: unknown keys', () => {
   assert.match(errs(spec() + 'bogus: 1\n'), /Unrecognized key: "bogus"/);
   assert.match(errs(spec(undefined, STEPS.replace('prompt: do a', 'prompt: do a\n    colour: red'))), /steps\.a: Unrecognized key: "colour"/);
-  assert.match(errs(spec(undefined, STEPS.replace('{verified: b,', '{verified: b, bogus: b,'))), /steps\.a\.on: Unrecognized key: "bogus"/);
+  assert.match(errs(spec(undefined, STEPS.replace('{verified: b,', '{verified: b, bogus: b,'))), /steps\.a\.on\.bogus: unknown key "bogus": an agent step routes verified, partial and failed only/); // a script step also routes exit codes and else; the keys are checked per kind in parse()
 });
 
 test('validation: unknown targets and start', () => {
@@ -1864,4 +1864,104 @@ test('started-with version: a reload keeps it, an old log line without specVersi
   });
   assert.equal(panelViews([reduce([{ ...started, specVersion: 2 }])])[0].data.specVersion, undefined); // current: no mark
   assert.doesNotMatch(renderStatus(reduce([{ ...started, specVersion: 2 }])), /outdated/);
+});
+
+// ---- script steps ----
+const SCRIPT_STEPS = `start: a
+steps:
+  a:
+    prompt: do a
+    on: {verified: s}
+  s:
+    kind: script
+    command: [node, check.js, '{{item.id}}']
+    on: {'0': skip, '4': done, failed: escalate, else: b}
+  b:
+    prompt: do b
+    on: {verified: done}
+`;
+const script = (steps = SCRIPT_STEPS, head = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1') => spec(head, steps);
+
+test('script steps: parse accepts kind, command, timeout_s and every on key shape', () => {
+  const s = parse(script());
+  assert.equal(s.steps.s.kind, 'script');
+  assert.deepEqual(s.steps.s.command, ['node', 'check.js', '{{item.id}}']);
+  assert.deepEqual(s.steps.s.on, { '0': 'skip', '4': 'done', failed: 'escalate', else: 'b' });
+  assert.equal(parse(script(SCRIPT_STEPS.replace("command: [node, check.js, '{{item.id}}']", "command: [node, check.js]\n    timeout_s: 5"))).steps.s.timeout_s, 5);
+  assert.equal(parse(script(SCRIPT_STEPS.replace('failed: escalate, ', ''))).steps.s.on.failed, undefined); // a missing key escalates, as for agent steps
+});
+
+test('script steps: parse rejects every wrong shape with the key path', () => {
+  const bad = (steps: string, re: RegExp) => assert.match(errs(script(steps)), re);
+  bad(SCRIPT_STEPS.replace('command: [node', 'command: node'), /steps\.s\.command: must be a list of argv words, like \[node, check\.js, \{\{item\.id\}\}\]: Jarvis runs no shell/);
+  bad(SCRIPT_STEPS.replace("command: [node, check.js, '{{item.id}}']", "command: [node, check.js]\n    prompt: work"), /steps\.s: a script step has no prompt, system_prompt or agent: the command is the work/);
+  bad(SCRIPT_STEPS.replace("command: [node, check.js, '{{item.id}}']", "command: [node, check.js]\n    agent: {name: w, role: coder}"), /a script step has no prompt/);
+  bad(SCRIPT_STEPS.replace("command: [node, check.js, '{{item.id}}']", "command: [node, check.js]\n    status_source: ci"), /steps\.s\.status_source: a script step has no status_source: it runs a command, it does not wait on one/);
+  bad(SCRIPT_STEPS.replace('    kind: script', '    kind: script\n    arbiter: true'), /steps\.s\.arbiter: a script step carries no report to judge/);
+  bad(SCRIPT_STEPS.replace("    command: [node, check.js, '{{item.id}}']", '    timeout_s: 5'), /steps\.s\.command: a script step needs command: the argv of the command, one word per entry, never a shell line/);
+  bad(SCRIPT_STEPS.replace("on: {'0': skip", "on: {'01': done, '0': skip"), /steps\.s\.on\.01: a script step routes by exit code \(a number 0 to 255\), verified, partial, failed or else/);
+  bad(SCRIPT_STEPS.replace("on: {'0': skip", "on: {256: done, '0': skip"), /steps\.s\.on\.256: a script step routes exit codes 0 to 255, not 256/);
+  bad(SCRIPT_STEPS.replace("on: {'0': skip", "on: {x: done, '0': skip"), /steps\.s\.on\.x: a script step routes by exit code \(a number 0 to 255\), verified, partial, failed or else/);
+  bad(SCRIPT_STEPS.replace("command: [node, check.js, '{{item.id}}']", "command: [node, check.js, '{{item.nope}}']"), /steps\.s\.command\.2: unknown placeholder \{\{item\.nope\}\}/);
+  assert.match(errs(spec('source: {kind: counter}\ngoal: {done: 1}\npool: 1', 'start: a\nsteps:\n  a:\n    prompt: x\n    on: {verified: done, 4: b}\n')), /steps\.a\.on\.4: unknown key "4": an agent step routes verified, partial and failed only/); // a numeric key on an agent step
+  assert.match(errs(spec('source: {kind: counter}\ngoal: {done: 1}\npool: 1', 'start: a\nsteps:\n  a:\n    command: [x]\n')), /steps\.a\.command: only a script step has one/); // an agent step
+  assert.match(errs(script(`start: w\nsteps:\n  w:\n    kind: watch\n    status_source: ci\n    timeout_s: 5\n    on: {verified: done}\n`)), /steps\.w\.timeout_s: only a script step has one/); // a watch step
+});
+
+test('script steps: the exit code routes first, then the classification, then else', () => {
+  const p = drive(script());
+  p.move({ item: 'i1', verdict: 'verified' }); // a -> s
+  const byCode = p.move({ item: 'i1', verdict: 'failed', exit: 4 });
+  assert.ok(byCode.ok && byCode.to === 'done', 'the exit-code key 4 wins over the failed classification');
+  const ev = p.events.filter((e) => e.type === 'pipeline_moved').at(-1) as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+  assert.deepEqual([ev.exit, ev.verdict, ev.signature], [4, 'failed', undefined]); // the raw exit rides along, no invented signature
+  const q = drive(script());
+  q.move({ item: 'i1', verdict: 'verified' });
+  const byZero = q.move({ item: 'i1', verdict: 'verified', exit: 0 });
+  assert.ok(byZero.ok && byZero.to === 'skip', 'the exit-code key 0 wins over the verified classification');
+  const r = drive(script());
+  r.move({ item: 'i1', verdict: 'verified' });
+  const byElse = r.move({ item: 'i1', verdict: 'partial', exit: 7 });
+  assert.ok(byElse.ok && byElse.to === 'b', 'no code key and no partial key: else routes');
+  const s = drive(script());
+  s.move({ item: 'i1', verdict: 'verified' });
+  const byVerdict = s.move({ item: 'i1', verdict: 'failed' }); // no exit at all: the classification routes
+  assert.ok(byVerdict.ok && byVerdict.to === 'escalate');
+  const moved = s.events.filter((e) => e.type === 'pipeline_moved').at(-1) as Extract<PipelineEvent, { type: 'pipeline_moved' }>;
+  assert.equal(moved.exit, undefined); // a move without an exit code carries none
+});
+
+test('script steps: no transition escalates with the exit code or the signature in the note, and the log path rides along', () => {
+  const noMatch = SCRIPT_STEPS.replace("failed: escalate, else: b", ''); // on: 0 and 4 only
+  const p = drive(script(noMatch));
+  p.move({ item: 'i1', verdict: 'verified' });
+  const r = p.move({ item: 'i1', verdict: 'failed', exit: 5, log: '/r/i1.log' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.equal(p.st.items.i1.reason, 'step s exit 5: no transition; log: /r/i1.log');
+  const q = drive(script(noMatch));
+  q.move({ item: 'i1', verdict: 'verified' });
+  const s = q.move({ item: 'i1', verdict: 'failed', signature: 'script-error' }); // a killed child: no exit code
+  assert.ok(s.ok && s.to === 'escalate');
+  assert.equal(q.st.items.i1.reason, 'step s script-error: no transition');
+  const t = drive(script(noMatch));
+  t.move({ item: 'i1', verdict: 'verified' });
+  t.move({ item: 'i1', verdict: 'partial' }); // no exit, no signature: the note names the verdict
+  assert.equal(t.st.items.i1.reason, 'step s verdict partial: no transition');
+});
+
+test('script steps: a self-loop runs out of attempts and lands on on_exhausted', () => {
+  const SELF = `start: s
+steps:
+  s:
+    kind: script
+    command: [node, x.js]
+    on: {'4': s}
+    on_exhausted: skip
+`;
+  const p = drive(script(SELF, 'source: {kind: counter}\ngoal: {done: 1}\npool: 1'));
+  const again = p.move({ item: 't-1', verdict: 'failed', exit: 4 });
+  assert.ok(again.ok && again.to === 's', 'the code key 4 runs the step again');
+  assert.equal(p.st.items['t-1'].attempts.s, 2);
+  const out = p.move({ item: 't-1', verdict: 'failed', exit: 4 });
+  assert.ok(out.ok && out.to === 'skip', 'attempts used up: on_exhausted, not an endless loop');
 });

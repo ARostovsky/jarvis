@@ -248,6 +248,19 @@ test('pipeline-check: a secret-like value and a loop or dead step give warnings 
   assert.equal(cli(intakeNoSeen).out, 'OK demo: 2 steps, source agent, goal all, pool 2\nformat version 2 (current 2)');
 });
 
+test('pipeline-check: a script step with exit-code, verdict and else keys passes, and a numeric-key loop warns', () => {
+  const dir = tmp(), f = join(dir, 's.yaml');
+  const B = '  b:\n    workdir: none\n    prompt: "finish {{item.id}}"\n    on: {verified: done}\n';
+  writeFileSync(f, SPEC.replace(B, '  b:\n    kind: script\n    workdir: none\n    command: [node, check.js]\n    on: {0: done, verified: b, failed: escalate, else: b}\n'));
+  assert.equal(cli(f).out, 'OK demo: 2 steps, source list, goal all, pool 2\nformat version 2 (current 2)');
+  const loop = join(dir, 'sl.yaml');
+  writeFileSync(loop, SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: b, failed: escalate}\n    max_attempts: 4').replace(B, "  b:\n    kind: script\n    command: [node, check.js]\n    on: {'4': a, else: done}\n    max_attempts: 5\n"));
+  assert.match(cli(loop).out, /\nwarning: steps a, b loop through 4 and every one allows more than 2 attempts/);
+  const selfLoop = join(dir, 'ss.yaml');
+  writeFileSync(selfLoop, `pipeline: demo\nversion: 2\nsource: {kind: counter}\ngoal: {done: 1}\npool: 1\nstart: a\nsteps:\n  a:\n    kind: script\n    command: [node, x.js]\n    on: {else: a}\n    max_attempts: 3\n`);
+  assert.match(cli(selfLoop).out, /\nwarning: steps a loop through else and every one allows more than 2 attempts/);
+});
+
 test('a spec with a watch step passes the check with a warning, and pipeline_start needs a usable status source', () => {
   const watch = SPEC.replace('on: {verified: b, failed: escalate}', 'on: {verified: w, failed: escalate}').replace('  b:\n', '  w:\n    kind: watch\n    status_source: ci\n    on: {verified: b}\n  b:\n');
   const data = dataWith({ watch });

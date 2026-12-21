@@ -17,8 +17,8 @@ const NOT_IN_PARSER_YET: string[] = [];
 const GONE_FROM_SCHEMA: string[] = [];
 
 // Every property path of schema 1, in the dotted form of specFields(): nested keys after a dot, array members as [], and
-// the two records as steps.<step> and checks.<check>.
-const MAP_KEY: Record<string, string> = { checks: '<check>' }; // every other record in the spec holds steps
+// the three records as steps.<step>, checks.<check> and steps.<step>.on.<key> (a verdict, an exit code or else).
+const MAP_KEY: Record<string, string> = { checks: '<check>', 'steps.<step>.on': '<key>' }; // every other record in the spec holds steps
 function schemaFields(schema: Record<string, any>): string[] {
   const out = new Set<string>();
   const walk = (n: any, p: string): void => {

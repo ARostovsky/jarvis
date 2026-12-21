@@ -373,15 +373,15 @@
     "step": {
       "type": "object",
       "additionalProperties": false,
-      "description": "One step of the pipeline: an agent step does work, a watch step waits on an external status.",
+      "description": "One step of the pipeline: an agent step does work, a watch step waits on an external status, a script step runs a command.",
       "properties": {
         "kind": {
           "title": "step kind",
           "type": "string",
-          "enum": ["agent", "watch"],
+          "enum": ["agent", "watch", "script"],
           "default": "agent",
-          "description": "agent: an agent does the work. watch: the item waits for an external status.",
-          "x-allowed": "\"agent\" or \"watch\""
+          "description": "agent: an agent does the work. watch: the item waits for an external status. script: a command runs, its exit code routes the item.",
+          "x-allowed": "\"agent\", \"watch\" or \"script\""
         },
         "arbiter": {
           "title": "arbiter routing (NEW)",
@@ -494,37 +494,36 @@
           "description": "Runner source name whose rows drive this watch step. Only the user approves a status source; pipeline_start refuses one that is not approved and enabled for the workspace.",
           "x-allowed": "an approved runner source name, only with kind \"watch\""
         },
+        "command": {
+          "title": "command",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "description": "The argv of a script step, one word per entry: Jarvis starts no shell, and a placeholder fills one whole word. Required and only with kind script.",
+          "x-allowed": "1 to 100 words of at most 500 characters each"
+        },
+        "timeout_s": {
+          "title": "timeout",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Seconds the command of this script step may work. The default is defaults.scriptTimeoutS of pipelines.json.",
+          "x-allowed": "a whole number of seconds from 1 to 86400"
+        },
         "on": {
-          "title": "verdict routing",
+          "title": "routing",
           "type": "object",
-          "additionalProperties": false,
-          "description": "Where the item goes for each verdict. A missing key means escalate.",
-          "x-allowed": "step names, done, skip or escalate",
-          "properties": {
-            "verified": {
-              "title": "on verified",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 40,
-              "description": "Where the item goes when the verdict is verified.",
-              "x-allowed": "a step name, done, skip or escalate"
-            },
-            "partial": {
-              "title": "on partial",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 40,
-              "description": "Where the item goes when the verdict is partial.",
-              "x-allowed": "a step name, done, skip or escalate"
-            },
-            "failed": {
-              "title": "on failed",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 40,
-              "description": "Where the item goes when the verdict is failed.",
-              "x-allowed": "a step name, done, skip or escalate"
-            }
+          "propertyNames": { "pattern": "^(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5]|verified|partial|failed|else)$" },
+          "description": "Where the item goes next. An agent or watch step routes the verdicts verified, partial and failed; a script step also routes exit codes 0 to 255 and the fallback else. A missing key means escalate.",
+          "x-allowed": "keyed by verified, partial, failed, an exit code or else",
+          "additionalProperties": {
+            "title": "target",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "The step name, done, skip or escalate this key routes to.",
+            "x-allowed": "a step name, done, skip or escalate"
           }
         },
         "max_attempts": {

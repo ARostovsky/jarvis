@@ -4,13 +4,13 @@ A pipeline sends items through a graph of agent steps without you in the loop. A
 
 Every spec field, its type and its limits are in `templates/pipelines/schema.json`: each property there has a title, a description and its allowed values. This page is the behavior reference. `templates/pipelines/SKILL.md` is the short instruction file for the agent that writes a spec: ask Jarvis for a pipeline and a builder agent reads it, writes the file and runs `jarvis pipeline-check`; it never starts the pipeline.
 
-Contents: [Concept](#concept), [Spec fields](#spec-fields), [Where specs live](#where-specs-live), [Check a spec](#check-a-spec), [Start and arbiter tools](#start-and-arbiter-tools), [Watch steps and checks](#watch-steps-and-checks), [Steps without the arbiter](#steps-without-the-arbiter), [Escalation, caps and budget](#escalation-caps-and-budget), [Queue and pause](#queue-and-pause), [Spec reload](#spec-reload), [Pool and autoscale](#pool-and-autoscale), [Settings](#settings), [HTTP endpoints](#http-endpoints), [What you see](#what-you-see), [Restart and reset](#restart-and-reset), [Known limits](#known-limits).
+Contents: [Concept](#concept), [Spec fields](#spec-fields), [Where specs live](#where-specs-live), [Check a spec](#check-a-spec), [Start and arbiter tools](#start-and-arbiter-tools), [Watch steps and checks](#watch-steps-and-checks), [Steps without the arbiter](#steps-without-the-arbiter), [Script steps](#script-steps), [Escalation, caps and budget](#escalation-caps-and-budget), [Queue and pause](#queue-and-pause), [Spec reload](#spec-reload), [Pool and autoscale](#pool-and-autoscale), [Settings](#settings), [HTTP endpoints](#http-endpoints), [What you see](#what-you-see), [Restart and reset](#restart-and-reset), [Known limits](#known-limits).
 
 ## Concept
 
 - An **item** has an `id` and a `title`, and may have a `link` and a `payload` (free text).
 - A **source** makes items: `list` (fixed items, inline or from a file), `agent` (an intake agent fetches the next item) or `counter` (numbered items, never ends).
-- A **step** is `agent` (Jarvis starts an agent for the item) or `watch` (the item waits on the external status of one id).
+- A **step** is `agent` (Jarvis starts an agent for the item), `watch` (the item waits on the external status of one id) or `script` (a command works for the item and its exit code routes it; see [Script steps](#script-steps)).
 - A step agent ends its report with a verdict: `verified`, `partial` or `failed`. The arbiter (the Jarvis agent of the workspace) reads the report and calls `pipeline_advance` with that verdict, unless the step runs without the arbiter (below). The `on` map of the step turns the verdict into a target: a step name or a terminal. A step may point back to an earlier step: that is a fix loop.
 - Terminals: `done` (counts toward the goal), `skip` (the item ends and does not count) and `escalate` (the item waits for an answer).
 - The **pool** is how many items are in flight at once. The **goal** is how many must reach `done`, or `all`.
@@ -35,11 +35,13 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | `escalate.to` | `arbiter` | Who answers escalations. See [Escalation, caps and budget](#escalation-caps-and-budget). |
 | `escalate.rules` | none | Routes one escalation by its `SIGNATURE`: the first rule whose pattern matches decides who answers it. See [Escalation, caps and budget](#escalation-caps-and-budget). |
 | `escalate.same_failure`, `escalate.open_escalations` | 3, 2 | The same failure signature on `same_failure` items pauses the pipeline; no new item starts while `open_escalations` items wait. |
-| `start` | required | Name of the first step. It must be an agent step. |
-| `steps` | required | Map of step name to step, at most 30. Step fields: `kind` (`agent` or `watch`), `arbiter` (the pipeline's value), `agent` (`name`, `role`, `effort`, `reuse`, `serial`; `role` names a role of the squad of the workspace, resolved into connection, model and effort at spawn time), `prompt`, `system_prompt` (no placeholders in it), `workdir` (`item`: the item worktree, or `none`: an empty folder), `status_source` (a watch step), `on` (a missing verdict escalates), `max_attempts` (2), `on_exhausted` (`escalate`, `skip` or a step, never `done`). |
+| `start` | required | Name of the first step. It must be an agent or script step. |
+| `steps` | required | Map of step name to step, at most 30. Step fields: `kind` (`agent`, `watch` or `script`), `arbiter` (the pipeline's value), `agent` (`name`, `role`, `effort`, `reuse`, `serial`; `role` names a role of the squad of the workspace, resolved into connection, model and effort at spawn time), `prompt`, `system_prompt` (no placeholders in it), `workdir` (`item`: the item worktree, or `none`: an empty folder), `command` (a script step's argv, one word per entry, never a shell line; see [Script steps](#script-steps)), `timeout_s` (a script step's own command timeout; the default is `defaults.scriptTimeoutS` of [Settings](#settings)), `status_source` (a watch step), `on` (a missing key escalates; a script step also routes exit codes and `else`), `max_attempts` (2), `on_exhausted` (`escalate`, `skip` or a step, never `done`). |
 | `checks`, `pool_autoscale` | none | See [Watch steps and checks](#watch-steps-and-checks) and [Pool and autoscale](#pool-and-autoscale). |
 
 Prompt placeholders, filled from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{rerun}}`, `{{prev_refs}}`, `{{last_report}}`, `{{ref}}` and `{{history}}`. An unknown placeholder stays as written.
+
+Command placeholders of a script step's `command`, each filled into one whole argv word (never split, never through a shell): `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}`, `{{item.slug}}`, `{{branch}}`, `{{base}}`, `{{pid}}`, `{{ref}}`, `{{reports_dir}}`, `{{last_report}}`, `{{attempt}}` and `{{prev_refs}}`. An unknown placeholder stays as written.
 
 A step agent ends its report with lines the next step needs: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`. An intake agent ends with `ITEM: <id> | <title> | <link>` and the item text, or `NO MORE ITEMS`.
 
@@ -57,7 +59,7 @@ jarvis pipeline-check <file|name> [--data <dir>]
 
 - `<file>` is a path. `<name>` is a spec name, read from `<dir>/pipelines/<name>.yaml`, where `<dir>` is the workspace data folder (`--data`). It needs no server and no API, and uses the same parser as `pipeline_start`.
 - Exit 0: valid (`OK <pipeline>: <n> steps, source <kind>, goal <goal>, pool <n>` plus `warning:` lines). Exit 1: invalid, one error line per problem. Exit 2: wrong usage.
-- Warnings do not fail the check: an `agent` source prompt without `{{seen}}`, a step that is not reachable from `start`, a fix loop in which every step allows more than 2 attempts, text that looks like a secret, each `watch` step and each `check`, and `reuse` on a step with `workdir: item` or a name like a review.
+- Warnings do not fail the check: an `agent` source prompt without `{{seen}}`, a step that is not reachable from `start`, a fix loop in which every step allows more than 2 attempts (a script step closes a loop through any of its `on` keys: an exit code, a verdict or `else`), text that looks like a secret, each `watch` step and each `check`, and `reuse` on a step with `workdir: item` or a name like a review.
 
 ## Start and arbiter tools
 
@@ -96,6 +98,17 @@ A step with `arbiter: false` (its own flag, or the pipeline's) never waits for a
 The server logs a `pipeline_advanced` event (with `source: auto`) and shows the move in the panel. A later `pipeline_advance` call of the arbiter for the same item and agent returns `already advanced by the server`. Partial and failed reports, and every unclear case, still go to the arbiter.
 
 A `watch` step with `arbiter: false` needs no report at all: when the watched row reaches a final status, the server moves the item itself; a status that is not final changes nothing, and a dirty case falls back to the arbiter line.
+
+## Script steps
+
+A **script step** (`kind: script`) runs one command for the item instead of an agent. `command` is the argv of the command, one word per entry: Jarvis starts no shell, and a placeholder fills one whole word, so item text never reaches a shell and is never split into words. The command works in the step's `workdir`: `item` (the item's own worktree, or a plain folder of the item's name with no project repo) or `none` (a fresh empty folder that goes when the command ends).
+
+- **Routing.** The exit code goes first: the `on` map of a script step may name exit codes (`'0'` to `'255'`, digit keys), the three verdicts and the fallback word `else`. The key of the exact exit code wins; without one, the printed `VERDICT` line of stdout decides; without one of those, `else`; a key that matches nothing escalates. With no printed verdict, exit 0 is `verified` and any other code is `failed`: the code key comes before the classification, so exit 4 with `on: {'4': skip}` skips even though the classification says `failed`.
+- **Line protocol.** The command's stdout ends with the same lines an agent report ends with: `VERDICT: <verified, partial or failed>`, `REPORT: <absolute path>`, `REF: <external id>` and `SIGNATURE: <short failure class>` (`REPORT` and `REF` one word each). The last valid line of each kind wins.
+- **Timeout and spawn failure.** The command may work `timeout_s` seconds (the default is `defaults.scriptTimeoutS` of [Settings](#settings)). A timeout kills the whole child tree and the item fails with the signature `script-timeout`; a spawn failure or a killed child (no exit code) fails with `script-error`. Neither carries an exit code, so only the verdict keys, `else` and escalate can route it.
+- **Log.** The command's output goes to a log file in the reports folder, one per item and named after its branch, so a same-titled pair writes two logs. The capture keeps at most the last 512 KB of stdout and of stderr, and the file holds a 256 KB tail of the combined text. An escalation of a script step names the log path in its reason, so whoever looks has the evidence.
+- **No agent, no arbiter turn.** A script step starts no agent, so no live or spawn cap counts its items, and it needs no arbiter: the server applies the move itself and logs a `pipeline_advanced` event (with `source: auto`). A dirty outcome (an escalation, a pause, a budget line) still wakes the arbiter, through the same system note a dirty watch auto-move uses. `arbiter: true` on a script step is refused at parse time.
+- **Lifecycle.** A script step may be the start step. A stop and the pipeline's own end (the goal or an exhausted source) kill the commands of the pipeline; a pause lets them finish. A move that routes an item back into the step while its command runs kills the running command and starts it again. A command in flight across a server restart sends no answer (see [Restart and reset](#restart-and-reset)). A script step closes a fix loop through any of its `on` keys.
 
 ## Escalation, caps and budget
 
@@ -179,6 +192,7 @@ Pipelines are configured by `$DATA/pipelines.json` (global, like `runners.json`)
 | `limits.maxPool` | required | Largest pool of a pipeline (spec `pool`, stepper, autoscale `max`). |
 | `limits.gitTimeoutMs` | `120000` | Timeout of each git call of the collect and branch steps. |
 | `defaults.pool` | `1` | Pool of a spec without a `pool` field. |
+| `defaults.scriptTimeoutS` | `600` | Seconds a script step command may work when its step sets no `timeout_s`. After it the command is killed and its item fails. |
 
 A missing or invalid must-have (`version`, `enabled`, `limits.maxPool`) stops the server with a plain message before it listens. An invalid optional setting prints one warning and the default is used.
 
@@ -208,6 +222,7 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 
 - The event log is the source of truth. A server restart rebuilds each pipeline from its events: items, attempts, verdict history, spend, status, the queue and the pool set in the panel.
 - A step agent cut off by a restart sends no report. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., retry: true, agent: ...)`. The retry uses no attempt.
+- A command of a script step in flight across the restart sends no answer either. After the restart the arbiter gets one note per such item with the call `pipeline_advance(..., verdict: "failed", signature: "script-error")`.
 - A serial step keeps its queue and its block; a watch step whose status turned final during the restart gets its suggestion again. After a context reset of the arbiter, the seed carries one line per live pipeline with its counts and `pipeline_status`.
 
 ## Known limits

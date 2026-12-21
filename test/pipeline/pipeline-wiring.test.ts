@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../../src/pipeline/pipeline-wiring.ts';
+import type { ScriptRun } from '../../src/pipeline/pipeline-script.ts';
 import { hashOf } from '../../src/pipeline/pipeline-catalog.ts';
 import { parse, refClash, type PipelineEvent } from '../../src/pipeline/pipeline.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
@@ -40,7 +41,7 @@ function fakeClock() {
 }
 
 function setup(extra: Partial<PipelineDeps> = {}) {
-  const log: PipelineEvent[] = [], spawned: (StepSpawn & { id: string })[] = [], stopped: string[] = [], notices: string[] = [], clock = fakeClock(), costs: Record<string, number> = { 'ag-1': 3 };
+  const log: PipelineEvent[] = [], spawned: (StepSpawn & { id: string })[] = [], stopped: string[] = [], notices: string[] = [], arbiterNotes: string[] = [], clock = fakeClock(), costs: Record<string, number> = { 'ag-1': 3 };
   let n = 0;
   const make = () => createPipelines({
     emit: (_t, e) => log.push(e as PipelineEvent),
@@ -50,13 +51,14 @@ function setup(extra: Partial<PipelineDeps> = {}) {
     reportsDir: (pid) => `/reports/${pid}`,
     data: () => '/r', // the catalog: these tests start by absolute path only
     notice: (t) => { notices.push(t); },
+    arbiterNote: (t) => { arbiterNotes.push(t); },
     ...clock,
     ...extra,
   });
   // Like the arbiter, a call passes the agent bound to the item (the [pipeline] line says so) unless the test gives one itself.
   const named = (c: ReturnType<typeof createPipelines>) => ({ ...c, advance: (a: Parameters<typeof c.advance>[0]) => c.advance('agent' in a ? a : { agent: boundAgent(a.item), ...a }) });
   const boundAgent = (item: string) => ([...log].reverse().find((e) => (e.type === 'pipeline_moved' && e.item === item) || (e.type === 'pipeline_dispatched' && e.item === item) || (e.type === 'pipeline_item_added' && e.item.id === item)) as { agent?: string } | undefined)?.agent;
-  return { p: named(make()), make: () => named(make()), log, spawned, stopped, notices, clock, costs };
+  return { p: named(make()), make: () => named(make()), log, spawned, stopped, notices, arbiterNotes, clock, costs };
 }
 const fails = (f: () => unknown, re: RegExp) => assert.throws(f, re);
 
@@ -2445,4 +2447,227 @@ test('watch: a re-added row of an item whose run is already final gives one exte
   assert.deepEqual(again.restartNotes(() => false, () => 'failed').length, 1);
   const re = again.externalLine({ source: 'ci', id: 'CI-1', to: 'failed' });
   assert.ok(typeof re === 'object' && /^\[pipeline demo\] "i1"/.test(re.line));
+});
+
+// ---- script steps ----
+const SCRIPT = `pipeline: demo
+version: 2
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
+goal: {done: all}
+pool: 2
+start: s
+steps:
+  s:
+    kind: script
+    command: [node, check.js, '{{item.id}}', 'attempt {{attempt}}', '{{branch}}']
+    on: {'0': done, failed: escalate}
+`;
+const ONE = SCRIPT.replace(', {id: i2, title: Two}', '');
+
+// A controller whose exec runs no process: every call is held at a gate until the test answers it. scriptDir makes a real folder per item, so workdir none can be seen to go.
+function scripts(extra: Partial<PipelineDeps> = {}, o: { reports?: string } = {}) {
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), []));
+  const scratch = tmp(), calls: { argv: string[]; cwd: string; timeoutMs: number }[] = [], killed: number[] = [], gate: ((r: ScriptRun) => void)[] = [];
+  const s = setup({
+    exec: (argv, x) => {
+      const at = calls.length;
+      calls.push({ argv, cwd: x.cwd, timeoutMs: x.timeoutMs });
+      let res!: (r: ScriptRun) => void;
+      const done = new Promise<ScriptRun>((r) => { res = r; });
+      gate.push(res);
+      return { done, kill: () => { killed.push(at + 1); } };
+    },
+    scriptDir: (pid, branch, wd) => { const d = join(scratch, `${pid}-${wd}-${branch.replace(/\//g, '-')}`); mkdirSync(d, { recursive: true }); return d; },
+    reportsDir: () => o.reports ?? `/reports/${scratch.length}`,
+    ...extra,
+  });
+  const finish = async (run: ScriptRun) => { for (const g of gate.splice(0)) g({ ...run }); await new Promise((r) => setImmediate(r)); };
+  return { ...s, calls, killed, scratch, finish };
+}
+const movedOf = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_moved') as Extract<PipelineEvent, { type: 'pipeline_moved' }>[];
+
+test('script steps: the start step runs one command per item with whole-word placeholders and starts no agent', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(SCRIPT) });
+  assert.equal(s.spawned.length, 0);
+  assert.deepEqual(s.calls.map((c) => c.argv), [['node', 'check.js', 'i1', 'attempt 1', 'hatari/one'], ['node', 'check.js', 'i2', 'attempt 1', 'hatari/two']]);
+  assert.deepEqual(s.calls.map((c) => c.timeoutMs), [600_000, 600_000], 'no timeout_s: the config default');
+  await s.finish({ code: 0, stdout: 'ok\n', stderr: '' });
+  assert.match(s.p.status('demo'), /^demo \[done\]: done 2 of all/);
+  assert.deepEqual(movedOf(s.log).map((e) => [e.item, e.to, e.exit]), [['i1', 'done', 0], ['i2', 'done', 0]], 'the exit-code key 0 routed both, the exit rides along');
+  assert.ok(s.log.some((e) => e.type === 'pipeline_advanced' && (e as Extract<PipelineEvent, { type: 'pipeline_advanced' }>).source === 'auto'));
+  assert.equal(s.spawned.length, 0, 'a script step never starts an agent');
+});
+
+test('script steps: timeout_s of the step beats the config default', () => {
+  const s = scripts();
+  s.p.start({ spec: write(SCRIPT.replace('kind: script', 'kind: script\n    timeout_s: 5')) });
+  assert.deepEqual(s.calls.map((c) => c.timeoutMs), [5_000, 5_000]);
+});
+
+test('script steps: a VERDICT line classifies the move, the last one wins, and REPORT passes on', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {partial: b, failed: escalate}').replace('start: s\nsteps:\n', 'start: s\nsteps:\n  b:\n    agent: {name: wb, role: coder}\n    workdir: none\n    prompt: finish {{item.id}}\n    on: {verified: done}\n')) });
+  await s.finish({ code: 0, stdout: 'VERDICT: failed\nVERDICT: partial\nREPORT: /r/x.md\n', stderr: '' }); // code 0 alone would be verified: the last VERDICT line wins
+  assert.equal(s.spawned.length, 1, 'the partial route entered the agent step');
+  assert.equal(s.spawned[0].task, 'finish "i1"');
+  assert.deepEqual(movedOf(s.log).map((e) => [e.to, e.verdict, e.exit, e.report]), [['b', 'partial', 0, '/r/x.md']]);
+});
+
+test('script steps: a REF line of the output feeds a following watch step', async () => {
+  const watched: string[][] = [];
+  const s = scripts({ checkSource: () => {}, watch: (src, ref, label) => { watched.push([src, ref, label]); } });
+  s.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {verified: w, failed: escalate}').replace('start: s\nsteps:\n', 'start: s\nsteps:\n  w:\n    kind: watch\n    status_source: ci\n    on: {verified: done}\n')) });
+  await s.finish({ code: 0, stdout: 'VERDICT: verified\nREF: CI-9\n', stderr: '' });
+  assert.deepEqual(watched, [['ci', 'CI-9', 'One']]);
+  assert.match(s.p.status('demo'), /\| i1 \| w \|/);
+});
+
+test('script steps: a timeout and a spawn failure fail with their signatures and carry no exit', async () => {
+  const esc = ONE.replace("on: {'0': done, failed: escalate}", 'on: {failed: escalate}');
+  const s = scripts();
+  s.p.start({ spec: write(esc) });
+  await s.finish({ code: null, stdout: '', stderr: '', timedOut: true });
+  assert.deepEqual(movedOf(s.log).map((e) => [e.to, e.verdict, e.signature, e.exit]), [['escalate', 'failed', 'script-timeout', undefined]]);
+  const t = scripts();
+  t.p.start({ spec: write(esc) });
+  await t.finish({ code: null, stdout: '', stderr: '', error: 'spawn ENOENT' });
+  assert.deepEqual(movedOf(t.log).map((e) => [e.to, e.signature, e.exit]), [['escalate', 'script-error', undefined]]);
+  const u = scripts();
+  u.p.start({ spec: write(esc) });
+  await u.finish({ code: 1, stdout: 'SIGNATURE: flaky-net\n', stderr: '' }); // a printed SIGNATURE passes on, no invented one
+  assert.deepEqual(movedOf(u.log).map((e) => [e.signature, e.exit]), [['flaky-net', 1]]);
+  assert.equal(movedOf(u.log).every((e) => e.signature !== '1' && e.signature !== 'exit 1'), true, 'no automatic exit-code signature');
+});
+
+test('script steps: the output lands in a log file and an escalation names its path', async () => {
+  const reports = tmp();
+  const s = scripts({}, { reports: join(reports, 'rep') });
+  s.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {}')) }); // nothing matches: escalate
+  await s.finish({ code: 3, stdout: 'some\noutput\n', stderr: 'boom\n' });
+  const file = join(reports, 'rep', 'one.s.log');
+  assert.equal(readFileSync(file, 'utf8'), 'some\noutput\n[stderr]\nboom\n');
+  assert.match(s.notices[0], new RegExp(`^ESCALATE: i1 s step s exit 3: no transition; log: ${file.replace(/\//g, '\\/')}$`));
+});
+
+test('script steps: stop kills the running commands; a pause lets them finish', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(SCRIPT) });
+  s.p.stop('demo');
+  assert.deepEqual(s.killed, [1, 2]);
+  await s.finish({ code: null, stdout: '', stderr: '' });
+  assert.match(s.p.status('demo'), /\| i1 \| s \|/, 'a killed command of a stopped pipeline moves nothing');
+  const t = scripts();
+  t.p.start({ spec: write(SCRIPT) });
+  t.p.stop('demo', true);
+  assert.deepEqual(t.killed, [], 'a pause kills nothing');
+  await t.finish({ code: 0, stdout: '', stderr: '' });
+  assert.match(t.p.status('demo'), /done 2 of all/);
+});
+
+test('script steps: after a restart an in-flight script item tells the arbiter the failed call to make', () => {
+  const s = scripts();
+  s.p.start({ spec: write(SCRIPT) });
+  const again = s.make();
+  for (const e of JSON.parse(JSON.stringify(s.log)) as PipelineEvent[]) again.restore(e);
+  assert.deepEqual(again.restartNotes(() => false), [
+    '[pipeline demo] "i1" step s: the command was interrupted by a restart and no answer will come from it; call pipeline_advance("demo","i1", verdict: "failed", signature: "script-error").',
+    '[pipeline demo] "i2" step s: the command was interrupted by a restart and no answer will come from it; call pipeline_advance("demo","i2", verdict: "failed", signature: "script-error").',
+  ]);
+});
+
+test('script steps: an escalated item resolves back into the script step and the command runs again; a plain retry is refused', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(ONE) });
+  fails(() => s.p.advance({ pipeline: 'demo', item: 'i1', retry: true }), /step s is not an agent step: nothing to run again/); // while it works: a plain retry needs an agent to run again
+  await s.finish({ code: 5, stdout: '', stderr: '' }); // no 5 key: the failed classification escalates
+  assert.match(s.p.status('demo'), /escalated 1/);
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /ok: i1 s -> s/);
+  assert.deepEqual(s.calls[1].argv, ['node', 'check.js', 'i1', 'attempt 1', 'hatari/one'], 'the attempts reset with the resolve');
+  await s.finish({ code: 0, stdout: '', stderr: '' });
+  assert.match(s.p.status('demo'), /done 1 of all/);
+});
+
+test('script steps: the Add-next control starts a queued item at a script start step and says the command runs', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(ONE.replace('pool: 2', 'pool: 1\nescalate: {open_escalations: 1}')) });
+  await s.finish({ code: 5, stdout: '', stderr: '' }); // escalates: the open-escalations cap holds every new item
+  assert.match(s.p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'i9', title: 'Nine' } }), /queued/);
+  assert.match(s.p.next('demo'), /ok: item i9 of pipeline demo started, the command runs/);
+  assert.equal(s.calls.length, 2);
+  assert.deepEqual(s.calls[1].argv.slice(0, 3), ['node', 'check.js', 'i9']);
+});
+
+test('script steps: parallel items get their own working folders, and a workdir none folder goes when the command ends', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(SCRIPT) });
+  assert.equal(new Set(s.calls.map((c) => c.cwd)).size, 2, 'one folder per item branch');
+  const t = scripts();
+  t.p.start({ spec: write(SCRIPT.replace('kind: script', 'kind: script\n    workdir: none')) });
+  const cwds = t.calls.map((c) => c.cwd);
+  assert.equal(new Set(cwds).size, 2);
+  await t.finish({ code: 0, stdout: '', stderr: '' });
+  assert.ok(!existsSync(cwds[0]) && !existsSync(cwds[1]), 'the fresh folders go');
+  await s.finish({ code: 0, stdout: '', stderr: '' });
+  assert.ok(existsSync(s.calls[0].cwd) && existsSync(s.calls[1].cwd), 'an item workdir stays');
+});
+
+test('script steps: an escalation of the move wakes the arbiter, a clean move wakes nobody', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {}')) }); // nothing matches: the move escalates
+  await s.finish({ code: 3, stdout: '', stderr: '' });
+  assert.equal(s.arbiterNotes.length, 1, 'one wake, as a dirty watch auto-move gives one line');
+  assert.match(s.arbiterNotes[0], /^\[pipeline demo\] "i1" step s: the command ended with exit 3\.\nok: i1 s -> escalate\nESCALATE: i1 s step s exit 3: no transition$/);
+  assert.match(s.notices[0], /^ESCALATE: i1 s step s exit 3: no transition$/, 'the chat line still reaches the user');
+  const t = scripts();
+  t.p.start({ spec: write(ONE) });
+  await t.finish({ code: 0, stdout: '', stderr: '' });
+  assert.deepEqual(t.arbiterNotes, [], 'a clean move is quiet, exactly as a quiet watch auto-move');
+});
+
+test('script steps: the goal end kills a running command, as a stop does', async () => {
+  const wide = (goal: number) => SCRIPT.replace(', {id: i2, title: Two}', ', {id: i2, title: Two}, {id: i3, title: Three}').replace('pool: 2', 'pool: 3').replace('goal: {done: all}', `goal: {done: ${goal}}`);
+  const file = write(wide(3)), s = scripts();
+  s.p.start({ spec: file });
+  writeFileSync(file, wide(2));
+  s.clock.advance(5_000); // the drift tick applies the edited goal: two done items now end the pipeline while the third command runs
+  await s.finish({ code: 0, stdout: '', stderr: '' }); // every command answers at once: two items reach done, the goal fires while the third still runs
+  assert.deepEqual(s.killed, [3], 'the command of the third item dies with the pipeline');
+  assert.equal(movedOf(s.log).filter((e) => e.item === 'i3').length, 0, 'the killed command moves nothing');
+  assert.match(s.p.status('demo'), /^demo \[done\]: done 2 of 2/);
+});
+
+test('script steps: a stopped pipeline and a hand move both drop the workdir none folder', async () => {
+  const t = scripts();
+  t.p.start({ spec: write(SCRIPT.replace('kind: script', 'kind: script\n    workdir: none')) });
+  const cwds = t.calls.map((c) => c.cwd);
+  t.p.stop('demo');
+  await t.finish({ code: null, stdout: '', stderr: '' });
+  assert.ok(!existsSync(cwds[0]) && !existsSync(cwds[1]), 'the folders of killed commands go too');
+  const u = scripts();
+  u.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {verified: done, failed: escalate}').replace('kind: script', 'kind: script\n    workdir: none')) });
+  assert.match(u.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified' }), /ok: i1 s -> done/, 'the arbiter routes the item away by hand while the command works');
+  await u.finish({ code: 0, stdout: '', stderr: '' });
+  assert.ok(!existsSync(u.calls[0].cwd), 'the folder of a command whose item moved by hand goes');
+  assert.equal(u.log.filter((e) => e.type === 'pipeline_advanced').length, 0, 'the late result moves nothing');
+});
+
+test('script steps: a reroute back into the step while its command runs kills the old command first', async () => {
+  const s = scripts();
+  s.p.start({ spec: write(ONE.replace("on: {'0': done, failed: escalate}", 'on: {failed: s, verified: done}')) });
+  assert.match(s.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }), /ok: i1 s -> s/, 'the arbiter routes the in-flight item back into the step');
+  assert.deepEqual(s.killed, [1], 'the running command dies before the new one starts');
+  assert.equal(s.calls.length, 2, 'the command starts again');
+  await s.finish({ code: 0, stdout: '', stderr: '' }); // both commands answer: the old one is stale
+  assert.deepEqual(movedOf(s.log).filter((e) => e.to === 'done').map((e) => e.item), ['i1'], 'only the new command result moves the item on');
+  assert.equal(s.log.filter((e) => e.type === 'pipeline_advanced').length, 1, 'one auto move, not two');
+});
+
+test('script steps: two items of one title write two logs, named after their branches', async () => {
+  const reports = tmp();
+  const s = scripts({}, { reports });
+  s.p.start({ spec: write(SCRIPT.replace('{id: i1, title: One}, {id: i2, title: Two}', '{id: i1, title: Same}, {id: i2, title: Same}')) });
+  await s.finish({ code: 3, stdout: '', stderr: '' }); // both escalate, each note names its own log
+  assert.ok(existsSync(join(reports, 'same.s.log')) && existsSync(join(reports, 'same-2.s.log')), 'the -2 of the second branch tells the logs apart');
+  assert.deepEqual([...new Set(s.notices.filter((n) => n.includes('log: ')).map((n) => n.split('log: ')[1]))].sort(), [join(reports, 'same-2.s.log'), join(reports, 'same.s.log')]);
 });

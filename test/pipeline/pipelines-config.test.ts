@@ -14,7 +14,7 @@ const MODULE = resolve('src/pipeline/pipelines-config.ts');
 function start(file?: string) {
   const data = mkdtempSync(join(tmpdir(), 'jarvis-pipelines-config-test-'));
   if (file !== undefined) { mkdirSync(join(data, 'jarvis')); writeFileSync(join(data, 'jarvis', 'pipelines.json'), file); }
-  const code = `const { initPipelinesConfig } = await import(${JSON.stringify(MODULE)}); const c = initPipelinesConfig(); console.log('listening ' + JSON.stringify({ enabled: c.enabled, maxPool: c.limits.maxPool, gitTimeoutMs: c.limits.gitTimeoutMs, pool: c.defaults.pool }));`;
+  const code = `const { initPipelinesConfig } = await import(${JSON.stringify(MODULE)}); const c = initPipelinesConfig(); console.log('listening ' + JSON.stringify({ enabled: c.enabled, maxPool: c.limits.maxPool, gitTimeoutMs: c.limits.gitTimeoutMs, pool: c.defaults.pool, scriptTimeoutS: c.defaults.scriptTimeoutS }));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: data } });
   return { data, status: r.status, out: r.stdout, err: r.stderr, lines: r.stderr.split('\n').filter(Boolean), file: join(data, 'jarvis', 'pipelines.json') };
 }
@@ -72,6 +72,16 @@ test('resolve: defaults come from the schema, the default pool is clamped into m
   const c = resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 } }, []);
   assert.deepEqual([c.enabled, c.limits.maxPool, c.limits.gitTimeoutMs, c.defaults.pool], [true, 4, 120000, 1]);
   assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 2 }, defaults: { pool: 9 } }, []).defaults.pool, 2);
+});
+test('resolve: the script step timeout defaults to 600 and clamps into 1 to 86400', () => {
+  assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 } }, []).defaults.scriptTimeoutS, 600);
+  assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 }, defaults: { scriptTimeoutS: 5 } }, []).defaults.scriptTimeoutS, 5);
+  assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 }, defaults: { scriptTimeoutS: 0 } }, []).defaults.scriptTimeoutS, 1);
+  assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 }, defaults: { scriptTimeoutS: 90000 } }, []).defaults.scriptTimeoutS, 86400);
+  const bad = start(json({ ...GOOD, defaults: { scriptTimeoutS: 'soon' } }));
+  assert.equal(bad.status, 0);
+  assert.match(bad.lines[0], /pipelines\.json: defaults\.scriptTimeoutS \(script step timeout\) is "soon"\. Allowed: a whole number of seconds from 1 to 86400\. Using the default 600\.$/);
+  assert.equal(JSON.parse(bad.out.replace('listening ', '')).scriptTimeoutS, 600);
 });
 test('readPipelinesConfig leaves the file alone when it exists', () => {
   const data = mkdtempSync(join(tmpdir(), 'jarvis-pipelines-config-test-'));

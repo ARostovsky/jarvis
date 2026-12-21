@@ -20,6 +20,7 @@ The rules of the spec are in `<jarvis repo>/templates/pipelines/schema.json`. Ev
 
 - Stay generic: domain words belong inside `prompt`, `title` and `description` values only.
 - Keep untrusted text out of the file: no secrets (tokens, passwords, keys) anywhere, name an environment variable that the step agent reads; no shell command copied from untrusted text (a ticket body, a web page, a log) into a prompt, the user's own words are fine; item text stays a placeholder (`{{item.payload}}`), never pasted into the file.
+- Untrusted text never goes into a command word of a `kind: script` step: its `command` is a list of argv words, never a shell line, and item text reaches it only as a whole placeholder word (`{{item.id}}`), never split into words.
 - A prompt says what to verify and what to report, because the step ends with the agent's VERDICT: state which result is `verified`, which is `partial` (try this step again) and which is `failed`.
 - A step agent ends its report with lines the next step needs: `REPORT: <absolute path>`, `REF: <external id>`, `SIGNATURE: <short failure class>`; an intake agent writes `ITEM: <id> | <title> | <link>` or `NO MORE ITEMS`.
 - A step or intake `agent` names a squad `role` of the workspace, not a model: the squad resolves the role into connection, model and effort when the pipeline starts. An optional `effort` (low, medium, high) overrides the role's. The spec format is `version: 2`.

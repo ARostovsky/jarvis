@@ -27,6 +27,7 @@ import { conflictsOf } from './conflicts.ts';
 import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames, QUIET } from '../pipeline/pipeline-wiring.ts';
+import { runScriptCommand } from '../pipeline/pipeline-script.ts';
 import { SPEC_NAME } from '../pipeline/pipeline-catalog.ts';
 import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-settings.ts';
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
@@ -60,7 +61,7 @@ import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTIN
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
-import { WORKTREES, hasBranch, hasBranchA, branchOf, mainBranch, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChanges, wtChangesA, wtIgnored, wtIgnoredA, commitWork, commitWorkA, workCommit, makeWorkdir, itemWorkdir, freeItemWorkdir, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
+import { WORKTREES, hasBranch, hasBranchA, branchOf, mainBranch, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChanges, wtChangesA, wtIgnored, wtIgnoredA, commitWork, commitWorkA, workCommit, makeWorkdir, itemDir, itemWorkdir, freeItemWorkdir, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
 
 // Permanent facade re-exports: the symbols live in the leaf modules, the imports of this module stay unchanged.
 export type { Status, Agent, WorkspaceMeta, AskReply } from './agents-types.ts';
@@ -401,8 +402,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
       drop: (parent, name) => { jobs.unwatchParent(parent, name); },
       poll: (source) => { void jobs.poll(source).catch(() => {}); },
     },
+    // A script step runs one argv command, never a shell. workdir item: the item's own worktree, or (with no project repo) a plain folder of the item's name; workdir none: a fresh empty folder that goes when the command ends.
+    exec: (argv, o) => runScriptCommand(argv, o),
+    scriptDir: (pid, branch, workdir) => {
+      if (workdir === 'none') return makeWorkdir(`script-${pid}-${branch.replace(/^hatari\//, '').replace(/\//g, '-')}`.slice(0, 100)).cwd;
+      const repo = projectRepo();
+      if (repo) return itemWorkdir(repo, meta.id, pid, branch).cwd;
+      const dir = itemDir(meta.id, pid, branch);
+      return mkdirSync(dir, { recursive: true }) ?? dir; // no project repo: a plain folder, as any agent step without one
+    },
     costOf: (id) => agents.get(id)?.costUsd,
     notice: (text) => emit('text', { agentId: ARBITER, text, notice: true }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram
+    arbiterNote: (text) => systemNote(text), // the same system note a dirty watch auto-move line takes: an escalation or pause of a server-applied script move wakes the arbiter with it
     data: () => dir, // the workspace's data folder: the pipeline spec catalog lives in its pipelines/ subdir
     // Pool autoscale reads the verdicts of this workspace's metric collectors, read-only: undefined when the collector is missing, not allowed here or stale.
     collectorVerdict: (name) => { const v = collectors.views().find((x) => x.name === name); return v && v.state === 'ok' ? worstState(v.metrics) : undefined; },

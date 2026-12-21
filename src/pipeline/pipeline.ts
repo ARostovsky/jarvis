@@ -32,16 +32,20 @@ const reuseSchema = z.union([z.literal(true), z.strictObject({ items: z.number()
 const stepAgentSchema = agentSchema.extend({ reuse: reuseSchema.optional(), serial: z.boolean().optional() });
 const target = z.string().min(1).max(40);
 const stepSchema = z.strictObject({
-  kind: z.enum(['agent', 'watch']).default('agent'),
-  arbiter: z.boolean().optional(), // default: the pipeline's value (arbiterOf)
+  kind: z.enum(['agent', 'watch', 'script']).default('agent'),
+  arbiter: z.boolean().optional(), // default: the pipeline's value (arbiterOf); a script step may only say false: it carries no report to judge
   agent: stepAgentSchema.optional(),
   prompt: z.string().max(MAX_PROMPT).optional(),
   system_prompt: z.string().max(MAX_PROMPT).optional(), // static text appended to the system prompt of the step agent; per-item data goes into `prompt`
   workdir: z.enum(['item', 'none']).default('item'),
   status_source: z.string().min(1).max(60).optional(),
-  on: z.strictObject({ verified: target.optional(), partial: target.optional(), failed: target.optional() }).default({}),
+  // The routing map. An agent or watch step routes the three verdicts; a script step also routes exit codes (0 to 255, as digit keys) and the fallback word `else`.
+  // The keys are checked per kind in parse(), with line and column: a zod record cannot reject an unknown key per kind.
+  on: z.record(z.string(), target).default({}),
   max_attempts: z.number().int().min(1).max(20).default(DEFAULT_MAX_ATTEMPTS),
   on_exhausted: target.default('escalate'),
+  command: z.array(z.string().min(1).max(500), { error: (iss) => typeof iss.input === 'string' ? 'must be a list of argv words, like [node, check.js, {{item.id}}]: Jarvis runs no shell, so write one word per entry' : undefined }).min(1).max(100, { error: 'at most 100 words' }).optional(), // a script step's argv, one word per entry; a placeholder fills one whole word (never a shell)
+  timeout_s: z.number().int().min(1).max(86_400).optional(), // a script step's own timeout; the default comes from defaults.scriptTimeoutS of the pipelines config
 });
 const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('list'), items: z.array(itemSchema).max(MAX_ITEMS).optional(), file: absPath.optional() }),
@@ -111,6 +115,14 @@ export type Step = Spec['steps'][string];
 export type Item = z.output<typeof itemSchema>;
 export type Verdict = 'verified' | 'partial' | 'failed';
 export const VERDICTS: readonly Verdict[] = ['verified', 'partial', 'failed'];
+// The routing keys of a script step's `on`: an exit code (digits 0-255, no leading zero), the three verdicts or `else`.
+export const SCRIPT_ON_KEY = /^(?:0|[1-9][0-9]{0,2}|verified|partial|failed|else)$/;
+export const scriptOnKeyError = (k: string) => SCRIPT_ON_KEY.test(k) && /^[0-9]+$/.test(k) && Number(k) > 255
+  ? `a script step routes exit codes 0 to 255, not ${k}`
+  : 'a script step routes by exit code (a number 0 to 255), verified, partial, failed or else';
+// The placeholders a script step's command words may hold: each fills one whole argv word (never split, never a shell). Item text reaches argv only this way.
+export const SCRIPT_VARS = ['item.id', 'item.title', 'item.link', 'item.payload', 'item.slug', 'branch', 'base', 'pid', 'ref', 'reports_dir', 'last_report', 'attempt', 'prev_refs'] as const;
+export const scriptVarsList = () => SCRIPT_VARS.map((v) => `{{${v}}}`).join(', ');
 // Who routes a step: the step's own `arbiter` when it has one, else the pipeline's value.
 export const arbiterOf = (s: Spec, step: string) => own(s.steps, step)?.arbiter ?? s.arbiter;
 
@@ -137,7 +149,9 @@ export class PipelineSpecError extends Error {
   constructor(errors: string[]) { super(errors.join('\n')); this.errors = errors; }
 }
 
-// Every key a spec may hold, as dotted paths (`steps.<step>.on.verified`, `source.items[].id`), read from the schema itself. The authoring skill lists exactly these keys: a test compares the two. An unknown kind of schema node throws, so a new construct cannot drop fields from the list unnoticed.
+// Every key a spec may hold, as dotted paths (`steps.<step>.on.<key>`, `source.items[].id`), read from the schema itself. The authoring skill lists exactly these keys: a test compares the two. An unknown kind of schema node throws, so a new construct cannot drop fields from the list unnoticed.
+// RECORD_KEY names what one record's keys stand for: a step, a check, or a key of an `on` routing map (a verdict, an exit code or `else`).
+const RECORD_KEY: Record<string, string> = { checks: '<check>', 'steps.<step>.on': '<key>' };
 export function specFields(): string[] {
   const out = new Set<string>();
   const walk = (schema: { _zod: { def: any } }, path: string): void => {
@@ -145,7 +159,7 @@ export function specFields(): string[] {
     if (d.type === 'optional' || d.type === 'default') walk(d.innerType, path);
     else if (d.type === 'array') walk(d.element, `${path}[]`);
     else if (d.type === 'union') for (const o of d.options) walk(o, path);
-    else if (d.type === 'record') walk(d.valueType, `${path}.${path === 'checks' ? '<check>' : '<step>'}`);
+    else if (d.type === 'record') walk(d.valueType, `${path}.${RECORD_KEY[path] ?? '<step>'}`);
     else if (d.type === 'object') for (const [k, v] of Object.entries(d.shape)) { const p = path ? `${path}.${k}` : k; out.add(p); walk(v as never, p); }
     else if (!['string', 'number', 'boolean', 'enum', 'literal'].includes(d.type)) throw new Error(`specFields: unknown schema type ${d.type} at ${path || '(spec)'}`);
   };
@@ -216,18 +230,33 @@ export function parse(text: string, file?: string): Spec {
     const seen = new Set<string>();
     for (const [i, it] of s.source.items.entries()) { if (seen.has(it.id)) bad(['source', 'items', i, 'id'], `duplicate id "${it.id}"`); seen.add(it.id); }
   }
-  if (names.includes(s.start) && s.steps[s.start].kind === 'watch') bad(['start'], `the start step "${s.start}" is a watch step: a new item has no external id to wait on yet, so start with an agent step`);
+  if (names.includes(s.start) && s.steps[s.start].kind === 'watch') bad(['start'], `the start step "${s.start}" is a watch step: a new item has no external id to wait on yet, so start with an agent or script step`);
   const known = (t: string) => (TERMINALS as readonly string[]).includes(t) || names.includes(t);
   for (const [n, st] of Object.entries(s.steps)) {
     if (st.kind === 'agent') {
       if (!st.prompt) bad(['steps', n, 'prompt'], 'an agent step needs a prompt');
       if (st.status_source) bad(['steps', n, 'status_source'], 'only a watch step has one');
+      if (st.command) bad(['steps', n, 'command'], 'only a script step has one');
+      if (st.timeout_s !== undefined) bad(['steps', n, 'timeout_s'], 'only a script step has one');
       if (st.system_prompt && /\{\{([a-z_.]+)\}\}/.test(st.system_prompt)) bad(['steps', n, 'system_prompt'], 'is static: put variable data into prompt'); // other `{{` text, such as ${{ secrets.X }}, is plain text
-    } else {
+    } else if (st.kind === 'watch') {
       if (!st.status_source) bad(['steps', n, 'status_source'], 'a watch step needs a status_source');
       if (st.prompt || st.system_prompt || st.agent) bad(['steps', n], 'a watch step has no prompt, system_prompt or agent');
+      if (st.command) bad(['steps', n, 'command'], 'only a script step has one');
+      if (st.timeout_s !== undefined) bad(['steps', n, 'timeout_s'], 'only a script step has one');
+    } else {
+      if (!st.command) bad(['steps', n, 'command'], 'a script step needs command: the argv of the command, one word per entry, never a shell line');
+      if (st.prompt || st.system_prompt || st.agent) bad(['steps', n], 'a script step has no prompt, system_prompt or agent: the command is the work');
+      if (st.status_source) bad(['steps', n, 'status_source'], 'a script step has no status_source: it runs a command, it does not wait on one');
+      if (st.arbiter === true) bad(['steps', n, 'arbiter'], 'a script step carries no report to judge: the server applies its move itself, so arbiter: true is meaningless (arbiter: false changes nothing)');
+      for (const [i, w] of (st.command ?? []).entries()) for (const m of w.matchAll(/\{\{([a-z_.]+)\}\}/g))
+        if (!(SCRIPT_VARS as readonly string[]).includes(m[1])) bad(['steps', n, 'command', i], `unknown placeholder {{${m[1]}}}; ${scriptVarsList()} exist`);
     }
-    for (const [v, t] of Object.entries(st.on)) if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
+    for (const [v, t] of Object.entries(st.on)) {
+      if (t && !known(t)) bad(['steps', n, 'on', v], `unknown target "${t}"`);
+      if (st.kind === 'script') { if (!SCRIPT_ON_KEY.test(v) || (/^[0-9]+$/.test(v) && Number(v) > 255)) bad(['steps', n, 'on', v], scriptOnKeyError(v)); }
+      else if (!(VERDICTS as readonly string[]).includes(v)) bad(['steps', n, 'on', v], `unknown key "${v}": an ${st.kind} step routes verified, partial and failed only`);
+    }
     if (st.on_exhausted === 'done') bad(['steps', n, 'on_exhausted'], 'done is not allowed (an item that ran out of attempts is not finished; the arbiter can still finish one by hand with resolve done); use escalate, skip or a step');
     else if (!known(st.on_exhausted)) bad(['steps', n, 'on_exhausted'], `unknown target "${st.on_exhausted}"`);
   }
@@ -252,7 +281,7 @@ export type PipelineEvent =
   | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specVersion?: number; /* the spec format version the file had at start; a log without it reads spec.version, or 1 */ specHash?: string; file?: string; at: number }
   | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specVersion?: number; specHash?: string; reason?: 'auto'; at: number } // the spec file was read again: the new spec replaces the snapshot; reason: 'auto' says the server applied a changed file on its own
   | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
-  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; rerun?: true; parked?: true; at: number } // rerun: a resolve that starts a skipped or done item again: its ref moves to prevRefs. parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge)
+  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; rerun?: true; parked?: true; exit?: number; at: number } // rerun: a resolve that starts a skipped or done item again: its ref moves to prevRefs. parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge). exit: the raw exit code of a script step's command (additive; no exit field when it has none: a timeout or a failed spawn)
   | { type: 'pipeline_rerun_queued'; pid: string; item: string; resolve: 'retry' | `step:${string}`; ref?: string; refReuse?: true; at: number } // a skipped item waits for a free pool slot to be rerun: it goes before the queue and the source
   | { type: 'pipeline_rerun_dropped'; pid: string; item: string; note: string; at: number } // a waiting rerun could not start and was given up: the item stays skipped
   | { type: 'pipeline_item_queued'; pid: string; item: Item; pos?: number; at: number } // the arbiter added an item by hand: it waits in `queue` until refill() has room for it
@@ -395,7 +424,7 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
     setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, entered: ++st.entries, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
     c.inFlight++;
-    if (ev.agent ? !bindAgent(st, ev.agent, ev.item.id, st.spec.start) : !isSerial(st, st.spec.start)) st.spawned++; // an item queued at a serial step has no agent yet: dispatch counts it
+    if (ev.agent ? !bindAgent(st, ev.agent, ev.item.id, st.spec.start) : isAgentStep(st, st.spec.start) && !isSerial(st, st.spec.start)) st.spawned++; // an item queued at a serial step has no agent yet: dispatch counts it; a script start step starts no agent, so it counts in no cap
   } else if (ev.type === 'pipeline_dispatched') {
     const it = itemOf(st, ev.item);
     if (!it || it.state !== 'in_flight' || it.step !== ev.step || it.agent) return st;
@@ -466,6 +495,8 @@ export type Move = {
   item: string; verdict?: Verdict; report?: string; ref?: string; signature?: string; costUsd?: number;
   agent?: string; // the agent that reported: required when one is bound to the item, and must be that one (not for a resolve: an escalated item has none)
   nextAgent?: string; // the agent the caller spawned for the step entered
+  exit?: number; // a script step: the raw exit code of its command; it routes first, before the classification
+  log?: string; // a script step: the file the command's output went to; an escalation reason names it
   retry?: boolean; // runs the step of an item in progress again with a new agent, without using an attempt: for an agent that was cut off (a server restart)
   resolve?: 'retry' | 'skip' | 'done' | `step:${string}`; // answers an escalated item and resets its attempts; skip also takes an item in line at a serial step out of the line; done finishes an escalated or skipped item without a step agent (needs note)
   note?: string; // why the item was resolved by hand: kept with the move, and for done shown in the status
@@ -584,14 +615,27 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
         if (m.ref !== it.ref) return bad(`ref ${JSON.stringify(m.ref)} is not bound to item ${m.item} (bound: ${JSON.stringify(it.ref)})`);
       }
       const verdict = m.verdict as Verdict;
-      const t = st.spec.steps[it.step].on[verdict];
-      let { to, note } = enter(st, it.attempts, t ?? 'escalate');
+      const step = st.spec.steps[it.step];
+      let to: string, note: string | undefined;
+      if (step.kind === 'script') {
+        // A script step routes by exit code first, then the classification (its printed VERDICT line, else the code itself), then `else`.
+        const on = step.on;
+        const t = (m.exit !== undefined ? own(on, String(m.exit)) : undefined) ?? own(on, verdict) ?? own(on, 'else');
+        if (t === undefined) { to = 'escalate'; note = `step ${it.step} ${m.exit !== undefined ? `exit ${m.exit}` : m.signature ?? `verdict ${verdict}`}: no transition`; }
+        else ({ to, note } = enter(st, it.attempts, t));
+      } else {
+        const t = own(step.on, verdict);
+        ({ to, note } = enter(st, it.attempts, t ?? 'escalate'));
+      }
       if (to === 'done' && m.holdDone) (to = 'escalate', note = m.holdDone);
-      
+      const selfEscalate = to === 'escalate'; // the step's own routing ends here (not a cap, which redirects later)
+
       const lineUp = isSerial(st, to) && to !== it.step; // entering another serial step: it queues, its agent comes at dispatch
       if (isAgentStep(st, to) && !lineUp) { const hit = capHit(st, m.reusable?.(to) && to !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? `Paused at ${hit}` : undefined); } // an already paused pipeline keeps its own pause note
       const attempt = isStep(st, to) ? (own(it.attempts, to) ?? 0) + 1 : own(it.attempts, it.step) ?? 1;
-      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) && !lineUp ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd,
+      // A script step's own escalation reason names the log file of its output: an agent sent to look has evidence.
+      if (selfEscalate && step.kind === 'script' && m.log) note = note ? `${note}; log: ${m.log}` : `log: ${m.log}`;
+      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) && !lineUp ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd, ...(m.exit !== undefined && { exit: m.exit }),
         note: to === 'escalate' ? note ?? `step ${it.step} verdict ${verdict}: no transition` : undefined };
     }
   }
@@ -752,7 +796,7 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
     let n = s.counts.n + 1;
     while (src.kind === 'counter' && (itemOf(s, `${s.pid}-${n}`) || s.queue.some((q) => q.id === `${s.pid}-${n}`))) n++; // a hand-added id like cnt-3 is taken: the counter goes on past it
     const item: Item | undefined = queuedItem ?? (src.kind === 'list' ? nextListItem(s) : src.kind === 'counter' ? { id: `${s.pid}-${n}`, title: (src.title ?? `${s.pid} {{n}}`).replaceAll('{{n}}', String(n)) } : undefined);
-    const serial = isSerial(s, s.spec.start), reuse = !serial && !!item && !!reusable?.(s.spec.start, item.id), hit = capHit(s, reuse || serial ? 0 : 1); // a parked agent takes the item, or a serial start step queues it: no new agent starts now
+    const serial = isSerial(s, s.spec.start), reuse = !serial && !!item && !!reusable?.(s.spec.start, item.id), script = !serial && !reuse && s.spec.steps[s.spec.start]?.kind === 'script', hit = capHit(s, reuse || serial || script ? 0 : 1); // a parked agent takes the item, a serial start step queues it, a script start step starts no agent: no cap counts it
     if (hit) { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason: 'paused', note: `Paused at ${hit}`, at }; events.push(ev); apply(s, ev); break; }
     if (!item) return { events, intake: true };
     const r = addItem(s, item, at, other);
@@ -879,7 +923,7 @@ export function launchPlan(st: PipelineState, at = 0): Launch[] {
     out.push({ kind: 'rerun', item: h.item, step: r.to, agent: isAgentStep(s, r.to) && !isSerial(s, r.to) });
   }
   const queuedIds = new Set(s.queue.map((q) => q.id)), r = refill(s, at);
-  for (const e of r.events) { take([e]); if (e.type === 'pipeline_item_added') out.push({ kind: queuedIds.has(e.item.id) ? 'queued' : 'source', item: e.item.id, step: s.spec.start, agent: !isSerial(s, s.spec.start) }); }
+  for (const e of r.events) { take([e]); if (e.type === 'pipeline_item_added') out.push({ kind: queuedIds.has(e.item.id) ? 'queued' : 'source', item: e.item.id, step: s.spec.start, agent: isAgentStep(s, s.spec.start) && !isSerial(s, s.spec.start) }); }
   if (r.intake && s.status === 'running' && !s.intake) out.push({ kind: 'intake', step: s.spec.start, agent: true });
   for (const { item, step } of dispatchPlan(s)) {
     if (capHit(s)) break; // dispatch pauses at a cap

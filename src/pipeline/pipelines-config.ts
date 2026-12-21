@@ -11,7 +11,7 @@ export type PipelineLimits = { maxPool: number; gitTimeoutMs: number };
 export type PipelinesConfig = {
   enabled: boolean;
   limits: PipelineLimits;
-  defaults: { pool: number };
+  defaults: { pool: number; scriptTimeoutS: number };
 };
 export type PipelinesConfigRead = { config?: PipelinesConfig; fatal: string[]; warnings: string[]; created?: string };
 
@@ -32,7 +32,7 @@ export function resolvePipelinesConfig(raw: unknown, bad: string[]): PipelinesCo
   return {
     enabled: get('enabled') as boolean,
     limits,
-    defaults: { pool: clamp(n('defaults', 'pool'), 1, limits.maxPool) },
+    defaults: { pool: clamp(n('defaults', 'pool'), 1, limits.maxPool), scriptTimeoutS: clamp(n('defaults', 'scriptTimeoutS'), 1, 86_400) },
   };
 }
 
