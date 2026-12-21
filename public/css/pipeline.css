@@ -19,7 +19,7 @@
   opacity: .6;
 }
 /* an item without a ticket: its title is the main text, in the Title column at full strength
-   (the 96px ticket column shows nothing instead of truncating it) */
+   (the ticket column shows nothing instead of truncating it) */
 .pi .pt.ptl {
   opacity: 1;
 }
@@ -114,10 +114,12 @@
     display: grid;
     grid-template-columns: var(--tracks);
   }
-  /* fixed widths by default (96px ticket and so on), a drag or a stored width overrides them; the title keeps its 240px minimum and takes the rest */
+  /* the text columns hug their content by default (the ticket, step, retry and who tracks size to their
+     widest cell, header label as the floor), a drag or a stored width overrides them; the title keeps its
+     240px minimum and takes the rest */
   .pi .ptk {
     grid-column: var(--g-ticket);
-    max-width: var(--col-ticket, 96px);
+    max-width: var(--col-ticket, none);
   }
   .pi .pst {
     grid-column: var(--g-status);

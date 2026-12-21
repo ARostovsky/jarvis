@@ -19,6 +19,10 @@
   letter-spacing: .04em;
   color: var(--label);
 }
+/* the first label rides the body's own 14px top padding: without this it doubles the gap under the head */
+#newws .dlg-body > label:not(.sp-row):first-child {
+  margin-top: 0;
+}
 #newws .hint {
   letter-spacing: .04em;
   font-size: 12px;

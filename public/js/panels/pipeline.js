@@ -140,7 +140,7 @@ export function itemCells(d, i, o = {}) {
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   let tk = null;
   if (i.ticket) { tk = i.link ? Object.assign(h('a', '', short(i.ticket, 18)), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', short(i.ticket, 18)); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; }
-  else tk = cell('ptk'); // no ticket: the title lives in the Title column, never truncated in this 96px one
+  else tk = cell('ptk'); // no ticket: the title lives in the Title column, never truncated in the ticket one
   const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? i.step : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}`
     : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: an escalated row names its step, never the words "needs you" (P5)
   const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : Object.assign(cell('pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);

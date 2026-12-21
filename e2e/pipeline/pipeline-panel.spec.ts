@@ -725,6 +725,9 @@ test('the pipeline table: no queue line in the zone, at panel 700 the Title keep
   await showAllColumns(page);
   const name = uniq('pipetable'), ws = await createWs(page, name);
   await open(page, name);
+  // the text columns hug their content now, so the 700px squeeze below rides user-set widths (the
+  // supported override): the widened columns stay fixed and the zone scrolls sideways
+  await page.evaluate((id) => localStorage.setItem(`jarvis.cols.${id}.pipeline:tix`, JSON.stringify({ ticket: 160, who: 200 })), ws);
   const call = caller(page, ws);
   expect(await call('pipeline_start', { spec: specFile('tix', USER_TIX) })).toContain('started tix');
   const b = block(page, 'tix'), body = b.locator('.pn-body');
@@ -737,7 +740,7 @@ test('the pipeline table: no queue line in the zone, at panel 700 the Title keep
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1400);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(0))));
-  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '700px')); return await body.evaluate((el) => el.scrollWidth - el.clientWidth); }).toBeGreaterThan(40); // the fixed columns still do not squeeze; the 24px columns-button slot shrinks the overflow the old wide button added
+  await expect.poll(async () => { await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '700px')); return await body.evaluate((el) => el.scrollWidth - el.clientWidth); }).toBeGreaterThan(40); // the user-set widths still do not squeeze; the 24px columns-button slot shrinks the overflow the old wide button added
   const t1 = line(page, 'tix', 't1');
   expect(await t1.locator('.pt').evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBeGreaterThanOrEqual(240); // W4: the title has a min width and wins
   // nothing sticky (C4): the whole row and its header move with the scroll
