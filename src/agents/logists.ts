@@ -43,7 +43,7 @@ export type Logists = {
   // The send decision for a logist of the workspace's squad: reuses the live session, respawns the stopped
   // entry (same agent entry and worktree) or spawns fresh; over the cap it is refused with a plain message
   // that lists the live logists with their workspaces.
-  resolveSend(squadId: string, logist: Logist, workspaceId: string): SendDecision;
+  resolveSend(squadId: string, logist: Logist, workspaceId: string): Promise<SendDecision>;
   // The stop decision. Any workspace of the squad may stop a shared server-scope logist by naming it
   // (stop_agent grant). Nothing live under the key gives kind "none" and the caller falls back to its own
   // unknown path.
@@ -71,7 +71,7 @@ export function createLogists(opts: {
   ttlMinutes?: number; // default 30 (squads schema logistIdleTtlMinutes)
   maxLive?: number; // default 8 (squads schema maxLiveLogists)
   now?: () => number;
-  spawn: (logist: Logist, ctx: SpawnContext) => SpawnResult;
+  spawn: (logist: Logist, ctx: SpawnContext) => Promise<SpawnResult>; // async: the spawn makes a git worktree off the event loop; a rejection leaves the registry unchanged, like a throw
   stop: (entry: LogistEntry) => void;
 }): Logists {
   const entries = new Map<string, LogistEntry>();
@@ -95,7 +95,20 @@ export function createLogists(opts: {
     opts.stop(e);
   };
 
-  function resolveSend(squadId: string, logist: Logist, workspaceId: string): SendDecision {
+  // The send decision is serialized per logist key: a spawn awaits a worktree add, and two concurrent sends to the
+  // same cold logist must not both pass the find and the cap check and both spawn (a double worktree add of the
+  // same dir, the cap overshooting). The second caller runs its find after the first recorded its entry.
+  // shortcut: concurrent sends to two different cold logists can still pass the cap check together, one per key.
+  const sendChains = new Map<string, Promise<unknown>>();
+  async function resolveSend(squadId: string, logist: Logist, workspaceId: string): Promise<SendDecision> {
+    const k = key(squadId, logist.id, scopeOf(logist) === 'server' ? undefined : workspaceId);
+    const run = () => decideSend(squadId, logist, workspaceId);
+    const p = (sendChains.get(k) ?? Promise.resolve()).then(run, run); // a rejected link must not poison the next send
+    sendChains.set(k, p);
+    try { return await p; } finally { if (sendChains.get(k) === p) sendChains.delete(k); }
+  }
+
+  async function decideSend(squadId: string, logist: Logist, workspaceId: string): Promise<SendDecision> {
     const scope = scopeOf(logist);
     const found = find(squadId, logist.id, scope, workspaceId);
     // Fresh mode (task 6): every message starts a new session, nothing is reused. The live entry is stopped the
@@ -114,7 +127,7 @@ export function createLogists(opts: {
           agentId: found.agentId, ...(found.worktree ? { worktree: found.worktree } : {}),
         }
       : { squadId, logistId: logist.id, workspaceId, scope };
-    const made = opts.spawn(logist, ctx); // may throw: nothing is recorded then, the cap slot stays free
+    const made = await opts.spawn(logist, ctx); // may throw: nothing is recorded then, the cap slot stays free
     if (found) {
       found.agentId = made.id;
       if (made.worktree) found.worktree = made.worktree;

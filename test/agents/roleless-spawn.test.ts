@@ -85,9 +85,9 @@ test('a spawn that resolves no connection is never refused, whatever the model n
   assert.fail('agent nologin never started a session');
 });
 
-test('a send to an arbiter whose squad model its connection does not serve is refused with the same message', () => {
+test('a send to an arbiter whose squad model its connection does not serve is refused with the same message', async () => {
   const w = ws9('offmodel', 'arbiter off catalog');
-  assert.throws(() => tell(w, 'say hi'), /model "alien" which connection "Gateway" does not serve/);
+  await assert.rejects(async () => tell(w, 'say hi'), /model "alien" which connection "Gateway" does not serve/);
   assert.ok(!sessionKeys(w.meta.id, 'arbiter').length, 'no arbiter session started');
 });
 

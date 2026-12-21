@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -175,21 +174,7 @@ export function notesWritten(notes: string, ws: string, file: string) {
 
 
 // mtime and size of every file under dir; does not follow symlinks or enter .git and embedded repos.
-function stamps(dir: string, out = new Map<string, string>()) {
-  try {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name);
-      if (e.name === '.git') continue;
-      if (e.isDirectory()) existsSync(join(p, '.git')) || stamps(p, out);
-      else {
-        const s = lstatSync(p, { throwIfNoEntry: false });
-        if (s) out.set(p, `${s.mtimeMs}:${s.size}`);
-      }
-    }
-  } catch {} // a folder removed during the walk: the rest is still a fair snapshot
-  return out;
-}
-// Async twin of stamps: keep in step. Only the fallback, see stampsOf.
+// Async and off the event loop: it is the fallback snapshot when git fails (no repo yet), see stampsOf.
 async function stampsA(dir: string, out = new Map<string, string>()) {
   try {
     await Promise.all((await readdirP(dir, { withFileTypes: true })).map(async (e) => {
@@ -216,29 +201,27 @@ function listed(dir: string, prefix: string, out: string): Map<string, string> {
   for (const l of out.split('\0')) if (l.length > 3 && !l.endsWith('/') && l.slice(3).startsWith(prefix)) files.set(join(dir, l.slice(3 + prefix.length)), l.slice(0, 2)); // a folder entry is an embedded repo: never committed from here
   return files;
 }
-function stampsOf(dir: string): Stamps {
-  try {
-    const run = (args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024 });
-    const files = listed(dir, run(prefixArgs).trim(), run(statusArgs));
-    for (const [p, code] of files) files.set(p, stampOf(code, lstatSync(p, { throwIfNoEntry: false })));
-    return { mode: 'git', files };
-  } catch { return { mode: 'walk', files: stamps(dir) }; }
+// The git-mode snapshot; throws when git does not answer (no repo yet).
+async function stampsGit(dir: string): Promise<Stamps> {
+  const files = listed(dir, (await gitA(dir, ...prefixArgs)).trim(), await gitA(dir, ...statusArgs));
+  await Promise.all([...files].map(async ([p, code]) => files.set(p, stampOf(code, await lstatP(p).catch(() => undefined)))));
+  return { mode: 'git', files };
+}
+async function stampsOf(dir: string): Promise<Stamps> {
+  try { return await stampsGit(dir); } catch { return { mode: 'walk', files: await stampsA(dir) }; }
 }
 // The same snapshot in `mode`; undefined when git fails now but did not before.
 async function stampsOfA(dir: string, mode: Stamps['mode']): Promise<Stamps | undefined> {
   if (mode === 'walk') return { mode, files: await stampsA(dir) };
-  try {
-    const files = listed(dir, (await gitA(dir, ...prefixArgs)).trim(), await gitA(dir, ...statusArgs));
-    await Promise.all([...files].map(async ([p, code]) => files.set(p, stampOf(code, await lstatP(p).catch(() => undefined)))));
-    return { mode, files };
-  } catch { return undefined; }
+  try { return await stampsGit(dir); } catch { return undefined; }
 }
 
-// Call when a Bash call starts; the returned function, called when it ends, claims every notes file the call changed.
+// Call when a Bash call starts; returns a promise of the function that, called when the call ends, claims every notes file the call changed. The snapshot runs off the event loop, async: git status on a big notes repo blocked it for up to tens of seconds, freezing the whole server.
 // shortcut: two workspaces' Bash calls (or a sub-agent turn) that change notes at the same moment can claim each other's unclaimed files, and run_in_background changes are missed; snapshot per process if that bites.
-// The snapshot before the call stays sync: it must be complete before the command runs (~15-30 ms). shortcut: gate the tool with a PreToolUse hook and walk async if that bites.
-export function notesBash(notes: string, ws: string) {
-  const before = stampsOf(notes), start = notesSeq;
+// shortcut: the SDK starts the Bash on its own, so the before snapshot may still be in flight when the command starts; a change it catches there goes unclaimed. Gate the tool with a PreToolUse hook if that bites.
+export async function notesBash(notes: string, ws: string): Promise<() => Promise<void>> {
+  const start = notesSeq;
+  const before = await stampsOf(notes);
   return async () => {
     const now = await stampsOfA(notes, before.mode);
     if (!now) return void logLine(`notes: git failed after a Bash call in ${notes}, its changes are not claimed`); // never claim from snapshots of two kinds: every file would differ
@@ -250,9 +233,9 @@ export function notesBash(notes: string, ws: string) {
   };
 }
 
-// A tool call of any agent in the workspace: claims Write/Edit/NotebookEdit files now and returns the claim-on-end function for a Bash call that may change notes.
+// A tool call of any agent in the workspace: claims Write/Edit/NotebookEdit files now and returns a promise of the claim-on-end function for a Bash call that may change notes.
 // A sub-agent's Bash is snapshotted on its own only when its command names the notes folder; other writes of a sub-agent are caught by the turn snapshot in pump().
-export function notesToolUse(notes: string, ws: string, arbiter: boolean, name: string, input: { file_path?: unknown; notebook_path?: unknown; command?: unknown }) {
+export async function notesToolUse(notes: string, ws: string, arbiter: boolean, name: string, input: { file_path?: unknown; notebook_path?: unknown; command?: unknown }): Promise<(() => Promise<void>) | undefined> {
   const file = name === 'NotebookEdit' ? input.notebook_path : input.file_path;
   if (name === 'Bash') return arbiter || (typeof input.command === 'string' && input.command.includes(notes)) ? notesBash(notes, ws) : undefined;
   if (['Write', 'Edit', 'NotebookEdit'].includes(name) && typeof file === 'string') notesWritten(notes, ws, file);

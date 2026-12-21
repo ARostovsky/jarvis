@@ -51,14 +51,14 @@ test('one round stops at most MAX_STOPS_PER_TICK across all workspaces, oldest f
     return id && lastStatus(ws, id) === 'stopped';
   });
   const future = Date.now() + 10080 * 60_000 + 5_000; // a week ahead: every agent is past the TTL
-  sweepIdleAgents(future);
+  await sweepIdleAgents(future);
   // The whole round is capped: 20 of 21 stopped, w1 (first in map order) fully drained plus the 9 oldest of w2.
   assert.equal(stopped(w1.meta.id, A).length + stopped(w2.meta.id, B).length, MAX_STOPS_PER_TICK);
   assert.deepEqual(stopped(w1.meta.id, A), A);
   assert.deepEqual(stopped(w2.meta.id, B), ['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8']); // oldest first, b9 waits
   assert.equal(lastStatus(w2.meta.id, agentId(w2.meta.id, 'b9')!), 'idle');
 
-  sweepIdleAgents(future + 30_000); // the next round drains the backlog
+  await sweepIdleAgents(future + 30_000); // the next round drains the backlog
   assert.equal(lastStatus(w2.meta.id, agentId(w2.meta.id, 'b9')!), 'stopped');
 });
 

@@ -43,7 +43,7 @@ const noHalfState = (repo: string) => {
   assert.deepEqual(existsSync(join(gitdir, 'worktrees')) ? readdirSync(join(gitdir, 'worktrees')).filter((d) => d.startsWith('jarvis-collect')) : [], []); // the throwaway worktree is gone
 };
 
-test('prepareIntegration makes hatari/<pid>-fixes at base, keeps an existing one, and refuses a missing base', () => {
+test('prepareIntegration makes hatari/<pid>-fixes at base, keeps an existing one, and refuses a missing base', async () => {
   const { repo } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   assert.equal(git(repo, 'rev-parse', 'hatari/demo-fixes'), git(repo, 'rev-parse', 'main'));
@@ -57,36 +57,36 @@ test('prepareIntegration makes hatari/<pid>-fixes at base, keeps an existing one
   assert.ok(!hasBranch(repo, 'hatari/other-fixes'));
 });
 
-test('two items collected in turn: the fixes branch has both commits, the second item started from the first, and no merge commit exists', () => {
+test('two items collected in turn: the fixes branch has both commits, the second item started from the first, and no merge commit exists', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   const main = git(repo, 'rev-parse', 'main');
   const one = item('demo', 'one', 'a.txt', 'A\n');
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
+  assert.deepEqual(await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
   assert.equal(git(repo, 'show', 'hatari/demo-fixes:a.txt'), 'A');
   const two = item('demo', 'two', 'b.txt', 'B\n'); // started from the fixes branch
   assert.equal(readFileSync(join(two, 'a.txt'), 'utf8'), 'A\n', 'the next item contains the earlier item');
   writeFileSync(join(two, 'c.txt'), 'C\n');
   git(two, 'add', 'c.txt');
   git(two, 'commit', '-qm', 'two: c.txt');
-  assert.deepEqual(collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main'), { ok: true, picked: 2 });
+  assert.deepEqual(await collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main'), { ok: true, picked: 2 });
   assert.deepEqual(git(repo, 'log', '--format=%s', `${main}..hatari/demo-fixes`).split('\n').reverse(), ['one: a.txt', 'two: b.txt', 'two: c.txt']);
   assert.equal(git(repo, 'log', '--merges', '--format=%h', 'hatari/demo-fixes'), '', 'git log --merges on the fixes branch');
   assert.equal(git(repo, 'rev-parse', 'main'), main, 'main untouched');
   assert.equal(git(repo, 'remote'), '');
   assert.ok(existsSync(one), 'the item worktree is not touched by collect');
-  assert.deepEqual(collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note: 'item done with no new commits on its branch: nothing collected' }); // again: nothing left to pick
+  assert.deepEqual(await collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note: 'item done with no new commits on its branch: nothing collected' }); // again: nothing left to pick
   noHalfState(repo);
 });
 
-test('a conflicting item aborts cleanly: fixes branch unchanged, no half-applied state, item branch and worktree untouched', () => {
+test('a conflicting item aborts cleanly: fixes branch unchanged, no half-applied state, item branch and worktree untouched', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   item('demo', 'one', 'f', 'one\nTWO FROM ONE\nthree\n');
   const w2 = item('demo', 'two', 'f', 'one\nTWO FROM TWO\nthree\n'); // both rewrite line 2, from the same start
-  assert.equal(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main').ok, true);
+  assert.equal((await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main')).ok, true);
   const fixes = git(repo, 'rev-parse', 'hatari/demo-fixes'), tip = git(repo, 'rev-parse', 'hatari/two');
-  const r = collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main');
+  const r = await collect(repo, 'hatari/two', 'hatari/demo-fixes', 'main');
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /cherry-pick of hatari\/two onto hatari\/demo-fixes stopped/);
   assert.equal(git(repo, 'rev-parse', 'hatari/demo-fixes'), fixes, 'fixes branch at its old commit');
@@ -96,7 +96,7 @@ test('a conflicting item aborts cleanly: fixes branch unchanged, no half-applied
   noHalfState(repo);
 });
 
-test('collect refuses a merge commit on the item branch and a fixes branch that is checked out', () => {
+test('collect refuses a merge commit on the item branch and a fixes branch that is checked out', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   const w = item('demo', 'one', 'a.txt', 'A\n');
@@ -107,25 +107,25 @@ test('collect refuses a merge commit on the item branch and a fixes branch that 
   git(repo, 'commit', '-qm', 'o');
   git(repo, 'checkout', '-q', 'main');
   git(w, 'reset', '-q', '--hard', git(w, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', 'other', '-m', 'planted merge')); // the case of an agent that broke the rule, made without git merge
-  const r = collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
+  const r = await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
   assert.match((r as { error: string }).error, /has a merge commit/);
   git(w, 'reset', '-q', '--hard', 'HEAD~1');
   git(repo, 'checkout', '-q', 'hatari/demo-fixes');
-  assert.match((collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main') as { error: string }).error, /checked out/);
+  assert.match((await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main') as { error: string }).error, /checked out/);
   git(repo, 'checkout', '-q', 'main');
-  assert.equal(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main').ok, true);
+  assert.equal((await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main')).ok, true);
   assert.equal(git(repo, 'log', '--merges', '--format=%h', 'hatari/demo-fixes'), '');
   noHalfState(repo);
 });
 
-test('collect of a branch that never existed is a no-op, of a missing fixes branch an error', () => {
+test('collect of a branch that never existed is a no-op, of a missing fixes branch an error', async () => {
   const { repo } = fixture();
-  assert.deepEqual(collect(repo, 'hatari/none', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note: 'item done with its branch gone: nothing collected' });
+  assert.deepEqual(await collect(repo, 'hatari/none', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note: 'item done with its branch gone: nothing collected' });
   git(repo, 'branch', 'hatari/real', 'main');
-  assert.match((collect(repo, 'hatari/real', 'hatari/demo-fixes', 'main') as { error: string }).error, /does not exist/);
+  assert.match((await collect(repo, 'hatari/real', 'hatari/demo-fixes', 'main') as { error: string }).error, /does not exist/);
 });
 
-test('branchTaken sees a branch, a branch below it and a branch above it', () => {
+test('branchTaken sees a branch, a branch below it and a branch above it', async () => {
   const { repo } = fixture();
   git(repo, 'branch', 'hatari/a', 'main');
   git(repo, 'branch', 'hatari/b/c', 'main');
@@ -135,18 +135,18 @@ test('branchTaken sees a branch, a branch below it and a branch above it', () =>
   assert.equal(branchTaken(repo, 'hatari/free'), false);
 });
 
-test('collect never signs: signing on with a gpg that cannot run still collects, and the item keeps its own commits unsigned', () => {
+test('collect never signs: signing on with a gpg that cannot run still collects, and the item keeps its own commits unsigned', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   item('demo', 'one', 'a.txt', 'A\n');
   git(repo, 'config', 'commit.gpgSign', 'true');
   git(repo, 'config', 'tag.gpgSign', 'true');
   git(repo, 'config', 'gpg.program', '/nonexistent/gpg');
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
+  assert.deepEqual(await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
   assert.equal(git(repo, 'log', '--format=%G?', '-1', 'hatari/demo-fixes'), 'N');
 });
 
-test('a git call that hangs times out and the collect fails with a clear message, leaving no half state', () => {
+test('a git call that hangs times out and the collect fails with a clear message, leaving no half state', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   item('demo', 'one', 'a.txt', 'A\n');
@@ -160,7 +160,7 @@ test('a git call that hangs times out and the collect fails with a clear message
   setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { gitTimeoutMs: 700 } }), []));
   const t = Date.now();
   try {
-    const r = collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
+    const r = await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
     assert.ok(!r.ok && /git timed out after 0\.7 s/.test(r.error), JSON.stringify(r));
     assert.ok(Date.now() - t < 4000);
   } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
@@ -169,7 +169,7 @@ test('a git call that hangs times out and the collect fails with a clear message
   noHalfState(repo);
 });
 
-test('an item rebased onto a moved base brings only its own commits: the base commits are not copied into the fixes branch', () => {
+test('an item rebased onto a moved base brings only its own commits: the base commits are not copied into the fixes branch', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   const dir = item('demo', 'one', 'a.txt', 'A\n');
@@ -177,14 +177,14 @@ test('an item rebased onto a moved base brings only its own commits: the base co
   git(repo, 'commit', '-qam', 'main moved');
   git(dir, 'rebase', 'main');
   assert.equal(git(dir, 'rev-list', '--count', 'main..HEAD'), '1');
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
+  assert.deepEqual(await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1 });
   assert.equal(git(repo, 'log', '--format=%s', 'main..hatari/demo-fixes'), 'one: a.txt');
   assert.equal(git(repo, 'show', 'hatari/demo-fixes:g'), 'g'); // main's change is not on the fixes branch
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main').ok, true); // and a second collect still picks nothing
+  assert.deepEqual((await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main')).ok, true); // and a second collect still picks nothing
   assert.equal(git(repo, 'log', '--merges', '--format=%h', 'hatari/demo-fixes'), '');
 });
 
-test('a repo with no git identity gives an error that names the identity, not a conflict', () => {
+test('a repo with no git identity gives an error that names the identity, not a conflict', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   item('demo', 'one', 'a.txt', 'A\n');
@@ -197,7 +197,7 @@ test('a repo with no git identity gives an error that names the identity, not a 
   for (const k of Object.keys(process.env)) if (/^GIT_(AUTHOR|COMMITTER|CONFIG)/.test(k)) delete process.env[k];
   Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
   try {
-    const r = collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
+    const r = await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main');
     assert.ok(!r.ok && r.error === 'collect needs a git identity: set user.name and user.email for the project repo (git config), then resolve with retry', JSON.stringify(r));
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
@@ -207,23 +207,23 @@ test('a repo with no git identity gives an error that names the identity, not a 
   noHalfState(repo);
 });
 
-test('an item done with uncommitted files gets an explicit note: its commits are collected, the files are not, the worktree stays', () => {
+test('an item done with uncommitted files gets an explicit note: its commits are collected, the files are not, the worktree stays', async () => {
   const { repo, item } = fixture();
   prepareIntegration(repo, 'demo', 'main');
   const dir = item('demo', 'one', 'a.txt', 'A\n');
   writeFileSync(join(dir, 'unsaved.txt'), 'work\n');
   const note = 'item done with uncommitted files in its worktree: nothing collected for them, worktree kept';
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1, note });
-  assert.deepEqual(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note }); // nothing new, still dirty: same line
+  assert.deepEqual(await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 1, note });
+  assert.deepEqual(await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main'), { ok: true, picked: 0, note }); // nothing new, still dirty: same line
   assert.equal(readFileSync(join(dir, 'unsaved.txt'), 'utf8'), 'work\n');
 });
 
-test('an existing hatari/<pid>-fixes with commits of its own is adopted, with a warning; one without commits or just made gives none', () => {
+test('an existing hatari/<pid>-fixes with commits of its own is adopted, with a warning; one without commits or just made gives none', async () => {
   const { repo, item } = fixture();
   assert.equal(prepareIntegration(repo, 'demo', 'main'), undefined); // made now
   assert.equal(prepareIntegration(repo, 'demo', 'main'), undefined); // exists, nothing beyond base
   item('demo', 'one', 'a.txt', 'A\n');
-  assert.equal(collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main').ok, true);
+  assert.equal((await collect(repo, 'hatari/one', 'hatari/demo-fixes', 'main')).ok, true);
   const before = git(repo, 'rev-parse', 'hatari/demo-fixes');
   assert.match(prepareIntegration(repo, 'demo', 'main') ?? '', /^warning: branch hatari\/demo-fixes already existed with 1 commit not in main; it is used as it is/);
   assert.equal(git(repo, 'rev-parse', 'hatari/demo-fixes'), before); // adopted, not moved

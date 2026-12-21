@@ -109,7 +109,7 @@ test('stop during the gate kills it and sends no report', async () => {
 
 test('delete during the gate kills it and sends no report', async () => {
   const g = await gating('delg');
-  g.w.deleteAgent(g.id, 'discard');
+  await g.w.deleteAgent(g.id, 'discard');
   await until(() => !alive(g.pid));
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(reports(g.events).length, 0);
