@@ -57,7 +57,7 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
 import { WORKTREES, hasBranch, hasBranchA, branchOf, mainBranch, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChanges, wtChangesA, wtIgnored, wtIgnoredA, commitWork, commitWorkA, workCommit, makeWorkdir, itemWorkdir, freeItemWorkdir, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
@@ -222,12 +222,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const bus = new EventEmitter();
   // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
   // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
-  type Entry = { line: string; type: string; agent?: string; name?: string; ids?: string[] };
+  type Entry = { line: string; type: string; agent?: string; name?: string; ids?: string[]; n?: number; at?: number; toAll?: boolean };
   const history: Entry[] = [];
   const lastOf = new Map<string, Entry>(); // `<type>:<agentId>` -> last result or context entry: the snapshot keeps their numbers, not their lines
   const record = (line: string, e: any) => {
     const en: Entry = { line, type: e.type, agent: e.agentId, name: e.name };
     if (LOG_TYPES.has(e.type)) en.ids = logIds(e);
+    if (e.type === 'board') (en.n = e.n, en.at = e.at, en.toAll = e.to.includes('all')); // for the log filter below, so a fetch never parses the line
     history.push(en);
     if (e.type === 'result' || e.type === 'context' || e.type === 'tool') lastOf.set(`${e.type}:${e.agentId}`, en);
   };
@@ -265,9 +266,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const pendingAsks = new Map<string, { resolve: (allow: boolean, reply?: AskReply) => void; event: object }>();
 
   // Shared board: notes addressed to specific agents (or "all"), delivered with their next message.
-  type Note = { n: number; from: string; to: string[]; text: string };
+  type Note = { n: number; from: string; to: string[]; text: string; at?: number }; // `at`: posted at; notes to "all" are delivered only within BOARD_TTL_MS of it (replayed old events have none, so they read as expired)
   const board: Note[] = [];
   const boardSeen = new Map<string, number>(); // agent id -> last note number delivered to it
+  const boardRemoved = new Set<number>(); // note numbers taken off the board: their log lines must not reach any agent either, the board_removed events stay for audit
   // Intercom: messages from other workspaces' arbiters, delivered with this arbiter's next message.
   type Mail = { n: number; fromId: string; fromName: string; text: string; urgent?: boolean };
   const urgentFrom = new Set<string>(); // workspaces whose urgent mail was delivered here and not answered yet: a reply to them is always urgent
@@ -319,6 +321,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const out: string[] = [];
     for (const en of history) {
       if (en.type === 'panel' || en.type === 'panel_removed') continue;
+      if (boardGone(en)) continue;
       if (en.ids && !en.ids.includes(ARBITER) && !en.ids.includes('*')) {
         if (en.type === 'tool' && lastOf.get(`tool:${en.agent}`) === en) out.push(JSON.stringify({ type: 'tool', at: JSON.parse(en.line).at, agentId: en.agent, name: en.name, slim: true })); // only the node's label
         if (en.type === 'result' && lastOf.get(`result:${en.agent}`) === en) { const { at, costUsd } = JSON.parse(en.line); out.push(JSON.stringify({ type: 'result', at, agentId: en.agent, costUsd, slim: true })); }
@@ -330,7 +333,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return [...out, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
   };
   // Everything the log of one agent is made of, as one JSON object `{pos, events}`; `pos` is the position in the log it is complete up to. `status` is there for the text of a result.
-  const agentLog = (id: string) => `{"pos":${history.length},"events":[${history.filter((en) => en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id)).map((en) => en.line).join(',')}]}`;
+  const agentLog = (id: string) => `{"pos":${history.length},"events":[${history.filter((en) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id))).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
@@ -424,6 +427,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'removed') (removedUsd += a?.costUsd ?? 0, agents.delete(e.agentId));
       else if (e.type === 'removed_cost') removedUsd += e.usd;
       else if (e.type === 'board') board.push(e);
+      else if (e.type === 'board_removed') for (const n of e.ns) { boardRemoved.add(n); const i = board.findIndex((x) => x.n === n); if (i >= 0) board.splice(i, 1); }
       else if (e.type === 'board_seen') boardSeen.set(e.agentId, e.n);
       else if (e.type === 'intercom') mail.push(e);
       else if (e.type === 'intercom_seen') mailSeen = e.n;
@@ -1025,8 +1029,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
     deliver(to, queued ? [...queued, text].join('\n\n') : text);
   }
 
+  // How long a note to "all" is delivered after posting; a note to a specific agent never expires.
+  const BOARD_TTL_MS = 2 * 60 * 60 * 1000;
+  // A board line no agent's log may show: its note was removed, or it went to all and is past its window (unread() drops those too). A note to a specific agent stays visible at any age.
+  const boardGone = (en: Entry) => en.type === 'board' && (boardRemoved.has(en.n!) || (!!en.toAll && Date.now() - (en.at ?? 0) >= BOARD_TTL_MS));
   const unread = (a: Agent) =>
-    board.filter((x) => x.n > (boardSeen.get(a.id) ?? 0) && x.from !== a.id && (x.to.includes(a.id) || x.to.includes('all')));
+    board.filter((x) => x.n > (boardSeen.get(a.id) ?? 0) && x.from !== a.id
+      && (x.to.includes(a.id) || (x.to.includes('all') && Date.now() - (x.at ?? 0) < BOARD_TTL_MS)));
 
   // Set by a rename: told to the arbiter in its next message, never by a message of its own (that would wake an idle arbiter and spend a turn).
   let journalNote: string | undefined;
@@ -1100,10 +1109,24 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const dup = from !== 'user' && last && last.text === text && last.to.length === to2.length && last.to.every((t) => ids.has(t))
       && [...agents.values()].filter((a) => a.id !== from && (last.to.includes(a.id) || last.to.includes('all'))).every((a) => (boardSeen.get(a.id) ?? 0) < last.n) ? last : undefined;
     if (dup) return { ...dup, duplicate: true as boolean };
-    const note = { n: (board.at(-1)?.n ?? 0) + 1, from, to: to2, text };
+    // boardSeen can sit above the last remaining note after a removal, so the next number must top both: a reused number would read as already seen. A removed number is never reused either: the log filter drops every line of it.
+    const note = { n: Math.max(board.at(-1)?.n ?? 0, ...boardSeen.values(), ...boardRemoved, 0) + 1, from, to: to2, text, at: Date.now() };
     board.push(note);
     emit('board', note);
     return { ...note, duplicate: false };
+  }
+
+  // The arbiter clears finished business off the board: a removed note is gone for every recipient, and the removal rides the log like the note itself.
+  function removeNotes(ids: number[] | 'all') {
+    const removed: number[] = [], unknown: number[] = [];
+    if (ids === 'all') removed.push(...board.map((x) => x.n).reverse()), (board.length = 0); // newest first, like the order a reader sweeping the board would give
+    else for (const n of ids) {
+      const i = board.findIndex((x) => x.n === n);
+      if (i < 0) unknown.push(n);
+      else removed.push(n), board.splice(i, 1);
+    }
+    if (removed.length) (removed.forEach((n) => boardRemoved.add(n)), emit('board_removed', { ns: removed }));
+    return { removed, unknown };
   }
 
   // Queued for the arbiter's next turn.
@@ -1550,7 +1573,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       to: z.array(z.string()).describe('agent ids or names, or ["all"]'),
       text: z.string(),
     }, async ({ to, text }) => { const n = postNote(owner, to, text); return ok(n.duplicate ? `not sent: same text to the same recipients as #${n.n}` : `posted #${n.n}`); }),
-    tool('board_read', 'Read board notes addressed to you that you have not seen yet.', {}, async () => {
+    tool('board_read', 'Read board notes addressed to you that you have not seen yet. Notes to all are delivered only for two hours after posting; notes to you directly never expire.', {}, async () => {
       const a = agents.get(owner)!, notes = unread(a);
       markSeen(a);
       return ok(notes.length ? notes.map((x) => `#${x.n} from ${x.from}: ${x.text}`).join('\n') : 'no new notes');
@@ -1662,6 +1685,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return createSdkMcpServer({
       name: 'jarvis',
       tools: [...boardTools(owner), ...hostLoadTools(), ...(owner === ARBITER ? [
+        tool('board_remove', 'Remove notes from the shared board: their numbers as board_read shows them, or ["all"] for the whole board. A removed note is gone for every recipient, so use it to clear notes of finished work. Unknown numbers are reported and the rest are still removed.', {
+          ids: z.array(z.union([z.number().int(), z.literal('all')])).describe('note numbers, e.g. [3, 7], or ["all"] for the whole board'),
+        }, async ({ ids }) => {
+          if (!ids.length) throw new Error('ids is empty: give note numbers, or ["all"]');
+          const { removed, unknown } = removeNotes(ids.includes('all') ? 'all' : ids.filter((x): x is number => typeof x === 'number'));
+          return ok([removed.length ? `removed ${removed.map((n) => `#${n}`).join(', ')}` : 'nothing removed',
+            unknown.length ? `unknown (not on the board): ${unknown.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean).join('\n'));
+        }),
         tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run or wait for the user.', {}, async () =>
           ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting }; }))),
         tool('tell_workspace', 'Send a message to the arbiter of other workspaces. It gets it with its next message; an idle one is woken unless urgent is false (the result says whether it was woken or only queued; urgent wakes are capped per workspace pair, then queued only). Only for things another workspace needs. Text over 12000 chars is rejected.', {
@@ -1739,7 +1770,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead. The harness
       // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
       disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],
@@ -2037,6 +2068,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     restartSessions,
     configure,
     postNote,
+    removeNotes,
     receive,
     tellWorkspace,
     noteJournalMoved: (key: string) => void (journalNote = [journalNote, `[workspace renamed] Your old journal files in ${meta.notes} were renamed to journal/YYYY-MM-DD-${key}.md; do not add to them. New entries go to ${workspaceDir(meta as { id: string; notes: string })}/journal/YYYY-MM-DD.md.`].filter(Boolean).join('\n\n')),
