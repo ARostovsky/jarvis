@@ -55,7 +55,7 @@ A **squad** says how the arbiter and its agents of a workspace run: the role poo
 
 Squad fields: `id`, `name`, `costCeilingUsd` (below), `leadMaxEffort` (the highest effort a lead may give its sub-agents, default medium), `arbiter` (`{connection?, model, effort}`; absent = the Anthropic login with the default model at medium effort), `limits` (`{maxTurns, maxBudgetUsd}`, defaults 1000 and 50, see [HARNESS.md](HARNESS.md#session-limits)), `reset` (`{saveTimeoutMs}` only, default 120000; the reset bounds themselves live on the model entry), `roles` and `logists`.
 
-Top-level file fields besides `squads`: `defaultSquadId`, `plugins` (the plugin ids every agent session loads, the old `JARVIS_PLUGINS` env), `logistIdleTtlMinutes` (default 30), `maxLiveLogists` (default 8) and `mcpServers` (the MCP catalog, below).
+Top-level file fields besides `squads`: `defaultSquadId`, `plugins` (the plugin ids every agent session loads, the old `JARVIS_PLUGINS` env), `logistIdleTtlMinutes` (default 30), `maxLiveLogists` (default 8), `agentIdleTtlMinutes` (default 90; minutes a regular agent may sit idle before the server stops its session, `0` turns the sweep off, see Roles) and `mcpServers` (the MCP catalog, below).
 
 Guards: a squad delete is refused while a live workspace uses it (the message lists the workspace names) and for the last squad ("Cannot delete the last squad. Every workspace needs one."). A connection delete is refused while any squad role or logist names it (the message lists the squads with their roles and logists). Deleting the default squad clears the mark; the first squad is the default then.
 
@@ -71,6 +71,8 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies. It replaces the old `templates/agents/*.md` files, which are gone.
 
 The canonical six (searcher, coder, reviewer, vision, planner, advisor) are the template, not a limit; add any number of your own.
+
+A regular agent (any role) that sits idle or in error for `agentIdleTtlMinutes` (default 90) is stopped by a 30 s server sweep; the next message resumes its transcript. `0` turns the sweep off, an out-of-range value falls back to the default, and the file is re-read on every sweep, so an edit needs no restart.
 
 ## Logists
 

@@ -272,7 +272,14 @@ test('the bounds come from the percents of the arbiter model entry; a login arbi
   }
 });
 
-// The RESET button: the same reset as the automatic one, started by hand.
+// The RESET button: the same reset as the automatic one, started by hand. It asks twice (title.js askTwice):
+// the first click arms it, a second click after the 300ms double-click guard fires.
+const resetByHand = async (page: Page) => {
+  await page.locator('#preset').click();
+  await expect(page.locator('#preset')).toHaveText('Confirm?');
+  await page.waitForTimeout(400);
+  await page.locator('#preset').click();
+};
 async function selectArbiter(page: Page, notes?: string) {
   const name = uniq('rstbtn');
   const id = await createWs(page, name, notes ? { project: tmp('rstbp'), notes } : {});
@@ -280,18 +287,15 @@ async function selectArbiter(page: Page, notes?: string) {
   await say(page, id, 'say warm');
   await expect.poll(() => arbiter(id, 'result').length).toBe(1);
   await page.locator('#core').click({ force: true }); // the core's arcs spin, so its box changes every frame and it is never stable
-  await expect.poll(() => page.evaluate(`wsLive.has(${JSON.stringify(id)})`)).toBe(true); // the confirm text follows the polled state
+  await expect.poll(() => page.evaluate(`wsLive.has(${JSON.stringify(id)})`)).toBe(true); // the reset path follows the polled state
   return id;
 }
 
 test('RESET button: notes saved once, then a fresh session seeded with the notes folder', async ({ page }) => {
   const notes = tmp('rstbtnnotes');
   const ws = await selectArbiter(page, notes);
-  let said = '';
-  page.once('dialog', (d) => (said = d.message(), d.accept()));
-  await page.locator('#preset').click();
+  await resetByHand(page);
   await expect.poll(() => arbiter(ws, 'session').length, { timeout: 10_000 }).toBe(2);
-  expect(said).toBe('Save state to notes, then reset the arbiter?');
   expect(saves(ws)).toHaveLength(1);
   expect(saves(ws)[0].text).toContain('explicitly ordered a reset');
   expect(saves(ws)[0].text).toContain(`${notes}/workspaces/${ws}/open-items.md`);
@@ -306,8 +310,7 @@ test('RESET button: the ordered reset still happens when the save turn ends in a
   try {
     await say(page, ws, 'savefail error_during_execution');
     await expect.poll(() => arbiter(ws, 'result').length).toBe(2);
-    page.once('dialog', (d) => d.accept());
-    await page.locator('#preset').click();
+    await resetByHand(page);
     await expect.poll(() => arbiter(ws, 'session').length, { timeout: 10_000 }).toBe(2);
     expect(saves(ws)).toHaveLength(1);
     expect(resets(ws)).toHaveLength(1);
@@ -356,20 +359,18 @@ test('RESET button: the save timeout guards the save turn only, a turn queued be
 
 test('RESET button without a notes folder resets at once, no save turn', async ({ page }) => {
   const ws = await selectArbiter(page);
-  let said = '';
-  page.once('dialog', (d) => (said = d.message(), d.accept()));
-  await page.locator('#preset').click();
+  await resetByHand(page);
   await expect.poll(() => arbiter(ws, 'session').length, { timeout: 10_000 }).toBe(2);
-  expect(said).toBe('No notes folder. Only a short summary survives (agents, last message, pending messages). Decisions from the chat are lost. Use Compact to keep detail. Reset anyway?');
   expect(saves(ws)).toHaveLength(0);
   expect(resets(ws)).toHaveLength(1);
 });
 
-test('RESET button: dismissed dialog does nothing; busy arbiter hides it and /reset refuses', async ({ page }) => {
+test('RESET button: one click only arms it, the arm disarms on its own; busy arbiter hides it and /reset refuses', async ({ page }) => {
   const ws = await selectArbiter(page);
-  page.once('dialog', (d) => d.dismiss());
   await page.locator('#preset').click();
-  await new Promise((r) => setTimeout(r, 1500));
+  await expect(page.locator('#preset')).toHaveText('Confirm?');
+  await new Promise((r) => setTimeout(r, 3400)); // past the arm window
+  await expect(page.locator('#preset')).toHaveText('RESET');
   expect(resets(ws)).toHaveLength(0);
 
   await say(page, ws, 'sleep 1500');

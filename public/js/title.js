@@ -2,15 +2,53 @@ import { $ } from './util/dom.js';
 import { agents, ARBITER, kidsOf, selected, settingsModel, wsArbModel, wsCost, WS } from './state.js';
 import { connOfAgent, rawLabel, renderVia } from './squads.js';
 // The open chat's header: title, cost, context and the STOP/COMPACT/RESET buttons.
-// STOP only means something while an agent is working or waiting for you.
+// STOP only means something while an agent is working or waiting for you, but it ends the turn: it asks twice too.
 export const stoppable = (id) => ['running', 'waiting'].includes(agents.get(id)?.agent.status);
+// Fixed button slots, so nothing right of a slot ever shifts: [VIEW][COMPACT or STOP][RESET or DELETE][X].
+// A slot whose button does not apply keeps its width through a ghost (visibility, not display), so the X and
+// the slot after it hold their x position in every state; the wider member of the pair is the ghost.
+const slotBtn = (btn, vis, ghost) => {
+  if (!vis && armedAt.has(btn)) disarm(btn); // a state change or a switch cancels the ask
+  btn.hidden = !vis && !ghost;
+  btn.classList.toggle('ghost', !vis && ghost);
+};
 export const syncStop = () => {
-  $('pstop').hidden = !stoppable(selected);
-  $('pcompact').hidden = stoppable(selected) || !agents.get(selected)?.agent.sessionId; // compact needs an idle session with history
-  $('preset').hidden = selected !== ARBITER || $('pcompact').hidden;
+  const ag = agents.get(selected)?.agent;
+  const busy = !!ag && stoppable(selected);
+  const idle = !!ag && !busy && !!ag.sessionId; // compact needs an idle session with history
+  const reset = selected === ARBITER && idle;
+  const del = !!ag && selected !== ARBITER;
+  slotBtn($('pcompact'), idle, !busy && !!ag); // slot 2: COMPACT, or STOP, or a ghost of COMPACT
+  slotBtn($('pstop'), busy, false);
+  slotBtn($('preset'), reset, false); // slot 3: RESET, or DELETE, or a ghost of DELETE
+  slotBtn($('pdelete'), del, !reset && !del);
+};
+// STOP, COMPACT, RESET and DELETE ask twice, like the paused pipelines dialog (its constants): the first
+// click fills the button's slot with the state color for ARM_MS, a second click after the double-click
+// guard fires, and the timer disarms on its own. A switch or a state change disarms through syncStop.
+const ARM_MS = 3000, ARM_GUARD_MS = 300;
+const LABEL = { pstop: 'STOP', pcompact: 'COMPACT', preset: 'RESET', pdelete: 'DELETE' };
+const armedAt = new Map(); // button -> when it was armed
+const disarm = (btn) => { armedAt.delete(btn); btn.classList.remove('armed', 'amber', 'red'); btn.textContent = LABEL[btn.id] ?? btn.textContent; };
+// An arm never survives a switch of agent or a closed panel: the click after that must arm again, not fire on
+// whoever is selected now.
+export const disarmAll = () => { for (const b of [...armedAt.keys()]) disarm(b); };
+export const askTwice = (btn, cls, act) => () => {
+  if (!armedAt.has(btn)) {
+    const at = Date.now();
+    armedAt.set(btn, at);
+    btn.classList.add('armed', cls);
+    btn.textContent = 'Confirm?';
+    setTimeout(() => { if (armedAt.get(btn) === at) disarm(btn); }, ARM_MS); // the timestamp: a re-arm after a disarm must not be cut by the old timer
+    return;
+  }
+  if (Date.now() - armedAt.get(btn) < ARM_GUARD_MS) return; // a rapid double click right after arming is one intent
+  disarm(btn);
+  act();
 };
 // Share of the context window used after the last turn; 0 until the first measurement.
-export const ctxPct = (ag) => ag.context ? Math.round(100 * ag.context.tokens / ag.context.max) : 0;
+// The window is the model entry's contextWindow, not what the session reported (wrong for some gateways).
+export const ctxPct = (ag) => ag.context ? Math.round(100 * ag.context.tokens / (ag.context.window || ag.context.max)) : 0;
 export const kTok = (n) => `${Math.round(n / 1000)}k`;
 
 // What model an agent really runs: what its session reported, else what was asked for, else the settings default.
@@ -42,18 +80,26 @@ export function renderTitle() {
 
   if (selected === ARBITER && wsCost.ceiling > 0) { // the workspace total (what the ceiling counts) with the ceiling, coloured like the tab badge; the same number is not shown twice when Jarvis is the only spender
     const { usd, ceiling } = wsCost, pct = Math.floor(usd / ceiling * 100);
-    cost.append(' ', item(usd > own + 0.0005 ? `(Σ $${usd.toFixed(2)} / $${ceiling})` : `/ $${ceiling}`, pct >= 100 ? 'full' : pct >= 80 ? 'warn' : '', 'Workspace total of all agents / cost ceiling'));
-  } else if (total > own + 0.0005) cost.append(' ', item(`(Σ $${total.toFixed(2)})`));
+    cost.append(' ', item(usd > own + 0.0005 ? `(Σ $${usd.toFixed(2)} / $${ceiling})` : `/ $${ceiling}`, pct >= 100 ? 'full' : pct >= 80 ? 'warn' : '', 'Workspace total of all agents / cost ceiling'));
+  } else if (total > own + 0.0005) cost.append(' ', item(`(Σ $${total.toFixed(2)})`));
   // Inline with the title, one line, never two: the name and the metadata differ by style, so no
-  // separator glyph leads the metadata (a CSS gap keeps them apart); a long line ellipsizes
-  // (CSS on #pmeta) and the full text stays in the tooltip. The model shows its display label;
-  // a custom label carries the raw id in its own tooltip and in the row's tooltip.
+  // separator glyph leads the metadata; the parts are joined by ' · ' into one whole line that
+  // ellipsizes as one (CSS on #pmeta) when the panel is narrow, and the full text stays in the
+  // tooltip. The model shows its display label; a custom label carries the raw id in its own tooltip
+  // and in the row's tooltip.
   const mid = modelId(a.agent), mlab = modelLabel(a.agent);
-  const parts = [mlab && item(mlab, '', mlab !== mid ? mid : ''), item(a.agent.effort ?? 'medium')].filter(Boolean).concat(cost, ctx ? item(`ctx ${kTok(ctx.tokens)}/${kTok(ctx.max)} (${ctxPct(a.agent)}%)`) : []);
+  // The context figure: current / cap / window, the percent of the window. Muted normally, amber over the
+  // soft bound, red over the hard cap. It is the line's last part and gives up its room with the rest of
+  // the metadata: nothing in the line is protected, the line ellipsizes as a whole.
+  const fig = ctx ? item(`ctx ${kTok(ctx.tokens)}/${kTok(ctx.cap)}/${kTok(ctx.window)} (${ctxPct(a.agent)}%)`) : null;
+  const leadParts = [mlab && item(mlab, '', mlab !== mid ? mid : ''), item(a.agent.effort ?? 'medium')].filter(Boolean).concat(cost);
+  const parts = leadParts.concat(fig ?? []);
   const meta = $('pmeta');
-  meta.replaceChildren(...parts.flatMap((p, i) => (i ? ['\u00a0· ', p] : [p])));
+  meta.replaceChildren(...parts.flatMap((p, i) => (i ? [' · ', p] : [p])));
   const texts = parts.map((p) => p.textContent);
   if (mlab && mlab !== mid) texts[0] = mid; // the row tooltip keeps the raw id the label replaces
   meta.title = texts.join(' · ');
-  meta.classList.toggle('full', ctxPct(a.agent) >= 80);
+  const over = !!ctx && ctx.tokens > ctx.cap;
+  meta.classList.toggle('over', over);
+  meta.classList.toggle('full', !!ctx && !over && ctx.soft > 0 && ctx.tokens > ctx.soft);
 }

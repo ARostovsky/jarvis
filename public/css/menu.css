@@ -40,6 +40,11 @@
 #menu button.danger {
   color: var(--crit-fg);
 }
+#menu button.armed {
+  background: var(--red);
+  color: var(--ink);
+  box-shadow: none;
+}
 #menu hr.sep {
   border: 0;
   border-top: 1px solid var(--line);

@@ -24,6 +24,15 @@ export const ALERT_FALLBACK_TOKENS = 200_000;
 export const alertThreshold = (entry: ResetModelEntry, sessionMax?: number): number =>
   resetLimit(entry ? resetBounds(entry, sessionMax).soft : 0, sessionMax) || ALERT_FALLBACK_TOKENS;
 
+// The context figures the header shows: the window of the model entry (else the one the session reported), and
+// the soft and hard bounds the reset uses, the same lookup and session-max cap. A hard bound switched off (a hard
+// percent of 0) shows the window as the cap: nothing to warn about before it.
+export function contextFigure(entry: ResetModelEntry, sessionMax?: number): { window: number; soft: number; cap: number } {
+  const b = resetBounds(entry, sessionMax);
+  const window = entry?.contextWindow ?? sessionMax ?? 0;
+  return { window, soft: resetLimit(b.soft, sessionMax), cap: resetLimit(b.hard, sessionMax) || window };
+}
+
 export type ResetPhase = 'none' | 'saving';
 
 // Called at a successful arbiter result with no message left in the session's queue. Above `hard` it acts at once; above `soft` only

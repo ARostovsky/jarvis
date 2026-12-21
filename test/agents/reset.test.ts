@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertThreshold, atResult, resetBounds, resetLimit, resetSeed, restartCutNote } from '../../src/agents/reset.ts';
+import { alertThreshold, atResult, contextFigure, resetBounds, resetLimit, restartCutNote, resetSeed } from '../../src/agents/reset.ts';
 
 test('bounds: percents of the model entry window, defaults 50 and 75', () => {
   assert.deepEqual(resetBounds({ contextWindow: 200_000 }, undefined), { soft: 100_000, hard: 150_000 });
@@ -25,6 +25,16 @@ test('limit is min(cap, 60% of the window), 200k window until known, 0 disables'
   assert.equal(resetLimit(200_000, 1_000_000), 200_000);
   assert.equal(resetLimit(100_000, 1_000_000), 100_000);
   assert.equal(resetLimit(0, 1_000_000), 0);
+});
+
+test('header figure: the entry window wins over the session max, the bounds clamped, hard off shows the window', () => {
+  // a gateway that reports a wrong 1000k window while the entry says 500k: the entry is the truth
+  assert.deepEqual(contextFigure({ contextWindow: 500_000 }, 1_000_000), { window: 500_000, soft: 250_000, cap: 375_000 });
+  assert.deepEqual(contextFigure({ contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 90 } }, 200_000), { window: 100_000, soft: 20_000, cap: 90_000 });
+  // without an entry: the session window, the default percents, the cap clamped to 60% of it
+  assert.deepEqual(contextFigure(undefined, 200_000), { window: 200_000, soft: 100_000, cap: 120_000 });
+  // a hard percent of 0 switches the reset off: nothing to warn about before the window itself
+  assert.deepEqual(contextFigure({ contextWindow: 100_000, reset: { hardPercent: 0 } }, 200_000), { window: 100_000, soft: 50_000, cap: 100_000 });
 });
 
 test('alert threshold: the entry soft bound, the fixed fallback, the session-max cap', () => {

@@ -41,7 +41,7 @@ export function addAgent(agent, at = Date.now()) {
     ...((agent.parentId ?? ARBITER) === ARBITER ? [['Hide', () => hideAgent(agent.id, true)]] : []),
     ...(agent.parentId && agent.parentId !== ARBITER ? [['Collapse with siblings', () => toggleCollapse(agent.parentId)]] : []), // a visible sub-agent means its lead is unfolded
     ...(stoppable(agent.id) ? [['Stop', () => post('/api/stop', { id: agent.id })]] : []),
-    ['Delete agent…', () => deleteAgentUi(agent.id), true],
+    ['Delete agent…', () => deleteAgentUi(agent.id), true, '', '', true], // asks twice: the menu item arms in place
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };
   const p = savedPos()[agent.id];

@@ -72,19 +72,22 @@ test('an agent has no spawn tool and no sub-agent text unless the arbiter passes
   g('init', '-q');
   g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
   const id = await createWs(page, uniq('leadflag'), { project: repo });
-  const task = 'option allowedTools\noption disallowedTools\noption systemPrompt';
+  const task = 'option allowedTools\noption disallowedTools\noption systemPrompt\noption title\noption settings';
   await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'plain', task })}`);
   await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'boss', task, lead: true })}`);
   const texts = (name: string) => {
     const a = events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
     return events(id).filter((e) => e.type === 'text' && e.agentId === a?.id).map((e) => e.text as string).join('\n');
   };
-  await expect.poll(() => /systemPrompt=/.test(texts('plain')) && /systemPrompt=/.test(texts('boss'))).toBe(true);
+  await expect.poll(() => /systemPrompt=/.test(texts('plain')) && /systemPrompt=/.test(texts('boss')) && /settings=/.test(texts('plain')) && /settings=/.test(texts('boss'))).toBe(true);
   expect(texts('plain')).not.toContain('spawn_agent');
   expect(texts('plain')).not.toContain('sub-agent');
-  expect(texts('plain')).toContain('disallowedTools=undefined'); // nothing to forbid without a spawn tool
+  expect(texts('plain')).toContain('disallowedTools=["SendMessage","ListAgents"]'); // the harness peer tools stay out for every agent
+  expect(texts('plain')).toContain('"crossSessionInbound":"refuse"'); // the session settings refuse inbound harness cross-session messages
+  expect(texts('plain')).toContain(`title="jarvis ${id}/`); // the registry title names the workspace and the agent
+  expect(texts('plain')).toContain(' plain"');
   expect(texts('boss')).toContain('mcp__jarvis__spawn_agent');
-  expect(texts('boss')).toContain('disallowedTools=["Agent","Task"]');
+  expect(texts('boss')).toContain('disallowedTools=["Agent","Task","SendMessage","ListAgents"]');
   expect(texts('boss')).toContain('delegate with spawn_agent');
 });
 
