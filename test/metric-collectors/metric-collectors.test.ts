@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMetricCollectors, createMetricCollectorsHub, type SourceView } from '../../src/metric-collectors/metric-collectors.ts';
 import { createMetricCollectorRegistry } from '../../src/metric-collectors/metric-collector-sources.ts';
-import { hashFolder } from '../../src/runners/runner-sources.ts';
+import { hashCollectorFolder } from '../../src/metric-collectors/metric-collector-sources.ts';
 import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../src/metric-collectors/metric-collector-store.ts';
 import { getCollectorConfig, resolveCollectorConfig, setCollectorConfig } from '../../src/metric-collectors/metric-collectors-config.ts';
 import { testCollectorConfig } from '../../e2e/runners-config-file.ts';
@@ -45,7 +45,7 @@ function fixture(names: string[] = ['m1'], manifest: object = {}) {
     writeFileSync(join(d, 'm.mjs'), SCRIPT);
   }
   const registry = createMetricCollectorRegistry({ data: join(r, 'data'), dir: join(r, 'src'), locations: () => ({ data: join(r, 'data'), notes: [], projects: [] }) });
-  const approve = (n: string) => registry.approve(n, hashFolder(join(r, 'src', n)).sha256);
+  const approve = (n: string) => registry.approve(n, hashCollectorFolder(join(r, 'src', n)).sha256);
   for (const n of names) approve(n);
   let t = 1_000_000;
   const clock = { now: () => t, set: (x: number) => { t = x; }, add: (ms: number) => { t += ms; } };

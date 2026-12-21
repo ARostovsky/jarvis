@@ -210,7 +210,7 @@ test('metrics of one group stay under one header, ungrouped ones are a bucket of
   await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'A', 'C', 'B', 'Cache', 'D']);
 });
 
-test('the Metrics panel is off by default, the switch lives per workspace in metrics-ui.json, and a new workspace of the project starts with the newest layout of a sibling', async ({ page }) => {
+test('the Metrics panel is on by default, the switch lives per workspace in metrics-ui.json, and a new workspace of the project starts with the newest layout of a sibling', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   await src.approve(page);
@@ -220,28 +220,31 @@ test('the Metrics panel is off by default, the switch lives per workspace in met
   const toggle = async (on: boolean) => { await page.locator('#pview').click(); const box = page.locator('#viewMenu label', { hasText: 'Metrics' }).locator('input'); await box.setChecked(on); };
   await open(page, names[0]);
   await metricsLoaded(page);
-  await expect(metricCard(page, src.name)).toHaveCount(0); // fresh: hidden
-  await toggle(true);
-  await expect(metricCard(page, src.name)).toBeVisible();
-  await expect.poll(() => metricsUiOf(ids[0]).panel).toBe(true); // the click landed in the layout file
+  await expect(metricCard(page, src.name)).toBeVisible(); // fresh: on by default
+  await expect.poll(() => metricsUiOf(ids[0]).panel).toBe(true);
+  await toggle(false);
+  await expect(metricCard(page, src.name)).toHaveCount(0);
+  await expect.poll(() => metricsUiOf(ids[0]).panel).toBe(false); // the click landed in the layout file
   const later = uniq('pd'), laterId = await createWs(page, later, { project: p1 });
   expect((await patch(page, '/api/metric-collectors/enabled', { ws: laterId, metricCollectors: [src.name] })).ok()).toBe(true);
   await open(page, later);
-  await expect(metricCard(page, src.name)).toBeVisible(); // same project, created after the switch: seeded at open
-  expect(metricsUiOf(laterId).panel).toBe(true);
+  await metricsLoaded(page);
+  await expect(metricCard(page, src.name)).toHaveCount(0); // same project, created after the switch: seeded at open
+  expect(metricsUiOf(laterId).panel).toBe(false);
   await open(page, names[1]);
-  await expect(metricCard(page, src.name)).toBeVisible(); // same project, existing: seeded too
+  await expect(metricCard(page, src.name)).toHaveCount(0); // same project, existing: seeded too
   await open(page, names[2]);
   await metricsLoaded(page);
-  await expect(metricsBlock(page)).toHaveCount(0); // other project: no seed, off by default
-  expect(metricsUiOf(ids[2]).panel).toBe(false);
+  await expect(metricCard(page, src.name)).toBeVisible(); // other project: no seed, the default is on
+  expect(metricsUiOf(ids[2]).panel).toBe(true);
   await page.reload();
   await open(page, names[1]);
-  await expect(metricCard(page, src.name)).toBeVisible(); // persisted
-  await toggle(false);
+  await metricsLoaded(page);
+  await expect(metricCard(page, src.name)).toHaveCount(0); // persisted
+  await toggle(true);
   await open(page, names[0]);
   await metricsLoaded(page);
-  await expect(metricCard(page, src.name)).toBeVisible(); // the other workspace keeps its own copy on: no live sync between the two
+  await expect(metricCard(page, src.name)).toHaveCount(0); // the other workspace keeps its own copy off: no live sync between the two
 });
 
 test('each workspace of a project hides sources of its own: default all, kept over a reload, a later source is visible', async ({ page }) => {

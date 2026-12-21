@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "host-metrics",
+  "description": "Host pacing numbers: 1-min load, RAM, root disk and, when present, the GPU",
+  "command": ["python3", "host_metrics.py"],
+  "args": [],
+  "cwd": null,
+  "pollS": 60,
+  "timeoutS": 20,
+  "env": { "pass": [], "set": {} },
+  "needs": [],
+  "thresholds": {
+    "load_pct": { "warn": 125, "warn_exit": 100, "bad": 200, "bad_exit": 160 },
+    "ram_used_pct": { "warn": 90, "warn_exit": 85, "bad": 95, "bad_exit": 92 },
+    "disk_free_pct": { "warn": 10, "warn_exit": 15, "bad": 5, "bad_exit": 9, "low_is_bad": true },
+    "vram_used_pct": { "warn": 90, "warn_exit": 85, "bad": 95, "bad_exit": 92 }
+  }
+}

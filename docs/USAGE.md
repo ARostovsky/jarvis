@@ -27,7 +27,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ### Log and chat
 
-- Click a circle to open its log: task, messages, tool calls, cost per step.
+- Click a circle to open its log: task, messages, tool calls with their wall time, cost per step.
 - A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest (nothing is deleted). An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast. Switching workspace opens the Jarvis chat at once with a "loading…" line, until the new log arrives.
 - Give goals in Jarvis's chat. Other agents' inputs are locked; double-click one to write anyway.
 

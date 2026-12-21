@@ -879,7 +879,7 @@ async function loadFiles(name, hash) {
 // Three numbered steps, the prompt as a copyable chip, the sources folder as the footnote. The footer
 // stays Close-only (guardDlg's model.empty), so there is no Save on an empty dialog.
 // The one prompt string the empty-state chip and the "New collector" foot button copy (Q51).
-const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the disk usage of this machine, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll';
+const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll';
 function collEmptyBox() {
   const copy = (text, label) => {
     const b = h('button', 'btn sm quiet', 'Copy');

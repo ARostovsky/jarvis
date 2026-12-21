@@ -16,7 +16,7 @@ import { ctxPct, stoppable, syncStop } from './title.js';
 export function addAgent(agent, at = Date.now()) {
   if (agents.has(agent.id)) return Object.assign(agents.get(agent.id).agent, agent);
   if (agent.id === ARBITER) {
-    agents.set(ARBITER, { agent, g: $('core'), log: [], loaded: true });
+    agents.set(ARBITER, { agent, g: $('core'), log: [], durs: new Map(), loaded: true });
     return setStatus(ARBITER, agent.status, at);
   }
   const fold = replaying ? ' folded' : ''; // unplaced until `ready` lays them out
@@ -45,7 +45,7 @@ export function addAgent(agent, at = Date.now()) {
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };
   const p = savedPos()[agent.id];
-  agents.set(agent.id, { agent, g, link, sub, act, badge, log: [], loaded: !replaying, p, pinned: !!p });
+  agents.set(agent.id, { agent, g, link, sub, act, badge, log: [], durs: new Map(), loaded: !replaying, p, pinned: !!p });
   if (agent.parentId && agent.parentId !== ARBITER) link.classList.add('sublink');
   setStatus(agent.id, agent.status, at);
   layout();

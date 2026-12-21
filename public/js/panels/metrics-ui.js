@@ -3,7 +3,7 @@ import { ui } from '../ui.js';
 import { withSrcHidden } from './metrics-model.js';
 
 // Which metrics a panel shows: the layout lives on the server, one metrics-ui.json per workspace (the panel switch, hidden sources, the overrides against the script's defaults, the order, group headers, graphs; the server side is metric-collectors-ui.ts). The client keeps the config of the open workspace in memory and PATCHes it debounced: two open workspaces of one project do not see each other's changes live, a new one gets the latest at open. The Metrics tab of Workspace setup edits its own copy and saves it whole on its Save tab through applyMetricsUi(); everything the panel itself changes (the Graphs button, the Panels menu boxes) still goes through the debounced setters here.
-const DEFAULTS = { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true };
+const DEFAULTS = { panel: true, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true };
 let cfg = DEFAULTS, have = ''; // have: the workspace whose config `cfg` is, '' while its GET is in flight or has failed (the next render retries)
 let ver = 0, timer = 0, pending = null; // pending: { ws, ui } of a save the debounce has not sent; `ver` feeds the redraw signature
 export const metricsUi = () => (have !== WS && load(), cfg);

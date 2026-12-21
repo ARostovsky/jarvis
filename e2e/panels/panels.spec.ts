@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tab, uniq, post, addFakeAgent, panelsOf, jobRows, jobsBlock, jobRow, watchRunners, jobsWorkspace, archivePolling, fakeRunnerSource, tmp, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, tab, uniq, post, addFakeAgent, panelsOf, jobRows, jobsBlock, jobRow, watchRunners, jobsWorkspace, archivePolling, fakeRunnerSource, tmp, metricsUiOff, type Page } from '../helpers.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const order = (page: Page) => jobsBlock(page).locator('li.jr').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key!.split(':')[1]));
@@ -41,6 +41,7 @@ test('the VIEW menu hides the block and brings it back, the tab badge stays', as
   await expect(jobsBlock(page).getByRole('button', { name: 'Hide Jobs' })).toHaveCount(0);
   await page.locator('#pview').click();
   await page.locator('#viewMenu label', { hasText: 'Jobs' }).getByRole('checkbox').uncheck();
+  await page.locator('#viewMenu label', { hasText: 'Metrics' }).getByRole('checkbox').uncheck(); // on by default: both off leave no block
   await expect(page.locator('#panels')).toBeHidden();
   await expect(badge).toHaveText('✕1');
   await page.locator('#viewMenu label', { hasText: 'Jobs' }).getByRole('checkbox').check();
@@ -421,6 +422,8 @@ test('a panel can be dragged far past the old 40% limit, neighbours shrink but s
   const p = await jobsWorkspace(page, {}, { notes });
   const otherName = uniq('other');
   await createWs(page, otherName);
+  await metricsUiOff(page, p.ws); // this spec measures the geometry of jobs and open items alone
+  await open(page, p.wsName);
   mkdirSync(join(notes, 'workspaces', p.ws), { recursive: true });
   writeFileSync(join(notes, 'workspaces', p.ws, 'open-items.md'), ['- [ ] 25-11-2026 First item', '- [ ] 25-11-2026 Second item', ''].join('\n'));
   const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'];
@@ -505,6 +508,8 @@ test('in a short window every open panel keeps its header inside the stack, pane
   await page.setViewportSize({ width: 1280, height: 500 });
   const notes = tmp('notes');
   const p = await jobsWorkspace(page, {}, { notes });
+  await metricsUiOff(page, p.ws); // this spec measures the geometry of jobs and open items alone
+  await open(page, p.wsName);
   mkdirSync(join(notes, 'workspaces', p.ws), { recursive: true });
   writeFileSync(join(notes, 'workspaces', p.ws, 'open-items.md'), Array.from({ length: 12 }, (_, i) => `- [ ] 25-11-2026 Item number ${i}`).join('\n') + '\n');
   const ids = Array.from({ length: 12 }, (_, i) => `s${String(i).padStart(2, '0')}`);

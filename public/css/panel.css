@@ -282,6 +282,9 @@
 #log .meta {
   color: var(--muted);
 }
+#log .tool .dur {
+  color: var(--muted);
+}
 #log .user,
 #log .outgoing {
   color: var(--amber);

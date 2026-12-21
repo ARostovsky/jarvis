@@ -1,14 +1,15 @@
 // Edits manifest.json of an installed metric collector through the server: label, description, pollS, timeoutS and the
 // values of env.set keys the manifest already has (no new keys, no code file, no rename). The file is rewritten
-// atomically (temp file + rename) and the approval re-pinned at the new hash through the registry's own approve
-// path, so an approved collector stays approved: the edit is Jarvis's own write, the code files are untouched.
+// atomically (temp file + rename) and the approval re-recorded through the registry's own approve path, so an
+// approved collector stays approved: the pin is the script hash, which this edit never touches.
 // Pure Node, no SDK, no import of agents.ts.
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hashFolder, NAME_RE, type Registry } from '../runners/runner-sources.ts';
+import { NAME_RE, type Registry } from '../runners/runner-sources.ts';
 import { isObj } from '../runners/runner-manifest-parts.ts';
 import { validateMetricManifest, type MetricManifest } from './metric-collector-manifest.ts';
+import { hashCollectorFolder } from './metric-collector-sources.ts';
 import { getCollectorConfig } from './metric-collectors-config.ts';
 
 const NAME = 'metric collector config';
@@ -77,7 +78,7 @@ export function editMetricCollectorConfig(reg: Registry<MetricManifest>, name: s
     try { rmSync(tmp, { force: true }); } catch {}
     throw e;
   }
-  const { sha256 } = hashFolder(i.folder, 'metric collector folder');
+  const { sha256 } = hashCollectorFolder(i.folder); // the script pin: a manifest edit leaves it where it was
   const approved = name in reg.approvals();
   if (approved) {
     try {

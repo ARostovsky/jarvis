@@ -3,7 +3,7 @@ import { autoFold, override, saveOverride } from './fold.js';
 import { layout } from './graph.js';
 import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
 import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
-import { appendLog, logEvent, showLog } from './log.js';
+import { appendLog, logEvent, showLog, toolDone } from './log.js';
 import { atBottom } from './markdown.js';
 import { addAgent, pulse, removeAgent, setStatus } from './nodes.js';
 import { schedulePanels } from './panels/body.js';
@@ -62,6 +62,7 @@ export const handlers = {
     const a = agents.get(e.agentId);
     if (a?.act) a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18);
   },
+  tool_done: (e) => toolDone(e),
   routed: (e) => {
     if (!replaying && agents.has(e.from)) pulse(e.from, e.to); // from another workspace there is no node to pulse from
     // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.

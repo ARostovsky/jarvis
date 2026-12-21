@@ -30,7 +30,7 @@ export function runnerSourceFiles(reg: Registry<SourceManifest>, name: string, h
   for (const d of dirs) {
     if (!existsSync(d)) continue;
     let h;
-    try { h = hashFolder(d); } catch { continue; }
+    try { h = reg.hash(d); } catch { continue; } // the registry's own hash strategy: a collector pins its script, not the folder
     if (h.sha256 !== hash) continue;
     return h.files.map((f) => {
       const buf = readFileSync(join(d, f.path));

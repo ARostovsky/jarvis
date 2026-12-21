@@ -10,14 +10,14 @@ const at = (file: string) => statSync(file).mtimeMs;
 const wait = () => new Promise((r) => setTimeout(r, 20)); // a rewrite inside this window would show a different mtime
 
 test('the defaults: the panel is off, everything is empty, the sparklines are on', () => {
-  assert.deepEqual(metricsUiDefaults(), { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true });
+  assert.deepEqual(metricsUiDefaults(), { panel: true, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true });
 });
 
 test('junk in any field falls back to its default; ids are deduplicated and non-strings dropped', () => {
   assert.deepEqual(normMetricsUi(undefined), metricsUiDefaults());
   assert.deepEqual(normMetricsUi('junk'), metricsUiDefaults());
   assert.deepEqual(normMetricsUi({ panel: 'yes', hidden: ['a', 'a', 5, null], over: { 'x/a': false, 'x/b': 'no' }, order: { s: ['b', 'a', 'a', 3], m: { web: ['x', 'y', 2], e: [], bad: 5 } }, groups: 1, graphs: 'off' }),
-    { panel: false, hidden: ['a'], over: { 'x/a': false }, order: { s: ['b', 'a'], m: { web: ['x', 'y'] } }, groups: false, graphs: true });
+    { panel: true, hidden: ['a'], over: { 'x/a': false }, order: { s: ['b', 'a'], m: { web: ['x', 'y'] } }, groups: false, graphs: true });
 });
 
 test('a first open without a seed writes the defaults and returns them; the next open reads the file and writes nothing', async () => {

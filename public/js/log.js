@@ -2,22 +2,22 @@ import { atBottom, renderMd } from './markdown.js';
 import { agents, ARBITER, curPos, parentOf, replaying, selected, who, WS } from './state.js';
 import { kTok } from './title.js';
 import { $, short } from './util/dom.js';
-import { fmtTs } from './util/time.js';
+import { fmtTs, fmtTook } from './util/time.js';
 
-// `cost` is shown as a separate part of the line so the cost filter can hide just that.
-function log(id, cls, text, cost, at) {
+// `cost` is shown as a separate part of the line so the cost filter can hide just that. The wall time of a tool call is its own `dur` span the same way.
+function log(id, cls, text, cost, at, toolUseId) {
   const a = agents.get(id);
   if (!a) return;
-  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, pos: curPos }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
+  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, toolUseId, pos: curPos }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
   if (a.pos !== undefined && curPos <= a.pos) return; // the fetched log already holds it (a loaded log answered after this event was sent)
-  a.log.push({ cls, text, cost, at });
-  if (selected === id && !replaying) appendLog(cls, text, cost, at); // a replay is shown by `showLog` at `ready`
+  a.log.push({ cls, text, cost, at, toolUseId });
+  if (selected === id && !replaying) appendLog(cls, text, cost, at, toolUseId, a.durs); // a replay is shown by `showLog` at `ready`
 }
 // The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
 function logLines(e, statusOf) {
   switch (e.type) {
     case 'text': return [[e.agentId, '', e.text]];
-    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${JSON.stringify(e.input)}`]]; // no cut: the full text is the point
+    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${JSON.stringify(e.input)}`, undefined, e.toolUseId]]; // no cut: the full text is the point
     case 'routed': {
       // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
       const input = e.from === 'user' || e.from === parentOf(e.to);
@@ -36,7 +36,18 @@ function logLines(e, statusOf) {
   }
   return [];
 }
-export const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status).forEach(([id, cls, text, cost]) => log(id, cls, text, cost, e.at));
+export const logEvent = (e) => logLines(e, (id) => agents.get(id)?.agent.status).forEach(([id, cls, text, cost, toolUseId]) => log(id, cls, text, cost, e.at, toolUseId));
+// tool_done re-labels the line of its tool call in place: strictly one line per call, folded by toolUseId (never by position: agents interleave), no new log node.
+// A done whose line was never rendered (the UI joined mid-session) finds no entry and is dropped; a call without a done reads (in progress) until its done arrives, (interrupted) when the server marks one that will never come.
+export function toolDone(e) {
+  const a = agents.get(e.agentId);
+  if (!a) return;
+  a.durs.set(e.toolUseId, e.ms == null ? ' · (interrupted)' : ` · ${fmtTook(e.ms)}`);
+  if (selected === e.agentId && !replaying) {
+    const dur = $('log').querySelector(`.tool[data-tool="${CSS.escape(e.toolUseId)}"] .dur`);
+    if (dur) dur.textContent = a.durs.get(e.toolUseId); // absent: the line is not on screen (another agent, outside the built tail); a later render reads `durs`
+  }
+}
 // The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). Lines that came live meanwhile and are not in the answer follow it.
 function loadLog(id) {
   const a = agents.get(id), ws = WS;
@@ -46,18 +57,22 @@ function loadLog(id) {
     if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
     let st;
     const lines = [];
-    for (const e of events) { if (e.type === 'status') st = e.status; else for (const [to, cls, text, cost] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at }); }
+    for (const e of events) { if (e.type === 'status') st = e.status; else if (e.type === 'tool_done') toolDone(e); else for (const [to, cls, text, cost, toolUseId] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at, toolUseId }); }
     a.log = [...lines, ...a.log.filter((l) => l.pos > pos)];
     a.pos = pos;
     a.loaded = true;
   }).finally(() => { a.loading = null; }));
 }
-function logLine(cls, text, cost, at) {
+function logLine(cls, text, cost, at, toolUseId, durs) {
   const d = document.createElement('div');
   d.className = cls;
   if (Number.isFinite(at) && at > 0) d.dataset.ts = fmtTs(at); // events from before `at` existed (or with junk) show nothing
   if (cls === 'tool' || cls === 'meta') d.textContent = text; else d.append(...renderMd(text));
   if (cost) d.append(Object.assign(document.createElement('span'), { className: 'cost', textContent: cost }));
+  if (toolUseId) {
+    d.dataset.tool = toolUseId;
+    d.append(Object.assign(document.createElement('span'), { className: 'dur', textContent: durs?.get(toolUseId) ?? ' · (in progress)' })); // old logs without toolUseId render no label, like a missing `at`
+  }
   return d;
 }
 // Builds the log of the selected agent, fetching it first when the snapshot did not carry it. Also run at `ready`, because a reconnect replaces the agent entries.
@@ -76,13 +91,13 @@ function fillLog(a, all = false) {
   head.hidden = !(a.agent.task || a.agent.cwd);
   head.querySelector('summary').textContent = a.agent.task && a.agent.cwd ? 'task + cwd' : a.agent.cwd ? 'cwd' : 'task';
   head.querySelector('pre').textContent = [a.agent.task && `task: ${a.agent.task}`, a.agent.cwd && `cwd: ${a.agent.cwd}`].filter(Boolean).join('\n');
-  $('log').replaceChildren(...[more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
+  $('log').replaceChildren(...[more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at, l.toolUseId, a.durs)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
   if (more) more.classList.add('more');
 }
-export function appendLog(cls, text, cost, at) {
+export function appendLog(cls, text, cost, at, toolUseId, durs) {
   const box = $('log');
   const stick = atBottom(box);
-  box.appendChild(logLine(cls, text, cost, at));
+  box.appendChild(logLine(cls, text, cost, at, toolUseId, durs));
   if (stick) box.scrollTop = box.scrollHeight;
 }
 // A panel above the log can still change height after `select` scrolled (panels redraw on the next tick): keep the bottom when the log was at the bottom before the resize, leave a log the user scrolled up alone. Judged against the old height: a scroll event arrives after the resize and would already see a gap.

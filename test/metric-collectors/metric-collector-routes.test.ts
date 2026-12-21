@@ -62,7 +62,7 @@ test('GET /api/metric-collectors/ui answers the workspace layout, seeds a siblin
   assert.equal((await fetch(base + '/api/metric-collectors/ui')).status, 404);
   let r = await fetch(base + `/api/metric-collectors/ui?ws=${lone}`);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true }); // no sibling: the defaults, written at the first open
+  assert.deepEqual(await r.json(), { panel: true, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true }); // no sibling: the defaults, written at the first open
   assert.equal(existsSync(file(lone)), true);
   assert.equal((await call('PATCH', '/api/metric-collectors/ui', { ws: a, ui: { panel: true, hidden: ['x'] } }, { ...json, origin: 'http://evil.example' })).status, 403);
   assert.equal((await call('PATCH', '/api/metric-collectors/ui', { ws: a, ui: { panel: true } }, { origin })).status, 403); // no JSON content type
@@ -214,9 +214,13 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
   assert.equal(small.truncated, false);
   assert.equal(small.totalLines, undefined);
 
-  // an out-of-band edit marks the collector changed; the config save refuses to re-pin that (it would silently
-  // approve the modified files, past the review gate): the user must approve or reject the change first
-  writeFileSync(file, JSON.stringify({ ...onDisk, description: 'hand-edited' }, null, 2));
+  // an out-of-band edit of the manifest only (the user's tuning) leaves the collector approved: the pin covers
+  // the program, not the manifest
+  writeFileSync(file, JSON.stringify({ ...onDisk, label: 'Hand tuned' }, null, 2));
+  assert.equal((await row()).status, 'approved');
+  // an out-of-band edit of the script marks the collector changed; the config save refuses to re-pin that (it would
+  // silently approve the modified program, past the review gate): the user must approve or reject the change first
+  writeFileSync(join(dir, 'x.mjs'), 'console.log(\'{"schema":1,"metrics":[{"id":"m1","label":"M1","value":1}]}\');\n// hand-edited\n');
   assert.equal((await row()).status, 'changed');
   const pin = approvals().cfgdemo.sha256;
   const refuse = await call('PATCH', '/api/metric-collectors/config', { name: 'cfgdemo', pollS: 3 });

@@ -15,6 +15,7 @@ Object.assign(process.env, {
   JARVIS_TMPGUARD: '0', // test servers never sweep the real /tmp
   JARVIS_ENV_FILE: '/dev/null', // never read the real local env file
   JARVIS_STATUS_URL: 'http://127.0.0.1:1/', // nothing listens on port 1: the status poll fails fast
+  JARVIS_SEED_COLLECTORS: '0', // no test server seeds the bundled host-metrics collector; the seed test turns it on itself
 });
 // The data home of this process: a throwaway folder, so a test that touches a data file (squads.json lives in
 // $XDG_DATA_HOME/jarvis) can never read or write the real ~/.local/share/jarvis. A test that needs its own sets

@@ -409,7 +409,7 @@ test.describe('voice without pw-record', () => {
   test('voice stays off and the log has one clear line', async () => {
     const P = MAIN_PORT + 1003, nopw = tmp('nopw');
     writeServerConfigs(nopw); // no config-created lines: the test asserts on the whole log
-    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: nopw, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: nopw, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record', JARVIS_SEED_COLLECTORS: '0' /* no seeded collector line: the test asserts on the whole log */ }, stdio: ['ignore', 'ignore', 'pipe'] });
     let log = '';
     srv.stderr!.on('data', (d) => { log += d; });
     try {

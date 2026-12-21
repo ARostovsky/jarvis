@@ -39,7 +39,7 @@ test('every zone ends on a whole row, the log keeps its room, the bottom edge is
   const src = fakeMetricCollector();
   await src.approve(page);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws: p.ws, metricCollectors: [src.name] })).ok()).toBe(true);
-  await metricsUiOn(page, p.ws); // the Metrics panel is off by default: switch it on in the server-side layout
+  await metricsUiOn(page, p.ws); // load the layout before the page reads it
   src.set(Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i}`, value: i })));
   await page.reload(); // the open page keeps its layout config in memory: reload to read the Metrics switch
   await tab(page, p.wsName).click();

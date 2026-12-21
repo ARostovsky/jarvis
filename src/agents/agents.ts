@@ -45,7 +45,9 @@ import { resolveRoleSpec } from '../pipeline/pipeline.ts';
 import { metricCollectorsPrompt, metricCollectorsOn, metricCollectorToolNames, approvedNote as collectorApprovedNote } from '../metric-collectors/metric-collectors-wiring.ts';
 import { activeIn as collectorActiveIn, createMetricCollectors, createMetricCollectorsHub, worstState, type MetricCollectorsHub } from '../metric-collectors/metric-collectors.ts';
 import { createMetricCollectorRegistry } from '../metric-collectors/metric-collector-sources.ts';
+import { seedHostMetrics } from '../metric-collectors/metric-collector-seed.ts';
 import { metricCollectorList, metricCollectorFiles, metricCollectorDetails, metricCollectorScreenshot } from '../metric-collectors/metric-collector-admin.ts';
+import { hostLoad } from '../metric-collectors/host-load.ts';
 import { editMetricCollectorConfig } from '../metric-collectors/metric-collector-edit.ts';
 import { getCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
 import { ID_RE, type Metric } from '../metric-collectors/metric-collector-output.ts';
@@ -56,6 +58,7 @@ import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
 import { WORKTREES, hasBranch, hasBranchA, branchOf, mainBranch, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChanges, wtChangesA, wtIgnored, wtIgnoredA, commitWork, commitWorkA, workCommit, makeWorkdir, itemWorkdir, freeItemWorkdir, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
 
@@ -84,8 +87,11 @@ const DATA = DATA_DIR;
 const REGISTRY = join(DATA, 'workspaces.json');
 const ARCHIVE = join(DATA, 'archive');
 const RECENT = join(DATA, 'recent.json');
+// One machine-wide log of completed Bash tool call durations (command-durations.jsonl), the store behind the
+// cmd_estimate tool. Only the normalized key is written, never the raw command line (see command-durations.ts).
+const CMD_DURATIONS = join(DATA, 'command-durations.jsonl');
 // Live-only events: replaying them after a restart would show stale typing or dead permission prompts.
-const LOG_TYPES = new Set(['text', 'tool', 'result', 'compacted', 'routed', 'board', 'intercom']); // events that add a line to some agent's log in the UI
+const LOG_TYPES = new Set(['text', 'tool', 'tool_done', 'result', 'compacted', 'routed', 'board', 'intercom']); // events that belong in some agent's log in the UI (tool_done adds no line of its own, it re-labels the line of its tool call, but it must ride the agent-log fetch and the snapshot)
 const logIds = (e: any): string[] => e.type === 'routed' ? [e.to, e.from] : e.type === 'board' ? [e.from, ...(e.to.includes('all') ? ['*'] : e.to)] : e.type === 'intercom' ? [ARBITER] : [e.agentId];
 const TRANSIENT = new Set(['delta', 'ask', 'answered', 'panel_status']);
 
@@ -212,7 +218,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The SDK needs some cwd; the arbiter doesn't work on code, so it gets its own empty home.
   const ARBITER_HOME = join(dir, 'arbiter');
 
-  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, routed, board, board_seen, intercom, intercom_seen, ask, answered, result, session, panel, panel_removed, panel_status.
+  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, ask, answered, result, session, panel, panel_removed, panel_status.
   const bus = new EventEmitter();
   // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
   // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
@@ -249,10 +255,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // When each agent last became idle or error (ms, in memory only): the idle-since clock the idle-TTL sweep reads.
   const idleSince = new Map<string, number>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
-  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout> };
+  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }> };
   const sessions = new Map<string, Session>();
   // Ends a session now and frees its slot, so a message sent after this starts a new one.
-  const kill = (id: string, s: Session) => (cancelGate(id), s.abort.abort(), sessions.get(id) === s && sessions.delete(id)); // the gate dies first: archive removes the worktree right after
+  // A tool call of a dying session never gets its result, so it is marked interrupted here (ms: null), never in progress forever.
+  const cutTools = (id: string, s: Session) => { for (const [tid] of s.toolAt) emit('tool_done', { agentId: id, toolUseId: tid, ms: null }); s.toolAt.clear(); s.bashCmd.clear(); };
+  const kill = (id: string, s: Session) => (cutTools(id, s), cancelGate(id), s.abort.abort(), sessions.get(id) === s && sessions.delete(id)); // the gate dies first: archive removes the worktree right after
   const compacting = new Set<string>(); // agents whose next result is a /compact, not a report for the parent
   const pendingAsks = new Map<string, { resolve: (allow: boolean, reply?: AskReply) => void; event: object }>();
 
@@ -404,10 +412,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (!existsSync(LOG)) return;
     const repoAt = new Map<string, string>();
     const spawnedIds = new Set<string>();
+    const danglingTools = new Map<string, string>(); // tool_use id -> agent: a tool call of the log whose result never came
     const log = readFileSync(LOG, 'utf8');
     if (log && !log.endsWith('\n')) appendFileSync(LOG, '\n'); // end a torn tail so the next event starts on its own line
     for (const { line, e } of readLog(LOG)) {
       record(line, e);
+      if (e.type === 'tool' && e.toolUseId) danglingTools.set(e.toolUseId, e.agentId);
+      else if (e.type === 'tool_done') danglingTools.delete(e.toolUseId);
       const a = agents.get(e.agentId);
       if (e.type === 'spawned') (agents.set(e.agent.id, spawned(e, repoAt)), spawnedIds.add(e.agent.id));
       else if (e.type === 'removed') (removedUsd += a?.costUsd ?? 0, agents.delete(e.agentId));
@@ -438,6 +449,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'runtime') a.runtimeModel = e.model;
       else if (e.type === 'context') a.context = { tokens: e.tokens, max: e.max, window: e.window ?? e.max, cap: e.cap ?? Math.round(0.6 * e.max), soft: e.soft ?? Math.round(e.max / 2) }; // lines from before window/cap/soft lack them: the session window stands in, the bounds fall back to their defaults (the cap clamped to 60% of it, the soft half)
     }
+    // A tool call whose result never came died with the old server: mark it interrupted once, so no line stays in progress forever after a crash and reload.
+    for (const [tid, id] of danglingTools) emit('tool_done', { agentId: id, toolUseId: tid, ms: null });
     // Logist agents that were live when the server died are adopted into the registry under their owner (this
     // workspace): their entry and worktree are what a later send reuses. A logist that was stopped is not
     // adopted: its next send respawns, with a fresh session, through the normal spawn path.
@@ -572,6 +585,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       senders: [],
       handled: [],
       born: resetBorn,
+      toolAt: new Map(),
+      bashCmd: new Map(),
     };
     resetBorn = false;
     sessions.set(a.id, s);
@@ -681,7 +696,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
               a.lastText = block.text;
               emit('text', { agentId: a.id, text: block.text });
             } else if (block.type === 'tool_use') {
-              emit('tool', { agentId: a.id, name: block.name, input: block.input });
+              s.toolAt.set(block.id, Date.now()); // the start of the wall time; the matching tool_result closes it as a tool_done
+              if (block.name === 'Bash' && typeof (block.input as { command?: unknown })?.command === 'string') s.bashCmd.set(block.id, block.input as { command: string; cwd?: string }); // for the durations store
+              emit('tool', { agentId: a.id, name: block.name, input: block.input, toolUseId: block.id });
               if (!meta.notes) continue;
               // A sub-agent can write notes in ways its tool calls do not show (a script, a path read from a file): claim whatever changed during its turn.
               if (a.parentId && !bash.has('')) bash.set('', notesBash(meta.notes, meta.id));
@@ -691,7 +708,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }
         } else if (m.type === 'user' && Array.isArray(m.message.content)) {
           userAt = Date.now();
-          for (const b of m.message.content) if (b.type === 'tool_result') { const done = bash.get(b.tool_use_id); bash.delete(b.tool_use_id); if (done) track(done()); }
+          for (const b of m.message.content) if (b.type === 'tool_result') {
+            const started = s.toolAt.get(b.tool_use_id); // a result without a known start (older session, replayed transcript) is dropped silently
+            if (started !== undefined) {
+              s.toolAt.delete(b.tool_use_id);
+              const ms = Date.now() - started;
+              emit('tool_done', { agentId: a.id, toolUseId: b.tool_use_id, ms });
+              const bashIn = s.bashCmd.get(b.tool_use_id);
+              s.bashCmd.delete(b.tool_use_id);
+              // One durations sample per completed Bash call, normalized key only; a failed write loses one sample, never a turn.
+              if (bashIn) try { appendCmdDuration(CMD_DURATIONS, { t: Date.now(), key: normalizeCommand(bashIn.command), project: bashIn.cwd ? basename(bashIn.cwd) : (meta.project ? basename(meta.project) : ''), durS: Math.round(ms / 100) / 10, ms }); } catch {}
+            }
+            const done = bash.get(b.tool_use_id); bash.delete(b.tool_use_id); if (done) track(done());
+          }
         } else if (m.type === 'result') {
           const interrupted = !!s.interrupting; // this result ends a turn that stopAgent interrupted
           logists.endTurn(a.id, meta.id); // a logist's turn is over: the idle TTL may stop it again
@@ -869,6 +898,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         if (!reported && a.status === 'error') reportEnded(a);
       }
     } finally {
+      cutTools(a.id, s); // a stream that died mid-call (kill clears the map first, so this is empty then)
       if (current()) {
         cancelGate(a.id);
         logists.endTurn(a.id, meta.id); // the session died mid-turn: a logist must not stay protected from the TTL forever
@@ -1527,6 +1557,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }),
   ];
 
+  // host_load and cmd_estimate: every agent gets them, like the board tools (see jarvisTools). host_load is one read
+  // of the hub's cached poll of the "host-metrics" collector, runs and polls nothing; without a good sample it only
+  // says the status, and agents work unpaced (HOST_LOAD_RULES in src/agents/agents-prompts.ts). cmd_estimate reads the
+  // machine-wide durations store of completed Bash calls, also runs nothing.
+  const hostLoadTools = () => [
+    tool('host_load', 'The load of this host, from the "host-metrics" metric collector straight from Jarvis memory: runs nothing, polls nothing. Returns {verdict: ok|hold|bad, values, ageS, status}: status is ok, missing, unapproved, disabled or stale, verdict and values are null unless status is ok. Without status ok there are no usable numbers, so work unpaced as your pacing rule says.', {}, async () => ok(hostLoad(collectorRegistry(), metricCollectorsHub()))),
+    tool('cmd_estimate', 'How long a command took on this host before, from the durations of completed Bash tool calls of all agents, straight from Jarvis memory: runs nothing. Give the command exactly as you would run it. Returns {count, medianS, p90S, lastS} of its past runs (the command is matched by its normalized form: first words plus flag names, without values and paths), count 0 when never run here. Use it to size heavy work before you start it.', {
+      command: z.string().describe('the command as you would run it'),
+    }, async ({ command }) => ok(cmdEstimate(CMD_DURATIONS, command))),
+  ];
+
   // Jobs tools: arbiter only (see jarvisTools). Errors are thrown with a one-line reason the arbiter reads.
   const jobsTools = () => [
     tool('list_runner_sources', 'List the runner sources you may use for watch_runners: name, description, mode (oneshot or daemon), restartPolicy, queueTickS (seconds between two requests of this type, shared by all its runners), idPattern, needs, pollS, maxIds, canCancel (cancel_runner works with it).', {}, async () => {
@@ -1620,7 +1661,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     };
     return createSdkMcpServer({
       name: 'jarvis',
-      tools: [...boardTools(owner), ...(owner === ARBITER ? [
+      tools: [...boardTools(owner), ...hostLoadTools(), ...(owner === ARBITER ? [
         tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run or wait for the user.', {}, async () =>
           ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting }; }))),
         tool('tell_workspace', 'Send a message to the arbiter of other workspaces. It gets it with its next message; an idle one is woken unless urgent is false (the result says whether it was woken or only queued; urgent wakes are capped per workspace pair, then queued only). Only for things another workspace needs. Text over 12000 chars is rejected.', {
@@ -2284,6 +2325,9 @@ let registryOf: Registry | undefined;
 const registry = () => (registryOf ??= createRegistry({ data: DATA, locations: runnerSourceLocations }));
 let collectorRegistryOf: Registry<MetricManifest> | undefined;
 const collectorRegistry = () => (collectorRegistryOf ??= createMetricCollectorRegistry({ data: DATA, locations: runnerSourceLocations }));
+// One call at server start (src/server/server.ts): seeds the bundled host-metrics collector and moves an untouched
+// install to the current template. JARVIS_SEED_COLLECTORS=0 skips it, so test servers stay collector-free.
+export const seedBundledCollectors = () => seedHostMetrics({ data: DATA, registry: collectorRegistry() });
 let collectorHubOf: MetricCollectorsHub | undefined;
 const metricCollectorsHub = () => (collectorHubOf ??= createMetricCollectorsHub({ registry: collectorRegistry(), timers: true }));
 let archivedFolders: { at: number; notes: string[]; projects: string[] } | undefined;
@@ -2730,6 +2774,7 @@ export function restoreWorkspace(id: string) {
 export function loadWorkspaces(): Promise<unknown> {
   mkdirSync(DATA, { recursive: true });
   pruneAllRuns(); // the run logs of every runner source drop their oldest runs at server start
+  pruneCmdDurations(CMD_DURATIONS); // the command durations store drops entries over 30 days old and keeps the newest 50 per key
   const metas: WorkspaceMeta[] = existsSync(REGISTRY) ? readJson(REGISTRY) : [];
   for (const m of metas) workspaces.set(m.id, createWorkspace(m));
   for (const m of listArchived()) if (m.notes) shareNotes(m.notes); // links to <notes>/workspaces/_archive/<id>/shared/

@@ -15,6 +15,19 @@ test('arbiter prompt: verify claims, read truncated reports, check evidence befo
   }
 });
 
+// The background-run rule rides in every prompt (ARBITER_PROMPT here, BOARD_PROMPT in the source): guard its key wording.
+test('every agent prompt carries the background-run rule', () => {
+  const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8');
+  for (const s of [
+    'A command that will run longer than about two minutes (test suite, build, bulk script) goes to Bash with run_in_background: true',
+    'Poll its output with BashOutput',
+    'finish or TaskStop your own background commands',
+    'A parked session is stopped after the idle TTL (90 minutes by default) and that stop kills its background commands',
+  ]) assert.ok(src.includes(s), s);
+  assert.ok(ARBITER_PROMPT.includes('run_in_background: true'), 'the arbiter prompt carries it');
+  assert.equal(src.split('${BACKGROUND_RUN_RULES}').length - 1, 2, 'rides in ARBITER_PROMPT and BOARD_PROMPT only');
+});
+
 test('voice dictionary words: the voice_vocab tool description carries the rule, not the prompt', () => {
   assert.ok(readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents.ts'), 'utf8').includes('Write each word exactly as the user spelled it.'));
   assert.ok(!ARBITER_PROMPT.includes('voice_vocab'));
