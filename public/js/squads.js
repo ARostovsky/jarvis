@@ -1,5 +1,5 @@
 import { patch, postJson } from './api.js';
-import { ARBITER, connList, setSquadsStore, squadList, squadsStore, wsNames, wsSquad, WS } from './state.js';
+import { ARBITER, connList, setSquadsStore, squadList, squadsStore, wsConn, wsNames, wsSquad, WS } from './state.js';
 import { openDlg, rowOf, sec, tabsRow } from './dlgkit.js';
 import { $, arr, h } from './util/dom.js';
 import { choose } from './util/choose.js';
@@ -28,8 +28,11 @@ const connById = (id) => id === ''
 // The effort word the connection actually receives (Q26): its effortMap rewrites the word, a
 // missing map or entry passes it through (mirrors effortFor of src/agents/agents-roles.ts).
 export const mapEffort = (conn, word) => (word ? (conn?.effortMap?.[word] ?? word) : word);
-// The connection an agent's model runs through: the squad's arbiter connection for Jarvis, the agent's own record else.
-export const connOfAgent = (id, ag) => (id === ARBITER ? arbiterConn(squadOf(WS)) : connList.connections.find((c) => c.id === ag?.connectionId));
+// The connection an agent's model runs through, the same chain the server resolves (connectionOf in src/agents/agents.ts):
+// the squad's arbiter connection for Jarvis; else the agent's own record (a role's, '' = the Anthropic login),
+// else the workspace's own choice, else the squad arbiter's connection. One shared source of truth for the
+// sidebar Model picker, the node labels and the tab title: no other file re-resolves it.
+export const connOfAgent = (id, ag) => connList.connections.find((c) => c.id === (id === ARBITER ? squadOf(WS)?.arbiter?.connection : (ag?.connectionId ?? wsConn.get(WS) ?? squadOf(WS)?.arbiter?.connection)));
 // The label of one model id on a connection: '' when the connection has no label for it.
 export const rawLabel = (conn, id) => arr(conn?.models).find((m) => m.id === id)?.label?.trim() || '';
 // The label a model id shows in the UI: the connection's display label, else the id itself (the default).

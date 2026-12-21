@@ -1,5 +1,6 @@
 // The arbiter's connection comes from its squad (plan 3.4): squad.arbiter.connection, absent = the Anthropic login,
-// never the workspace's own connection choice. Role agents keep their own path: role.connection, else the workspace's.
+// never the workspace's own connection choice. Role agents keep their own path: role.connection, else the workspace's
+// own choice, else the squad arbiter's.
 // A squad change that flips the arbiter's connection key restarts the session, and the restart note names the connection.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

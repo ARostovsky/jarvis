@@ -98,8 +98,9 @@ test('create, test, update and delete through the API; a stub harness and a keyl
 test('a workspace gets the gateway env in env and settings.env; switching its connection restarts its sessions fresh', async ({ page }) => {
   const a = uniq('ca'), b = uniq('cb'), wsName = uniq('cw');
   writeConnections([
-    { id: 'e2e-a', name: a, baseUrl: 'http://127.0.0.1:9', apiKey: KEY, harness: 'claude-code', models: [{ id: 'model-a', capabilities: { vision: false } }] },
-    { id: 'e2e-b', name: b, baseUrl: 'http://127.0.0.1:19', apiKey: OTHER_KEY, harness: 'claude-code', models: [{ id: 'model-b', capabilities: { vision: false } }] },
+    // 'sonnet' rides along: a role-less spawn defaults to the squad default model, and the spawn refuses a model the resolved connection does not serve
+    { id: 'e2e-a', name: a, baseUrl: 'http://127.0.0.1:9', apiKey: KEY, harness: 'claude-code', models: [{ id: 'model-a', capabilities: { vision: false } }, { id: 'sonnet', capabilities: { vision: false } }] },
+    { id: 'e2e-b', name: b, baseUrl: 'http://127.0.0.1:19', apiKey: OTHER_KEY, harness: 'claude-code', models: [{ id: 'model-b', capabilities: { vision: false } }, { id: 'sonnet', capabilities: { vision: false } }] },
   ]);
   try {
     const ws = await createWs(page, wsName, { connectionId: 'e2e-a' });

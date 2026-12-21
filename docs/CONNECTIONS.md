@@ -19,7 +19,7 @@ Env injection: a session started under a connection gets `ANTHROPIC_BASE_URL`, `
 
 The top-level `claudePath` replaces the old `JARVIS_CLAUDE_PATH` env: where the claude binary of the harness is, instead of the one on PATH. The value `bundled` uses the copy inside the SDK package.
 
-There is no default connection any more: the squad of a workspace picks the connection of its arbiter, roles and logists.
+There is no default connection any more: the squad of a workspace picks the connection of its arbiter, roles and logists. An agent spawned without a role runs on the workspace's own connection choice, else the squad arbiter's connection; a spawn, a logist spawn and a send that would start a session (the arbiter's own path included) are refused up front when the resolved connection does not serve the model it would run. The squads file is validated the same way at boot: an arbiter, role or logist naming a model its connection does not serve does not start.
 
 ## The Anthropic login and its settings record
 
