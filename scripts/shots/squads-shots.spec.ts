@@ -1,0 +1,417 @@
+// Screenshots of the squads dialogs (the Squads list and the squad edit dialog) for a human to look at (and the docs images). Not part of `npm run e2e`.
+// Usage: SHOTS_DIR=<folder> E2E_PORT=4742 npm run shots:squads
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
+import { test, expect, post, writeConnections, type Page } from '../../e2e/helpers.ts';
+
+const dir = process.env.SHOTS_DIR;
+test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4742 npm run shots:squads');
+
+const squadsDlg = (page: Page) => page.locator('#squads');
+const editDlg = (page: Page) => page.locator('#squadEdit');
+const store = async (page: Page) => (await page.request.get('/api/squads')).json();
+const openSquadsUi = async (page: Page) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('menuitem', { name: 'Squads…' }).click();
+  await expect(squadsDlg(page)).toBeVisible();
+};
+const rowOf = (page: Page, name: string) => squadsDlg(page).locator('.sq-row', { hasText: name });
+
+// Night shift: the canonical template of e2e/agents/squad-ui.spec.ts (5 roles incl. vision, 2 logists incl. the
+// playwright one, ceiling 50) plus an arbiter on the login and limits, so the General tab shows every field filled.
+const NIGHT = {
+  name: 'Night shift',
+  costCeilingUsd: 50,
+  arbiter: { model: 'opus', effort: 'high' },
+  limits: { maxTurns: 500, maxBudgetUsd: 20 },
+  roles: [
+    { id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: 'haiku', effort: 'low', base: 'searcher' },
+    { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', base: 'coder' },
+    { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'opus', effort: 'high', base: 'reviewer' },
+    { id: 'vision', description: 'Reads screenshots and other images.', model: 'sonnet', effort: 'high', base: 'vision' },
+    { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'opus', effort: 'high', base: 'planner' },
+  ],
+  logists: [
+    { id: 'git-ops', description: 'Git operations for this workspace.', model: 'sonnet', effort: 'low', scope: 'workspace' },
+    { id: 'browser', description: 'Drives a browser through the Playwright MCP server.', model: 'sonnet', effort: 'low', scope: 'server', tools: ['playwright'] },
+  ],
+};
+
+let nightId = '';
+test.describe.configure({ mode: 'serial' });
+// The afterEach cleanup removes the squad after every test, so each test (re)creates it first.
+const ensureNight = async (page: Page) => {
+  if (nightId) return;
+  nightId = ((await (await post(page, '/api/squads/create', NIGHT)).json()) as any).id;
+  expect(nightId).toBeTruthy();
+};
+
+// The squads the full-UI-shots states below make; the afterEach leaves the server as it booted.
+const made: string[] = [];
+const makeSquad = async (page: Page, body: object) => {
+  const id = ((await (await post(page, '/api/squads/create', body)).json()) as any).id;
+  expect(id).toBeTruthy();
+  made.push(id);
+  return id;
+};
+
+// The server stays as it booted: the file default squad still the default, Night shift and its workspaces away.
+test.afterEach(async ({ page }) => {
+  const s = await store(page);
+  if (s.defaultSquadId && s.defaultSquadId !== 'default') await post(page, '/api/squads/default', { id: 'default' });
+  if (nightId) {
+    const list = (await (await page.request.get('/api/workspaces')).json()).workspaces as any[];
+    for (const w of list.filter((x) => x.squadId === nightId)) await post(page, '/api/workspaces/archive', { ws: w.id });
+    await post(page, '/api/squads/delete', { id: nightId });
+    nightId = '';
+  }
+  for (const id of made.splice(0).reverse()) await post(page, '/api/squads/delete', { id });
+});
+
+// squads-list.png: one row per squad, the Default column header, the default radio, the dim summary line, EDIT on the right.
+test('squads list dialog @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await openSquadsUi(page);
+  await expect(squadsDlg(page).locator('.dlg-sub')).toHaveText('Teams of agents and the connections they use');
+  await expect(squadsDlg(page).locator('.sq-head')).toHaveText('Default');
+  // The shared server may still carry squads other specs left (misc-shots keeps its Shots squad for its
+  // later pickers), so the row count is not a constant: assert the rows of this state by name instead.
+  await expect(rowOf(page, 'Default squad')).toHaveCount(1);
+  await expect(rowOf(page, 'Night shift')).toHaveCount(1);
+  const def = rowOf(page, 'Default squad');
+  await expect(def.locator('input[type="radio"]')).toBeChecked();
+  await expect(def.locator('.pbadge')).toHaveCount(0); // the radio alone marks the default
+  await expect(def.locator('.sp-sub')).toHaveText('ceiling $50, 6 roles, 3 logists'); // the example file ships git-ops, counsel and browser
+  const night = rowOf(page, 'Night shift');
+  await expect(night.locator('input[type="radio"]')).not.toBeChecked();
+  await expect(night.getByRole('button', { name: 'SET AS DEFAULT' })).toHaveCount(0);
+  await expect(night.locator('.sp-sub')).toHaveText('ceiling $50, 5 roles, 2 logists');
+  await expect(squadsDlg(page).locator('.sq-add')).toHaveText('ADD SQUAD');
+  await expect(squadsDlg(page).locator('.sq-note')).toHaveText('The default squad is preselected in new workspaces. The radio change applies on save.');
+  await expect(squadsDlg(page).locator('#squadClose')).toBeVisible(); // clean footer: no SAVE CHANGES
+  await page.mouse.move(1, 1); // a click leaves the pointer on the dialog: no hover state in the shot
+  await squadsDlg(page).screenshot({ path: join(dir!, 'squads-list.png') });
+});
+
+// squad-edit.png: the edit dialog on Night shift, General tab (three groups, ceiling USD unit tag, limits with
+// chips and hints), then squad-logists.png: the Logists tab with its collapsed summary rows, and the Tools tab
+// with the shared catalog, plus the open logist form's Tools dropdown and the ADD FROM TEMPLATE picker.
+test('squad edit dialog @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  await expect(page.locator('#squadEditSub')).toHaveText('Night shift');
+  for (const t of ['General', 'Roles', 'Logists', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
+  await expect(editDlg(page).getByLabel('Squad name')).toHaveValue('Night shift');
+  await expect(editDlg(page).getByLabel('Cost ceiling, USD')).toHaveValue('50');
+  await expect(editDlg(page).locator('.se-unit', { hasText: 'USD' }).first()).toBeVisible(); // the ceiling unit tag
+  await expect(editDlg(page).locator('.se-sec-c', { hasText: 'Name and spending cap.' })).toBeVisible();
+  await expect(editDlg(page).getByLabel('Arbiter connection')).toHaveValue(''); // the Anthropic login
+  await expect(editDlg(page).getByLabel('Arbiter model')).toHaveValue('opus');
+  await expect(editDlg(page).getByLabel('Arbiter effort')).toHaveValue('high');
+  await expect(editDlg(page).getByLabel('Max turns')).toHaveValue('500');
+  await expect(editDlg(page).getByLabel('Max budget, USD')).toHaveValue('20');
+  const turnsRow = editDlg(page).locator('.se-row', { hasText: 'Max turns' }); // the maxTurns preset chips
+  for (const v of ['100', '250', '500', '1000', '2000']) await expect(turnsRow.getByRole('button', { name: v, exact: true })).toBeVisible();
+  await expect(turnsRow.locator('.pchip.on', { hasText: '500' })).toBeVisible(); // the chip of the current value lights
+  const budgetRow = editDlg(page).locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
+  for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();
+  await expect(editDlg(page).getByRole('button', { name: 'DELETE SQUAD' })).toBeVisible();
+  await page.mouse.move(1, 1); // the EDIT click parks the pointer on a chip of the new dialog
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-edit.png') });
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await expect(editDlg(page).locator('.se-lcount')).toHaveText('2 logists');
+  await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // collapsed summary rows, no form open
+  await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
+  await expect(editDlg(page).locator('.se-item .se-sum').first()).toBeVisible();
+  await expect(editDlg(page).locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
+  await page.mouse.move(1, 1);
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-logists.png') }); // the collapsed rows: id, description, meta line, EDIT
+  const pop = editDlg(page).locator('.se-pop');
+  await editDlg(page).locator('.se-item', { hasText: 'browser' }).getByRole('button', { name: 'EDIT' }).click(); // the row expands in place
+  await expect(editDlg(page).locator('.se-form').getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Scope / Mode / Tools row
+  await expect(editDlg(page).locator('.se-form').locator('.se-toolbtn')).toHaveText('1 tool');
+  await editDlg(page).locator('.se-form').locator('.se-toolbtn').click(); // the Tools dropdown open
+  await expect(pop).toBeVisible();
+  await expect(pop.getByLabel('playwright')).toBeChecked();
+  await page.mouse.move(1, 1);
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-logist-tools-open.png') });
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await editDlg(page).getByRole('button', { name: 'ADD FROM TEMPLATE' }).click(); // the built-in template picker
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.se-pop-id')).toHaveText(['git-ops', 'counsel']);
+  await page.mouse.move(1, 1);
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-template-pop.png') });
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
+  await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in Tools.');
+  await expect(editDlg(page).locator('.se-cat-head')).toHaveText('NameCommandArgs, separated by spaces');
+  await expect(editDlg(page).locator('.se-cat')).toHaveCount(1); // the playwright server of the auto-created store
+  await expect(editDlg(page).getByLabel('Server name')).toHaveValue('playwright');
+  await expect(editDlg(page).getByLabel('Command')).toHaveValue('npx');
+  await page.mouse.move(1, 1);
+  await editDlg(page).screenshot({ path: join(dir!, 'squad-tools-tab.png') });
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squad-role-prompt*.png and squad-logist-prompt.png: the System prompt section of a role form (the base-hint
+// default, an edited prompt, the char counter near its limit and red at it) and of a logist form.
+test('squad prompt sections @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'coder' }).getByRole('button', { name: 'EDIT' }).click();
+  const sec = editDlg(page).locator('.se-form .se-prompt');
+  await expect(sec.getByLabel('System prompt')).toHaveValue('Your role kind is coder: you write and edit code.'); // the base-hint default
+  await page.mouse.move(1, 1);
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt.png') });
+  await sec.getByLabel('System prompt').fill('You write and edit code.\nHouse rules:\n- stay on the branch\n- no pushes');
+  await expect(sec.locator('.se-count')).toHaveText('70 / 4000');
+  await expect(sec.getByRole('button', { name: 'Reset to default' })).toBeVisible(); // differs from the default
+  await page.mouse.move(1, 1);
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-edit.png') });
+  await sec.getByLabel('System prompt').fill('a'.repeat(3950));
+  await expect(sec.locator('.se-count')).toHaveClass(/warn/); // amber near the limit
+  await page.mouse.move(1, 1);
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-count.png') });
+  await sec.getByLabel('System prompt').fill('b'.repeat(4000)); // maxlength holds it at exactly 4000
+  await expect(sec.locator('.se-count')).toHaveText('4000 / 4000');
+  await expect(sec.locator('.se-count')).toHaveClass(/over/); // red at the limit
+  await page.mouse.move(1, 1);
+  await sec.screenshot({ path: join(dir!, 'squad-role-prompt-max.png') });
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'git-ops' }).getByRole('button', { name: 'EDIT' }).click();
+  const lsec = editDlg(page).locator('.se-form .se-prompt');
+  await expect(lsec.getByLabel('System prompt')).toHaveValue(''); // no built-in logist default
+  await lsec.getByLabel('System prompt').fill('You run git for this workspace.\nAsk before any destructive command.');
+  await expect(lsec.locator('.se-count')).toHaveText('67 / 8000');
+  await page.mouse.move(1, 1);
+  await lsec.screenshot({ path: join(dir!, 'squad-logist-prompt.png') });
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// ---- the full-UI-shots states (area squads-conn), appended after the docs shots ----
+
+// The shots wait for the webfonts and a beat (the ux-shots pattern), so no png shows a half-rendered frame.
+const shot = async (page: Page, name: string, loc?: Locator) => {
+  await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
+  await page.waitForTimeout(300);
+  await (loc ?? page).screenshot({ path: join(dir!, `${name}.png`) });
+};
+
+// The effortMap-carrying gateway of the states-shots pattern: the effort surfaces need a mapped connection.
+const GW = {
+  id: 'shots-gw', name: 'Shots gateway', baseUrl: 'https://llm.example.com', apiKey: 'sk-shots-squads-0123456789abcd',
+  harness: 'claude-code',
+  models: [{ id: 'chat-pro', capabilities: { vision: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2 } }],
+  effortMap: { low: 'low', medium: 'high', high: 'max' },
+};
+
+// squads-effort-popover-above / squads-effective-efforts / squads-effort-popover: the effort map surfaces
+// (Q26) of a squad whose arbiter and one role run through the gateway. The popover side is static per tab
+// ('above' on General, 'below' in the forms), so the two placements are shot on their own tabs.
+test('squad edit effort map popover above and below, and the effective efforts summary', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  writeConnections([GW]);
+  await makeSquad(page, {
+    name: 'Effort squad', costCeilingUsd: 20,
+    arbiter: { connection: 'shots-gw', model: 'chat-pro', effort: 'high' },
+    roles: [{ id: 'scanner', description: 'Scans incoming screenshots.', model: 'chat-pro', effort: 'medium', connection: 'shots-gw' }],
+  });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Effort squad').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+
+  // General: the arbiter popover opens above the Effort select, three rows, the current one lit
+  await page.mouse.move(1, 1);
+  await editDlg(page).getByLabel('Arbiter effort').focus();
+  const above = editDlg(page).locator('.se-effpop.open.above');
+  await expect(above).toBeVisible();
+  await expect(above.locator('h4')).toHaveText('Shots gateway, effort map');
+  const rows = ["low -> 'low'", "medium -> 'high'", "high -> 'max'"];
+  for (const [i, t] of rows.entries()) await expect(above.locator('.se-effrow').nth(i)).toHaveText(t);
+  await expect(above.locator('.se-effrow.cur')).toHaveText("high -> 'max'");
+  const wrap = editDlg(page).locator('.se-effwrap').first();
+  const pb = (await above.boundingBox())!, wb = (await wrap.boundingBox())!;
+  expect(pb.y + pb.height).toBeLessThanOrEqual(wb.y); // above: the popover sits over the Arbiter rows
+  await expect(editDlg(page).locator('.se-effline').first()).toContainText("high sends 'max' to Shots gateway");
+  await shot(page, 'squads-effort-popover-above', editDlg(page));
+  await editDlg(page).getByLabel('Squad name').focus(); // the blur closes it
+  await expect(above).toBeHidden();
+
+  // the Effective efforts summary: one row per arbiter and role, the remapped words spelled out
+  const sum = editDlg(page).locator('.se-effsum');
+  await expect(sum.locator('h4')).toHaveText('Effective efforts');
+  await expect(sum.locator('.se-effsum-r')).toHaveCount(2);
+  await expect(sum.locator('.se-effsum-r').nth(0)).toHaveText("arbiter: high sends 'max' to Shots gateway");
+  await expect(sum.locator('.se-effsum-r').nth(1)).toHaveText("scanner: medium sends 'high' to Shots gateway");
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-effective-efforts', editDlg(page));
+
+  // Roles: the role form popover opens below the Effort select, the role's own word lit
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await editDlg(page).locator('.se-sum', { hasText: 'Scans incoming screenshots.' }).click();
+  await page.mouse.move(1, 1);
+  const roleSel = editDlg(page).getByLabel('Role effort');
+  await roleSel.focus();
+  const below = editDlg(page).locator('.se-effpop.open.below');
+  await expect(below).toBeVisible();
+  await expect(below.locator('.se-effrow.cur')).toHaveText("medium -> 'high'");
+  const rb = (await below.boundingBox())!, sb = (await roleSel.boundingBox())!;
+  expect(rb.y).toBeGreaterThanOrEqual(sb.y + sb.height); // below: the popover hangs under the select
+  await shot(page, 'squads-effort-popover', editDlg(page));
+  await editDlg(page).getByLabel('Role id').focus();
+  await expect(below).toBeHidden();
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squads-save-error-card: a refused save paints the plain-message result line as a guard card: the red
+// edge, the bullet list of the faults, the fix sentence after it (mockup F10). The route answers 409.
+test('squad edit save error card of a refused update', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  const REFUSED = 'Cannot save squad Night shift. Two fields clash with the store:\n- the name Night shift is taken by the file squad\n- the ceiling $50 is over the plan cap\nRename it or lower the ceiling.';
+  await page.route('**/api/squads/update', (r) => r.fulfill({ status: 409, contentType: 'text/plain', body: REFUSED }));
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  const line = page.locator('#squadEditResult');
+  await expect(line).toHaveClass(/bad/); // the tinted guard card
+  await expect(line).toContainText('Cannot save squad Night shift. Two fields clash with the store:');
+  const names = line.locator('.se-names li');
+  await expect(names).toHaveCount(2);
+  await expect(names.nth(0)).toHaveText('the name Night shift is taken by the file squad');
+  await expect(names.nth(1)).toHaveText('the ceiling $50 is over the plan cap');
+  await expect(line).toContainText('Rename it or lower the ceiling.');
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-save-error-card', editDlg(page));
+  await page.unroute('**/api/squads/update');
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squads-add-prefill: ADD SQUAD opens the edit dialog on the canonical template: the New squad name, the
+// 50 ceiling, the five template roles, the two logists.
+test('squad edit dialog prefilled from the canonical template', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await squadsDlg(page).locator('.sq-add').click();
+  await expect(editDlg(page)).toBeVisible();
+  await expect(page.locator('#squadEditSub')).toHaveText('New squad');
+  await expect(editDlg(page).getByLabel('Squad name')).toHaveValue('New squad');
+  await expect(editDlg(page).getByLabel('Cost ceiling, USD')).toHaveValue('50');
+  await expect(editDlg(page).getByLabel('Arbiter effort')).toHaveValue(''); // the template sets no arbiter effort
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await expect(editDlg(page).locator('.se-sum')).toHaveCount(5);
+  await expect(editDlg(page).locator('.se-sum').first()).toContainText('searcher');
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // the two template logists as collapsed rows
+  await editDlg(page).getByRole('tab', { name: 'General' }).click();
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-add-prefill', editDlg(page));
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squads-role-long-id: a 30-char role id in the Roles summary: the id spans read in mono (F4).
+const LONG_ID = 'archival-pipeline-maintainer-x'; // 30 chars
+test('squad edit Roles tab with a 30-char role id', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await makeSquad(page, { name: 'Long id squad', costCeilingUsd: 10, roles: [{ id: LONG_ID, description: 'Keeps the archive tidy.', model: 'haiku', effort: 'low' }] });
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Long id squad').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  const id = editDlg(page).locator('.se-sum .se-id').first();
+  await expect(id).toHaveText(LONG_ID);
+  await expect(id).toHaveCSS('font-family', /mono/);
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-role-long-id', editDlg(page));
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squads-catalog-long-args: a 120-char args value in the catalog grid: the input clips it mid-glyph, the
+// title tooltip carries it whole (F5).
+test('squad edit catalog row with a 120-char args value', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
+  const LONG_ARGS = `--mode=shots ${'x'.repeat(107)}`; // 120 chars
+  const args = editDlg(page).getByLabel('Args, separated by spaces');
+  await args.fill(LONG_ARGS);
+  await expect(args).toHaveAttribute('title', LONG_ARGS);
+  expect(await args.evaluate((i: HTMLInputElement) => i.scrollWidth > i.clientWidth)).toBe(true); // it overflows the cell
+  await editDlg(page).getByLabel('Command').focus(); // at rest, not focused: the clip shows in the shot
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-catalog-long-args', editDlg(page));
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // the catalog edit made the form dirty
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squads-edit-900: the edit dialog in a 900x700 viewport: the 94vw width cap wins over the 1100px mockup
+// width, the 92vh frame caps the height and the panel scrolls inside it, the tab strip stays put.
+test('squad edit dialog at 900x700: the capped frame scrolls the panel', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page)).toBeVisible();
+  const box = (await editDlg(page).boundingBox())!;
+  expect(box.width).toBe(846); // min(1100px, 94vw): the viewport cap wins at 900
+  expect(box.height).toBe(644); // min(860px, 92vh): the viewport cap wins at 700
+  const panel = editDlg(page).locator('.se-panel');
+  expect(await panel.evaluate((p: HTMLElement) => p.scrollHeight > p.clientHeight)).toBe(true); // the body scrolls
+  await expect(editDlg(page).locator('.dtabs')).toBeVisible(); // the tab strip stays above the scroll
+  await page.mouse.move(1, 1);
+  await shot(page, 'squads-edit-900', editDlg(page));
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// The self-check: every state png exists and is non-trivially sized; the mapping lands in manifest-squads.json.
+const SHOTS = [
+  'squads-list', 'squad-edit', 'squad-logists',
+  'squads-effort-popover', 'squads-effort-popover-above', 'squads-save-error-card', 'squads-add-prefill',
+  'squads-role-long-id', 'squads-catalog-long-args', 'squads-edit-900', 'squads-effective-efforts',
+];
+test.afterAll(() => {
+  if (!dir) return;
+  const map: Record<string, string> = {};
+  for (const s of SHOTS) {
+    const f = join(dir, `${s}.png`);
+    const size = statSync(f).size; // a missing png fails the run here
+    expect(size, `${s}.png is only ${size} bytes`).toBeGreaterThan(2048);
+    map[s] = f;
+    console.log(`${s} -> ${f} (${size} bytes)`);
+  }
+  writeFileSync(join(dir, 'manifest-squads.json'), `${JSON.stringify(map, null, 2)}\n`);
+});

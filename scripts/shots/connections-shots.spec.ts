@@ -1,0 +1,143 @@
+// Screenshots of the Connections dialog (docs/screenshots/*.png) for the docs. Not part of `npm run e2e`.
+// Usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:connections
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, writeConnections, type Page } from '../../e2e/helpers.ts';
+
+const dir = process.env.SHOTS_DIR;
+test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:connections');
+
+// The seeded gateway: three models that show what a row carries (vision flag, context window, prices,
+// reset percents, a display label on the first row), plus a non-default effortMap.
+const GATEWAY = {
+  id: 'company-gw',
+  name: 'Company gateway',
+  baseUrl: 'https://llm.example.com',
+  apiKey: 'sk-shots-0123456789abcdef',
+  harness: 'claude-code',
+  models: [
+    { id: 'qwen3-max', label: 'Qwen3 Max', capabilities: { vision: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2 } },
+    { id: 'qwen-flash', capabilities: { vision: false }, contextWindow: 128000, reset: { softPercent: 30, hardPercent: 60 }, pricing: { inputUsdPerMtok: 0.15, outputUsdPerMtok: 0.8 } },
+    { id: 'legacy-4', capabilities: { vision: false }, contextWindow: 1000000, pricing: { inputUsdPerMtok: 1, outputUsdPerMtok: 3 } },
+  ],
+  effortMap: { low: 'low', medium: 'high', high: 'max' },
+};
+
+const dlg = (page: Page) => page.locator('#connections');
+// The dialog's 820 px height cap scrolls the form inside #connDetail and a taller viewport alone cannot lift
+// it (the cap wins over 92 vh), so every shot stretches the dialog to its content before it fires.
+const stretch = async (page: Page) => {
+  await dlg(page).evaluate((el) => { el.style.height = 'fit-content'; el.style.maxHeight = 'none'; });
+  const whole = await dlg(page).evaluate((el) => {
+    const d = el.querySelector('#connDetail');
+    return d!.scrollHeight <= d!.clientHeight + 1; // the pane no longer scrolls: nothing is cut at the bottom
+  });
+  expect(whole).toBe(true);
+};
+// Nothing may run past the right edge: the pane fits the dialog width (finding C1); vertical scroll is fine.
+const fits = async (page: Page) => {
+  expect(await dlg(page).evaluate((el) => [el, ...el.querySelectorAll('#connDetail, .cf-models')].every((n) => n.scrollWidth <= n.clientWidth + 1))).toBe(true);
+};
+
+// The docs image of a stored connection: the dialog open from the Settings gear menu, the gateway picked in
+// the master-detail form, the first model row's Context limits expander open with the percent inputs and the
+// live token count.
+test('connections dialog @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  writeConnections([GATEWAY]);
+  await page.setViewportSize({ width: 1400, height: 1300 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('menuitem', { name: 'Connections…' }).click();
+  // the dialog opened with the built-in login row and the rich gateway row beside it
+  await expect(dlg(page)).toBeVisible();
+  await expect(dlg(page).locator('.cd-row.login .cd-name')).toHaveText('Anthropic login');
+  const row = dlg(page).locator('.cd-row', { hasText: 'Company gateway' });
+  await expect(row).toContainText('3 models, Claude Code');
+  await row.click();
+  // the form of the picked connection: the four sections, the read-only harness, the one TEST CONNECTION button
+  await expect(dlg(page).getByLabel('Name')).toHaveValue('Company gateway');
+  await expect(dlg(page).locator('.cf-model')).toHaveCount(3);
+  // the Label column: the first row's display label is set, the others fall back to their ids
+  await expect(dlg(page).locator('.cf-model').first().getByLabel('Display label')).toHaveValue('Qwen3 Max');
+  await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveValue('');
+  await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveAttribute('placeholder', 'qwen-flash');
+  for (const t of ['Identity', 'Endpoint', 'Models', 'Effort map']) await expect(dlg(page).locator('.se-sec-t', { hasText: t })).toBeVisible();
+  await expect(dlg(page).locator('#connDetail .cf-ro').first()).toHaveText('Claude Code');
+  await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toHaveCount(1);
+  // the form is open: ADD is disabled with the tooltip, the footer carries DELETE CONNECTION / CANCEL / SAVE
+  await expect(dlg(page).locator('.cd-add')).toBeDisabled();
+  await expect(dlg(page).locator('.cd-add')).toHaveAttribute('title', 'Save or cancel the open form first.');
+  // the disabled add strip dims to the one --op-disabled token
+  {
+    const dim = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--op-disabled')));
+    await expect(dlg(page).locator('.cd-add')).toHaveCSS('opacity', String(dim));
+  }
+  await expect(dlg(page).locator('.dlg-foot')).toContainText('DELETE CONNECTION');
+  await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
+  // the opened Context limits expander of the first model: percent inputs with the live token count
+  const model = dlg(page).locator('.cf-model').first();
+  await model.getByRole('button', { name: 'Context limits' }).click();
+  await expect(model.locator('.cf-rx')).toBeVisible();
+  await expect(model.getByLabel('Soft limit')).toHaveValue('50');
+  await expect(model.getByLabel('Hard limit')).toHaveValue('75');
+  await expect(model.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 100000 tokens of 200000');
+  await expect(dlg(page).getByLabel('medium sends')).toHaveValue('high');
+  await fits(page);
+  await stretch(page);
+  await expect(dlg(page).getByRole('button', { name: 'ADD MODEL' })).toBeVisible(); // the png must carry the whole form
+  await dlg(page).screenshot({ path: join(dir!, 'connections-dialog.png') });
+  // the row hover: the login row takes the one --cyan-a08 wash of every row list, perceivable over
+  // the list's own --raised fill where the old same-colour hover was invisible
+  const loginRow = dlg(page).locator('.cd-row.login');
+  await loginRow.hover();
+  {
+    const wash = await page.evaluate(() => {
+      const d = document.createElement('div');
+      d.style.backgroundColor = 'var(--cyan-a08)';
+      document.body.append(d);
+      const c = getComputedStyle(d).backgroundColor;
+      d.remove();
+      return c;
+    });
+    await expect(loginRow).toHaveCSS('background-color', wash);
+  }
+});
+
+// The docs image of the built-in login pane (Q52 B): read-only identity rows, then the Settings block with the
+// effort map and the three fixed model rows; sonnet sits in the one-changed state of the mockup (window
+// 200000 entered, the expander open, the 40% soft chip lit, the live line recounting in tokens).
+test('connections login pane @docs', async ({ page }) => {
+  writeConnections([GATEWAY]);
+  await page.setViewportSize({ width: 1400, height: 1300 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('menuitem', { name: 'Connections…' }).click();
+  await expect(dlg(page)).toBeVisible();
+  await dlg(page).locator('.cd-row.login').click();
+  // the identity: the title row with the Built in chip, the read-only fact rows, no connection form field
+  await expect(dlg(page).locator('.lg-name')).toHaveText('Anthropic login');
+  await expect(dlg(page).locator('.lg-head .chip')).toHaveText('Built in');
+  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'haiku, sonnet, opus', 'every squad that picks no connection'])
+    await expect(dlg(page).locator('#connDetail')).toContainText(t);
+  await expect(dlg(page).getByLabel('Name')).toHaveCount(0);
+  // the settings: the three fixed model rows, the effort inputs at the pass-through default
+  await expect(dlg(page).locator('.lg-limit')).toHaveCount(3);
+  await expect(dlg(page).getByLabel('medium sends')).toHaveValue('');
+  // the one-changed state: sonnet gets its window, the expander opens, the 40% soft chip lights
+  const sonnet = dlg(page).locator('.lg-limit', { hasText: 'sonnet' });
+  await sonnet.getByLabel('Context window of sonnet, tokens').fill('200000');
+  await sonnet.getByRole('button', { name: 'Context limits of sonnet' }).click();
+  await expect(sonnet.locator('.cf-rx')).toBeVisible();
+  await sonnet.getByRole('button', { name: '40%', exact: true }).click();
+  await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 80000 tokens of 200000');
+  await expect(sonnet.getByLabel('Soft limit')).toHaveValue('40');
+  await expect(sonnet.getByLabel('Hard limit')).toHaveValue(''); // hard stays at the inherited default
+  // the footer of the pane: CANCEL and SAVE, no DELETE CONNECTION (nothing is stored to delete)
+  await expect(dlg(page).locator('.dlg-foot')).toContainText('CANCEL');
+  await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
+  await expect(dlg(page).locator('.dlg-foot')).not.toContainText('DELETE CONNECTION');
+  await fits(page);
+  await stretch(page);
+  await dlg(page).screenshot({ path: join(dir!, 'connections-login-pane.png') });
+});
