@@ -36,6 +36,29 @@ test('hash is stable and changes on any byte, rename or new file', () => {
   assert.notEqual(hashFolder(d).sha256, h3);
 });
 
+test('__pycache__ folders and .pyc files are invisible to the hash and the file list', () => {
+  const d = folder(tmp());
+  const h = hashFolder(d);
+  writeFileSync(join(d, 'stray.pyc'), 'bytecode');
+  mkdirSync(join(d, '__pycache__'));
+  writeFileSync(join(d, '__pycache__', 's.cpython-312.pyc'), 'bytecode');
+  assert.deepEqual(hashFolder(d), h);
+});
+
+test('a command or args entry that resolves to a .pyc file is refused', () => {
+  const r = tmp();
+  const c = folder(r, 'cmdpyc', { command: ['python', 'x.pyc'] });
+  writeFileSync(join(c, 'x.pyc'), 'bytecode');
+  fail(() => loadRunnerSource(c), /never covers/);
+  const c2 = folder(r, 'cmdcache', { command: ['python', '__pycache__/x.pyc'] });
+  mkdirSync(join(c2, '__pycache__'));
+  writeFileSync(join(c2, '__pycache__', 'x.pyc'), 'bytecode');
+  fail(() => loadRunnerSource(c2), /never covers/);
+  const c3 = folder(r, 'argspyc', { command: ['python'], args: ['y.pyc', '{id}'] });
+  writeFileSync(join(c3, 'y.pyc'), 'bytecode');
+  fail(() => loadRunnerSource(c3), /never covers/);
+});
+
 test('symlinks, banned folders, more than 50 files and more than 1 MB are refused', () => {
   const r = tmp(), d = folder(r);
   symlinkSync('/etc/hostname', join(d, 'link'));

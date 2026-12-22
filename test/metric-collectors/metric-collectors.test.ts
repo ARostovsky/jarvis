@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMetricCollectors, createMetricCollectorsHub, type SourceView } from '../../src/metric-collectors/metric-collectors.ts';
+import { createMetricCollectors, createMetricCollectorsHub, runMetricCollector, type SourceView } from '../../src/metric-collectors/metric-collectors.ts';
 import { createMetricCollectorRegistry } from '../../src/metric-collectors/metric-collector-sources.ts';
-import { hashCollectorFolder } from '../../src/metric-collectors/metric-collector-sources.ts';
+import { hashCollectorFolder, loadMetricCollector } from '../../src/metric-collectors/metric-collector-sources.ts';
 import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../src/metric-collectors/metric-collector-store.ts';
 import { getCollectorConfig, resolveCollectorConfig, setCollectorConfig } from '../../src/metric-collectors/metric-collectors-config.ts';
 import { testCollectorConfig } from '../../e2e/runners-config-file.ts';
@@ -70,6 +70,28 @@ test('the hub polls an approved source at start, then each pollS', async () => {
   f.clock.add(9_000); await hub.tick(); assert.equal(f.runs(), 1);
   f.clock.add(1_000); await hub.tick(); assert.equal(f.runs(), 2);
   assert.equal(readSamples(s.file).length, 2);
+});
+
+test('a files-changed flip notices once per flip, and a good poll re-arms it', async () => {
+  const f = fixture(), notices: { kind: string; source: string; text: string }[] = [];
+  const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, onNotice: (n) => notices.push(n) });
+  const s = f.sink(hub, 'a');
+  s.m.start();
+  await hub.tick();
+  assert.equal(notices.length, 0, 'a good poll notices nothing');
+  const file = join(f.r, 'src', 'm1', 'm.mjs'), good = readFileSync(file, 'utf8');
+  writeFileSync(file, `${good}\n`); // an out-of-band edit: the pin check flips the collector to 'changed'
+  f.clock.add(10_000); await hub.tick();
+  f.clock.add(10_000); await hub.tick();
+  assert.equal(notices.length, 1, 'one notice per flip, not per poll');
+  assert.equal(notices[0].source, 'm1');
+  assert.match(notices[0].text, /files changed since approval/);
+  writeFileSync(file, good); // the approved bytes back: the next good poll clears the flip
+  f.clock.add(40_000); await hub.tick(); // the two failed polls backed off 4x the tick
+  assert.equal(f.runs(), 2, 'polling works again');
+  writeFileSync(file, `${good}\n`); // a second flip notices again
+  f.clock.add(10_000); await hub.tick();
+  assert.equal(notices.length, 2, 'the notice re-armed after the collector came back');
 });
 
 test('two workspaces share one process per interval and one history; a source nobody allows is not run', async () => {
@@ -170,6 +192,49 @@ test('no good poll for 3 intervals is stale; files changed after approval is sta
   f.clock.add(60_000); await hub.tick();
   assert.equal(f.runs(), runs + 1);
   assert.equal(one(s.m).state, 'ok');
+});
+
+test('a __pycache__ left in the folder never voids the approval', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  s.m.start(); await hub.tick();
+  assert.equal(one(s.m).state, 'ok');
+  const d = join(f.r, 'src', 'm1');
+  mkdirSync(join(d, '__pycache__'));
+  writeFileSync(join(d, '__pycache__', 'm.cpython-312.pyc'), 'bytecode');
+  writeFileSync(join(d, 'stray.pyc'), 'bytecode');
+  assert.equal(f.registry.info('m1').state, 'approved');
+  f.clock.add(10_000); await hub.tick();
+  const v = one(s.m);
+  assert.equal(v.state, 'ok', String(v.err));
+  assert.equal(f.registry.info('m1').state, 'approved');
+  assert.ok(!f.registry.use('m1').files.some((x) => x.path.endsWith('.pyc')), 'no bytecode file in the approval file list');
+});
+
+test('a poll spawns Python with PYTHONDONTWRITEBYTECODE so it cannot cache into its own folder', async () => {
+  const r = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-metrics-pyc-')));
+  const d = join(r, 'c1');
+  mkdirSync(d);
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name: 'c1', description: 'd', command: [process.execPath, 'm.mjs'], pollS: 10, timeoutS: 5 }));
+  writeFileSync(join(d, 'm.mjs'), "console.log(JSON.stringify({ schema: 1, metrics: [{ id: 'flag', label: 'Flag', value: process.env.PYTHONDONTWRITEBYTECODE === '1' ? 1 : 0 }] }));");
+  const res = await runMetricCollector(d, loadMetricCollector(d).manifest);
+  assert.ok(res.ok, res.ok ? '' : res.error);
+  assert.equal(res.ok && res.metrics[0].value, 1);
+});
+
+test('a command that points at a .pyc file is refused with a plain error, never run', () => {
+  const r = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-metrics-pycmd-')));
+  const d = join(r, 'c2');
+  mkdirSync(d);
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name: 'c2', description: 'd', command: ['python', 'm.pyc'] }));
+  writeFileSync(join(d, 'm.pyc'), 'bytecode');
+  assert.throws(() => loadMetricCollector(d), /never covers/);
+  assert.throws(() => hashCollectorFolder(d), /not covered by the folder hash/);
+  const d2 = join(r, 'c3');
+  mkdirSync(d2);
+  writeFileSync(join(d2, 'manifest.json'), JSON.stringify({ schema: 1, name: 'c3', description: 'd', command: ['python'], args: ['m.pyc'] }));
+  writeFileSync(join(d2, 'm.pyc'), 'bytecode');
+  assert.throws(() => loadMetricCollector(d2), /never covers/);
+  assert.throws(() => hashCollectorFolder(d2), /not covered by the folder hash/);
 });
 
 test('restart restores the latest values and history as stale until the first poll; old samples are pruned', async () => {

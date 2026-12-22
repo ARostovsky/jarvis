@@ -1198,7 +1198,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (d.manifest.name !== name) throw new Error(`name "${name}" differs from the manifest name "${d.manifest.name}"`);
       d.warnings.push(...checkLocations(reg.folderOf(name), d.manifest, runnerSourceLocations()));
     });
-    const ev = { name, hash: l.sha256, manifest: l.manifest, manifestVersion: l.manifest.schema, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, from: meta.id };
+    const dep = pipelines.usingCollector(name);
+    const ev = { name, hash: l.sha256, manifest: l.manifest, manifestVersion: l.manifest.schema, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, ...(dep.length && { dependents: { count: dep.length, names: dep } }), from: meta.id };
     proposals.set(`metric_collector_proposed:${name}:${l.sha256}`, { type: 'metric_collector_proposed', ...ev });
     emit('metric_collector_proposed', ev);
     return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
@@ -2398,7 +2399,16 @@ const collectorRegistry = () => (collectorRegistryOf ??= createMetricCollectorRe
 // install to the current template. JARVIS_SEED_COLLECTORS=0 skips it, so test servers stay collector-free.
 export const seedBundledCollectors = () => seedHostMetrics({ data: DATA, registry: collectorRegistry() });
 let collectorHubOf: MetricCollectorsHub | undefined;
-const metricCollectorsHub = () => (collectorHubOf ??= createMetricCollectorsHub({ registry: collectorRegistry(), timers: true }));
+// The pin-check flip of the collector guard: an out-of-band edit turns an approved collector 'changed' at its next
+// poll. Every workspace whose pipelines tick on it hears it once per flip; a collector nothing depends on stays as
+// quiet as before.
+function collectorChangedNote(name: string) {
+  for (const w of workspaces.values()) {
+    const dep = w.pipelines.usingCollector(name);
+    if (dep.length) void w.systemNote(`[metric collectors] metric collector ${name}: files changed since approval (edited outside the dialog); pipeline${dep.length === 1 ? '' : 's'} ${dep.join(', ')} of this workspace reference${dep.length === 1 ? 's' : ''} it. Approve the change or put the old files back.`).catch(() => {});
+  }
+}
+const metricCollectorsHub = () => (collectorHubOf ??= createMetricCollectorsHub({ registry: collectorRegistry(), timers: true, onNotice: (n) => collectorChangedNote(n.source) }));
 let archivedFolders: { at: number; notes: string[]; projects: string[] } | undefined;
 // Where a runner source must not live or run: the notes and project folders of every live and archived workspace (archived ones are re-read at most once a minute).
 function runnerSourceLocations(): Locations {
@@ -2431,18 +2441,30 @@ export function listMetricCollectors(ws?: unknown) {
   const reg = collectorRegistry();
   const seen = new Map<string, any>();
   for (const w of workspaces.values()) for (const p of w.proposals()) if (p.type === 'metric_collector_proposed' && existsSync(reg.stagingDir(p.name, p.hash))) seen.set(`${p.name}:${p.hash}`, { ...p, ws: w.meta.id });
-  const inWs = typeof ws === 'string' && ws ? wsOrFail(ws).collectors.views() : undefined;
+  const one = typeof ws === 'string' && ws ? wsOrFail(ws) : undefined;
+  const inWs = one ? one.collectors.views() : undefined;
   const views = new Map((inWs ?? []).map((v) => [v.name, v]));
+  // The dependents join of the collector guard: the pipeline names that tick on each collector, the workspace's own
+  // with `ws`, every workspace's in the global scope. A row no pipeline names carries no `dependents` field.
+  const depMaps = (one ? [one] : [...workspaces.values()]).map((x) => x.pipelines.usingCollectors());
+  const dependents = (name: string) => {
+    const names = new Set<string>();
+    for (const m of depMaps) for (const n of m.get(name) ?? []) names.add(n);
+    return names.size ? { count: names.size, names: [...names] } : undefined;
+  };
   return {
-    metricCollectors: metricCollectorList(reg).map((p) => ({
-      ...p, runs: globalRunOf(p.name), globalEnabled: globalEnabledOf(p.name),
-      ...(inWs && { fail: (() => { const v = views.get(p.name); return v?.state === 'failed' ? { at: v.failAt, error: v.err } : null; })(),
-        live: (() => {
-          const v = views.get(p.name);
-          if (!v) return null;
-          return { state: v.state, ...(v.at !== undefined && { at: v.at }), ...(v.failAt !== undefined && { failAt: v.failAt }), ...(v.err && { err: v.err }), ...(v.restored && { restored: true }), script: metricCollectorsHub().script(p.name) };
-        })() }),
-    })),
+    metricCollectors: metricCollectorList(reg).map((p) => {
+      const dep = dependents(p.name);
+      return {
+        ...p, ...(dep && { dependents: dep }), runs: globalRunOf(p.name), globalEnabled: globalEnabledOf(p.name),
+        ...(inWs && { fail: (() => { const v = views.get(p.name); return v?.state === 'failed' ? { at: v.failAt, error: v.err } : null; })(),
+          live: (() => {
+            const v = views.get(p.name);
+            if (!v) return null;
+            return { state: v.state, ...(v.at !== undefined && { at: v.at }), ...(v.failAt !== undefined && { failAt: v.failAt }), ...(v.err && { err: v.err }), ...(v.restored && { restored: true }), script: metricCollectorsHub().script(p.name) };
+          })() }),
+      };
+    }),
     proposals: [...seen.values()].map(({ type, at, ...p }) => p),
     sourcesDir: getCollectorConfig().paths.sourcesDir,
     limits: (() => { const L = getCollectorConfig().limits; return { minPollS: L.minPollS, maxPollS: L.maxPollS, minTimeoutS: L.minTimeoutS, maxTimeoutS: L.maxTimeoutS }; })(), // the tick and timeout bounds the dialog's field checks quote
@@ -2549,9 +2571,15 @@ export const getMetricCollectorScreenshot = (name: string) => metricCollectorScr
 function decided(kind: 'runner_source' | 'metric_collector', name: string, hash: string, approved: boolean, text: string, reason?: string) {
   for (const w of workspaces.values()) {
     if (!w.proposals().some((p) => p.type === `${kind}_proposed` && p.name === name && p.hash === hash)) continue;
-    if (kind === 'metric_collector') w.emitMetricCollectorDecided({ name, hash, approved, ...(reason && { reason }) });
-    else w.emitRunnerSourceDecided({ name, hash, approved, ...(reason && { reason }) });
-    w.systemNote(text);
+    if (kind === 'metric_collector') {
+      w.emitMetricCollectorDecided({ name, hash, approved, ...(reason && { reason }) });
+      // The collector guard: the decision note names the pipelines of this workspace that reference the collector.
+      const dep = w.pipelines.usingCollector(name);
+      w.systemNote(dep.length ? `${text} Pipeline${dep.length === 1 ? '' : 's'} ${dep.join(', ')} of this workspace reference${dep.length === 1 ? 's' : ''} it.` : text);
+    } else {
+      w.emitRunnerSourceDecided({ name, hash, approved, ...(reason && { reason }) });
+      w.systemNote(text);
+    }
   }
 }
 // One click: installs the staged copy (or approves a hand-placed folder at that hash). 409 when the files changed since the card was shown.

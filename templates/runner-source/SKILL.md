@@ -25,7 +25,7 @@ The rules for `manifest.json` are in `<jarvis repo>/templates/runner-source/sche
 - Read-only: never start, stop, retry or log in. On a login failure print the top-level `error`.
 - No secrets in output, manifest or code. Credentials come from the user's existing login or from variables the manifest passes through.
 - No user or project values in the code (repo, namespace, URL): they go to the fixed variables of the manifest.
-- Self-contained folder: plain files, no symlinks, no `.venv`, `node_modules` or `__pycache__`, at most 50 files and 1 MB. Pin dependencies (`uv run --no-project --with <pkg>==<ver>`).
+- Self-contained folder: plain files, no symlinks, no `.venv` or `node_modules`, `__pycache__` folders and `.pyc` files are skipped by the hash, at most 50 files and 1 MB. Pin dependencies (`uv run --no-project --with <pkg>==<ver>`).
 - Build it in `<your worktree>/runner-sources/<name>/`, never inside a notes or project folder. Do not install it; only the user approves it in Jarvis.
 
 ## Steps

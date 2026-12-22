@@ -44,14 +44,17 @@ export const scriptOf = (folder: string, m: Pick<MetricManifest, 'command' | 'ar
 
 // Runs a folder once and validates the answer. Never throws.
 export async function runMetricCollector(folder: string, m: MetricManifest): Promise<{ ok: true; metrics: Metric[]; warnings: string[]; checked?: string } | { ok: false; error: string }> {
-  const ran = await runProcess(metricArgv(folder, m), { cwd: m.cwd === null ? folder : resolve(folder, m.cwd), env: buildEnv(m), timeoutMs: m.timeoutS * 1000 });
+  // Python must never write __pycache__ into the folder it polls: a bytecode cache would count as a folder change and void the approval.
+  const env = { ...buildEnv(m), PYTHONDONTWRITEBYTECODE: '1' };
+  const ran = await runProcess(metricArgv(folder, m), { cwd: m.cwd === null ? folder : resolve(folder, m.cwd), env, timeoutMs: m.timeoutS * 1000 });
   if (!ran.ok) return ran;
   const p = parseMetrics(ran.stdout);
   return p.ok ? p : { ok: false, error: p.error };
 }
 
 export type Subscriber = { allowed: () => string[] | undefined; onResult: (r: PollResult) => void; onTick?: () => void };
-export type HubOpts = { registry: Registry<MetricManifest>; now?: () => number; mono?: () => number; timers?: boolean; run?: typeof runMetricCollector };
+export type HubNotice = { kind: 'changed'; source: string; text: string };
+export type HubOpts = { registry: Registry<MetricManifest>; now?: () => number; mono?: () => number; timers?: boolean; run?: typeof runMetricCollector; onNotice?: (n: HubNotice) => void };
 type SourceState = { pollS: number; next: number; failures: number; busy: boolean; running?: Promise<void>; last?: PollResult & { ok: true } };
 
 export function createMetricCollectorsHub(o: HubOpts) {
@@ -60,6 +63,7 @@ export function createMetricCollectorsHub(o: HubOpts) {
   let seq = 0;
   const subs = new Set<Subscriber>(), st = new Map<string, SourceState>(), scripts = new Map<string, string>(), labels = new Map<string, string>();
   let active: Set<string> | undefined; // names wanted at the last tick; undefined before the first tick
+  const changedNoticed = new Set<string>(); // collectors whose 'files changed' flip was noticed: one notice per flip, until a good poll says the collector is back
   let timer: ReturnType<typeof setTimeout> | undefined, timerAt = 0, listed: SourceInfo<MetricManifest>[] | undefined, listedAt = 0, dirty = false;
   // The folders, listed again only on rescan (a collector was approved or rejected) and after RELIST_MS; a poll checks the hash again itself (registry.use).
   const listing = () => { if (!listed || dirty || mono() - listedAt >= RELIST_MS) { listed = o.registry.list(); listedAt = mono(); dirty = false; } return listed; };
@@ -77,12 +81,17 @@ export function createMetricCollectorsHub(o: HubOpts) {
     s.busy = true; s.pollS = pollS;
     const result = async (): Promise<PollResult> => {
       let loaded;
-      try { loaded = o.registry.use(name); } catch (e) { return { ...base, at: now(), ok: false, unavailable: true, error: (e as Error).message }; }
+      try { loaded = o.registry.use(name); } catch (e) {
+        const error = (e as Error).message;
+        // The pin check flipped the collector to 'changed' (an out-of-band edit): the notice fires once per flip, not per poll, and a good poll clears it.
+        if (/files changed/.test(error) && !changedNoticed.has(name)) { changedNoticed.add(name); o.onNotice?.({ kind: 'changed', source: name, text: `metric collector ${name}: files changed since approval; it reads as stale until the user approves again` }); }
+        return { ...base, at: now(), ok: false, unavailable: true, error };
+      }
       try { return { ...base, at: now(), ...(await run(loaded.folder, loaded.manifest)) }; } catch (e) { return { ...base, at: now(), ok: false, error: (e as Error).message.slice(0, 300) }; }
     };
     const r = await result();
     s.busy = false;
-    if (r.ok) { s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; } else s.next = mono() + backoffMs(pollS, s.failures++);
+    if (r.ok) { changedNoticed.delete(name); s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; } else s.next = mono() + backoffMs(pollS, s.failures++);
     if (!r.ok && r.unavailable) dirty = true; // the folder may be gone or changed: list the folders again before the next look
     deliver(r);
   }

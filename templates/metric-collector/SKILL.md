@@ -23,7 +23,7 @@ The rules for `manifest.json` are in `<jarvis repo>/templates/metric-collector/s
 - Deterministic and read-only: no LLM, no agent, no `claude`. Never start, stop, scale or change anything in the system you read.
 - No secrets in the output, in `manifest.json` or in the code. Credentials come from the user's existing login or config.
 - No user or project values in the code (cluster, namespace, URL): they go to the fixed variables of the manifest. No personal paths in the committed files, no busy loops.
-- Self-contained folder: plain files, no symlinks, no `.venv`, `node_modules` or `__pycache__`, at most 50 files and 1 MB. Pin dependencies (`uv run --no-project --with <pkg>==<version>`).
+- Self-contained folder: plain files, no symlinks, no `.venv` or `node_modules`, `__pycache__` folders and `.pyc` files are skipped by the hash, at most 50 files and 1 MB. Pin dependencies (`uv run --no-project --with <pkg>==<version>`).
 - Build it in `<your worktree>/metric-collectors/<name>/`, never inside a notes or project folder. Do not install it; only the user approves it in Jarvis.
 
 ## Steps

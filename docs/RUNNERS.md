@@ -116,7 +116,7 @@ The gear menu opens the global dialog (subtitle "All workspaces"); the **Runners
 
 ## Approval
 
-- Folder hash: sha256 over the sorted `path NUL size NUL sha256(file)` of every file. Only regular files and folders: no symlinks, no `.venv`, `node_modules` or `__pycache__`, file count and size capped by `limits`. Dependencies come from a tool cache, e.g. `uv run --with <pkg>==<version>`.
+- Folder hash: sha256 over the sorted `path NUL size NUL sha256(file)` of every file. Only regular files and folders: no symlinks, no `.venv` or `node_modules`, file count and size capped by `limits`. `__pycache__` folders and `.pyc` files are skipped, never hashed or listed: a Python bytecode cache written after the approval must not void it, and a command or args entry that resolves to one is refused (approved code must always be what the hash pinned). Dependencies come from a tool cache, e.g. `uv run --with <pkg>==<version>`.
 - The arbiter calls `propose_runner_source {name, dir, report}`; Jarvis snapshots the draft into staging and the card shows manifest, files, hashes, `needs`, `env`, `cwd` warnings and the `runner-check` report. Only the user approves, in the UI (Settings, **Runners…**); no tool approves or installs. Approve stays off until the files are on screen.
 - A hand-placed folder shows as `not approved`; APPROVE pins it as it is (a folder that changed since answers 409).
 - Before every spawn and re-attach the server hashes the folder again. On a mismatch the type stops, rows go stale ("runner source files changed, approve again") and the arbiter is told once.

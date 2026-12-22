@@ -1,10 +1,10 @@
 // Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every grow posts one chat line, and a hold or shrink episode adds one event and one chat line on its first tick).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, autoscaleStep, panelViews, parse, reduce, renderStatus, PipelineSpecError, type MetricVerdict, type PipelineEvent, type Spec } from '../../src/pipeline/pipeline.ts';
+import { apply, autoscaleStep, metricEntryName, panelViews, parse, reduce, renderStatus, PipelineSpecError, type MetricVerdict, type PipelineEvent, type Spec } from '../../src/pipeline/pipeline.ts';
 import { createPipelines, type PipelineDeps } from '../../src/pipeline/pipeline-wiring.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
@@ -36,6 +36,48 @@ test('parse: pool_autoscale defaults, bounds, actionRow entries and refusals', a
   assert.match(errs(sec('{metrics: [{name: glm, actionRow: ""}]}')), /pool_autoscale\.metrics/);
   assert.match(errs(sec('{metrics: [{name: glm, actionRow: action, bogus: 1}]}')), /pool_autoscale\.metrics/);
   assert.equal(parse(spec()).pool_autoscale, undefined, 'the section is optional: a spec without it is manual, the plain stepper');
+});
+
+// ---- the dependents join (usingCollector / usingCollectors): which pipelines tick on which collector ----
+const DEP_SPEC = (name: string, extra = '') => `pipeline: ${name}
+version: 2
+source: {kind: list, items: [{id: i1, title: One}]}
+goal: {done: all}
+pool: 1${extra}
+start: a
+steps:
+  a:
+    prompt: do a
+    on: {verified: done}
+`;
+test('the dependents join: catalog specs and running pipelines, object entries and one legacy restored state', async () => {
+  assert.equal(metricEntryName('load'), 'load', 'a plain string entry, as a legacy persisted state still carries it');
+  assert.equal(metricEntryName({ name: 'load', actionRow: true }), 'load', 'a { name, actionRow } object entry');
+  assert.equal(metricEntryName(undefined), undefined, 'no entry, no name');
+  assert.equal(metricEntryName(['load']), undefined, 'an array is not a name');
+  const data = mkdtempSync(join(tmpdir(), 'jarvis-deps-'));
+  const cat = (name: string, extra = '') => { mkdirSync(join(data, 'pipelines'), { recursive: true }); writeFileSync(join(data, 'pipelines', `${name}.yaml`), DEP_SPEC(name, extra)); };
+  cat('eval', '\npool_autoscale: {metrics: [{name: host-metrics, actionRow: action}]}');
+  cat('eval-2', '\npool_autoscale: {metrics: [{name: load, actionRow: action}, {name: host-metrics, actionRow: action}]}');
+  cat('plain', ''); // no section: it depends on nothing
+  let n = 0;
+  const p = createPipelines({ emit: () => {}, spawn: async () => `ag-${++n}`, stop: async () => {}, costOf: () => 0, reportsDir: (pid) => `/reports/${pid}`, data: () => data, notice: () => {} });
+  assert.deepEqual([...p.usingCollector('host-metrics')].sort(), ['eval', 'eval-2'], 'the same collector in two pipelines');
+  assert.deepEqual(p.usingCollector('load'), ['eval-2'], 'one pipeline names it');
+  assert.deepEqual(p.usingCollector('nothing'), [], 'zero dependents');
+  assert.deepEqual([...p.usingCollectors().keys()].sort(), ['host-metrics', 'load']);
+  // a running pipeline started from an outside file is not in the catalog, its section still counts
+  const outside = join(data, 'outside.yaml');
+  writeFileSync(outside, DEP_SPEC('runner', '\npool_autoscale: {metrics: [{name: host-metrics, actionRow: action}]}'));
+  await p.start({ spec: outside });
+  assert.deepEqual([...p.usingCollector('host-metrics')].sort(), ['eval', 'eval-2', 'runner'], 'the running pipeline joins the catalog specs');
+  await p.stop('runner');
+  // a legacy persisted state: a spec parsed before the schema required actionRow, replayed from the log with plain string entries, still counts
+  const legacy = structuredClone(parse(DEP_SPEC('legacy', '\npool_autoscale: {metrics: [{name: host-metrics, actionRow: action}]}')));
+  legacy.pool_autoscale!.metrics = ['host-metrics'] as never;
+  p.restore({ type: 'pipeline_started', pid: 'legacy', name: 'legacy', spec: legacy, at: 1 } as PipelineEvent);
+  assert.deepEqual([...p.usingCollector('host-metrics')].sort(), ['eval', 'eval-2', 'legacy'], 'the restored legacy state joins with its plain string entries');
+  await p.stop('legacy');
 });
 
 const A: NonNullable<Spec['pool_autoscale']> = { metrics: [{ name: 'm', actionRow: 'action' }, { name: 'n', actionRow: 'action' }], every: 300, min: 2, max: 4 };
