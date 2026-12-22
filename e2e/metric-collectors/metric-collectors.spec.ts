@@ -64,6 +64,7 @@ test('a failed collector has no card and shows as a chip that opens it in the co
   const src = fakeMetricCollector();
   src.set(METRICS);
   await metricsWorkspace(page, src);
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 440 })); // the narrow panel collapses the count chips into one (C5): below the stepped default
   const card = metricCard(page, src.name), blk = metricsBlock(page);
   await expect(card).toHaveClass(/st-ok/);
   src.mode('exit');
@@ -363,10 +364,13 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   const drag = METRICS.map((m) => (m.id === 'cfree' ? { ...m, state: 'bad' } : m)); // a state tile takes part in the drag
   a.set(drag); b.set([{ id: 'x', label: 'Alpha', value: 1 }]);
   await page.setViewportSize({ width: 1400, height: 1800 }); // both cards on screen: no scroll between a hover and the press
-  const { ws } = await metricsWorkspace(page, a);
+  const { ws, wsName } = await metricsWorkspace(page, a);
   await b.approve(page);
   expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, b.name] })).ok()).toBe(true);
   const names = [a.name, b.name].sort(), [first, second] = names;
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ w: 440, x: 16, t: 56, b: 16 })), `jarvis.panel.${ws}`);
+  await page.reload();
+  await open(page, wsName); // reloaded at the stored 440: the list-mode single column the drag order below is written for
   const cards = () => page.locator('#panels section.pn[data-panel="metrics"] .ms').evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset.src));
   const labels = () => metricCard(page, a.name).locator('.mt .lb').allTextContents();
   await expect.poll(cards).toEqual(names);
@@ -444,6 +448,7 @@ test('with group headers on a tile moves inside its group, a drop into another g
   await page.setViewportSize({ width: 1400, height: 1800 });
   const { ws } = await metricsWorkspace(page, src, { groups: true });
   const card = metricCard(page, src.name);
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 440 })); // the two-tile-column layout the group hops below are written for
   const labels = () => card.locator('.mt .lb').allTextContents();
   const tile = (l: string) => card.locator('.mt', { hasText: l });
   await expect(card).toHaveClass(/st-ok/);
@@ -496,8 +501,8 @@ test('a wide panel tiles the card: every tile takes one grid column, a long text
   const src = fakeMetricCollector();
   src.set([...METRICS, { id: 'long', label: 'Long reason', group: 'Load', value: 'only 3 of 30 samples in the window because the pool was just restarted and the collector is still warming up while the queue drains, so the verdict stays on hold until enough samples have arrived in the rolling window to trust the percentiles again', text: true }]);
   await page.setViewportSize({ width: 1400, height: 1800 });
-  await page.addInitScript(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 900, x: 16, t: 56, b: 16 })));
   const { ws } = await metricsWorkspace(page, src, {});
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 900 })); // the geometry a user who widened the panel gets (the app's own path, testhooks)
   const card = metricCard(page, src.name);
   await expect(card).toHaveClass(/st-ok/);
   await expect(card.locator('.ft')).toHaveCount(0); // the axis footer is gone, in every layout

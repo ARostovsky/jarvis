@@ -181,7 +181,8 @@ test('rows whose ids share a long prefix: labels stay visible, the id is whole i
   const a = row(page, p.name, ids[0]).locator('.l2 a');
   const cut = () => a.evaluate((el) => el.scrollWidth > el.clientWidth);
   const widen = async (dx: number) => { const g = (await page.locator('#pgrip').boundingBox())!, y = g.y + g.height / 2, x = g.x + g.width / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - dx, y, { steps: 5 }); await page.mouse.up(); };
-  expect(await cut()).toBe(true); // the default 440px panel: one line per run, the label stays visible and the id clips with its ellipsis (the whole id in the title)
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 440 })); // the app's own geometry path (testhooks): the narrow drag floor
+  expect(await cut()).toBe(true); // the 440px panel: one line per run, the label stays visible and the id clips with its ellipsis (the whole id in the title)
   await widen(700);
   await expect(page.locator('#panels')).toHaveCSS('display', 'flex');
   await expect.poll(async () => (await page.locator('#panels').boundingBox())!.width).toBeGreaterThan(640); // widened: the columns layout
@@ -380,8 +381,7 @@ test('the × button is vertically centered in every row variant, wide and narrow
   await watch(page, p.ws, p.name, ids);
   const mid = (r: { y: number; height: number }) => r.y + r.height / 2;
   for (const [width, shot] of [[760, 'wide'], [440, 'narrow']] as const) { // the panel is a container: 640px and up is the one-line grid, below it the stacked rows
-    await page.evaluate((w) => localStorage.setItem('jarvis.panel', JSON.stringify({ w })), width);
-    await page.reload();
+    await page.evaluate((w) => (window as any).setPanel({ ...(window as any).panelBox, w }), width); // the app's own geometry path (testhooks)
     await expect(block(page)).toBeVisible();
     expect((await block(page).boundingBox())!.width >= 640).toBe(width >= 640);
     for (const id of ids) {
