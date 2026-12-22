@@ -1,11 +1,11 @@
-// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, worst-wins over the collectors of the workspace, a manual set suspends, the endpoint hands control back).
+// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every grow posts one chat line, and a hold or shrink episode adds one event and one chat line on its first tick).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, autoscaleStep, panelViews, parse, reduce, renderStatus, PipelineSpecError, type MetricVerdict, type PipelineEvent, type Spec } from '../../src/pipeline/pipeline.ts';
-import { createPipelines } from '../../src/pipeline/pipeline-wiring.ts';
+import { createPipelines, type PipelineDeps } from '../../src/pipeline/pipeline-wiring.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
@@ -15,54 +15,74 @@ const spec = (head = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal:
   `pipeline: t\nversion: 2\n${head}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`;
 const errs = (text: string) => { try { parse(text); } catch (e) { assert.ok(e instanceof PipelineSpecError); return e.errors.join('\n'); } assert.fail('parse accepted the spec'); return ''; };
 
-test('parse: pool_autoscale defaults, bounds and refusals', async () => {
-  const s = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load, queue]}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
-  assert.deepEqual(s.pool_autoscale, { metrics: ['load', 'queue'], every: 300, min: 1, max: 50 }, 'defaults: every 300, min 1, max limits.maxPool');
-  const full = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load], every: 3600, min: 2, max: 3}'));
-  assert.deepEqual(full.pool_autoscale, { metrics: ['load'], every: 3600, min: 2, max: 3 });
+test('parse: pool_autoscale defaults, bounds, actionRow entries and refusals', async () => {
+  const s = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: load, actionRow: load verdict}, {name: queue, actionRow: queue verdict}]}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
+  assert.deepEqual(s.pool_autoscale, { metrics: [{ name: 'load', actionRow: 'load verdict' }, { name: 'queue', actionRow: 'queue verdict' }], every: 300, min: 1, max: 50 }, 'defaults: every 300, min 1, max limits.maxPool; every entry names its actionRow');
+  const withRow = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: glm, actionRow: action}], every: 3600, min: 2, max: 3}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
+  assert.deepEqual(withRow.pool_autoscale, { metrics: [{ name: 'glm', actionRow: 'action' }], every: 3600, min: 2, max: 3 }, 'a metrics entry names the collector and the row by the row id or label');
   const sec = (body: string) => spec(`source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\npool_autoscale: ${body}`);
   assert.match(errs(sec('{}')), /pool_autoscale\.metrics: Invalid input: expected array, received undefined/);
   assert.match(errs(sec('{metrics: []}')), /pool_autoscale\.metrics: Too small/);
-  assert.match(errs(sec(`{metrics: [${Array.from({ length: 11 }, (_, i) => `m${i}`).join(', ')}]}`)), /pool_autoscale\.metrics: Too big/);
-  assert.match(errs(sec('{metrics: [m], every: 59}')), /pool_autoscale\.every: /);
-  assert.match(errs(sec('{metrics: [m], every: 86401}')), /pool_autoscale\.every: /);
-  assert.match(errs(sec('{metrics: [m], max: 51}')), /pool_autoscale\.max: max must be at most 50/);
-  assert.match(errs(sec('{metrics: [m], min: 0}')), /pool_autoscale\.min: /);
-  assert.match(errs(sec('{metrics: [m], min: 5, max: 3}')), /pool_autoscale\.min: min 5 is above max 3/);
-  assert.match(errs(sec('{metrics: [m], bogus: 1}')), /pool_autoscale: Unrecognized key: "bogus"/);
+  assert.match(errs(sec(`{metrics: [${Array.from({ length: 11 }, (_, i) => `{name: m${i}, actionRow: a}`).join(', ')}]}`)), /pool_autoscale\.metrics: Too big/);
+  assert.match(errs(sec('{metrics: [load]}')), /pool_autoscale\.metrics\.0/, 'a plain collector name is no longer an entry: the spec must name the row that decides');
+  assert.match(errs(sec('{metrics: [{name: m, name2: 1}]}')), /pool_autoscale\.metrics\.0/);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], every: 59}')), /pool_autoscale\.every: /);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], every: 86401}')), /pool_autoscale\.every: /);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], max: 51}')), /pool_autoscale\.max: max must be at most 50/);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], min: 0}')), /pool_autoscale\.min: /);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], min: 5, max: 3}')), /pool_autoscale\.min: min 5 is above max 3/);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], bogus: 1}')), /pool_autoscale: Unrecognized key: "bogus"/);
+  assert.match(errs(sec('{metrics: [{name: glm}]}')), /pool_autoscale\.metrics/);
+  assert.match(errs(sec('{metrics: [{name: glm, actionRow: ""}]}')), /pool_autoscale\.metrics/);
+  assert.match(errs(sec('{metrics: [{name: glm, actionRow: action, bogus: 1}]}')), /pool_autoscale\.metrics/);
   assert.equal(parse(spec()).pool_autoscale, undefined, 'the section is optional: a spec without it is manual, the plain stepper');
 });
 
-test('autoscaleStep: worst wins, ok grows by 1 up to max, bad drops to min at once, warn and missing hold', async () => {
-  const a: NonNullable<Spec['pool_autoscale']> = { metrics: ['m', 'n'], every: 300, min: 2, max: 4 };
-  const v = (name: string, verdict?: MetricVerdict) => ({ name, verdict });
-  assert.deepEqual(autoscaleStep(2, a, [v('m', 'ok'), v('n', 'ok')]), { missing: [], pool: 3 }, 'ok grows by 1');
-  assert.deepEqual(autoscaleStep(3, a, [v('m', 'ok')]), { missing: [], pool: 4 }, 'ok grows to max');
-  assert.deepEqual(autoscaleStep(4, a, [v('m', 'ok')]), { missing: [] }, 'at max: hold');
-  assert.deepEqual(autoscaleStep(4, a, [v('m', 'bad')]), { missing: [], pool: 2 }, 'bad drops to min at once');
-  assert.deepEqual(autoscaleStep(2, a, [v('m', 'bad')]), { missing: [], pool: 2 }, 'bad at min changes nothing');
-  assert.deepEqual(autoscaleStep(3, a, [v('m', 'warn'), v('n', 'ok')]), { missing: [] }, 'warn holds');
-  assert.deepEqual(autoscaleStep(3, a, [v('m', 'ok'), v('n', 'bad')]), { missing: [], pool: 2 }, 'worst wins over ok');
-  assert.deepEqual(autoscaleStep(3, a, [v('m')]), { missing: ['m'] }, 'a missing collector holds and is named');
-  assert.deepEqual(autoscaleStep(3, a, [v('m'), v('n')]), { missing: ['m', 'n'] }, 'all missing: hold like warn');
-  assert.deepEqual(autoscaleStep(3, a, [v('m'), v('n', 'bad')]), { missing: ['m'], pool: 2 }, 'a real bad wins over a missing one');
+const A: NonNullable<Spec['pool_autoscale']> = { metrics: [{ name: 'm', actionRow: 'action' }, { name: 'n', actionRow: 'action' }], every: 300, min: 2, max: 4 };
+const says = (value: unknown, name = 'm', verdict: MetricVerdict = 'ok') => ({ name, verdict, rows: [{ id: 'action', label: 'Script action', value }] });
+
+test('autoscaleStep: the actionRow value decides: grow raises, hold keeps with the reason, shrink drops, worst wins', async () => {
+  assert.deepEqual(autoscaleStep(2, A, [says('grow'), says('grow', 'n')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'grow raises by 1');
+  assert.deepEqual(autoscaleStep(4, A, [says('grow')]), { missing: [], rowMiss: [], rowBad: [] }, 'at max: keep, and no reason: not an episode');
+  assert.deepEqual(autoscaleStep(3, A, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says hold' }, 'hold keeps the pool and names the row');
+  assert.deepEqual(autoscaleStep(4, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector m row "action" says shrink' }, 'shrink drops to min at once');
+  assert.deepEqual(autoscaleStep(2, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector m row "action" says shrink' }, 'shrink at min keeps it, with the reason');
+  assert.deepEqual(autoscaleStep(3, A, [says('hold'), says('grow', 'n')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says hold' }, 'a hold holds over a grow elsewhere');
+  assert.deepEqual(autoscaleStep(3, A, [says('grow'), says('shrink', 'n')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector n row "action" says shrink' }, 'a shrink wins over a grow elsewhere');
+  assert.deepEqual(autoscaleStep(3, A, [says('maybe')]), { missing: [], rowMiss: [], rowBad: ['collector m row "action" holds "maybe", not grow, hold or shrink'], reason: 'collector m row "action" holds "maybe", not grow, hold or shrink' }, 'a foreign value holds with the reason');
+});
+
+test('autoscaleStep: a missing or unanswered collector holds with the reason; a real shrink still wins over it', async () => {
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm' }]), { missing: ['m'], rowMiss: [], rowBad: [], reason: 'collector m is missing or stale' }, 'a missing collector holds and is named');
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm' }, { name: 'n' }]), { missing: ['m', 'n'], rowMiss: [], rowBad: [], reason: 'collector m is missing or stale; collector n is missing or stale' }, 'all missing: hold like warn');
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm', poll: 'stale' }]), { missing: ['m'], rowMiss: [], rowBad: [], reason: 'collector m is stale' }, 'a stale poll is its own reason');
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm', poll: 'failed' }]), { missing: ['m'], rowMiss: [], rowBad: [], reason: 'collector m is failing to poll' }, 'a failed poll is its own reason');
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm' }, says('shrink', 'n')]), { missing: ['m'], rowMiss: [], rowBad: [], pool: 2, reason: 'collector m is missing or stale; collector n row "action" says shrink' }, 'a real shrink wins over a missing one');
+  assert.deepEqual(autoscaleStep(3, A, [{ name: 'm' }, says('grow', 'n')]), { missing: ['m'], rowMiss: [], rowBad: [], pool: 4 }, 'a grow elsewhere grows the pool even with a missing entry, and no reason: the tick grows');
+});
+
+test('autoscaleStep: a missing actionRow row fails the tick, a value outside grow, hold or shrink holds it', async () => {
+  const miss = autoscaleStep(2, A, [{ name: 'm', verdict: 'ok', rows: [{ id: 'other', label: 'Other', value: 3 }] }]);
+  assert.deepEqual(miss, { missing: [], rowMiss: ['m has no row "action"'], rowBad: [], reason: 'm has no row "action"' }, 'no row with the id or label: no pool event, the wiring pauses');
+  const both = autoscaleStep(2, { ...A, metrics: [{ name: 'm', actionRow: 'a' }, { name: 'n', actionRow: 'b' }] }, [says('grow'), says('hold', 'n')]);
+  assert.deepEqual(both, { missing: [], rowMiss: ['m has no row "a"', 'n has no row "b"'], rowBad: [], reason: 'm has no row "a"; n has no row "b"' }, 'every entry is matched by its own actionRow key');
+  assert.deepEqual(autoscaleStep(2, A, [{ name: 'm', verdict: undefined, rows: [{ id: 'action', label: 'Script action', value: 'grow' }] }]), { missing: ['m'], rowMiss: [], rowBad: [], reason: 'collector m is missing or stale' }, 'a stale collector keeps the missing hold, rows or not');
 });
 
 test('autoscaleStep: every decision clamps into [min, max]: below min rises at once, above max falls at once', async () => {
-  const a: NonNullable<Spec['pool_autoscale']> = { metrics: ['m'], every: 300, min: 3, max: 5 };
-  const calls = (verdict?: MetricVerdict) => [{ name: 'm', verdict }];
-  assert.deepEqual(autoscaleStep(1, a, calls('ok')), { missing: [], pool: 3 }, 'below min: the first ok decision rises to min at once, not by 1');
-  assert.deepEqual(autoscaleStep(10, a, calls('ok')), { missing: [], pool: 5 }, 'above max: the first ok decision falls to max at once');
-  assert.deepEqual(autoscaleStep(1, a, calls('warn')), { missing: [], pool: 3 }, 'warn holds the verdict, the bound still lifts');
-  assert.deepEqual(autoscaleStep(10, a, calls('warn')), { missing: [], pool: 5 }, 'warn holds the verdict, the bound still drops');
-  assert.deepEqual(autoscaleStep(1, a, calls()), { missing: ['m'], pool: 3 }, 'a missing collector holds like warn, the bound still applies');
-  assert.deepEqual(autoscaleStep(10, a, calls('bad')), { missing: [], pool: 3 }, 'bad above max drops to min');
-  assert.deepEqual(autoscaleStep(2, a, calls('bad')), { missing: [], pool: 3 }, 'bad below min rises to min');
+  const a: NonNullable<Spec['pool_autoscale']> = { metrics: [{ name: 'm', actionRow: 'action' }], every: 300, min: 3, max: 5 };
+  assert.deepEqual(autoscaleStep(1, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'below min: the first grow rises to min at once, not by 1');
+  assert.deepEqual(autoscaleStep(10, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 5 }, 'above max: the first grow falls to max at once');
+  assert.deepEqual(autoscaleStep(1, a, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says hold' }, 'hold keeps the verdict, the bound still lifts, and the reason survives the rise');
+  assert.deepEqual(autoscaleStep(10, a, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], pool: 5, reason: 'collector m row "action" says hold' }, 'hold keeps the verdict, the bound still drops');
+  assert.deepEqual(autoscaleStep(1, a, [{ name: 'm' }]), { missing: ['m'], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m is missing or stale' }, 'a missing collector holds like warn, the bound still applies');
+  assert.deepEqual(autoscaleStep(10, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink above max drops to min');
+  assert.deepEqual(autoscaleStep(2, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink below min rises to min');
 });
 
 test('the autoscale flag: active from start, a manual set suspends, an auto event keeps it active, pipeline_autoscale resumes, a reload keeps or drops it', async () => {
   const started = (text: string) => [{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(text), at: 1 } as PipelineEvent];
-  const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load]}';
+  const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: load, actionRow: action}]}';
   const st = reduce(started(spec(withSection)));
   assert.equal(st.autoscale, 'active');
   apply(st, { type: 'pipeline_pool', pid: 't', pool: 3, source: 'auto', at: 2 });
@@ -97,7 +117,7 @@ test('the autoscale flag: active from start, a manual set suspends, an auto even
 });
 
 test('status and panel show the one effective pool and who owns it', async () => {
-  const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [load]}';
+  const withSection = 'source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: load, actionRow: action}]}';
   const st = reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(spec(withSection)), at: 1 }]);
   assert.match(renderStatus(st), /, pool 2 \(auto\) ·/);
   apply(st, { type: 'pipeline_pool', pid: 't', pool: 3, at: 2 });
@@ -128,16 +148,20 @@ version: 2
 source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}, {id: i4, title: Four}, {id: i5, title: Five}]}
 goal: {done: all}
 pool: 1
-pool_autoscale: {metrics: [load, queue], every: 60, min: 1, max: 3}
+pool_autoscale: {metrics: [{name: load, actionRow: action}, {name: queue, actionRow: action}], every: 60, min: 1, max: 3}
 start: a
 steps:
   a:
     prompt: work {{item.id}}
     on: {verified: done}
 `;
-const plain = (text: string) => text.replace('\npool_autoscale: {metrics: [load, queue], every: 60, min: 1, max: 3}\n', '\n');
+const SECTION = '\npool_autoscale: {metrics: [{name: load, actionRow: action}, {name: queue, actionRow: action}], every: 60, min: 1, max: 3}\n';
+const plain = (text: string) => text.replace(SECTION, '\n');
 
-function setup(text = AUTO_SPEC, verdicts: Record<string, MetricVerdict | undefined> = { load: 'ok', queue: 'ok' }) {
+type Reading = { verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id: string; label: string; value: unknown }[] };
+const actionRow = (value: unknown, verdict: MetricVerdict = 'ok') => ({ verdict, rows: [{ id: 'action', label: 'Script action', value }, { id: 'running_p95_max_10m', label: 'Running p95', value: 7, state: 'warn' }] });
+
+function setup(text = AUTO_SPEC, readings: Record<string, Reading | undefined> = { load: actionRow('grow'), queue: actionRow('grow') }, extra: Partial<PipelineDeps> = {}) {
   const log: PipelineEvent[] = [], spawned: string[] = [], notices: string[] = [], clock = fakeClock();
   const file = join(mkdtempSync(join(tmpdir(), 'jarvis-auto-')), 'demo.yaml');
   writeFileSync(file, text);
@@ -150,17 +174,24 @@ function setup(text = AUTO_SPEC, verdicts: Record<string, MetricVerdict | undefi
     reportsDir: (pid) => `/reports/${pid}`,
     data: () => '/r',
     notice: (t) => notices.push(t),
-    collectorVerdict: (name) => verdicts[name],
+    collectorReading: (name) => readings[name],
     ...clock,
+    ...extra,
   });
-  return { p, log, spawned, notices, clock, file, setVerdicts: (v: Record<string, MetricVerdict | undefined>) => Object.assign(verdicts, v) };
+  return { p, log, spawned, notices, clock, file, setReadings: (v: Record<string, Reading | undefined>) => Object.assign(readings, v) };
 }
 const poolEvents = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_pool');
 const autos = (log: PipelineEvent[]) => poolEvents(log).filter((e) => (e as { source?: string }).source === 'auto');
 const pools = (log: PipelineEvent[]) => autos(log).map((e) => (e as { pool: number }).pool);
+// The per-tick trace goes to server.log through console.warn; a test that pins a line swaps it in for the run.
+function captureWarn() {
+  const lines: string[] = [], orig = console.warn;
+  console.warn = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
+  return { lines, done: () => { console.warn = orig; } };
+}
 
-test('wiring: ok grows the pool by 1 per interval up to max, the grown pool starts items at once, the event is source: auto', async () => {
-  const { p, log, spawned, clock, file } = setup();
+test('wiring: grow raises the pool by 1 per interval up to max, the grown pool starts items at once, every grow posts one chat line, the event is source: auto', async () => {
+  const { p, log, spawned, notices, clock, file } = setup();
   await p.start({ spec: file });
   assert.equal(spawned.length, 1, 'pool 1 starts one item');
   await clock.advance(60_000);
@@ -168,34 +199,169 @@ test('wiring: ok grows the pool by 1 per interval up to max, the grown pool star
   assert.equal(spawned.length, 2, 'the grown pool starts the next item at once');
   assert.match(p.status('demo'), /, pool 2 \(auto\) ·/);
   assert.equal(p.views()[0].data.pool, 2, 'the panel shows the same single number');
+  assert.ok(notices.some((t) => t === 'autoscale grows the pool of demo: 1 -> 2'), 'each grow posts one chat line with the move');
   await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 3]);
   assert.equal(spawned.length, 3);
+  assert.ok(notices.some((t) => t === 'autoscale grows the pool of demo: 2 -> 3'), 'the second grow posts its own line');
   await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 3], 'at max: no further event');
+  assert.equal(notices.filter((t) => t.startsWith('autoscale grows the pool of demo')).length, 2, 'no line while the pool sits at the max');
   assert.equal(p.views()[0].data.autoscale, 'active');
 });
 
-test('wiring: bad drops the pool to min at once, warn holds, a missing collector holds with one note under the status', async () => {
-  const { p, log, clock, file, setVerdicts } = setup();
+test('wiring: shrink drops the pool to min at once with a reason event and one chat line, hold keeps it with the reason under the status, a missing collector holds', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup();
   await p.start({ spec: file });
   await clock.advance(60_000);
-  setVerdicts({ load: 'bad', queue: 'ok' });
+  setReadings({ load: actionRow('shrink', 'bad'), queue: actionRow('grow') });
   await clock.advance(60_000);
-  assert.deepEqual(pools(log), [2, 1], 'the worst verdict drops the pool to min');
-  setVerdicts({ load: 'warn', queue: 'ok' });
+  assert.deepEqual(pools(log), [2, 1], 'the worst row drops the pool to min');
+  assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'collector load row "action" says shrink', 'the drop event carries the reason');
+  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink'), 'the shrink posts one chat line with the reason');
+  setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
   await clock.advance(60_000);
-  assert.equal(pools(log).length, 2, 'warn holds: no event');
-  setVerdicts({ load: 'bad', queue: undefined }); // a missing one counts as warn, but bad still wins
-  await clock.advance(60_000);
-  assert.deepEqual(pools(log), [2, 1], 'bad at min already: nothing left to drop');
-  setVerdicts({ load: undefined, queue: undefined });
+  assert.equal(pools(log).length, 2, 'hold inside the episode: no further event');
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load row "action" says hold/, 'the hold reason sits under the status');
+  setReadings({ load: undefined, queue: undefined });
   await clock.advance(60_000);
   assert.equal(pools(log).length, 2, 'all missing: hold');
-  assert.match(p.status('demo'), /autoscale holds the pool: collector load, queue is missing or stale/);
-  setVerdicts({ load: 'ok', queue: 'ok' });
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load is missing or stale; collector queue is missing or stale/);
+  setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
   await clock.advance(60_000);
   assert.doesNotMatch(p.status('demo'), /autoscale holds/, 'the note goes when the collectors answer again');
+});
+
+test('wiring: a pool above the max comes down to it on the next tick even with every row saying grow, with one event and one chat line', async () => {
+  const { p, log, notices, clock, file } = setup(AUTO_SPEC.replace('pool: 1', 'pool: 4'));
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [3], 'the clamp writes its pipeline_pool event, so the pool comes down to the max');
+  assert.match(p.status('demo'), /, pool 3 \(auto\) ·/);
+  assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'every row says grow but the pool is at its max', 'the event carries the clamp reason');
+  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: every row says grow but the pool is at its max'), 'the clamp-down posts its shrink line');
+  await clock.advance(60_000);
+  assert.equal(pools(log).length, 1, 'steady at the max afterwards: no further event');
+});
+
+test('wiring: every tick that does not grow logs one compact server.log line with the pipeline, the decision, the pool and the reason', async () => {
+  const cap = captureWarn();
+  try {
+    const { p, log, clock, file, setReadings } = setup();
+    await p.start({ spec: file });
+    await clock.advance(60_000);
+    assert.equal(cap.lines.filter((l) => l.includes('autoscale demo')).length, 0, 'a plain grow before any episode logs nothing');
+    setReadings({ load: actionRow('shrink', 'bad'), queue: actionRow('grow') });
+    await clock.advance(60_000);
+    assert.ok(cap.lines.some((l) => /autoscale demo shrink pool 2 -> 1: collector load row "action" says shrink$/.test(l)), 'a shrink names the drop and the row that caused it');
+    setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
+    await clock.advance(60_000);
+    assert.ok(cap.lines.some((l) => /autoscale demo hold pool 1: collector load row "action" says hold$/.test(l)), 'a hold names the entry, the row and the verdict');
+    await clock.advance(60_000);
+    assert.equal(cap.lines.filter((l) => /autoscale demo hold pool 1: collector load row "action" says hold$/.test(l)).length, 2, 'one line per tick: the second hold logs its own line');
+    setReadings({ load: undefined, queue: undefined });
+    await clock.advance(60_000);
+    assert.ok(cap.lines.some((l) => /autoscale demo hold pool 1: collector load is missing or stale; collector queue is missing or stale$/.test(l)), 'a missing collector is the reason of its own line');
+    setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
+    await clock.advance(60_000);
+    assert.ok(cap.lines.some((l) => /autoscale demo grow pool 1 -> 2: the holds are over$/.test(l)), 'growth resumes: one line, the episode is over');
+    assert.deepEqual(pools(log), [2, 1, 2]);
+  } finally { cap.done(); }
+});
+
+test('wiring: the first hold tick of an episode posts one chat line and one reason event, later hold ticks stay quiet, growth resumes with no note', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC, { load: actionRow('maybe'), queue: actionRow('grow') });
+  const said = () => notices.filter((t) => t.startsWith('autoscale holds the pool of demo'));
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [1], 'the episode writes its pipeline_pool event with the pool it holds');
+  assert.equal(said().length, 1, 'the first hold tick of the episode posts exactly one chat line');
+  assert.match(said()[0], /collector load row "action" holds "maybe", not grow, hold or shrink/);
+  assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'collector load row "action" holds "maybe", not grow, hold or shrink', 'the event carries the reason');
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load row "action" holds "maybe", not grow, hold or shrink/);
+  await clock.advance(60_000);
+  assert.equal(said().length, 1, 'two consecutive hold ticks: still one note');
+  assert.equal(autos(log).length, 1, 'and one reason event');
+  setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.equal(said().length, 1, 'a different hold reason inside the same episode posts no second note');
+  setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [1, 2], 'growth resumes and scales again');
+  assert.equal(said().length, 1, 'no hold note when growth resumes');
+  assert.ok(notices.some((t) => t === 'autoscale grows the pool of demo: 1 -> 2'), 'the resumed growth posts its own grow line');
+  assert.doesNotMatch(p.status('demo'), /autoscale holds/);
+  setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.equal(said().length, 2, 'a new episode speaks once again');
+});
+
+test('wiring: a growth the checks refuse holds the pool with the refusal as the reason', async () => {
+  let checked = 0; // the start's own check passes, the grow's second one is refused
+  const { p, log, notices, clock, file } = setup(AUTO_SPEC.replace('start: a', 'checks:\n  pods:\n    source: pods\n    id: "{{item.id}}"\n    steps: [a]\n    columns: [{key: ready, label: Ready, field: fields.ready}]\nstart: a'), undefined, {
+    checkSource: () => {},
+    checks: { check: () => { if (checked++ > 0) throw new Error('no ids left in the status source'); }, enlist: () => {}, drop: () => {}, poll: () => {} },
+  });
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [1], 'the episode event keeps the pool, the grow is refused');
+  assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'grow to 2 refused: no ids left in the status source');
+  assert.ok(notices.some((t) => t.startsWith('autoscale holds the pool of demo: grow to 2 refused: no ids left in the status source')), 'the refusal posts the one note of the episode');
+  assert.match(p.status('demo'), /autoscale holds the pool: grow to 2 refused: no ids left in the status source/);
+});
+
+test('wiring: a stale or failed poll of an existing collector holds with its own reason', async () => {
+  const { p, log, clock, file, setReadings } = setup(AUTO_SPEC, { load: { poll: 'stale' }, queue: actionRow('hold', 'warn') });
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.equal(pools(log).length, 1, 'the stale poll holds: the episode event, no pool change');
+  assert.match((autos(log).at(-1) as { reason?: string }).reason ?? '', /collector load is stale/);
+  setReadings({ load: { poll: 'failed' } });
+  await clock.advance(60_000);
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load is failing to poll/, 'the failed poll is its own reason under the status');
+});
+
+test('wiring: healthy rows at the max end a hold episode, so a later episode notes again', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC, { load: actionRow('grow'), queue: actionRow('grow') });
+  const saidNotes = () => notices.filter((t) => t.startsWith('autoscale holds the pool of demo')).length;
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  await clock.advance(60_000);
+  assert.equal(pools(log).length, 2, 'the pool reached the max of 3');
+  // episode 1: the collector goes stale at the max, one note
+  setReadings({ load: undefined, queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load is missing or stale/, 'the episode puts its reason under the status');
+  assert.equal(saidNotes(), 1, 'episode 1 posts one note');
+  // recovery at the max: no room to grow, the healthy tick ends the episode
+  setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.doesNotMatch(p.status('demo'), /autoscale holds/, 'the healthy tick at the max clears the status note');
+  assert.equal(saidNotes(), 1, 'no note for the recovery itself');
+  // episode 2: stale again, it must speak again
+  setReadings({ load: undefined, queue: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.equal(saidNotes(), 2, 'a new episode after a recovery at the max posts its own note');
+  assert.match(p.status('demo'), /autoscale holds the pool: collector load is missing or stale/);
+});
+
+test('wiring: an actionRow that names a row the collector does not print pauses the pipeline with the reason', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC, { load: { verdict: 'ok', rows: [{ id: 'other', label: 'Other', value: 3 }] }, queue: actionRow('grow') });
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.equal(pools(log).length, 0, 'no pool event: the tick fails, it never falls back to anything');
+  assert.match(p.status('demo'), /paused/i);
+  assert.match(p.status('demo'), /Paused at autoscale: collector load has no row "action"/);
+  const stopped = log.find((e) => e.type === 'pipeline_stopped') as { reason?: string; note?: string } | undefined;
+  assert.equal(stopped?.reason, 'paused');
+  assert.match(stopped?.note ?? '', /has no row "action"; fix the spec's actionRow or the collector script/);
+  assert.ok(notices.some((t) => t.includes('ESCALATE: Paused at autoscale')), 'the pause escalates to the arbiter as a chat line');
+  await clock.advance(180_000);
+  assert.equal(pools(log).length, 0, 'paused: no further tick');
+  setReadings({ load: actionRow('grow') });
+  await p.resume('demo');
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [2], 'resumed after the fix: the tick scales again');
 });
 
 test('wiring: a manual set suspends autoscale, the suspension is visible in status and panel, and setPoolAuto resumes it mid-run', async () => {

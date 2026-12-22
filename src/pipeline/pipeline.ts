@@ -75,9 +75,11 @@ export function checkId(template: string, v: { item: Item; pid: string; ref?: st
   return template.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
 }
 export type Check = z.output<typeof checkSchema>;
-// `pool_autoscale`: scales the pool from the verdicts of metric collectors of the same workspace. Worst verdict wins (bad > warn > ok): ok grows the pool by 1 per interval up to max, warn holds, bad drops it to min at once. Every decision clamps the pool into [min, max]: below min it rises at once, above max it falls at once. A missing or stale collector counts as warn. A manual pool set suspends autoscale until the panel hands control back.
+// `pool_autoscale`: scales the pool from metric collectors of the same workspace. Every metrics entry names a collector and the row (keyed by the row's id or label, whichever the collector's rows carry) whose grow, hold or shrink value decides; the collector's own verdict is never read. Worst verdict wins (bad > warn > ok): grow raises the pool by 1 per interval up to max, hold keeps it, shrink drops it to min at once. A named row the collector does not print pauses the pipeline on the tick that first finds it (rows are only knowable at runtime, never at start); a value other than the three words holds the pool with the reason under the status. Every decision clamps the pool into [min, max]: below min it rises at once, above max it falls at once. A missing or stale collector counts as warn. A manual pool set suspends autoscale until the panel hands control back.
+// A metrics entry of pool_autoscale: the collector and the row its grow/hold/shrink value is read from (e.g. { name: glm-inference-preemptible-pool-metrics, actionRow: action }, the row the collector labels 'Script action').
+const autoscaleMetricSchema = z.strictObject({ name: z.string().min(1).max(40), actionRow: z.string().min(1).max(120) });
 const poolAutoscaleSchema = z.strictObject({
-  metrics: z.array(z.string().min(1).max(40)).min(1).max(10), // approved metric collector names of the same workspace
+  metrics: z.array(autoscaleMetricSchema).min(1).max(10), // approved metric collector names of the same workspace, each plain or with an actionRow
   every: z.number().int().min(60).max(86_400).default(300), // seconds between two scale decisions
   min: z.number().int().min(1).default(1),
   max: z.number().int().min(1).superRefine((n, ctx) => { if (n > maxPool()) ctx.addIssue({ code: 'custom', message: `max must be at most ${maxPool()}` }); }).default(() => maxPool()),
@@ -290,7 +292,7 @@ export type PipelineEvent =
   | { type: 'pipeline_dispatched'; pid: string; item: string; step: string; agent: string; at: number } // a queued item at a serial step got its agent: no attempt, no history, its place in the queue is kept
   | { type: 'pipeline_agent_released'; pid: string; agent: string; reason: 'rotated' | 'item' | 'reload' | 'ended'; costUsd?: number; at: number } // a reusable agent left the pool or was not parked (limits hit); the server stops it
   | { type: 'pipeline_advanced'; pid: string; item: string; step: string; to: string; agent?: string; source: 'auto'; at: number } // the server moved the item itself (a step with arbiter: false): on a clean verified report (agent steps, agent named) or on the final status of a watched row (watch steps, no agent). The move itself is the pipeline_moved event before it. A record only: it changes no state (a log of the same event under its older name is ignored)
-  | { type: 'pipeline_pool'; pid: string; pool: number; source?: 'auto'; at: number } // the user set the pool size in the panel: it overrides the spec file's value until the pipeline ends. source: auto says autoscale wrote it; a manual event (no source) suspends autoscale of a spec with a pool_autoscale section
+  | { type: 'pipeline_pool'; pid: string; pool: number; source?: 'auto'; reason?: string; at: number } // the user set the pool size in the panel: it overrides the spec file's value until the pipeline ends. source: auto says autoscale wrote it; a manual event (no source) suspends autoscale of a spec with a pool_autoscale section. reason (autoscale only): what held or shrank the pool, on the first tick of each hold episode
   | { type: 'pipeline_autoscale'; pid: string; on: boolean; at: number } // the panel handed the pool back to autoscale (on: true) after a manual set suspended it; a record: on: false is the same suspension a manual pool event causes
   | { type: 'pipeline_stopped'; pid: string; reason: 'user' | 'goal' | 'exhausted' | 'budget' | 'paused' | 'resumed'; note?: string; costUsd?: number; at: number }; // costUsd: spend of the agents this stop ended
 
@@ -811,14 +813,28 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
 // ---- Pool autoscale ----
 // The verdict of a metric collector, the same words its metrics carry: ok, warn or bad.
 export type MetricVerdict = 'ok' | 'warn' | 'bad';
-// One scale decision of a pool_autoscale tick, pure. `calls` holds the verdict of each collector the section names; undefined: the collector is missing, not allowed here or stale. Worst wins (bad > warn > ok), and a missing one counts as warn: ok grows the pool by 1 up to the section's max, bad drops it to min at once, warn holds. Every decision clamps the pool into the section's [min, max]: below min it rises to min at once, above max it falls to max at once. `pool` is undefined when the pool stays; `missing` names the collectors that were not read.
-export function autoscaleStep(pool: number, a: Spec['pool_autoscale'], calls: { name: string; verdict?: MetricVerdict }[]): { pool?: number; missing: string[] } {
-  const missing = calls.filter((c) => !c.verdict).map((c) => c.name);
-  const worst = calls.reduce((w, c) => (c.verdict === 'bad' || w === 'bad' ? 'bad' : c.verdict === 'warn' || w === 'warn' ? 'warn' : w ?? c.verdict), undefined as MetricVerdict | undefined) ?? 'warn';
-  if (worst === 'bad') return { pool: a!.min, missing };
+// One scale decision of a pool_autoscale tick, pure. `calls` holds one entry per entry of the section's metrics, in order: the verdict of the collector (undefined: missing, not allowed here or stale), `poll` when the collector exists but its poll does not answer ('stale' or 'failed'), and the id, label and value of its rows. Every entry decides by the value of the row whose id or label matches its actionRow (grow = ok, hold = warn, shrink = bad): a row that is missing goes to `rowMiss` (the wiring pauses the pipeline, rows are only knowable at runtime, never at start), a value other than the three words goes to `rowBad` and the tick holds the pool. Worst wins (bad > warn > ok), and a missing one counts as warn: grow raises the pool by 1 up to the section's max, shrink drops it to min at once, hold keeps it. Every decision clamps the pool into the section's [min, max]: below min it rises to min at once, above max it falls to max at once. `pool` is undefined when the pool stays or the tick failed; `missing` names the collectors that were not read. `reason` says per entry what kept the tick from growing (the named row, its value, or the missing or stale collector), for the wiring's log line and hold note; it is undefined when every read row says grow, even at the max.
+export function autoscaleStep(pool: number, a: Spec['pool_autoscale'], calls: { name: string; verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id: string; label: string; value: unknown }[] }[]): { pool?: number; missing: string[]; rowMiss: string[]; rowBad: string[]; reason?: string } {
+  const missing: string[] = [], rowMiss: string[] = [], rowBad: string[] = [], why: string[] = [];
+  const verdicts = calls.map((c, i) => {
+    if (!c.verdict) { missing.push(c.name); why.push(`collector ${c.name} is ${c.poll === 'failed' ? 'failing to poll' : c.poll === 'stale' ? 'stale' : 'missing or stale'}`); return undefined as MetricVerdict | undefined; } // a missing or stale collector has no rows to read either: the existing hold-with-note behavior covers it
+    const actionRow = a!.metrics[i]!.actionRow;
+    const row = c.rows?.find((r) => r.id === actionRow || r.label === actionRow);
+    if (!row) { rowMiss.push(`${c.name} has no row ${JSON.stringify(actionRow)}`); why.push(rowMiss.at(-1)!); return undefined; } // a spec that names a row the collector does not print is broken: the tick fails loud, it never falls back to anything
+    if (row.value === 'grow') return 'ok' as const;
+    if (row.value === 'hold') { why.push(`collector ${c.name} row ${JSON.stringify(actionRow)} says hold`); return 'warn' as const; }
+    if (row.value === 'shrink') { why.push(`collector ${c.name} row ${JSON.stringify(actionRow)} says shrink`); return 'bad' as const; }
+    rowBad.push(`collector ${c.name} row ${JSON.stringify(actionRow)} holds ${JSON.stringify(row.value)}, not grow, hold or shrink`);
+    why.push(rowBad.at(-1)!);
+    return undefined; // a broken row value holds the tick, it never falls back to anything
+  });
+  const reason = why.join('; ') || undefined;
+  if (rowMiss.length || rowBad.length) return { missing, rowMiss, rowBad, reason }; // the wiring pauses on rowMiss, holds with a note on rowBad: no pool event either way
+  const worst = verdicts.reduce((w, v) => (v === 'bad' || w === 'bad' ? 'bad' : v === 'warn' || w === 'warn' ? 'warn' : w ?? v), undefined as MetricVerdict | undefined) ?? 'warn';
+  if (worst === 'bad') return { pool: a!.min, missing, rowMiss, rowBad, reason };
   const want = worst === 'ok' && pool < a!.max ? pool + 1 : pool;
   const clamped = Math.max(a!.min, Math.min(a!.max, want)); // the bounds hold whatever happened to the pool: below min it rises at once, above max it falls at once
-  return { ...(clamped !== pool && { pool: clamped }), missing };
+  return { ...(clamped !== pool && { pool: clamped }), missing, rowMiss, rowBad, ...(reason && (worst === 'warn' || clamped === pool) && { reason }) }; // the reason rides along whenever the tick does not grow, at the max too
 }
 
 // ---- Pipeline panels ----

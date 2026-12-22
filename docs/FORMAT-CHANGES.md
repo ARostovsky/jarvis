@@ -22,6 +22,10 @@ Three files you write carry a format version: a pipeline spec (`version`), a run
 
 The pipeline spec is at version 2; the two manifests are at version 1. The next breaking change adds a section here, newest first, titled `## Spec N (from N-1)` for the pipeline spec or `## Manifest N (from N-1)` for a runner or metric collector manifest: the one-line summary, then one `- [ ] step` line per migration step (the same words as the `migrate` list in `src/formats.ts`), and last the line "Set `version: N`" (`schema: N` for a manifest) once done. Before and after snippets belong here only.
 
+## Within version 2
+
+22-12-2026: a `pool_autoscale` metrics entry accepts only `{ name, actionRow }`; the plain collector-name form is removed. There is no version bump: a version 2 file without plain entries parses as before. When a version 2 file fails parse at `pool_autoscale.metrics.N` with `Invalid input: expected object, received string`, replace the plain entry with its action-row object: `{ name: <collector>, actionRow: <row id or label>}`.
+
 ## Spec 2 (from 1)
 
 step agents and intake agents name a squad role instead of a model

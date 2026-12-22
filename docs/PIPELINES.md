@@ -164,18 +164,22 @@ An invalid, half-written or unreadable file changes nothing: the running snapsho
 
 The effective pool is the single number everywhere: `pipeline_status`, the panel and the stepper show it. The stepper sets it from 1 to `limits.maxPool`; a bigger pool starts items at once, a smaller one stops nothing (running agents finish, nothing new starts until fewer items than the pool are in flight). The value is stored as an event, so it survives a restart and a reload. A spec without a `pool` starts with `defaults.pool` of the config.
 
-A spec section `pool_autoscale` lets metric verdicts scale the pool:
+A spec section `pool_autoscale` lets metric collectors scale the pool:
 
 ```yaml
 pool_autoscale:
-  metrics: [ci-health]   # 1 to 10 approved metric collector names of the same workspace
+  metrics:                                     # 1 to 10 approved metric collectors of the same workspace
+    - { name: glm-pool, actionRow: action }    # the named row decides, never the collector's verdict
+    - { name: ci-health, actionRow: verdict }  # every entry names its row, by the row id or label
   every: 300              # seconds between scale decisions, at least 60
   min: 1
   max: 8                  # default: limits.maxPool of the config
 ```
 
-- Every `every` seconds the server reads the verdict of each named collector (read-only) and takes the worst: `bad` > `warn` > `ok`.
-- `ok` grows the pool by 1, up to `max`. `warn` holds. `bad` drops the pool to `min` at once. A missing or stale collector counts as `warn` plus one note. Every decision also clamps the pool into `[min, max]`: a pool below `min` rises to `min` at once, one above `max` falls to `max` at once.
+- Every `every` seconds the server reads each named collector (read-only). An entry decides by the value of the row the collector prints under its `actionRow` id or label: `grow`, `hold` or `shrink`; the collector's own verdict is never read. Worst wins across the entries.
+- `grow` raises the pool by 1, up to `max`. `hold` keeps it. `shrink` drops the pool to `min` at once. A missing or stale collector counts as `warn`. Every decision also clamps the pool into `[min, max]`: a pool below `min` rises to `min` at once, one above `max` falls to `max` at once.
+- Every tick that does not grow the pool leaves a trace: one compact `server.log` line with the pipeline, the decision, the pool and the reason (the entry, the row and its value, or the missing or stale collector, or the growth a status source refused). Every grow posts one chat line with the move, and the first tick of each hold or shrink episode posts one with the reason. The first tick of an episode also writes a `pipeline_pool` event (marked `source: auto`) that carries the reason; later ticks of the same episode only log, a shrink inside an episode still writes its pool event with the reason, and growth that ends an episode leaves one log line.
+- An `actionRow` the collector does not print is a broken spec or script: the tick that first finds it pauses the pipeline with the reason (an `ESCALATE` line reaches the arbiter), and a resume after the fix scales again. A row that holds a value other than the three words holds the pool with the reason under the status; a tick with a good value heals it, and the next episode speaks again.
 - Autoscale writes the same `pipeline_pool` event (marked `source: auto`), so the effective value stays the single source of truth.
 - A manual stepper change suspends autoscale: the control block turns amber and an `Auto` button appears next to the stepper. Clicking Auto hands the pool back; the next tick applies. A spec without a `pool_autoscale` section has a plain stepper and no auto affordances.
 

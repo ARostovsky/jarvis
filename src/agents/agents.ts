@@ -423,8 +423,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     notice: (text) => emit('text', { agentId: ARBITER, text, notice: true }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram
     arbiterNote: (text) => systemNote(text), // the same system note a dirty watch auto-move line takes: an escalation or pause of a server-applied script move wakes the arbiter with it
     data: () => dir, // the workspace's data folder: the pipeline spec catalog lives in its pipelines/ subdir
-    // Pool autoscale reads the verdicts of this workspace's metric collectors, read-only: undefined when the collector is missing, not allowed here or stale.
-    collectorVerdict: (name) => { const v = collectors.views().find((x) => x.name === name); return v && v.state === 'ok' ? worstState(v.metrics) : undefined; },
+    // Pool autoscale reads this workspace's metric collectors, read-only: undefined when the collector is missing, not allowed here or stale. rows are the id, label and value of every metric, so a spec's actionRow can be matched by either key.
+    collectorReading: (name) => { const v = collectors.views().find((x) => x.name === name); return v && v.state === 'ok' ? { verdict: worstState(v.metrics), rows: v.metrics.map((m) => ({ id: m.id, label: m.label, value: m.value })) } : v ? { poll: v.state === 'failed' ? 'failed' : 'stale' } : undefined; }, // a collector that exists but does not answer names its poll state, so a hold names the real reason
     elsewhere: (name) => (meta.notes ? [...workspaces.values()].filter((w) => w.meta.id !== meta.id && w.meta.notes === meta.notes && w.pipelineNames().includes(name)).map((w) => w.meta.name) : []),
     reportsDir: (pid) => (meta.notes ? join(workspaceDir(meta as { id: string; notes: string }), 'reports', pid) : join(dir, 'pipelines', pid, 'reports')),
   });
