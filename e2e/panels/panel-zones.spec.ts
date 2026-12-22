@@ -4,7 +4,7 @@ import { specFile, caller } from '../pipeline/panel-support.ts';
 // Phase: panel zones. Each section is a zone with its own scroll area; heights snap to whole rows, the stack fits the #panels cap (the log keeps its room), and the bottom edge stays clean (no overlay, no divider line at rest).
 test.afterEach(async ({ page }) => { await archivePolling(page); await metricsCleanup(page); });
 
-const W = 700; // a wide panel, like scripts/panel-shots.spec.ts sets it
+const W = 700; // a wide panel, like scripts/shots/panel-shots.spec.ts sets it
 const panelWidth = async (page: Page, w: number) => {
   await expect.poll(async () => {
     await page.evaluate((x) => document.documentElement.style.setProperty('--panel-w', `${x}px`), w);

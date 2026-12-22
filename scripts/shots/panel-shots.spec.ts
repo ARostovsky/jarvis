@@ -1,10 +1,10 @@
 // Screenshots of the Jobs and Pipelines panels for a human to look at (and the docs images). Not part of `npm run e2e`.
-// Usage: SHOTS_DIR=<folder> E2E_PORT=4740 npm run shots:panels   (starts its own fake-SDK server, see scripts/shots.config.ts)
+// Usage: SHOTS_DIR=<folder> E2E_PORT=4740 npm run shots:panels   (starts its own fake-SDK server, see scripts/shots/shots.config.ts)
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, post, fakeRunnerSource, jobsBlock, jobsWorkspace, watchRunners, archivePolling, type Page } from '../e2e/helpers.ts';
-import { setup, setHidden, popover } from '../e2e/panels/columns-support.ts';
-import { caller, specFile, agentOf, block, line, TIX } from '../e2e/pipeline/panel-support.ts';
+import { test, expect, createWs, open, post, fakeRunnerSource, jobsBlock, jobsWorkspace, watchRunners, archivePolling, type Page } from '../../e2e/helpers.ts';
+import { setup, setHidden, popover } from '../../e2e/panels/columns-support.ts';
+import { caller, specFile, agentOf, block, line, TIX } from '../../e2e/pipeline/panel-support.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4740 npm run shots:panels');
@@ -23,8 +23,8 @@ test('columns button and popover', async ({ page }) => {
   const s = await setup(page);
   await setHidden(page, s.ws, 'jobs', '["runnerSource","id","cost"]'); await setHidden(page, s.ws, 'pipeline:tix', '["retry","who"]');
   await s.reload();
-  await expect(s.J.locator('.ch .cb-slot b')).toHaveText('3'); // the count is a bare chip
-  await expect(s.J.locator('.ch .cb')).toHaveAttribute('aria-label', 'Columns, 3 hidden'); // the full wording lives in the aria-label
+  await expect(s.J.locator('.ch .cb-slot b')).toHaveText('3'); // the count is the round badge at the glyph's corner
+  await expect(s.J.locator('.ch .cb')).toHaveAttribute('aria-label', 'Columns'); // the wording lives in the aria-label and title, not in the glyph
   await s.J.screenshot({ path: join(dir!, 'hide-cols-jobs.png') });
   await s.P.screenshot({ path: join(dir!, 'hide-cols-pipelines.png') });
   await s.J.locator('.ch .cb').click();

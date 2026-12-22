@@ -1,7 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 
 // Shared UX helpers: colour parsing for the token tests and layout invariants (overflow, heights).
-// The full-page contrast and clipping walk lives in AUDIT_FN of scripts/ux-shots.spec.ts (in-page evaluate).
+// The full-page contrast and clipping walk lives in AUDIT_FN of scripts/shots/ux-shots.spec.ts (in-page evaluate).
 
 export type Rgba = { r: number; g: number; b: number; a: number };
 

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, tmp, open, jobsBlock, jobsWorkspace, watchRunners, showAllColumns, type Page } from '../helpers.ts';
 import { caller, agentOf } from '../pipeline/panel-support.ts';
 
-// The Jobs panel with two jobs and the Pipelines panel with three items, shared by the columns spec and scripts/panel-shots.spec.ts.
+// The Jobs panel with two jobs and the Pipelines panel with three items, shared by the columns spec and scripts/shots/panel-shots.spec.ts.
 export const TIX = `pipeline: tix
 version: 2
 source: {kind: list, items: [{id: t1, title: Fix login, link: "https://tracker.test/t1"}, {id: t2, title: Add export}, {id: t3, title: Rename the settings page so users find it}]}

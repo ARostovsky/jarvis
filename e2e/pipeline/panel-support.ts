@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, events, say, tmp, uniq, type Page } from '../helpers.ts';
 
-// Shared by the pipeline panel spec, the columns spec and scripts/panel-shots.spec.ts.
+// Shared by the pipeline panel spec, the columns spec and scripts/shots/panel-shots.spec.ts.
 export const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
 export const specFile = (name: string, text: string) => { const f = join(tmp('pipepanel'), `${name}.yaml`); writeFileSync(f, text); return f; };
 // Runs one tool through the fake SDK as the arbiter and returns its result text (a marker line ends the script).
