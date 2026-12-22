@@ -70,3 +70,45 @@ steps:
   await p.advance({ pipeline: 'routed', item: 'i1', verdict: 'failed', agent: agents.i1, signature: 'pay-limit' }); // a rule routes it to the user
   assert.match(await pipelineResolve(w.meta.id, 'routed', { item: 'i1', action: 'skip', note: 'no budget' }), /i1/, 'the user answers the user-routed one through the endpoint');
 });
+
+// The retry-slot ruling: an escalated item holds its pool slot the whole time it waits, so its resolve retry reuses that slot at a full pool, skip releases it and refill() starts a queued item on the same settle, and a rerun of a skipped item keeps its place before the queued items.
+const slotSpec = (name: string, serial: boolean) => `pipeline: ${name}
+version: 2
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}
+goal: {done: all}
+pool: 2
+escalate: {to: arbiter, open_escalations: 3}
+start: a
+steps:
+  a:
+    agent: {name: ${name}w, role: coder${serial ? ', serial: true' : ''}}
+    workdir: none
+    prompt: work {{item.id}}
+    max_attempts: 1
+    on: {verified: done, failed: escalate}
+`;
+const slotFile = (name: string, serial: boolean) => { const f = join(tmp, `${name}-slot.yaml`); writeFileSync(f, slotSpec(name, serial)); return f; };
+
+test('resolve retry reuses the held slot at a full pool (serial and plain), skip releases it, a skipped rerun keeps its priority', async () => {
+  const w = addWorkspace('retry-slot');
+  const p = w.pipelines;
+  const agentOf = (pid: string, item: string) => p.views().find((v) => v.data.pid === pid)!.data.items.find((i) => i.id === item)!.agent!;
+
+  await p.start({ spec: slotFile('plain', false) });
+  await p.advance({ pipeline: 'plain', item: 'i1', verdict: 'failed', agent: agentOf('plain', 'i1') });
+  await p.advance({ pipeline: 'plain', item: 'i2', verdict: 'failed', agent: agentOf('plain', 'i2') }); // both escalated: they hold both slots
+  assert.match(await p.advance({ pipeline: 'plain', item: 'i1', resolve: 'retry' }), /^ok: i1 a -> a, agent /, 'the pool is full (2 of 2 slots held) and the retry still moves');
+  assert.match(p.status('plain'), /\| i1 \| a \| 1\/1 \| running \|/, 'back in flight, its own slot');
+  assert.match(await p.advance({ pipeline: 'plain', item: '@add', new_item: { id: 'x1', title: 'X' } }), /queued/, 'the pool is full again: the added item waits');
+  await p.advance({ pipeline: 'plain', item: 'i2', resolve: 'skip' });
+  assert.match(p.status('plain'), /\| x1 \| a \| 1\/1 \| running \|/, 'skip released the held slot: the queued item starts on the same settle');
+  const rerun = await p.advance({ pipeline: 'plain', item: 'i2', resolve: 'retry' }); // skipped, no free slot
+  assert.match(rerun, /^ok: i2 is skipped and the pool is full \(2 of 2\): it is rerun \(retry\) before the queued items as soon as a slot is free$/, 'the rerun waits with today\'s priority message');
+  await p.advance({ pipeline: 'plain', item: 'i1', verdict: 'verified', agent: agentOf('plain', 'i1') }); // done: a slot frees
+  assert.match(p.status('plain'), /\| i2 \| a \| 1\/1 \| running, rerun 1 \|/, 'the rerun starts ahead of the waiting items');
+
+  await p.start({ spec: slotFile('serial', true) });
+  await p.advance({ pipeline: 'serial', item: 'i1', verdict: 'failed', agent: agentOf('serial', 'i1') }); // the escalated head holds its serial slot
+  assert.match(await p.advance({ pipeline: 'serial', item: 'i1', resolve: 'retry' }), /head of the queue/, 'the serial retry needs no slot either: back at the head of the line');
+  assert.match(p.status('serial'), /i1 .*in line/, 'back in line, its place kept');
+});

@@ -142,7 +142,7 @@ test('pipeline controls', async ({ page }) => {
   await caller(page, ws)('pipeline_start', { spec: specFile('demo', DEMO()) });
   const b = block(page, 'demo'), act = (action: string, args: object = {}) => post(page, `/api/pipelines/demo/${action}`, { ws, ...args });
   await expect(b.locator('li.pi')).toHaveCount(3);
-  await expect(b.locator('.pn-step-n')).toHaveText('3');
+  await expect(b.locator('.pn-step-n')).toHaveValue('3');
   await shootPanels(page, 'controls-running.png', 560);
   await shootPanels(page, 'controls-running-narrow.png', 340);
   await b.getByRole('button', { name: 'Pause pipeline demo' }).click();
@@ -167,6 +167,6 @@ test('pipeline controls', async ({ page }) => {
   await expect(b.getByRole('button', { name: 'Pool: increase' })).toBeDisabled();
   await shootPanels(page, 'controls-pool-max.png', 560);
   await act('pool', { value: 3 });
-  await expect(b.locator('.pn-step-n')).toHaveText('3');
+  await expect(b.locator('.pn-step-n')).toHaveValue('3');
   await post(page, '/api/workspaces/archive', { ws });
 });

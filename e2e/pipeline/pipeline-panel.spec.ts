@@ -246,13 +246,16 @@ steps:
     on: {verified: done, failed: a}
 `;
   expect(await call('pipeline_start', { spec: specFile('lab', spec) })).toContain('started lab');
-  const runs: Record<string, object> = { 'T-1': { label: 'T-1: Fix it' }, 'T-2': {}, 'T-3': { label: 'Third' }, 'T-4': { label: 'Sun run' }, 'PROJ-12': { label: 'Fix it' } }; // the last: the panel title drops the id, the label equals what is left // the watch label of an item is its whole title
+  const runs: Record<string, object> = { 'T-1': { label: 'T-1: Fix it' }, 'T-2': {}, 'T-3': { label: 'Third' }, 'T-4': { label: 'Sun run' }, 'PROJ-12': { label: 'Fix it' } }; // T-1: the label equals the whole raw title // T-3: the label equals the title // PROJ-12: the label differs from the raw title, so it shows // the watch label of an item is its whole title
   for (const [id, extra] of Object.entries(runs)) {
     src.set(`run-${id}`, { state: 'running', startedAt: new Date().toISOString(), ...extra });
     await call('pipeline_advance', { pipeline: 'lab', item: id, verdict: 'verified', ref: `run-${id}`, agent: agentOf(ws, id) });
   }
   await expect(line(page, 'lab', 'T-4').locator('.plab')).toHaveText('Sun run');
-  for (const id of ['T-1', 'T-2', 'T-3', 'PROJ-12']) await expect(line(page, 'lab', id).locator('.pwho')).toContainText(`run-${id}`), await expect(line(page, 'lab', id).locator('.plab')).toHaveCount(0);
+  await expect(line(page, 'lab', 'T-1').locator('.pt')).toHaveText('T-1: Fix it'); // the leading id stays: the title renders raw even with a ticket
+  await expect(line(page, 'lab', 'PROJ-12').locator('.pt')).toHaveText('PROJ-12: Fix it'); // the ticket column carries the id, the Title cell still shows the whole title
+  await expect(line(page, 'lab', 'PROJ-12').locator('.plab')).toHaveText('Fix it'); // the title shows raw ("PROJ-12: Fix it"), so the label is news
+  for (const id of ['T-1', 'T-2', 'T-3']) await expect(line(page, 'lab', id).locator('.pwho')).toContainText(`run-${id}`), await expect(line(page, 'lab', id).locator('.plab')).toHaveCount(0);
   // a run of a few seconds shows its seconds and they move without waiting for the 30 s tick
   const dur = line(page, 'lab', 'T-4').locator('.dur');
   await expect(dur).toHaveText(/^running \d+s$/);
@@ -333,7 +336,7 @@ steps:
   await expect(chips(page, 'big').filter({ hasText: /^\+/ })).toHaveCount(0); // no "+"-prefixed chip while everything fits
   await call('pipeline_advance', { pipeline: 'big', item: 'b1', verdict: 'verified', agent: agentOf(ws, 'b1') });
   await call('pipeline_advance', { pipeline: 'big', item: 'b2', verdict: 'failed', agent: agentOf(ws, 'b2') });
-  await expect(chips(page, 'big')).toHaveText(['1 needs you', '3 running', '1 done', '6 total', 'goal 4']); // needs you first, the pool refilled behind the done one
+  await expect(chips(page, 'big')).toHaveText(['1 needs you', '2 running', '1 queued', '1 done', '6 total', 'goal 4']); // needs you first, the escalated item holds its slot: b5 waits
   await call('pipeline_advance', { pipeline: 'big', item: 'b2', resolve: 'skip' });
   await expect(chips(page, 'big')).toHaveText(['3 running', '1 done', '1 skipped', '6 total', 'goal 4']);
   await call('pipeline_stop', { pid: 'big', pause: true });
@@ -413,14 +416,23 @@ test('every column has a handle on its right edge, also an empty one; widths are
   expect(Object.keys(pipe)).toEqual(['ticket']); // each panel keeps its own widths
   // a drag past the visible room keeps the width: the columns are fixed and the zone scrolls sideways (C4)
   await drag(J, 3, 3000);
-  const shown = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width)), wide = (await colsState(page, p.ws, 'jobs')).step;
-  expect(wide).toBeGreaterThan(1000);
-  expect(Math.abs(wide - shown)).toBeLessThanOrEqual(1);
+  // the rendered width catches up with the stored one only after the next re-render: poll both reads together
+  await expect.poll(async () => {
+    const shown = await J.locator('.jr .step').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+    const wide = (await colsState(page, p.ws, 'jobs')).step;
+    return wide > 1000 && Math.abs(wide - shown) <= 1;
+  }, { message: 'the stored width is the rendered one' }).toBe(true);
   await J.locator('.pn-cr').nth(3).dblclick();
   // the ticket column dragged far past the room: the zone scrolls, the stored width is the rendered one
   await drag(P, 0, 3000);
-  const list = await P.locator('.pn-body').evaluate((e) => [e.scrollWidth, e.clientWidth]), tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns))); // the first track
-  expect(list[0]).toBeGreaterThan(list[1]); // the zone scrolls sideways instead of squeezing
+  await expect.poll(async () => {
+    const [sw, cw] = await P.locator('.pn-body').evaluate((e) => [e.scrollWidth, e.clientWidth]);
+    return sw > cw;
+  }, { message: 'the zone scrolls sideways instead of squeezing' }).toBe(true);
+  // the first track: the panel re-renders on every pipeline update and briefly detaches the list, and a
+  // one-shot computed-style read then sees NaN instead of the width (the width itself never changes)
+  let tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns)));
+  for (let i = 0; Number.isNaN(tk) && i < 20; i++) tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns)));
   expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - (tk - 13))).toBeLessThanOrEqual(1); // the first track also holds the row's 13px left padding
   await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk - 13));
   await P.locator('.pn-cr').nth(0).dblclick();
@@ -821,4 +833,42 @@ test('the pipeline table: no queue line in the zone, at panel 700 the Title keep
   await expect(t2.locator('.pdecide')).toHaveAttribute('aria-label', 'Decide on t2 of tix');
   expect(await t2.evaluate((li) => li.getBoundingClientRect().height)).toBeLessThanOrEqual(60);
   await expect(b.locator('.pdecide')).toHaveCount(1);
+});
+
+// The pool stepper of the panel head: a head rebuild that lands between typing and blur (a poll
+// tick bringing changed panel data) must not eat the edit - the focused input's draft value is
+// captured before the rebuild and written back into the fresh cell, with the focus on it.
+test('a mid-edit stepper number survives a head rebuild: the draft value and the focus stay, nothing is sent', async ({ page }) => {
+  const name = uniq('pipedraft'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const spec = `pipeline: drf
+version: 2
+source: {kind: list, items: [{id: d1, title: One}, {id: d2, title: Two}]}
+goal: {done: all}
+pool: 1
+start: a
+steps:
+  a:
+    agent: {name: coder, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, failed: escalate}
+`;
+  expect(await call('pipeline_start', { spec: specFile('drf', spec) })).toContain('started drf');
+  const pdata = async () => (await panelsOf(page, ws)).find((p) => p.panelId === 'pipeline:drf')?.data;
+  const n = block(page, 'drf').locator('.pn-step-n');
+  await expect(n).toHaveValue('1');
+  await n.click();
+  await n.fill('7'); // the edit is in progress: typed, not committed, never blurred
+  await n.evaluate((el) => { el.dataset.probe = 'typed'; }); // marks this node: a rebuild swaps it for a fresh one
+  // the panel data changes behind the edit: the next poll tick rebuilds the head mid-edit
+  await call('pipeline_advance', { pipeline: 'drf', item: 'd1', verdict: 'verified', agent: agentOf(ws, 'd1') });
+  await expect.poll(() => n.evaluate((el) => el.dataset.probe ?? ''), { timeout: 15_000 }).toBe(''); // the fresh cell: the rebuild really happened
+  await expect(n).toHaveValue('7'); // the draft survived it
+  await expect(n).toBeFocused(); // and the focus is back on the number cell
+  expect((await pdata()).pool).toBe(1); // the draft never went to the server
+  await n.press('Enter'); // the fresh cell still commits
+  await expect(n).toHaveClass(/\bpend\b/);
+  await expect.poll(async () => (await pdata()).pool).toBe(7);
 });

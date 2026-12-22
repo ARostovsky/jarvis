@@ -270,17 +270,30 @@
   border-left: var(--rule); /* the divider between the label and the step cells: the stepper outline is complete */
   width: calc(var(--ctl-min) - 3px);
 }
+/* the number cell is an editable input: two to three digits, mono, width capped; it commits on
+   Enter/blur and restores the last shown number on Escape (poolStepper wires the behavior) */
 .pn-step-n {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 3ch;
-  padding: 0 4px;
+  width: 4ch;
+  height: auto; /* stretch: the stepper box owns the height, the base 32px input box never does */
+  padding: 0 2px;
+  border: 0;
   border-left: var(--rule);
   border-right: var(--rule);
+  border-radius: 0;
+  background: transparent;
+  text-align: center;
   font: 400 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--text);
+}
+.pn-step-n:focus {
+  outline: var(--focus);
+  outline-offset: -2px;
+  box-shadow: none; /* the base input's focus ring would break the row's one height */
+}
+.pn-step-n:disabled {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
 }
 .pn-step-n.pend {
   opacity: .55;

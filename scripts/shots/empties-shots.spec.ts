@@ -424,8 +424,15 @@ steps:
   const dlg = page.locator('#pipelinesDlg');
   await expect(dlg).toBeVisible();
   await expect(dlg.locator('.pl-sec-t', { hasText: 'Queued 0' })).toBeVisible();
+  // the accordion folds the Queued section on the first open: unfold it, the empty line sits inside
+  await dlg.getByRole('button', { name: 'Unfold the Queued section of pipeline empqueue' }).click();
   const q = dlg.locator('.pl-empty', { hasText: 'The queue is empty.' });
   await expect(q).toBeVisible();
+  await expect(dlg.locator('.pl-empty', { hasText: 'No items in progress.' })).toHaveCount(0); // two items run: the Running section is not empty
+  await dlg.getByRole('button', { name: 'Unfold the Skipped section of pipeline empqueue' }).click();
+  await dlg.getByRole('button', { name: 'Unfold the Done section of pipeline empqueue' }).click();
+  await expect(dlg.locator('.pl-empty', { hasText: 'No skipped items.' })).toBeVisible();
+  await expect(dlg.locator('.pl-empty', { hasText: 'No done items.' })).toBeVisible();
   await collect('pipeline queue empty', 'line', q);
   await shot(page, 'empties-pipeline-queue-19', dlg);
   await page.keyboard.press('Escape');

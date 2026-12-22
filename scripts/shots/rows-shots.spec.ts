@@ -459,6 +459,8 @@ steps:
     await page.evaluate((mod) => import(/* @vite-ignore */ mod).then((m) => m.openPipelines('qpad')), '/js/pipelines-dialog.js');
     const d = page.locator('#pipelinesDlg');
     await expect(d).toBeVisible();
+    // the accordion folds the Queued section on the first open: unfold it before the rows
+    await d.getByRole('button', { name: 'Unfold the Queued section of pipeline qpad' }).click();
     await expect(d.locator('.pl-trow.q')).toHaveCount(2);
     // a queued row keeps the base .pl-trow box: no margin of its own (the composer's ask-box rule is
     // scoped to the ask card and never reaches the dialog), and the queued rows sit flush like the

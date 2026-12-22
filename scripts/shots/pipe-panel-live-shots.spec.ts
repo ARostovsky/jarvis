@@ -12,6 +12,8 @@ import { needShotsDir, getJson, openLive, makeShots } from './live-shots-lib.ts'
 const bk = makeShots('pipe-panel');
 needShotsDir();
 test.describe.configure({ mode: 'serial' });
+// A state the live data does not hold is named in the log, so the report can list what was skipped.
+const miss = (state: string, why: string) => console.log(`${state}: skipped, ${why}`);
 
 // First workspace that holds a pipeline panel whose data has check columns (their tracks are
 // content-sized, the kind 3a8e127 squeezed to single letters at a narrow dock).
@@ -80,14 +82,16 @@ test('every column keeps its header floor at a narrow dock, no cell overdraws, n
     const r = b.getBoundingClientRect(), track = parseFloat(getComputedStyle(el.querySelector('.pn-list')!).gridTemplateColumns.split(' ').at(-1)!);
     const range = document.createRange(); range.setStart(b.firstChild!, 0); range.setEnd(b.firstChild!, (b.firstChild as Text).length);
     const g = range.getBoundingClientRect(), d = badge && !badge.hidden ? badge.getBoundingClientRect() : null;
-    return { w: Math.round(r.width), h: Math.round(r.height), glyph: b.firstChild?.textContent ?? '', track, label: b.getAttribute('aria-label'), badgeRound: badge && !badge.hidden ? getComputedStyle(badge).borderRadius : null, glyphClear: !d || g.right <= d.left || d.right <= g.left || g.bottom <= d.top || d.bottom <= g.top };
+    return { w: Math.round(r.width), h: Math.round(r.height), glyph: b.firstChild?.textContent ?? '', track, label: b.getAttribute('aria-label'), badgeOn: !!(badge && !badge.hidden), badgeRound: badge && !badge.hidden ? getComputedStyle(badge).borderRadius : null, glyphClear: !d || g.right <= d.left || d.right <= g.left || g.bottom <= d.top || d.bottom <= g.top };
   });
   expect(cb.w, 'button width').toBe(24);
   expect(cb.h, 'button height').toBe(19);
   expect(cb.glyph, 'glyph').toBe('#');
   expect(cb.label, 'aria-label').toBe('Columns');
   expect(cb.track, 'cb track').toBe(24);
-  expect(cb.badgeRound, 'badge round').toBeTruthy();
+  // the badge counts hidden columns some row fills: only a viewer's own picker choice puts one up, never the data alone
+  if (cb.badgeOn) expect(cb.badgeRound, 'badge round').toBeTruthy();
+  else miss('the columns badge', 'no hidden column has filled cells: the badge stays off');
   expect(cb.glyphClear, 'the badge overhangs the corner, never the glyph').toBe(true);
   await bk.shoot(page, 'pipe-panel-cb-icon-slot', wide.sec);
 });

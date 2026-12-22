@@ -14,8 +14,36 @@ export const busy = new Set(); // pipelines with a control request in flight: th
 // The pool value the user chose and the panel data does not show yet, null when none: the Pipelines dialog reads it for its "Pool: auto|manual" line.
 export const poolPendingOf = (pid) => pending.get(pid)?.value ?? null;
 
-// The pool stepper, shared by the panel head and the Pipelines dialog. Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale. A manual value on an autoscaled pipeline turns the block amber (Auto hands it back). `label` false drops the "Pool size" text (the dialog writes its own pool line).
-export function poolStepper(d, lock, redraw, { label = true } = {}) {
+// The pool stepper, shared by the panel head and the Pipelines dialog. Clicks change the shown number at once and send nothing; the last value goes out after POOL_DEBOUNCE_MS. Each click starts from the shown number, never from d.pool, which may be stale. A manual value on an autoscaled pipeline turns the block amber (Auto hands it back). `label` false drops the "Pool size" text (the dialog writes its own pool line). `draft` is the dialog's staged batch: with it every click and commit lands in the batch and nothing sends until the batch's own Confirm.
+export function poolStepper(d, lock, redraw, { label = true, draft = null } = {}) {
+  if (draft) { // staged mode: the batch owns the value, the pending path never runs
+    const shown = draft.value ?? d.pool;
+    const stage = (v) => { draft.set(Math.min(d.poolMax, Math.max(1, v))); };
+    const step = (glyph, aria, delta, bound, why) => {
+      const b = h('button', 'pn-step-b', h('span', 'pn-step-g', glyph)); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
+      const atBound = shown === bound; b.disabled = lock || atBound; if (atBound) b.title = why;
+      b.onclick = () => { stage(shown + delta); };
+      return b;
+    };
+    const n = h('input', `pn-step-n${draft.value != null ? ' pend' : ''}`);
+    n.type = 'text'; n.inputMode = 'numeric'; n.value = String(shown);
+    n.setAttribute('aria-label', 'Pool size'); n.dataset.fk = 'b:pool-size'; n.disabled = lock;
+    n.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); n.blur(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); n.value = String(shown); n.blur(); }
+    });
+    n.addEventListener('blur', () => {
+      const v = /^\d+$/.test(n.value.trim()) ? Number(n.value.trim()) : NaN;
+      if (v !== shown && Number.isInteger(v) && v >= 1 && v <= d.poolMax) stage(v);
+      else n.value = String(shown);
+    });
+    const manual = !!d.autoscale && (d.autoscale === 'suspended' || draft.value != null);
+    const box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size')] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+    box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
+    if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
+    else if (d.autoscale) box.title = manual ? 'A manual value suspended autoscale: Auto hands the pool back' : 'Autoscale owns the pool';
+    return box;
+  }
   const pend = pending.get(d.pid);
   if (pend?.sent && d.pool === pend.value) { pending.delete(d.pid); } // the panel update arrived: the server value is the shown one again
   const shown = pending.get(d.pid)?.value ?? d.pool;
@@ -29,7 +57,8 @@ export function poolStepper(d, lock, redraw, { label = true } = {}) {
     else setTimeout(() => { if (pending.get(pid)?.sent) { pending.delete(pid); redraw(); } }, 3000); // the update did not come: show what the panel has
   };
   const step = (label, aria, delta, bound, why) => {
-    const b = h('button', 'pn-step-b', label); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
+    // the glyph rides its own span so the dialog's CSS can optically center the ink in the cell
+    const b = h('button', 'pn-step-b', h('span', 'pn-step-g', label)); b.type = 'button'; b.setAttribute('aria-label', aria); b.dataset.fk = `b:${aria}`;
     const atBound = shown === bound; b.disabled = lock || atBound; if (atBound) b.title = why;
     b.onclick = () => {
       const p = pending.get(d.pid) ?? {}, value = Math.min(d.poolMax, Math.max(1, (p.value ?? d.pool) + delta));
@@ -42,7 +71,28 @@ export function poolStepper(d, lock, redraw, { label = true } = {}) {
   const manual = !!d.autoscale && (d.autoscale === 'suspended' || pending.has(d.pid));
   // The AUTO tag of the panel head: cyan while autoscale owns the pool, gone once a manual value suspends it (the dialog writes its own pool line, so label false drops it too)
   const autoTag = label && d.autoscale === 'active' && !pending.has(d.pid) ? Object.assign(h('span', 'pn-auto', 'AUTO'), { title: 'Autoscale owns the pool' }) : null;
-  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size'), ...(autoTag ? [autoTag] : [])] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+  // The number cell is an editable field: Enter or blur commits a whole number inside [1, poolMax] through the same pending+debounce path a +/- click takes; digits only (Number.parseInt would read "60abc" as 60); Escape, an empty, junk or out-of-range value restores the number the row showed before the edit (the server value once its request landed).
+  const n = h('input', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`);
+  n.type = 'text';
+  n.inputMode = 'numeric';
+  n.value = String(shown);
+  n.setAttribute('aria-label', 'Pool size');
+  n.dataset.fk = 'b:pool-size';
+  n.disabled = lock;
+  n.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); n.blur(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); n.value = String(shown); n.blur(); }
+  });
+  n.addEventListener('blur', () => {
+    const v = /^\d+$/.test(n.value.trim()) ? Number(n.value.trim()) : NaN; // digits only: junk restores the shown number, it never commits as a prefix
+    if (v !== shown && Number.isInteger(v) && v >= 1 && v <= d.poolMax) {
+      const p = pending.get(d.pid) ?? {};
+      clearTimeout(p.timer);
+      pending.set(d.pid, { value: v, timer: setTimeout(() => send(d.pid), POOL_DEBOUNCE_MS) });
+      redraw();
+    } else n.value = String(shown);
+  });
+  const box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size'), ...(autoTag ? [autoTag] : [])] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
   if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
   else if (d.autoscale) box.title = manual ? 'A manual value suspended autoscale: Auto hands the pool back' : 'Autoscale owns the pool';
@@ -123,7 +173,7 @@ export const pipeline = {
 
 // One row of the pipeline table: ticket, step, retry, steps, agent or run, title (with the reason of an escalated item on its second line), time, and the DECIDE button of an escalation in the actions track. Shared by the panel and the Pipelines dialog (the same grid). `o.onDecide` overrides what DECIDE runs.
 export function itemCells(d, i, o = {}) {
-  const cols = colsFor('pipeline', d).filter((c) => c.check), short = (t, n = 12) => (t.length > n ? `${t.slice(0, n - 1)}…` : t), cell = (cls, ...c) => h('span', cls, ...c);
+  const cols = colsFor('pipeline', d).filter((c) => c.check), cell = (cls, ...c) => h('span', cls, ...c);
   const checkCell = (col) => {
     if (!i.checks?.some((c) => c.name === col.check)) return null; // the check is not active at this step: no cell
     const row = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, col.check), f = col.field, pr = row?.progress;
@@ -137,15 +187,15 @@ export function itemCells(d, i, o = {}) {
     return td;
   };
   const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
-  const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, amber (the header's `queued` counts list items not added yet and `@add` items waiting)
+  const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, gray (amber is the needs-you color alone; the header's `queued` counts list items not added yet and `@add` items waiting)
   const li = h('li', `jr pi st-${js}`); li.dataset.item = i.id; li.dataset.key = `${d.pid}/${i.id}`; li.dataset.state = i.state;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   let tk = null;
-  if (i.ticket) { tk = i.link ? Object.assign(h('a', '', short(i.ticket, 18)), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', short(i.ticket, 18)); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; }
+  if (i.ticket) { tk = i.link ? Object.assign(h('a', '', i.ticket), { href: i.link, target: '_blank', rel: 'noopener noreferrer' }) : cell('', i.ticket); tk.title = i.ticket; if (i.link) tk.dataset.fk = `a:${i.id}`; tk.className = 'ptk'; } // the full ticket reaches the DOM: the cell's clip chain (pipeline.css) cuts it visually when the column is narrow, the full text in the title
   else tk = cell('ptk'); // no ticket: the title lives in the Title column, never truncated in the ticket one
   const status = i.cut ? 'Interrupted by a restart' : i.state === 'escalated' ? i.step : i.state === 'done' || i.state === 'skipped' ? cap(i.state) : i.state === 'stopped' ? `Stopped at ${i.step}`
     : run?.state === 'failed' ? 'Run failed' : i.run ? i.run.source : i.step; // the bar shows the state: an escalated row names its step, never the words "needs you" (P5)
-  const st = cell('pst', status), pt = i.ticket ? Object.assign(cell('pt', i.title), { title: i.title }) : Object.assign(cell('pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st);
+  const st = cell('pst', status), pt = Object.assign(cell(i.ticket ? 'pt' : 'pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st); // the title renders raw, verbatim: the full text also always the hover
   st.style.minWidth = 'var(--ckmin-status, 0px)'; // the content-sized Step column keeps its header label readable, like a check column
   if (i.reason) { pt.append(' · ', Object.assign(h('span', 'pwhy', i.reason), { title: i.reason })); pt.title = `${i.title ?? ''} · ${i.reason}`; } // the reason of an escalated item rides the Title cell's one line after the title, like a failed run's error: the cell's ellipsis clips, the full text in the title
   if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));

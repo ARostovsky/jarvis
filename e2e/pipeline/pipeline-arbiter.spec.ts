@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, events, open, post as uiPost, tmp, uniq, archivePolling, fakeRunnerSource, type Page } from '../helpers.ts';
-import { caller, agentOf, line } from './panel-support.ts';
+import { test, expect, createWs, events, open, post as uiPost, tmp, uniq, archivePolling, fakeRunnerSource, DATA, type Page } from '../helpers.ts';
+import { caller, agentOf, line, specFile, block } from './panel-support.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
 // arbiter: false: a clean verified report of step a moves the item to step b without a turn of the arbiter; a failed gate or a truncated report goes to the arbiter. Own server: the gate comes from JARVIS_VERIFY_GATE, per project repo.
@@ -174,4 +174,53 @@ steps:
   const late = await call('pipeline_advance', { pipeline: pid, item: 'i1', resolve: 'retry' });
   expect(late).toContain('is in_flight, not escalated or skipped');
   expect(events(ws).filter((e) => e.type === 'pipeline_moved' && e.item === 'i1' && e.verdict === 'resolve')).toHaveLength(1);
+});
+
+// The arbiter tool pipeline_pool: a pool number is the same manual event the UI stepper writes (autoscale suspends), the autoscale params write the same workspace override entry the manage route writes, and a bad value is refused with the bound named.
+test('the pipeline_pool tool: the arbiter sets the pool and one autoscale param, and the UI shows both', async ({ page }) => {
+  const name = uniq('aapool'), ws = await createWs(page, name), pid = 'apl' + name.slice(5, 10);
+  const spec = specFile(pid, `pipeline: ${pid}
+version: 2
+source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
+goal: {done: all}
+pool: 2
+pool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}
+start: a
+steps:
+  a:
+    agent: {name: ${pid}w, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, failed: escalate}
+`);
+  await open(page, name);
+  const call = caller(page, ws);
+  expect(await call('pipeline_start', { spec })).toContain(`started ${pid}`);
+  // the tool sets the pool: the same manual event the stepper writes, no source, and autoscale suspends
+  expect(await call('pipeline_pool', { pid, pool: 1 })).toContain(`pool of ${pid} set to 1`);
+  const poolEv = events(ws).filter((e) => e.type === 'pipeline_pool');
+  expect(poolEv).toHaveLength(1);
+  expect(poolEv[0].pool).toBe(1);
+  expect(poolEv[0].source).toBeUndefined();
+  // one autoscale param: the workspace override entry, exactly the manage route's, and the spec file stays untouched
+  expect(await call('pipeline_pool', { pid, min: 2 })).toContain('{"min":2}');
+  expect(JSON.parse(readFileSync(join(DATA, 'workspaces', ws, 'pipeline-overrides.json'), 'utf8'))).toEqual({ [pid]: { min: 2 } });
+  // the bounds are the route's: the bound is named, nothing is stored
+  expect(await call('pipeline_pool', { pid, every: 30 })).toContain('every must be a whole number of seconds from 60 to 86400');
+  expect(await call('pipeline_pool', { pid, pool: 51 })).toContain('pool must be a whole number from 1 to 50');
+  expect(JSON.parse(readFileSync(join(DATA, 'workspaces', ws, 'pipeline-overrides.json'), 'utf8'))).toEqual({ [pid]: { min: 2 } });
+  // the UI shows both: the dialog pool line says manual with the stepper number, and the auto range reads the override
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const d = page.locator('#pipelinesDlg');
+  await block(page, pid).getByRole('button', { name: 'Open the Pipelines dialog' }).click();
+  await expect(d).toBeVisible();
+  await d.locator('.pl-vtab').filter({ hasText: 'MANAGE' }).click(); // the pool line sits on the MANAGE tab
+  await expect(d.locator('.pl-pool-t')).toHaveText('Pool: manual');
+  await expect(d.locator('.pl-pool .pn-step-n')).toHaveValue('1'); // the stepper number cell is an editable field
+  await expect(d.locator('.pl-plim')).toHaveText('Auto range 2 to 3, max 50');
+  // the tool reverts the entry and hands the pool back: the dialog follows
+  expect(await call('pipeline_pool', { pid, revert: true })).toContain(`override entry of the spec of ${pid} cleared`);
+  await expect(d.locator('.pl-plim')).toHaveText('Auto range 1 to 3, max 50');
+  expect(await call('pipeline_pool', { pid, auto: true })).toContain(`autoscale of ${pid} active`);
+  await expect(d.locator('.pl-pool-t')).toHaveText('Pool: auto');
 });

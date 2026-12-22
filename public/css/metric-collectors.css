@@ -262,6 +262,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
+  margin: 0; /* the bare dialog button base adds a 6px right margin: at width 100% it would overflow the pane */
   padding: 9px 0 6px;
   background: var(--bg);
   border: 0;
@@ -334,6 +335,7 @@
 .sm-eye {
   flex: none;
   display: inline-flex;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
   padding: 3px;
   background: none;
   border: 0;
@@ -378,7 +380,7 @@
    and label starts flush at its row's content edge. The field rows carry data-field, the tint
    follows the edit map without a rebuild. Scoped like the block it replaces: #connDetail is an
    .md-detail too, and a bare .md-detail selector would tint Connections rows */
-:is(#runners, #collectors, #wsSetup) .se-row.chg,
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-row.chg,
 .md-detail .runs-ctl.chg,
 .md-detail .sw-row.chg,
 .md-detail .sm-row.chg {

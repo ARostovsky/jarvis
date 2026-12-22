@@ -11,10 +11,11 @@ import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allo
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { logLine } from '../server/perf.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
+import { effectiveAutoscale, overridesFile, parseOverridePatch, readOverrides, revertOverride, writeOverride, type EffectiveAutoscale, type PipelineOverride } from './pipeline-overrides.ts';
 
 export const pipelinesOn = () => getPipelinesConfig().enabled;
 // Only the arbiter ever gets these: they are in no tool list of agents or sub-agents.
-export const PIPELINE_TOOLS = ['pipeline_start', 'pipeline_advance', 'pipeline_status', 'pipeline_stop', 'pipeline_list'].map((t) => `mcp__jarvis__${t}`);
+export const PIPELINE_TOOLS = ['pipeline_start', 'pipeline_advance', 'pipeline_status', 'pipeline_stop', 'pipeline_list', 'pipeline_pool'].map((t) => `mcp__jarvis__${t}`);
 export const pipelineToolNames = () => (pipelinesOn() ? PIPELINE_TOOLS : []);
 
 // Last line of a plain pipeline_advance result: the result must not invite a chat reply.
@@ -115,6 +116,12 @@ export function createPipelines(d: PipelineDeps) {
     if (!st) throw new Error(`no pipeline "${pid}" in this workspace; running: ${[...states.keys()].join(', ') || 'none'}`);
     return st;
   };
+  // The autoscale override layer of this workspace (pipeline-overrides.json in its data folder), keyed by spec name: a restart with a new pid keeps the entry, two workspaces sharing a spec stay independent. The spec file is never written.
+  const specNameOf = (st: PipelineState) => basename(st.file ?? st.pid, '.yaml');
+  const overrideFile = () => overridesFile(d.data());
+  const entryOf = (st: PipelineState): PipelineOverride | undefined => readOverrides(overrideFile())[specNameOf(st)];
+  // The effective autoscale values of one pipeline: the spec section, overridden key by key by the workspace entry. One place (effectiveAutoscale); the tick, the timer and the dialog payload all read this.
+  const effectiveOf = (st: PipelineState) => effectiveAutoscale(st.spec.pool_autoscale, entryOf(st));
   // Folds one event into the state (also at restore()).
   const fold = (ev: PipelineEvent) => {
     if (ev.type === 'pipeline_started') (states.set(ev.pid, apply(undefined, ev)), watchStall(), watchDrift());
@@ -465,7 +472,7 @@ export function createPipelines(d: PipelineDeps) {
   async function tickAutoscale(pid: string) {
     const st = states.get(pid);
     if (!st || st.status !== 'running' || st.autoscale !== 'active' || !st.spec.pool_autoscale) return;
-    const a = st.spec.pool_autoscale;
+    const a = effectiveOf(st); // the effective values: the spec section, overridden by the workspace entry
     const calls = a.metrics.map((e) => ({ name: e.name, ...d.collectorReading?.(e.name) }));
     const r = autoscaleStep(st.spec.pool, a, calls);
     if (r.rowMiss.length) {
@@ -513,7 +520,7 @@ export function createPipelines(d: PipelineDeps) {
       const want = st.status === 'running' && st.autoscale === 'active' && !!st.spec.pool_autoscale;
       if (want === autoTimers.has(st.pid)) continue;
       if (!want) { autoTimers.get(st.pid)!(); autoTimers.delete(st.pid); autoFail.delete(st.pid); autoSaid.delete(st.pid); continue; }
-      autoTimers.set(st.pid, after(st.spec.pool_autoscale!.every * 1000, () => { autoTimers.delete(st.pid); void chained(() => tickAutoscale(st.pid)).catch(logLine); syncAutoscale(); }));
+      autoTimers.set(st.pid, after(effectiveOf(st).every * 1000, () => { autoTimers.delete(st.pid); void chained(() => tickAutoscale(st.pid)).catch(logLine); syncAutoscale(); }));
     }
   }
   // Paused to running again, then refill and dispatch. Shared by pipeline_start {resume} and the panel. Returns the lines for the arbiter. A cap or a failed start that still holds pauses again at once (an ESCALATE line). A budget pause does not: budgetCheck() fires only when spend crosses the limit, so after resume the pipeline runs on until a raised budget is crossed.
@@ -821,6 +828,20 @@ export function createPipelines(d: PipelineDeps) {
       return { autoscale: 'active' };
   }
 
+  // POST /api/pipelines/<pid>/manage: the autoscale override fields of the spec this pipeline runs (every, min, max, onShrink, onGrow, metrics; tickEvery is the alias of every), written to the workspace layer, never the spec file. {revert: true} clears the whole entry. A changed every reschedules the next tick at once; any other write leaves the timer where it is. Returns the stored entry (undefined after a revert).
+  function manageRaw(pid: string, b: Record<string, unknown>): { overrides: PipelineOverride | undefined } {
+    const st = get(pid);
+    if (st.status === 'done' || st.status === 'stopped') throw Object.assign(new Error(`pipeline ${pid} is ${st.status}`), { status: 409 });
+    const name = specNameOf(st), file = overrideFile(), wasEvery = effectiveOf(st).every;
+    if (b.revert !== undefined) {
+      if (b.revert !== true) throw new Error(`revert must be true (clears the workspace entry of ${name} in one go), not ${JSON.stringify(b.revert)}`);
+      if (Object.keys(b).some((k) => k !== 'revert' && k !== 'ws')) throw new Error('revert goes alone: no override field may ride with it');
+      revertOverride(file, name);
+    } else writeOverride(file, name, parseOverridePatch(b), st.spec.pool_autoscale); // the validation names the bound and throws before anything is stored, also when a single-sided min or max crosses the spec's other side
+    if (effectiveOf(st).every !== wasEvery && autoTimers.has(pid)) { autoTimers.get(pid)!(); autoTimers.delete(pid); syncAutoscale(); } // only a changed every moves the next tick, not just the one after
+    return { overrides: readOverrides(file)[name] };
+  }
+
   async function nextRaw(pid: string): Promise<string> {
       const st = get(pid), head = st.queue[0];
       if (!head) throw Object.assign(new Error(`the queue of pipeline ${st.pid} is empty: nothing waits to start`), { status: 409 });
@@ -894,14 +915,17 @@ export function createPipelines(d: PipelineDeps) {
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
 
-    // GET /api/pipelines: the same catalog as list() as data (plus the global enabled flag of each spec), and the running pipelines of this workspace with their escalated items and pool limits.
-    overview(): { specs: (SpecInfo & { globalEnabled: boolean })[]; more?: number; pipelines: { pid: string; name: string; paused: boolean; pauseReason?: string; pool: number; poolMax: number; autoscale: { min: number; max: number } | null; escalateTo: Spec['escalate']['to']; counts: PipelineState['counts']; escalated: { item: string; step: string; question?: string; to?: Spec['escalate']['to'] }[] }[] } {
+    // GET /api/pipelines: the same catalog as list() as data (plus the global enabled flag of each spec), and the running pipelines of this workspace with their escalated items and pool limits. Each pipeline also carries its autoscale defaults (the spec section) and the workspace override entry, so the dialog can diff them without a second fetch; `autoscale` holds the effective min and max.
+    overview(): { specs: (SpecInfo & { globalEnabled: boolean })[]; more?: number; pipelines: { pid: string; name: string; paused: boolean; pauseReason?: string; pool: number; poolMax: number; autoscale: { min: number; max: number } | null; defaults?: EffectiveAutoscale; overrides?: PipelineOverride; escalateTo: Spec['escalate']['to']; counts: PipelineState['counts']; escalated: { item: string; step: string; question?: string; to?: Spec['escalate']['to'] }[] }[] } {
       const { specs, more } = listSpecs(d.data());
-      const pipelines = [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused').map((st) => ({
-        pid: st.pid, name: st.spec.pipeline, paused: st.status === 'paused', ...(st.pauseNote && { pauseReason: st.pauseNote }), escalateTo: st.spec.escalate.to,
-        pool: st.spec.pool, poolMax: maxPool(), autoscale: st.spec.pool_autoscale ? { min: st.spec.pool_autoscale.min, max: st.spec.pool_autoscale.max } : null, counts: st.counts,
-        escalated: Object.values(st.items).filter((i) => i.state === 'escalated').map((i) => ({ item: i.item.id, step: i.step, ...(i.reason && { question: i.reason }), ...(i.escTo && { to: i.escTo }) })),
-      }));
+      const pipelines = [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused').map((st) => {
+        const eff = st.spec.pool_autoscale ? effectiveOf(st) : undefined;
+        return {
+          pid: st.pid, name: st.spec.pipeline, paused: st.status === 'paused', ...(st.pauseNote && { pauseReason: st.pauseNote }), escalateTo: st.spec.escalate.to,
+          pool: st.spec.pool, poolMax: maxPool(), autoscale: eff ? { min: eff.min, max: eff.max } : null, ...(eff && { defaults: effectiveAutoscale(st.spec.pool_autoscale) }), ...(eff && entryOf(st) && { overrides: entryOf(st) }), counts: st.counts,
+          escalated: Object.values(st.items).filter((i) => i.state === 'escalated').map((i) => ({ item: i.item.id, step: i.step, ...(i.reason && { question: i.reason }), ...(i.escTo && { to: i.escTo }) })),
+        };
+      });
       return { specs: specs.map((s) => ({ ...s, globalEnabled: globalEnabledOf(s.name) })), ...(more && { more }), pipelines };
     },
 
@@ -988,6 +1012,9 @@ export function createPipelines(d: PipelineDeps) {
 
     // The panel's Auto hand-back button: hands the pool to autoscale again after a manual set suspended it. Refused for a spec without a pool_autoscale section and a pipeline that ended; mid-run is fine, the next tick applies.
     setPoolAuto: (pid: string) => chained(async () => setPoolAutoRaw(pid)),
+
+    // The manage route behind the Pipelines dialog: the autoscale override fields of the spec this pipeline runs, written to the workspace layer (pipeline-overrides.json), never the spec file. {revert: true} clears the entry.
+    manage: (pid: string, b: Record<string, unknown>) => chained(async () => manageRaw(pid, b)),
 
     // The panel's "Add next from queue": force-starts the head of the queue, also while paused (the first step agent starts; a serial start step holds its line until a resume dispatches it). Refusals are 409 (an empty queue, no pool or goal room, a budget or cap pause: the same capHit message the arbiter-driven paths pause with); an unknown pid carries no status.
     next: (pid: string) => chained(() => nextRaw(pid)),

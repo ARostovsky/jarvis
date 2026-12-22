@@ -122,6 +122,11 @@
   color: var(--muted);
   font-size: var(--fs-body);
 }
+/* the list keeps a strip of air under its last row, so the zone's bottom edge never reads as a row
+   cut off mid-height */
+.pi-list {
+  padding-bottom: 8px;
+}
 @container panels (min-width: 640px) {
   .pn-list.pi-list {
     display: grid;

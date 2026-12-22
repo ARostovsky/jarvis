@@ -395,7 +395,7 @@ test('panels-extra-pipeline-summary-fold: the chips that do not fit fold into on
   await shot(page, 'panels-extra-pipeline-summary-fold.png', b.locator('.pn-h'));
 });
 
-test('panels-extra-pipeline-ended: the folded ended pipeline and its "N older not shown" line', async ({ page }) => {
+test('panels-extra-pipeline-ended: the folded ended pipeline and its full Done section', async ({ page }) => {
   const items = Array.from({ length: 12 }, (_, i) => `{id: e${i + 1}, title: Item ${i + 1}}`).join(', ');
   const name = uniq('pexe'), ws = await createWs(page, name);
   pipelines.push(ws);
@@ -410,11 +410,11 @@ test('panels-extra-pipeline-ended: the folded ended pipeline and its "N older no
   expect(await call('pipeline_advance', { pipeline: 'pexend', item: 'e12', verdict: 'verified', agent: agentOf(ws, 'e12') })).toContain('e12 a -> done');
   await expect.poll(async () => ((await panelsOf(page, ws)).find((p) => p.panelId === 'pipeline:pexend')?.data as { status?: string }).status).toBe('done');
   await expect(b).toHaveClass(/collapsed/); // an ended pipeline folds to its head
-  const fin = dlg(page).locator('.pl-fin'); // the finished list lives in the dialog now, not in the panel
-  await expect(fin).toContainText('Done: 12 (12 done, 0 skipped)');
-  await fin.click();
-  await expect(dlg(page).locator('.pl-finlist .pl-trow')).toHaveCount(10); // the list caps at ten
-  await expect(dlg(page).locator('.pl-finlist .pl-empty')).toHaveText('2 older not shown');
+  // the finished rows live in the Done section of the dialog's accordion, folded on the first open
+  await expect(dlg(page).locator('.pl-sec-t', { hasText: 'Done' })).toHaveText('Done 12');
+  await expect(dlg(page).locator('.pl-sec-t', { hasText: 'Skipped' })).toHaveText('Skipped 0');
+  await dlg(page).getByRole('button', { name: 'Unfold the Done section of pipeline pexend' }).click();
+  await expect(dlg(page).locator('.pl-scroll .pl-trow')).toHaveCount(12); // the done list has no window: every finished item shows
   await shot(page, 'panels-extra-pipeline-ended.png', dlg(page));
 });
 
@@ -435,6 +435,7 @@ test('panels-extra-queue-empty: a running pipeline with nothing queued says "The
   await b.getByRole('button', { name: 'Open the Pipelines dialog' }).click();
   await expect(dlg(page)).toBeVisible();
   await expect(dlg(page).locator('.pl-sec-t', { hasText: 'Queued 0' })).toBeVisible();
+  await dlg(page).getByRole('button', { name: 'Unfold the Queued section of pipeline pexq0' }).click(); // folded on the first open
   await expect(dlg(page).locator('.pl-empty', { hasText: 'The queue is empty.' })).toBeVisible();
   await shot(page, 'panels-extra-queue-empty.png', dlg(page));
 });
@@ -465,6 +466,7 @@ steps:
   await b.getByRole('button', { name: 'Open the Pipelines dialog' }).click(); // the queue lives in the dialog now, not in the panel
   await expect(dlg(page)).toBeVisible();
   await expect(dlg(page).locator('.pl-sec-t', { hasText: 'Queued 8' })).toBeVisible();
+  await dlg(page).getByRole('button', { name: 'Unfold the Queued section of pipeline pexq8' }).click(); // folded on the first open
   await expect(dlg(page).locator('.pl-showall')).toHaveText('Show all');
   await expect(dlg(page).locator('.pl-more')).toHaveText('and 2 more'); // six rows show, the rest folds
   await shot(page, 'panels-extra-queue-many.png', dlg(page));

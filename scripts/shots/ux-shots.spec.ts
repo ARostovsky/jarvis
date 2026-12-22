@@ -168,7 +168,7 @@ source: {kind: list, items: [${[
   'T-110: Choose the active namespace from the editor',
 ].map((t) => { const [id, ...rest] = t.split(' '); return `{id: ${id.replace(/:$/, '')}, title: ${rest.join(' ')}}`; }).join(', ')}]}
 goal: {done: all}
-pool: 1
+pool: 2
 start: triage
 steps:
   triage:
@@ -254,11 +254,12 @@ test('scene: runners, collectors, a workspace, jobs and a pipeline', async ({ pa
   expect(await scene.call('pipeline_start', { spec: specFile('tickets-user', TICKETS) })).toContain('started tickets-user');
   const esc = (item: string) => scene.call!('pipeline_advance', { pipeline: 'tickets-user', item, verdict: 'failed', agent: agentOf(scene.ws, item) });
   await esc('T-101');
-  await expect(line(page, 'tickets-user', 'T-102')).toHaveAttribute('data-state', 'running'); // the freed slot starts the next item
+  await expect(line(page, 'tickets-user', 'T-102')).toHaveAttribute('data-state', 'running'); // the escalated item holds its own slot, the second one runs beside it
   await expect(line(page, 'tickets-user', 'T-101').locator('.pdecide')).toBeVisible();
   await esc('T-102');
   await scene.call('pipeline_advance', { pipeline: 'tickets-user', item: '@add', new_item: { id: 'hot-1', title: 'Hotfix: repair the broken link' } });
   await block(page, 'tickets-user').getByRole('button', { name: 'Open the Pipelines dialog' }).click(); // the queue belongs to the dialog now: the panel no longer narrates it
+  await page.locator('#pipelinesDlg').getByRole('button', { name: 'Unfold the Queued section of pipeline tickets-user' }).click(); // the accordion folds the queue on the first open
   await expect(page.locator('#pipelinesDlg .pl-trow[data-item="hot-1"] .pl-tstep')).toHaveText('queued'); // the hand-added item waits in the queue table
   await page.locator('#pipelinesDlg .dlg-x').click();
 });
@@ -665,8 +666,9 @@ test('the Pipelines dialog and the escalation dialog', async ({ page }) => {
   await shot(page, '39-pipelines-move-step-1400.png', dlg);
   await audit(page, '39-pipelines-move-step-1400.png', '#pipelinesDlg');
   await dlg.getByRole('button', { name: 'Cancel moving item T-101 of pipeline tickets-user to a step' }).click();
+  await dlg.locator('.pl-vtab').filter({ hasText: 'MANAGE' }).click(); // the pool line lives on the MANAGE tab
   await expect(dlg.locator('.pl-pool-t')).toHaveText('Pool: manual');
-  await expect(dlg.locator('.pl-pool .pn-step-n')).toHaveText('1'); // the stepper is the single number carrier
+  await expect(dlg.locator('.pl-pool .pn-step-n')).toHaveValue('2'); // the stepper is the single number carrier (the scene's spec needs both items in flight)
   await shot(page, '40-pipelines-invalid-pool-1400.png', dlg); // the invalid spec row in the list, the pool text in the detail
   await audit(page, '40-pipelines-invalid-pool-1400.png', '#pipelinesDlg');
   await dlg.locator('.dlg-x').click();

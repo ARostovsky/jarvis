@@ -9,9 +9,9 @@
     grid-template-columns: 1fr;
   }
 }
-/* the rail: a name keeps its content width (the state chips wrap under it when the two do not
-   fit, a wider name cuts with an ellipsis) and the side column is only as wide as its Start
-   button, so pipeline names stay readable at every dialog width */
+/* the rail: plain rows - the catalog cards carry no Start button any more (the selected spec's
+   detail holds it in its head band), so a name keeps its content width and the state chips wrap
+   under it when the two do not fit */
 #pipelinesDlg .md-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }
@@ -21,9 +21,6 @@
 #pipelinesDlg .md-row .md-name {
   flex-shrink: 0;
   max-width: 100%;
-}
-#pipelinesDlg .md-list .btn.sm {
-  margin: 0;
 }
 #pipelinesDlg .dlg-hint {
   font-size: var(--fs-small);
@@ -35,7 +32,8 @@
   font-size: var(--fs-small);
 }
 
-/* the detail head: pid, state chip, Pause/Resume */
+/* the detail head band: the title, the state chip and the flush-right state action - START on a
+   selected spec, Pause/Resume on a running or paused pipeline - vertically centered in the band */
 .pl-head {
   display: flex;
   align-items: center;
@@ -49,6 +47,9 @@
 }
 .pl-head .btn {
   margin: 0;
+}
+.pl-head .pl-state {
+  margin-left: auto; /* flush right of the band; after the .btn margin reset above */
 }
 .pl-note {
   color: var(--warn);
@@ -71,6 +72,9 @@
   flex-wrap: wrap;
   gap: 12px;
 }
+.pl-pool .btn {
+  margin: 0; /* the bare dialog button base adds a 6px right margin on top of the row's own gap */
+}
 .pl-pool-t {
   font-size: var(--fs-small);
   color: var(--text);
@@ -81,21 +85,28 @@
 }
 
 /* the step tabs (Q42 B): the app tab style of tabs.css - uppercase labels, the 2px bottom border,
-   the cyan underline and faint gradient on the active tab, the clipped top-right corner. One tab
-   per flow step with the row count in parentheses (a zero hides it), "All" counting the queue in,
-   and a cyan dot before the label of the current step. */
+   the cyan underline on the active tab - as plain even buttons: no clipped corner (the notch of
+   the active tab clipped a diagonal out of its top-right edge), symmetric padding, an even gap
+   between the tabs. One tab per flow step with the row count in parentheses (a zero hides it),
+   "All" counting the queue in, and a cyan dot before the label of the current step. The top-level
+   RUNS | MANAGE | SPEC strip (.pl-vtab) keeps the clipped app tab look of tabs.css. */
 .pl-tabs {
   display: flex;
   border-bottom: 2px solid var(--line);
 }
-.pl-tab {
+.pl-tabs:not(.pl-vtabs) {
+  gap: 6px;
+}
+.pl-tab,
+.pl-vtab {
   flex: none;
   white-space: nowrap;
   border: 0;
-  border-bottom: 2px solid var(--line);
-  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .05));
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
-  padding: 6px 16px 6px 12px;
+  /* transparent on the inactive tabs: the bar's own bottom line must not double under them, only
+     the active cyan underline and the hover line paint over it */
+  border-bottom: 2px solid transparent;
+  margin: 0; /* the bare dialog button base adds a 6px right margin: the tabs sit at the bar's own gap (6px), the clipped vtabs sit flush at 0 gap inside the dialog */
+  padding: 6px 14px;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -106,12 +117,19 @@
   transition: color .15s, background .15s, border-color .15s;
   cursor: pointer;
 }
-.pl-tab:hover {
+.pl-vtab {
+  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .05));
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  padding: 6px 16px 6px 12px;
+}
+.pl-tab:hover,
+.pl-vtab:hover {
   color: var(--text);
   border-bottom-color: var(--line-strong);
   background: var(--cyan-a10);
 }
-.pl-tab.active {
+.pl-tab.active,
+.pl-vtab.active {
   color: var(--text);
   border-bottom-color: var(--cyan);
   background: linear-gradient(180deg, rgba(79, 216, 255, .04), var(--cyan-a22));
@@ -122,21 +140,316 @@
   border-radius: 50%;
   background: var(--cyan);
 }
-/* the note of an active step filter, with its cyan clear link */
-.pl-filter {
+/* the MANAGE tab's autoscale section (the Q19 A formation): the shared se-sec pattern of the
+   Metric collectors Settings - the title and its caption in the left column, the se-row grid of
+   label-left field-right rows right - reached by the #pipelinesDlg entries of dlgkit.css and
+   metric-collectors.css (the se-* base, the 84 px numwrap box, the pchip strip, the se-row.chg
+   amber tint). Only the label track shrinks here: the five labels are short, the inputs sit close
+   (the 140 px column of the Settings dialogs would leave most of it air). A field differing from
+   its spec value keeps the amber tint and its dim hint names the spec value. */
+#pipelinesDlg .pl-mg-row {
+  grid-template-columns: 56px minmax(0, 1fr); /* the shrunk label column (Q19): the 140px track of the
+  Settings dialogs and the old 90px one left most of their air empty, the five short labels sit close */
+  column-gap: 10px;
+}
+#pipelinesDlg .pl-mg-h {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#pipelinesDlg input.pl-mg-inp {
+  text-align: center; /* pool counts sit centered; the every box right-aligns for its unit below */
+  padding: 5px 8px 3px; /* the digits' ink sits 1px high at the even padding: the nudge centers it */
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--num-ink);
+  font-variant-numeric: tabular-nums;
+}
+#pipelinesDlg .pl-mg-row[data-field='every'] input.pl-mg-inp {
+  text-align: right; /* the muted unit "s" holds the box's left edge, the value ends near its right */
+}
+/* the refusal line of a bad value: the row's second grid line, the bound named, hidden while empty */
+#pipelinesDlg .pl-mg-rule {
+  grid-column: 2;
+  color: var(--red);
+  font-size: 12px;
+  padding: 6px 0 0;
+}
+#pipelinesDlg .pl-mg-rule:empty {
+  display: none;
+}
+/* the compact stepper cells inside the section rows keep the pool stepper's own box look: the
+   shared .se-f input rules of the pattern would restyle the number cell like a bare field */
+#pipelinesDlg .se-f input.pn-step-n {
+  width: 64px;
+  padding: 1px 2px 0; /* the same ink-centering nudge as the pool stepper's number */
+  border: 0;
+  border-left: var(--rule);
+  border-right: var(--rule);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+#pipelinesDlg .se-f input.pn-step-n:focus {
+  border-color: transparent;
+  box-shadow: none;
+  outline: var(--focus);
+  outline-offset: -2px;
+}
+/* the overrides footer: the count, then while a batch is staged the Confirm and Revert of the
+   draft, else the one Revert to spec of a stored entry */
+.pl-mg-foot {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
+}
+.pl-mg-foot .btn {
+  margin: 0; /* the bare dialog button base adds a 6px right margin on top of the row's own gap */
+}
+.pl-mg-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+/* the fact strip above the footer while the pool sits above the autoscale ceiling: the house warn
+   material - the olive fill, one amber line of text - with the 2px amber left edge of the boxed
+   rows; one sentence, no buttons, the full pane width */
+.pl-mg-warn {
+  border-left: 2px solid var(--amber);
+  background: var(--warn-bg);
+  color: var(--warn);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+/* the metric targets section (Task 3.4, Q10 A): the boxed target rows (one bordered pl-mg-box,
+   the same box class the autoscale section used before its Q19 rework), then the quiet add button
+   BELOW the box - its own row 10 px under the block, not inside the table look - and the inline
+   picker that unfolds under it. A target row the spec does not name keeps the house amber edit
+   tint (chg). */
+.pl-mg-box {
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.pl-mg-box > :last-child {
+  border-bottom: none;
+}
+.pl-tgt-row {
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.pl-tgt-row.chg {
+  background: var(--chg-fill);
+}
+.pl-tgt-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text);
+}
+.pl-tgt-ar {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pl-tgt-id {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 13px var(--font-mono);
+  color: var(--cyan);
+}
+.pl-tgt-row .chip {
+  flex: none;
+  margin-left: auto;
+}
+.pl-tgt-x {
+  flex: none;
+  border: 0;
+  background: none;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
+  padding: 0 6px;
+  color: var(--muted);
+  font: 400 15px var(--font-ui);
+  cursor: pointer;
+}
+.pl-tgt-x:hover:not(:disabled) {
+  color: var(--red);
+}
+.pl-tgt-x:disabled {
+  opacity: .4;
+  cursor: default;
+}
+/* the add button's own row below the box: a normal quiet button of the dialog's family, 10 px
+   under the block. The unfolded picker follows it outside the box; its last row drops its divider */
+.pl-tgt-add {
+  margin: 10px 0 0;
+}
+.pl-mg > :last-child {
+  border-bottom: none;
+}
+/* the unfolded picker: one expandable head per collector shown in this workspace, its rows under it */
+.pl-tgt-col {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0; /* the bare dialog button base adds a 6px right margin: at width 100% it would overflow the pane */
+  text-align: left;
+  padding: 5px 10px 5px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: 400 13px var(--font-ui);
+  cursor: pointer;
+}
+.pl-tgt-col:hover {
+  background: var(--cyan-a03);
+}
+.pl-tgt-chev {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.pl-tgt-col .chip {
+  flex: none;
+  margin-left: auto;
+}
+.pl-tgt-norow {
+  padding: 4px 10px 4px 34px;
+  font-size: 12.5px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.pl-tgt-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px 3px 34px;
+  border-bottom: 1px solid var(--line);
+}
+.pl-tgt-plabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12.5px;
   color: var(--muted);
 }
-.pl-clear {
+.pl-tgt-pick .chip {
+  flex: none;
+}
+.pl-tgt-pickb {
+  flex: none;
   border: 0;
   background: none;
-  padding: 0;
-  font: inherit;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
+  padding: 0 8px;
   color: var(--cyan);
+  font: 600 14px var(--font-ui);
   cursor: pointer;
+}
+.pl-tgt-pickb:hover:not(:disabled) {
+  color: var(--text);
+}
+.pl-tgt-pickb:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+/* the SPEC tab's read-only view: a vertical chain of step blocks (one per flow step, every on target
+   inside its block), then the pool_autoscale config rows. Every long line ellipsises inside its box,
+   the full text sits in the title. */
+.pl-spec {
+  padding: 10px 12px;
+}
+.pl-spec-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pl-spec-step {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+}
+.pl-spec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.pl-spec-n {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 600 13px var(--font-mono);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-spec-k {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  font: 600 11px var(--font-ui);
+  letter-spacing: .08em;
+  color: var(--muted);
+}
+.pl-spec-t {
+  display: block;
+  min-width: 0;
+  font: 400 12.5px var(--font-mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-spec-auto {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 14px; /* the md-detail section gap: the scroll box is one kid of the detail, so the break between the steps and this section is its own */
+}
+.pl-spec-cfg {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.pl-spec-cl {
+  flex: none;
+  width: 130px;
+  font: 600 12.5px var(--font-ui);
+  color: var(--label);
+}
+.pl-spec-cv {
+  display: block;
+  min-width: 0;
+  font: 400 13px var(--font-mono);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-spec-m {
+  padding-left: 140px;
+}
+/* the "overridden" marker of a field the workspace entry changes: the same diff the MANAGE badges read */
+.pl-spec-ov {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--amber);
 }
 
 /* the item list (Q40 A + Q41 A): one bordered scroll box that owns the remaining height, the
@@ -185,9 +498,34 @@
   background: var(--raised);
   border-bottom: 1px solid var(--line);
 }
+/* the accordion fold of one section: the caret and the title with its live count are one button,
+   the side controls (Add next, Show all) sit beside it */
+.pl-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.pl-fold:hover .pl-sec-t,
+.pl-fold:focus-visible .pl-sec-t {
+  color: var(--cyan);
+}
+.pl-caret {
+  width: 12px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+  text-align: center;
+}
 .pl-sec-t {
   font: 600 13px var(--font-ui);
   color: var(--text);
+  white-space: nowrap;
 }
 .pl-sec .pn-btn {
   margin-left: auto;
@@ -200,7 +538,7 @@
   border: 0;
   background: none;
   padding: 0;
-  margin-left: auto;
+  margin: 0 0 0 auto; /* flush right: the bare dialog button base adds a 6px right margin */
   font: 600 12.5px var(--font-ui);
   letter-spacing: .04em;
   color: var(--cyan);
@@ -257,18 +595,6 @@
   font-size: 12.5px;
   color: var(--muted);
 }
-/* the unfolded finished group: the same rows outside the scroll box */
-.pl-finlist {
-  border: 1px solid var(--line);
-  margin-top: 6px;
-}
-.pl-finlist .pl-trow {
-  border-bottom: none; /* the last row closes on the box border */
-}
-.pl-finlist .pl-trow + .pl-trow,
-.pl-finlist .pl-trow + .pl-empty {
-  border-top: 1px solid var(--line);
-}
 
 /* needs you: one block per escalated item */
 .esc-list {
@@ -309,29 +635,34 @@
   font-size: var(--fs-small);
 }
 
-/* the answers: five equal columns (two in a narrow dialog), a hint under each button */
+/* the answers: five equal buttons in one row (a 2-column grid in a narrow dialog), one style of
+   the unified family. Each hint is a .cf-tip tooltip (the house pattern of connections.css) that
+   opens on hover and on keyboard focus; the row keeps the height of the move and done boxes that
+   replace it, so a swap never jumps */
 .ans {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px 12px;
-  align-content: start;
+  gap: 12px;
+  align-content: center;
   margin-top: 4px;
-  min-height: 76px;
+  min-height: 48px; /* what the replacement boxes ride: no jump on the swap */
 }
 .ans-col {
+  position: relative; /* the anchor of the button's .cf-tip */
   display: flex;
-  flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 .ans .btn {
-  height: 40px;
+  flex: 1;
+  height: var(--pl-row-h); /* the decide row is one of the mixed rows: one family height */
   margin: 0;
   font-size: 13px;
 }
-.ans-h {
-  font-size: 13px;
-  color: var(--muted);
+#pipelinesDlg .cf-tip,
+#escalateDlg .cf-tip {
+  left: var(--cf-tip-x, 0px); /* the tooltip helper sets the offset when the card would cross the edge */
+  white-space: normal; /* the longest hint stays inside the narrow escalation dialog */
+  max-width: 260px;
 }
 @container dlg (max-width: 900px) {
   .ans {
@@ -347,21 +678,23 @@
   }
 }
 
-/* the inline move and done boxes: the height of the answers they replace, no jump */
+/* the inline move and done boxes: rows of the same style and height as the answers they replace */
 .ans-move {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 4px;
-  min-height: 76px;
+  min-height: 48px;
 }
 .ans-move .btn {
-  height: 40px;
+  height: var(--pl-row-h);
   margin: 0;
   font-size: 13px;
 }
 .ans-move input {
+  height: 48px; /* the decide row the box stands in for: the swap never jumps */
+  box-sizing: border-box;
   max-width: 100%;
   flex: 1; /* the composer draft rule no longer styles app inputs: keep this one's old look */
   min-width: 0;
@@ -373,23 +706,6 @@
 .ans-l {
   font-size: var(--fs-small);
   color: var(--label);
-}
-
-/* the finished group */
-.pl-fin {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 2px 4px 6px;
-  margin: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: 400 13px var(--font-ui);
-  cursor: pointer;
-}
-.pl-fin:hover {
-  color: var(--text);
 }
 
 /* a catalog spec's detail: the invalid reason (file name only) and the description */
@@ -404,24 +720,55 @@
   color: var(--muted);
 }
 
-/* the panel's button style inside the dialogs: no extra margin or padding from the global rules */
+/* One button family, one row height (the Task 1.2 decision): inside the two pipeline dialogs every
+   framed control - .btn with its pri/quiet/warn colour variants, the panel's .pn-btn, the stepper
+   cells - shares one height, radius and padding scale, and --pl-row-h drives every row that mixes
+   them (the pool line, the decide answers, the autoscale rows). The panels keep their own 24px tier;
+   .btn.sm keeps the small tier of the rail's Start buttons. */
+#pipelinesDlg,
+#escalateDlg {
+  --pl-row-h: var(--btn-h);
+}
+#pipelinesDlg .btn:not(.sm),
+#escalateDlg .btn:not(.sm) {
+  height: var(--pl-row-h);
+  padding: 0 12px;
+}
 #pipelinesDlg .pn-btn,
 #escalateDlg .pn-btn {
   margin: 0;
+  height: var(--pl-row-h);
+  min-height: var(--pl-row-h);
+  box-sizing: border-box;
+  padding: 0 12px;
 }
-#pipelinesDlg .rowbtns .pn-btn,
-#escalateDlg .rowbtns .pn-btn {
-  padding: 0 8px;
+#pipelinesDlg .pn-step,
+#escalateDlg .pn-step {
+  height: var(--pl-row-h);
+}
+/* the 64 px number input dominates the 28 px +/- cells (Q19: at least 1.8x a cell), and the cell's
+   flex centering of the glyph's own span centers the ink */
+#pipelinesDlg .pn-step-n {
+  width: 64px;
+  padding: 1px 2px 0; /* the digits' ink sits 1px high in the stretched cell: the asymmetric padding centers it */
 }
 #pipelinesDlg .pn-step-b,
 #escalateDlg .pn-step-b {
-  width: var(--stepper-h);
+  margin: 0; /* the bare dialog button base adds a 6px right margin: without this the cell sits short of the stepper frame and its hover highlight stops short too */
+  width: calc(var(--pl-row-h) - 2px); /* the compact square cell inside the 1px frame */
   padding: 0;
   border: 0;
   background: none;
   color: var(--text);
   font: 400 14px/1 var(--font-mono);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pn-step-g {
+  display: block;
+  line-height: 1;
 }
 #pipelinesDlg .pn-step-b:hover:not(:disabled),
 #escalateDlg .pn-step-b:hover:not(:disabled) {

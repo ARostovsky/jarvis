@@ -180,7 +180,7 @@ version: 2
 escalate: {to: user}
 source: {kind: list, items: [{id: F-101, title: Fix the login flow on the mobile layout}, {id: F-102, title: Prepare the release notes for 1.4}]}
 goal: {done: all}
-pool: 1
+pool: 2
 start: triage
 steps:
   triage:

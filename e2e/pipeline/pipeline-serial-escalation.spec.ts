@@ -82,7 +82,7 @@ test('the serial step works item 2 and then item 3 while item 1 sits escalated a
   expect(await call('pipeline_status', { pid })).toMatch(/escalated 1/);
 });
 
-test('a resolve that needs a new slot is refused while the pool is truly full; the escalated serial item still resolves into its own slot', async ({ page }) => {
+test('every escalated resolve is slot-neutral at a full pool: the plain-step item retries too, and the queue goes on behind it', async ({ page }) => {
   const name = uniq('psf'), ws = await createWs(page, name), pid = 'psf' + name.slice(4, 10);
   const file = join(tmp('pipeSE'), 'q.yaml');
   writeFileSync(file, SPEC(pid, WITH_PLAIN_B));
@@ -94,18 +94,16 @@ test('a resolve that needs a new slot is refused while the pool is truly full; t
   const second = agentOf(ws, 'i2')!;
   expect(await call('pipeline_advance', { pipeline: pid, item: 'i2', verdict: 'failed', agent: second })).toContain('ESCALATE'); // escalated at the serial step a: holds its slot
   const atB = agentOf(ws, 'i1')!;
-  expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'partial', agent: atB })).toContain('ESCALATE'); // escalated at the plain step b: holds nothing, i3 enters and takes the free step
-  expect(await call('pipeline_status', { pid })).toMatch(/in progress 1, retrying 0, escalated 2/);
-  const third = agentOf(ws, 'i3')!;
-  expect(third).toBeTruthy(); // the plain-step escalation freed a slot: item 3 works while the head sits escalated
-  await expect(row(page, pid, 'i3')).toHaveClass(/\bst-running\b/);
-  // the pool is truly full for item 1: 1 in progress, 1 held by item 2, and item 1 holds no slot of its own
-  expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', resolve: 'retry' })).toContain('pool is full (2 of 2 slots taken)');
-  expect(await call('pipeline_status', { pid })).toMatch(/\| i1 \| b \| 1\/1 \| escalated \|/); // the refusal changed nothing
-  expect(await call('pipeline_advance', { pipeline: pid, item: 'i2', resolve: 'retry' })).toContain('i2 is queued at a (head of the queue)'); // its own held slot, back at the head behind the item at work
-  await expect(row(page, pid, 'i2').locator('.pst')).toHaveText('In line for a');
-  await expect.poll(() => events(ws).some((e) => e.type === 'result' && e.agentId === third)).toBe(true);
-  await call('pipeline_advance', { pipeline: pid, item: 'i3', verdict: 'verified', agent: third });
-  expect(agentOf(ws, 'i2')).toBeTruthy(); // the resolved head works next, before any later item
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'partial', agent: atB })).toContain('ESCALATE'); // escalated at the plain step b: holds its slot too, so i3 stays out
+  expect(await call('pipeline_status', { pid })).toMatch(/in progress 0, retrying 0, escalated 2/);
+  expect(agentOf(ws, 'i3')).toBeFalsy(); // both slots are held: item 3 waits
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'i1', resolve: 'retry' })).toContain('i1 b -> b'); // the pool is full and the retry still moves: its own held slot
+  await expect(row(page, pid, 'i1')).toHaveClass(/\bst-running\b/);
+  expect(await call('pipeline_advance', { pipeline: pid, item: 'i2', resolve: 'retry' })).toContain('i2 a -> a, agent'); // its own held slot, and the free step dispatches the agent at once
   await expect(row(page, pid, 'i2')).toHaveClass(/\bst-running\b/);
+  const again = agentOf(ws, 'i1')!;
+  await expect.poll(() => events(ws).some((e) => e.type === 'result' && e.agentId === again)).toBe(true);
+  await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'verified', agent: again }); // i1 done: a slot frees, i3 enters the line behind the working i2
+  await expect(row(page, pid, 'i3').locator('.pst')).toHaveText('In line for a'); // the freed slot takes item 3, behind the resolved head
+  expect(agentOf(ws, 'i3')).toBeFalsy(); // i2 keeps the step, item 3 waits in line
 });

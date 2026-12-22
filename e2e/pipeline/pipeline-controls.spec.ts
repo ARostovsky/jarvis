@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, events, open, panelsOf, post, tmp, uniq, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, events, open, panelsOf, post, tmp, uniq, archivePolling, DATA, type Page } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 import { specFile, caller, agentOf, block, line } from './panel-support.ts';
 
@@ -63,7 +63,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   await call('pipeline_start', { spec: specFile('ctl', SPEC(2)) });
   const b = block(page, 'ctl'), sum = b.locator('.pn-sum .chip'), pause = b.getByRole('button', { name: 'Pause pipeline ctl' });
   await expect(sum).toHaveText(['2 running', '3 queued', '5 total']);
-  await expect(b.locator('.pn-step-n')).toHaveText('2');
+  await expect(b.locator('.pn-step-n')).toHaveValue('2');
   await expect(b).toHaveAttribute('data-status', 'running');
   // keyboard: Tab to Pause, Enter pauses and the focus stays on the toggle button
   await pause.focus();
@@ -85,7 +85,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   const poolEvents = () => events(ws).filter((e) => e.type === 'pipeline_pool').map((e) => e.pool);
   const applied = () => expect(num).not.toHaveClass(/\bpend\b/); // the debounce fired and the panel shows the server value
   await up.click();
-  await expect(num).toHaveText('3');
+  await expect(num).toHaveValue('3');
   await expect(num).toHaveClass(/\bpend\b/);
   expect(poolEvents()).toEqual([]);
   await expect(running(page)).toHaveCount(3);
@@ -93,14 +93,14 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   expect(poolEvents()).toEqual([3]);
   // a burst of clicks, each from the number shown: one event with the final value
   await up.click(); await up.click(); await up.click();
-  await expect(num).toHaveText('6');
+  await expect(num).toHaveValue('6');
   await expect(running(page)).toHaveCount(4);
   await applied();
   expect(poolEvents()).toEqual([3, 6]);
   // shrink below the items in flight: nothing stops, the summary says draining
   const added = events(ws).filter((e) => e.type === 'pipeline_item_added').length;
   for (let i = 0; i < 5; i++) await down.click();
-  await expect(num).toHaveText('1');
+  await expect(num).toHaveValue('1');
   await expect(down).toBeDisabled();
   await expect(down).toHaveAttribute('title', 'At the minimum (1)');
   await expect(b.locator('.pn-sum')).not.toContainText('pool'); // the stepper carries the value, the summary does not
@@ -111,7 +111,7 @@ test('the controls: Pause holds the line, Resume continues, the stepper grows an
   expect(poolEvents()).toEqual([3, 6, 1]);
   // up and down again ends on the value the server has: nothing is sent
   await up.click(); await down.click();
-  await expect(num).toHaveText('1');
+  await expect(num).toHaveValue('1');
   await applied();
   expect(poolEvents()).toEqual([3, 6, 1]);
   // the maximum
@@ -173,9 +173,10 @@ test('/api/pipelines/<pid>/next starts the head queue item while running and whi
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
-  await call('pipeline_start', { spec: specFile('ctl', SPEC(1)) });
+  await call('pipeline_start', { spec: specFile('ctl', SPEC(2, '\nescalate: {open_escalations: 1}')) });
   expect((await act(page, ws, 'next')).status()).toBe(409); // nothing waits yet
-  for (const item of ['c1', 'c2']) await call('pipeline_advance', { pipeline: 'ctl', item, verdict: 'failed', agent: agentOf(ws, item) }); // c1, then the c2 the refill started: both escalated, the cap holds every new item
+  await call('pipeline_advance', { pipeline: 'ctl', item: 'c1', verdict: 'failed', agent: agentOf(ws, 'c1') }); // c1 escalates and holds its slot; the cap of one open escalation holds every new item
+  await call('pipeline_advance', { pipeline: 'ctl', item: 'c2', verdict: 'verified', agent: agentOf(ws, 'c2') }); // c2 done: a slot frees, the cap still holds c3
   await call('pipeline_advance', { pipeline: 'ctl', item: '@add', new_item: { id: 'x1', title: 'Extra' } }); // so it waits in the queue
   const r = await act(page, ws, 'next');
   expect(r.status()).toBe(200);
@@ -260,6 +261,37 @@ test('the AUTO tag: cyan on the head while autoscale owns the pool, gone while a
   const m = block(page, 'manual');
   await expect(m.locator('.pn-auto')).toHaveCount(0, { timeout: 15_000 }); // no autoscale section: today's look
   await call('pipeline_stop', { pid: 'manual' });
+});
+
+test('the manage route: override fields write the workspace file (never the spec), the overview carries the entry and the spec defaults, revert clears it, and a bad value is refused with the bound', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const file = specFile('ctl', SPEC(1, '\npool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}'));
+  const text = readFileSync(file, 'utf8');
+  expect(await call('pipeline_start', { spec: file })).toContain('started ctl');
+  const overview = async () => (await (await page.request.get(`/api/pipelines?ws=${ws}`)).json()).pipelines[0];
+  await expect(overview()).resolves.toMatchObject({ autoscale: { min: 1, max: 3 }, defaults: { every: 3600, min: 1, max: 3, onShrink: 1, onGrow: 1, metrics: [{ name: 'load', actionRow: 'action' }] } });
+  expect(await overview()).not.toHaveProperty('overrides'); // no entry yet: nothing overrides the spec
+  const r = await act(page, ws, 'manage', { every: 120, min: 2, max: 4, onShrink: 0, onGrow: 2 });
+  expect(r.status()).toBe(200);
+  expect(await r.json()).toEqual({ overrides: { every: 120, min: 2, max: 4, onShrink: 0, onGrow: 2 } });
+  expect(JSON.parse(readFileSync(join(DATA, 'workspaces', ws, 'pipeline-overrides.json'), 'utf8'))).toEqual({ ctl: { every: 120, min: 2, max: 4, onShrink: 0, onGrow: 2 } }); // the workspace file, keyed by spec name
+  expect(readFileSync(file, 'utf8')).toBe(text); // the spec yaml is never written
+  await expect(overview()).resolves.toMatchObject({ overrides: { every: 120, min: 2, max: 4, onShrink: 0, onGrow: 2 }, autoscale: { min: 2, max: 4 }, defaults: { every: 3600, min: 1, max: 3 } }); // effective + the diff side by side
+  expect((await act(page, ws, 'manage', { every: 30 })).status()).toBe(400); // the bound is named
+  expect(await (await act(page, ws, 'manage', { every: 30 })).text()).toContain('every must be a whole number of seconds from 60 to 86400');
+  expect(JSON.parse(readFileSync(join(DATA, 'workspaces', ws, 'pipeline-overrides.json'), 'utf8'))).toEqual({ ctl: { every: 120, min: 2, max: 4, onShrink: 0, onGrow: 2 } }); // the stored entry is untouched
+  expect((await act(page, ws, 'manage', { pool: 3 })).status()).toBe(400); // pool keeps the /pool route
+  const tick = await act(page, ws, 'manage', { tickEvery: 240 }); // tickEvery is the alias of every
+  expect(await tick.json()).toEqual({ overrides: { every: 240, min: 2, max: 4, onShrink: 0, onGrow: 2 } });
+  const rev = await act(page, ws, 'manage', { revert: true });
+  expect(rev.status()).toBe(200);
+  expect(await rev.json()).toEqual({}); // no entry left
+  await expect(overview()).resolves.not.toHaveProperty('overrides');
+  await expect(overview()).resolves.toMatchObject({ autoscale: { min: 1, max: 3 } }); // effective values return to the spec defaults
+  await call('pipeline_stop', { pid: 'ctl' });
+  expect((await act(page, ws, 'manage', { every: 120 })).status()).toBe(409); // an ended pipeline is not managed
 });
 
 test.describe('restart', () => {

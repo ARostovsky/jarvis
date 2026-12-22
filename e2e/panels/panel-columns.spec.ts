@@ -8,21 +8,31 @@ import { caller, agentOf } from '../pipeline/panel-support.ts';
 const store = (page: Page, key: string) => page.evaluate((k) => ((window as any).__rawGet as typeof Storage.prototype.getItem).call(localStorage, k), key);
 const labels = (blk: ReturnType<typeof block>) => blk.locator('.ch > .chc').allTextContents();
 // Everything layout-related of a panel in one evaluate: tracks, header labels and the x/width of the cells of the first row, the button.
+// A mid-rebuild read returns null (the row is detached for a moment), so the callers poll; a throw would abort the poll.
 const geometry = (blk: ReturnType<typeof block>) => blk.evaluate((el) => {
   const r = (e: Element | null) => { const b = e?.getBoundingClientRect(); return b ? [Math.round(b.x * 10) / 10, Math.round(b.y * 10) / 10, Math.round(b.width * 10) / 10, Math.round(b.height * 10) / 10] : null; };
-  const list = el.querySelector('.pn-list') as HTMLElement;
+  const list = el.querySelector('.pn-list');
+  if (!list) return null;
   return { tracks: getComputedStyle(list).gridTemplateColumns.split(' ').length, heads: [...el.querySelectorAll('.ch > .chc')].map((c) => [(c as HTMLElement).dataset.col, r(c)]), cells: [...el.querySelectorAll('li.jr .l1 > *, li.jr .l2 > *')].map((c) => [c.className, r(c)]), btn: r(el.querySelector('.cb')), head: r(el.querySelector('.ch')), row: r(el.querySelector('li.jr')) };
 });
 // header labels sit exactly over their cells
 const over = (blk: ReturnType<typeof block>, cells: Record<string, string>) => blk.evaluate((el, m) => {
-  const row = el.querySelector('li.jr')!;
+  const row = el.querySelector('li.jr');
+  if (!row) return null;
   return [...el.querySelectorAll('.ch > .chc')].filter((c) => (c as HTMLElement).offsetWidth).map((c) => { const k = (c as HTMLElement).dataset.col!, cell = row.querySelector(m[k]) as HTMLElement | null; return cell && cell.offsetWidth ? Math.round(c.getBoundingClientRect().left - cell.getBoundingClientRect().left) : 0; });
 }, cells);
+// A layout read that held still over two polls: the panel re-renders on every poll round, and a read that
+// lands mid-rebuild sees a detached or half-laid-out row.
+const stable = async <T>(read: () => Promise<T | null>): Promise<T> => {
+  let prev: string | undefined;
+  await expect.poll(async () => { const cur = await read(); if (cur === null) return false; const s = JSON.stringify(cur); const ok = s === prev; prev = s; return ok; }).toBe(true);
+  return JSON.parse(prev!);
+};
 const JOB = { name: '.lab', runnerSource: '.runner-source', id: '.l2 > .id, .l2 > a', step: '.step', det: '.jx', prog: '.prog', dur: '.dur', cost: '.cost' }; // Detail: the one jx box (detail, error, chip, stale note)
 const PIPE = { ticket: '.ptk', status: '.pst', prog: '.prog', who: '.pwho', title: '.pt', dur: '.dur' };
 const PANELS = [
   { name: 'Jobs', id: 'jobs', block: (p: Page) => jobsBlock(p), essential: 'Job', hide: 'Step', key: 'step', cell: '.step', all: ['Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Time', 'Cost'] },
-  { name: 'Pipelines', id: 'pipeline:tix', block: (p: Page) => block(p, 'pipeline:tix'), essential: 'Ticket', hide: 'Agent / run', key: 'who', cell: '.pwho', all: ['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time'] },
+  { name: 'Pipelines', id: 'pipeline:tix', block: (p: Page) => block(p, 'pipeline:tix'), essential: null, hide: 'Ticket', key: 'ticket', cell: '.ptk', all: ['Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Title', 'Time'] },
 ];
 // What folds the panel: the head title, the same toggle for every kind.
 const foldSel = (_id: string) => '.pn-tog';
@@ -33,30 +43,39 @@ for (const P of PANELS) {
     const s = await setup(page), blk = P.block(page), btn = blk.locator('.ch .cb');
     await expect(btn).toHaveAttribute('aria-label', 'Columns');
     await expect(blk.locator('.cb-slot b')).toBeHidden();
-    const base = await geometry(blk);
+    const base = await stable(() => geometry(blk));
     const handles = await blk.locator('.pn-cr:visible').count(); // one per column
     await btn.click();
     await expect(popover(page)).toBeVisible();
     await expect(btn).toHaveAttribute('aria-expanded', 'true');
-    // checkboxes in the current order; the essential one is checked, disabled and says so
+    // checkboxes in the current order; the essential one (Jobs only: the pipeline Ticket column hides like any other) is checked, disabled and says so
     const names = popover(page).locator('label span:first-of-type');
     await expect(names).toHaveText(P.all);
-    const ess = popover(page).locator('label', { hasText: P.essential }).first();
-    await expect(ess.locator('input')).toBeDisabled(); await expect(ess.locator('input')).toBeChecked(); await expect(ess.locator('.hint')).toHaveText('always');
+    await expect(popover(page).locator('input:disabled')).toHaveCount(P.essential ? 1 : 0);
+    if (P.essential) {
+      const ess = popover(page).locator('label', { hasText: P.essential }).first();
+      await expect(ess.locator('input')).toBeDisabled(); await expect(ess.locator('input')).toBeChecked(); await expect(ess.locator('.hint')).toHaveText('always');
+    }
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'true');
     // the button sits in the pinned last track, a compact 24px icon-slot inside the 22px header row: it never widens the grid
-    const slot = await blk.evaluate((el) => { const tracks = getComputedStyle(el.querySelector('.pn-list')!).gridTemplateColumns.split(' ').map(parseFloat); return { last: tracks.at(-1)!, btn: el.querySelector('.cb')!.getBoundingClientRect() }; });
+    const slot = await stable(() => blk.evaluate((el) => {
+      const list = el.querySelector('.pn-list'), cb = el.querySelector('.cb');
+      if (!list || !cb) return null;
+      const tracks = getComputedStyle(list).gridTemplateColumns.split(' ').map(parseFloat);
+      const b = cb.getBoundingClientRect();
+      return { last: tracks.at(-1) ?? 0, w: Math.round(b.width), h: Math.round(b.height) };
+    }));
     expect(slot.last).toBe(P.id === 'jobs' ? 28 : 24); // jobs: the 28px cross track is last; pipeline: the fixed cb icon-slot
-    expect(Math.round(slot.btn.width)).toBe(24); expect(Math.round(slot.btn.height)).toBe(19); // 19px in the 22px row: 1px of air above and below the 21px fill
+    expect(slot.w).toBe(24); expect(slot.h).toBe(19); // 19px in the 22px row: 1px of air above and below the 21px fill
     // opening the popover moves nothing
-    expect(await geometry(blk)).toEqual(base);
+    expect(await stable(() => geometry(blk))).toEqual(base);
     // hide: one click, the popover stays open and keeps the focus
     await popover(page).locator('label', { hasText: P.hide }).locator('input').uncheck();
     await expect(blk.locator(`.ch > .chc[data-col="${P.key}"]`)).toHaveCount(0);
     expect(await labels(blk)).toEqual(P.all.filter((l) => l !== P.hide));
     await expect(popover(page)).toBeVisible();
     await expect(popover(page).locator('label', { hasText: P.hide }).locator('input')).toBeFocused();
-    const after = await geometry(blk);
+    const after = await stable(() => geometry(blk));
     expect(after.tracks).toBe(base.tracks - 1);
     await expect(blk.locator('.pn-cr:visible')).toHaveCount(handles - 1); await expect(blk.locator(`.pn-cr[data-col="${P.key}"]`)).toBeHidden();
     expect(after.head).toEqual(base.head); expect(after.btn![1]).toBe(base.btn![1]); // the badge overhangs the corner inside the fixed 24px slot: nothing moves
@@ -72,14 +91,14 @@ for (const P of PANELS) {
     expect(dot.mark).toBe('none');
     await expect(blk.locator(`li.jr ${P.cell}`).first()).toBeHidden();
     // the header labels still sit over their cells
-    expect((await over(blk, P.id === 'jobs' ? JOB : PIPE)).every((d) => d === 0)).toBe(true);
+    await expect.poll(async () => { const ds = await over(blk, P.id === 'jobs' ? JOB : PIPE); return ds !== null && ds.every((d) => d === 0); }, { message: 'the header labels still sit over their cells' }).toBe(true);
     expect(await store(page, hiddenKey(s.ws, P.id))).toBe(JSON.stringify([P.key]));
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'false');
     // the badge counts two, then one again; the button never moves
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').uncheck();
     // the badge counts only hidden columns some row fills: an empty hidden column (the pipeline's Time) does not count
     await expect(blk.locator('.cb-slot b')).toHaveText(P.id === 'jobs' ? '2' : '1');
-    expect((await geometry(blk)).btn![1]).toBe(base.btn![1]);
+    expect((await stable(() => geometry(blk))).btn![1]).toBe(base.btn![1]);
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').check();
     await expect(blk.locator('.cb-slot b')).toHaveText('1');
     // reload: still hidden, the popover reads it
@@ -93,27 +112,28 @@ for (const P of PANELS) {
     await popover(page).locator('.rs').click();
     await expect(blk.locator('.ch > .chc').first()).toHaveText(P.all[0]);
     expect(await labels(blk)).toEqual(P.all);
-    expect(await geometry(blk)).toEqual(base);
+    expect(await stable(() => geometry(blk))).toEqual(base);
     for (const k of [hiddenKey(s.ws, P.id), `jarvis.colorder.${s.ws}.${P.id}`, `jarvis.cols.${s.ws}.${P.id}`]) expect(await store(page, k)).toBeNull();
     await expect(blk.locator('.ch .cb-slot b')).toBeHidden();
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'true');
   });
 }
 
-// how far a spanning line (the reason of an escalated item, the error of a job) is from the left and right edge of its row
-const spans = (blk: ReturnType<typeof block>, row: string, line: string) => blk.evaluate((el, [r, q]) => { const li = el.querySelector(r)!, a = li.getBoundingClientRect(), n = li.querySelector(q)!.getBoundingClientRect(); return { left: Math.round(n.left - a.left), right: Math.round(a.right - n.right) }; }, [row, line]);
+// how far a spanning line (the reason of an escalated item, the error of a job) is from the left and right edge of its row; null mid-rebuild
+const spans = (blk: ReturnType<typeof block>, row: string, line: string) => blk.evaluate((el, [r, q]) => { const li = el.querySelector(r), n = li?.querySelector(q); if (!li || !n) return null; const a = li.getBoundingClientRect(), b = n.getBoundingClientRect(); return { left: Math.round(b.left - a.left), right: Math.round(a.right - b.right) }; }, [row, line]);
 
 for (const P of PANELS) {
-  test(`${P.name}: stored hidden columns are read gracefully; a hidden first, last or Title-adjacent column leaves no empty track and the labels stay over their cells; a hidden Detail never paints over the row; the essential column never hides`, async ({ page }) => {
+  test(`${P.name}: stored hidden columns are read gracefully; a hidden first, last or Title-adjacent column leaves no empty track and the labels stay over their cells; a hidden Detail never paints over the row; the Jobs essential column never hides`, async ({ page }) => {
     const s = await setup(page), blk = P.block(page), cells = P.id === 'jobs' ? JOB : PIPE;
-    const essKey = P.id === 'jobs' ? 'name' : 'ticket', total = (await geometry(blk)).tracks;
+    const essKey = P.id === 'jobs' ? 'name' : 'cb', total = (await stable(() => geometry(blk))).tracks; // the pipeline has no essential column: the pinned cb is the name junk storage cannot hide
     const check = async (raw: string, shown: string[], tracks: number) => {
       await setHidden(page, s.ws, P.id, raw); await s.reload();
       await expect.poll(() => labels(blk)).toEqual(shown);
-      const g = await geometry(blk);
-      expect(g.tracks, raw).toBe(tracks);
-      expect((await over(blk, cells)).every((d) => d === 0), raw).toBe(true);
-      return g;
+      // geometry and over poll: the re-render after the reload replaces the rows, and a read can land mid-rebuild
+      let g: Awaited<ReturnType<typeof geometry>> = null;
+      await expect.poll(async () => { g = await geometry(blk); return g?.tracks === tracks; }, { message: `the tracks stay ${tracks}: ${raw}` }).toBe(true);
+      await expect.poll(async () => { const ds = await over(blk, cells); return ds !== null && ds.every((d) => d === 0); }, { message: `the labels stay over their cells: ${raw}` }).toBe(true);
+      return g!;
     };
     // junk, wrong types, unknown names: nothing hidden; the essential and pinned names are dropped
     for (const junk of ['{"a":1}', '"str"', '[1,', '7', 'null', '[null, 5, "bogus"]', `["${essKey}", "x"]`]) await check(junk, P.all, total);
@@ -127,18 +147,19 @@ for (const P of PANELS) {
     await check(`["${P.key}"]`, P.all.filter((l) => l !== P.hide), total - 1);
     // the in-cell line: the reason of an escalated item, the error of a job
     if (P.id !== 'jobs') {
-      const one = await blk.evaluate((el) => { const li = el.querySelector('li.pi[data-item="t2"]')!, pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
-      expect(Math.abs(one[3] - one[1])).toBeLessThanOrEqual(1); expect(one[2]).toBeGreaterThan(one[0]); // the reason rides the Title cell's one line, after the title text, never a wrapped second line
+      let one: number[] | null = null;
+      await expect.poll(async () => { one = await blk.evaluate((el) => { const li = el.querySelector('li.pi[data-item="t2"]'), pt = li?.querySelector('.pt'), why = li?.querySelector('.pwhy'); if (!pt || !why) return null; const p = pt.getBoundingClientRect(), w = why.getBoundingClientRect(); return [p.left, p.top, w.left, w.top]; }); return one !== null; }, { message: 'the reason line reads' }).toBe(true);
+      expect(Math.abs(one![3] - one![1])).toBeLessThanOrEqual(1); expect(one![2]).toBeGreaterThan(one![0]); // the reason rides the Title cell's one line, after the title text, never a wrapped second line
     } else {
-      expect((await spans(blk, 'li.jr', '.err')).left).toBeGreaterThan(150); // beside the detail column
+      await expect.poll(async () => { const s = await spans(blk, 'li.jr', '.err'); return s !== null && s.left > 150; }, { message: 'the error spans beside the detail column' }).toBe(true); // beside the detail column
       await check('["det"]', P.all.filter((l) => l !== 'Detail'), total - 1); // the Job column is flexible: no filler track, the freed room goes into it
       // detail hidden: the whole extras box (error, chip, stale note) hides with the column, nothing spans the row over the other cells
       const jx = await blk.evaluate((el) => { const jx = el.querySelector('li.jr .jx') as HTMLElement | null; return jx ? { w: jx.offsetWidth, o: !!jx.offsetParent } : null; });
       expect(jx).toEqual({ w: 0, o: false });
     }
-    // every column that can hide, hidden: the essential column (and the cross) stays
-    const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['status', 'retry', 'prog', 'who', 'title', 'dur'];
-    await check(JSON.stringify(all), [P.essential], P.id === 'jobs' ? 3 : 4);
+    // every column that can hide, hidden: the Jobs essential column (and the cross) stays, the pipeline keeps only its pinned tracks
+    const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['ticket', 'status', 'retry', 'prog', 'who', 'title', 'dur'];
+    await check(JSON.stringify(all), P.essential ? [P.essential] : [], 3);
   });
 }
 
@@ -152,10 +173,10 @@ for (const P of PANELS) {
     await btn.focus(); await page.keyboard.press('Enter');
     await expect(pop).toBeVisible();
     await expect(boxes.first()).toBeFocused();
-    // ArrowDown steps over the disabled box, wraps through Reset; Space toggles
+    // ArrowDown steps over the disabled box (Jobs), wraps through Reset; Space toggles
     await page.keyboard.press('ArrowDown'); await expect(boxes.nth(1)).toBeFocused();
     await page.keyboard.press('Space'); await expect(boxes.nth(1)).not.toBeChecked();
-    await (P.id === 'jobs' ? expect(blk.locator('.cb-slot b')).toHaveText('1') : expect(blk.locator('.cb-slot b')).toBeHidden()); // an empty hidden column gives no badge
+    await expect(blk.locator('.cb-slot b')).toHaveText('1'); // a hidden column some row fills: the badge counts it (Jobs: Id; Pipelines: Step, now that no box is disabled and Space lands there)
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await expect(pop.locator('.rs')).toBeFocused();
     await page.keyboard.press('ArrowDown'); await expect(boxes.first()).toBeFocused();
     // Reset by keyboard
@@ -236,7 +257,7 @@ for (const P of PANELS) {
     // the cell is its own 220px, the 13px of row padding are in the track, not in the cell
     const w = await blk.locator(`li.jr ${cell}, li.pi ${cell}`).first().evaluate((e) => { const b = e.getBoundingClientRect(), r = e.closest('li')!.getBoundingClientRect(); return { w: Math.round(b.width), x: Math.round(b.left - r.left) }; });
     expect(w).toEqual({ w: 220, x: 13 });
-    expect((await over(blk, P.id === 'jobs' ? JOB : PIPE)).every((d) => d === 0)).toBe(true);
+    await expect.poll(async () => { const ds = await over(blk, P.id === 'jobs' ? JOB : PIPE); return ds !== null && ds.every((d) => d === 0); }, { message: 'the labels sit over their cells' }).toBe(true);
   });
 }
 

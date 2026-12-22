@@ -23,7 +23,11 @@
 .jr.st-failed::before {
   box-shadow: 0 0 6px var(--e);
 }
-.jr.st-queued,
+/* a row waiting its turn in a line or queue is neutral: amber is the needs-you color alone, so a
+   waiting row never reads as one more thing that needs a decision */
+.jr.st-queued {
+  --e: var(--gray);
+}
 .jr.st-waiting,
 .ci.st-open,
 .ci.st-parked {
