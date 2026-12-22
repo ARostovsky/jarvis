@@ -249,6 +249,16 @@
   padding: 0 7px;
   color: var(--label);
 }
+/* the AUTO tag inside the stepper label: cyan while autoscale owns the pool; it sits in the fixed-height box, so it never grows the head row. shortcut: below the 439px wrapped head the tag can force a wrap line, revisit if wrapped heads ever show autoscale */
+.pn-auto {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-left: var(--rule);
+  background: var(--cyan-a10);
+  color: var(--cyan);
+  font-size: var(--fs-min);
+}
 #panels .pn-step-b {
   width: calc(var(--ctl-min) - 2px); /* square inside the 1px frame of the box */
   padding: 0;

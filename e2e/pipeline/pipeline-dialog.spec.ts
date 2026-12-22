@@ -435,7 +435,7 @@ test('the pool line, the Auto toggle and the limits text; a plain spec has no au
   const name = uniq('pauto'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
-  const auto = SPEC('auto', '\npool_autoscale: {metrics: [load], every: 60, min: 1, max: 3}');
+  const auto = SPEC('auto', '\npool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}');
   expect(await call('pipeline_start', { spec: specFile('auto', auto) })).toContain('started auto');
   await page.setViewportSize({ width: 1400, height: 900 });
   const d = dlg(page);

@@ -214,7 +214,7 @@ test('pool autoscale: the panel data says who owns the pool, a manual set suspen
   const name = uniq('pipectl'), ws = await createWs(page, name);
   await open(page, name);
   const call = caller(page, ws);
-  const AUTO = SPEC(1, '\npool_autoscale: {metrics: [load], every: 60, min: 1, max: 3}');
+  const AUTO = SPEC(1, '\npool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}');
   expect(await call('pipeline_start', { spec: specFile('ctl', AUTO) })).toContain('started ctl');
   expect(await data(page, ws)).toMatchObject({ pool: 1, autoscale: 'active' });
   expect((await act(page, ws, 'pool', { value: 2 })).status()).toBe(200);
@@ -230,6 +230,35 @@ test('pool autoscale: the panel data says who owns the pool, a manual set suspen
   expect(await call('pipeline_start', { spec: specFile('manual', MANUAL) })).toContain('started manual');
   expect(await (async () => (await panelsOf(page, ws)).find((p) => p.panelId === 'pipeline:manual')?.data)()).not.toHaveProperty('autoscale');
   expect((await post(page, '/api/pipelines/manual/pool', { ws, auto: true })).status()).toBe(409);
+  await call('pipeline_stop', { pid: 'manual' });
+});
+
+test('the AUTO tag: cyan on the head while autoscale owns the pool, gone while a value is pending or suspended or the spec has no autoscale section, and it grows no head row', async ({ page }) => {
+  const name = uniq('pipectl'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const AUTO = SPEC(1, '\npool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}');
+  expect(await call('pipeline_start', { spec: specFile('ctl', AUTO) })).toContain('started ctl');
+  const b = block(page, 'ctl'), tag = b.locator('.pn-auto');
+  await expect(tag).toHaveText('AUTO', { timeout: 15_000 });
+  await expect(tag).toHaveAttribute('title', 'Autoscale owns the pool');
+  expect(await tag.evaluate((e) => getComputedStyle(e).color)).toBe('rgb(79, 216, 255)'); // --cyan
+  const headH = async () => (await b.locator('.pn-h').boundingBox())!.height;
+  const withTag = await headH();
+  // a pending stepper value hides the tag at once, before the server has suspended anything
+  await b.getByRole('button', { name: 'Pool: increase' }).click();
+  await expect(b.locator('.pn-step-n')).toHaveClass(/pend/);
+  await expect(tag).toHaveCount(0);
+  await expect.poll(async () => (await data(page, ws)).autoscale).toBe('suspended');
+  await expect(b.locator('.pn-step')).toHaveClass(/manual/); // amber until Auto hands the pool back
+  await expect(tag).toHaveCount(0);
+  expect(await headH()).toBe(withTag); // the tag never grows the head row
+  expect((await act(page, ws, 'pool', { auto: true })).status()).toBe(200);
+  await expect(tag).toHaveText('AUTO'); // handed back: the tag returns
+  await call('pipeline_stop', { pid: 'ctl' });
+  expect(await call('pipeline_start', { spec: specFile('manual', SPEC(2).replace('pipeline: ctl', 'pipeline: manual')) })).toContain('started manual');
+  const m = block(page, 'manual');
+  await expect(m.locator('.pn-auto')).toHaveCount(0, { timeout: 15_000 }); // no autoscale section: today's look
   await call('pipeline_stop', { pid: 'manual' });
 });
 

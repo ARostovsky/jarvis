@@ -226,7 +226,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["metrics"],
-      "description": "Scales the pool from the verdicts of metric collectors of this workspace. Worst verdict wins: ok grows the pool by 1 per interval, warn holds, bad drops it to min at once. A manual stepper change suspends autoscale; the panel can hand control back to auto.",
+      "description": "Scales the pool from metric collectors of this workspace. Every entry is { name, actionRow }: the named row decides with its value grow (raises the pool by 1 per interval, up to max), hold (keeps it) or shrink (drops it to min at once), and the collector's verdict is never read. A named row the collector does not print pauses the pipeline on the tick that first finds it; a value other than the three words holds the pool with the reason under the status. Every tick that does not grow leaves one server.log line; every grow posts one chat line with the move, and the first of each hold or shrink episode writes its pool event with the reason and one chat line. A manual stepper change suspends autoscale; the panel can hand control back to auto.",
       "x-allowed": "an object with metrics, every, min, max",
       "properties": {
         "metrics": {
@@ -234,9 +234,17 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 10,
-          "items": { "type": "string", "minLength": 1, "maxLength": 40 },
-          "description": "Metric collector names whose verdicts drive the scaling.",
-          "x-allowed": "up to 10 approved metric collector names"
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "actionRow"],
+            "properties": {
+              "name": { "title": "collector name", "type": "string", "minLength": 1, "maxLength": 40, "description": "Metric collector name.", "x-allowed": "an approved metric collector name" },
+              "actionRow": { "title": "action row", "type": "string", "minLength": 1, "maxLength": 120, "description": "The row (by its id or label) whose grow, hold or shrink value drives the scaling.", "x-allowed": "the id or label of a row the collector prints" }
+            }
+          },
+          "description": "The metric collectors whose named grow, hold or shrink rows drive the scaling.",
+          "x-allowed": "up to 10 approved metric collectors, each with the row that says grow, hold or shrink"
         },
         "every": {
           "title": "interval",

@@ -40,7 +40,9 @@ export function poolStepper(d, lock, redraw, { label = true } = {}) {
     return b;
   };
   const manual = !!d.autoscale && (d.autoscale === 'suspended' || pending.has(d.pid));
-  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size')] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
+  // The AUTO tag of the panel head: cyan while autoscale owns the pool, gone once a manual value suspends it (the dialog writes its own pool line, so label false drops it too)
+  const autoTag = label && d.autoscale === 'active' && !pending.has(d.pid) ? Object.assign(h('span', 'pn-auto', 'AUTO'), { title: 'Autoscale owns the pool' }) : null;
+  const n = h('output', `pn-step-n${pending.has(d.pid) ? ' pend' : ''}`, String(shown)), box = h('span', `pn-step${manual ? ' manual' : ''}`, ...(label ? [h('span', 'pn-step-l', 'Pool size'), ...(autoTag ? [autoTag] : [])] : []), step('\u2212', 'Pool: decrease', -1, 1, 'At the minimum (1)'), n, step('+', 'Pool: increase', 1, d.poolMax, `At the maximum (${d.poolMax})`));
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Pool size');
   if (d.inFlight > d.pool) box.title = `${d.inFlight} running now, draining to ${d.pool}`;
   else if (d.autoscale) box.title = manual ? 'A manual value suspended autoscale: Auto hands the pool back' : 'Autoscale owns the pool';
