@@ -1,10 +1,11 @@
-// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every grow posts one chat line, and a hold or shrink episode adds one event and one chat line on its first tick).
+// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a shrink tick lowers the pool by onShrink and a grow tick raises it by onGrow, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every scale event posts one chat line, and a hold episode adds one event and one chat line on its first tick).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, autoscaleStep, metricEntryName, panelViews, parse, reduce, renderStatus, PipelineSpecError, type MetricVerdict, type PipelineEvent, type Spec } from '../../src/pipeline/pipeline.ts';
+import { effectiveAutoscale, type EffectiveAutoscale } from '../../src/pipeline/pipeline-overrides.ts';
 import { createPipelines, type PipelineDeps } from '../../src/pipeline/pipeline-wiring.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
@@ -20,6 +21,8 @@ test('parse: pool_autoscale defaults, bounds, actionRow entries and refusals', a
   assert.deepEqual(s.pool_autoscale, { metrics: [{ name: 'load', actionRow: 'load verdict' }, { name: 'queue', actionRow: 'queue verdict' }], every: 300, min: 1, max: 50 }, 'defaults: every 300, min 1, max limits.maxPool; every entry names its actionRow');
   const withRow = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: glm, actionRow: action}], every: 3600, min: 2, max: 3}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
   assert.deepEqual(withRow.pool_autoscale, { metrics: [{ name: 'glm', actionRow: 'action' }], every: 3600, min: 2, max: 3 }, 'a metrics entry names the collector and the row by the row id or label');
+  const withDeltas = parse(spec('source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 2\npool_autoscale: {metrics: [{name: glm, actionRow: action}], on_shrink: 2, on_grow: 3}')) as Spec & { pool_autoscale: NonNullable<Spec['pool_autoscale']> };
+  assert.deepEqual(withDeltas.pool_autoscale, { metrics: [{ name: 'glm', actionRow: 'action' }], every: 300, min: 1, max: 50, on_shrink: 2, on_grow: 3 }, 'on_shrink and on_grow are optional spec fields, the defaults the workspace override layer beats');
   const sec = (body: string) => spec(`source: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\npool_autoscale: ${body}`);
   assert.match(errs(sec('{}')), /pool_autoscale\.metrics: Invalid input: expected array, received undefined/);
   assert.match(errs(sec('{metrics: []}')), /pool_autoscale\.metrics: Too small/);
@@ -32,6 +35,8 @@ test('parse: pool_autoscale defaults, bounds, actionRow entries and refusals', a
   assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], min: 0}')), /pool_autoscale\.min: /);
   assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], min: 5, max: 3}')), /pool_autoscale\.min: min 5 is above max 3/);
   assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], bogus: 1}')), /pool_autoscale: Unrecognized key: "bogus"/);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], on_shrink: -1}')), /pool_autoscale\.on_shrink: /);
+  assert.match(errs(sec('{metrics: [{name: m, actionRow: a}], on_grow: 1.5}')), /pool_autoscale\.on_grow: /);
   assert.match(errs(sec('{metrics: [{name: glm}]}')), /pool_autoscale\.metrics/);
   assert.match(errs(sec('{metrics: [{name: glm, actionRow: ""}]}')), /pool_autoscale\.metrics/);
   assert.match(errs(sec('{metrics: [{name: glm, actionRow: action, bogus: 1}]}')), /pool_autoscale\.metrics/);
@@ -80,15 +85,15 @@ test('the dependents join: catalog specs and running pipelines, object entries a
   await p.stop('legacy');
 });
 
-const A: NonNullable<Spec['pool_autoscale']> = { metrics: [{ name: 'm', actionRow: 'action' }, { name: 'n', actionRow: 'action' }], every: 300, min: 2, max: 4 };
+const A: EffectiveAutoscale = { metrics: [{ name: 'm', actionRow: 'action' }, { name: 'n', actionRow: 'action' }], every: 300, min: 2, max: 4, onShrink: 1, onGrow: 1 };
 const says = (value: unknown, name = 'm', verdict: MetricVerdict = 'ok') => ({ name, verdict, rows: [{ id: 'action', label: 'Script action', value }] });
 
-test('autoscaleStep: the actionRow value decides: grow raises, hold keeps with the reason, shrink drops, worst wins', async () => {
-  assert.deepEqual(autoscaleStep(2, A, [says('grow'), says('grow', 'n')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'grow raises by 1');
+test('autoscaleStep: the actionRow value decides: grow raises, hold keeps with the reason, shrink lowers by onShrink, worst wins', async () => {
+  assert.deepEqual(autoscaleStep(2, A, [says('grow'), says('grow', 'n')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'grow raises by onGrow');
   assert.deepEqual(autoscaleStep(4, A, [says('grow')]), { missing: [], rowMiss: [], rowBad: [] }, 'at max: keep, and no reason: not an episode');
   assert.deepEqual(autoscaleStep(3, A, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says hold' }, 'hold keeps the pool and names the row');
-  assert.deepEqual(autoscaleStep(4, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector m row "action" says shrink' }, 'shrink drops to min at once');
-  assert.deepEqual(autoscaleStep(2, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector m row "action" says shrink' }, 'shrink at min keeps it, with the reason');
+  assert.deepEqual(autoscaleStep(4, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink lowers the pool by onShrink');
+  assert.deepEqual(autoscaleStep(2, A, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says shrink' }, 'shrink at min keeps it, with the reason');
   assert.deepEqual(autoscaleStep(3, A, [says('hold'), says('grow', 'n')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says hold' }, 'a hold holds over a grow elsewhere');
   assert.deepEqual(autoscaleStep(3, A, [says('grow'), says('shrink', 'n')]), { missing: [], rowMiss: [], rowBad: [], pool: 2, reason: 'collector n row "action" says shrink' }, 'a shrink wins over a grow elsewhere');
   assert.deepEqual(autoscaleStep(3, A, [says('maybe')]), { missing: [], rowMiss: [], rowBad: ['collector m row "action" holds "maybe", not grow, hold or shrink'], reason: 'collector m row "action" holds "maybe", not grow, hold or shrink' }, 'a foreign value holds with the reason');
@@ -112,14 +117,25 @@ test('autoscaleStep: a missing actionRow row fails the tick, a value outside gro
 });
 
 test('autoscaleStep: every decision clamps into [min, max]: below min rises at once, above max falls at once', async () => {
-  const a: NonNullable<Spec['pool_autoscale']> = { metrics: [{ name: 'm', actionRow: 'action' }], every: 300, min: 3, max: 5 };
-  assert.deepEqual(autoscaleStep(1, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'below min: the first grow rises to min at once, not by 1');
+  const a: EffectiveAutoscale = { metrics: [{ name: 'm', actionRow: 'action' }], every: 300, min: 3, max: 5, onShrink: 1, onGrow: 1 };
+  assert.deepEqual(autoscaleStep(1, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 3 }, 'below min: the first grow rises to min at once, not by onGrow');
   assert.deepEqual(autoscaleStep(10, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 5 }, 'above max: the first grow falls to max at once');
   assert.deepEqual(autoscaleStep(1, a, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says hold' }, 'hold keeps the verdict, the bound still lifts, and the reason survives the rise');
   assert.deepEqual(autoscaleStep(10, a, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], pool: 5, reason: 'collector m row "action" says hold' }, 'hold keeps the verdict, the bound still drops');
   assert.deepEqual(autoscaleStep(1, a, [{ name: 'm' }]), { missing: ['m'], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m is missing or stale' }, 'a missing collector holds like warn, the bound still applies');
-  assert.deepEqual(autoscaleStep(10, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink above max drops to min');
+  assert.deepEqual(autoscaleStep(10, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 5, reason: 'collector m row "action" says shrink' }, 'shrink above max: the step clamps at max, it never falls past it to min');
   assert.deepEqual(autoscaleStep(2, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink below min rises to min');
+});
+
+test('autoscaleStep: -N on shrink, +P on grow: the deltas decide, N=0 is a hold with the shrink reason, P=0 keeps the pool', async () => {
+  const a: EffectiveAutoscale = { ...A, min: 1, max: 8, onShrink: 2, onGrow: 3 };
+  assert.deepEqual(autoscaleStep(5, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], pool: 3, reason: 'collector m row "action" says shrink' }, 'shrink with N=2 on pool 5 yields 3, not min');
+  assert.deepEqual(autoscaleStep(1, a, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says shrink' }, 'shrink at the min keeps it, a hold with the shrink reason');
+  assert.deepEqual(autoscaleStep(6, a, [says('grow')]), { missing: [], rowMiss: [], rowBad: [], pool: 8 }, 'grow with P=3 caps at max');
+  assert.deepEqual(autoscaleStep(2, a, [says('hold')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says hold' }, 'hold never moves the pool');
+  assert.deepEqual(autoscaleStep(5, { ...a, onShrink: 0 }, [says('shrink')]), { missing: [], rowMiss: [], rowBad: [], reason: 'collector m row "action" says shrink' }, 'N=0: a hold with the shrink reason, the same event shape as a hold');
+  assert.deepEqual(autoscaleStep(5, { ...a, onGrow: 0 }, [says('grow')]), { missing: [], rowMiss: [], rowBad: [] }, 'P=0 with every row grow: the pool stays, and no reason');
+  assert.deepEqual(effectiveAutoscale({ metrics: [{ name: 'm', actionRow: 'action' }], every: 300, min: 1, max: 8 }), { metrics: [{ name: 'm', actionRow: 'action' }], every: 300, min: 1, max: 8, onShrink: 1, onGrow: 1 }, 'the spec fields are the defaults: onShrink and onGrow are 1 without them');
 });
 
 test('the autoscale flag: active from start, a manual set suspends, an auto event keeps it active, pipeline_autoscale resumes, a reload keeps or drops it', async () => {
@@ -205,7 +221,8 @@ const actionRow = (value: unknown, verdict: MetricVerdict = 'ok') => ({ verdict,
 
 function setup(text = AUTO_SPEC, readings: Record<string, Reading | undefined> = { load: actionRow('grow'), queue: actionRow('grow') }, extra: Partial<PipelineDeps> = {}) {
   const log: PipelineEvent[] = [], spawned: string[] = [], notices: string[] = [], clock = fakeClock();
-  const file = join(mkdtempSync(join(tmpdir(), 'jarvis-auto-')), 'demo.yaml');
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis-auto-'));
+  const file = join(dir, 'demo.yaml');
   writeFileSync(file, text);
   let n = 0;
   const p = createPipelines({
@@ -214,13 +231,13 @@ function setup(text = AUTO_SPEC, readings: Record<string, Reading | undefined> =
     stop: async () => {},
     costOf: () => 0,
     reportsDir: (pid) => `/reports/${pid}`,
-    data: () => '/r',
+    data: () => dir,
     notice: (t) => notices.push(t),
     collectorReading: (name) => readings[name],
     ...clock,
     ...extra,
   });
-  return { p, log, spawned, notices, clock, file, setReadings: (v: Record<string, Reading | undefined>) => Object.assign(readings, v) };
+  return { p, log, spawned, notices, clock, file, dir, setReadings: (v: Record<string, Reading | undefined>) => Object.assign(readings, v) };
 }
 const poolEvents = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_pool');
 const autos = (log: PipelineEvent[]) => poolEvents(log).filter((e) => (e as { source?: string }).source === 'auto');
@@ -252,13 +269,25 @@ test('wiring: grow raises the pool by 1 per interval up to max, the grown pool s
   assert.equal(p.views()[0].data.autoscale, 'active');
 });
 
-test('wiring: shrink drops the pool to min at once with a reason event and one chat line, hold keeps it with the reason under the status, a missing collector holds', async () => {
+test('wiring: a tick-every edit in the manage route reschedules the next tick of a running pipeline', async () => {
+  const { p, log, clock, file } = setup();
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [2], 'the first tick fires on the spec every of 60');
+  await p.manage('demo', { every: 120 }); // the UI edit: the timer reads the effective tick-every at every scheduling
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [2], 'the old 60s schedule is gone');
+  await clock.advance(60_000);
+  assert.deepEqual(pools(log), [2, 3], 'the tick fires on the new 120s interval, no restart');
+});
+
+test('wiring: shrink lowers the pool by onShrink with a reason event and one chat line per episode, hold keeps it with the reason under the status, a missing collector holds', async () => {
   const { p, log, notices, clock, file, setReadings } = setup();
   await p.start({ spec: file });
   await clock.advance(60_000);
   setReadings({ load: actionRow('shrink', 'bad'), queue: actionRow('grow') });
   await clock.advance(60_000);
-  assert.deepEqual(pools(log), [2, 1], 'the worst row drops the pool to min');
+  assert.deepEqual(pools(log), [2, 1], 'the worst row lowers the pool by the default onShrink of 1');
   assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'collector load row "action" says shrink', 'the drop event carries the reason');
   assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink'), 'the shrink posts one chat line with the reason');
   setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });

@@ -178,6 +178,7 @@
    metric-collectors.css now) picks up the list grid or its padding */
 :is(#runners, #wsSetup) .runs-head,
 :is(#runners, #wsSetup) .runs-row {
+  margin: 0; /* the bare dialog button base adds a 6px right margin to the row button: its hover fill would stop short of the row's right edge */
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px minmax(120px, auto) 14px;
   gap: 8px;
@@ -248,6 +249,7 @@
 .log-back {
   border: 0;
   background: none;
+  margin: 0; /* the bare dialog button base adds a 6px right margin on top of the row's own gap */
   padding: 0;
   font: 600 14px var(--font-ui);
   color: var(--cyan);

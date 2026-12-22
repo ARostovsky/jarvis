@@ -21,6 +21,11 @@ A pipeline passes items through steps without the user. The server spawns each s
 3. A line that starts with `warning:` in the result means another workspace with the same notes folder already works on a pipeline of that name. Tell the user in one sentence and go on.
 4. Never start a pipeline the user did not ask for.
 
+## Pool
+
+1. `pipeline_pool {pid, pool: N}` sets the pool size, the same manual move as the UI stepper: it suspends the autoscale of a spec with a `pool_autoscale` section until `pipeline_pool {pid, auto: true}` hands the pool back.
+2. The autoscale fields of the same tool (`every` or `tickEvery`, `min`, `max`, `onShrink`, `onGrow`) write the workspace override entry of the spec, exactly as the dialog's manage route: the spec file is never touched. `revert: true` clears the entry and the spec values apply again. Call the tool for these only when the user asks for a pool or autoscale change.
+
 ## Route
 
 1. A report that ends with a `[pipeline <id>]` line is work. In the same turn, call `pipeline_advance` with the pipeline id, the item and the verdict you read from the report. Pass `report`, `ref` and `signature` only when the agent wrote them as `REPORT:`, `REF:` and `SIGNATURE:` lines, and pass `agent` as the line says.

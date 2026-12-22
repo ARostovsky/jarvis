@@ -78,7 +78,7 @@ test('resolve done finishes an escalated item of a paused pipeline by hand: no a
   expect(await call('pipeline_advance', { pipeline: 'demo', item: 'i1', resolve: 'done', note: 'already has results' })).toContain('ok: i1 a -> done');
   expect(events(ws).filter((e) => e.type === 'spawned')).toHaveLength(spawned);
   const status = await call('pipeline_status', { pid: 'demo' });
-  expect(status).toMatch(/^demo \[Paused by arbiter\]: done 1 of all, in progress 2, retrying 0, escalated 0/); // the agent tool paused it: the note names who
+  expect(status).toMatch(/^demo \[Paused by arbiter\]: done 1 of all, in progress 1, retrying 0, escalated 0/); // the agent tool paused it: the escalated item held its slot, so i3 waits for the resume
   expect(status).toContain('| i1 | done | 1 | done | by hand: already has results |');
 });
 
@@ -161,7 +161,7 @@ test('a reset mid-pipeline: the new arbiter is seeded with the counts and the pi
   expect((await post(page, '/api/reset', { ws })).ok()).toBe(true);
   const seed = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter' && e.text.includes('[context reset]')).map((e) => e.text as string).at(-1) ?? '';
   await expect.poll(seed).toContain('Pipeline demo (running)');
-  expect(seed()).toContain('0 of all done, 2 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.');
+  expect(seed()).toContain('0 of all done, 1 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.');
   expect(await call('pipeline_status', { pid: 'demo' })).toContain('escalated 1'); // the state is still there for the new session
 });
 

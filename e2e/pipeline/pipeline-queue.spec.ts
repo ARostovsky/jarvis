@@ -30,7 +30,7 @@ const row = (page: Page, pid: string, item: string) => page.locator(`#panels sec
 
 test.afterEach(({ page }) => archivePolling(page));
 
-test('a serial step: one agent, two items in line (amber), and the same agent takes item 2 after item 1', async ({ page }) => {
+test('a serial step: one agent, two items in line (gray bars), and the same agent takes item 2 after item 1', async ({ page }) => {
   const name = uniq('pqa'), ws = await createWs(page, name), pid = 'qa' + name.slice(3, 9);
   const file = join(tmp('pipeq'), 'q.yaml');
   writeFileSync(file, SPEC(pid));

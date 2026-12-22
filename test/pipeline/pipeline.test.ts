@@ -310,8 +310,8 @@ test('resolve answers an escalation: retry resets attempts, step:x jumps, skip e
   assert.equal(p.st.items.i1.state, 'escalated');
   assert.ok(!advance(p.st, { item: 'i1', verdict: 'verified' }, 9).ok);
   assert.ok(!advance(p.st, { item: 'i1', resolve: 'step:zzz' }, 9).ok);
-  const full = advance(p.st, { item: 'i1', resolve: 'retry' }, 9); // i2 and i3 fill the pool of 2
-  assert.ok(!full.ok && /pool is full/.test(full.error));
+  const full = advance(p.st, { item: 'i1', resolve: 'retry' }, 9); // the escalated item holds its own slot: the retry needs no new one
+  assert.ok(full.ok, JSON.stringify(full));
   p.move({ item: 'i2', verdict: 'verified' }); // i2 done: a slot is free
   assert.ok(p.move({ item: 'i1', resolve: 'retry' }).ok);
   assert.deepEqual([p.st.items.i1.state, p.st.items.i1.attempts], ['in_flight', { a: 1 }]);
@@ -493,13 +493,13 @@ test('same_failure: one item repeating a signature does not count, and the pause
 test('open_escalations: no new items while the cap of open escalations is reached', () => {
   const p = drive(sigSpec('escalate: {open_escalations: 2}').replace('pool: 5', 'pool: 3'));
   p.move({ item: 't-1', verdict: 'failed' });
-  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 3, 4], 'one escalation: the slot refilled');
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 2, 3], 'one escalation: it holds its slot');
   p.move({ item: 't-2', verdict: 'failed' });
-  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [2, 2, 4], 'cap reached: no refill');
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [2, 1, 3], 'cap reached: no refill');
   p.move({ item: 't-3', verdict: 'verified' }); p.move({ item: 't-3', verdict: 'verified' }); // t-3 done, a slot frees
-  assert.deepEqual([p.st.counts.inFlight, p.st.counts.n], [1, 4]);
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.n], [0, 3]);
   p.move({ item: 't-1', resolve: 'retry' });
-  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 3, 5], 'resolved: new items again');
+  assert.deepEqual([p.st.counts.escalated, p.st.counts.inFlight, p.st.counts.n], [1, 2, 4], 'resolved: new items again');
 });
 
 test('budget: notice at 80%, pause and escalate at 100%, nothing without a limit', () => {
@@ -563,15 +563,15 @@ test('budget: unpriced step models cost $0 and never trip the budget', () => {
   assert.equal(p.st.status, 'running');
 });
 
-test('a resolve cannot push done + in progress past the goal: no goal stop with an agent still running', () => {
+test('an escalated retry never pushes done + in progress past the goal: no goal stop with an agent still running', () => {
   const p = drive(sigSpec().replace('done: 50', 'done: 2').replace('pool: 5', 'pool: 2'));
-  p.move({ item: 't-1', verdict: 'failed' }); // t-1 escalates, t-3 takes the slot
-  p.move({ item: 't-2', verdict: 'verified' }); p.move({ item: 't-2', verdict: 'verified' }); // done 1, t-3 in progress
-  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.counts.escalated], [1, 1, 1]);
+  p.move({ item: 't-1', verdict: 'failed' }); // t-1 escalates and holds its slot: the goal counts it, so t-3 stays out
+  p.move({ item: 't-2', verdict: 'verified' }); p.move({ item: 't-2', verdict: 'verified' }); // done 1, nothing in progress
+  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.counts.escalated], [1, 0, 1]);
   const r = advance(p.st, { item: 't-1', resolve: 'retry' }, 9);
-  assert.ok(!r.ok && /goal of 2 is covered/.test(r.error));
-  assert.ok(advance(p.st, { item: 't-1', resolve: 'skip' }, 9).ok, 'skip is always allowed');
-  p.move({ item: 't-3', verdict: 'verified' }); p.move({ item: 't-3', verdict: 'verified' });
+  assert.ok(r.ok, 'the retry reuses the held slot: it pushes nothing past the goal');
+  p.move({ item: 't-1', resolve: 'retry' }); // t-1 runs again
+  p.move({ item: 't-1', verdict: 'verified' }); p.move({ item: 't-1', verdict: 'verified' }); // t-1 done: the goal is reached with nothing in progress
   assert.deepEqual([p.st.status, p.st.counts.done, p.st.counts.inFlight], ['done', 2, 0]);
 });
 
@@ -648,7 +648,8 @@ test('a duplicate item id is refused', () => {
   assert.ok(!dup.ok && /already exists/.test(dup.error));
   assert.ok(!addItem(p.st, { id: '', title: 'x' }, 5).ok);
   assert.ok(!addItem(p.st, { id: 'x', title: 'x' }, 5).ok, 'pool 3 is full with i1 to i3');
-  p.move({ item: 'i1', verdict: 'failed' }); // i1 escalates and frees a slot
+  p.move({ item: 'i1', verdict: 'failed' }); // i1 escalates and holds its slot
+  p.move({ item: 'i1', resolve: 'skip' }); // skip releases it again
   const fresh = addItem(p.st, { id: 'new', title: 'New thing' }, 5);
   assert.ok(fresh.ok);
   // a replayed duplicate event changes nothing
@@ -738,6 +739,7 @@ test('reduce(emitted events) equals the live state across duplicate list entries
   const second = p.move({ item: 'i2', verdict: 'failed', signature: 'boom' }); // the second item with it: advance computes the pause from its next state
   assert.ok(second.ok && second.events.some((e) => e.type === 'pipeline_stopped' && /Paused after 2 items failed the same way/.test(e.note ?? '')));
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 1 }]);
+  p.move({ item: 'i1', resolve: 'skip' }); // releases its held slot: i3 starts
   assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2', 'i3']);
   const spend = p.move({ item: 'i3', verdict: 'verified', costUsd: 6 }); // crosses the budget
   assert.ok(spend.ok && spend.events.some((e) => e.type === 'pipeline_stopped' && e.reason === 'budget'));
@@ -745,7 +747,6 @@ test('reduce(emitted events) equals the live state across duplicate list entries
   p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'resumed', at: 2 }]);
   p.move({ item: 'i3', verdict: 'verified' });
   assert.deepEqual(Object.keys(p.st.items), ['i1', 'i2', 'i3', 'i4'], 'the repeats were skipped, the last entry added');
-  p.move({ item: 'i1', resolve: 'skip' });
   p.move({ item: 'i2', resolve: 'step:b' });
   p.move({ item: 'i2', verdict: 'verified' });
   p.move({ item: 'i4', verdict: 'verified' }); p.move({ item: 'i4', verdict: 'verified' });
@@ -1070,7 +1071,7 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   p.move({ item: 'P-3', verdict: 'failed' }); // escalated
   p.st.items['P-4'].agent = 'ag-4';
   const [v] = panelViews([p.st]);
-  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, escalateTo: 'arbiter', done: 1, skipped: 0, queued: 0, queueAll: [], queuedNext: [], total: 4, queueIds: [], flow: [{ name: 'a', at: 3 }, { name: 'b', at: 0 }], inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
+  assert.deepEqual(v.data, { pid: 't', status: 'running', pool: 3, poolMax: 50, goal: 5, escalateTo: 'arbiter', done: 1, skipped: 0, queued: 0, queueAll: [], queuedNext: [], total: 4, queueIds: [], flow: [{ name: 'a', at: 3, kind: 'agent', on: [['verified', 'b'], ['failed', 'escalate']], onExhausted: 'escalate', checks: [] }, { name: 'b', at: 0, kind: 'agent', on: [['verified', 'done']], onExhausted: 'escalate', checks: [] }], inFlight: 2, retrying: 1, escalated: 1, items: v.data.items, finished: v.data.finished, finishedCount: 1 });
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
@@ -1127,14 +1128,18 @@ test('addItem whilePaused: starts an item on a paused pipeline when a slot, held
 });
 
 test('resolve done is refused when it would reach the goal while other items are in progress', () => {
-  const p = drive(spec('source: {kind: list, items: [{id: a, title: A}, {id: b, title: B}, {id: c, title: C}]}\ngoal: {done: 2}\npool: 2'));
-  p.move({ item: 'a', verdict: 'failed' }); // a escalated, frees its slot: b and c run
+  const p = drive(spec('source: {kind: list, items: [{id: a, title: A}, {id: b, title: B}]}\ngoal: {done: 2}\npool: 2'));
+  p.move({ item: 'a', verdict: 'failed' }); // a escalated and holds its slot: the goal counts it, so refill starts nothing
   p.move({ item: 'b', verdict: 'verified' }); p.move({ item: 'b', verdict: 'verified' }); // b done
+  assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.items.a.state], [1, 0, 'escalated']);
+  const add = addItem(p.st, { id: 'x', title: 'X' }, 9); // an intake fetch can land past the goal: the goal check of a running add counts only done and in progress
+  assert.ok(add.ok, JSON.stringify(add));
+  p.emit(add.events);
   assert.deepEqual([p.st.counts.done, p.st.counts.inFlight, p.st.items.a.state], [1, 1, 'escalated']);
   const r = p.move({ item: 'a', resolve: 'done', note: 'done by hand' });
-  assert.ok(!r.ok && /would reach the goal of 2 .* while c is still in progress/.test(r.error), JSON.stringify(r));
+  assert.ok(!r.ok && /would reach the goal of 2 .* while x is still in progress/.test(r.error), JSON.stringify(r));
   assert.equal(p.st.status, 'running');
-  p.move({ item: 'c', verdict: 'verified' }); p.move({ item: 'c', verdict: 'verified' }); // c done: the goal is reached
+  p.move({ item: 'x', verdict: 'verified' }); p.move({ item: 'x', verdict: 'verified' }); // x done: the goal is reached
   assert.equal(p.st.status, 'done');
   const q = drive(spec('source: {kind: list, items: [{id: a, title: A}]}\ngoal: {done: 1}\npool: 2'));
   q.move({ item: 'a', verdict: 'failed' });
@@ -1148,8 +1153,8 @@ test('panelCounts: done, skipped, in progress, needs you and queued items of a l
   p.move({ item: 'q2', verdict: 'failed' }); p.move({ item: 'q2', resolve: 'skip' }); // skipped
   p.move({ item: 'q3', verdict: 'failed' }); // needs you
   const [v] = panelViews([p.st]);
-  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 1, queued: 1, queueAll: ['q7'], queuedNext: ['q7'], total: 7 }); // q1 done, q2 skipped, q3 needs you (frees its slot), q4 q5 q6 refilled, q7 waits
-  assert.deepEqual([v.data.done, v.data.skipped, v.data.queued, v.data.total, v.data.inFlight, v.data.escalated, v.data.finishedCount], [1, 1, 1, 7, 3, 1, 2]);
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 1, queued: 2, queueAll: [{ id: 'q6', title: 'Q6' }, { id: 'q7', title: 'Q7' }], queuedNext: ['q6', 'q7'], total: 7 }); // q1 done, q2 skipped, q3 needs you (holds its slot), q4 q5 refilled, q6 q7 wait
+  assert.deepEqual([v.data.done, v.data.skipped, v.data.queued, v.data.total, v.data.inFlight, v.data.escalated, v.data.finishedCount], [1, 1, 2, 7, 2, 1, 2]);
   const c = panelCounts(drive(spec('source: {kind: agent, prompt: fetch}\ngoal: {done: all}\npool: 2')).st);
   assert.deepEqual(c, { done: 0, skipped: 0, queued: 0, queueAll: [], queuedNext: [] });
   assert.deepEqual(panelCounts(drive(spec('source: {kind: counter}\ngoal: {done: 3}\npool: 2')).st), { done: 0, skipped: 0, queued: 0, queueAll: [], queuedNext: [] }, 'counter');
@@ -1157,18 +1162,18 @@ test('panelCounts: done, skipped, in progress, needs you and queued items of a l
 
 test('panelCounts: an @add item waiting in the queue counts once, also after it starts, and not after resolve skip', () => {
   const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queueAll: ['a2'], queuedNext: ['a2'], total: 2 });
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queueAll: [{ id: 'a2', title: 'A2' }], queuedNext: ['a2'], total: 2 });
   const add = queueItem(p.st, { id: 'x1', title: 'Extra' }, 5000);
   assert.ok(add.ok, JSON.stringify(add)); p.emit(add.events); p.fill();
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 2, queueAll: ['x1', 'a2'], queuedNext: ['x1', 'a2'], total: 3 }, 'pool full: x1 waits in the queue');
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 2, queueAll: [{ id: 'x1', title: 'Extra' }, { id: 'a2', title: 'A2' }], queuedNext: ['x1', 'a2'], total: 3 }, 'pool full: x1 waits in the queue');
   const un = unqueue(p.st, 'x1', 5001); assert.ok(un?.ok); p.emit(un.events);
-  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queueAll: ['a2'], queuedNext: ['a2'], total: 2 }, 'removed');
+  assert.deepEqual(panelCounts(p.st), { done: 0, skipped: 0, queued: 1, queueAll: [{ id: 'a2', title: 'A2' }], queuedNext: ['a2'], total: 2 }, 'removed');
   const a2 = queueItem(p.st, { id: 'x2', title: 'Extra' }, 5002); assert.ok(a2.ok); p.emit(a2.events); p.fill();
   p.move({ item: 'a1', verdict: 'verified' }); p.move({ item: 'a1', verdict: 'verified' }); // a1 done: x2 (the queue goes first) takes the slot
   assert.ok(p.st.items.x2 && !p.st.queue.length);
-  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 0, queued: 1, queueAll: ['a2'], queuedNext: ['a2'], total: 3 }, 'x2 started: counted once, as an item');
+  assert.deepEqual(panelCounts(p.st), { done: 1, skipped: 0, queued: 1, queueAll: [{ id: 'a2', title: 'A2' }], queuedNext: ['a2'], total: 3 }, 'x2 started: counted once, as an item');
   const c = drive(spec('source: {kind: counter}\ngoal: {done: 5}\npool: 1')); const ca = queueItem(c.st, { id: 'x1', title: 'E' }, 5000); assert.ok(ca.ok); c.emit(ca.events);
-  assert.deepEqual(panelCounts(c.st), { done: 0, skipped: 0, queued: 1, queueAll: ['x1'], queuedNext: ['x1'], total: 2 }, 'counter source: the queue shows');
+  assert.deepEqual(panelCounts(c.st), { done: 0, skipped: 0, queued: 1, queueAll: [{ id: 'x1', title: 'E' }], queuedNext: ['x1'], total: 2 }, 'counter source: the queue shows');
 });
 
 test('panelCounts: the goal caps the queue and the list together', () => {
@@ -1185,7 +1190,7 @@ test('panelCounts: no queued items once the pipeline ended; a numeric goal caps 
   const stopped = drive(spec(`source: ${list(10)}\ngoal: {done: all}\npool: 2`));
   stopped.move({ item: 'r1', verdict: 'verified' }); stopped.move({ item: 'r1', verdict: 'verified' });
   assert.deepEqual(panelCounts(stopped.st).queuedNext, ['r4', 'r5', 'r6'], 'running: 10 - 3 added');
-  assert.deepEqual(panelCounts(stopped.st).queueAll, ['r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10'], 'the whole waiting list, not only the preview');
+  assert.deepEqual(panelCounts(stopped.st).queueAll, ['r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10'].map((id, i) => ({ id, title: `R${i + 4}` })), 'the whole waiting list, not only the preview');
   assert.equal(panelCounts(stopped.st).queued, 7);
   stopped.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'user', at: 9 }]);
   assert.deepEqual(panelCounts(stopped.st), { done: 1, skipped: 0, queued: 0, queueAll: [], queuedNext: [], total: 10 }, 'stopped after 1 of 10');
@@ -1193,14 +1198,14 @@ test('panelCounts: no queued items once the pipeline ended; a numeric goal caps 
   reached.move({ item: 'r1', verdict: 'verified' }); reached.move({ item: 'r1', verdict: 'verified' });
   assert.deepEqual([reached.st.status, panelCounts(reached.st).queued], ['done', 0], 'goal reached');
   const capped = drive(spec(`source: ${list(100)}\ngoal: {done: 5}\npool: 2`));
-  assert.deepEqual(panelCounts(capped.st), { done: 0, skipped: 0, queued: 3, queueAll: ['r3', 'r4', 'r5'], queuedNext: ['r3', 'r4', 'r5'], total: 100 }, 'goal 5 of 100: 2 running, 3 can still start');
+  assert.deepEqual(panelCounts(capped.st), { done: 0, skipped: 0, queued: 3, queueAll: [{ id: 'r3', title: 'R3' }, { id: 'r4', title: 'R4' }, { id: 'r5', title: 'R5' }], queuedNext: ['r3', 'r4', 'r5'], total: 100 }, 'goal 5 of 100: 2 running, 3 can still start');
 });
 
-test('panelViews keeps the items in flight and the last 10 finished of a long pipeline', () => {
+test('panelViews keeps the items in flight and the full finished list of a long pipeline', () => {
   const p = drive(sigSpec().replace('pool: 5', 'pool: 20').replace('done: 50', 'done: 100'));
   for (let i = 1; i <= 15; i++) { p.move({ item: `t-${i}`, verdict: 'verified' }); p.move({ item: `t-${i}`, verdict: 'verified' }); }
   const [v] = panelViews([p.st]);
-  assert.deepEqual([v.data.finished.length, v.data.finishedCount, items(v).length, v.data.done], [10, 15, 20, 15]);
+  assert.deepEqual([v.data.finished.length, v.data.finishedCount, items(v).length, v.data.done], [15, 15, 20, 15]);
   assert.equal(v.data.finished[0].id, 't-15', 'the newest finished first');
 });
 
@@ -1237,11 +1242,11 @@ test('panelViews: an item at a watch step says what it waits on and which run', 
   assert.deepEqual([i.step, i.attempt, i.max, i.run], ['Waiting on zenml-runs', undefined, undefined, { source: 'zenml-runs', ref: 'R1' }]);
 });
 
-test('panelViews: a title that starts with the item id shows the id once, as the ticket; an id anywhere else in the title is the ticket without stripping it; no id, no ticket', () => {
+test('panelViews: a title that starts with the item id carries the id as the ticket, the title always raw; an id anywhere else in the title is the ticket too; no id, no ticket', () => {
   const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-30, title: "IDEA-3 not the id"}, {id: IDEA-4, title: "IDEA-4"}, {id: IDEA-5, title: "Luna IDEA-5 trial 2 EU"}, {id: IDEA-6, title: "not IDEA-60 here"}, {id: IDEA-7, title: "no such word"}]}\ngoal: {done: all}\npool: 7'));
   const by = (id: string) => items(panelViews([p.st])[0]).find((i) => i.id === id)!;
-  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['Spring 7: fix', 'IDEA-1']); // the lead: stripped
-  assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['colon', 'IDEA-2']);
+  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['IDEA-1 Spring 7: fix', 'IDEA-1']); // the lead: the id is the ticket, the title stays raw
+  assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['IDEA-2: colon', 'IDEA-2']);
   assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]); // another id's text: never a ticket
   assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', 'IDEA-4']); // the title is the id alone: a ticket, the title whole
   assert.deepEqual([by('IDEA-5').title, by('IDEA-5').ticket], ['Luna IDEA-5 trial 2 EU', 'IDEA-5']); // mid-title: a ticket, the title stays whole
@@ -1369,7 +1374,7 @@ test('reuse: a parked candidate means no new agent starts, so the spawn cap does
 });
 
 test('signature: none, none:none and an empty signature never count as a repeat; a real one still does', () => {
-  const p = drive(sigSpec('escalate: {same_failure: 2, open_escalations: 50}'));
+  const p = drive(sigSpec('escalate: {same_failure: 2, open_escalations: 50}').replace('pool: 5', 'pool: 12')); // every escalated item holds its slot, so the pool must hold them all
   const sigs = ['none:none', 'none', 'None:None', ' ', 'n/a', '', undefined, 'none:none', 'none:none'];
   sigs.forEach((signature, i) => assert.ok(p.move({ item: `t-${i + 1}`, verdict: 'failed', signature }).ok));
   assert.deepEqual(p.st.signatures, {});
@@ -1615,28 +1620,32 @@ test('serial: an escalated item holds its slot, so a goal of 3 with a pool of 3 
   assert.ok(advance(p.st, { item: 'i1', resolve: 'retry' }, 10).ok);
 });
 
-test('serial: an item escalated at a plain step still frees its slot for refill', () => {
+test('serial: an item escalated at a plain step keeps its slot: no refill until it is resolved', () => {
   const p = drive(spec(list(4).replace('pool: 4', 'pool: 2')));
   const r = p.move({ item: 'i1', verdict: 'failed' });
   assert.ok(r.ok && r.to === 'escalate');
-  assert.ok(p.st.items.i3, 'item 3 took the slot');
+  assert.ok(!p.st.items.i3, 'the escalated item holds its slot: item 3 stays out');
+  p.move({ item: 'i1', resolve: 'skip' });
+  assert.ok(p.st.items.i3, 'skip releases the slot: item 3 starts on the same settle');
 });
 
-// A resolve must count the held serial slots like refill does: an escalated plain item needs a real slot and is
-// refused on a full pool, while an escalated serial item takes back the slot it holds and always fits.
-test('resolve counts held serial slots: an escalated plain item is refused on a full pool, an escalated serial one takes its own slot back', () => {
+// A resolve of an escalated item is slot-neutral: the item takes back the slot it holds while escalated, so a full
+// pool never refuses it, at a serial step or a plain one. Only a rerun of a skipped or done item needs a real slot.
+test('resolve: an escalated item retries into its own held slot at a full pool, serial or plain', () => {
   const p = drive(spec(list(3).replace('pool: 3', 'pool: 2') + '\nescalate: {open_escalations: 3}', `start: a\nsteps:\n  a:\n    agent: {name: w, role: coder, serial: true}\n    workdir: none\n    prompt: do a\n    max_attempts: 1\n    on: {verified: b, failed: escalate}\n  b:\n    prompt: do b\n    max_attempts: 1\n    on: {verified: done, failed: escalate}\n`));
   dispatchAll(p); // i1 works at the serial step, i2 waits in line
   p.move({ item: 'i1', verdict: 'verified', agent: ag('i1'), nextAgent: 'nb' }); // i1 at the plain step b
   dispatchAll(p); // i2 works at the serial step
   p.move({ item: 'i2', verdict: 'failed', agent: ag('i2') }); // escalated at a: holds its serial slot
-  p.move({ item: 'i1', verdict: 'failed', agent: 'nb' }); // escalated at b: holds nothing, i3 enters the line
-  const full = advance(p.st, { item: 'i1', resolve: 'retry' }, 30);
-  assert.ok(!full.ok && /pool is full \(2 of 2 slots taken\)/.test(full.error), JSON.stringify(full));
-  const own = p.move({ item: 'i2', resolve: 'retry' });
-  assert.ok(own.ok && own.to === 'a');
-  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [2, 1, 0]);
-  assert.equal(queued(p.st, p.st.items.i2), true, 'back at the head of the line, before i3');
+  p.move({ item: 'i1', verdict: 'failed', agent: 'nb' }); // escalated at b: holds its slot too, the pool is full and i3 stays out
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [0, 2], 'both escalated items hold their slots');
+  const plain = p.move({ item: 'i1', resolve: 'retry' });
+  assert.ok(plain.ok && plain.to === 'b', JSON.stringify(plain));
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [1, 1, 1]);
+  const serial = p.move({ item: 'i2', resolve: 'retry' });
+  assert.ok(serial.ok && serial.to === 'a', JSON.stringify(serial));
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [2, 0, 0]);
+  assert.equal(queued(p.st, p.st.items.i2), true, 'back at the head of the line');
 });
 
 // Autoscale can shrink the pool below current usage; a resolve that takes its own held slot back is slot-neutral and must not be refused.

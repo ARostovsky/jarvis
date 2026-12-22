@@ -472,6 +472,7 @@
    padding of the grid selects, with room at right for the chevron), the cyan border marks it open */
 #squadEdit .se-toolbtn {
   width: 100%;
+  margin: 0; /* the bare dialog button base adds a 6px right margin: at width 100% it would overflow the section */
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -542,6 +543,7 @@
   align-items: baseline;
   gap: 10px;
   width: 100%;
+  margin: 0; /* the bare dialog button base adds a 6px right margin: at width 100% it would overflow the popover */
   text-align: left;
   background: none;
   border: none;
@@ -667,6 +669,7 @@
 }
 #squadEdit .se-efflink {
   padding: 0;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
   border: none;
   background: none;
   font: inherit;

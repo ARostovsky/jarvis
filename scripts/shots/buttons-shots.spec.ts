@@ -1,6 +1,7 @@
 // The buttons corpus gallery: one close-up per button group of every surface (panel heads and rows,
 // the composer, every dialog footer, the popovers, the overlays), plus the automated DOM invariants
-// that keep the frames (.btn + variants, the 24px .pn-btn tier, the small .sbtn actions) from drifting. Not part of `npm run e2e`.
+// that keep the frames (.btn + variants, the 24px .pn-btn tier of the panels, the one --pl-row-h
+// family of the two pipeline dialogs, the small .sbtn actions) from drifting. Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=7811 npm run shots:buttons
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -89,7 +90,7 @@ const AUDIT_FN = (el: Element) => {
 
   // 1: frame
   const FRAMES = ['btn', 'pn-btn', 'sw', 'dtab', 'code-tab', 'sbtn'];
-  const ROLES = ['pn-tog', 'pn-step-b', 'dlg-x', 'xg', 'jf', 'jf-it', 'cb', 'xb', 'chev', 'pchip', 'cf-chip', 'cf-xp', 'cf-mdel', 'cf-urlsnap', 'cd-add', 'cd-row', 'md-row', 'sq-add', 'pl-tab', 'pl-clear', 'pl-showall', 'pl-fin', 'mt-clear', 'log-back', 'rs', 'pa', 'runs-row', 'se-toolbtn', 'se-pop-tpl', 'se-efflink', 'jr-tab', 'agh', 'sm-grp', 'sm-eye', 'dlg-next', 'seg-b'];
+  const ROLES = ['pn-tog', 'pn-step-b', 'dlg-x', 'xg', 'jf', 'jf-it', 'cb', 'xb', 'chev', 'pchip', 'cf-chip', 'cf-xp', 'cf-mdel', 'cf-urlsnap', 'cd-add', 'cd-row', 'md-row', 'sq-add', 'pl-tab', 'pl-fold', 'pl-showall', 'mt-clear', 'log-back', 'rs', 'pa', 'runs-row', 'se-toolbtn', 'se-pop-tpl', 'se-efflink', 'jr-tab', 'agh', 'sm-grp', 'sm-eye', 'dlg-next', 'seg-b'];
   const CTX = ['#menu', '#tabs', '#panel header', '.ask', '#empty', '#direct', '#choiceButtons', '#viewMenu', '#archivedList', '.pn-note', '#toast', '.codeblock'];
   for (const b of buttons) {
     const cls = [...b.classList];
@@ -100,7 +101,7 @@ const AUDIT_FN = (el: Element) => {
   // 2: equal heights per container
   const groups = new Map<Element, Element[]>();
   for (const b of buttons) {
-    if (b.classList.contains('pn-tog') || b.closest('.ask') || b.closest('#viewMenu') || b.querySelector(':scope > .sub')) continue;
+    if (b.classList.contains('pn-tog') || b.classList.contains('pl-fold') || b.closest('.ask') || b.closest('#viewMenu') || b.querySelector(':scope > .sub')) continue; // the accordion fold is a text row beside the framed controls, not one of them
     const parent = b.parentElement!;
     if (!groups.has(parent)) groups.set(parent, []);
     groups.get(parent)!.push(b);
@@ -132,8 +133,10 @@ const AUDIT_FN = (el: Element) => {
     const foot = !!b.closest('.dlg-foot');
     const label = ((b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 20)) || '(icon)';
     if (b.classList.contains('pn-btn')) {
+      // the two pipeline dialogs size the whole family to --pl-row-h (= --btn-h); the panels keep the 24px tier
+      const want = b.closest('#pipelinesDlg, #escalateDlg') ? btnH : ctlMin;
       const h = b.getBoundingClientRect().height;
-      if (Math.abs(h - ctlMin) > 0.6) out.push({ rule: 'pn-btn is the 24px tier', path: pathOf(b), detail: `${label}: ${h}px, want ${ctlMin}px (var(--ctl-min))` });
+      if (Math.abs(h - want) > 0.6) out.push({ rule: 'pn-btn tier height', path: pathOf(b), detail: `${label}: ${h}px, want ${want}px` });
       if (b.getAttribute('aria-pressed') === 'true' && !near(parse(s.backgroundColor), cy[0], cy[1], cy[2], .18)) out.push({ rule: 'pressed fills with the cyan .18 step', path: pathOf(b), detail: `${label}: ${s.backgroundColor}` });
       if (b.classList.contains('pri') && !dis) {
         if (!near(parse(s.backgroundColor), cy[0], cy[1], cy[2], .1)) out.push({ rule: 'pn-btn pri fill', path: pathOf(b), detail: `${label}: ${s.backgroundColor}` });
@@ -143,9 +146,9 @@ const AUDIT_FN = (el: Element) => {
     } else if (b.classList.contains('btn')) {
       const want = b.classList.contains('sm') ? btnHsm : foot ? btnHlg : btnH; // .btn.sm wins over the footer tier (the quiet Close of the escalation dialog)
       const h = b.getBoundingClientRect().height;
-      // two approved .btn size overrides keep their own height: ADD MODEL (the mockup-approved compact
-      // cyan outline) and the escalation answers (the five equal 40px columns of the Q40/Q41 layout)
-      const bespoke = b.classList.contains('cf-add') || !!b.closest('.ans, .ans-move');
+      // one approved .btn size override keeps its own height: ADD MODEL (the mockup-approved compact
+      // cyan outline). The escalation answers ride the unified --btn-h family height of the dialogs.
+      const bespoke = b.classList.contains('cf-add');
       if (!bespoke && Math.abs(h - want) > 1) out.push({ rule: 'btn tier height', path: pathOf(b), detail: `${label}: ${h}px, want ${want}px` });
       if (b.classList.contains('pri') && foot && dis) {
         if (!near(parse(s.backgroundColor), raised[0], raised[1], raised[2]) || !near(parse(s.color), muted[0], muted[1], muted[2]) || Math.abs(parseFloat(s.opacity) - 1) > .01)
@@ -220,13 +223,30 @@ version: 2
 escalate: {to: user}
 source: {kind: list, items: [{id: B-101, title: Fix the login flow on the mobile layout}, {id: B-102, title: Prepare the release notes for 1.4}]}
 goal: {done: all}
-pool: 1
+pool: 2
 start: triage
 steps:
   triage:
     agent: {name: triager, role: coder}
     workdir: none
     prompt: say triaging {{item.id}}
+    on: {verified: done, failed: escalate}
+`;
+// TICKETS pool 2: an escalated item holds its slot, so the second seat keeps B-102 running while B-101 waits for a decision.
+// A pipeline whose items stay running (the fake sdk waits for a verdict), so the pool holds a queue
+// and the dialog's Running section head shows its Add next from queue button.
+const QUEUED = `pipeline: buttons-queued
+version: 2
+escalate: {to: user}
+source: {kind: list, items: [{id: Q-1, title: Queued one}, {id: Q-2, title: Queued two}, {id: Q-3, title: Queued three}]}
+goal: {done: all}
+pool: 1
+start: work
+steps:
+  work:
+    agent: {name: queuer, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
     on: {verified: done, failed: escalate}
 `;
 
@@ -578,6 +598,14 @@ test('the Pipelines dialog, the escalation dialog and the pin dialog footers', a
   const dlg = page.locator('#pipelinesDlg');
   await expect(dlg).toBeVisible();
   await dlg.locator('.md-row', { hasText: 'buttons-tickets' }).first().click();
+  // the pool line lives on the MANAGE tab: shoot it there (a view switch), then back to RUNS for the answers
+  await dlg.locator('.pl-vtab').filter({ hasText: 'MANAGE' }).click();
+  // the pool line: one mixed row, the stepper (its editable number and the compact +/- cells) sizes to --pl-row-h
+  const pool = dlg.locator('.pl-pool');
+  await expect(pool.locator('.pn-step')).toBeVisible();
+  await shot(page, 'buttons-pipelines-pool-38.png', pool);
+  await audit(page, 'buttons-pipelines-pool-38.png', '#pipelinesDlg .pl-pool');
+  await dlg.locator('.pl-vtab').filter({ hasText: 'RUNS' }).click();
   const ans = dlg.locator('.esc-item .ans').first(); // both scene items escalated: shoot the first answers box
   await expect(ans.locator('.btn').first()).toBeVisible();
   await shot(page, 'buttons-pipelines-esc-28.png', ans);
@@ -603,6 +631,24 @@ test('the Pipelines dialog, the escalation dialog and the pin dialog footers', a
   await shot(page, 'buttons-pins-31.png', pin.locator('.dlg-foot'));
   await audit(page, 'buttons-pins-31.png', '#pinDlg .dlg-foot');
   await page.evaluate(() => (document.getElementById('pinDlg') as HTMLDialogElement).close());
+  // last, a queued pipeline: the Add next from queue button, the panel's .pn-btn in the dialog's one
+  // family height. Last because a second pipeline folds every panel until opened, and the steps above
+  // read the buttons-tickets rows. A fresh caller for this test's page (scene.call belongs to the scene
+  // test's closed page); the hand-added item is what shows the button, queueIds holds only the hand queue.
+  const call = caller(page, scene.ws);
+  expect(await call('pipeline_start', { spec: specFile('buttons-queued', QUEUED) })).toContain('started buttons-queued');
+  expect(await call('pipeline_advance', { pipeline: 'buttons-queued', item: '@add', new_item: { id: 'Q-4', title: 'Queued four' } })).toContain('item Q-4 queued');
+  await P.getByRole('button', { name: 'Open the Pipelines dialog' }).click();
+  await expect(dlg).toBeVisible();
+  const qrow = dlg.locator('.md-row', { hasText: 'buttons-queued' }).first();
+  await expect(qrow).toBeVisible();
+  await qrow.click();
+  const secHead = dlg.locator('.pl-sec').first();
+  await expect(secHead.locator('.pn-btn')).toBeVisible();
+  await shot(page, 'buttons-pipelines-addnext-39.png', secHead);
+  await audit(page, 'buttons-pipelines-addnext-39.png', '#pipelinesDlg .pl-sec');
+  await page.keyboard.press('Escape');
+  await expect(dlg).toBeHidden();
 });
 
 test('the menus, the popovers and the archived rows', async ({ page }) => {

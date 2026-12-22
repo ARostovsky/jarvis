@@ -188,10 +188,12 @@ test('stop stops the step agents; pause only holds new items; resume continues',
   await p.start({ spec: write() });
   await p.stop('demo', true);
   assert.deepEqual(stopped, []);
-  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates; paused: no refill
+  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates; paused: no refill, its slot stays held
   assert.doesNotMatch(p.status('demo'), /\| i3 \|/);
   await fails(() => p.start({ pid: 'nope', resume: true }), /no pipeline/);
   assert.match(await p.start({ pid: 'demo', resume: true }), /^resumed demo/);
+  assert.doesNotMatch(p.status('demo'), /\| i3 \|/, 'the escalated item still holds its slot after the resume');
+  await p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // releases the held slot: the queue goes on
   assert.match(p.status('demo'), /i3/);
   assert.match(await p.stop('demo'), /stopped demo/);
   assert.deepEqual(stopped, ['ag-1', 'ag-2', 'ag-3']); // i1 stopped when it escalated, then i2 and i3 by the stop
@@ -249,8 +251,8 @@ test('a list file is read once at start; bad lines, relative paths and symlinks 
   await fails(() => p.start({ spec: join(dir, 'd.yaml') }), /not a plain file|EISDIR/);
 });
 
-test('tool names: five pipeline tools, none when the config has enabled: false', async () => {
-  assert.equal(PIPELINE_TOOLS.length, 5);
+test('tool names: six pipeline tools, none when the config has enabled: false', async () => {
+  assert.equal(PIPELINE_TOOLS.length, 6);
   assert.deepEqual(pipelineToolNames(), PIPELINE_TOOLS);
   setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ enabled: false }), []));
   try { assert.deepEqual(pipelineToolNames(), []); } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
@@ -306,7 +308,7 @@ test('seed lines: counts and tool names for a working pipeline, none for a finis
   const { p } = setup();
   await p.start({ spec: write() });
   await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
-  assert.deepEqual(p.seedLines(), ['Pipeline demo (running): 0 of all done, 2 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.']);
+  assert.deepEqual(p.seedLines(), ['Pipeline demo (running): 0 of all done, 1 in progress, 0 retrying, 1 escalated. Call pipeline_status("demo") before acting; report lines marked [pipeline] need pipeline_advance.']);
   await p.stop('demo');
   assert.deepEqual(p.seedLines(), []);
 });
@@ -349,12 +351,15 @@ test('chat: the end of a pipeline is one line with counts and the escalated item
 });
 
 test('chat: the end line names the escalated items left', async () => {
-  const { p, notices } = setup();
-  await p.start({ spec: write(one.replace('goal: {done: all}', 'goal: {done: 2}').replace('{id: i2, title: Two}', '{id: i2, title: Two}, {id: i3, title: Three}')) });
-  await p.advance({ pipeline: 'one', item: 'i2', verdict: 'failed' });
-  await p.advance({ pipeline: 'one', item: 'i1', verdict: 'verified' });
-  await p.advance({ pipeline: 'one', item: 'i3', verdict: 'verified' });
-  assert.match(notices.at(-1) ?? '', /^pipeline one finished: 2 done, 0 skipped, 1 escalated; i2 \(a\): step a verdict failed: no transition$/);
+  const { p, notices, clock } = setup();
+  const items = one.replace('{id: i2, title: Two}', '{id: i2, title: Two}, {id: i3, title: Three}');
+  const f = write(items.replace('goal: {done: all}', 'goal: {done: 2}'));
+  await p.start({ spec: f });
+  await p.advance({ pipeline: 'one', item: 'i2', verdict: 'failed' }); // i2 escalates and holds its slot: the goal counts it, so i3 stays out
+  await p.advance({ pipeline: 'one', item: 'i1', verdict: 'verified' }); // done 1: the escalated slot covers the rest of the goal
+  writeFileSync(f, items.replace('goal: {done: all}', 'goal: {done: 1}'));
+  await clock.advance(5001); // the reload shrinks the goal to the done count: the pipeline ends with the escalation open
+  assert.match(notices.at(-1) ?? '', /^pipeline one finished: 1 done, 0 skipped, 1 escalated; i2 \(a\): step a verdict failed: no transition$/);
 });
 
 test('chat: the 80% budget notice comes once, the budget pause is one ESCALATE line', async () => {
@@ -1702,10 +1707,12 @@ test('@add on a paused pipeline queues the item and it starts on resume', async 
 });
 
 test('next: force-starts the head of the queue, while running (past the escalation cap) and while paused; an empty queue is a 409', async () => {
-  const cap = write(SPEC.replace('pool: 2', 'pool: 1\nescalate: {open_escalations: 1}'));
+  const cap = write(SPEC.replace('pool: 2', 'pool: 2\nescalate: {open_escalations: 1}'));
   const t = setup();
   await t.p.start({ spec: cap });
-  await t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates: the open-escalations cap holds every new item
+  await t.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates: it holds its slot, and the open-escalations cap holds every new item
+  await t.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // i2 moves to step b
+  await t.p.advance({ pipeline: 'demo', item: 'i2', verdict: 'verified' }); // i2 done: a slot frees, the cap still holds i3
   assert.match(await t.p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'x1', title: 'X' } }), /^ok: item x1 queued: it starts when the pool has room/);
   assert.match(await t.p.next('demo'), /^ok: item x1 of pipeline demo started, agent ag-\d+$/);
   assert.match(t.p.status('demo'), /\| x1 \| a \| 1\/2 \| running/);
@@ -1713,7 +1720,8 @@ test('next: force-starts the head of the queue, while running (past the escalati
   const q = setup();
   await q.p.start({ spec: write() });
   await q.p.pause('demo');
-  await q.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates while paused: no refill, its slot is free
+  await q.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates while paused: no refill, its slot stays held
+  await q.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // releases the held slot
   assert.match(await q.p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'x1', title: 'X' } }), /^ok: item x1 queued: starts on resume/);
   assert.match(await q.p.next('demo'), /^ok: item x1 of pipeline demo started, agent ag-\d+$/);
   assert.equal(q.p.status('demo').includes('[Paused by you]'), true, 'the pipeline stays paused');
@@ -1729,7 +1737,8 @@ test('next on a budget pause: 409 with the same message the arbiter-driven paths
   const b = setup();
   await b.p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 1')) });
   await b.p.pause('demo', 'Paused at budget $10 (spent $10)');
-  await b.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates while paused: its slot is free
+  await b.p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates while paused: its slot stays held
+  await b.p.advance({ pipeline: 'demo', item: 'i1', resolve: 'skip' }); // releases the held slot
   await b.p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'x1', title: 'X' } }); // queued: starts on resume
   const before = b.spawned.length;
   await assert.rejects(b.p.next('demo'), { status: 409, message: /^budget reached: the pipeline is paused, resume it to start more step agents$/ });
@@ -2314,9 +2323,8 @@ test('resolve done finishes a skipped item of a paused pipeline without an agent
 test('resolve done of an escalated item that reaches the goal ends the pipeline', async () => {
   const { p } = setup();
   await p.start({ spec: write(SPEC.replace('goal: {done: all}', 'goal: {done: 1}')) });
-  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' });
-  await fails(() => p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'fixed by hand' }), /would reach the goal of 1 .* while i2 is still in progress/); // its agent would be killed
-  await p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed' }); // nothing in progress any more
+  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed' }); // escalates and holds its slot: the goal counts it, so no second item starts
+  assert.doesNotMatch(p.status('demo'), /\| i2 \|/);
   const out = await p.advance({ pipeline: 'demo', item: 'i1', resolve: 'done', note: 'fixed by hand' });
   assert.match(out, /pipeline demo finished: 1 done/);
   assert.match(p.status('demo'), /^demo \[done\]/);
@@ -2590,7 +2598,7 @@ test('script steps: an escalated item resolves back into the script step and the
 
 test('script steps: the Add-next control starts a queued item at a script start step and says the command runs', async () => {
   const s = scripts();
-  await s.p.start({ spec: write(ONE.replace('pool: 2', 'pool: 1\nescalate: {open_escalations: 1}')) });
+  await s.p.start({ spec: write(ONE.replace('pool: 2', 'pool: 2\nescalate: {open_escalations: 1}')) });
   await s.finish({ code: 5, stdout: '', stderr: '' }); // escalates: the open-escalations cap holds every new item
   assert.match(await s.p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'i9', title: 'Nine' } }), /queued/);
   assert.match(await s.p.next('demo'), /ok: item i9 of pipeline demo started, the command runs/);

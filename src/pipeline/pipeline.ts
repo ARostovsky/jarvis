@@ -3,6 +3,7 @@ import { isMap, isSeq, LineCounter, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { FormatVersionError, formats, readVersion } from '../formats.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
+import type { EffectiveAutoscale } from './pipeline-overrides.ts';
 
 // Largest pool a spec or the panel may set: limits.maxPool of pipelines.json (loaded once at server start; a test sets its own with setPipelinesConfig).
 export const maxPool = () => getPipelinesConfig().limits.maxPool;
@@ -75,7 +76,7 @@ export function checkId(template: string, v: { item: Item; pid: string; ref?: st
   return template.replace(/\{\{([a-z_.]+)\}\}/g, (m, k) => (Object.hasOwn(vars, k) ? vars[k] : m));
 }
 export type Check = z.output<typeof checkSchema>;
-// `pool_autoscale`: scales the pool from metric collectors of the same workspace. Every metrics entry names a collector and the row (keyed by the row's id or label, whichever the collector's rows carry) whose grow, hold or shrink value decides; the collector's own verdict is never read. Worst verdict wins (bad > warn > ok): grow raises the pool by 1 per interval up to max, hold keeps it, shrink drops it to min at once. A named row the collector does not print pauses the pipeline on the tick that first finds it (rows are only knowable at runtime, never at start); a value other than the three words holds the pool with the reason under the status. Every decision clamps the pool into [min, max]: below min it rises at once, above max it falls at once. A missing or stale collector counts as warn. A manual pool set suspends autoscale until the panel hands control back.
+// `pool_autoscale`: scales the pool from metric collectors of the same workspace. Every metrics entry names a collector and the row (keyed by the row's id or label, whichever the collector's rows carry) whose grow, hold or shrink value decides; the collector's own verdict is never read. Worst verdict wins (bad > warn > ok): grow raises the pool by on_grow per interval up to max, hold keeps it, shrink lowers it by on_shrink. The deltas live in the override layer (effectiveAutoscale, per workspace, key by key over the spec's on_shrink/on_grow); the spec fields are the defaults. A named row the collector does not print pauses the pipeline on the tick that first finds it (rows are only knowable at runtime, never at start); a value other than the three words holds the pool with the reason under the status. Every decision clamps the pool into [min, max]: below min it rises at once, above max it falls at once. A missing or stale collector counts as warn. A manual pool set suspends autoscale until the panel hands control back.
 // A metrics entry of pool_autoscale: the collector and the row its grow/hold/shrink value is read from (e.g. { name: glm-inference-preemptible-pool-metrics, actionRow: action }, the row the collector labels 'Script action').
 const autoscaleMetricSchema = z.strictObject({ name: z.string().min(1).max(40), actionRow: z.string().min(1).max(120) });
 export const metricEntryName = (m: unknown): string | undefined =>
@@ -85,11 +86,15 @@ const poolAutoscaleSchema = z.strictObject({
   every: z.number().int().min(60).max(86_400).default(300), // seconds between two scale decisions
   min: z.number().int().min(1).default(1),
   max: z.number().int().min(1).superRefine((n, ctx) => { if (n > maxPool()) ctx.addIssue({ code: 'custom', message: `max must be at most ${maxPool()}` }); }).default(() => maxPool()),
+  on_shrink: z.number().int().min(0).optional(), // the step of a shrink tick: the pool falls by this many (0 holds with the shrink reason); the default is 1, applied by effectiveAutoscale
+  on_grow: z.number().int().min(0).optional(), // the step of an ok tick: the pool rises by this many up to max; the default is 1, applied by effectiveAutoscale
 });
 const specSchema = z.strictObject({
   pipeline: name,
   version: z.number().int().min(1).default(1), // gated by formats() in parse() before this schema runs
   description: z.string().max(200).optional(),
+  // The literal prefix a title leads with when it carries a ticket: the ticket is the title's text before the first ":" (e.g. ticketFrom: "PROJ-" makes "PROJ-123: fix" carry "PROJ-123"). No prefix, no ticket; the id and link rules below keep working for the titles they match.
+  ticketFrom: z.string().min(1).max(60).refine((v) => !v.includes(':'), 'a ticketFrom prefix cannot hold ":" (the ticket ends at the first colon)').optional(),
   source: sourceSchema,
   goal: z.strictObject({ done: z.union([z.number().int().min(1), z.literal('all')]) }),
   pool: z.number().int().min(1).superRefine((n, ctx) => { if (n > maxPool()) ctx.addIssue({ code: 'custom', message: `pool must be at most ${maxPool()}` }); }).default(() => getPipelinesConfig().defaults.pool), // the effective value: a pipeline_pool event and a reload both write it
@@ -594,8 +599,7 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
     const again = starts && (it.state === 'skipped' || it.state === 'done'); // a rerun
     if (again && !slotFree(st)) return bad(`no free pool slot for the rerun (${st.counts.inFlight} in progress, pool ${st.spec.pool})`);
     if (again && goalCovered(st)) return bad(`the goal of ${st.spec.goal.done} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: no rerun`);
-    const own = it.state === 'escalated' && isSerial(st, it.step) ? 1 : 0; // a resolve of an escalated serial item takes back the slot it holds: escalated goes down, in flight goes up
-    if (starts && !own && st.counts.inFlight + heldSlots(st) >= st.spec.pool) return bad(`pool is full (${st.counts.inFlight + heldSlots(st)} of ${st.spec.pool} slots taken): resolve with retry or step:<name> after an item finishes, or skip the item`); // a slot-neutral resolve (own = 1) is never refused, even when autoscale shrank the pool below current usage
+    // A resolve of an escalated item is slot-neutral: it takes back the slot the item holds while escalated (heldSlots counts it), so it is never pool-refused, not even when autoscale shrank the pool below current usage. Only a rerun needs a real slot, checked above.
     const goal = st.spec.goal.done; // refill keeps done + in flight within the goal: a resolve must too, or the goal ends the pipeline with an agent still running
     if (starts && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
     const lineUp = starts && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
@@ -694,7 +698,7 @@ export function addItem(st: PipelineState, item: Item, at: number, other?: Branc
     if (!slotFree(st)) return { ok: false, error: `pool is full (${st.counts.inFlight + heldSlots(st) + (st.intake ? 1 : 0)} of ${st.spec.pool} slots taken)` };
   } else {
     if (st.status !== 'running') return { ok: false, error: `pipeline ${st.pid} is ${st.status}: no new item` };
-    if (st.counts.inFlight >= st.spec.pool) return { ok: false, error: `pool is full (${st.counts.inFlight} of ${st.spec.pool})` };
+    if (st.counts.inFlight + heldSlots(st) >= st.spec.pool) return { ok: false, error: `pool is full (${st.counts.inFlight + heldSlots(st)} of ${st.spec.pool})` };
   }
   const goal = st.spec.goal.done;
   if (goal !== 'all' && st.counts.done + st.counts.inFlight + (o.whilePaused ? heldSlots(st) : 0) >= goal) return { ok: false, error: `the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress` };
@@ -776,8 +780,8 @@ function intakeMove(st: PipelineState, m: IntakeMove, at: number, other?: Branch
 export type RefillResult = { events: PipelineEvent[]; intake: boolean };
 
 // Fills free pool slots from a list or counter source and ends the pipeline when its goal is reached. `intake` is true when an agent source should now fetch one item (the caller spawns the intake agent and adds its item with addItem). Nothing is added unless the pipeline runs, the pool has room, the goal is not covered by done and in-flight items, and open escalations are below their cap.
-// An item escalated at a serial step still holds its slot: it keeps its place at the head of the line while the step works the items behind it, so its slot stays taken.
-export const heldSlots = (st: PipelineState) => Object.values(st.items).filter((i) => i.state === 'escalated' && isSerial(st, i.step)).length;
+// An escalated item still holds its slot: at a serial step it keeps its place at the head of the line while the step works the items behind it, and anywhere else its slot waits for the resolve, so a retry reuses it and only a skip releases it.
+export const heldSlots = (st: PipelineState) => Object.values(st.items).filter((i) => i.state === 'escalated').length;
 // Whether one more item may enter the pool now: the same count refill() uses (in flight, held slots, and the slot an agent source's intake at work keeps for the item it fetches).
 export const slotFree = (st: PipelineState) => st.counts.inFlight + heldSlots(st) + (st.intake ? 1 : 0) < st.spec.pool;
 const goalCovered = (st: PipelineState) => { const goal = st.spec.goal.done; return goal !== 'all' && st.counts.done + st.counts.inFlight + heldSlots(st) >= goal; };
@@ -787,7 +791,7 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
   if (st.status !== 'running') return { events, intake: false };
   const s = structuredClone(st), goal = s.spec.goal.done;
   const stop = (reason: 'goal' | 'exhausted') => { const ev: PipelineEvent = { type: 'pipeline_stopped', pid: s.pid, reason, at }; events.push(ev); apply(s, ev); };
-  // An item escalated at a serial step still holds its slot: the step works the items behind it, but the pool stays taken.
+  // An escalated item still holds its slot: at a serial step the step works the items behind it, and the pool stays taken until the item is resolved.
   const held = () => heldSlots(s);
   const room = () => s.counts.inFlight + held() < s.spec.pool && (goal === 'all' || s.counts.done + s.counts.inFlight + held() < goal) && s.counts.escalated < s.spec.escalate.open_escalations;
   for (;;) {
@@ -815,12 +819,12 @@ export function refill(st: PipelineState, at: number, other?: BranchTaken, reusa
 // ---- Pool autoscale ----
 // The verdict of a metric collector, the same words its metrics carry: ok, warn or bad.
 export type MetricVerdict = 'ok' | 'warn' | 'bad';
-// One scale decision of a pool_autoscale tick, pure. `calls` holds one entry per entry of the section's metrics, in order: the verdict of the collector (undefined: missing, not allowed here or stale), `poll` when the collector exists but its poll does not answer ('stale' or 'failed'), and the id, label and value of its rows. Every entry decides by the value of the row whose id or label matches its actionRow (grow = ok, hold = warn, shrink = bad): a row that is missing goes to `rowMiss` (the wiring pauses the pipeline, rows are only knowable at runtime, never at start), a value other than the three words goes to `rowBad` and the tick holds the pool. Worst wins (bad > warn > ok), and a missing one counts as warn: grow raises the pool by 1 up to the section's max, shrink drops it to min at once, hold keeps it. Every decision clamps the pool into the section's [min, max]: below min it rises to min at once, above max it falls to max at once. `pool` is undefined when the pool stays or the tick failed; `missing` names the collectors that were not read. `reason` says per entry what kept the tick from growing (the named row, its value, or the missing or stale collector), for the wiring's log line and hold note; it is undefined when every read row says grow, even at the max.
-export function autoscaleStep(pool: number, a: Spec['pool_autoscale'], calls: { name: string; verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id: string; label: string; value: unknown }[] }[]): { pool?: number; missing: string[]; rowMiss: string[]; rowBad: string[]; reason?: string } {
+// One scale decision of a pool_autoscale tick, pure. `calls` holds one entry per entry of the section's metrics, in order: the verdict of the collector (undefined: missing, not allowed here or stale), `poll` when the collector exists but its poll does not answer ('stale' or 'failed'), and the id, label and value of its rows. `a` is the effective autoscale object (effectiveAutoscale: the spec section, overridden key by key by the workspace entry), so the deltas are the effective onShrink/onGrow. Every entry decides by the value of the row whose id or label matches its actionRow (grow = ok, hold = warn, shrink = bad): a row that is missing goes to `rowMiss` (the wiring pauses the pipeline, rows are only knowable at runtime, never at start), a value other than the three words goes to `rowBad` and the tick holds the pool. Worst wins (bad > warn > ok), and a missing one counts as warn: grow raises the pool by onGrow up to the section's max, shrink lowers it by onShrink, hold keeps it. An onShrink of 0 makes a shrink tick a hold with the shrink reason, the same event shape as any hold. Every decision clamps the pool into the section's [min, max]: below min it rises to min at once, above max it falls to max at once. `pool` is undefined when the pool stays or the tick failed; `missing` names the collectors that were not read. `reason` says per entry what kept the tick from growing (the named row, its value, or the missing or stale collector), for the wiring's log line and hold note; it is undefined when every read row says grow, even at the max.
+export function autoscaleStep(pool: number, a: EffectiveAutoscale, calls: { name: string; verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id: string; label: string; value: unknown }[] }[]): { pool?: number; missing: string[]; rowMiss: string[]; rowBad: string[]; reason?: string } {
   const missing: string[] = [], rowMiss: string[] = [], rowBad: string[] = [], why: string[] = [];
   const verdicts = calls.map((c, i) => {
     if (!c.verdict) { missing.push(c.name); why.push(`collector ${c.name} is ${c.poll === 'failed' ? 'failing to poll' : c.poll === 'stale' ? 'stale' : 'missing or stale'}`); return undefined as MetricVerdict | undefined; } // a missing or stale collector has no rows to read either: the existing hold-with-note behavior covers it
-    const actionRow = a!.metrics[i]!.actionRow;
+    const actionRow = a.metrics[i]!.actionRow;
     const row = c.rows?.find((r) => r.id === actionRow || r.label === actionRow);
     if (!row) { rowMiss.push(`${c.name} has no row ${JSON.stringify(actionRow)}`); why.push(rowMiss.at(-1)!); return undefined; } // a spec that names a row the collector does not print is broken: the tick fails loud, it never falls back to anything
     if (row.value === 'grow') return 'ok' as const;
@@ -833,9 +837,12 @@ export function autoscaleStep(pool: number, a: Spec['pool_autoscale'], calls: { 
   const reason = why.join('; ') || undefined;
   if (rowMiss.length || rowBad.length) return { missing, rowMiss, rowBad, reason }; // the wiring pauses on rowMiss, holds with a note on rowBad: no pool event either way
   const worst = verdicts.reduce((w, v) => (v === 'bad' || w === 'bad' ? 'bad' : v === 'warn' || w === 'warn' ? 'warn' : w ?? v), undefined as MetricVerdict | undefined) ?? 'warn';
-  if (worst === 'bad') return { pool: a!.min, missing, rowMiss, rowBad, reason };
-  const want = worst === 'ok' && pool < a!.max ? pool + 1 : pool;
-  const clamped = Math.max(a!.min, Math.min(a!.max, want)); // the bounds hold whatever happened to the pool: below min it rises at once, above max it falls at once
+  if (worst === 'bad') {
+    const cut = Math.max(a.min, Math.min(a.max, pool - a.onShrink)); // -N on shrink, clamped: at or below min (or N=0) the pool stays, a hold with the shrink reason
+    return { ...(cut !== pool && { pool: cut }), missing, rowMiss, rowBad, reason };
+  }
+  const want = worst === 'ok' && pool < a.max ? pool + a.onGrow : pool;
+  const clamped = Math.max(a.min, Math.min(a.max, want)); // the bounds hold whatever happened to the pool: below min it rises at once, above max it falls at once
   return { ...(clamped !== pool && { pool: clamped }), missing, rowMiss, rowBad, ...(reason && (worst === 'warn' || clamped === pool) && { reason }) }; // the reason rides along whenever the tick does not grow, at the max too
 }
 
@@ -844,7 +851,7 @@ export function autoscaleStep(pool: number, a: Spec['pool_autoscale'], calls: { 
 export const PIPELINE_SOURCE = '@pipelines';
 export const itemKey = (pid: string, item: string) => `${PIPELINE_SOURCE}:${pid}/${item}`;
 export const panelId = (pid: string) => `pipeline:${pid}`;
-const PANEL_ACTIVE = () => Math.max(50, maxPool()), PANEL_FINISHED = 10, PANEL_ENDED = 5; // items shown per pipeline: in flight or escalated, and the last finished ones; and how many ended pipelines keep their panel (the last ones started)
+const PANEL_ACTIVE = () => Math.max(50, maxPool()), PANEL_ENDED = 5; // in-flight or escalated items shown per pipeline, and how many ended pipelines keep their panel (the last ones started); the finished list is never capped
 const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.test(l) && /^https?:\/\/\S/i.test(l) ? l : undefined);
 
 export type PanelItem = {
@@ -856,9 +863,10 @@ export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; queuedNext: string[]; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: a list source knows its items in advance; any source shows them while an @add item waits; queuedNext: the first ids that wait to start, in start order
   items: PanelItem[]; finished: PanelItem[]; finishedCount: number; escalateTo: Spec['escalate']['to']; // the pipeline's default route; an escalated item's own escTo decides its action buttons (an escalate.rules match)
   queueIds?: string[]; // the hand-added items waiting in st.queue, in order; only while the pipeline has not ended (rendering is the Pipelines dialog)
-  queueAll?: string[]; // every id that waits to start, goal-capped like `queued`: the queue section of the Pipelines dialog (queueIds misses the unstarted list items)
-  flow?: { name: string; at: number }[]; // the spec's steps in flow order from start, each with how many items sit at it now: the Pipelines dialog shows them as the step tabs
+  queueAll?: { id: string; title?: string }[]; // every item that waits to start, goal-capped like `queued`, with its title so the dialog's queue rows read like its item rows: the queue section of the Pipelines dialog (queueIds misses the unstarted list items)
+  flow?: { name: string; at: number; kind: Step['kind']; on: [string, string][]; onExhausted: string; checks: string[] }[]; // the spec's steps in flow order from start, each with how many items sit at it now: the Pipelines dialog's step tabs take the name and the count, its SPEC tab renders one block per step - the kind, every transition of the routing map and the checks that cover it
   autoscale?: 'active' | 'suspended'; // only a spec with a pool_autoscale section: who owns the pool now (a manual set suspends autoscale until the panel hands it back)
+  specAutoscale?: { every: number; min: number; max: number; metrics: { name: string; actionRow: string }[] }; // the spec's own pool_autoscale config: the SPEC tab's read-only view and the spec side of the override diff (onShrink/onGrow join when the scale rule lands)
   specVersion?: { started: number; current: number }; // only when the run started with an older spec format version than Jarvis writes now
   columns?: { key: string; label: string; check: string; field: string }[]; // the spec's check columns in order; only while the pipeline has not ended. field: state | detail | step | progress | costUsd | fields.<key>
 };
@@ -869,18 +877,24 @@ export function panelCounts(st: PipelineState): Pick<PipelinePanel, 'done' | 'sk
   const c = st.counts, goal = st.spec.goal.done, list = st.spec.source.kind === 'list', ended = st.status === 'done' || st.status === 'stopped'; // an ended pipeline starts nothing more; a numeric goal also caps what can still start
   const ids = new Set(list ? listItems(st.spec).map((it) => it.id) : []), hand = ended ? 0 : st.queue.filter((q) => !ids.has(q.id)).length; // items added by hand wait in st.queue (an id of the list is already counted as a list item)
   const total = list ? Math.max(ids.size + Object.keys(st.items).filter((id) => !ids.has(id)).length, Object.keys(st.items).length) + hand : hand ? hand + Object.keys(st.items).length : undefined;
-  const waiting = [...(ended ? [] : st.queue.filter((q) => !ids.has(q.id)).map((q) => q.id)), ...(list && !ended ? listItems(st.spec).filter((it) => !itemOf(st, it.id)).map((it) => it.id) : [])]; // the queue and the list together: refill() takes the queue first
+  const waiting = [...(ended ? [] : st.queue.filter((q) => !ids.has(q.id))), ...(list && !ended ? listItems(st.spec).filter((it) => !itemOf(st, it.id)) : [])]; // the queue and the list together: refill() takes the queue first
   const queued = total === undefined || ended ? 0 : Math.min(waiting.length, goal === 'all' ? Infinity : Math.max(0, goal - c.done - c.inFlight)); // the goal caps both
-  return { done: c.done, skipped: c.skipped, queued, queueAll: waiting.slice(0, queued), queuedNext: ended ? [] : waiting.slice(0, Math.min(3, queued)), ...(total !== undefined && { total }) };
+  return { done: c.done, skipped: c.skipped, queued, queueAll: waiting.slice(0, queued).map((i) => i.title ? { id: i.id, title: i.title } : { id: i.id }), queuedNext: ended ? [] : waiting.slice(0, Math.min(3, queued)).map((i) => i.id), ...(total !== undefined && { total }) };
 }
 
 // The panels of the pipelines: only the last PANEL_ENDED ended pipelines keep theirs (nothing else would ever take it away). `interrupted` tells an agent that a server restart cut off. Pure.
-// The spec's steps in flow order from start (following every on move, each target once): the passive step overview of the Pipelines dialog. `at` counts the items at the step now.
-function flowOf(st: PipelineState): { name: string; at: number }[] {
+// The spec's steps in flow order from start (following every on move, each target once): the step tabs
+// and the SPEC view of the Pipelines dialog. `at` counts the items at the step now; `kind`, `on` and
+// `onExhausted` carry the step's routing in full (the SPEC view renders every transition inside the
+// block, so any pipeline shape shows its whole graph) and `checks` names the checks that cover it.
+function flowOf(st: PipelineState): NonNullable<PipelinePanel['flow']> {
   const seen: string[] = [];
   const walk = (n: string | undefined) => { if (!n || !own(st.spec.steps, n) || seen.includes(n)) return; seen.push(n); for (const t of [...Object.values(st.spec.steps[n].on), st.spec.steps[n].on_exhausted]) walk(t); };
   walk(st.spec.start);
-  return seen.map((name) => ({ name, at: Object.values(st.items).filter((i) => (i.state === 'in_flight' || i.state === 'escalated') && i.step === name).length }));
+  return seen.map((name) => {
+    const s = st.spec.steps[name]!;
+    return { name, at: Object.values(st.items).filter((i) => (i.state === 'in_flight' || i.state === 'escalated') && i.step === name).length, kind: s.kind, on: Object.entries(s.on), onExhausted: s.on_exhausted, checks: Object.entries(st.spec.checks ?? {}).filter(([, c]) => !c.steps || c.steps.includes(name)).map(([n]) => n) };
+  });
 }
 // The checks that apply to an item now (its step is covered and its id is known), with the id each asks for.
 const activeChecks = (st: PipelineState, i: ItemState) => Object.entries(st.spec.checks ?? {}).flatMap(([name, c]) => {
@@ -897,11 +911,14 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
       const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent);
       const checks = !ended && (i.state === 'in_flight' || i.state === 'escalated') ? activeChecks(st, i) : [];
       const wait = !ended && queued(st, i);
-      const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, rest = title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: show the id once, as the ticket
-      const whole = (s: string) => { let k = s.indexOf(id); while (k >= 0) { if ((k === 0 || !/\w/.test(s[k - 1])) && (k + id.length >= s.length || !/\w/.test(s[k + id.length]))) return true; k = s.indexOf(id, k + 1); } return false; }; // the id as a whole word anywhere in the title: carry it as the ticket, but never strip a mid-title hit
-      const mid = !led && whole(title);
+      const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, from = st.spec.ticketFrom;
+      const pre = from !== undefined && title.startsWith(from) ? title.indexOf(':') : -1; // ticketFrom: a title that leads with the literal prefix carries as its ticket the text before the first ":"
+      const tk = pre >= 0 ? title.slice(0, pre) : '';
+      const rest = pre >= 0 ? '' : title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: the id alone is the ticket
+      const whole = (s: string) => { let k = s.indexOf(id); while (k >= 0) { if ((k === 0 || !/\w/.test(s[k - 1])) && (k + id.length >= s.length || !/\w/.test(s[k + id.length]))) return true; k = s.indexOf(id, k + 1); } return false; }; // the id as a whole word anywhere in the title: carry it as the ticket, but never strip it out of the title
+      const mid = !led && pre < 0 && whole(title);
       return {
-        id, title: led ? rest.replace(/^[\s:\u2013\u2014-]+/, '') : title, ...((led || mid || httpLink(i.item.link)) && { ticket: id }),
+        id, title, ...((tk || led || mid || httpLink(i.item.link)) && { ticket: tk || id }), // the title shows raw, never rewritten; the ticket is only derived: from ticketFrom, a leading or mid-title id, or a link
         state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
         step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}` : i.step,
         ...((watch || wait) && { stepName: i.step }), // the raw step behind the wait/watch wording: the Pipelines dialog's step tabs group by it
@@ -916,10 +933,10 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
       };
     };
     const items = all.filter((i) => i.state === 'in_flight' || i.state === 'escalated').sort((a, b) => +(!ended && b.state === 'escalated') - +(!ended && a.state === 'escalated') || a.seq - b.seq).slice(0, PANEL_ACTIVE()).map(line);
-    const finished = st.finished.slice(-PANEL_FINISHED).map((id) => st.items[id]).filter(Boolean).reverse().map(line);
+    const finished = st.finished.map((id) => st.items[id]).filter(Boolean).reverse().map(line); // the full list, never a window: the Skipped and Done accordions show everything
     const retries = all.filter((i) => retrying(st, i)).length;
     const open = !ended && c.escalated > 0 ? c.escalated : 0;
-    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: maxPool(), goal: st.spec.goal.done, escalateTo: st.spec.escalate.to, ...panelCounts(st), ...(!ended && { queueIds: st.queue.map((q) => q.id) }), flow: flowOf(st), ...(st.spec.pool_autoscale && { autoscale: st.autoscale ?? 'active' }), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(st.startedVersion < formats().spec.current && { specVersion: { started: st.startedVersion, current: formats().spec.current } }), ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
+    const data: PipelinePanel = { pid: st.pid, status: st.status, ...(st.status === 'paused' && st.pauseNote && { note: st.pauseNote }), pool: st.spec.pool, poolMax: maxPool(), goal: st.spec.goal.done, escalateTo: st.spec.escalate.to, ...panelCounts(st), ...(!ended && { queueIds: st.queue.map((q) => q.id) }), flow: flowOf(st), ...(st.spec.pool_autoscale && { autoscale: st.autoscale ?? 'active', specAutoscale: { every: st.spec.pool_autoscale.every, min: st.spec.pool_autoscale.min, max: st.spec.pool_autoscale.max, metrics: st.spec.pool_autoscale.metrics } }), inFlight: ended ? 0 : c.inFlight, retrying: ended ? 0 : retries, escalated: open, items, finished, finishedCount: st.finished.length, ...(st.startedVersion < formats().spec.current && { specVersion: { started: st.startedVersion, current: formats().spec.current } }), ...(!ended && st.spec.checks && { columns: Object.entries(st.spec.checks).flatMap(([check, c]) => c.columns.map((col) => ({ key: col.key, label: col.label, check, field: col.field }))) }) };
     const badge = open ? { text: `◐${open}`, level: 'warn' as const } : !ended && c.inFlight > 0 ? { text: `▶${c.inFlight}`, level: 'active' as const } : undefined;
     return { panelId: panelId(st.pid), title: st.pid, data, ...(badge && { badge }) };
   });

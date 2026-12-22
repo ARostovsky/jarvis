@@ -22,7 +22,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -173,13 +173,14 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.
 function pipelinePost(pathname: string): ((b: any) => unknown) | undefined {
   if (pathname === '/api/pipelines/start') return (b) => pipelineStart(b.ws, b.spec);
-  const m = /^\/api\/pipelines\/([^/]+)\/(pause|resume|pool|resolve|next)$/.exec(pathname);
+  const m = /^\/api\/pipelines\/([^/]+)\/(pause|resume|pool|resolve|next|manage)$/.exec(pathname);
   if (!m) return undefined;
   const [, pid, action] = m;
   if (action === 'pause') return (b) => pipelinePause(b.ws, pid, b.reason);
   if (action === 'resume') return (b) => pipelineResume(b.ws, pid);
   if (action === 'pool') return (b) => (b.auto ? pipelinePoolAuto(b.ws, pid) : pipelineSetPool(b.ws, pid, b.value));
   if (action === 'resolve') return (b) => pipelineResolve(b.ws, pid, b);
+  if (action === 'manage') return (b) => pipelineManage(b.ws, pid, b);
   return (b) => pipelineNext(b.ws, pid);
 }
 

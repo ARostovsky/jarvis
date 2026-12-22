@@ -28,6 +28,14 @@
       "description": "One line shown in the Pipelines dialog.",
       "x-allowed": "one line of text, at most 200 characters"
     },
+    "ticketFrom": {
+      "title": "ticket prefix",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The literal prefix a title leads with when it carries a ticket: the ticket is the title's text before the first colon (ticketFrom \"PROJ-\" makes \"PROJ-123: fix\" carry \"PROJ-123\"). The id and link rules keep working for the titles they match.",
+      "x-allowed": "one line of text, 1 to 60 characters, no colon"
+    },
     "arbiter": {
       "title": "arbiter routing default (NEW)",
       "type": "boolean",
@@ -226,8 +234,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["metrics"],
-      "description": "Scales the pool from metric collectors of this workspace. Every entry is { name, actionRow }: the named row decides with its value grow (raises the pool by 1 per interval, up to max), hold (keeps it) or shrink (drops it to min at once), and the collector's verdict is never read. A named row the collector does not print pauses the pipeline on the tick that first finds it; a value other than the three words holds the pool with the reason under the status. Every tick that does not grow leaves one server.log line; every grow posts one chat line with the move, and the first of each hold or shrink episode writes its pool event with the reason and one chat line. A manual stepper change suspends autoscale; the panel can hand control back to auto.",
-      "x-allowed": "an object with metrics, every, min, max",
+      "description": "Scales the pool from metric collectors of this workspace. Every entry is { name, actionRow }: the named row decides with its value grow (raises the pool by on_grow per interval, up to max), hold (keeps it) or shrink (lowers it by on_shrink), and the collector's verdict is never read. on_shrink and on_grow default to 1; the workspace override layer (the Pipelines dialog) can beat them without touching this file. A named row the collector does not print pauses the pipeline on the tick that first finds it; a value other than the three words holds the pool with the reason under the status. Every tick that does not grow leaves one server.log line; every grow posts one chat line with the move, and the first of each hold or shrink episode writes its pool event with the reason and one chat line. A manual stepper change suspends autoscale; the panel can hand control back to auto.",
+      "x-allowed": "an object with metrics, every, min, max, on_shrink, on_grow",
       "properties": {
         "metrics": {
           "title": "metric collectors",
@@ -270,6 +278,20 @@
           "default": 50,
           "description": "The pool never goes above this. Default is limits.maxPool of pipelines.json.",
           "x-allowed": "a whole number from 1 to limits.maxPool"
+        },
+        "on_shrink": {
+          "title": "shrink step",
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much a shrink row lowers the pool per tick. 0 holds the pool with the shrink reason. Default 1.",
+          "x-allowed": "a whole number of 0 or more"
+        },
+        "on_grow": {
+          "title": "grow step",
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much a grow row raises the pool per tick, up to max. 0 keeps the pool. Default 1.",
+          "x-allowed": "a whole number of 0 or more"
         }
       }
     },

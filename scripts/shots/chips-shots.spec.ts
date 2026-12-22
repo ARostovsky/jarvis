@@ -167,7 +167,7 @@ const PIPE = `pipeline: chips-pipe
 version: 2
 source: {kind: list, items: [{id: c1, title: Check the release notes}, {id: c2, title: Verify the migration}]}
 goal: {done: all}
-pool: 1
+pool: 2
 start: review
 steps:
   review:

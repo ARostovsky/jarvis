@@ -60,6 +60,25 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   expect(m.hit).toMatchObject({ unit: '%', range: [0, 100], default: false });
 });
 
+test('the list payload carries the live rows and verdict of the workspace view: the picker needs no per-collector fetch', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set(METRICS);
+  const { ws } = await metricsWorkspace(page, src);
+  const live = async () => (await (await page.request.get(`/api/metric-collectors?ws=${ws}`)).json()).metricCollectors.find((p: any) => p.name === src.name)?.live;
+  await expect.poll(async () => (await live())?.state, { timeout: 15_000 }).toBe('ok');
+  const l: any = await live();
+  expect(l.verdict).toBe('warn'); // the fixture's warn verdict metric: the worst row state, the reading pool autoscale takes
+  const byId = Object.fromEntries(l.rows.map((r: any) => [r.id, r]));
+  expect(Object.keys(byId).sort()).toEqual(METRICS.map((m) => m.id).sort()); // every row the collector prints, even the card's hidden ones
+  expect(byId.running).toMatchObject({ label: 'Running', value: 41, state: 'ok' });
+  expect(byId.verdict).toMatchObject({ value: 'hold', state: 'warn' });
+  expect(byId.gone).toMatchObject({ value: null, state: 'ok' });
+  // a workspace that shows no such collector carries no live view at all, so no rows either
+  const other = await createWs(page, uniq('mx'));
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws: other, metricCollectors: ['not-this-one'] })).ok()).toBe(true);
+  expect((await (await page.request.get(`/api/metric-collectors?ws=${other}`)).json()).metricCollectors.find((p: any) => p.name === src.name)?.live).toBe(null);
+});
+
 test('a failed collector has no card and shows as a chip that opens it in the collectors dialog; a stale one keeps its card; a good poll heals both', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);

@@ -416,53 +416,53 @@ button.sw:disabled {
    label-left field-right rows with thin dividers fill the right column. The :is() list keeps the id
    specificity these rules had while each dialog carried its own scoped copy, so the per-dialog base
    rules around them (like #connDetail input) keep losing to these exactly as before. ---- */
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec {
   display: flex;
   gap: var(--sec-gap);
   padding: var(--pad) 0 8px;
   border-bottom: 1px solid var(--line);
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec.wide {
   flex-direction: column;
   gap: 6px;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide .se-sec-h {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec.wide .se-sec-h {
   width: auto;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec.wide .se-sec-b {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec.wide .se-sec-b {
   margin-top: 0; /* the column gap above stays: without this the caption touches the table */
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-h {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec-h {
   flex: none;
   width: 200px;
   box-sizing: border-box;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-t {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec-t {
   margin: 0;
   font: 600 15px var(--font-ui);
   color: var(--text);
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-c {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec-c {
   margin: 3px 0 0;
   font-size: 12px;
   color: var(--muted);
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-b {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec-b {
   flex: 1;
   min-width: 0;
   margin-top: -6px;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec-b > :last-child {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec-b > :last-child {
   border-bottom: none; /* the section's own rule closes it, the last row drops its border */
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-row {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-row {
   display: flex;
   align-items: center;
   gap: var(--lab-gap);
   padding: var(--gap) 4px;
   border-bottom: 1px solid var(--line);
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-sec .se-l {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec .se-l {
   flex: none;
   width: 150px;
   font-size: 13.5px;
@@ -470,7 +470,7 @@ button.sw:disabled {
   color: var(--label);
   white-space: nowrap;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -478,9 +478,9 @@ button.sw:disabled {
   gap: var(--gap);
   flex-wrap: wrap;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f select,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f textarea {
   border: var(--rule);
   padding: 4px 8px;
   background-color: var(--cyan-a03); /* background-color keeps the select arrow of base.css */
@@ -488,43 +488,43 @@ button.sw:disabled {
   font-family: var(--font-ui);
   font-size: 13.5px;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input:focus,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select:focus,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea:focus {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input:focus,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f select:focus,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f textarea:focus {
   border-color: var(--cyan);
   box-shadow: 0 0 0 1px var(--cyan);
   outline: none;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input:not([type='checkbox']),
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f textarea {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input:not([type='checkbox']),
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f textarea {
   flex: 1 1 200px;
   min-width: 120px;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f input::placeholder {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input::placeholder {
   color: var(--placeholder);
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f select {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f select {
   flex: none;
   min-width: 140px;
 }
 /* fields sized to content: the width class wins over the flexible defaults above; one family for
    every content-sized field of the five dialogs (the Connections effort-map inputs were a separate
    cf-w140 rule with the same effect, collapsed here onto the shared family) */
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w240,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w140,
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 {
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w240,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w220,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w180,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w150,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w140,
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w130 {
   flex: none;
   min-width: 0;
 }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w240 { width: 240px; }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w220 { width: 220px; }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w180 { width: 180px; }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w150 { width: 150px; }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w140 { width: 140px; }
-:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup) .se-f .se-w130 { width: 130px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w240 { width: 240px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w220 { width: 220px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w180 { width: 180px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w150 { width: 150px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w140 { width: 140px; }
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-w130 { width: 130px; }
 
 /* ---- the two Settings forms (the Connections-style restyle): the row is a grid, the label column is
    the 140 px one (the longest env key, EU_KUBE_NAMESPACE) so every field starts at one x and no key
@@ -532,7 +532,7 @@ button.sw:disabled {
    inside its box and its preset chips on the right, the red rule rides the row's second grid line
    only while a value is invalid, and the read-only values (Facts, About) share one bright style.
    Connections and Squads carry no env keys and keep the shared flexible 150 px label above ---- */
-:is(#runners, #collectors, #wsSetup) .se-row {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-row {
   display: grid;
   grid-template-columns: 140px minmax(0, 1fr);
   column-gap: var(--lab-gap);
@@ -541,30 +541,30 @@ button.sw:disabled {
   padding: var(--gap) 4px;
   border-bottom: 1px solid var(--line);
 }
-:is(#runners, #collectors, #wsSetup) .se-sec .se-l {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec .se-l {
   width: auto; /* the grid track sizes the label; a fixed width clipped the long env keys */
 }
 /* the :not() form keeps the id-and-class specificity of the shared flexible rule above, so these win
    its flex and min-width exactly like a width class did in Squads */
-:is(#runners, #collectors, #wsSetup) .se-f input:not([type='checkbox']) {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input:not([type='checkbox']) {
   width: 84px;
   flex: none;
   min-width: 0;
   box-sizing: border-box;
 }
-:is(#runners, #collectors, #wsSetup) .se-f select {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f select {
   width: 84px;
   flex: none;
   min-width: 0;
   box-sizing: border-box;
 }
-:is(#runners, #collectors, #wsSetup) .se-f input.inp-text {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input.inp-text {
   width: 240px;
 }
-:is(#runners, #collectors, #wsSetup) .se-f input.secret {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input.secret {
   width: 240px; /* one width for every stored token: the inp-text box */
 }
-:is(#runners, #collectors, #wsSetup) .se-f input[type='number'] {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input[type='number'] {
   text-align: right;
   font-family: var(--font-mono);
   font-size: 13px;
@@ -573,22 +573,22 @@ button.sw:disabled {
   the left hosts the muted unit */
   -webkit-appearance: textfield;
 }
-:is(#runners, #collectors, #wsSetup) .se-f input[type='number']::-webkit-inner-spin-button,
-:is(#runners, #collectors, #wsSetup) .se-f input[type='number']::-webkit-outer-spin-button {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input[type='number']::-webkit-inner-spin-button,
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input[type='number']::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
-:is(#runners, #collectors, #wsSetup) .se-f input::placeholder {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input::placeholder {
   text-align: left;
 }
 /* the unit "s" lives INSIDE the seconds box at its left edge: small, muted (var(--placeholder)),
    dimmer than the bright right-aligned value, at the same inset as the text values' padding */
-:is(#runners, #collectors, #wsSetup) .numwrap {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .numwrap {
   position: relative;
   display: flex;
   flex: none;
 }
-:is(#runners, #collectors, #wsSetup) .numwrap .unit {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .numwrap .unit {
   position: absolute;
   left: 9px;
   top: 50%;
@@ -600,12 +600,12 @@ button.sw:disabled {
 /* a seconds box that shows its placeholder (no override yet) hides the unit: the unit sits at the
    same left inset and would smear the placeholder digits (the Queue tick box of a runner whose
    manifest carries a queue tick); a typed value brings it back */
-:is(#runners, #collectors, #wsSetup) .numwrap:has(input:placeholder-shown) .unit {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .numwrap:has(input:placeholder-shown) .unit {
   display: none;
 }
 /* the preset strip: one baseline row right of the input, the buttons vertically centered on it; the
    unit sits inside the box, never in a chip */
-:is(#squadEdit, #runners, #collectors, #wsSetup) .pchips {
+:is(#squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .pchips {
   display: flex;
   gap: var(--gap);
   align-items: center;
@@ -614,7 +614,7 @@ button.sw:disabled {
 }
 /* the chip is a small sibling of the input box: same border and fill language as the fields, the same
    mono 13 px as the seconds values, one fixed width for 2-3 digit numbers */
-:is(#squadEdit, #runners, #collectors, #wsSetup) .pchip {
+:is(#squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .pchip {
   width: 53px;
   height: 28px;
   box-sizing: border-box;
@@ -628,7 +628,7 @@ button.sw:disabled {
   font: 600 13px var(--font-mono);
   cursor: pointer;
 }
-:is(#squadEdit, #runners, #collectors, #wsSetup) .pchip.on {
+:is(#squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .pchip.on {
   border-color: var(--cyan);
   color: var(--cyan);
   background: var(--cyan-a08);
@@ -636,42 +636,42 @@ button.sw:disabled {
 /* the plain-word rule shows ONLY while invalid, inside the invalid row's cell above the divider,
    aligned with the field column: 6px below the input's bottom edge, and no bottom padding, so the gap
    to the divider stays the same as a valid row's */
-:is(#runners, #collectors, #wsSetup) .f-rule {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .f-rule {
   grid-column: 2;
   font-size: 12px;
   color: var(--red);
   padding: 6px 0 0;
 }
-:is(#runners, #collectors, #wsSetup) .f-rule:empty {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .f-rule:empty {
   display: none;
 }
 /* the Facts and About values ride the standard rows: the shared bright data-value style */
-:is(#runners, #collectors, #wsSetup) .se-f .se-v {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-v {
   font: 400 13.5px var(--font-mono);
   color: var(--text);
   overflow-wrap: anywhere;
 }
 /* one 20px value-line rhythm for every value row (Facts, About) and a compact EDIT button: consecutive
    About rows get equal heights and breathing room */
-:is(#runners, #collectors, #wsSetup) .se-f .se-v,
-:is(#runners, #collectors, #wsSetup) .se-f .coll-kv-v,
-:is(#runners, #collectors, #wsSetup) .se-f .coll-desc {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .se-v,
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .coll-kv-v,
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .coll-desc {
   line-height: 20px;
 }
-:is(#runners, #collectors, #wsSetup) .se-f .btn.sm {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .btn.sm {
   height: 20px;
   padding: 0 8px;
 }
 /* the Description prose follows the house value rhythm: UI font 13.5px, var(--text), the same weight
    as every other read-only value; it wraps naturally in its row next to the EDIT button */
-:is(#runners, #collectors, #wsSetup) .se-f .coll-desc {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .coll-desc {
   flex: 1 1 200px;
   margin: 0;
   font: 400 var(--fs-small) var(--font-ui);
   color: var(--text);
   white-space: pre-wrap;
 }
-:is(#runners, #collectors, #wsSetup) .se-f .coll-kv-v {
+:is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f .coll-kv-v {
   flex: 1 1 200px;
 }
 
@@ -795,6 +795,7 @@ button.dtab.on {
 }
 .es-chip .btn {
   flex: none;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
 }
 
 /* ---- the code viewer ---- */

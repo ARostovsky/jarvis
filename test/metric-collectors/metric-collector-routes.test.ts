@@ -259,4 +259,7 @@ test('PATCH /api/metric-collectors/config edits manifest.json, re-pins the appro
   assert.equal(liveRow.live?.err, undefined);
   assert.equal(liveRow.live?.failAt, undefined);
   assert.equal(liveRow.live?.restored, undefined);
+  // the live block carries every metric row and the verdict, the reading pool autoscale takes: the picker needs no per-collector fetch
+  assert.deepEqual(liveRow.live?.rows, [{ id: 'm1', label: 'M1', value: 1, state: 'ok' }]); // a row without an explicit state counts as ok
+  assert.equal(liveRow.live?.verdict, 'ok');
 });

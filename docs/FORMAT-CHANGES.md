@@ -24,6 +24,10 @@ The pipeline spec is at version 2; the two manifests are at version 1. The next 
 
 ## Within version 2
 
+22-12-2026: a spec grows the optional field `ticketFrom` (a literal prefix string of 1 to 60 chars, no `:` in it): a title that starts with the prefix carries as its ticket the text before the first `:`. There is no version bump: a version 2 file without the field parses and behaves as before (the id and link rules of the ticket column).
+
+22-12-2026: `pool_autoscale` grows the optional fields `on_shrink` and `on_grow` (whole numbers of 0 or more, default 1 each): `shrink` lowers the pool by `on_shrink` per tick instead of dropping it to `min` at once, and `grow` raises it by `on_grow` instead of by 1. There is no version bump: a version 2 file without the fields parses and scales as before with the defaults.
+
 22-12-2026: a `pool_autoscale` metrics entry accepts only `{ name, actionRow }`; the plain collector-name form is removed. There is no version bump: a version 2 file without plain entries parses as before. When a version 2 file fails parse at `pool_autoscale.metrics.N` with `Invalid input: expected object, received string`, replace the plain entry with its action-row object: `{ name: <collector>, actionRow: <row id or label>}`.
 
 ## Spec 2 (from 1)

@@ -27,6 +27,8 @@ import { conflictsOf } from './conflicts.ts';
 import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames, QUIET } from '../pipeline/pipeline-wiring.ts';
+import { poolToolArgs } from '../pipeline/pipeline-overrides.ts';
+import { maxPool } from '../pipeline/pipeline.ts';
 import { runScriptCommand } from '../pipeline/pipeline-script.ts';
 import { SPEC_NAME } from '../pipeline/pipeline-catalog.ts';
 import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-settings.ts';
@@ -1717,6 +1719,34 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }, async (a) => ok(await pipelines.advance({ ...a, resolve: a.resolve as 'retry' | 'skip' | 'done' | `step:${string}` | undefined }))),
     tool('pipeline_status', 'The status table of a pipeline, or of all pipelines of this workspace without pid.', { pid: z.string().optional() }, async ({ pid }) => ok(pipelines.status(pid))),
     tool('pipeline_stop', 'Stop a pipeline and its running step agents, or with pause: true only stop starting new items (and hold the queue of a serial step: no item gets an agent until resume). A pause may say why with a reason; the pause note names who paused.', { pid: z.string(), pause: z.boolean().optional(), reason: z.string().max(200).optional() }, async ({ pid, pause, reason }) => ok(await (pause ? pipelines.pause(pid, reason, ARBITER) : pipelines.stop(pid)))),
+    tool('pipeline_pool', `Set the pool size of a running pipeline by hand, hand it back to autoscale, or tune the autoscale itself. pool is the same move as the UI stepper: a manual number suspends the autoscale of a spec with a pool_autoscale section until auto: true hands the pool back. The autoscale fields (every, or its alias tickEvery, min, max, onShrink, onGrow) write the workspace override layer of the spec, exactly as the dialog's manage route: the spec file is never touched, the values apply from the next tick on, and a restart with a new pid keeps them; revert: true clears the whole entry and the spec values apply again. The bounds are the spec's: every 60 to 86400 seconds, min and max 1 to ${maxPool()}, onShrink and onGrow 0 or more. The answer names what changed.`, {
+      pid: z.string().describe('pipeline id'),
+      pool: z.number().optional().describe('the pool size, a whole number; a manual set suspends a running autoscale'),
+      auto: z.boolean().optional().describe('true hands the pool back to autoscale after a manual set suspended it'),
+      every: z.number().optional().describe('autoscale tick every N seconds, 60 to 86400'),
+      tickEvery: z.number().optional().describe('alias of every'),
+      min: z.number().optional().describe('the smallest pool the autoscale keeps'),
+      max: z.number().optional().describe('the largest pool the autoscale grows to'),
+      onShrink: z.number().optional().describe('how much a shrink tick lowers the pool, 0 or more (0 holds)'),
+      onGrow: z.number().optional().describe('how much the pool grows on a good tick, 0 or more (0 holds)'),
+      revert: z.boolean().optional().describe('true clears the workspace override entry of the spec; the spec values apply again'),
+    }, async ({ pid, ...args }) => {
+      const t = poolToolArgs(args);
+      const out: string[] = [];
+      if (t.manage) {
+        const r = await pipelines.manage(pid, t.manage);
+        out.push(t.manage.revert ? `override entry of the spec of ${pid} cleared: the spec values apply again` : `autoscale override of the spec of ${pid}: ${JSON.stringify(r.overrides)}`);
+      }
+      if (t.pool !== undefined) {
+        const r = await pipelines.setPool(pid, t.pool);
+        out.push(`pool of ${pid} set to ${r.pool}; a manual set suspends the autoscale of a spec with a pool_autoscale section until auto: true hands it back`);
+      }
+      if (t.auto) {
+        await pipelines.setPoolAuto(pid);
+        out.push(`autoscale of ${pid} active: it owns the pool again`);
+      }
+      return ok(out.join('\n'));
+    }),
   ];
 
   // The arbiter manages every agent; a lead agent only manages its own sub-agents; everyone gets the board.
@@ -2435,7 +2465,9 @@ export function listRunnerSources() {
 // staged copy still exists. Every row carries `runs` (the Runs choice: Everywhere / Per workspace / Nowhere) and
 // `globalEnabled` (false only when Nowhere, the old "Disabled everywhere" flag); with `ws` each row also carries
 // `fail` (the last failed poll of that collector in that workspace, null when the last poll was good) and `live`
-// (the compact live view of that collector in that workspace: state, at, failAt, err, restored, script; null when it is not shown there).
+// (the compact live view of that collector in that workspace: state, at, failAt, err, restored, script, and with metrics
+// also rows and verdict, the same reading `collectorReading` builds for pool autoscale plus each row's state, so the
+// metric-targets picker reads live values from this one payload with no per-collector fetch; null when it is not shown there).
 // The answer also carries `limits`, the tick and timeout bounds the dialog's field checks quote in their messages.
 export function listMetricCollectors(ws?: unknown) {
   const reg = collectorRegistry();
@@ -2461,7 +2493,8 @@ export function listMetricCollectors(ws?: unknown) {
           live: (() => {
             const v = views.get(p.name);
             if (!v) return null;
-            return { state: v.state, ...(v.at !== undefined && { at: v.at }), ...(v.failAt !== undefined && { failAt: v.failAt }), ...(v.err && { err: v.err }), ...(v.restored && { restored: true }), script: metricCollectorsHub().script(p.name) };
+            return { state: v.state, ...(v.at !== undefined && { at: v.at }), ...(v.failAt !== undefined && { failAt: v.failAt }), ...(v.err && { err: v.err }), ...(v.restored && { restored: true }), script: metricCollectorsHub().script(p.name),
+              ...(v.metrics.length && { rows: v.metrics.map((m) => ({ id: m.id, label: m.label, value: m.value, state: m.state ?? 'ok' })), verdict: worstState(v.metrics) }) };
           })() }),
       };
     }),
@@ -2674,6 +2707,8 @@ export const pipelineResume = async (ws: unknown, pid: string) => wsOrFail(ws).p
 // POST /api/pipelines/<pid>/pool: the panel's old pool action (the stepper). Body {auto: true} hands the pool back to autoscale after a manual set suspended it.
 export const pipelineSetPool = async (ws: unknown, pid: string, value: unknown) => wsOrFail(ws).pipelines.setPool(pid, value);
 export const pipelinePoolAuto = async (ws: unknown, pid: string) => wsOrFail(ws).pipelines.setPoolAuto(pid);
+// POST /api/pipelines/<pid>/manage: the autoscale override fields of the spec a pipeline runs (every, min, max, onShrink, onGrow, metrics; tickEvery is the alias of every), written to the workspace layer (pipeline-overrides.json), never the spec file. {revert: true} clears the whole entry.
+export const pipelineManage = (ws: unknown, pid: string, b: Record<string, unknown>) => wsOrFail(ws).pipelines.manage(pid, b);
 // POST /api/pipelines/<pid>/resolve: the user answers an escalated or waiting item from the UI, a thin adapter over the arbiter's pipeline_advance resolve moves. First answer wins: the item state refuses a stale resolve with the same plain message the arbiter gets, and an escalation routed to the arbiter (the pipeline's escalate.to, or the item's own escalate.rules match) is refused here (the UI hides its buttons; the arbiter's own pipeline_advance resolve still works). The QUIET tail line is arbiter-only text and is left out.
 export async function pipelineResolve(ws: unknown, pid: string, b: { item?: unknown; action?: unknown; step?: unknown; note?: unknown }): Promise<string> {
   const pipelines = wsOrFail(ws).pipelines;
