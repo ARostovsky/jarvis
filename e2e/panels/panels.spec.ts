@@ -117,6 +117,7 @@ test('an expanded panel with one row is as tall as its content, with no reserved
   const p = await jobsWorkspace(page);
   p.set('h1', { state: 'running', step: 'step', progress: { done: 1, total: 4 }, costUsd: 1.5 });
   await watchRunners(page, p.ws, p.name, ['h1']);
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 440 })); // the stacked layout: the wide grid adds a subgrid header row of its own
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(1);
   const gap = await jobsBlock(page).locator('.pn-body').evaluate((b) => b.clientHeight - b.scrollHeight);
   expect(gap).toBe(0);
@@ -330,15 +331,15 @@ test('one-line rows at every width: 440 px and above 640 px', async ({ page }) =
   const li = jobRow(page, p.name, 'w1');
   await expect(li.locator('.cost')).toBeVisible();
   const top = async (sel: string) => { let y = NaN; await expect.poll(async () => (y = (await li.locator(sel).first().boundingBox())?.y ?? NaN), { message: `${sel} has a box` }).not.toBeNaN(); return y; }; // a poll re-renders the row: retry while it is detached
-  expect((await page.locator('#panel').boundingBox())!.width).toBeCloseTo(440, 0);
+  const panelW = (w: number) => page.evaluate((v) => (window as any).setPanel({ ...(window as any).panelBox, w: v }), w); // the app's own geometry path (testhooks)
+  await panelW(440); // the drag floor: the narrow layout below the 640px container query
+  await expect.poll(async () => (await page.locator('#panel').boundingBox())!.width).toBeCloseTo(440, 0);
   expect(Math.abs((await top('.cost')) - (await top('.lab')))).toBeLessThan(6); // narrow: one line, the cost clips with the rest
   expect(Math.abs((await top('.id')) - (await top('.lab')))).toBeLessThan(6);
   expect((await li.boundingBox())!.height).toBeLessThan(30);
-  await page.evaluate(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 760 })));
-  await page.reload();
-  await tabOf(page, p.wsName).click();
+  await panelW(760);
   await expect(li.locator('.cost')).toBeVisible();
-  expect((await page.locator('#panel').boundingBox())!.width).toBeCloseTo(760, 0);
+  await expect.poll(async () => (await page.locator('#panel').boundingBox())!.width).toBeCloseTo(760, 0);
   expect(Math.abs((await top('.cost')) - (await top('.lab')))).toBeLessThan(6); // wide: one line
   expect((await li.boundingBox())!.height).toBeLessThan(30);
 });

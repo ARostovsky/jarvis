@@ -114,13 +114,14 @@ test('the button slots hold their x position in every state', async ({ page }) =
   expect(x3).toEqual(x0);
 });
 
-// The header is one row at the 440px default panel width (PANEL0/PANEL_MIN_W in panelgeom.js): the metadata
+// The header is one row at the 440px drag floor (PANEL_MIN_W in panelgeom.js; the default steps with the viewport): the metadata
 // is one whole flexible line (the figure included) that gives up its room first, ellipsized and then gone to
 // nothing; the name ellipsizes only after the metadata is already at zero; the buttons never move.
 test('one row at the 440px panel: the metadata gives way before the name, the buttons keep their slots', async ({ page }) => {
   const name = uniq('ctxrow');
   const ws = await createWs(page, name);
   await open(page, name);
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, w: 440 })); // the app's own geometry path (testhooks): the narrow floor
   await say(page, ws, 'say warm');
   await expect.poll(() => arbCtx(ws)?.tokens).toBe(30_000);
   const geo = () => page.evaluate(() => {
@@ -143,7 +144,7 @@ test('one row at the 440px panel: the metadata gives way before the name, the bu
       nameText: h2.textContent,
     };
   });
-  // The short arbiter name plus the full metadata line at 440px: the metadata alone absorbs the deficit.
+  // The short arbiter name plus the full metadata line at the 440px floor: the metadata alone absorbs the deficit.
   const arb = await geo();
   expect(arb.panelW).toBe(440);
   expect(arb.oneRow).toBe(true);

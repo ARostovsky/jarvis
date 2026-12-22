@@ -18,6 +18,7 @@ import { $, loadJson } from './util/dom.js';
 import { setUserView } from './viewport.js';
 import { archiveWs, archiving, notesWs, renameWs, stopAllWs } from './wsops.js';
 import { dropAgents } from './nodes.js';
+import { applyWsPanel } from './panelgeom.js';
 import { ui } from './ui.js';
 
 // ---- workspaces (tabs) ----
@@ -129,6 +130,7 @@ export function switchTo(id) {
   closeMenu();
   $('pclose').onclick(); // saves the open draft under the old workspace
   setWS(id);
+  applyWsPanel(); // the panel geometry is a per-workspace preference: the new workspace's own width applies
   $('dinput').value = '';
   $('dinput').oninput();
   try { localStorage.setItem('jarvis.ws', id); } catch {}

@@ -64,7 +64,7 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   // the narrow panel keeps the agent button of a rich row (retry badge, agent name) on screen: its floor
   // stops the one flex line squeezing the cell to zero width
   await expect(line(page, 'tix', 't3').locator('.pa')).toBeVisible();
-  // the panel is 440 px by default: one line per item, the item and its status on the same row
+  // the panel is one line per item, the item and its status on the same row, narrow or wide
   const box = async (sel: string) => (await t4.locator(sel).boundingBox())!;
   const spread = async () => { const bs = [await box('.pt'), await box('.pst')]; return Math.max(...bs.map((x) => x.y)) - Math.min(...bs.map((x) => x.y)); };
   expect(await spread()).toBeLessThan(8);
@@ -147,7 +147,7 @@ checks:
   // the second attempt of the same step: the retry badge joins the row, the agent cell is still there
   await call('pipeline_advance', { pipeline: 'rich', item: 'c1', verdict: 'partial', agent: agentOf(ws, 'c1') });
   await expect(row.locator('.prt')).toHaveText('retry 2/2');
-  // the panel is 440 px by default (the one narrow flex line): the rich row keeps its agent cell on a
+  // the one narrow flex line and the wide grid agree: the rich row keeps its agent cell on a
   // floor, the clip chain cuts the long name, the deficit never squeezes the cell to zero width
   await expect.poll(async () => row.locator('.pwho').evaluate((e) => Math.round(e.getBoundingClientRect().width)).catch(() => -1), { message: 'the agent cell keeps a floor', timeout: 10_000 }).toBeGreaterThanOrEqual(30);
   await expect(row.locator('.pa')).toBeVisible();
