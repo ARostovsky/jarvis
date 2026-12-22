@@ -7,7 +7,7 @@ import { formats } from '../formats.ts';
 import { type ScriptHandle, type ScriptRun } from './pipeline-script.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, MAX_ITEMS, maxPool, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, MAX_ITEMS, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { logLine } from '../server/perf.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
@@ -856,6 +856,26 @@ export function createPipelines(d: PipelineDeps) {
       return `${pause ? 'paused' : 'stopped'} ${pid}`;
   }
 
+  // The collector dependents join, shared by the api methods: for each metric collector, the names of this
+  // workspace's pipelines whose pool_autoscale.metrics name it (catalog specs parsed once, plus running pipelines).
+  function usingCollectors(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    const add = (m: unknown, pipeline: string) => {
+      const n = metricEntryName(m);
+      if (!n) return;
+      const l = out.get(n) ?? [];
+      if (!l.includes(pipeline)) l.push(pipeline);
+      out.set(n, l);
+    };
+    const data = d.data();
+    for (const s of listSpecs(data).specs) {
+      if (s.error) continue;
+      try { for (const m of resolveSpec(s.name, data).spec.pool_autoscale?.metrics ?? []) add(m, s.name); } catch { /* an invalid spec is listed with its own error; its collectors stay unknown */ }
+    }
+    for (const st of states.values()) if (st.status === 'running' || st.status === 'paused') for (const m of st.spec.pool_autoscale?.metrics ?? []) add(m, st.spec.pipeline);
+    return out;
+  }
+
   const api = {
     // Rebuilds state from one logged event (restore()).
     restore: fold,
@@ -940,6 +960,11 @@ export function createPipelines(d: PipelineDeps) {
 
     // Names of the specs of pipelines that still work, for another workspace's same-spec warning.
     activeNames: () => [...states.values()].filter((st) => st.status === 'running' || st.status === 'paused').map((st) => st.spec.pipeline),
+
+    // The collector dependents join and its one-collector lookup: which pipelines tick on which collector (see usingCollectors above).
+    usingCollectors,
+    // The pipeline names that tick on one collector, [] when none does.
+    usingCollector: (name: string): string[] => usingCollectors().get(name) ?? [],
 
     // True when an item of this branch is done or skipped: its worktree was freed on purpose and a restore must not add it back.
     itemEnded: (branch: string) => [...states.values()].some((st) => Object.values(st.items).some((i) => i.branch === branch && (i.state === 'done' || i.state === 'skipped'))),

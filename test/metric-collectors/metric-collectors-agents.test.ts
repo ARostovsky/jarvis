@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { testCollectorConfig, testRunnersConfig } from '../../e2e/runners-config-file.ts';
 import { resolveRunnersConfig, setRunnersConfig } from '../../src/runners/runners-config.ts';
 import { getCollectorConfig, resolveCollectorConfig, setCollectorConfig } from '../../src/metric-collectors/metric-collectors-config.ts';
+import { hashCollectorFolder } from '../../src/metric-collectors/metric-collector-sources.ts';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-collectors-agents-test-')));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
@@ -101,4 +102,37 @@ test('a metric collector: propose, approve (note), panel from the sink, tools, a
   setWorkspaceMetricCollectors(id, []);
   await until(() => panel().data.sources.some((s: any) => s.name === 'fakem'));
   assert.equal(panel().data.sources[0].name, 'fakem');
+});
+
+// The dependents guard: an out-of-band edit flips an approved collector to 'changed' at its next poll, and each
+// workspace whose pipelines tick on it gets one system note that names the collector and the pipelines. A collector
+// nothing depends on stays as quiet as before.
+test('an out-of-band edit of a collector with dependents wakes the arbiter once per flip; no dependents, no note', async () => {
+  const w = addWorkspace('mflip', undefined, {}, notes), id = w.meta.id;
+  const dir = getCollectorConfig().paths.sourcesDir;
+  const make = (name: string) => {
+    const d = join(dir, name);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'manifest.json'), JSON.stringify({ schema: 1, name, description: name, command: [process.execPath, 'run.mjs'], pollS: 1, timeoutS: 5, env: { set: { CTL: ctl } } }));
+    writeFileSync(join(d, 'run.mjs'), "import {readFileSync} from 'node:fs';console.log(readFileSync(process.env.CTL,'utf8'));\n");
+    approveMetricCollector(name, hashCollectorFolder(d).sha256);
+    return join(d, 'run.mjs');
+  };
+  const depFile = make('flipdep'), quietFile = make('flipquiet');
+  // a pipeline spec of this workspace ticks on flipdep: the dependents join reads the catalog
+  const cat = join(tmp, 'data', 'jarvis', 'workspaces', id, 'pipelines');
+  mkdirSync(cat, { recursive: true });
+  writeFileSync(join(cat, 'eval.yaml'), 'pipeline: eval\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\npool_autoscale: {metrics: [{name: flipdep, actionRow: q}], every: 60, min: 1, max: 3}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n');
+  const panel = () => w.panels.panels().find((p) => p.panelId === 'metrics') as any;
+  await until(() => panel()?.data?.sources?.some((s: any) => s.name === 'flipdep'));
+  const sysNotes = () => log(id).filter((e) => e.type === 'routed' && e.from === 'system').map((e) => e.text as string);
+  writeFileSync(depFile, `${readFileSync(depFile, 'utf8')}\n`); // the out-of-band edit
+  await until(() => sysNotes().some((t) => /flipdep/.test(t) && /eval/.test(t)));
+  assert.match(sysNotes().find((t) => /flipdep/.test(t))!, /files changed since approval/);
+  await new Promise((r) => setTimeout(r, 2500)); // a few more polls of the same flip
+  assert.equal(sysNotes().filter((t) => /flipdep/.test(t)).length, 1, 'one note per flip, not per poll');
+  writeFileSync(quietFile, `${readFileSync(quietFile, 'utf8')}\n`); // a collector no pipeline names
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(log(id).filter((e) => e.type === 'routed' && e.from === 'system' && /flipquiet/.test(e.text)).length, 0, 'no dependents: no note');
+  assert.equal(panel().data.sources.find((s: any) => s.name === 'flipdep')?.state, 'stale', 'the flipped collector reads as stale');
 });

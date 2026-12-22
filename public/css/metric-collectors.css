@@ -33,6 +33,14 @@
   min-width: 0;
   flex: none;
 }
+/* the dependents line under the fixed head: the pipeline names at rest, wrapping with many of them */
+.coll-deps {
+  margin: 8px 0 0;
+  font: 400 13.5px var(--font-ui);
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .coll-lastpoll {
   flex: none;
   font-size: var(--fs-small);

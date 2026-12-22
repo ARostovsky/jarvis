@@ -12,7 +12,7 @@ export { limits, NAME_RE };
 // The default id rule. A manifest can only narrow it: both patterns must match.
 export const DEFAULT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@#=+-]{0,199}$/;
 export const NOTIFY = ['any', 'terminal', 'failed', 'none'] as const;
-const BANNED_DIRS = new Set(['.venv', 'node_modules', '__pycache__']);
+const BANNED_DIRS = new Set(['.venv', 'node_modules']);
 // Row fields a slow_fields entry may name (`cost` means `costUsd`); never the identity or the state.
 export const SLOW_FIELD_NAMES: Record<string, string> = { cost: 'costUsd', costUsd: 'costUsd', label: 'label', detail: 'detail', step: 'step', progress: 'progress', startedAt: 'startedAt', finishedAt: 'finishedAt', link: 'link', error: 'error' };
 
@@ -221,9 +221,12 @@ export function hashFolder(dir: string, label = 'runner source folder'): { sha25
       const p = join(abs, e), r = rel ? `${rel}/${e}` : e, st = lstatSync(p);
       if (st.isSymbolicLink()) throw new Error(`${label}: ${r} is a symlink (not allowed)`);
       if (st.isDirectory()) {
+        // Python bytecode caches are invisible to the hash and the file list: a collector or runner poll may write them at any time, so they must never void an approval.
+        if (e === '__pycache__') continue;
         if (BANNED_DIRS.has(e)) throw new Error(`${label}: ${r} is not allowed (dependencies come from a tool cache, e.g. uv run --with)`);
         walk(p, r);
       } else if (st.isFile()) {
+        if (e.endsWith('.pyc')) continue; // same rule for a stray bytecode file outside a __pycache__ folder
         // The screenshot file stays in the hash (approved code may read it), but an oversize one only needs hashing, not the 1 MB folder limit.
         if (r === skip) { files.push({ path: r, size: st.size, sha256: shaFile(p) }); continue; }
         if (files.length >= limits().maxFolderFiles) throw new Error(`${label}: more than ${limits().maxFolderFiles} files`);
@@ -289,6 +292,14 @@ export function loadSource<M extends SourceManifest>(folder: string, validate: (
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')); } catch (e) { throw new Error(`manifest.json: ${(e as Error).message}`); }
   const { manifest, warnings } = validate(raw, opts.name);
+  // A command or args entry that resolves to a Python bytecode file would run code the folder hash never covers (hashFolder skips it), so it is refused.
+  for (const e of [...manifest.command, ...manifest.args, ...(manifest.cancel ? [...manifest.cancel.command, ...manifest.cancel.args] : [])]) {
+    if (typeof e !== 'string' || isAbsolute(e) || e.startsWith('-')) continue;
+    const p = join(folder, e);
+    if (!existsSync(p) || !lstatSync(p).isFile()) continue;
+    const segs = e.split('/');
+    if (segs.at(-1)!.endsWith('.pyc') || segs.includes('__pycache__')) throw new Error(`manifest.json: command or args points at "${e}", a Python bytecode file the approval hash never covers. Allowed: a file the folder hash covers.`);
+  }
   const { sha256, files } = hashFolder(folder, `${label} folder`);
   if (opts.loc) warnings.push(...checkLocations(folder, manifest, opts.loc, `${label} folder`));
   return { folder: real(folder), manifest, sha256, files, warnings };

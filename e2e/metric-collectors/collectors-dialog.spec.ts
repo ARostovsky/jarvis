@@ -2,9 +2,9 @@
 // list rows with state chips, the sublists per C9 and C10, the detail pane with facts and the code viewer, the failure
 // box of a failed collector, the live strip of the fixed head, the Show mode override list (eye + effective-state
 // label), the dirty guard and the proposals. Mirrors e2e/runners/runners-dialog.spec.ts.
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, panelsOf, COLLECTOR_SOURCES_DIR, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, panelsOf, COLLECTOR_SOURCES_DIR, DATA, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -47,8 +47,11 @@ const rowAbove = (page: Page, name: string, capText: string) => expect.poll(asyn
 
 test('global scope: the list rows, the detail facts and code tabs, Approve of a not-approved folder with a note', async ({ page }) => {
   const src = fakeMetricCollector({ description: 'Deterministic test metric collector' });
-  let slowFiles = true; // hold the files back, so the disabled state of Approve is observable
-  await page.route('**/api/metric-collectors/files*', async (r) => { if (slowFiles) await new Promise((res) => setTimeout(res, 600)); await r.continue(); });
+  // Hold the files response until the "Loading files..." state has been asserted: a fixed delay loses to a
+  // loaded host (the assertions before it can already outlast it), so the barrier is released by hand.
+  let releaseFiles = () => {};
+  const filesHeld = new Promise<void>((res) => (releaseFiles = res));
+  await page.route('**/api/metric-collectors/files*', async (r) => { await filesHeld; await r.continue(); });
   await openGlobal(page);
   await expect(page.locator('#collectors')).toHaveClass('dlg wide');
   const r = row(page, src.name);
@@ -67,7 +70,7 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   await expect(detail(page).locator('.coll-name')).toHaveText(src.name); // the fixed pane head
   await expect(detail(page).locator('.dtabs')).toHaveCount(0); // a not-approved collector flips to the code-first review: no tab row
   await expect(detail(page).locator('.coll-facts')).toContainText('Poll every'); // the compact facts line of the review
-  slowFiles = false;
+  releaseFiles(); // let the files load from here on
   // the opened-files rule (Q4): the load shows one file, Approve waits for the other one and says so next to it
   await expect(detail(page).locator('.code .code-tab').first()).toBeVisible();
   await expect(ap).toBeDisabled();
@@ -253,10 +256,14 @@ test('workspace scope: the Enabled switch, the Not running here sublist and the 
   await row(page, c.name).click();
   await expect(detail(page).locator('[role=switch]')).toHaveCount(0);
   await expect(detail(page).getByRole('button', { name: 'Approve' })).toBeVisible();
-  // Q6: the selected row never dims: a selected grey row reads like a normal one
-  const selName = await row(page, c.name).locator('.md-name').evaluate((e) => getComputedStyle(e).color);
-  const plainName = await row(page, a.name).locator('.md-name').evaluate((e) => getComputedStyle(e).color);
-  expect(selName).toBe(plainName);
+  // Q6: the selected row never dims: a selected grey row reads like a normal one. One polled read over both
+  // names: the list rebuilds on every data change and briefly detaches a row, so two separate reads can straddle it.
+  await expect.poll(async () => {
+    return await page.locator('#collectors .md-list').evaluate((l, [sel, plain]) => {
+      const color = (name: string) => { const e = l.querySelector(`.md-row[data-name="${name}"] .md-name`); return e ? getComputedStyle(e).color : ''; };
+      return color(sel) === color(plain) && color(sel) !== '';
+    }, [c.name, a.name]);
+  }, { message: 'the selected grey row reads like a normal one' }).toBe(true);
 
   // the approved row: the switch is on, a change fills the row and counts in the footer, and moves only after SAVE
   await row(page, a.name).click();
@@ -767,4 +774,77 @@ test('sidebar names with a long shared prefix truncate in the middle, the toolti
     expect(t.text.startsWith(pfx.slice(0, 10))).toBe(true); // the start stays visible
     expect(t.text.endsWith(name.slice(-10))).toBe(true); // and so does the end
   }
+});
+
+// ---- the dependents guard: the pipelines whose pool_autoscale ticks on a collector ----
+// One spec of the workspace catalog that names `collector` in its pool_autoscale.metrics; its actionRow is the `pool` row the collector prints.
+const depSpec = (ws: string, n: string, collector: string) => {
+  const cat = join(DATA, 'workspaces', ws, 'pipelines');
+  mkdirSync(cat, { recursive: true });
+  writeFileSync(join(cat, `${n}.yaml`), `pipeline: ${n}\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\npool_autoscale: {metrics: [{name: ${collector}, actionRow: pool}], every: 60, min: 1, max: 3}\nstart: a\nsteps:\n  a:\n    prompt: do a\n    on: {verified: done}\n`);
+};
+
+test('the collector card: a cyan counter chip and a names line while pipelines tick on it, none without', async ({ page }) => {
+  const src = fakeMetricCollector();
+  await src.approve(page);
+  src.set([{ id: 'pool', label: 'Pool', value: 'grow' }]);
+  const name = uniq('depcard');
+  const ws = await createWs(page, name);
+  depSpec(ws, 'eval', src.name);
+  depSpec(ws, 'eval-2', src.name);
+  await open(page, name);
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  const chipEl = detail(page).locator('.coll-head .chip.dep');
+  await expect(chipEl).toHaveText('2 pipelines'); // A2: the counter chip next to the name
+  await expect(chipEl).toHaveAttribute('title', 'eval-2, eval');
+  await expect(chipEl).toHaveCSS('color', 'rgb(79, 216, 255)'); // var(--cyan)
+  await expect(detail(page).locator('.coll-deps')).toHaveText('pipelines: eval-2, eval'); // A3: the names at rest
+  // the line sits under the head and above the tabs
+  const head = await detail(page).locator('.coll-head').boundingBox(), line = await detail(page).locator('.coll-deps').boundingBox(), tabs = await detail(page).locator('.dtabs').boundingBox();
+  expect(line!.y).toBeGreaterThan(head!.y + head!.height - 1);
+  expect(tabs!.y).toBeGreaterThan(line!.y + line!.height - 1);
+  // a collector no pipeline names looks exactly like before: no chip, no line
+  const other = fakeMetricCollector();
+  await other.approve(page);
+  await page.evaluate(() => (window as any).loadMetricCollectors());
+  await row(page, other.name).click();
+  await expect(detail(page).locator('.coll-head .chip.dep')).toHaveCount(0);
+  await expect(detail(page).locator('.coll-deps')).toHaveCount(0);
+  await expect(detail(page).locator('.coll-head .coll-name')).toHaveText(other.name);
+});
+
+test('the approval card: an amber block names the pipelines above the buttons, none without dependents', async ({ page }) => {
+  const name = uniq('apdep');
+  const ws = await createWs(page, name, { notes: tmp('notes') });
+  const draft = fakeMetricCollector({}, tmp('drafts'));
+  const plain = fakeMetricCollector({}, tmp('drafts'));
+  depSpec(ws, 'eval', draft.name);
+  depSpec(ws, 'eval-2', draft.name);
+  await open(page, name);
+  await callTool(page, ws, 'propose_metric_collector', { name: draft.name, dir: draft.dir, report: 'ok' });
+  const card = page.locator(`#asks [data-metric-collector="${draft.name}"]`);
+  await expect(card).toBeVisible();
+  const warn = card.locator('.warnbar');
+  await expect(warn).toHaveText('Changing this collector affects 2 pipelines: eval-2, eval');
+  await expect(warn).toHaveCSS('background-color', 'rgb(51, 41, 15)'); // var(--warn-bg)
+  await expect(warn).toHaveCSS('border-left-color', 'rgb(240, 180, 90)'); // var(--warn), the amber left bar
+  // the block sits between the file contents and the reason input, above the buttons
+  const files = await card.locator('pre').last().boundingBox(), wb = await warn.boundingBox(), reason = await card.locator('input').first().boundingBox();
+  expect(wb!.y).toBeGreaterThan(files!.y + files!.height - 1);
+  expect(reason!.y).toBeGreaterThan(wb!.y + wb!.height - 1);
+  // the dialog proposal pane shows the same block above its own buttons
+  await openGlobal(page);
+  const r = await propRow(page, draft.name);
+  await r.click();
+  await expect(detail(page).locator('.warnbar')).toHaveText('Changing this collector affects 2 pipelines: eval-2, eval');
+  const acts = detail(page).locator('.rd-acts');
+  expect((await detail(page).locator('.warnbar').boundingBox())!.y).toBeLessThan((await acts.boundingBox())!.y);
+  // a proposal nothing depends on shows no block anywhere
+  await callTool(page, ws, 'propose_metric_collector', { name: plain.name, dir: plain.dir, report: 'ok' });
+  const card2 = page.locator(`#asks [data-metric-collector="${plain.name}"]`);
+  await expect(card2.locator('.warnbar')).toHaveCount(0);
+  const r2 = await propRow(page, plain.name);
+  await r2.click();
+  await expect(detail(page).locator('.warnbar')).toHaveCount(0);
 });

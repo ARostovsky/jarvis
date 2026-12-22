@@ -18,7 +18,11 @@ export function hashCollectorFolder(dir: string): { sha256: string; files: FileI
   try { raw = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); } catch { return whole; } // a broken manifest is a validation fault, not a hashing one
   const entries: unknown[] = [...(Array.isArray(raw.command) ? raw.command : []), ...(Array.isArray(raw.args) ? raw.args : [])];
   const script = entries.find((e): e is string => typeof e === 'string' && !isAbsolute(e) && !e.startsWith('-') && existsSync(join(dir, e)) && lstatSync(join(dir, e)).isFile());
-  if (script) return { sha256: whole.files.find((f) => f.path === script)!.sha256, files: whole.files };
+  if (script) {
+    const pinned = whole.files.find((f) => f.path === script);
+    if (!pinned) throw new Error(`metric collector folder: the command file ${script} is not covered by the folder hash (a Python bytecode file)`);
+    return { sha256: pinned.sha256, files: whole.files };
+  }
   const rest = whole.files.filter((f) => f.path !== 'manifest.json');
   return { sha256: createHash('sha256').update(rest.map((f) => `${f.path}\0${f.size}\0${f.sha256}`).join('\n')).digest('hex'), files: whole.files };
 }

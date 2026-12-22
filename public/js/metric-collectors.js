@@ -1,5 +1,5 @@
 import { post, postJson } from './api.js';
-import { chip, guardDlg, mdRow, openDlg, rowOf, secsField, sec, switchRow, tabsRow, valOf } from './dlgkit.js';
+import { chip, guardDlg, mdRow, openDlg, rowOf, secsField, sec, switchRow, tabsRow, valOf, warnBar } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { fmtNum, spark } from './panels/metrics-model.js';
 import { wsMetricCollectors, wsNames } from './state.js';
@@ -256,6 +256,18 @@ const collHead = (disp, raw, live, ...chips) => {
   if (raw && raw !== disp) nm.title = raw; // a label replaces the name: the raw name stays in the tooltip
   return h('div', 'coll-head', nm, ...chips, live);
 };
+// ---- the dependents guard: the pipelines whose pool_autoscale ticks on this collector ----
+// The card head: a cyan counter chip next to the name (its tooltip and the line under the head list the
+// pipeline names). Both exist only while at least one pipeline names the collector.
+const depChip = (d) => {
+  const c = h('span', 'chip dep', `${d.count} pipeline${d.count === 1 ? '' : 's'}`);
+  c.title = d.names.join(', ');
+  return c;
+};
+const depLine = (d) => h('div', 'coll-deps', `pipelines: ${d.names.join(', ')}`);
+// The amber block above the Approve/Reject buttons of the review pane, the proposal pane and the ask card.
+// No "running": the join counts catalog specs, which may never have started.
+const depWarn = (d) => warnBar(`Changing this collector affects ${d.count} pipeline${d.count === 1 ? '' : 's'}: ${d.names.join(', ')}`);
 // ---- the live strip of the fixed head: verdict chip, last poll age, headline value, sparkline ----
 // The four looks: healthy (green), stale (amber, "stale"), failed (red, the error in the tooltip),
 // never polled (grey). The strip reads the live block of its workspace: the dialog's own in the
@@ -392,9 +404,13 @@ function collDetail(w) {
   const d = h('div', 'md-detail');
   const p = collList.find((x) => x.name === collSel);
   const e = p ? collProps.find((x) => x.name === collSel && x.hash !== p.hash) : collProps.find((x) => propKey(x) === collSel);
-  if (e) { d.append(collHead(e.manifest?.label ?? e.name, e.name, stripNever(), chip('not-approved')), ...proposalDetail(e)); return d; }
+  if (e) {
+    d.append(collHead(e.manifest?.label ?? e.name, e.name, stripNever(), ...(e.dependents ? [depChip(e.dependents)] : []), chip('not-approved')), ...(e.dependents ? [depLine(e.dependents)] : []), ...proposalDetail(e));
+    return d;
+  }
   if (!p) return d;
-  d.append(collHead(p.label ?? p.name, p.name, collStrip(p), chip(p.status), ...(p.fail ? [chip('failed')] : [])));
+  d.append(collHead(p.label ?? p.name, p.name, collStrip(p), ...(p.dependents ? [depChip(p.dependents)] : []), chip(p.status), ...(p.fail ? [chip('failed')] : [])));
+  if (p.dependents) d.append(depLine(p.dependents)); // the muted line under the head: the pipeline names at rest
   if (p.status === 'not-approved' || p.status === 'changed') { d.append(...reviewDetail(p)); return d; } // the code-first review flip: no tab row (Q1)
   d.append(tabsRow([
     { id: 'overview', label: 'Settings' }, { id: 'manifests', label: 'Manifests' },
@@ -624,6 +640,7 @@ function reviewDetail(p) {
     ...(p.description ? [h('p', 'rd-desc', p.description)] : []),
     factsLine(p),
     filesHost(p, { warn: 'Read both files before you approve' }),
+    ...(p.dependents ? [depWarn(p.dependents)] : []),
     h('div', 'rd-acts', approveBtn(p.name, p.hash)),
   ];
 }
@@ -805,6 +822,7 @@ function proposalDetail(e) {
     ...(e.manifest?.description ? [h('p', 'rd-desc', e.manifest.description)] : []),
     factsLine(e.manifest ?? {}),
     filesHost(e, { warn: 'Read both files before you approve' }),
+    ...(e.dependents ? [depWarn(e.dependents)] : []),
     h('div', 'rd-acts', reason, rj, approveBtn(e.name, e.hash)),
   ];
 }
@@ -841,6 +859,7 @@ export function showCollProposal(e) {
     e.hash && h('small', 'hash', `Folder hash ${String(e.hash).slice(0, 12)}`),
     h('small', '', files.length ? `Files: ${files.map((f) => f.path ?? f.name).join(', ')}` : 'Files'), view,
     e.report && h('pre', '', typeof e.report === 'string' ? e.report : JSON.stringify(e.report, null, 2)),
+    e.dependents && depWarn(e.dependents),
     reason, approve, reject].filter(Boolean));
   $('asks').append(card);
 }
@@ -975,8 +994,8 @@ function sigOf() {
     hm ? histCache.get(`${stripWs(sel) ?? ''}:${sel.name}:${hm.id}`)?.at ?? 0 : 0];
   return JSON.stringify([
     w?.id ?? null, w?.name ?? '',
-    collList.map((p) => [p.name, p.status, p.hash, p.globalEnabled, p.fail?.at ?? null, p.fail?.error ?? null]),
-    collProps.map((e) => [e.name, e.hash]),
+    collList.map((p) => [p.name, p.status, p.hash, p.globalEnabled, p.fail?.at ?? null, p.fail?.error ?? null, p.dependents?.names.join(',') ?? null]),
+    collProps.map((e) => [e.name, e.hash, e.dependents?.names.join(',') ?? null]),
     w ? wsMetricCollectors.get(w.id) ?? null : null,
     collSel, collTab,
     filesCache.has(`${shown?.name ?? collSel}:${selHash}`),
