@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { type Efforts } from './connections.ts';
 import type { Role, Squad } from './squads.ts';
 import { roleLines, roleModelEntry, rolePromptOf, resolveSpawn } from './agents-roles.ts';
-import { ARBITER, EFFORTS, type Agent } from './agents-types.ts';
+import { EFFORTS, type Agent } from './agents-types.ts';
 import type { ItemWorkdir } from './agents-worktree.ts';
 
 export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string };
@@ -22,13 +22,12 @@ export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec): { rol
 
 export type SpawnToolCtx = {
   squadOf: () => Squad | undefined;
-  agents: Map<string, Agent>;
   owner: string;
   spawnAgent: (name: string, task: string, repo?: string, parentId?: string, spec?: SpawnSpec, workdir?: ItemWorkdir) => Promise<Agent>;
   ok: (v: unknown) => { content: { type: 'text'; text: string }[] };
 };
 
-export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: SpawnToolCtx) => {
+export const spawnAgentTool = ({ squadOf, owner, spawnAgent, ok }: SpawnToolCtx) => {
   // The role list lives only here, per 3.11: the prompts carry the rules and point at it.
   const squad = squadOf(), ids = (squad?.roles ?? []).map((r) => r.id);
   const lines = roleLines(squad);
@@ -42,10 +41,12 @@ export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: Spawn
     effort: z.enum(EFFORTS).optional().describe('reasoning effort, an override of the role\'s own'),
     memoryTask: z.string().min(1).optional().describe('task memory slug (lowercase letters, digits and dashes, at most 40 chars): agents spawned with the same slug share one task memory folder; sub-agents inherit it'),
   }, async ({ name, task, repo, role, effort, lead, memoryTask }) => {
-    const parent = agents.get(owner)!;
-    const choice = resolveSpawn(squadOf(), role, effort, owner === ARBITER ? undefined : parent.role, parent.effort);
+    const choice = resolveSpawn(squadOf(), role, effort);
     if (!choice.ok) throw new Error(choice.error);
     const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead, memoryTask });
-    return ok({ id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) });
+    const body = { id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) };
+    // No spawn path sets a note today (every other adjustment is a refusal); if one is ever added, it must
+    // surface here as its own leading text block, impossible to miss.
+    return choice.note ? { content: [{ type: 'text' as const, text: `NOTE: ${choice.note}` }, ...ok(body).content] } : ok(body);
   });
 };

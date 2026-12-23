@@ -260,13 +260,25 @@ test.describe('role-based spawn', () => {
     expect(spawned(ws, 'gone')).toBeUndefined();
   });
 
-  test('a lead cannot spawn above its base rank: the child runs under the lead role and the note says so', async ({ page }) => {
-    const r = await post(page, '/api/workspaces', { name: uniq('clamp') });
+  test('a lead spawns a role above its base rank: the child runs under that role, with no NOTE', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('rankfree') });
     const ws = (await r.json()).id;
     await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'boss', role: 'coder', lead: true, task: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'judge', task: 'say judged', role: 'reviewer' })}\nresult\nsay lead done` })}`);
     await expect.poll(() => spawned(ws, 'judge')).toBeTruthy();
-    expect(spawned(ws, 'judge')).toMatchObject({ role: 'coder', model: 'sonnet' }); // under the lead's own role, not reviewer
-    await expect.poll(() => texts(ws, spawned(ws, 'boss').id)).toContain('is above your base rank: spawned under your own role');
+    expect(spawned(ws, 'judge')).toMatchObject({ role: 'reviewer', model: 'opus', effort: 'high' }); // the requested role, not the lead's own coder
+    await expect.poll(() => texts(ws, spawned(ws, 'boss').id)).toContain('lead done');
+    expect(texts(ws, spawned(ws, 'boss').id)).not.toContain('NOTE'); // a clean role spawn carries no adjustment
+  });
+
+  test('a lead at a lower effort spawns a role at the role\'s own effort: no clamp, an explicit effort is honored', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('effclamp') });
+    const ws = (await r.json()).id;
+    await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'boss', lead: true, effort: 'low', task: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'rev', task: 'say reviewed', role: 'reviewer' })}\nresult\ntool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'lo', task: 'say low', role: 'searcher', effort: 'high' })}\nresult\nsay lead done` })}`);
+    await expect.poll(() => spawned(ws, 'rev')).toBeTruthy();
+    expect(spawned(ws, 'rev')).toMatchObject({ role: 'reviewer', model: 'opus', effort: 'high' }); // the reviewer's own high, though the lead runs at low
+    await expect.poll(() => spawned(ws, 'lo')).toBeTruthy();
+    expect(spawned(ws, 'lo')).toMatchObject({ role: 'searcher', effort: 'high' }); // an explicitly passed effort is honored as-is
+    expect(texts(ws, spawned(ws, 'boss').id)).not.toContain('effort lowered');
   });
 
   test('a pipeline step resolves its role through the squad; an unknown role pauses the pipeline', async ({ page }) => {

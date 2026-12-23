@@ -34,6 +34,7 @@ import './panels/body.js';
 import './pipelines-dialog.js';
 import './panels/columns.js';
 import './runners.js';
+import './memory-promotes.js';
 import './connections.js';
 import './ui.js';
 import './title.js';

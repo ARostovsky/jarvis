@@ -44,6 +44,7 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: gear menu, Archived workspaces, New workspace, dirty agent delete |
 | `panels-extra` | `panels-extra-shots.spec.ts` | 19 | checklist panel, Metrics panel edges, Jobs panel extras, the Pipelines dialog |
 | `runners-extra` | `runners-extra-shots.spec.ts` | 8 | Runners dialog and Metric collectors states the other specs skip |
+| `memory` | `memory-shots.spec.ts` | 1 | the staged global promote approval card |
 | `metrics-dialog` | `metrics-dialog-shots.sh` | 10 | every visual state of the Metric collectors dialog and the Metrics panel |
 | `ui-live` | `ui-live-shots.sh` | 50 | live shots of a RUNNING instance, 12 live specs (see Live shots) |
 

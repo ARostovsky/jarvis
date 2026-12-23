@@ -17,11 +17,11 @@ const { addWorkspace, workspaces, setWorkspaceSquad, askQuick } = await import('
 type Squad = Parameters<typeof resolveSpawn>[0];
 const log = (id: string): any[] => readFileSync(join(data, 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
 
-// The squad of the resolveSpawn tests: one role per base plus one without a base (spawnable by anyone).
+// The squad of the resolveSpawn tests: one role per base plus one without a base.
 const squad = (over: Partial<NonNullable<Squad>> = {}): NonNullable<Squad> => ({ id: 's', name: 'S', roles: [
   { id: 'seek', description: 'finds things', model: 'haiku', base: 'searcher', effort: 'low' },
   { id: 'write', description: 'writes code', model: 'sonnet', base: 'coder' },
-  { id: 'judge', description: 'judges work', model: 'opus', base: 'reviewer' },
+  { id: 'judge', description: 'judges work', model: 'opus', base: 'reviewer', effort: 'high' },
   { id: 'free', description: 'no base at all', model: 'sonnet' },
 ], ...over });
 
@@ -52,30 +52,17 @@ test('rolePromptOf: a set prompt is the full prompt, an empty one falls back to 
   assert.equal(rolePromptOf(undefined), '');
 });
 
-test('a lead cannot spawn a role above its base rank: it spawns its own role instead, with a note', () => {
-  const r = resolveSpawn(squad(), 'judge', undefined, 'write', 'medium') as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([r.role?.id, r.effort], ['write', undefined]);
-  assert.equal(r.note, 'role "judge" is above your base rank: spawned under your own role "write" instead');
-});
-
-test('a role without a base, and a lead without a base role, spawn any role', () => {
-  const r = resolveSpawn(squad(), 'free', undefined, 'seek', 'low') as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([r.role?.id, r.note], ['free', undefined]);
-  const r2 = resolveSpawn(squad(), 'judge', undefined, 'free', 'high') as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([r2.role?.id, r2.note], ['judge', undefined]); // the lead's own role has no rank
-});
-
-test('a sub-agent effort is capped at the lead effort and at squad.leadMaxEffort, with a note; the arbiter is never clamped', () => {
-  const r = resolveSpawn(squad(), 'write', 'high', 'write', 'low') as Extract<SpawnChoice, { ok: true }>;
-  assert.equal(r.effort, 'low');
-  assert.equal(r.note, 'effort lowered to low (your own effort low)');
-  const r2 = resolveSpawn(squad({ leadMaxEffort: 'low' }), 'write', 'high', 'write', 'high') as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([r2.effort, r2.note], ['low', "effort lowered to low (the squad's leadMaxEffort low)"]);
-  const arbiter = resolveSpawn(squad(), 'judge', 'high', undefined, undefined) as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([arbiter.role?.id, arbiter.effort, arbiter.note], ['judge', 'high', undefined]);
-  const roleless = resolveSpawn(squad(), undefined, 'high', 'write', 'medium') as Extract<SpawnChoice, { ok: true }>;
-  assert.deepEqual([roleless.role, roleless.effort], [undefined, 'medium']); // a lead with no role still gets the effort cap
+test('a spawn takes the named role at the role\'s own effort or the passed one: no clamp, no substitution, no note', () => {
+  const def = resolveSpawn(squad(), 'judge', undefined) as Extract<SpawnChoice, { ok: true }>;
+  assert.deepEqual([def.role?.id, def.effort, def.note], ['judge', 'high', undefined]); // the reviewer above the coder rank, at its own high, whoever spawns it
+  const explicit = resolveSpawn(squad(), 'judge', 'low') as Extract<SpawnChoice, { ok: true }>;
+  assert.deepEqual([explicit.role?.id, explicit.effort, explicit.note], ['judge', 'low', undefined]); // an explicitly passed effort is honored as-is
+  const free = resolveSpawn(squad(), 'free', undefined) as Extract<SpawnChoice, { ok: true }>;
+  assert.deepEqual([free.role?.id, free.note], ['free', undefined]); // a role without a base spawns like any other
+  const roleless = resolveSpawn(squad(), undefined, 'high') as Extract<SpawnChoice, { ok: true }>;
+  assert.deepEqual([roleless.role, roleless.effort], [undefined, 'high']);
   assert.deepEqual(resolveSpawn(undefined, undefined, 'high'), { ok: true, effort: 'high' }); // no squad: only the effort override
+  assert.ok(!readFileSync(resolve('src/agents/agents-roles.ts'), 'utf8').includes('effort lowered'), 'the effort clamp is gone from the code');
 });
 
 test('effortFor maps each effort through the connection map, unmapped and connectionless ones pass through', () => {

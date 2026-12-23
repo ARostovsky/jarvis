@@ -28,6 +28,7 @@
     "shots:voice": "playwright test -c scripts/shots/shots.config.ts voice-shots.spec.ts",
     "shots:panels-extra": "playwright test -c scripts/shots/shots.config.ts panels-extra-shots.spec.ts",
     "shots:runners-extra": "playwright test -c scripts/shots/shots.config.ts runners-extra-shots.spec.ts",
+    "shots:memory": "playwright test -c scripts/shots/shots.config.ts memory-shots.spec.ts",
     "shots:buttons": "playwright test -c scripts/shots/shots.config.ts buttons-shots.spec.ts",
     "shots:frames": "playwright test -c scripts/shots/shots.config.ts frames-shots.spec.ts",
     "shots:rows": "playwright test -c scripts/shots/shots.config.ts rows-shots.spec.ts",

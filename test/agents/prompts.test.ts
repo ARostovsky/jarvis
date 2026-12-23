@@ -140,6 +140,11 @@ test('arbiter prompt: lead-first delegation, small briefs, no separate review-sp
   assert.ok(lead.includes('When a sub-agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", restart it with a short summary of its state and the remaining work, instead of letting it continue.'), 'the lead restarts its overflowed sub-agents');
 });
 
+test('LEAD_PROMPT: a spawn result that opens with a NOTE is never proceeded on silently', () => {
+  const lead = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8').match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
+  assert.ok(lead.includes('A spawn result that opens with a NOTE reports any adjusted parameters: never proceed on it silently, tell the arbiter about the adjustment in your report and ask, or re-plan around it explicitly.'), 'the lead escalates an adjusted spawn instead of proceeding');
+});
+
 test('spawn_agent lead parameter: default false, true for multi-part or scattered work', () => {
   const src = readFileSync(new URL('../../src/agents/agents-spawn.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('true for multi-part or scattered work the agent should split into sub-agents; the default once the work needs more than two agents.'), 'the new lead description');

@@ -1,0 +1,24 @@
+/* The global memory promote approvals: the card above the chat; only the card extras and the staged-file
+   box live here. */
+.ask.memory-promote .warn {
+  color: var(--red);
+}
+.ask.memory-promote small {
+  display: block;
+  opacity: .7;
+  margin: 4px 0;
+}
+.ask.memory-promote input {
+  margin: 6px 0;
+}
+.mp-text {
+  margin: 0;
+  overflow: auto;
+  max-height: 420px;
+  white-space: pre;
+  font: 12.5px/1.6 var(--font-mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+}

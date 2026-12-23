@@ -267,7 +267,7 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 
 - Agents get nothing global: Jarvis puts the rules a task needs into its brief.
 - Memory folders are read-only for every agent except its own resolved one: folders of other workspaces, projects and tasks, and an agent's own workspace folder when it works in a task or project folder.
-- The only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets.
+- The only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets. A promote into the global rule book never lands on its own: it waits for your approval on a card in the chat, and Jarvis is told when you decide. A rejection drops the waiting copy; the file stays in the workspace.
 - Archiving a workspace moves its memory folders with it; the project and global folders stay.
 
 `JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.

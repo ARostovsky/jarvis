@@ -6,10 +6,9 @@
 import { execFileSync, spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, createWs, open, uniq, tmp, say, post, events, callTool, DATA, type Page } from '../helpers.ts';
-import { PORT as MAIN_PORT } from '../../playwright.config.ts';
+import { GLOBAL_MEMORY_DIR, PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
 // What `option settings` says (e2e/fake-sdk.ts): the query option as JSON after "settings=". Same for allowedTools.
@@ -38,6 +37,32 @@ const gitRepo = () => {
   g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
   return repo;
 };
+
+// ---- global memory promotes: the staging gate ----
+// A promote into the global tier stages a copy and waits for the user's approve or reject; the file
+// lands in the throwaway global dir the config points the server at (never the real one).
+const STAGING = () => join(DATA, 'memory-promote-staging');
+const globalFile = (name: string) => join(GLOBAL_MEMORY_DIR, name);
+const listed = async (page: Page) => ((await (await page.request.get('/api/memory-promotes')).json()).proposals ?? []) as { name: string; hash: string }[];
+// Stages one promote from the arbiter of `ws` and returns what the tool said. The page must be open: the
+// approval card rides the memory_promote_proposed event.
+const stageGlobal = async (page: Page, ws: string, name: string) => {
+  const src = join(DATA, 'workspaces', ws, 'promote-src.md');
+  writeFileSync(src, `# rule\nthe ${name} rule\n`);
+  const r = JSON.parse(await callTool(page, ws, 'memory_promote', { file: src, to: 'global', name: `${name}.md`, summary: `${name} summary` })) as { staged: boolean; name: string; hash: string; id: string };
+  expect(r.staged).toBe(true);
+  expect(r.name).toBe(`${name}.md`);
+  expect(r.hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(r.id).toBe(`${r.name}-${r.hash.slice(0, 16)}`);
+  return r;
+};
+// Nothing staged may survive a test: the staging area is server-wide, shared with the next spec on this worker.
+// Tolerant on purpose: the restart describe stops its server in its own afterEach.
+test.afterEach(async ({ page }) => {
+  try {
+    for (const p of await listed(page)) await post(page, '/api/memory-promotes/reject', { name: p.name, hash: p.hash });
+  } catch { /* the server is down: nothing to clean */ }
+});
 
 test('memory settings per tier: the arbiter gets the workspace dir, an agent with a repo the project dir', async ({ page }) => {
   const ws = await createWs(page, uniq('memtier'));
@@ -76,7 +101,8 @@ test('a lead passes its memoryTask down to its sub-agents', async ({ page }) => 
 });
 
 test('memory_promote copies a file into the workspace tier and keeps a one-line index', async ({ page }) => {
-  const ws = await createWs(page, uniq('mempromote'));
+  const name = uniq('mempromote');
+  const ws = await createWs(page, name);
   const src = join(DATA, 'workspaces', ws, 'promote-src.md');
   const content = '# rule\nbe kind to the runner\n';
   writeFileSync(src, content);
@@ -88,6 +114,61 @@ test('memory_promote copies a file into the workspace tier and keeps a one-line 
   await callTool(page, ws, 'memory_promote', { file: src, to: 'workspace', name: 'rule-one.md', summary: 'second summary' });
   expect(readFileSync(join(memory, 'rule-one.md'), 'utf8')).toBe(content); // the copy keeps the source content
   expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('- [rule-one](rule-one.md) - second summary\n'); // one line, replaced
+  await open(page, name); // a workspace-tier promote is done at once: no approval card waits
+  await expect(page.locator('#asks [data-memory-promote]')).toHaveCount(0);
+  expect(await listed(page)).toEqual([]);
+});
+
+test('memory_promote to global stages the file and shows the approval card, the tier stays untouched', async ({ page }) => {
+  const name = uniq('memstage');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  const r = await stageGlobal(page, ws, uniq('rule-stage'));
+  const card = page.locator(`#asks [data-memory-promote="${r.name}"]`);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(`Global memory: ${r.name}`);
+  await expect(card).toContainText(`${r.name.replace('.md', '')} summary`);
+  await expect(card).toContainText(`From workspace ${name}`);
+  await expect(card.locator('pre')).toContainText(`the ${r.name.replace('.md', '')} rule`); // the staged text is on the card before Approve works
+  await expect(card.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  expect(existsSync(globalFile(r.name))).toBe(false); // nothing in the global tier before the click
+  expect(existsSync(join(STAGING(), r.id, r.name))).toBe(true); // the staged copy waits
+  const props = await listed(page);
+  expect(props).toHaveLength(1);
+  expect(props[0]).toMatchObject({ name: r.name, hash: r.hash, from: ws, ws });
+  await expect(page.getByRole('button', { name: 'Settings' })).toHaveAttribute('title', 'Settings, 1 proposal waiting for approval');
+});
+
+test('Approve moves the staged copy into the global tier, drops the card and tells the arbiter', async ({ page }) => {
+  const name = uniq('memapprove');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  const r = await stageGlobal(page, ws, uniq('rule-approve'));
+  const card = page.locator(`#asks [data-memory-promote="${r.name}"]`);
+  await expect(card).toBeVisible();
+  expect((await post(page, '/api/memory-promotes/approve', { name: r.name, hash: r.hash })).ok()).toBe(true);
+  await expect(card).toHaveCount(0); // the decided event removed the card
+  expect(readFileSync(globalFile(r.name), 'utf8')).toBe(`# rule\nthe ${r.name.replace('.md', '')} rule\n`);
+  expect(readFileSync(join(GLOBAL_MEMORY_DIR, 'MEMORY.md'), 'utf8')).toBe(`- [${r.name.replace('.md', '')}](${r.name}) - ${r.name.replace('.md', '')} summary\n`);
+  expect(existsSync(join(STAGING(), r.id))).toBe(false); // the staging folder is gone
+  await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === 'system' && e.text.startsWith(`[memory] The user approved the global promote of ${r.name}`))).toBe(true);
+});
+
+test('Reject with a reason drops the staged copy, installs nothing and tells the arbiter', async ({ page }) => {
+  const name = uniq('memreject');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  const r = await stageGlobal(page, ws, uniq('rule-reject'));
+  const card = page.locator(`#asks [data-memory-promote="${r.name}"]`);
+  await expect(card).toBeVisible();
+  expect((await post(page, '/api/memory-promotes/reject', { name: r.name, hash: r.hash, reason: 'too narrow for the global tier' })).ok()).toBe(true);
+  await expect(card).toHaveCount(0);
+  expect(existsSync(join(STAGING(), r.id))).toBe(false);
+  expect(existsSync(globalFile(r.name))).toBe(false);
+  await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === 'system' && e.text.startsWith(`[memory] The user rejected the global promote of ${r.name}`))).toBe(true);
+  const notes = events(ws).filter((e) => e.type === 'routed' && e.from === 'system' && typeof e.text === 'string' && e.text.includes('rejected the global promote'));
+  expect(notes.at(-1)?.text).toContain('too narrow for the global tier'); // the user's words ride along
+  expect(notes.at(-1)?.text).toContain('Do not propose it again unchanged');
 });
 
 test('memory_task_remove deletes the task dir and lists its files, with no warning once the agent is idle', async ({ page }) => {
@@ -129,14 +210,16 @@ test('the guard denies Write into foreign and global memory dirs, the own dir as
   await open(page, name); // the ask of the own-dir write is approved in the UI (an ask event is transient, never logged)
   const own = join(DATA, 'workspaces', ws, 'memory', 'own.md');
   const foreign = join(DATA, 'workspaces', uniq('ghostws'), 'memory', 'x.md');
-  const globalDir = join(homedir(), '.claude', 'jarvis-memory', 'global'); // path logic only: nothing is ever written
+  const globalDir = GLOBAL_MEMORY_DIR; // path logic only: nothing is ever written; the test server's global tier is the throwaway dir
+  const staging = join(STAGING(), 'staged-0011223344556677', 'smuggle.md'); // the promote staging store is just as foreign
   const msg = 'That memory folder is not yours: it is writable only through memory_promote.';
   await say(page, ws,
     `perm Write ${JSON.stringify({ file_path: foreign, content: 'x' })}`,
     `perm Write ${JSON.stringify({ file_path: join(globalDir, 'g.md'), content: 'x' })}`,
+    `perm Write ${JSON.stringify({ file_path: staging, content: 'x' })}`,
     `perm Write ${JSON.stringify({ file_path: own, content: 'x' })}`);
   const texts = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
-  await expect.poll(() => texts().filter((t) => t === `deny ${msg}`).length).toBe(2); // foreign and global, both denied
+  await expect.poll(() => texts().filter((t) => t === `deny ${msg}`).length).toBe(3); // foreign, global and staging, all denied
   const card = page.locator('#asks .ask');
   await expect(card).toHaveCount(1); // only the own dir reaches the ask flow
   await card.getByRole('button', { name: 'ALLOW' }).click();
@@ -176,7 +259,7 @@ test.describe('after a restart', () => {
   test.use({ baseURL: URL, cutStream: true }); // the test stops the server under the open page
 
   async function start() {
-    server = spawnProc(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+    server = spawnProc(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_GLOBAL_MEMORY_DIR: join(data, 'global-memory') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   }
   async function stop() {
@@ -211,5 +294,37 @@ test.describe('after a restart', () => {
     const s = JSON.parse(settings().at(-1)!.slice('settings='.length));
     expect(s.autoMemoryEnabled).toBe(true);
     expect(s.autoMemoryDirectory).toBe(join(data, 'jarvis', 'workspaces', ws, 'memory-tasks', 'persist-task'));
+  });
+
+  test('a staged global promote survives a restart: still listed, the card replays, approve works', async ({ page }) => {
+    await start();
+    const name = uniq('memrestartstage');
+    const ws = (await (await postO(page, '/api/workspaces', { name })).json()).id;
+    await open(page, name);
+    const src = join(data, 'jarvis', 'workspaces', ws, 'promote-src.md');
+    writeFileSync(src, '# rule\nthe restart rule\n');
+    const results = () => events2(ws).filter((e) => e.type === 'result' && e.agentId === 'arbiter');
+    const before = results().length;
+    await postO(page, '/api/say', { ws, text: `tool mcp__jarvis__memory_promote ${JSON.stringify({ file: src, to: 'global', name: 'restart-rule.md', summary: 'survives a restart' })}\nresult` });
+    await expect.poll(() => results().length).toBeGreaterThan(before);
+    const r = JSON.parse(results().at(-1)!.text as string) as { staged: boolean; name: string; hash: string; id: string };
+    expect(r.staged).toBe(true);
+    const card = page.locator(`#asks [data-memory-promote="${r.name}"]`);
+    await expect(card).toBeVisible();
+    await expect(existsSync(join(data, 'jarvis', 'memory-promote-staging', r.id))).toBe(true); // the staged copy waits on disk, not in memory
+
+    await page.goto('about:blank'); // no reconnect errors from the open page while the server is down
+    await stop();
+    await start();
+    await open(page, name);
+    await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+    const listed = await (await page.request.get('/api/memory-promotes')).json() as { proposals: { name: string; hash: string }[] };
+    expect(listed.proposals).toEqual([expect.objectContaining({ name: r.name, hash: r.hash })]); // the list is rebuilt from the staging store
+    await expect(card).toBeVisible(); // the replayed event log rebuilds the approval card, like a runner card
+    await expect(card.locator('pre')).toContainText('the restart rule'); // the staged file still loads
+    expect((await postO(page, '/api/memory-promotes/approve', { name: r.name, hash: r.hash })).ok()).toBe(true); // the flow works end to end
+    await expect(card).toHaveCount(0);
+    expect(readFileSync(join(data, 'global-memory', 'restart-rule.md'), 'utf8')).toBe('# rule\nthe restart rule\n');
+    expect(existsSync(join(data, 'jarvis', 'memory-promote-staging', r.id))).toBe(false);
   });
 });
