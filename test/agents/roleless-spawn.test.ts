@@ -2,8 +2,9 @@
 // workspace's own choice, else the squad arbiter's connection, never the operator's personal login by accident.
 // And a spawn, a logist spawn or a send that would start a session (the arbiter's own path included) whose
 // resolved connection does not serve the model it would run is refused up front with a plain message, instead of
-// dying on its first turn with a misleading model error. A path that resolves no connection (the Anthropic login
-// serves any model name) is never refused. spawnAgent always has a model (the arbiter model, else
+// dying on its first turn with a misleading model error. A path that resolves no connection runs under the
+// Anthropic login, which serves the ids of its catalog record (the empty record of a fresh unit home stays
+// lenient, the pre-catalog behavior). spawnAgent always has a model (the arbiter model, else
 // ARBITER_MODEL), so the no-model case cannot occur; the guard checks it anyway.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,18 +18,20 @@ process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'jarvis-roleless-cfg-')
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 const data = process.env.XDG_DATA_HOME;
 
-// One gateway connection the squads point the arbiter at.
+// One gateway connection the squads point the arbiter at, and the login catalog limited to one id ('alien'):
+// the login is a strict catalog in this file, so its refusal paths run.
 mkdirSync(join(process.env.XDG_CONFIG_HOME, 'jarvis'), { recursive: true });
 writeFileSync(join(process.env.XDG_CONFIG_HOME, 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [
-  { id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'sk-test-gw-1234567890', harness: 'claude-code', models: [{ id: 'qwen3-max', capabilities: { vision: false } }] },
-] }));
+  { id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'sk-test-gw-1234567890', harness: 'claude-code', models: [{ id: 'qwen3-max', capabilities: { vision: false, websearch: true } }] },
+], login: { models: [{ id: 'alien', capabilities: { vision: true, websearch: true } }] } }));
 const GW_KEY = 'gw|https://gw.example.com';
 
 // ongw: the arbiter runs on the Gateway, its model is one it serves; its logist 'ops' runs on it too.
 // offrole: the arbiter is fine, its role names a model the Gateway does not serve (a hand edit: the squad file is
 // plain data, re-read per call, so the boot validation does not see it). offmodel: the arbiter itself names the
 // off-catalog model. offlog: the arbiter is fine, its logist names the off-catalog model. plain: no
-// arbiter.connection, the login, which serves any model name.
+// arbiter.connection, the login, which serves 'alien' of its catalog. offlogin: the arbiter is fine under the
+// login too, its role names an id the login catalog does not list (the same hand edit under the login).
 writeSquadsFile(data, {
   squads: [
     testSquad({ id: 'ongw', name: 'On gateway', arbiter: { connection: 'gw', model: 'qwen3-max' }, roles: [], logists: [{ id: 'ops', description: 'git housekeeping', connection: 'gw', model: 'qwen3-max', scope: 'workspace' }] }),
@@ -36,6 +39,7 @@ writeSquadsFile(data, {
     testSquad({ id: 'offmodel', name: 'Off-catalog model', arbiter: { connection: 'gw', model: 'alien' }, roles: [] }),
     testSquad({ id: 'offlog', name: 'Off-catalog logist', arbiter: { connection: 'gw', model: 'qwen3-max' }, roles: [], logists: [{ id: 'badops', description: 'off catalog', connection: 'gw', model: 'alien', scope: 'workspace' }] }),
     testSquad({ id: 'plain', name: 'Plain', arbiter: { model: 'alien' }, roles: [] }),
+    testSquad({ id: 'offlogin', name: 'Off-login model', arbiter: { model: 'alien' }, roles: [{ id: 'bad', description: 'off the login catalog', model: 'ghost' }] }),
   ],
 });
 
@@ -74,7 +78,7 @@ test('a spawn whose resolved connection does not serve its model is refused up f
   assert.ok(!spawned(w.meta.id, 'offcat'), 'nothing was spawned');
 });
 
-test('a spawn that resolves no connection is never refused, whatever the model name', async () => {
+test('a spawn under the login runs when the catalog serves the model it would run', async () => {
   const w = ws9('plain', 'roleless on login');
   tell(w, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'nologin', task: 'say done' })}`);
   for (let i = 0; i < 200; i++) {
@@ -83,6 +87,13 @@ test('a spawn that resolves no connection is never refused, whatever the model n
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.fail('agent nologin never started a session');
+});
+
+test('a spawn under the login whose model the catalog does not list is refused with the allowed ids', async () => {
+  const w = ws9('offlogin', 'role off the login catalog');
+  tell(w, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'nolog', role: 'bad', task: 'say done' })}\nresult`);
+  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t?.includes('model "ghost" which the Anthropic login does not serve. Allowed: one of the login model ids: alien.')), 'the refusal reached the arbiter');
+  assert.ok(!spawned(w.meta.id, 'nolog'), 'nothing was spawned');
 });
 
 test('a send to an arbiter whose squad model its connection does not serve is refused with the same message', async () => {

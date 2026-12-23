@@ -104,35 +104,50 @@ test('connections dialog @docs', async ({ page }) => {
   }
 });
 
-// The docs image of the built-in login pane (Q52 B): read-only identity rows, then the Settings block with the
-// effort map and the three fixed model rows; sonnet sits in the one-changed state of the mockup (window
-// 200000 entered, the expander open, the 40% soft chip lit, the live line recounting in tokens).
+// The docs image of the built-in login pane (Q2 C): read-only Identity rows without the Models row, the
+// read-only endpoint block with its disabled TEST CONNECTION and hint, the shared models table with the
+// capability chips, and Settings with the effort map. The record carries the seeded triple with every
+// capability on; sonnet sits in the one-changed state of the mockup (window 200000 entered, the expander
+// open, the 40% soft chip lit, the live line recounting in tokens).
 test('connections login pane @docs', async ({ page }) => {
-  writeConnections([GATEWAY]);
+  writeConnections([GATEWAY], { login: { models: [
+    { id: 'haiku', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+    { id: 'opus', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+  ] } });
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   await expect(dlg(page)).toBeVisible();
   await dlg(page).locator('.cd-row.login').click();
-  // the identity: the title row with the Built in chip, the read-only fact rows, no connection form field
+  // the identity: the title row with the Built in chip, the read-only fact rows (no Models row), no form field
   await expect(dlg(page).locator('.lg-name')).toHaveText('Anthropic login');
   await expect(dlg(page).locator('.lg-head .chip')).toHaveText('Built in');
-  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'haiku, sonnet, opus', 'every squad that picks no connection'])
+  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'every squad that picks no connection'])
     await expect(dlg(page).locator('#connDetail')).toContainText(t);
   await expect(dlg(page).getByLabel('Name')).toHaveCount(0);
-  // the settings: the three fixed model rows, the effort inputs at the pass-through default
-  await expect(dlg(page).locator('.lg-limit')).toHaveCount(3);
+  // the endpoint block: read-only facts, TEST CONNECTION drawn disabled with its one-line hint
+  await expect(dlg(page).locator('#connDetail')).toContainText('none: your own Claude CLI login');
+  await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toBeDisabled();
+  await expect(dlg(page).locator('#connDetail .cf-tres')).toHaveText('No endpoint to test: the login runs when a session does.');
+  // the models table: the caption counts from the record, the three rows carry their chips lit
+  const d = dlg(page).locator('#connDetail');
+  await expect(d.locator('.cf-model')).toHaveCount(3);
+  await expect(d.locator('.se-sec-c', { hasText: 'Ids the Anthropic login serves' })).toHaveText('Ids the Anthropic login serves. 3 models. An empty Label shows the id.');
+  const sonnet = d.locator('.cf-model').nth(1); // the record's order: haiku, sonnet, opus
+  await expect(sonnet.getByLabel('Model id')).toHaveValue('sonnet');
+  await expect(sonnet.locator('.cf-grid .cf-chips .cf-chip').first()).toHaveClass(/on/); // lit = on
+  // Settings: the effort inputs at the pass-through default
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('');
   // the one-changed state: sonnet gets its window, the expander opens, the 40% soft chip lights
-  const sonnet = dlg(page).locator('.lg-limit', { hasText: 'sonnet' });
-  await sonnet.getByLabel('Context window of sonnet, tokens').fill('200000');
-  await sonnet.getByRole('button', { name: 'Context limits of sonnet' }).click();
+  await sonnet.getByLabel('Context window, tokens').fill('200000');
+  await sonnet.getByRole('button', { name: 'Context limits' }).click();
   await expect(sonnet.locator('.cf-rx')).toBeVisible();
   await sonnet.getByRole('button', { name: '40%', exact: true }).click();
   await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 80000 tokens of 200000');
-  await expect(sonnet.getByLabel('Soft limit')).toHaveValue('40');
-  await expect(sonnet.getByLabel('Hard limit')).toHaveValue(''); // hard stays at the inherited default
+  await expect(sonnet.getByLabel('Soft limit', { exact: true })).toHaveValue('40');
+  await expect(sonnet.getByLabel('Hard limit', { exact: true })).toHaveValue(''); // hard stays at the inherited default
   // the footer of the pane: CANCEL and SAVE, no DELETE CONNECTION (nothing is stored to delete)
   await expect(dlg(page).locator('.dlg-foot')).toContainText('CANCEL');
   await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');

@@ -109,6 +109,10 @@ export const sec = (title, caption, wide, ...kids) => h('div', `se-sec${wide ===
   h('div', 'se-sec-b', ...kids));
 // One label-left field-right row with its thin divider.
 export const rowOf = (label, ...fields) => h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', ...fields));
+// The connstyle footer rule: a dialog's own SAVE is ghost and disabled while its form is clean, lit
+// and enabled from the first edit on. renderFoot holds the same rule for the guarded dialogs; a
+// dialog with a hand-built footer calls this from its dirty tracking.
+export const saveSync = (btn, dirty) => { btn.disabled = !dirty; btn.className = `btn${dirty ? ' pri' : ''}`; };
 // One read-only value row (the Facts and About sections): the value in the shared bright data style.
 export const valOf = (label, value, title) => {
   const row = rowOf(label, h('span', 'se-v', value ?? ''));

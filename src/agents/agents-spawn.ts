@@ -2,9 +2,9 @@
 // resolution of spawnAgent. Leaf: no import of agents.ts; everything closure-bound arrives in the ctx.
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { resolveConnection, type Efforts } from './connections.ts';
+import { type Efforts } from './connections.ts';
 import type { Role, Squad } from './squads.ts';
-import { roleLines, rolePromptOf, resolveSpawn } from './agents-roles.ts';
+import { roleLines, roleModelEntry, rolePromptOf, resolveSpawn } from './agents-roles.ts';
 import { ARBITER, EFFORTS, type Agent } from './agents-types.ts';
 import type { ItemWorkdir } from './agents-worktree.ts';
 
@@ -32,7 +32,7 @@ export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: Spawn
   // The role list lives only here, per 3.11: the prompts carry the rules and point at it.
   const squad = squadOf(), ids = (squad?.roles ?? []).map((r) => r.id);
   const lines = roleLines(squad);
-  const sees = (squad?.roles ?? []).some((r) => r.base === 'vision' || resolveConnection(r.connection)?.models.find((m) => m.id === r.model)?.capabilities.vision);
+  const sees = (squad?.roles ?? []).some((r) => r.base === 'vision' || roleModelEntry(r)?.capabilities.vision);
   return tool('spawn_agent', `Start a new coding agent session. It runs in its own git worktree when repo is a git repo. You are notified automatically when it finishes a turn. Pick the role whose description fits the task.${lines.length ? `\nRoles of your squad:\n${lines.join('\n')}` : ''}${lines.length && !sees ? '\nNo role of your squad sees images.' : ''}`, {
     name: z.string().describe('short name for this agent, e.g. "tests" or "backend"'),
     task: z.string().describe('full self-contained instructions; the agent sees nothing else'),

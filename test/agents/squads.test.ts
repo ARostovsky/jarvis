@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, squadsFile, type Role } from '../../src/agents/squads.ts';
+import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, squadsFile, type Role } from '../../src/agents/squads.ts';
+import { updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig } from '../../src/agents/squads-config.ts';
 
 const ROLE: Role = { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder' };
@@ -31,9 +32,9 @@ test('a missing squads.json is created from the example, and the canonical squad
   const d = home();
   try {
     const boot = initSquadsConfig();
-    assert.deepEqual([boot.fatal, boot.warnings, boot.created], [[], [], true]);
+    assert.deepEqual([boot.fatal, boot.warnings, boot.created, boot.seeded], [[], [], true, ['haiku', 'sonnet', 'opus']]); // the boot also seeded the login catalog
     const example = JSON.parse(readFileSync(new URL('../../templates/squads/squads.example.json', import.meta.url), 'utf8'));
-    assert.deepEqual(JSON.parse(readFileSync(squadsFile(), 'utf8')), example); // verbatim copy of the template
+    assert.deepEqual(JSON.parse(readFileSync(squadsFile(), 'utf8')), example); // verbatim copy of the template: the seed touches connections.json only
     const s = readStore();
     assert.equal(s.defaultSquadId, 'default');
     assert.equal(s.mcpServers?.playwright.command, 'npx');
@@ -52,7 +53,7 @@ test('a missing squads.json is created from the example, and the canonical squad
     assert.ok(sq.logists?.[0].prompt?.includes('git housekeeping only')); // today's templates/agents/git-ops.md text
     assert.ok(sq.logists?.[1].prompt?.includes('independent, fresh question')); // the counsel template ports the advisor rules
     assert.deepEqual(sq.logists?.[2].tools, ['playwright']);
-    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false }); // present now: not recreated, still valid
+    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false, seeded: [] }); // present now: not recreated, still valid
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -65,7 +66,7 @@ test('an old alwaysOn logist file reads as mode and still boots; a write stores 
       { id: 'off', description: 'd', model: 'sonnet', alwaysOn: false },
     ] }] };
     writeFile(JSON.stringify(old));
-    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false }); // the old file still boots
+    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false, seeded: ['haiku', 'sonnet', 'opus'] }); // the old file still boots; this fresh home adopts the triple on its first boot
     const s = readStore();
     assert.deepEqual(s.squads[0].logists?.map((g) => [g.id, g.mode]), [['keep', 'alwaysOn'], ['plain', 'default'], ['off', 'default']]);
     assert.ok(s.squads[0].logists?.every((g) => !('alwaysOn' in g)), 'the read store carries mode only');
@@ -99,6 +100,29 @@ test('a connection delete is refused while a squad arbiter, role or logist names
     assert.deepEqual(connectionReferrers('other'), []);
     assert.throws(() => guardConnectionDelete('gw'), (e: Error) => e.message === '1 squad uses this connection:\n- Main: arbiter, role coder, logist git-ops\nPoint them to another connection first.');
     guardConnectionDelete('other'); // no referrer: passes
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// The REMOVE guards of the login catalog: only explicit no-connection names count (the implicit arbiter default
+// is guarded by the catalog refusal at spawn time), a named model stays, and the last id never leaves.
+test('a login model remove is refused while a squad names it, and the last id cannot leave the catalog', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({ version: 1, squads: [{ id: 'a', name: 'Main', arbiter: { model: 'sonnet' }, roles: [{ ...ROLE, model: 'sonnet' }], logists: [{ id: 'git-ops', description: 'git', model: 'sonnet' }] }] }));
+    assert.deepEqual(loginModelReferrers('sonnet'), ['Main: arbiter, role coder, logist git-ops']);
+    assert.deepEqual(loginModelReferrers('haiku'), []);
+    const cap = () => ({ capabilities: { vision: true, websearch: true } });
+    const HAIKU = { id: 'haiku', ...cap() }, SONNET = { id: 'sonnet', ...cap() }, OPUS = { id: 'opus', ...cap() };
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [], login: { models: [HAIKU, SONNET, OPUS] } }));
+    assert.throws(() => updateLoginSettings({ models: [HAIKU, OPUS] }, { referrersOf: loginModelReferrers }),
+      (e: Error) => e.message === '1 squad uses model "sonnet" of the Anthropic login:\n- Main: arbiter, role coder, logist git-ops\nPoint them to another model first.');
+    updateLoginSettings({ models: [SONNET, OPUS] }, { referrersOf: loginModelReferrers }); // haiku unnamed: the remove passes
+    assert.equal(readStore().squads.length, 1); // the refused write left the squads store alone
+    // nobody names anything under the login any more: the last id is the only remaining guard
+    writeFile(JSON.stringify({ version: 1, squads: [{ id: 'a', name: 'Main', arbiter: { connection: 'gw', model: 'qwen' }, roles: [{ ...ROLE, connection: 'gw', model: 'qwen' }] }] }));
+    updateLoginSettings({ models: [OPUS] }, { referrersOf: loginModelReferrers }); // sonnet free to go
+    assert.throws(() => updateLoginSettings({ models: [] }, { referrersOf: loginModelReferrers }), /Cannot remove the last model of the login catalog\. Every role that runs under no connection needs one\./);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

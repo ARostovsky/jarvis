@@ -4,13 +4,13 @@ import { mkdirSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync }
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, updateLoginSettings, loginEffortMap, loginModelEntry, HARNESS } from '../../src/agents/connections.ts';
+import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, updateLoginSettings, loginEffortMap, loginModelEntry, loginCatalog, writeLoginCatalog, HARNESS } from '../../src/agents/connections.ts';
 import { effortFor } from '../../src/agents/agents-roles.ts';
 import { resetBounds } from '../../src/agents/reset.ts';
 
 const KEY = 'sk-secret-1234567890abcd';
 function home() { const d = mkdtempSync(join(tmpdir(), 'jarvis-conn-test-')); process.env.XDG_CONFIG_HOME = d; return d; }
-const MODELS = [{ id: 'qwen3-max', capabilities: { vision: false }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0, outputUsdPerMtok: 0 } }, { id: 'vision-model', capabilities: { vision: true } }];
+const MODELS = [{ id: 'qwen3-max', capabilities: { vision: false, websearch: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0, outputUsdPerMtok: 0 } }, { id: 'vision-model', capabilities: { vision: true, websearch: true } }];
 const input = { name: 'Company', baseUrl: 'https://llm.example.com/v1/', apiKey: KEY, models: MODELS, effortMap: { low: 'low', medium: 'high', high: 'max' } };
 
 test('store round trip: version 1, models, effortMap and claudePath survive a write and a read', () => {
@@ -33,11 +33,11 @@ test('store round trip: version 1, models, effortMap and claudePath survive a wr
 test('a model label round trips; absent or blank means absent, so the id stays the default', () => {
   const d = home();
   try {
-    const c = createConnection({ ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false } }] });
+    const c = createConnection({ ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false, websearch: true } }] });
     const m = readStore().connections[0].models[2]!;
-    assert.deepEqual(m, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false } });
+    assert.deepEqual(m, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: 'Qwen3 Max', capabilities: { vision: false, websearch: true } });
     assert.equal(listConnections().connections[0]!.models[2]!.label, 'Qwen3 Max'); // the public view carries it
-    updateConnection(c.id, { ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: '   ', capabilities: { vision: false } }] });
+    updateConnection(c.id, { ...input, models: [...MODELS, { id: 'nvidia/qwen3-235b-a22b-nvfp4', label: '   ', capabilities: { vision: false, websearch: true } }] });
     assert.equal('label' in readStore().connections[0].models[2]!, false); // blank stores nothing
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
@@ -226,7 +226,7 @@ test('test request: 1 token to /v1/messages for every model entry and a bearer k
     // unsaved form values: the stored key is reused for an empty key field, nothing is written
     const before = readFileSync(connectionsFile(), 'utf8');
     seen.length = 0;
-    const form = await testConnection({ id: c.id, baseUrl: c.baseUrl, apiKey: '', models: [{ id: 'only-this', capabilities: { vision: false } }] });
+    const form = await testConnection({ id: c.id, baseUrl: c.baseUrl, apiKey: '', models: [{ id: 'only-this', capabilities: { vision: false, websearch: true } }] });
     assert.deepEqual(form.results.map((r) => r.model), ['only-this']);
     assert.equal(seen[0].auth, `Bearer ${KEY}`);
     await assert.rejects(testConnection({ baseUrl: c.baseUrl, apiKey: '', models: MODELS }), /API key is empty/);
@@ -256,8 +256,8 @@ test('the test request reads at most a few KB of an error body', async () => {
   } finally { srv.closeAllConnections(); srv.close(); rmSync(d, { recursive: true, force: true }); }
 });
 
-// The login settings record (Q52 B): the editable Settings block of the built-in Anthropic login. It carries
-// only the effort map and the per-model context limits, and it is never a Connection.
+// The login settings record (Q52 B): the editable part of the built-in Anthropic login. It carries the effort map
+// and the model catalog (full entries: capabilities, context limits, pricing), and it is never a Connection.
 test('login settings: round trip, effort map and reset bounds applied, and an all-empty save removes the record', () => {
   const d = home();
   try {
@@ -266,7 +266,11 @@ test('login settings: round trip, effort map and reset bounds applied, and an al
     assert.equal(effortFor(undefined, 'medium'), 'medium');
     assert.deepEqual(resetBounds(loginModelEntry('sonnet'), 200_000), { soft: 100_000, hard: 150_000 }); // the plain defaults
     const rec = updateLoginSettings({ effortMap: { low: 'low', medium: 'high', high: 'max' }, models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 40, hardPercent: 90 } }, { id: 'haiku' }] });
-    assert.deepEqual(rec, { effortMap: { low: 'low', medium: 'high', high: 'max' }, models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 40, hardPercent: 90 } }] }); // the valueless haiku row stores nothing
+    // the id alone is a catalog entry now; capabilities default to what the login always served
+    assert.deepEqual(rec, { effortMap: { low: 'low', medium: 'high', high: 'max' }, models: [
+      { id: 'sonnet', capabilities: { vision: true, websearch: true }, contextWindow: 100_000, reset: { softPercent: 40, hardPercent: 90 } },
+      { id: 'haiku', capabilities: { vision: true, websearch: true } },
+    ] });
     assert.equal(loginEffortMap()?.medium, 'high');
     assert.equal(effortFor(undefined, 'medium', loginEffortMap()), 'high'); // the login map applies under no connection
     assert.equal(effortFor(undefined, 'medium'), 'medium'); // nobody passes it: nothing changes
@@ -275,6 +279,14 @@ test('login settings: round trip, effort map and reset bounds applied, and an al
     const listed = listConnections() as any;
     assert.equal(listed.connections.length, 0);
     assert.deepEqual(listed.login, rec); // the record travels with the list, never as a connection
+    // the catalog accessors: loginCatalog reads the record's models, writeLoginCatalog replaces them and keeps
+    // the effort map, an empty list deletes the whole record
+    assert.deepEqual(loginCatalog(), rec.models);
+    writeLoginCatalog([{ id: 'alien', capabilities: { vision: false, websearch: false } }]);
+    assert.deepEqual(loginCatalog(), [{ id: 'alien', capabilities: { vision: false, websearch: false } }]);
+    assert.equal(loginEffortMap()?.medium, 'high');
+    writeLoginCatalog([]);
+    assert.equal(readStore().login, undefined);
     updateLoginSettings({ effortMap: {}, models: [] });
     assert.equal(loginEffortMap(), undefined);
     assert.equal(readStore().login, undefined); // an all-empty save removes the record
@@ -299,7 +311,7 @@ test('login settings invariant: the record never becomes a stored connection; a 
     // a hand-edited file with the record reads back; the record survives a connection write beside it
     const c = createConnection(input);
     assert.equal(loginEffortMap()?.medium, 'high');
-    assert.deepEqual(loginModelEntry('opus'), { id: 'opus', contextWindow: 300_000, reset: { softPercent: 80, hardPercent: 90 } });
+    assert.deepEqual(loginModelEntry('opus'), { id: 'opus', capabilities: { vision: true, websearch: true }, contextWindow: 300_000, reset: { softPercent: 80, hardPercent: 90 } });
     assert.equal(readStore().connections.length, 1); // the login record did not become a second connection
     assert.equal(readStore().connections[0].id, c.id);
   } finally { rmSync(d, { recursive: true, force: true }); }

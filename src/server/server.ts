@@ -8,7 +8,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative, DATA_DIR } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
 import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection, updateLoginSettings } from '../agents/connections.ts';
-import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad } from '../agents/squads.ts';
+import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, loginModelReferrers } from '../agents/squads.ts';
 import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -33,6 +33,7 @@ const connectionsBoot = initConnectionsConfig();
 const squadsBoot = initSquadsConfig();
 for (const w of [...connectionsBoot.warnings, ...squadsBoot.warnings]) logLine(w);
 if (squadsBoot.created) logLine('squads config: created squads.json from the example squad');
+if (squadsBoot.seeded.length) logLine(`connections: seeded the Anthropic login catalog (${squadsBoot.seeded.join(', ')})`);
 const fatalConfig = [...connectionsBoot.fatal, ...squadsBoot.fatal];
 if (fatalConfig.length) {
   for (const m of fatalConfig) process.stderr.write(`${m}\n`);
@@ -106,7 +107,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/connections/create': (b) => createConnection(b),
   '/api/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
   // The Anthropic login settings record (key ''): its own route, so a login save never collides with a stored-connection save.
-  '/api/connections/login/update': (b) => updateLoginSettings(b),
+  // A model a squad still names under no connection cannot be removed: the squads store says who names it.
+  '/api/connections/login/update': (b) => updateLoginSettings(b, { referrersOf: loginModelReferrers }),
   '/api/connections/delete': (b) => removeConnection(String(b.id)),
   '/api/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
   '/api/connections/test': (b) => testConnection(b),

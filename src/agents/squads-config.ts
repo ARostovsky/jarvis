@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fieldMessage, validateAgainst, type Problem } from '../runners/runner-schema.ts';
-import { readStore as readConnectionsStore, type Connection } from './connections.ts';
+import { readConnectionsConfig } from './connections-config.ts';
+import { loginCatalog, writeLoginCatalog, readStore as readConnectionsStore, type Connection, type ModelEntry } from './connections.ts';
 
 export const SQUADS_FILE = 'squads.json';
 // The same data folder src/runners/runners-config.ts has, read at call time so a test can set XDG_DATA_HOME first.
@@ -22,8 +23,10 @@ const show = (v: unknown) => { const t = JSON.stringify(v) ?? 'undefined'; retur
 
 // All problems of a parsed squads.json: the schema faults plus the cross-field rules of the plan (section 6).
 // `mustHave` marks what stops the boot; the rules are fatal because a squad that names a missing connection, model
-// or catalog entry cannot run its roles or logists. Pure, no file access: the caller passes the parsed connections.
-export function squadsProblems(raw: unknown, connections: ConnectionLike[]): Problem[] {
+// or catalog entry cannot run its roles or logists. Pure, no file access: the caller passes the parsed connections
+// and the login model catalog; an empty login list is lenient (the pre-catalog behavior, the state of a fresh unit
+// test home and of a hand-emptied record until the next boot seed).
+export function squadsProblems(raw: unknown, connections: ConnectionLike[], login: ModelEntry[] = []): Problem[] {
   const problems = validateAgainst('squads', raw, SQUADS_FILE);
   const cross: Problem[] = [];
   const add = (path: (string | number)[], why: string, allowed?: string) => cross.push({ path, mustHave: true, message: fieldMessage('squads', SQUADS_FILE, path, why, allowed) });
@@ -32,9 +35,17 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[]): Pro
   const catalog = isObj(raw) && isObj(raw.mcpServers) ? Object.keys(raw.mcpServers) : [];
 
   // A role, logist or arbiter that names a connection: the connection must exist and serve the model it names.
+  // Without a connection the model must be in the login's catalog, which the boot seed keeps non-empty.
   const checkModel = (path: (string | number)[], owner: Record<string, any>) => {
     const cid = typeof owner.connection === 'string' ? owner.connection.trim() : '';
-    if (!cid) return; // no connection: the built-in Anthropic login, any model name
+    if (!cid) {
+      const model = login.find((m) => m.id === owner.model);
+      if (!login.length) return; // no catalog record: the login as before, any model name
+      if (!model) add([...path, 'model'], `is ${show(owner.model)} which the Anthropic login does not serve`, `one of the login model ids: ${login.map((m) => m.id).join(', ')}`);
+      else if (owner.base === 'vision' && !model.capabilities.vision)
+        add([...path, 'model'], `is ${show(owner.model)} of the Anthropic login which cannot see images, but the role has base "vision"`, 'a model that sees images for a role with base "vision"');
+      return;
+    }
     const c = conn(cid);
     if (!c) { add([...path, 'connection'], `names ${show(cid)} which is not in connections.json`); return; }
     const model = c.models.find((m) => m.id === owner.model);
@@ -71,7 +82,7 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[]): Pro
   return [...problems, ...cross];
 }
 
-export type SquadsBoot = { fatal: string[]; warnings: string[]; created: boolean };
+export type SquadsBoot = { fatal: string[]; warnings: string[]; created: boolean; seeded: string[] };
 
 // Read migration (task 6): a logist written before the mode field carries the boolean alwaysOn instead. True
 // maps to mode "alwaysOn", absent or false to "default", and the old field is dropped, so a file rewritten by
@@ -90,9 +101,31 @@ export function migrateSquads(raw: unknown): Record<string, any> {
   return raw;
 }
 
+// The boot seed of the login model catalog (the auto-adopt migration): while the catalog record is empty, it
+// adopts haiku, sonnet and opus plus every model string the just-parsed squads name under no connection, in
+// file order, deduped, all capabilities true. The seed is what makes the login a strict catalog in practice:
+// existing installs keep every model they name, fresh ones get the triple. An absent or hand-emptied record
+// stays lenient (nothing is enforced) until this runs. Skipped when connections.json has a must-have fault:
+// the boot dies there anyway, and a broken file must not be rewritten under the user.
+function seedLoginCatalog(raw: Record<string, any>): string[] {
+  if (loginCatalog().length || readConnectionsConfig().fatal.length) return [];
+  const ids = new Set<string>(['haiku', 'sonnet', 'opus']);
+  const squads = Array.isArray(raw.squads) ? raw.squads : [];
+  for (const q of squads) {
+    if (!isObj(q)) continue;
+    for (const m of [q.arbiter, ...(Array.isArray(q.roles) ? q.roles : []), ...(Array.isArray(q.logists) ? q.logists : [])])
+      if (isObj(m) && !m.connection && typeof m.model === 'string' && m.model.trim()) ids.add(m.model.trim());
+  }
+  const models: ModelEntry[] = [...ids].map((id) => ({ id, capabilities: { vision: true, websearch: true } }));
+  try { writeLoginCatalog(models); } catch (e) { throw new Error(`the login catalog seed failed: ${(e as Error).message}`); }
+  return [...ids];
+}
+
 // Reads the file, creating it from the example when missing. Anything broken comes back as `fatal` (must-have: the
 // server must not start) or `warnings` (optional faults). Never exits and never logs: the caller prints and decides.
-export function readSquadsConfig(file = squadsConfigFile(), connections: ConnectionLike[] = readConnectionsStore().connections): SquadsBoot {
+// `connections` defaults to the connections store read AFTER the seed, so the squads validation sees the login
+// catalog this boot just wrote.
+export function readSquadsConfig(file = squadsConfigFile(), connections?: ConnectionLike[]): SquadsBoot {
   let created = false;
   if (!existsSync(file)) {
     mkdirSync(dirname(file), { recursive: true });
@@ -101,14 +134,18 @@ export function readSquadsConfig(file = squadsConfigFile(), connections: Connect
     renameSync(tmp, file);
     created = true;
   }
-  let raw: unknown;
+  let raw: Record<string, any>;
   try { raw = migrateSquads(JSON.parse(readFileSync(file, 'utf8'))); } catch (e) {
-    return { fatal: [`${SQUADS_FILE}: ${file} is not valid JSON (${(e as Error).message}). Fix the file or delete it to get the example squad back. Jarvis does not start.`], warnings: [], created };
+    return { fatal: [`${SQUADS_FILE}: ${file} is not valid JSON (${(e as Error).message}). Fix the file or delete it to get the example squad back. Jarvis does not start.`], warnings: [], created, seeded: [] };
   }
-  const problems = squadsProblems(raw, connections);
+  let seeded: string[] = [];
+  try { seeded = seedLoginCatalog(raw); } catch (e) {
+    return { fatal: [`${(e as Error).message} Jarvis does not start.`], warnings: [], created, seeded: [] };
+  }
+  const problems = squadsProblems(raw, connections ?? readConnectionsStore().connections, loginCatalog());
   // Every boot fatal ends the same way; the schema builder appends the suffix already, the cross rules do not.
   const fatal = (p: Problem) => (p.message.endsWith('Jarvis does not start.') ? p.message : `${p.message} Jarvis does not start.`);
-  return { fatal: problems.filter((p) => p.mustHave).map(fatal), warnings: problems.filter((p) => !p.mustHave).map((p) => p.message), created };
+  return { fatal: problems.filter((p) => p.mustHave).map(fatal), warnings: problems.filter((p) => !p.mustHave).map((p) => p.message), created, seeded };
 }
 
 // The boot init: the must-have problems that stop the boot, the warnings to print, and whether the file was just

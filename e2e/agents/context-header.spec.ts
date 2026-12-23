@@ -8,7 +8,8 @@ const pmeta = (page: Page) => page.locator('#pmeta');
 const arbCtx = (ws: string) => events(ws).filter((e) => e.type === 'context' && e.agentId === 'arbiter').at(-1);
 
 test('ctx figure: the entry window overrides the session max, the cap is the hard bound, amber over the soft bound', async ({ page }) => {
-  writeConnections([], { login: { models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 90 } }] } });
+  // haiku and opus ride along: the catalog must keep serving the models parallel specs spawn under the login
+  writeConnections([], { login: { models: [{ id: 'haiku' }, { id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 90 } }, { id: 'opus' }] } });
   try {
     const name = uniq('ctxwin');
     const ws = await createWs(page, name);
@@ -23,7 +24,8 @@ test('ctx figure: the entry window overrides the session max, the cap is the har
 });
 
 test('ctx figure: red over the hard cap, the percent of the window', async ({ page }) => {
-  writeConnections([], { login: { models: [{ id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 50 } }] } });
+  // haiku and opus ride along: the catalog must keep serving the models parallel specs spawn under the login
+  writeConnections([], { login: { models: [{ id: 'haiku' }, { id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 50 } }, { id: 'opus' }] } });
   try {
     const name = uniq('ctxcap');
     const ws = await createWs(page, name);

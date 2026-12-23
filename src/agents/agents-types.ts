@@ -46,8 +46,6 @@ export type WorkspaceMeta = { id: string; name: string; project?: string; notes?
 export type AskReply = { answers?: Record<string, string>; annotations?: Record<string, { preview?: string; notes?: string }> };
 
 export const ARBITER = 'arbiter';
-// auto: a classifier approves safe calls and only escalates to the UI what it can't decide.
-export const MODELS = ['haiku', 'sonnet', 'opus'] as const;
 // The Jarvis effort vocabulary; a connection may map each of these to the word its gateway knows (effortMap).
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const ARBITER_MODEL = 'sonnet'; // the model of a squad without an arbiter block; a workspace's own model still wins

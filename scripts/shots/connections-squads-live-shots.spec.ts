@@ -13,7 +13,9 @@
 // fails the run unless every png written exists and is non-trivially sized, and merges the state ->
 // png mapping into manifest-live.json. Standalone on purpose: importing e2e/helpers.ts would pull in
 // playwright.config.ts, which strips JARVIS_* env vars and makes throwaway XDG dirs - all wrong for
-// a live instance, whose env and data are the user's real ones.
+// a live instance, whose env and data are the user's real ones. The one exception is the dirty-rule
+// case at the end: it types a single effort-map word to light the SAVE and then discards it; no save
+// ever fires, so the record stays untouched like everywhere else.
 import { test, expect, type Page } from '@playwright/test';
 import { needShotsDir, getJson, openLive, makeShots } from './live-shots-lib.ts';
 
@@ -95,9 +97,11 @@ test('the Connections dialog', async ({ page }) => {
   await expect(connDlg(page)).not.toBeVisible();
 });
 
-// ---- the Anthropic login pane (Q52 B): the built-in row click opens the read-only identity rows plus
-// the editable Settings block (effort map, per-model context limits). Strictly read-only like the rest:
-// the row click and the Context limits expander are view switches; no field is typed, nothing saved.
+// ---- the Anthropic login pane (Q2 C): the built-in row click opens the stored-form parity pane:
+// read-only identity rows without the Models row, the read-only endpoint block with its disabled
+// TEST CONNECTION, the shared models table (the live record's catalog, seeded by the boot) and the
+// Settings block with the effort map. Strictly read-only like the rest: the row click and the Context
+// limits expander are view switches; no field is typed, nothing saved.
 test('the Anthropic login pane', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 1000 });
@@ -112,19 +116,60 @@ test('the Anthropic login pane', async ({ page }) => {
   await expect(connDlg(page).locator('.dlg-sub')).toHaveText('Anthropic login');
   await expect(d.locator('.lg-name')).toHaveText('Anthropic login');
   await expect(d.locator('.lg-head .chip')).toHaveText('Built in');
-  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'haiku, sonnet, opus', 'every squad that picks no connection']) await expect(d).toContainText(t);
-  await expect(d.locator('.lg-limit')).toHaveCount(3); // one limit row per built-in login model
+  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'every squad that picks no connection']) await expect(d).toContainText(t);
+  await expect(d.locator('.se-l', { hasText: 'Models' })).toHaveCount(0); // the Models row is gone (Q4 A)
+  await expect(d).toContainText('none: your own Claude CLI login'); // the read-only endpoint block
+  await expect(connDlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toBeDisabled();
+  // the models table: the live catalog of the record, at least the boot-seeded triple
+  expect(await d.locator('.cf-model').count()).toBeGreaterThanOrEqual(3);
   await expect(connDlg(page).getByRole('button', { name: 'SAVE', exact: true })).toBeVisible(); // never clicked
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'connections-login-pane', connDlg(page));
-  // the Context limits expander of the first limit row: a view switch, captured open
-  const first = d.locator('.lg-limit').first();
+  // the Context limits expander of the first model row: a view switch, captured open
+  const first = d.locator('.cf-model').first();
   await first.getByRole('button', { name: /Context limits/ }).click();
   await expect(first.locator('.cf-rx')).toBeVisible();
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'connections-login-reset', connDlg(page));
   await page.keyboard.press('Escape'); // clean: no field was touched
   await expect(connDlg(page)).not.toBeVisible();
+});
+
+// ---- the user-reported dialog bugs, fixed (the connstyle rule): the login pane's SAVE is
+// ghost+disabled on open and lights up on the first edit, and the close X turns the footer into the
+// one-row ask ("Unsaved changes:" + DISCARD + KEEP EDITING on a single line, both buttons fully
+// inside the dialog). The typed word is discarded: no save ever fires.
+test('the login pane SAVE follows the dirty rule and the unsaved-changes ask stays one row', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1512, height: 982 });
+  await openLive(page, (await anyWs(page)).id);
+  await page.locator('#gear').click();
+  await page.getByRole('menuitem', { name: /Connections/ }).click();
+  const dlg = connDlg(page);
+  await expect(dlg).toBeVisible();
+  await dlg.locator('.cd-row.login').click();
+  const save = dlg.getByRole('button', { name: 'SAVE', exact: true });
+  await expect(save).toBeDisabled(); // ghost + disabled on open: the pane is clean
+  await expect(save).toHaveClass(/^btn$/);
+  await dlg.locator('#connDetail').getByLabel('medium sends').fill('high'); // the edit that lights it
+  await expect(save).toBeEnabled();
+  await expect(save).toHaveClass(/^btn pri$/);
+  await dlg.locator('.dlg-x').click(); // the ask replaces the footer
+  const foot = dlg.locator('.dlg-foot');
+  await expect(foot).toContainText('Unsaved changes:');
+  const boxes = await Promise.all(['.cf-fq', 'button:has-text("DISCARD")', 'button:has-text("KEEP EDITING")']
+    .map((s) => foot.locator(s).boundingBox()));
+  const centers = boxes.map((b) => b!.y + b!.height / 2);
+  for (const c of centers) expect(Math.abs(c - centers[0]), 'the ask renders as one horizontal line').toBeLessThan(1);
+  const fr = (await foot.boundingBox())!;
+  for (const b of boxes) { // nothing grows past the footer into the dialog's overflow clip
+    expect(b!.y).toBeGreaterThanOrEqual(fr.y);
+    expect(b!.y + b!.height).toBeLessThanOrEqual(fr.y + fr.height);
+  }
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'connections-login-ask-row', dlg);
+  await foot.getByRole('button', { name: 'DISCARD' }).click(); // discard closes; the record is untouched
+  await expect(dlg).not.toBeVisible();
 });
 
 // ---- the Squads list: one row per real squad, the Default column, the checked radio of the default
@@ -171,6 +216,7 @@ test('the squad edit dialog', async ({ page }) => {
   for (const t of ['General', 'Roles', 'Logists', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
   const g = editDlg(page);
   await expect(g.getByLabel('Squad name')).toHaveValue(s!.name);
+  await expect(g.getByRole('button', { name: 'SAVE', exact: true })).toBeDisabled(); // clean on open: ghost+disabled (the connstyle rule)
   await expect(g.getByLabel('Cost ceiling, USD')).toHaveValue(String(s!.costCeilingUsd ?? ''));
   if (s!.arbiter?.connection) await expect(g.getByLabel('Arbiter connection')).toHaveValue(s!.arbiter.connection);
   if (s!.arbiter?.model) await expect(g.getByLabel('Arbiter model')).toHaveValue(s!.arbiter.model);

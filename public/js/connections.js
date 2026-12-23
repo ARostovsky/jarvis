@@ -1,5 +1,5 @@
 import { postJson } from './api.js';
-import { openDlg, rowOf, sec } from './dlgkit.js';
+import { openDlg, rowOf, saveSync, sec } from './dlgkit.js';
 import { connList, squadList, setConnList } from './state.js';
 import { ui } from './ui.js';
 import { choose } from './util/choose.js';
@@ -13,10 +13,11 @@ import { askUnsaved, loadSquads } from './squads.js';
 // health dot, explained by the legend at the bottom); the right pane is the form of the picked (or a
 // new) connection on the Squads General section pattern (Q24 B): Identity, Endpoint (Base URL, API
 // key, TEST CONNECTION with its inline answer), Models (unit-labeled table, the labeled Context
-// limits expander) and the always-visible Effort map rows with the example line.
+// limits expander) and the always-visible Effort map rows with the example line. The login pane is
+// the same form wholesale (Q2 C): read-only Identity without the Models row, a read-only endpoint
+// block with a disabled TEST CONNECTION, the shared models table, and Settings with the effort map.
 
 const HARNESS = { 'claude-code': 'Claude Code', pi: 'Pi (TBD)', junie: 'Junie (TBD)', codex: 'Codex (TBD)' };
-const LOGIN_MODELS = ['haiku', 'sonnet', 'opus']; // the models the built-in Anthropic login serves; sidebar.js and squads.js name the same list
 const SOFT_CHIPS = [30, 40, 50, 60];
 const HARD_CHIPS = [50, 60, 75, 90];
 
@@ -37,10 +38,11 @@ const usedBy = (id) => squadList().filter((s) => s.arbiter?.connection === id ||
 let cfEditing = null; // connection id being edited, '' = a new one, null = no form open
 let draft = null; // the form state: { name, baseUrl, apiKey, harness, models: [...], effortMap }
 let dirty = false;
+let cfSave = null; // the open pane's SAVE; mark() and the dirty resets keep it ghost+disabled while the form is clean (the connstyle rule)
+const syncSave = () => { if (cfSave) saveSync(cfSave, dirty); };
 let results = null; // ModelTest[] of the last TEST CONNECTION run, by model id
 let testedAt = 0; // when that run finished; 0 = no run in this form
 let resultEl = null; // the live result line of the open form (a reload rebuilds it)
-let testedEl = null; // the "Tested 14:05, 2 of 3 ok" line in the Models header
 const say = (text, cls = '') => { if (resultEl) { resultEl.textContent = text; resultEl.className = `cf-result ${cls}`; } };
 // POST with the plain-message result line: null on failure, the parsed body on success. Shared by both panes.
 const call = async (path, data) => {
@@ -51,53 +53,59 @@ const call = async (path, data) => {
   return text ? JSON.parse(text) : {};
 };
 
+// One model entry into the editable row shape both panes use. `login` reads the capabilities with
+// the login's own defaults (an entry without a capabilities block counts as vision and web on; the
+// server materializes the block on read, so the default only matters for a record that predates it),
+// a stored entry reads them as written.
+const draftRow = (m, login) => ({
+  id: m.id ?? '', label: m.label ?? '',
+  vision: login ? m.capabilities?.vision ?? true : !!m.capabilities?.vision,
+  web: login ? m.capabilities?.websearch ?? true : !!m.capabilities?.websearch,
+  ctx: m.contextWindow != null ? String(m.contextWindow) : '',
+  soft: m.reset?.softPercent != null ? String(m.reset.softPercent) : '', hard: m.reset?.hardPercent != null ? String(m.reset.hardPercent) : '',
+  pin: m.pricing?.inputUsdPerMtok != null ? String(m.pricing.inputUsdPerMtok) : '', pout: m.pricing?.outputUsdPerMtok != null ? String(m.pricing.outputUsdPerMtok) : '',
+  pcache: m.pricing?.cacheReadUsdPerMtok != null ? String(m.pricing.cacheReadUsdPerMtok) : '',
+});
 const toDraft = (c) => ({
   name: c?.name ?? '', baseUrl: c?.baseUrl ?? '', apiKey: '', harness: c?.harness ?? 'claude-code',
-  models: arr(c?.models).map((m) => ({
-    id: m.id ?? '', label: m.label ?? '', vision: !!m.capabilities?.vision,
-    ctx: m.contextWindow != null ? String(m.contextWindow) : '',
-    soft: m.reset?.softPercent != null ? String(m.reset.softPercent) : '', hard: m.reset?.hardPercent != null ? String(m.reset.hardPercent) : '',
-    pin: m.pricing?.inputUsdPerMtok != null ? String(m.pricing.inputUsdPerMtok) : '', pout: m.pricing?.outputUsdPerMtok != null ? String(m.pricing.outputUsdPerMtok) : '',
-    pcache: m.pricing?.cacheReadUsdPerMtok != null ? String(m.pricing.cacheReadUsdPerMtok) : '',
-  })),
+  models: arr(c?.models).map((m) => draftRow(m, false)),
   effortMap: { low: c?.effortMap?.low ?? '', medium: c?.effortMap?.medium ?? '', high: c?.effortMap?.high ?? '' },
 });
 const num = (v) => { const n = Number(v); return String(v).trim() !== '' && Number.isFinite(n) ? n : undefined; };
+// The draft rows into the full model entries both panes save: the id IS the catalog value, so a row
+// with only an id stores; a row without an id is a half-typed row and waits.
+const modelsBody = () => draft.models.filter((m) => m.id.trim()).map((m) => ({
+  id: m.id.trim(),
+  ...(m.label.trim() ? { label: m.label.trim() } : {}),
+  capabilities: { vision: m.vision, websearch: m.web },
+  ...(num(m.ctx) !== undefined ? { contextWindow: num(m.ctx) } : {}),
+  ...(num(m.soft) !== undefined || num(m.hard) !== undefined ? { reset: { ...(num(m.soft) !== undefined ? { softPercent: num(m.soft) } : {}), ...(num(m.hard) !== undefined ? { hardPercent: num(m.hard) } : {}) } } : {}),
+  ...(num(m.pin) !== undefined || num(m.pout) !== undefined || num(m.pcache) !== undefined ? { pricing: { ...(num(m.pin) !== undefined ? { inputUsdPerMtok: num(m.pin) } : {}), ...(num(m.pout) !== undefined ? { outputUsdPerMtok: num(m.pout) } : {}), ...(num(m.pcache) !== undefined ? { cacheReadUsdPerMtok: num(m.pcache) } : {}) } } : {}),
+}));
 const bodyOf = () => ({
   name: draft.name, baseUrl: draft.baseUrl, apiKey: draft.apiKey, harness: draft.harness,
-  models: draft.models.filter((m) => m.id.trim()).map((m) => ({
-    id: m.id.trim(), ...(m.label.trim() ? { label: m.label.trim() } : {}), capabilities: { vision: m.vision },
-    ...(num(m.ctx) !== undefined ? { contextWindow: num(m.ctx) } : {}),
-    ...(num(m.soft) !== undefined || num(m.hard) !== undefined ? { reset: { ...(num(m.soft) !== undefined ? { softPercent: num(m.soft) } : {}), ...(num(m.hard) !== undefined ? { hardPercent: num(m.hard) } : {}) } } : {}),
-    ...(num(m.pin) !== undefined || num(m.pout) !== undefined || num(m.pcache) !== undefined ? { pricing: { ...(num(m.pin) !== undefined ? { inputUsdPerMtok: num(m.pin) } : {}), ...(num(m.pout) !== undefined ? { outputUsdPerMtok: num(m.pout) } : {}), ...(num(m.pcache) !== undefined ? { cacheReadUsdPerMtok: num(m.pcache) } : {}) } } : {}),
-  })),
+  models: modelsBody(),
   effortMap: Object.fromEntries(Object.entries(draft.effortMap).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
 });
 
-// ---- the built-in Anthropic login pane (Q52 B): read-only identity + the editable Settings block ----
-// The login is not a stored connection (key ''), so it never gets the connection form: its own pane saves
-// only the effort map and the per-model context limits into the server's login settings record.
+// ---- the built-in Anthropic login pane (Q2 C): full stored-form parity ----
+// The login is not a stored connection (key ''), so Identity stays read-only facts (without the
+// Models row: the left list row counts them, Q4 A) and the endpoint block is read-only with a
+// TEST CONNECTION that never runs; the models table and the effort map are the same editable blocks
+// a stored connection has, saved into the server's login record.
 const LOGIN = '@login'; // sentinel for the login row; real ids are c-<hex>, so it can never collide
+// The login record read into the same row shape a stored draft uses; no record = an empty models list.
 const loginDraft = () => ({
   effortMap: { low: connList.login?.effortMap?.low ?? '', medium: connList.login?.effortMap?.medium ?? '', high: connList.login?.effortMap?.high ?? '' },
-  models: LOGIN_MODELS.map((id) => {
-    const m = arr(connList.login?.models).find((x) => x.id === id);
-    return {
-      id,
-      ctx: m?.contextWindow != null ? String(m.contextWindow) : '',
-      soft: m?.reset?.softPercent != null ? String(m.reset.softPercent) : '', hard: m?.reset?.hardPercent != null ? String(m.reset.hardPercent) : '',
-    };
-  }),
+  models: arr(connList.login?.models).map((m) => draftRow(m, true)),
 });
+// The full model entries, the same shape a stored connection saves; a server refusal of a REMOVE
+// (the referrer guard, the last id) lands in the result line through the shared call() path.
 const loginBodyOf = () => ({
   effortMap: Object.fromEntries(Object.entries(draft.effortMap).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
-  models: draft.models.map((m) => ({
-    id: m.id,
-    ...(num(m.ctx) !== undefined ? { contextWindow: num(m.ctx) } : {}),
-    ...(num(m.soft) !== undefined || num(m.hard) !== undefined ? { reset: { ...(num(m.soft) !== undefined ? { softPercent: num(m.soft) } : {}), ...(num(m.hard) !== undefined ? { hardPercent: num(m.hard) } : {}) } } : {}),
-  })).filter((m) => m.contextWindow !== undefined || m.reset !== undefined), // an empty row stores nothing
+  models: modelsBody(),
 });
-const mark = () => { dirty = true; };
+const mark = () => { dirty = true; syncSave(); };
 
 // ---- the left list ----
 export function renderConnections() {
@@ -112,7 +120,7 @@ export function renderConnections() {
     if (onclick) row.onclick = onclick;
     return row;
   };
-  const n = LOGIN_MODELS.length; // the count comes from the login model data, not a literal
+  const n = arr(connList.login?.models).length; // Q4 A: the count comes from the login record, not a literal
   // the login row opens its own pane (Q52 B); it keeps the .login class for its muted list styling
   const loginRow = rich('Anthropic login', `Built in, ${n} model${n === 1 ? '' : 's'}`, 'Used by default', cfEditing === LOGIN ? LOGIN : null, () => pickRow(LOGIN), null);
   loginRow.classList.add('login');
@@ -142,6 +150,7 @@ async function pickRow(id) {
   cfEditing = id;
   draft = id === LOGIN ? loginDraft() : toDraft(id === '' ? null : arr(connList.connections).find((c) => c.id === id));
   dirty = false;
+  syncSave();
   results = null;
   testedAt = 0;
   renderConnections();
@@ -166,7 +175,7 @@ const effIn = (k, ph) => {
   return rowOf(`${k[0].toUpperCase()}${k.slice(1)} sends`, i);
 };
 // A percent input with the "% of window" unit, its preset chips and the live token recount; the sync
-// callback redraws the derived lines of its row. Shared by the stored model rows and the login limit rows.
+// callback redraws the derived lines of its row. Shared by the stored model rows and the login model rows.
 const pctInput = (val, label, chips, set, live, sync) => {
   const inp = inTxt(val, { label, cls: 'cf-num' });
   inp.inputMode = 'numeric';
@@ -176,90 +185,38 @@ const pctInput = (val, label, chips, set, live, sync) => {
   for (const c of chips) {
     const chip = h('button', 'cf-chip', `${c}%`);
     chip.type = 'button';
-    chip.onclick = () => { set(String(c)); inp.value = String(c); mark(); sync(); };
+    chip.onclick = () => { if (num(inp.value) === c) return; set(String(c)); inp.value = String(c); mark(); sync(); }; // a chip equal to the field is a no-op, not a dirtying edit
     chipEls.push([chip, () => num(inp.value) === c]);
   }
   return { el: h('div', 'cf-pct', h('label', 'cf-l', label), unit, h('span', 'cf-chips', ...chipEls.map(([c]) => c)), live), chipEls };
 };
 
-function renderDetail() {
-  const host = $('connDetail');
-  connSub.hidden = cfEditing === null;
-  connSub.textContent = cfEditing === LOGIN ? 'Anthropic login' : cfEditing ? 'Edit connection' : 'New connection';
-  if (cfEditing === null) {
-    host.replaceChildren(h('p', 'cd-empty', 'Pick a connection on the left to edit it, or press ADD CONNECTION.'));
-    // the empty state keeps a CLOSE in the footer (mockup F10); with connections listed the footer stays hidden
-    const empty = !arr(connList.connections).length;
-    connFoot.hidden = !empty;
-    if (empty) {
-      const close = h('button', 'btn quiet', 'CLOSE');
-      close.type = 'button';
-      close.onclick = () => tryClose();
-      connFoot.querySelector('.dlg-left').replaceChildren();
-      connFoot.querySelector('.dlg-right').replaceChildren(close);
-    }
-    return;
-  }
-  if (cfEditing === LOGIN) return renderLoginPane();
-  connFoot.hidden = false;
-  const stored = cfEditing ? arr(connList.connections).find((c) => c.id === cfEditing) : null;
-  const form = h('form', 'cf-form');
-  form.noValidate = true; // the plain-message result line reports problems, not the browser bubble
-
-  // ---- Identity: Name, Harness ----
-  const name = inTxt(draft.name, { ph: 'Company gateway', label: 'Name' });
-  name.maxLength = 60;
-  name.oninput = () => { draft.name = name.value; mark(); };
-  // HARNESS is read-only text (Q24 B): only Claude Code exists, a one-choice select reads as editable.
-  const harnessRo = h('span', 'cf-ro', HARNESS[draft.harness] ?? 'Claude Code');
-  const harnessNote = h('span', 'cf-ro-note', 'only one for now');
-
-  // ---- Endpoint: Base URL, API key, TEST CONNECTION with its inline result ----
-  const url = inTxt(draft.baseUrl, { ph: 'https://litellm.example.com', label: 'Base URL', cls: 'cf-url' });
-  const urlSnap = h('button', 'cf-urlsnap'); // the middle-truncated stand-in over the unfocused, overflowing field
-  urlSnap.type = 'button';
-  urlSnap.tabIndex = -1; // not a tab stop: the input is
-  urlSnap.hidden = true;
-  const syncUrl = () => {
-    const over = document.activeElement !== url && url.scrollWidth > url.clientWidth + 1;
-    urlSnap.hidden = !over;
-    if (over) { urlSnap.textContent = midTrunc(draft.baseUrl); urlSnap.title = draft.baseUrl; }
-  };
-  urlSnap.onclick = () => url.focus();
-  url.addEventListener('focus', () => { urlSnap.hidden = true; });
-  url.addEventListener('blur', syncUrl);
-  url.oninput = () => { draft.baseUrl = url.value; mark(); syncUrl(); };
-  const urlHost = h('span', 'cf-urlhost', url, urlSnap);
-  const key = Object.assign(document.createElement('input'), { type: 'password', value: '', className: 'secret' }); // the shared secret/token field class, also the collectors env values
-  key.autocomplete = 'new-password';
-  key.spellcheck = false;
-  key.placeholder = stored?.hasKey ? 'stored, leave empty to keep' : '';
-  key.setAttribute('aria-label', 'API key');
-  key.required = !stored?.hasKey;
-  key.oninput = () => { draft.apiKey = key.value; mark(); };
-  testedEl = h('span', 'cf-tested');
-  const test = h('button', 'btn', 'TEST CONNECTION');
-  test.type = 'button';
-  const testRes = h('span', 'cf-tres');
-  const testSay = () => { // the green inline answer next to the button (Q24 B): "OK: 2 models"
-    const n = arr(results).length, ok = arr(results).filter((r) => r.ok).length;
-    testRes.textContent = !n ? '' : ok === n ? `OK: ${n} model${n === 1 ? '' : 's'}` : `${ok} of ${n} ok`;
-    testRes.className = `cf-tres${n ? (ok === n ? ' good' : ' part') : ''}`;
-  };
-
-  // ---- model rows ----
+// ---- the Models table shared by both panes (Q2 C): the live caption, the column header row, the
+// one-line rows with their capability chips and Context limits expander, the Tested line and ADD
+// MODEL ----
+// `capWho` names the pane in the caption and the REMOVE confirm, `emptyWho` in the empty state;
+// `onCount` hears every redraw (the stored form hides TEST CONNECTION while it has no rows, mockup
+// F10 card 6; the login's button renders disabled, never hidden).
+/**
+ * @param {Element} host
+ * @param {string} capWho
+ * @param {string} emptyWho
+ * @param {(n: number) => void} [onCount]
+ */
+const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
   const models = h('div', 'cf-models');
   const modelsCap = h('p', 'se-sec-c', ''); // the live caption of the Models section
   const cols = h('div', 'cf-cols',
-    h('span', 'cf-l', 'Model id'), h('span', 'cf-l', 'Label'), h('span', 'cf-l c-c', 'Vision'), h('span', 'cf-l c-r', 'Context'),
+    h('span', 'cf-l', 'Model id'), h('span', 'cf-l', 'Label'), h('span', 'cf-l c-c', 'Capabilities'), h('span', 'cf-l c-r', 'Context'),
     h('span', 'cf-l c-r', 'In $/M'), h('span', 'cf-l c-r', 'Out $/M'), h('span', 'cf-l c-r', 'Cache $/M'), h('span'));
   const drawModels = () => {
     models.replaceChildren();
-    modelsCap.textContent = `Ids this connection serves. ${draft.models.length} model${draft.models.length === 1 ? '' : 's'}. An empty Label shows the id.`;
-    cols.hidden = !draft.models.length; // no models, no column header row (mockup F10)
-    test.hidden = !draft.models.length; // nothing to test: no button either (mockup F10 card 6)
-    if (!draft.models.length) models.append(h('p', 'cd-empty', 'No models yet. ADD MODEL and enter an id your gateway serves.'));
-    for (let i = 0; i < draft.models.length; i++) models.append(modelRow(i));
+    const n = draft.models.length;
+    modelsCap.textContent = `Ids ${capWho} serves. ${n} model${n === 1 ? '' : 's'}. An empty Label shows the id.`;
+    cols.hidden = !n; // no models, no column header row (mockup F10)
+    onCount(n);
+    if (!n) models.append(h('p', 'cd-empty', `No models yet. ADD MODEL and enter an id ${emptyWho} serves.`));
+    for (let i = 0; i < n; i++) models.append(modelRow(i));
     syncTested();
   };
   const modelRow = (i) => {
@@ -303,9 +260,19 @@ function renderDetail() {
     };
     labIn.oninput = () => { m.label = labIn.value; mark(); };
     idIn.oninput = () => { m.id = idIn.value; idIn.title = idIn.value; syncLab(); mark(); };
-    const vision = Object.assign(document.createElement('input'), { type: 'checkbox', checked: m.vision });
-    vision.setAttribute('aria-label', 'Vision');
-    vision.onchange = () => { m.vision = vision.checked; mark(); };
+    // the capability chips (Q1 A): two fixed mini chips per row, lit = on, one click toggles, the
+    // tooltip names the capability in full
+    const cap = (key, name, title) => {
+      const chip = h('button', `cf-chip${m[key] ? ' on' : ''}`, name);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(!!m[key]));
+      chip.title = title;
+      chip.onclick = () => { m[key] = !m[key]; chip.classList.toggle('on', m[key]); chip.setAttribute('aria-pressed', String(!!m[key])); mark(); };
+      return chip;
+    };
+    const caps = h('span', 'cf-chips',
+      cap('vision', 'vision', 'vision: this model reads screenshots and photos'),
+      cap('web', 'web', 'web: this model may use the WebSearch tool'));
     // the numeric columns ellipsise: the title tooltip always carries the whole value, synced on input
     const numIn = (key, o, mode, onEdit) => {
       const i = inTxt(m[key], o);
@@ -328,12 +295,12 @@ function renderDetail() {
       const keep = h('button', 'btn sm quiet', 'KEEP'), remove = h('button', 'btn sm rm', 'REMOVE');
       keep.type = remove.type = 'button';
       keep.onclick = () => drawModels();
-      remove.onclick = () => { dirty = true; draft.models.splice(i, 1); drawModels(); };
+      remove.onclick = () => { mark(); draft.models.splice(i, 1); drawModels(); };
       row.classList.add('cf-conf');
-      row.replaceChildren(h('div', 'cf-confirm', `Remove ${m.id || 'this model'} from this connection?`, h('span', 'cf-sp'), keep, remove));
+      row.replaceChildren(h('div', 'cf-confirm', `Remove ${m.id || 'this model'} from ${capWho}?`, h('span', 'cf-sp'), keep, remove));
     };
 
-    row.append(h('div', 'cf-grid', idIn, labIn, h('span', 'cf-vis', vision), ctxIn, pinIn, poutIn, pcacheIn, del));
+    row.append(h('div', 'cf-grid', idIn, labIn, caps, ctxIn, pinIn, poutIn, pcacheIn, del));
 
     // the reset panel: percent inputs with the "% of window" unit, preset chips, the live token counts
     const pct = (val, label, chips, set, live) => pctInput(val, label, chips, set, live, sync);
@@ -391,16 +358,85 @@ function renderDetail() {
     return { el, tip, sync };
   };
   // "Tested 14:05, 2 of 3 ok" in the Models header; ok counts the rows that answered.
+  const testedEl = h('span', 'cf-tested');
   const syncTested = () => {
-    if (!testedEl) return;
     const n = arr(results).length, ok = arr(results).filter((r) => r.ok).length;
     testedEl.textContent = n && testedAt ? `Tested ${fmtTs(testedAt)}, ${ok} of ${n} ok` : '';
   };
 
   const addModel = h('button', 'btn sm cf-add', 'ADD MODEL');
   addModel.type = 'button';
-  addModel.onclick = () => { dirty = true; draft.models.push({ id: '', label: '', vision: false, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
+  addModel.onclick = () => { draft.models.push({ id: '', label: '', vision: false, web: false, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
   const mfoot = h('div', 'cf-mfoot', testedEl, h('span', 'cf-sp'), addModel);
+  return { modelsCap, cols, models, mfoot, drawModels };
+};
+
+function renderDetail() {
+  const host = $('connDetail');
+  connSub.hidden = cfEditing === null;
+  connSub.textContent = cfEditing === LOGIN ? 'Anthropic login' : cfEditing ? 'Edit connection' : 'New connection';
+  if (cfEditing === null) {
+    host.replaceChildren(h('p', 'cd-empty', 'Pick a connection on the left to edit it, or press ADD CONNECTION.'));
+    // the empty state keeps a CLOSE in the footer (mockup F10); with connections listed the footer stays hidden
+    const empty = !arr(connList.connections).length;
+    connFoot.hidden = !empty;
+    if (empty) {
+      const close = h('button', 'btn quiet', 'CLOSE');
+      close.type = 'button';
+      close.onclick = () => tryClose();
+      connFoot.querySelector('.dlg-left').replaceChildren();
+      connFoot.querySelector('.dlg-right').replaceChildren(close);
+    }
+    return;
+  }
+  if (cfEditing === LOGIN) return renderLoginPane();
+  connFoot.hidden = false;
+  const stored = cfEditing ? arr(connList.connections).find((c) => c.id === cfEditing) : null;
+  const form = h('form', 'cf-form');
+  form.noValidate = true; // the plain-message result line reports problems, not the browser bubble
+
+  // ---- Identity: Name, Harness ----
+  const name = inTxt(draft.name, { ph: 'Company gateway', label: 'Name' });
+  name.maxLength = 60;
+  name.oninput = () => { draft.name = name.value; mark(); };
+  // HARNESS is read-only text (Q24 B): only Claude Code exists, a one-choice select reads as editable.
+  const harnessRo = h('span', 'cf-ro', HARNESS[draft.harness] ?? 'Claude Code');
+  const harnessNote = h('span', 'cf-ro-note', 'only one for now');
+
+  // ---- Endpoint: Base URL, API key, TEST CONNECTION with its inline result ----
+  const url = inTxt(draft.baseUrl, { ph: 'https://litellm.example.com', label: 'Base URL', cls: 'cf-url' });
+  const urlSnap = h('button', 'cf-urlsnap'); // the middle-truncated stand-in over the unfocused, overflowing field
+  urlSnap.type = 'button';
+  urlSnap.tabIndex = -1; // not a tab stop: the input is
+  urlSnap.hidden = true;
+  const syncUrl = () => {
+    const over = document.activeElement !== url && url.scrollWidth > url.clientWidth + 1;
+    urlSnap.hidden = !over;
+    if (over) { urlSnap.textContent = midTrunc(draft.baseUrl); urlSnap.title = draft.baseUrl; }
+  };
+  urlSnap.onclick = () => url.focus();
+  url.addEventListener('focus', () => { urlSnap.hidden = true; });
+  url.addEventListener('blur', syncUrl);
+  url.oninput = () => { draft.baseUrl = url.value; mark(); syncUrl(); };
+  const urlHost = h('span', 'cf-urlhost', url, urlSnap);
+  const key = Object.assign(document.createElement('input'), { type: 'password', value: '', className: 'secret' }); // the shared secret/token field class, also the collectors env values
+  key.autocomplete = 'new-password';
+  key.spellcheck = false;
+  key.placeholder = stored?.hasKey ? 'stored, leave empty to keep' : '';
+  key.setAttribute('aria-label', 'API key');
+  key.required = !stored?.hasKey;
+  key.oninput = () => { draft.apiKey = key.value; mark(); };
+  const test = h('button', 'btn', 'TEST CONNECTION');
+  test.type = 'button';
+  const testRes = h('span', 'cf-tres');
+  const testSay = () => { // the green inline answer next to the button (Q24 B): "OK: 2 models"
+    const n = arr(results).length, ok = arr(results).filter((r) => r.ok).length;
+    testRes.textContent = !n ? '' : ok === n ? `OK: ${n} model${n === 1 ? '' : 's'}` : `${ok} of ${n} ok`;
+    testRes.className = `cf-tres${n ? (ok === n ? ' good' : ' part') : ''}`;
+  };
+
+  // ---- model rows ----
+  const table = modelsBlock(host, 'this connection', 'your gateway', (n) => { test.hidden = !n; }); // nothing to test: no button either (mockup F10 card 6)
 
   // the effortMap rows: always visible; empty value = the identity mapping
   const effExample = h('p', 'cf-ex', "Example: an arbiter at medium effort sends 'high' to this connection. An empty field passes the effort word unchanged.");
@@ -411,8 +447,10 @@ function renderDetail() {
   resultEl = result; // a reload rebuilds the form; the result line follows the live one
 
   // the footer: DELETE CONNECTION on the left, CANCEL and SAVE on the right (mockup F1)
-  const save = h('button', 'btn pri', 'SAVE');
+  const save = h('button', 'btn', 'SAVE');
   save.type = 'button';
+  cfSave = save;
+  syncSave(); // clean on open: ghost and disabled until the first edit (the connstyle rule)
   const del = h('button', 'btn danger cf-del', 'DELETE CONNECTION');
   del.type = 'button';
   del.hidden = !stored;
@@ -426,6 +464,7 @@ function renderDetail() {
     const c = await call(cfEditing ? '/api/connections/update' : '/api/connections/create', cfEditing ? { id: cfEditing, ...bodyOf() } : bodyOf());
     if (!c) return;
     dirty = false;
+    syncSave();
     results = null;
     testedAt = 0;
     cfEditing = c.id;
@@ -438,7 +477,7 @@ function renderDetail() {
     if (!t) return;
     results = arr(t.results);
     testedAt = Date.now();
-    drawModels(); // the rows re-read `results`; the cache fields stay in the row tooltips
+    table.drawModels(); // the rows re-read `results`; the cache fields stay in the row tooltips
     testSay();
   };
   del.onclick = async () => {
@@ -457,22 +496,24 @@ function renderDetail() {
       rowOf('Base URL', urlHost),
       rowOf('API key', key),
       h('div', 'se-row', h('span', 'se-l'), h('div', 'se-f', test, testRes))),
-    sec('Models', modelsCap, true, cols, models, mfoot),
+    sec('Models', table.modelsCap, true, table.cols, table.models, table.mfoot),
     sec('Effort map', 'Words this connection understands for each Jarvis effort.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'), effExample),
     result);
   host.replaceChildren(form);
-  drawModels();
+  table.drawModels();
   testSay();
   requestAnimationFrame(syncUrl); // the input measures its overflow only once the form is in the document
 }
 
-function closeConnForm() { cfEditing = null; draft = null; dirty = false; results = null; testedAt = 0; }
+function closeConnForm() { cfEditing = null; draft = null; dirty = false; results = null; testedAt = 0; cfSave = null; }
 
-// ---- the login pane (Q52 B): read-only identity rows, then the editable Settings block ----
-// The identity rows are plain facts (cf-ro), never disabled form fields: this row is the absence of a stored
-// connection, so name, endpoint, key, harness and the model list have nothing to edit (option C was rejected).
-// SAVE writes only the Settings block to /api/connections/login/update, the record keyed by the empty string.
+// ---- the login pane (Q2 C): the stored-connection form wholesale ----
+// Identity keeps its read-only fact rows minus the Models row (the left list row counts them, Q4 A);
+// the endpoint block stays read-only facts with a TEST CONNECTION that can never run here, drawn
+// disabled with its one-line hint; the models table is the stored form's own; Settings keeps the
+// effort map. SAVE posts the full model entries to /api/connections/login/update, the record keyed
+// by the empty string, and a server refusal (the referrer guard, the last id) lands in the result line.
 function renderLoginPane() {
   const host = $('connDetail');
   connFoot.hidden = false;
@@ -482,53 +523,23 @@ function renderLoginPane() {
   const ro = (text) => h('span', 'cf-ro', text);
   const healthText = !l ? 'nothing ran through it yet' : `${l.ok ? 'ok' : l.kind ?? 'failed'}, last run ${fmtTs(l.at)}`;
 
-  // one per-model limit row: the fixed id in mono, the window input, the same Context limits expander
-  // (percent inputs, preset chips, live recount) a stored connection's model row gets
-  const limitRow = (m) => {
-    const row = h('div', 'cf-model lg-limit');
-    const softOf = () => num(m.soft) ?? 50, hardOf = () => num(m.hard) ?? 75; // unset percents run at the 50 / 75 defaults
-    const sync = () => {
-      xpCap.textContent = `summarises at ${softOf()}%, drops at ${hardOf()}% of context`;
-      const ctx = num(m.ctx);
-      softLive.textContent = ctx !== undefined ? `= ${Math.round(ctx * softOf() / 100)} tokens of ${ctx}` : `= ${softOf()}% of the window the session reports`;
-      hardLive.textContent = ctx !== undefined ? `= ${Math.round(ctx * hardOf() / 100)} tokens of ${ctx}` : `= ${hardOf()}% of the window the session reports`;
-      note.textContent = ctx !== undefined
-        ? `Share of the ${ctx} token window. Soft: context is summarised. Hard: context is dropped.`
-        : 'Soft: context is summarised. Hard: context is dropped.';
-      softChips.forEach(([chip, on]) => chip.classList.toggle('on', on()));
-      hardChips.forEach(([chip, on]) => chip.classList.toggle('on', on()));
-    };
-    const xpCap = h('span', 'cf-xp-c');
-    const xp = h('button', 'cf-xp', h('span', 'cf-xp-t', 'Context limits'), xpCap);
-    xp.type = 'button';
-    xp.setAttribute('aria-label', `Context limits of ${m.id}`);
-    xp.setAttribute('aria-expanded', 'false');
-    xp.setAttribute('aria-controls', `lg-reset-${m.id}`);
-    const expanded = h('div', 'cf-rx');
-    expanded.id = `lg-reset-${m.id}`;
-    const open = (on) => { expanded.hidden = !on; xp.classList.toggle('open', on); xp.setAttribute('aria-expanded', String(on)); };
-    xp.onclick = () => open(expanded.hidden);
-    const ctxIn = inTxt(m.ctx, { ph: 'context window', label: `Context window of ${m.id}, tokens`, cls: 'cf-num' });
-    ctxIn.inputMode = 'numeric';
-    ctxIn.oninput = () => { m.ctx = ctxIn.value; mark(); sync(); };
-    const softLive = h('span', 'cf-live'), hardLive = h('span', 'cf-live');
-    const soft = pctInput(m.soft, 'Soft limit', SOFT_CHIPS, (v) => (m.soft = v), softLive, sync);
-    const hard = pctInput(m.hard, 'Hard limit', HARD_CHIPS, (v) => (m.hard = v), hardLive, sync);
-    const softChips = soft.chipEls, hardChips = hard.chipEls;
-    const note = h('p', 'cf-rxnote');
-    expanded.append(note, soft.el, hard.el);
-    open(false);
-    row.append(h('div', 'cf-grid lg-grid', h('span', 'cf-mid', m.id), ctxIn, xp), expanded);
-    sync();
-    return row;
-  };
+  // the endpoint block: read-only facts plus a TEST CONNECTION that never runs (Q2 C): disabled,
+  // never hidden, with the one-line hint why
+  const test = h('button', 'btn', 'TEST CONNECTION');
+  test.type = 'button';
+  test.disabled = true;
+  const testHint = h('span', 'cf-tres', 'No endpoint to test: the login runs when a session does.');
+
+  const table = modelsBlock(host, 'the Anthropic login', 'the Anthropic login');
 
   // the actions and the plain-message result line, like the stored form
   const result = h('p', 'cf-result');
   result.setAttribute('role', 'status');
   resultEl = result;
-  const save = h('button', 'btn pri', 'SAVE');
+  const save = h('button', 'btn', 'SAVE');
   save.type = 'button';
+  cfSave = save;
+  syncSave(); // clean on open: ghost and disabled until the first edit (the connstyle rule)
   const cancel = h('button', 'btn', 'CANCEL');
   cancel.type = 'button';
   connFoot.querySelector('.dlg-left').replaceChildren();
@@ -536,6 +547,7 @@ function renderLoginPane() {
   save.onclick = async () => {
     if (!await call('/api/connections/login/update', loginBodyOf())) return;
     dirty = false;
+    syncSave();
     await loadConnections(); // re-reads the record and rebuilds this pane from what the server kept
     draft = loginDraft();
     say('Saved', 'good');
@@ -551,15 +563,19 @@ function renderLoginPane() {
       rowOf('What it is', ro('Your own Claude CLI login; not a stored connection')),
       rowOf('Auth', ro('your Claude CLI login (the CLI keeps the token)')),
       rowOf('Harness', ro('Claude Code')),
-      rowOf('Models', ro(LOGIN_MODELS.join(', '))),
       rowOf('Health', h('span', dotCls ? `hdot ${dotCls}` : 'hdot'), ro(healthText)),
       rowOf('Used by', ro('every squad that picks no connection'))),
-    sec('Settings', 'The only editable part of this row.', false,
+    sec('Endpoint', 'Where to connect and the key.', false,
+      rowOf('Base URL', ro('none: your own Claude CLI login')),
+      rowOf('API key', ro('kept by the Claude CLI login')),
+      h('div', 'se-row', h('span', 'se-l'), h('div', 'se-f', test, testHint))),
+    sec('Models', table.modelsCap, true, table.cols, table.models, table.mfoot),
+    sec('Settings', 'Words the Anthropic login understands for each Jarvis effort.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'),
-      h('p', 'cf-ex', "Example: an arbiter at medium effort sends 'high' under the login. An empty field passes the effort word unchanged."),
-      h('div', 'lg-models', ...draft.models.map(limitRow))),
+      h('p', 'cf-ex', "Example: an arbiter at medium effort sends 'high' under the login. An empty field passes the effort word unchanged.")),
     result);
   host.replaceChildren(pane);
+  table.drawModels();
 }
 
 // The unsaved-changes ask of this dialog is its own footer, not the shared #choice overlay (mockup F2):

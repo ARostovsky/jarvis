@@ -30,7 +30,7 @@ test('GET /api/squads serves the whole store the boot created from the example',
 });
 
 test('the squads CRUD commands answer; a delete a live workspace names is refused with its plain message', async () => {
-  const roles = [{ id: 'r1', description: 'does things', model: 'claude-haiku-5-5' }];
+  const roles = [{ id: 'r1', description: 'does things', model: 'haiku' }]; // a login role: an id of the boot-seeded catalog, or the write is refused
   const made = await (await call('POST', '/api/squads/create', { name: 'routes squad', roles })).json();
   assert.match(made.id, /^s-/);
   assert.equal((await call('POST', '/api/squads/create', { name: 'empty', roles: [] })).status, 400); // a command: refused by the handler, not by routing
@@ -61,7 +61,7 @@ test('the squads CRUD commands answer; a delete a live workspace names is refuse
 
 test('PATCH /api/workspaces/squad switches the squad; GET /api/workspaces carries squad and arbiter model per workspace', async () => {
   const ws = (await addWorkspace('squad payload')).meta.id;
-  const made = await (await call('POST', '/api/squads/create', { name: 'payload squad', roles: [{ id: 'r1', description: 'd', model: 'm' }], arbiter: { model: 'claude-opus-5-5' } })).json();
+  const made = await (await call('POST', '/api/squads/create', { name: 'payload squad', roles: [{ id: 'r1', description: 'd', model: 'sonnet' }], arbiter: { model: 'opus' } })).json();
   assert.equal((await call('PATCH', '/api/workspaces/squad', { ws: 'nope', squadId: made.id })).status, 400); // no such workspace
   assert.equal((await call('PATCH', '/api/workspaces/squad', { ws, squadId: 'nope' })).status, 400); // validated by agents.ts
   assert.equal((await call('PATCH', '/api/workspaces/squad', { ws, squadId: made.id }, { ...json, origin: 'http://evil.example' })).status, 403);
@@ -73,7 +73,7 @@ test('PATCH /api/workspaces/squad switches the squad; GET /api/workspaces carrie
   const w = body.workspaces.find((x: any) => x.id === ws);
   assert.equal(w.squadId, made.id);
   assert.equal(w.squadLabel, 'payload squad');
-  assert.equal(w.arbiterModel, 'claude-opus-5-5');
+  assert.equal(w.arbiterModel, 'opus');
   await call('PATCH', '/api/workspaces/squad', { ws }); // back on the default, so the cleanup delete goes through
   assert.equal((await call('POST', '/api/squads/delete', { id: made.id })).status, 204);
 });

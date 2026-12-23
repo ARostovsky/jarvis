@@ -30,8 +30,8 @@ async function gateway(): Promise<{ url: string; hits: Hit[]; close: () => void 
 
 const list = async (page: Page) => (await page.request.get('/api/connections')).json();
 const MODELS = [
-  { id: 'qwen3-max', capabilities: { vision: false }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.5, outputUsdPerMtok: 2 } },
-  { id: 'vision-model', capabilities: { vision: true } },
+  { id: 'qwen3-max', capabilities: { vision: false, websearch: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.5, outputUsdPerMtok: 2 } },
+  { id: 'vision-model', capabilities: { vision: true, websearch: true } },
 ];
 
 test('a connections file written by hand in the new format is served by the API; the key never reaches a response', async ({ page }) => {
@@ -127,7 +127,7 @@ test('a workspace gets the gateway env in env and settings.env; switching its co
     expect((await post(page, '/api/workspaces/connection', { ws, connectionId: 'e2e-b' })).ok()).toBe(true);
     await expect.poll(() => events(ws).filter((e) => e.type === 'session' && e.agentId === id).at(-1).sessionId).toBeUndefined();
     await say(page, ws, `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id, message: 'option env\noption resume' })}`);
-    await expect.poll(() => events(ws).filter((e) => e.type === 'text' && e.agentId === id && /^(env|resume)=/.test(e.text)).length).toBe(3); // env of the first turn, env and resume of the second
+    await expect.poll(() => events(ws).filter((e) => e.type === 'text' && e.agentId === id && /^(env|resume)=/.test(e.text)).length, { timeout: 30_000 }).toBe(3); // env of the first turn, env and resume of the second; the switch restarted the session, and that respawn turn can outrun 10 s on a loaded host
     const after = events(ws).filter((e) => e.type === 'text' && e.agentId === id && /^(env|resume)=/.test(e.text)).slice(1).map((e) => e.text);
     expect(JSON.parse(after[0].replace(/^env=/, ''))).toMatchObject({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:19', ANTHROPIC_AUTH_TOKEN: OTHER_KEY });
     expect(after[1]).toBe('resume=undefined');
@@ -138,7 +138,8 @@ test('a workspace gets the gateway env in env and settings.env; switching its co
 // The login settings record (Q52 B) at work under no connection: the effort map reaches the arbiter's SDK
 // options, the per-model context limits drive the arbiter reset, and the record never becomes a connection.
 test('the login record applies under no connection: the effort map reaches the session, the context limits drive the reset', async ({ page }) => {
-  writeConnections([], { login: { effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } }] } });
+  // haiku and opus ride along: the catalog must keep serving the models parallel specs spawn under the login
+  writeConnections([], { login: { effortMap: { medium: 'high' }, models: [{ id: 'haiku' }, { id: 'sonnet', contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } }, { id: 'opus' }] } });
   const ws = await createWs(page, uniq('lg'));
   try {
     // the arbiter of a connection-less workspace runs at medium: the login map sends 'high'
@@ -152,7 +153,11 @@ test('the login record applies under no connection: the effort map reaches the s
     await expect.poll(() => events(ws).filter((e) => e.type === 'compacted' && e.trigger === 'reset').length, { timeout: 10_000 }).toBe(1);
     const api = await (await page.request.get('/api/connections')).json();
     expect(api.connections).toEqual([]); // the record is served as login, never among the connections
-    expect(api.login).toEqual({ effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } }] });
+    expect(api.login).toEqual({ effortMap: { medium: 'high' }, models: [
+      { id: 'haiku', capabilities: { vision: true, websearch: true } },
+      { id: 'sonnet', capabilities: { vision: true, websearch: true }, contextWindow: 100000, reset: { softPercent: 40, hardPercent: 90 } },
+      { id: 'opus', capabilities: { vision: true, websearch: true } },
+    ] });
   } finally {
     await post(page, '/api/workspaces/archive', { ws });
     writeConnections([]);

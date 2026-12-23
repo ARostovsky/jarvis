@@ -6,10 +6,34 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "connections"],
+  "$defs": {
+    "model": { "type": "object", "additionalProperties": false,
+      "properties": {
+        "id": { "title": "model id", "type": "string", "minLength": 1, "maxLength": 200, "x-required-group": "must-have", "description": "The model name exactly as the gateway knows it (for example claude-sonnet-5-5 or a self-hosted name). Passed through unchanged.", "x-allowed": "one line of text, 1 to 200 characters" },
+        "label": { "title": "display label", "type": "string", "minLength": 1, "maxLength": 60, "description": "Short name the UI shows instead of the id (agent cards, node lines, model pickers). Without it the id is shown.", "x-allowed": "one line of text, 1 to 60 characters" },
+        "capabilities": { "title": "capabilities", "type": "object", "additionalProperties": false, "required": ["vision"], "x-required-group": "must-have", "description": "What the model can do.", "x-allowed": "an object with vision and websearch",
+          "properties": {
+            "vision": { "title": "sees images", "type": "boolean", "x-required-group": "must-have", "description": "True when the model can read screenshots and photos. Image tasks are routed only to roles whose model has this.", "x-allowed": "true or false" },
+            "websearch": { "title": "searches the web", "type": "boolean", "description": "True when the model may use the WebSearch tool. A session of a model without it runs without web search.", "x-allowed": "true or false" }
+          } },
+        "contextWindow": { "title": "context window", "type": "integer", "minimum": 1000, "maximum": 10000000, "description": "The model's context window in tokens. The reset percents apply to it. Without it Jarvis uses the window the session reports.", "x-allowed": "a whole number of tokens from 1000 to 10000000" },
+        "reset": { "title": "reset limits", "type": "object", "additionalProperties": false, "description": "Context reset bounds as percents of this model's context window. Without this block the defaults are 50 and 75. The soft percent must be lower than the hard one; when the model declares no contextWindow the percents apply to the window the session reports.", "x-allowed": "an object with softPercent and hardPercent",
+          "properties": {
+            "softPercent": { "title": "soft percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 50, "description": "Above this percent of the context window the arbiter reset waits for a calm moment.", "x-allowed": "a whole number from 0 to 99" },
+            "hardPercent": { "title": "hard percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 75, "description": "Above this percent of the context window the arbiter reset happens at the next result.", "x-allowed": "a whole number from 0 to 99" }
+          } },
+        "pricing": { "title": "pricing", "type": "object", "additionalProperties": false, "description": "What one million tokens cost, in US dollars. Without this block the model costs nothing in Jarvis (its spend shows $0). Cache reads are counted at cacheReadUsdPerMtok, or at 10 percent of the input price when it is absent.", "x-allowed": "an object with inputUsdPerMtok, outputUsdPerMtok and optional cacheReadUsdPerMtok",
+          "properties": {
+            "inputUsdPerMtok": { "title": "input price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million input tokens.", "x-allowed": "a number of dollars from 0 to 100000" },
+            "cacheReadUsdPerMtok": { "title": "cache read price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million cached input tokens. Left out: 10 percent of the input price.", "x-allowed": "a number of dollars from 0 to 100000" },
+            "outputUsdPerMtok": { "title": "output price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million output tokens.", "x-allowed": "a number of dollars from 0 to 100000" }
+          } }
+      } }
+  },
   "properties": {
     "version": { "title": "format version", "type": "integer", "const": 1, "x-required-group": "must-have", "description": "Version of this file format. Jarvis reads version 1.", "x-allowed": "the number 1" },
     "claudePath": { "title": "claude binary", "type": "string", "minLength": 1, "maxLength": 500, "description": "Where the claude binary of the harness is, instead of the one on PATH. The special value \"bundled\" uses the copy inside the SDK package.", "x-allowed": "a file path, or the word bundled" },
-    "login": { "title": "Anthropic login settings", "type": "object", "additionalProperties": false, "description": "Settings of the built-in Anthropic login (the row with no stored connection). Only the effort map and per-model context limits are editable; auth, endpoint and the model list are the CLI's own.", "x-allowed": "an object with effortMap and models",
+    "login": { "title": "Anthropic login settings", "type": "object", "additionalProperties": false, "description": "Settings of the built-in Anthropic login (the row with no stored connection): its model catalog (the ids a role, logist or arbiter under no connection may name) and the effort map. Auth and endpoint are the CLI's own.", "x-allowed": "an object with effortMap and models",
       "properties": {
         "effortMap": { "title": "effort map", "type": "object", "additionalProperties": false, "description": "Translates Jarvis efforts (low, medium, high) to the words to send under the login. Without it the words pass through unchanged.", "x-allowed": "an object with low, medium and high, each with the word to send",
           "properties": {
@@ -17,17 +41,8 @@
             "medium": { "title": "medium effort", "type": "string", "minLength": 1, "maxLength": 40, "description": "What to send when Jarvis asks for medium effort.", "x-allowed": "one word or short text, 1 to 40 characters" },
             "high": { "title": "high effort", "type": "string", "minLength": 1, "maxLength": 40, "description": "What to send when Jarvis asks for high effort.", "x-allowed": "one word or short text, 1 to 40 characters" }
           } },
-        "models": { "title": "login models", "type": "array", "maxItems": 50, "description": "Context limits per model of the login (haiku, sonnet, opus). An entry with neither a window nor percents changes nothing.", "x-allowed": "a list of model entries",
-          "items": { "type": "object", "additionalProperties": false, "required": ["id"], "x-required-group": "must-have",
-            "properties": {
-              "id": { "title": "model id", "type": "string", "minLength": 1, "maxLength": 200, "x-required-group": "must-have", "description": "The model name as the CLI knows it (haiku, sonnet, opus).", "x-allowed": "one line of text, 1 to 200 characters" },
-              "contextWindow": { "title": "context window", "type": "integer", "minimum": 1000, "maximum": 10000000, "description": "The model's context window in tokens. The reset percents apply to it. Without it Jarvis uses the window the session reports.", "x-allowed": "a whole number of tokens from 1000 to 10000000" },
-              "reset": { "title": "reset limits", "type": "object", "additionalProperties": false, "description": "Context reset bounds as percents of this model's context window. Without this block the defaults are 50 and 75. The soft percent must be lower than the hard one.", "x-allowed": "an object with softPercent and hardPercent",
-                "properties": {
-                  "softPercent": { "title": "soft percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 50, "description": "Above this percent of the context window the arbiter reset waits for a calm moment.", "x-allowed": "a whole number from 0 to 99" },
-                  "hardPercent": { "title": "hard percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 75, "description": "Above this percent of the context window the arbiter reset happens at the next result.", "x-allowed": "a whole number from 0 to 99" }
-                } }
-            } } }
+        "models": { "title": "login models", "type": "array", "maxItems": 50, "description": "The model catalog of the login: the ids a role, logist or arbiter under no connection may name. Each entry may also carry a context window, reset percents and pricing. Seeded on first boot with haiku, sonnet, opus and whatever the squads file names.", "x-allowed": "a list of model entries: the ids the login serves",
+          "items": { "allOf": [{ "$ref": "#/$defs/model" }], "required": ["id"], "x-required-group": "must-have" } }
       } },
     "connections": { "title": "connections", "type": "array", "maxItems": 50, "x-required-group": "must-have", "description": "The gateways. Empty means only the Anthropic login is used.", "x-allowed": "a list of connection objects",
       "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "baseUrl", "apiKey", "harness", "models"], "x-required-group": "must-have",
@@ -38,31 +53,14 @@
           "apiKey": { "title": "API key", "type": "string", "minLength": 1, "maxLength": 500, "x-required-group": "must-have", "description": "Sent as the bearer token. Never shown again after saving. The stored file always holds a full key; an update payload with an empty apiKey keeps the stored one (an api-level rule, not a schema rule).", "x-allowed": "the token your proxy expects" },
           "harness": { "title": "harness", "type": "string", "enum": ["claude-code", "pi", "junie", "codex"], "default": "claude-code", "x-required-group": "must-have", "description": "Which agent harness runs the sessions through this connection. Only claude-code works today; the others are placeholders and cannot be saved.", "x-allowed": "\"claude-code\" (the only one that works), \"pi\", \"junie\" or \"codex\" (not supported yet)" },
           "models": { "title": "models", "type": "array", "minItems": 1, "maxItems": 50, "x-required-group": "must-have", "description": "The models the proxy serves. Roles pick one by its id.", "x-allowed": "a list of 1 to 50 model entries",
-            "items": { "type": "object", "additionalProperties": false, "required": ["id", "capabilities"], "x-required-group": "must-have",
-              "properties": {
-                "id": { "title": "model id", "type": "string", "minLength": 1, "maxLength": 200, "x-required-group": "must-have", "description": "The model name exactly as the gateway knows it (for example claude-sonnet-5-5 or a self-hosted name). Passed through unchanged.", "x-allowed": "one line of text, 1 to 200 characters" },
-                "label": { "title": "display label", "type": "string", "minLength": 1, "maxLength": 60, "description": "Short name the UI shows instead of the id (agent cards, node lines, model pickers). Without it the id is shown.", "x-allowed": "one line of text, 1 to 60 characters" },
-                "capabilities": { "title": "capabilities", "type": "object", "additionalProperties": false, "required": ["vision"], "x-required-group": "must-have", "description": "What the model can do. Only vision is tracked today.", "x-allowed": "an object with vision",
-                  "properties": { "vision": { "title": "sees images", "type": "boolean", "x-required-group": "must-have", "description": "True when the model can read screenshots and photos. Image tasks are routed only to roles whose model has this.", "x-allowed": "true or false" } } },
-                "contextWindow": { "title": "context window", "type": "integer", "minimum": 1000, "maximum": 10000000, "description": "The model's context window in tokens. The reset percents apply to it. Without it Jarvis uses the window the session reports.", "x-allowed": "a whole number of tokens from 1000 to 10000000" },
-                "reset": { "title": "reset limits", "type": "object", "additionalProperties": false, "description": "Context reset bounds as percents of this model's context window. Without this block the defaults are 50 and 75. The soft percent must be lower than the hard one; when the model declares no contextWindow the percents apply to the window the session reports.", "x-allowed": "an object with softPercent and hardPercent",
-                  "properties": {
-                    "softPercent": { "title": "soft percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 50, "description": "Above this percent of the context window the arbiter reset waits for a calm moment.", "x-allowed": "a whole number from 0 to 99" },
-                    "hardPercent": { "title": "hard percent", "type": "integer", "minimum": 0, "maximum": 99, "default": 75, "description": "Above this percent of the context window the arbiter reset happens at the next result.", "x-allowed": "a whole number from 0 to 99" }
-                  } },
-                "pricing": { "title": "pricing", "type": "object", "additionalProperties": false, "description": "What one million tokens cost, in US dollars. Without this block the model costs nothing in Jarvis (its spend shows $0). Cache reads are counted at cacheReadUsdPerMtok, or at 10 percent of the input price when it is absent.", "x-allowed": "an object with inputUsdPerMtok, outputUsdPerMtok and optional cacheReadUsdPerMtok",
-                  "properties": {
-                    "inputUsdPerMtok": { "title": "input price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million input tokens.", "x-allowed": "a number of dollars from 0 to 100000" },
-                    "cacheReadUsdPerMtok": { "title": "cache read price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million cached input tokens. Left out: 10 percent of the input price.", "x-allowed": "a number of dollars from 0 to 100000" },
-                    "outputUsdPerMtok": { "title": "output price", "type": "number", "minimum": 0, "maximum": 100000, "description": "US dollars per one million output tokens.", "x-allowed": "a number of dollars from 0 to 100000" }
-                  } }
-              } } },
+            "items": { "allOf": [{ "$ref": "#/$defs/model" }], "required": ["id", "capabilities"], "x-required-group": "must-have" } },
           "effortMap": { "title": "effort map", "type": "object", "additionalProperties": false, "description": "Translates Jarvis efforts (low, medium, high) to the words this provider understands. Without it the words pass through unchanged. Example for Qwen: low stays low, medium becomes high, high becomes max.", "x-allowed": "an object with low, medium and high, each with the provider's word",
             "properties": {
               "low": { "title": "low effort", "type": "string", "minLength": 1, "maxLength": 40, "description": "What to send when Jarvis asks for low effort.", "x-allowed": "one word or short text, 1 to 40 characters" },
               "medium": { "title": "medium effort", "type": "string", "minLength": 1, "maxLength": 40, "description": "What to send when Jarvis asks for medium effort.", "x-allowed": "one word or short text, 1 to 40 characters" },
               "high": { "title": "high effort", "type": "string", "minLength": 1, "maxLength": 40, "description": "What to send when Jarvis asks for high effort.", "x-allowed": "one word or short text, 1 to 40 characters" }
             } }
-        } } }
+        } }
+    }
   }
 }
