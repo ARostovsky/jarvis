@@ -16,16 +16,16 @@ export type Harness = 'claude-code' | 'pi' | 'junie' | 'codex';
 export type ModelEntry = {
   id: string; // the model name exactly as the gateway knows it; passed to options.model as-is
   label?: string; // shown in the UI instead of the id; absent or blank = the id itself (the default)
-  capabilities: { vision: boolean };
+  capabilities: { vision: boolean; websearch: boolean };
   contextWindow?: number; // tokens; without it the session-reported window is used
   reset?: { softPercent?: number; hardPercent?: number }; // percents of the context window, defaults 50 and 75, soft below hard
   pricing?: { inputUsdPerMtok?: number; outputUsdPerMtok?: number; cacheReadUsdPerMtok?: number }; // absent = cost $0
 };
 export type Connection = { id: string; name: string; baseUrl: string; apiKey: string; harness: Harness; models: ModelEntry[]; effortMap?: EffortMap };
-// Settings of the built-in Anthropic login (the '' key): the only editable part of a row that is not a stored
-// connection. No id, name, baseUrl, apiKey, harness or model-list changes ever live here.
-export type LoginModelEntry = { id: string; contextWindow?: number; reset?: { softPercent?: number; hardPercent?: number } };
-export type LoginSettings = { effortMap?: EffortMap; models?: LoginModelEntry[] };
+// Settings of the built-in Anthropic login (the '' key): the editable part of a row that is not a stored
+// connection. The model catalog (the ids a role under no connection may name) and the effort map live here;
+// id, name, endpoint, key and harness never do.
+export type LoginSettings = { effortMap?: EffortMap; models?: ModelEntry[] };
 export type Store = { version: 1; claudePath?: string; login?: LoginSettings; connections: Connection[] };
 export type PublicConnection = Omit<Connection, 'apiKey'> & { hasKey: boolean; keyTail?: string };
 export type ConnectionInput = Partial<Omit<Connection, 'id'>>;
@@ -45,25 +45,26 @@ const effortMapOf = (v: unknown): EffortMap | undefined =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => ['low', 'medium', 'high'].includes(k) && str(x))
     ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, str(x)])) as EffortMap
     : undefined;
-const modelsOf = (v: unknown): ModelEntry[] =>
+// One entry for both lists. `login` defaults the capabilities of a pre-capabilities entry the way each side
+// behaved before the field existed: a login model may back a base-vision role (vision true), a gateway's
+// modelsOf guessed nothing (vision false); websearch was never withheld, so it defaults true on both sides.
+const capsOf = (m: any, login: boolean): ModelEntry['capabilities'] =>
+  m?.capabilities && typeof m.capabilities === 'object'
+    ? { vision: !!m.capabilities.vision, websearch: m.capabilities.websearch !== false }
+    : { vision: login, websearch: true };
+const modelsOf = (v: unknown, login = false): ModelEntry[] =>
   (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
-    id: str(m.id), ...(str(m.label) ? { label: str(m.label) } : {}), capabilities: { vision: !!m?.capabilities?.vision },
+    id: str(m.id), ...(str(m.label) ? { label: str(m.label) } : {}), capabilities: capsOf(m, login),
     ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
     ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
     ...(m.pricing && typeof m.pricing === 'object' ? { pricing: { ...(typeof m.pricing.inputUsdPerMtok === 'number' ? { inputUsdPerMtok: m.pricing.inputUsdPerMtok } : {}), ...(typeof m.pricing.outputUsdPerMtok === 'number' ? { outputUsdPerMtok: m.pricing.outputUsdPerMtok } : {}), ...(typeof m.pricing.cacheReadUsdPerMtok === 'number' ? { cacheReadUsdPerMtok: m.pricing.cacheReadUsdPerMtok } : {}) } } : {}),
   }));
 
-// Tolerant parse of the login record: only the effort map and per-model window/reset percents exist, everything else in the file is dropped.
-const loginModelsOf = (v: unknown): LoginModelEntry[] =>
-  (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
-    id: str(m.id),
-    ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
-    ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
-  }));
+// Tolerant parse of the login record: the effort map and the model catalog; anything else in the file is dropped.
 const loginOf = (v: unknown): LoginSettings | undefined => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const em = effortMapOf((v as any).effortMap);
-  const models = loginModelsOf((v as any).models).filter((m) => m.contextWindow !== undefined || m.reset !== undefined);
+  const models = modelsOf((v as any).models, true);
   const login: LoginSettings = { ...(em && Object.keys(em).length ? { effortMap: em } : {}), ...(models.length ? { models } : {}) };
   return login.effortMap || login.models ? login : undefined;
 };
@@ -166,22 +167,44 @@ export function deleteConnection(id: string, usedBy: number) {
 }
 
 // ---- the Anthropic login settings record (key '') ----
-// Not a Connection: the effort map and the per-model context limits of the built-in login. It never gains an
-// id, name, baseUrl, apiKey or model list, and resolveConnection(undefined) keeps meaning "login, no connection".
+// Not a Connection: the model catalog, the effort map and the per-model context limits of the built-in login.
+// It never gains an id, name, baseUrl, apiKey or harness, and resolveConnection(undefined) keeps meaning
+// "login, no connection".
 
 // The login's effort map, applied to every role that runs under no connection. Read per call like the rest of the store.
 export const loginEffortMap = (): EffortMap | undefined => readStore().login?.effortMap;
 
-// The login's model entry of one model id: the context window and reset percents the arbiter's reset uses.
-export const loginModelEntry = (id?: string): LoginModelEntry | undefined =>
-  id ? readStore().login?.models?.find((m) => m.id === id) : undefined;
+// The login's model catalog: the ids a role, logist or arbiter under no connection may name. Empty when no
+// record exists (nothing is enforced then) or when the record holds no models.
+export const loginCatalog = (): ModelEntry[] => readStore().login?.models ?? [];
+
+// The login's model entry of one model id: the capabilities, context window and reset percents the session and
+// the arbiter's reset use.
+export const loginModelEntry = (id?: string): ModelEntry | undefined =>
+  id ? loginCatalog().find((m) => m.id === id) : undefined;
+
+// Writes the login's model catalog, keeping the effort map and every other field of the record. Validated by
+// the same schema check as every write. An empty list deletes the whole record.
+export function writeLoginCatalog(models: ModelEntry[]): void {
+  const s = readStore();
+  if (models.length) s.login = { ...s.login, models }; else delete s.login;
+  writeStore(checked(s));
+}
 
 // Saves the login record. Validated by the same schema check as every write, so a soft percent not below the
-// hard one is refused with its plain message; the connections array is untouched. An all-empty record is removed.
-export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }): LoginSettings | undefined {
+// hard one is refused with its plain message; the connections array is untouched. An all-empty record is removed,
+// except the two REMOVE guards: a model a squad still names under no connection stays (the caller wires
+// `referrersOf`, the squads store owns that knowledge), and the last id never leaves the catalog, because every
+// role that runs under no connection needs one.
+export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }, guards: { referrersOf?: (id: string) => string[] } = {}): LoginSettings | undefined {
   const s = readStore();
   const em = effortMapOf(i.effortMap);
-  const models = loginModelsOf(i.models).filter((m) => m.contextWindow !== undefined || m.reset !== undefined); // an entry with no values stores nothing
+  const models = modelsOf(i.models, true); // the id alone is a catalog entry: the valueless filter is gone
+  for (const gone of (s.login?.models ?? []).filter((m) => !models.some((x) => x.id === m.id))) {
+    const refs = guards.referrersOf?.(gone.id) ?? [];
+    if (refs.length) throw new Error(`${refs.length === 1 ? '1 squad uses' : `${refs.length} squads use`} model "${gone.id}" of the Anthropic login:\n${refs.map((r) => `- ${r}`).join('\n')}\nPoint them to another model first.`);
+  }
+  if (s.login?.models?.length && !models.length) throw new Error('Cannot remove the last model of the login catalog. Every role that runs under no connection needs one.');
   const login: LoginSettings = { ...(em && Object.keys(em).length ? { effortMap: em } : {}), ...(models.length ? { models } : {}) };
   if (login.effortMap || login.models) s.login = login; else delete s.login;
   writeStore(checked(s));

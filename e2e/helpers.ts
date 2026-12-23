@@ -113,11 +113,15 @@ export function fakeMetricCollector(manifest: object = {}, into = COLLECTOR_SOUR
 // The Metrics panel layout of a workspace: metrics-ui.json in its data folder, read from the server (the client PATCHes it debounced, so poll after a UI action).
 // Writes $XDG_CONFIG_HOME/jarvis/connections.json (the config home of the server under test) in the format of
 // src/agents/connections.schema.json, mode 0600 like the store keeps it. Replaces the whole file; never the real ~/.config.
+// The login record defaults to the boot-seeded catalog: a spec that rewrites the file must not erase it, or
+// later spawns under no connection on the shared server are refused. An explicit extra.login wins.
+const LOGIN_CATALOG = ['haiku', 'sonnet', 'opus'].map((id) => ({ id, capabilities: { vision: true, websearch: true } }));
 export function writeConnections(connections: object[], extra: { claudePath?: string; login?: object } = {}) {
   const dir = join(CONFIG_HOME, 'jarvis');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'connections.json');
-  writeFileSync(file, JSON.stringify({ version: 1, connections, ...extra }, null, 2));
+  const { login, ...rest } = extra;
+  writeFileSync(file, JSON.stringify({ version: 1, connections, login: { models: LOGIN_CATALOG, ...login }, ...rest }, null, 2));
   chmodSync(file, 0o600);
   return file;
 }

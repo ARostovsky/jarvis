@@ -35,7 +35,7 @@ import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-s
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
-import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginEffortMap, loginModelEntry, type Connection, type Efforts } from './connections.ts';
+import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, type Connection, type Efforts } from './connections.ts';
 import { guardConnectionDelete, listSquads, parseStore, readStore, resolveSquad, type Logist } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
@@ -500,12 +500,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // arbiter's connection, so a role-less spawn of a workspace without its own choice still reaches a working gateway.
   const connectionOf = (a: Agent) => resolveConnection(a.id === ARBITER ? squadOf()?.arbiter?.connection : (a.connectionId ?? meta.connectionId ?? squadOf()?.arbiter?.connection));
   // The wrong-catalog refusal shared by the spawn and send paths: a model the resolved connection does not
-  // serve would die on its first turn with a misleading model error. No connection (the built-in login, which
-  // serves any model name) and no model are never refused. Config typos of the arbiter, roles and logists die
-  // at boot in the squads validation; this catches what slips past it (a role-less spawn's default model, a
-  // hand edit of the plain squads or connections file while the server runs).
+  // serve would die on its first turn with a misleading model error. No connection means the built-in Anthropic
+  // login, whose catalog record is the guard: an empty record stays lenient (the pre-catalog behavior; the
+  // boot seed keeps a real server's catalog non-empty, and it is also the only guard of ARBITER_MODEL, the
+  // model of a squad without an arbiter block, because the seed puts sonnet in every catalog). No model is
+  // never refused. Config typos of the arbiter, roles and logists die at boot in the squads validation; this
+  // catches what slips past it (a role-less spawn's default model, a hand edit of the plain squads or
+  // connections file while the server runs).
   const offCatalog = (conn: Connection | undefined, model?: string) => {
     if (conn && model && !conn.models.some((m) => m.id === model)) throw new Error(`model "${model}" which connection "${conn.name}" does not serve. Allowed: one of the models of connection "${conn.name}".`);
+    if (!conn && model) {
+      const catalog = loginCatalog();
+      if (catalog.length && !catalog.some((m) => m.id === model)) throw new Error(`model "${model}" which the Anthropic login does not serve. Allowed: one of the login model ids: ${catalog.map((m) => m.id).join(', ')}.`);
+    }
   };
   // The model entry of the arbiter's model: the context window and reset percents of its gateway entry, when it has one;
   // under no connection (the Anthropic login) the login settings record's entry for the same model id applies.
@@ -539,12 +546,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // harness cross-session bus, so refusing costs jarvis nothing.
     const { env, settings } = withConnection(claudeEnv(), { ...SETTINGS, crossSessionInbound: 'refuse' as const }, resolved);
     const conn = { env, settings };
+    // WebSearch rides the fixed tool set of the session: a resolved model entry without the capability runs
+    // without it. The known seam: a live /config model switch calls q.setModel without rebuilding the session,
+    // so the whole fixed tool set (this withhold included) applies from the next session start. No entry (a
+    // login model while the record is empty) withholds nothing.
     const opts = agentOptions(a);
+    const entry = resetEntry(a);
+    if (entry && !entry.capabilities.websearch) opts.disallowedTools = [...(opts.disallowedTools ?? []), 'WebSearch'];
     // A connection model without real pricing accrues $0 in jarvis's accounting, so the SDK budget backstop -
     // which prices the model from the SDK's own table - must not kill the session: the option is dropped and
     // only jarvis's graceful stop remains (budgetStep, which never trips at $0 spend). The built-in Anthropic
     // login keeps the backstop: its total_cost_usd is real money.
-    if (resolved && !priced(resetEntry(a)?.pricing)) delete opts.maxBudgetUsd;
+    if (resolved && !priced(entry?.pricing)) delete opts.maxBudgetUsd;
     const q = query({
       prompt: box,
       options: {
@@ -757,9 +770,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
           clearTimeout(s.timer);
           // Cost per turn from the model entry's pricing when the session runs through a connection (plan 3.7):
           // the provider's total_cost_usd is not trusted then. The one exception is the built-in Anthropic login
-          // (no connection), where that field carries the real dollars and stays the source.
+          // (no connection), where that field carries the real dollars and stays the source, unless the login's
+          // model entry carries pricing: a priced login entry counts like a gateway's, without one the SDK total
+          // stays the source.
           const conn = connectionOf(a);
-          const pricing: Pricing | undefined = conn?.models.find((x) => x.id === (a.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL))?.pricing;
+          const pricing: Pricing | undefined = conn?.models.find((x) => x.id === (a.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL))?.pricing
+            ?? (conn ? undefined : loginModelEntry(a.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL)?.pricing);
           let spent: number;
           if (pricing) {
             spent = turnCost(pricing, turnUsage);

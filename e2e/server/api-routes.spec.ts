@@ -44,12 +44,21 @@ test('the new /api routes answer with their method', async () => {
   expect('arbiterModel' in wsBody).toBe(false); // the old top-level fields died with the squad move
   expect('ceilingDefault' in wsBody).toBe(false);
   expect((await get('/api/connections')).status).toBe(200);
-  // The login settings record has its own route (Q52 B): a save answers with the record, an empty save clears it.
-  expect((await post('/api/connections/login/update', { effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000 }] })).status).toBe(200);
-  expect((await (await get('/api/connections')).json()).login).toEqual({ effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000 }] });
-  expect((await post('/api/connections/login/update', {})).status).toBe(204);
+  // The login settings record has its own route (Q52 B): a save answers with the record. The boot seeded the
+  // triple and the example squad names every id under no connection, so a save that would drop one is refused
+  // with the referrer message, and the record can never be emptied through the API.
+  expect((await post('/api/connections/login/update', { effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 100000 }] })).status).toBe(400); // haiku and opus would go
+  expect((await post('/api/connections/login/update', { effortMap: { medium: 'high' }, models: [{ id: 'haiku' }, { id: 'sonnet', contextWindow: 100000 }, { id: 'opus' }] })).status).toBe(200);
+  expect((await (await get('/api/connections')).json()).login).toEqual({ effortMap: { medium: 'high' }, models: [
+    { id: 'haiku', capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', capabilities: { vision: true, websearch: true }, contextWindow: 100000 },
+    { id: 'opus', capabilities: { vision: true, websearch: true } },
+  ] });
+  const emptied = await post('/api/connections/login/update', {});
+  expect(emptied.status).toBe(400); // every id is squad-named: nothing may leave the catalog
+  expect(await emptied.text()).toContain('of the Anthropic login:');
   const loginAfter = await (await get('/api/connections')).json();
-  expect(loginAfter.login).toBeUndefined();
+  expect(loginAfter.login).toBeTruthy(); // the refused write kept the record
   expect(loginAfter.connections).toEqual([]);
   const squads = await (await get('/api/squads')).json();
   expect(squads.version).toBe(1); // the missing squads.json is created from the example at boot

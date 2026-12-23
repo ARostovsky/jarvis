@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { classify, recordOutcome, setProbe } from '../server/health.ts';
-import { connectionKey, resolveConnection, withConnection, loginEffortMap } from './connections.ts';
+import { connectionKey, resolveConnection, withConnection, loginCatalog, loginEffortMap } from './connections.ts';
 import { resolveSquad } from './squads.ts';
 import { effortFor } from './agents-roles.ts';
 import { query, SETTINGS, claudeBinary } from './agents-types.ts';
@@ -13,7 +13,7 @@ const PROBE_SETTINGS = { ...SETTINGS, crossSessionInbound: 'refuse' as const };
 
 // One cheap turn for a caller that treats the answer as untrusted text: no tools, no session, no settings files, 30 s at most.
 // With a workspace's squadId the squad of that workspace answers through its searcher role (else its first role);
-// without a squad or without roles it is the Anthropic login's Haiku, as before squads.
+// without a squad or without roles it is the first model of the login catalog (haiku when the record is absent).
 export async function askQuick(system: string, prompt: string, squadId?: string): Promise<string> {
   const squad = resolveSquad(squadId);
   const role = squad && (squad.roles.find((r) => r.base === 'searcher') ?? squad.roles[0]);
@@ -22,7 +22,7 @@ export async function askQuick(system: string, prompt: string, squadId?: string)
   const timer = setTimeout(() => abortController.abort(), 30_000);
   try {
     let out = '';
-    for await (const m of query({ prompt, options: { model: role?.model ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: system, maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('ask'), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
+    for await (const m of query({ prompt, options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: system, maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('ask'), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
       if (m.type === 'result' && m.subtype === 'success') out = m.result;
     }
     return out;
@@ -42,7 +42,7 @@ export async function probeSquad(squadId?: string): Promise<{ ok: boolean; answe
   let err: string | undefined;
   let out = '';
   try {
-    for await (const m of query({ prompt: 'Reply with: ok', options: { model: role?.model ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: 'You are a connection status probe. Reply with the word ok and nothing else.', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle(`squad${squadId ? ` ${squadId}` : ''}`), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
+    for await (const m of query({ prompt: 'Reply with: ok', options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: 'You are a connection status probe. Reply with the word ok and nothing else.', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle(`squad${squadId ? ` ${squadId}` : ''}`), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
       if (m.type === 'assistant' && m.error) err = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
       if (m.type === 'result') {
         if (m.subtype === 'success' && !m.is_error) out = m.result;
@@ -58,11 +58,12 @@ export async function probeSquad(squadId?: string): Promise<{ ok: boolean; answe
   return { ok: err === undefined, ...(out ? { answer: out } : {}), ...(err ? { error: err } : {}) };
 }
 
-// The health dot's fallback: one Haiku call, no tools, when no real run has finished lately and a browser watches.
+// The health dot's fallback: one cheap call on the login's first catalog model (haiku when the record is
+// absent), no tools, when no real run has finished lately and a browser watches.
 setProbe(async (abortController) => {
   const t = Date.now();
   let err: string | undefined;
-  const q = query({ prompt: 'Reply with: ok', options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('health'), ...withConnection(process.env, PROBE_SETTINGS, resolveConnection()), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } });
+  const q = query({ prompt: 'Reply with: ok', options: { model: loginCatalog()[0]?.id ?? 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('health'), ...withConnection(process.env, PROBE_SETTINGS, resolveConnection()), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } });
   try {
     for await (const m of q) if (m.type === 'assistant' && m.error) err = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
   } catch (e) {

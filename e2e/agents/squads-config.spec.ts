@@ -53,6 +53,17 @@ test('a must-have fault in squads.json stops the boot with the plain message', a
   expect(s.stderr()).toMatch(/Jarvis does not start\./);
 });
 
+test('a squads role naming a model the login catalog does not list stops the boot with the plain message', async () => {
+  const { data, config } = homes();
+  writeConnections(config, [], { login: { models: [{ id: 'sonnet', capabilities: { vision: true, websearch: true } }] } }); // no seed: the record is not empty
+  writeSquadsFile(data, { squads: [testSquad({ roles: [{ id: 'searcher', description: 'finds things', model: 'alien', effort: 'low', base: 'searcher' }] })] });
+  const s = boot(data, config);
+  expect(await s.exit).toBe(1);
+  expect(s.stderr()).toContain('is "alien" which the Anthropic login does not serve');
+  expect(s.stderr()).toContain('Allowed: one of the login model ids: sonnet');
+  expect(s.stderr()).toMatch(/Jarvis does not start\./);
+});
+
 test('an unparseable squads.json stops the boot with the plain message', async () => {
   const { data, config } = homes();
   writeFileSync(join(data, 'jarvis', 'squads.json'), '{oops');
@@ -62,15 +73,20 @@ test('an unparseable squads.json stops the boot with the plain message', async (
   expect(s.stderr()).toContain('not valid JSON');
 });
 
-test('a warning-only fault boots, and the missing squads.json is created from the example', async () => {
+test('a warning-only fault boots, the missing squads.json is created from the example, and the login catalog is seeded', async () => {
   const { data, config } = homes();
   writeConnections(config, [], { unknownSetting: true });
   const s = boot(data, config);
   await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true); // a warning never stops the boot
   expect(s.stderr()).toContain('"unknownSetting" is not a known setting. Remove it or check the spelling.');
   expect(s.stderr()).toContain('squads config: created squads.json from the example squad');
+  expect(s.stderr()).toContain('connections: seeded the Anthropic login catalog (haiku, sonnet, opus)');
   expect(existsSync(join(data, 'jarvis', 'squads.json'))).toBe(true);
   const store = await (await fetch(`${URL}/api/squads`)).json();
   expect(store.squads.length).toBeGreaterThan(0);
   expect(store.defaultSquadId).toBeTruthy();
+  // the seed adopted the example squad's login models into the login record
+  const api = await (await fetch(`${URL}/api/connections`)).json();
+  expect(api.login.models.map((m: any) => m.id).sort()).toEqual(['haiku', 'opus', 'sonnet']);
+  expect(api.login.models.every((m: any) => m.capabilities.vision && m.capabilities.websearch)).toBe(true);
 });

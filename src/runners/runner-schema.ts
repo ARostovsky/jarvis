@@ -32,13 +32,26 @@ function validator(name: SchemaName): z.ZodType {
 }
 
 // The schema node of a path: properties by name, items for a list index, additionalProperties for any other member of a record. Undefined when the path leaves the schema.
+// A node reached through a $ref (only #/$defs/... pointers are used) or an allOf overlay is resolved first, so
+// field titles and rule texts survive the factoring; a schema without $ref (runners, collectors, pipelines,
+// squads) never enters the deref.
+const nodeOf = (root: Node, ref: string): Node => {
+  for (const seg of ref.replace(/^#\//, '').split('/')) root = root[seg] as Node;
+  return root;
+};
+const deref = (name: SchemaName, n: Node): Node => {
+  if (n.$ref) n = nodeOf(schemaOf(name), n.$ref);
+  if (n.allOf) n = { ...deref(name, n.allOf[0]), ...n }; // the required/x-required-group overlay wins over the $defs node
+  return n;
+};
 export function nodeAt(name: SchemaName, path: (string | number)[]): Node | undefined {
   let n: Node | undefined = schemaOf(name);
   for (const seg of path) {
     if (!n) return undefined;
+    n = deref(name, n);
     n = typeof seg === 'number' ? n.items : n.properties?.[seg] ?? (typeof n.additionalProperties === 'object' ? n.additionalProperties : undefined);
   }
-  return n;
+  return n ? deref(name, n) : n;
 }
 // True when `value` fits the schema node at `path` (type and range of one property, nothing else).
 const props = new Map<string, z.ZodType>();

@@ -294,6 +294,7 @@ test('squad edit save error card of a refused update', async ({ page }) => {
   await expect(editDlg(page)).toBeVisible();
   const REFUSED = 'Cannot save squad Night shift. Two fields clash with the store:\n- the name Night shift is taken by the file squad\n- the ceiling $50 is over the plan cap\nRename it or lower the ceiling.';
   await page.route('**/api/squads/update', (r) => r.fulfill({ status: 409, contentType: 'text/plain', body: REFUSED }));
+  await editDlg(page).getByLabel('Squad name').fill('Night shift'); // a real edit first: SAVE is ghost+disabled on a clean form (connstyle)
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   const line = page.locator('#squadEditResult');
   await expect(line).toHaveClass(/bad/); // the tinted guard card
@@ -306,7 +307,8 @@ test('squad edit save error card of a refused update', async ({ page }) => {
   await page.mouse.move(1, 1);
   await shot(page, 'squads-save-error-card', editDlg(page));
   await page.unroute('**/api/squads/update');
-  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // the edit above leaves the form dirty: the ask opens
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
   await expect(editDlg(page)).not.toBeVisible();
 });
 

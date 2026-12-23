@@ -231,6 +231,7 @@ test('scroll-names-6: the squad-edit name list pins its own visible 8px bar', as
   await page.route('**/api/squads/update', async (route) => {
     await route.fulfill({ status: 400, contentType: 'text/plain', body: `These names are taken:\n${names}\nPick different ones.` });
   });
+  await dlg.getByLabel('Squad name').fill('Default squad'); // a real edit first: SAVE is ghost+disabled on a clean form (connstyle)
   await page.locator('#squadEditSave').click();
   const ul = dlg.locator('.se-result .se-names');
   await expect(ul).toBeVisible();

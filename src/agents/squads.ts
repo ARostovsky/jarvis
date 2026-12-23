@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readStore as readConnectionsStore, type Efforts } from './connections.ts';
+import { loginCatalog, readStore as readConnectionsStore, type Efforts } from './connections.ts';
 import { migrateSquads, squadsProblems } from './squads-config.ts';
 
 export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
@@ -108,8 +108,9 @@ function writeStore(s: SquadsStore) {
 }
 
 // Every API write validates first: a must-have fault (schema or cross-field rule) is refused with its plain message.
+// The login catalog travels with it, so a squad write is checked against the live catalog a no-connection role must fit.
 function checked(s: SquadsStore): SquadsStore {
-  const fatal = squadsProblems(s, readConnectionsStore().connections).filter((p) => p.mustHave);
+  const fatal = squadsProblems(s, readConnectionsStore().connections, loginCatalog()).filter((p) => p.mustHave);
   if (fatal.length) throw new Error(fatal[0].message);
   return s;
 }
@@ -204,4 +205,18 @@ export function connectionReferrers(connectionId: string): string[] {
 export function guardConnectionDelete(connectionId: string) {
   const refs = connectionReferrers(connectionId);
   if (refs.length) throw new Error(`${refs.length === 1 ? '1 squad uses' : `${refs.length} squads use`} this connection:\n${refs.map((r) => `- ${r}`).join('\n')}\nPoint them to another connection first.`);
+}
+
+// The squads whose no-connection arbiter, roles or logists name this model of the Anthropic login: what the
+// login REMOVE guard shows. Only explicit names count: the implicit ARBITER_MODEL default of a squad without
+// an arbiter block is guarded by the catalog refusal at spawn and send time, not here.
+export function loginModelReferrers(modelId: string): string[] {
+  return readStore().squads.flatMap((q) => {
+    const names = [
+      ...(q.arbiter && !q.arbiter.connection && q.arbiter.model === modelId ? ['arbiter'] : []),
+      ...q.roles.filter((r) => !r.connection && r.model === modelId).map((r) => `role ${r.id}`),
+      ...(q.logists ?? []).filter((g) => !g.connection && g.model === modelId).map((g) => `logist ${g.id}`),
+    ];
+    return names.length ? [`${q.name}: ${names.join(', ')}`] : [];
+  });
 }

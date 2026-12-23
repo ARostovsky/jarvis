@@ -1,6 +1,6 @@
 import { patch, postJson } from './api.js';
 import { ARBITER, connList, setSquadsStore, squadList, squadsStore, wsConn, wsNames, wsSquad, WS } from './state.js';
-import { openDlg, rowOf, sec, tabsRow } from './dlgkit.js';
+import { openDlg, rowOf, saveSync, sec, tabsRow } from './dlgkit.js';
 import { $, arr, h } from './util/dom.js';
 import { choose } from './util/choose.js';
 import { note, toast } from './util/toast.js';
@@ -20,10 +20,11 @@ export const squadOf = (wsId) => squadList().find((s) => s.id === wsSquad.get(ws
 export const arbiterConn = (s) => connList.connections.find((c) => c.id === s?.arbiter?.connection);
 export const connName = (c) => c?.name ?? 'Anthropic login';
 // '' (the Anthropic login) resolves to a pseudo-connection built from the login settings record, so
-// the effort-map surfaces see the saved login map; without a login record it stays undefined and maps
-// nothing (mirrors effortFor of src/agents/agents-roles.ts, which applies the login map the same way).
+// the effort-map surfaces see the saved login map and the model labels work everywhere for free;
+// without a login record it stays undefined and maps nothing (mirrors effortFor of
+// src/agents/agents-roles.ts, which applies the login map the same way).
 const connById = (id) => id === ''
-  ? (connList.login ? { id: '', name: 'Anthropic login', effortMap: connList.login.effortMap } : undefined)
+  ? (connList.login ? { id: '', name: 'Anthropic login', effortMap: connList.login.effortMap, models: connList.login.models } : undefined)
   : arr(connList.connections).find((c) => c.id === id);
 // The effort word the connection actually receives (Q26): its effortMap rewrites the word, a
 // missing map or entry passes it through (mirrors effortFor of src/agents/agents-roles.ts).
@@ -37,6 +38,9 @@ export const connOfAgent = (id, ag) => connList.connections.find((c) => c.id ===
 export const rawLabel = (conn, id) => arr(conn?.models).find((m) => m.id === id)?.label?.trim() || '';
 // The label a model id shows in the UI: the connection's display label, else the id itself (the default).
 export const modelLabelOf = (conn, id) => rawLabel(conn, id) || id || '';
+// The first id of the login catalog: the default model of the new-squad template's login role ('haiku'
+// until a record exists and whatever the user put first after that).
+const firstLoginModel = () => arr(connList.login?.models)[0]?.id ?? 'haiku';
 
 export function renderVia() {
   $('via').hidden = !WS;
@@ -116,7 +120,7 @@ squadsHead.insertBefore(squadsSub, squadsHead.querySelector('.dlg-x'));
 const TEMPLATE = () => ({
   name: 'New squad', costCeilingUsd: 50,
   roles: [
-    { id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: 'haiku', effort: 'low', base: 'searcher' },
+    { id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: firstLoginModel(), effort: 'low', base: 'searcher' },
     { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', base: 'coder' },
     { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'opus', effort: 'high', base: 'reviewer' },
     { id: 'vision', description: 'Reads screenshots and other images.', model: 'sonnet', effort: 'high', base: 'vision' },
@@ -202,16 +206,17 @@ let seTab = 'general';
 let seRoleOpen = null; // the role id whose form is expanded (one at a time)
 let seLogistOpen = null; // the logist id whose form is expanded (one at a time)
 let seResult = null; // the live result line element of the edit dialog
-let seDirty = false;
+let seDirty = false; // its SAVE follows the connstyle rule too: ghost+disabled until the first edit
+const seDirtySet = (v) => { seDirty = v; saveSync($('squadEditSave'), v); };
 let seName = 'New squad'; // the subtitle: the name of the squad being edited
 
 const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name }))];
 const modelOptions = (connId) => {
-  const c = arr(connList.connections).find((x) => x.id === connId);
+  const c = connById(connId);
   // the options show the display label; the value stays the id the squad stores (an <option> title does not
-  // render in Chromium, so the id is reached in the Connections dialog, not in the select)
-  return c ? arr(c.models).map((m) => ({ value: m.id, label: modelLabelOf(c, m.id) }))
-    : ['haiku', 'sonnet', 'opus'].map((id) => ({ value: id, label: id }));
+  // render in Chromium, so the id is reached in the Connections dialog, not in the select); the login
+  // branch lists the login record's model catalog (no connection: what a role may name)
+  return arr(c?.models).map((m) => ({ value: m.id, label: modelLabelOf(c, m.id) }));
 };
 const select = (value, options, { label = '', allowEmpty = true, emptyText = 'none' } = {}) => {
   const sel = document.createElement('select');
@@ -259,8 +264,8 @@ const promptSection = (get, save, max, def) => {
     reset.hidden = ta.value === def();
   };
   const set = (text) => { ta.value = text; save(text); paint(); };
-  reset.onclick = () => { set(def()); seDirty = true; };
-  ta.oninput = () => { save(ta.value); paint(); seDirty = true; };
+  reset.onclick = () => { set(def()); seDirtySet(true); };
+  ta.oninput = () => { save(ta.value); paint(); seDirtySet(true); };
   paint();
   return { el: h('div', 'se-prompt', h('div', 'se-phead', h('span', 'se-lm', 'System prompt'), reset), ta, count), set };
 };
@@ -332,7 +337,7 @@ export function openSquadEdit(squad) {
   seTab = 'general';
   seRoleOpen = null;
   seLogistOpen = null;
-  seDirty = false;
+  seDirtySet(false);
   $('squadEditSub').textContent = seName;
   renderSquadEdit();
   openDlg($('squadEdit'));
@@ -408,7 +413,7 @@ $('squadEditSave').onclick = async () => {
   const b = seBody();
   const s = await seCall(seId ? '/api/squads/update' : '/api/squads/create', seId ? { id: seId, ...b } : b);
   if (!s) return;
-  seDirty = false;
+  seDirtySet(false);
   seId = s.id;
   $('squadEdit').close();
   await loadSquads();
@@ -421,7 +426,7 @@ $('squadEditDelete').onclick = async () => {
   if (!seId) return $('squadEdit').close();
   if (await choose('DELETE SQUAD', '', `Delete "${seName}"? Workspaces on it must switch first.`, [{ value: 'ok', label: 'DELETE', danger: true }]) !== 'ok') return;
   if (await seCall('/api/squads/delete', { id: seId })) {
-    seDirty = false;
+    seDirtySet(false);
     $('squadEdit').close();
     await loadSquads();
     pendingDefault = storeDefault();
@@ -447,12 +452,14 @@ const unitBox = (input, unit, width) => {
   return box;
 };
 // Preset chips of the canonical connstyle tier (.pchips/.pchip of dlgkit); the chip of the current
-// value lights, a custom value lights none.
+// value lights, a custom value lights none. `cur` is a getter: the field may have been typed in since
+// the render, and a chip that already equals it is a no-op, not a dirtying edit.
 const chipRow = (vals, cur, set) => h('span', 'pchips', ...vals.map(({ v, t }) => {
-  const c = h('button', `pchip${cur !== '' && Number(cur) === v ? ' on' : ''}`, t);
+  const isCur = () => { const x = cur(); return x !== '' && Number(x) === v; };
+  const c = h('button', `pchip${isCur() ? ' on' : ''}`, t);
   c.type = 'button';
   c.dataset.v = String(v);
-  c.onclick = () => { set(String(v)); seDirty = true; renderSquadEdit(); };
+  c.onclick = () => { if (isCur()) return; set(String(v)); seDirtySet(true); renderSquadEdit(); };
   return c;
 }));
 // A typed value lights its chip too, without a re-render: the panel rebuild would steal the focus
@@ -462,17 +469,17 @@ const litChips = (row, val) => { for (const c of row.querySelectorAll('.pchip'))
 function drawGeneral(panel) {
   const name = inText(seDraft.name, { label: 'Squad name', ph: 'Default squad' });
   name.classList.add('se-w240');
-  name.oninput = () => { seDraft.name = name.value; seDirty = true; };
+  name.oninput = () => { seDraft.name = name.value; seDirtySet(true); };
   const ceil = inText(seDraft.ceiling, { label: 'Cost ceiling, USD', numeric: true });
   ceil.placeholder = '50';
-  ceil.oninput = () => { seDraft.ceiling = ceil.value; seDirty = true; };
+  ceil.oninput = () => { seDraft.ceiling = ceil.value; seDirtySet(true); };
   const arbConn = select(seDraft.arbConn, connOptions(), { label: 'Arbiter connection', emptyText: 'Anthropic login' });
   arbConn.classList.add('se-w220');
   const arbModel = select(seDraft.arbModel, modelOptions(seDraft.arbConn), { label: 'Arbiter model', allowEmpty: false });
   arbModel.classList.add('se-w180');
   const arbEffort = effortSelect(seDraft.arbConn, seDraft.arbEffort, { label: 'Arbiter effort', allowEmpty: true, where: 'above' });
-  arbConn.onchange = () => { seDraft.arbConn = arbConn.value; seDraft.arbModel = ''; seDirty = true; renderSquadEdit(); };
-  arbModel.onchange = () => { seDraft.arbModel = arbModel.value; seDirty = true; };
+  arbConn.onchange = () => { seDraft.arbConn = arbConn.value; seDraft.arbModel = ''; seDirtySet(true); renderSquadEdit(); };
+  arbModel.onchange = () => { seDraft.arbModel = arbModel.value; seDirtySet(true); };
   // The "Effective efforts" summary (Q26 C): one read-only row per arbiter, role and logist of the
   // draft, pass-throughs and no-map connections included. The whole block repaints on a re-render;
   // the arbiter row also follows the Effort select without one.
@@ -492,15 +499,15 @@ function drawGeneral(panel) {
   const arbEffRow = effRow('arbiter', seDraft.arbConn, () => seDraft.arbEffort);
   for (const r of seDraft.roles) effRow(r.id, r.connection ?? '', () => r.effort);
   for (const l of seDraft.logists) effRow(l.id, l.connection ?? '', () => l.effort);
-  arbEffort.sel.onchange = () => { seDraft.arbEffort = arbEffort.sel.value; seDirty = true; arbEffort.paint(); arbEffRow(); };
+  arbEffort.sel.onchange = () => { seDraft.arbEffort = arbEffort.sel.value; seDirtySet(true); arbEffort.paint(); arbEffRow(); };
   const turns = inText(seDraft.maxTurns, { label: 'Max turns', numeric: true });
   turns.placeholder = '1000';
-  const turnsChips = chipRow([100, 250, 500, 1000, 2000].map((v) => ({ v, t: String(v) })), seDraft.maxTurns, (v) => (seDraft.maxTurns = v));
-  turns.oninput = () => { seDraft.maxTurns = turns.value; seDirty = true; litChips(turnsChips, turns.value); };
+  const turnsChips = chipRow([100, 250, 500, 1000, 2000].map((v) => ({ v, t: String(v) })), () => seDraft.maxTurns, (v) => (seDraft.maxTurns = v));
+  turns.oninput = () => { seDraft.maxTurns = turns.value; seDirtySet(true); litChips(turnsChips, turns.value); };
   const budget = inText(seDraft.maxBudget, { label: 'Max budget, USD', numeric: true });
   budget.placeholder = '50';
-  const budgetChips = chipRow([5, 10, 25, 50, 100].map((v) => ({ v, t: String(v) })), seDraft.maxBudget, (v) => (seDraft.maxBudget = v));
-  budget.oninput = () => { seDraft.maxBudget = budget.value; seDirty = true; litChips(budgetChips, budget.value); };
+  const budgetChips = chipRow([5, 10, 25, 50, 100].map((v) => ({ v, t: String(v) })), () => seDraft.maxBudget, (v) => (seDraft.maxBudget = v));
+  budget.oninput = () => { seDraft.maxBudget = budget.value; seDirtySet(true); litChips(budgetChips, budget.value); };
   panel.append(
     group('Squad', 'Name and spending cap.',
       rowOf('Name', name),
@@ -524,7 +531,7 @@ function drawRoles(panel) {
   const add = h('button', 'btn sm', 'ADD ROLE');
   add.type = 'button';
   add.onclick = () => {
-    seDirty = true;
+    seDirtySet(true);
     const r = { id: `role-${seDraft.roles.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0]?.value ?? '', effort: 'medium' };
     seDraft.roles.push(r);
     seRoleOpen = r.id;
@@ -567,25 +574,25 @@ function roleForm(r) {
   const box = h('div', 'se-form');
   const id = inText(r.id, { label: 'Role id' });
   id.classList.add('se-mono'); // ids are mono (F4)
-  id.oninput = () => { seRoleOpen = r.id = id.value; seDirty = true; };
+  id.oninput = () => { seRoleOpen = r.id = id.value; seDirtySet(true); };
   const label = inText(r.label ?? '', { label: 'Role label' });
   label.placeholder = 'any name, any language';
-  label.oninput = () => { r.label = label.value; seDirty = true; };
+  label.oninput = () => { r.label = label.value; seDirtySet(true); };
   const base = select(r.base ?? '', ['searcher', 'coder', 'vision', 'planner', 'reviewer'], { label: 'Base' });
   const promptDefault = () => roleDefault(r);
   const prompt = promptSection(() => r.prompt || roleDefault(r), (text) => { r.prompt = text === promptDefault() ? '' : text; }, 4000, promptDefault);
-  base.onchange = () => { const unset = !r.prompt; r.base = base.value; seDirty = true; if (unset) prompt.set(promptDefault()); };
+  base.onchange = () => { const unset = !r.prompt; r.base = base.value; seDirtySet(true); if (unset) prompt.set(promptDefault()); };
   const conn = select(r.connection ?? '', connOptions(), { label: 'Role connection', emptyText: 'Anthropic login' });
   const model = select(r.model, modelOptions(r.connection ?? ''), { label: 'Role model', allowEmpty: false });
-  conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0]?.value ?? ''; seDirty = true; renderSquadEdit(); };
-  model.onchange = () => { r.model = model.value; seDirty = true; };
+  conn.onchange = () => { r.connection = conn.value; r.model = modelOptions(conn.value)[0]?.value ?? ''; seDirtySet(true); renderSquadEdit(); };
+  model.onchange = () => { r.model = model.value; seDirtySet(true); };
   const effort = effortSelect(r.connection ?? '', r.effort ?? 'medium', { label: 'Role effort' });
-  effort.sel.onchange = () => { r.effort = effort.sel.value; seDirty = true; effort.paint(); };
+  effort.sel.onchange = () => { r.effort = effort.sel.value; seDirtySet(true); effort.paint(); };
   const desc = area(r.description, 'Role description');
-  desc.oninput = () => { r.description = desc.value; seDirty = true; };
+  desc.oninput = () => { r.description = desc.value; seDirtySet(true); };
   const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
   remove.type = 'button';
-  remove.onclick = () => { seDirty = true; seDraft.roles = seDraft.roles.filter((x) => x !== r); seRoleOpen = null; renderSquadEdit(); };
+  remove.onclick = () => { seDirtySet(true); seDraft.roles = seDraft.roles.filter((x) => x !== r); seRoleOpen = null; renderSquadEdit(); };
   const done = h('button', 'btn sm pri', 'DONE');
   done.type = 'button';
   done.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
@@ -643,7 +650,7 @@ function drawLogists(panel) {
   const add = h('button', 'btn sm', 'ADD LOGIST');
   add.type = 'button';
   add.onclick = () => {
-    seDirty = true;
+    seDirtySet(true);
     const l = { id: `logist-${seDraft.logists.length + 1}`, description: '', model: modelOptions(seDraft.arbConn)[0]?.value ?? '', effort: 'medium', scope: 'workspace' };
     seDraft.logists.push(l);
     seLogistOpen = l.id;
@@ -665,7 +672,7 @@ function drawLogists(panel) {
         b.type = 'button';
         b.onclick = () => {
           sePopClose(false);
-          seDirty = true;
+          seDirtySet(true);
           const l = {
             id: t.id ?? `logist-${seDraft.logists.length + 1}`, label: t.label, description: t.description ?? '',
             ...(t.connection ? { connection: t.connection } : {}), model: t.model ?? modelOptions(t.connection ?? '')[0]?.value ?? '',
@@ -717,7 +724,7 @@ function drawLogists(panel) {
 function drawTools(panel) {
   const addSrv = h('button', 'btn sm se-addsrv', 'ADD SERVER');
   addSrv.type = 'button';
-  addSrv.onclick = () => { seDirty = true; seCatalog.push({ name: '', command: '', args: '' }); renderSquadEdit(); };
+  addSrv.onclick = () => { seDirtySet(true); seCatalog.push({ name: '', command: '', args: '' }); renderSquadEdit(); };
   panel.append(
     h('div', 'se-lhead', h('h4', '', 'MCP servers'), h('small', 'se-lnote', 'Shared by all squads. Logists pick from this list in Tools.')),
     h('div', 'se-cat-head', h('span', '', 'Name'), h('span', '', 'Command'), h('span', '', 'Args, separated by spaces'), h('span')));
@@ -725,17 +732,17 @@ function drawTools(panel) {
     const rowEl = h('div', 'se-cat');
     const name = inText(e.name, { label: 'Server name' });
     name.classList.add('se-mono'); // catalog fields are mono (F5)
-    name.oninput = () => { e.name = name.value; seDirty = true; };
+    name.oninput = () => { e.name = name.value; seDirtySet(true); };
     const cmd = inText(e.command, { label: 'Command' });
     cmd.classList.add('se-mono');
-    cmd.oninput = () => { e.command = cmd.value; seDirty = true; };
+    cmd.oninput = () => { e.command = cmd.value; seDirtySet(true); };
     const args = inText(e.args, { label: 'Args, separated by spaces' });
     args.classList.add('se-mono');
     args.title = e.args; // a long value clips mid-glyph in the input (it cannot ellipsis), the title shows it whole
-    args.oninput = () => { e.args = args.value; seDirty = true; args.title = args.value; };
+    args.oninput = () => { e.args = args.value; seDirtySet(true); args.title = args.value; };
     const rm = h('button', 'btn sm quiet', 'REMOVE');
     rm.type = 'button';
-    rm.onclick = () => { seDirty = true; seCatalog = seCatalog.filter((x) => x !== e); renderSquadEdit(); };
+    rm.onclick = () => { seDirtySet(true); seCatalog = seCatalog.filter((x) => x !== e); renderSquadEdit(); };
     rowEl.append(name, cmd, args, rm);
     panel.append(rowEl);
   }
@@ -749,29 +756,29 @@ function logistForm(l) {
   const box = h('div', 'se-form');
   const id = inText(l.id, { label: 'Logist id', ph: 'git-ops' });
   id.classList.add('se-mono'); // ids are mono (F5)
-  id.oninput = () => { seLogistOpen = l.id = id.value; seDirty = true; };
+  id.oninput = () => { seLogistOpen = l.id = id.value; seDirtySet(true); };
   const label = inText(l.label ?? '', { label: 'Logist label', ph: 'Label' });
-  label.oninput = () => { l.label = label.value; seDirty = true; };
+  label.oninput = () => { l.label = label.value; seDirtySet(true); };
   const conn = select(l.connection ?? '', connOptions(), { label: 'Logist connection', emptyText: 'Anthropic login' });
   const model = select(l.model, modelOptions(l.connection ?? ''), { label: 'Logist model', allowEmpty: false });
-  conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0]?.value ?? ''; seDirty = true; renderSquadEdit(); };
-  model.onchange = () => { l.model = model.value; seDirty = true; };
+  conn.onchange = () => { l.connection = conn.value; l.model = modelOptions(conn.value)[0]?.value ?? ''; seDirtySet(true); renderSquadEdit(); };
+  model.onchange = () => { l.model = model.value; seDirtySet(true); };
   const effort = effortSelect(l.connection ?? '', l.effort ?? 'medium', { label: 'Logist effort' });
-  effort.sel.onchange = () => { l.effort = effort.sel.value; seDirty = true; effort.paint(); };
+  effort.sel.onchange = () => { l.effort = effort.sel.value; seDirtySet(true); effort.paint(); };
   const remove = h('button', 'btn sm danger', 'REMOVE LOGIST');
   remove.type = 'button';
-  remove.onclick = () => { seDirty = true; seDraft.logists = seDraft.logists.filter((x) => x !== l); seLogistOpen = null; renderSquadEdit(); };
+  remove.onclick = () => { seDirtySet(true); seDraft.logists = seDraft.logists.filter((x) => x !== l); seLogistOpen = null; renderSquadEdit(); };
   const done = h('button', 'btn sm pri', 'DONE');
   done.type = 'button';
   done.onclick = () => { seLogistOpen = null; renderSquadEdit(); };
   box.append(
     h('div', 'se-rhead', h('span', 'se-id', l.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)));
   const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
-  scope.onchange = () => { l.scope = scope.value; seDirty = true; };
+  scope.onchange = () => { l.scope = scope.value; seDirtySet(true); };
   const mode = select(l.mode ?? 'default', [
     { value: 'default', label: 'Default' }, { value: 'fresh', label: 'Fresh' }, { value: 'alwaysOn', label: 'Always on' },
   ], { label: 'Mode', allowEmpty: false });
-  mode.onchange = () => { l.mode = mode.value; seDirty = true; };
+  mode.onchange = () => { l.mode = mode.value; seDirtySet(true); };
   // Tools dropdown (F5, a grid cell beside Scope and Mode): a button with the checked count, the popover
   // one checkbox per catalog server. A toggle only repaints the summary, no redraw of the form.
   const checkedNames = () => seCatalog.map((e) => e.name).filter(Boolean).filter((t) => arr(l.tools).includes(t));
@@ -790,7 +797,7 @@ function logistForm(l) {
       if (!names.length) p.append(h('p', 'se-pop-empty', 'The catalog is empty.'));
       for (const name of names) {
         const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: arr(l.tools).includes(name) });
-        cb.onchange = () => { l.tools = cb.checked ? [...arr(l.tools), name] : arr(l.tools).filter((t) => t !== name); seDirty = true; paintTools(); };
+        cb.onchange = () => { l.tools = cb.checked ? [...arr(l.tools), name] : arr(l.tools).filter((t) => t !== name); seDirtySet(true); paintTools(); };
         p.append(h('label', 'se-pop-item', name, cb)); // the name first in mono, the box after it (F5 tools row)
       }
     });
@@ -798,7 +805,7 @@ function logistForm(l) {
   };
   paintTools();
   const desc = area(l.description, 'Logist description');
-  desc.oninput = () => { l.description = desc.value; seDirty = true; };
+  desc.oninput = () => { l.description = desc.value; seDirtySet(true); };
   // A logist has no built-in default prompt: an empty one means nothing is appended, so Reset clears the textarea.
   const prompt = promptSection(() => l.prompt ?? '', (text) => { l.prompt = text; }, 8000, () => '');
   box.append(

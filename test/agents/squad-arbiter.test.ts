@@ -14,11 +14,15 @@ process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'jarvis-squadarb-cfg-')
 process.env.JARVIS_FAKE_SDK = resolve('e2e/fake-sdk.ts');
 const data = process.env.XDG_DATA_HOME;
 
-// One gateway connection the squads point the arbiter (and one role) at.
+// One gateway connection the squads point the arbiter (and one role) at, and the login catalog covering the
+// models the plain squad names under no connection (its arbiter and the 'seek' role).
 mkdirSync(join(process.env.XDG_CONFIG_HOME, 'jarvis'), { recursive: true });
 writeFileSync(join(process.env.XDG_CONFIG_HOME, 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [
-  { id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'sk-test-gw-1234567890', harness: 'claude-code', models: [{ id: 'qwen3-max', capabilities: { vision: false } }] },
-] }));
+  { id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'sk-test-gw-1234567890', harness: 'claude-code', models: [{ id: 'qwen3-max', capabilities: { vision: false, websearch: true } }] },
+], login: { models: [
+  { id: 'qwen3-max', capabilities: { vision: false, websearch: true } },
+  { id: 'haiku', capabilities: { vision: true, websearch: true } },
+] } }));
 const GW_KEY = 'gw|https://gw.example.com';
 
 // ongw: the arbiter runs on the Gateway. plain: no arbiter.connection, the login. Roles: one through the Gateway, one without a connection.

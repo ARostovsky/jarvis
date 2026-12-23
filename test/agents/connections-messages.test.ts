@@ -74,6 +74,12 @@ const BAD: unknown[] = [
   { version: 1, connections: [{ ...CONN, models: [{ id: 'x', capabilities: { vision: true }, reset: { softPercent: '50' } }] }] },
   { version: 1, connections: [{ ...CONN, models: [{ id: 'x', capabilities: { vision: true }, pricing: { inputUsdPerMtok: -1 } }] }] },
   { version: 1, connections: [{ ...CONN, models: [{ id: 'x', capabilities: { vision: true }, pricing: { inputUsdPerMtok: 'x' } }] }] },
+  { version: 1, connections: [{ ...CONN, models: [{ id: 'x', capabilities: { vision: true, websearch: 'maybe' } }] }] },
+  // login entries reach the same model-item node through $defs: the plain form must survive the factoring
+  { version: 1, connections: [], login: { models: [{ id: 'x', capabilities: 5 }] } },
+  { version: 1, connections: [], login: { models: [{ id: 'x', reset: { softPercent: 'x' } }] } },
+  { version: 1, connections: [], login: { models: [{ id: 'x', colour: 1 }] } },
+  { version: 1, connections: [], login: { models: [{ id: 'x', capabilities: { vision: 'yes' } }] } },
   { version: 1, connections: [{ ...CONN, effortMap: { low: '' } }] },
   { version: 1, connections: [{ ...CONN, effortMap: { turbo: 'x' } }] },
   { version: 1, claudePath: 5, connections: [CONN] },

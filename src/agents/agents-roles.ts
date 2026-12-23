@@ -2,7 +2,7 @@
 // spawn resolves to (model and effort stay on the Role; the clamp rules of plan section 6 live here).
 // Leaf: no import of agents.ts. The squad file is re-read by squads.ts at every call, nothing is cached here.
 import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
-import { resolveConnection, type Connection, type Efforts, type EffortMap } from './connections.ts';
+import { loginModelEntry, resolveConnection, type Connection, type Efforts, type EffortMap, type ModelEntry } from './connections.ts';
 import type { Role, Squad } from './squads.ts';
 
 // A lead cannot spawn a role above its own base rank; a role without a base has no rank and may be spawned by anyone.
@@ -23,11 +23,16 @@ export const BASE_HINT: Record<string, string> = {
 export const EFFORT_RANK: Record<Efforts, number> = { low: 0, medium: 1, high: 2 };
 const rank = (r?: Role) => (r?.base === undefined ? undefined : BASE_RANK[r.base]);
 
+// The model entry a role's model resolves to: its connection's entry, or under no connection the login
+// catalog's entry for the id (an unresolvable connection id has no login fallback either, like resetEntry).
+export const roleModelEntry = (r: Role): ModelEntry | undefined =>
+  resolveConnection(r.connection)?.models.find((m) => m.id === r.model) ?? (r.connection ? undefined : loginModelEntry(r.model));
+
 // One line per role for the spawn_agent tool description: "id (label): description", a vision marker when its
 // model sees images (a role of base vision without a model entry counts as seeing them), and its effort.
 export function roleLines(squad: Squad | undefined): string[] {
   return (squad?.roles ?? []).map((r) => {
-    const sees = r.base === 'vision' || resolveConnection(r.connection)?.models.find((m) => m.id === r.model)?.capabilities.vision;
+    const sees = r.base === 'vision' || roleModelEntry(r)?.capabilities.vision;
     return `- ${r.id}${r.label ? ` (${r.label})` : ''}: ${r.description}${sees ? ' [sees images]' : ''}${r.effort ? ` (effort ${r.effort})` : ''}`;
   });
 }

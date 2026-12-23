@@ -7,8 +7,11 @@ import { test, expect, post, uniq, writeConnections, createWs, say, open, events
 // map), one-line model rows with the labeled Context limits expander (percent inputs, preset chips, live
 // token counts), TEST CONNECTION beside the Base URL and API key with the inline answer, the middle-
 // truncated Base URL, read-only harness text, per-model inline results with the cache fields in the row
-// tooltip, the disabled ADD while a form is open, and the dirty-close ask. The spec replaces the whole
-// connections file, so its tests run one after another, never in parallel.
+// tooltip, the disabled ADD while a form is open, and the dirty-close ask. The login pane is the same
+// form wholesale (Q2 C): read-only Identity without the Models row (the list row counts them, Q4 A), a
+// read-only endpoint block with a disabled TEST CONNECTION, the shared models table with the capability
+// chips (Q1 A), and Settings with the effort map. The spec replaces the whole connections file, so its
+// tests run one after another, never in parallel.
 test.describe.configure({ mode: 'serial' });
 
 const KEY = 'sk-e2e-dialog-0123456789abcd';
@@ -30,9 +33,19 @@ async function gateway() {
 }
 
 const MODELS = [
-  { id: 'qwen3-max', capabilities: { vision: false }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.5, outputUsdPerMtok: 2 } },
-  { id: 'vision-model', capabilities: { vision: true } },
+  { id: 'qwen3-max', capabilities: { vision: false, websearch: false }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.5, outputUsdPerMtok: 2 } },
+  { id: 'vision-model', capabilities: { vision: true, websearch: false } },
 ];
+// The login record the server's boot seed writes (the same shape here, so the pane and the list row
+// count models from the data, Q4 A); the context windows only keep the entries whole for the current server.
+const LOGIN = {
+  effortMap: {},
+  models: [
+    { id: 'haiku', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+    { id: 'opus', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+  ],
+};
 
 const dlg = (page: Page) => page.locator('#connections');
 const openDlg = async (page: Page) => {
@@ -45,7 +58,7 @@ const openDlg = async (page: Page) => {
 test.afterAll(() => { writeConnections([]); }); // leave nothing for the specs after this one on the same server
 
 test('the built-in login row and the empty state; ADD CONNECTION opens the form and disables itself with the tooltip', async ({ page }) => {
-  writeConnections([]);
+  writeConnections([], { login: LOGIN });
   await openDlg(page);
   await expect(dlg(page).locator('.cd-row.login .cd-name')).toHaveText('Anthropic login');
   // the mockup F1 row: the model count after "Built in", the right side reads "Used by default"
@@ -76,11 +89,14 @@ test('the built-in login row and the empty state; ADD CONNECTION opens the form 
   await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toBeVisible();
 });
 
-// The Anthropic login pane (Q52 B): the row click opens read-only identity rows plus an editable Settings
-// block (effort map, per-model context limits); SAVE persists only the Settings block into the login record,
-// which is never a stored connection.
-test('the Anthropic login row opens its pane: read-only identity, editable settings, save roundtrip', async ({ page }) => {
-  writeConnections([{ id: 'e2e-lg', name: 'Beside gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} }]);
+// The Anthropic login pane (Q2 C): full stored-form parity. Identity keeps its read-only rows minus the
+// Models row (Q4 A), the endpoint block is read-only facts with a TEST CONNECTION drawn disabled plus
+// its one-line hint, the models table is the stored form's own (capability chips, ADD MODEL, the
+// inline-confirm REMOVE), and Settings keeps the effort map. SAVE posts the full model entries into the
+// login record, which is never a stored connection; a REMOVE the server refuses (the referrer guard)
+// lands in the result line.
+test('the Anthropic login row opens its pane: stored-form parity, editable models, save roundtrip', async ({ page }) => {
+  writeConnections([{ id: 'e2e-lg', name: 'Beside gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} }], { login: LOGIN });
   await openDlg(page);
   await dlg(page).locator('.cd-row.login').click();
   // the pane title row: the login's own dot (the '' key, whatever the shared server last saw through it) and the Built in chip
@@ -88,44 +104,74 @@ test('the Anthropic login row opens its pane: read-only identity, editable setti
   await expect(dlg(page).locator('.lg-name')).toHaveText('Anthropic login');
   await expect(dlg(page).locator('.lg-head .hdot')).toHaveClass(/^hdot( ok| minor| major)?$/);
   await expect(dlg(page).locator('.lg-head .chip')).toHaveText('Built in');
-  // identity: read-only fact rows, never form fields (option C was rejected: no disabled name/URL/key inputs)
   const pane = dlg(page).locator('#connDetail');
-  for (const t of ['Your own Claude CLI login; not a stored connection', 'Claude Code', 'haiku, sonnet, opus', 'every squad that picks no connection'])
+  // identity: the read-only fact rows, the Models row gone (Q4 A: the list row counts them), no form field
+  for (const t of ['Your own Claude CLI login; not a stored connection', 'your Claude CLI login (the CLI keeps the token)', 'Claude Code', 'every squad that picks no connection'])
     await expect(pane).toContainText(t);
+  await expect(pane.locator('.se-l', { hasText: 'Models' })).toHaveCount(0);
   await expect(dlg(page).getByLabel('Name')).toHaveCount(0);
   await expect(dlg(page).getByLabel('Base URL')).toHaveCount(0);
   await expect(dlg(page).getByLabel('API key')).toHaveCount(0);
-  // settings: the effort inputs start empty (pass-through), the three fixed model rows carry their expanders
-  await expect(dlg(page).getByLabel('medium sends')).toHaveValue('');
-  await expect(pane.locator('.lg-limit')).toHaveCount(3);
-  const sonnet = pane.locator('.lg-limit', { hasText: 'sonnet' });
-  await expect(sonnet.getByLabel('Context window of sonnet, tokens')).toHaveValue('');
-  await sonnet.getByRole('button', { name: 'Context limits of sonnet' }).click();
+  // the endpoint block: read-only facts, TEST CONNECTION drawn disabled with the one-line hint, never hidden
+  await expect(pane).toContainText('none: your own Claude CLI login');
+  await expect(pane).toContainText('kept by the Claude CLI login');
+  const test = dlg(page).getByRole('button', { name: 'TEST CONNECTION' });
+  await expect(test).toBeVisible();
+  await expect(test).toBeDisabled();
+  // clean on open: SAVE is ghost+disabled until the first edit (the connstyle rule)
+  const saveBtn = dlg(page).getByRole('button', { name: 'SAVE', exact: true });
+  await expect(saveBtn).toBeDisabled();
+  await expect(pane.locator('.cf-tres')).toHaveText('No endpoint to test: the login runs when a session does.');
+  // the shared models table: the live caption counts from the record, the rows carry their chips lit
+  await expect(pane.locator('.se-sec-c', { hasText: 'Ids the Anthropic login serves' })).toHaveText('Ids the Anthropic login serves. 3 models. An empty Label shows the id.');
+  await expect(pane.locator('.cf-model')).toHaveCount(3);
+  const haiku = pane.locator('.cf-model').nth(0); // the record's order: haiku, sonnet, opus
+  const sonnet = pane.locator('.cf-model').nth(1);
+  await expect(sonnet.getByLabel('Model id')).toHaveValue('sonnet');
+  await expect(sonnet.getByLabel('Context window, tokens')).toHaveValue('180000');
+  const chips = sonnet.locator('.cf-grid .cf-chips .cf-chip');
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(0)).toHaveText('vision');
+  await expect(chips.nth(1)).toHaveText('web');
+  await expect(chips.nth(0)).toHaveClass(/on/); // lit = on
+  await expect(chips.nth(1)).toHaveClass(/on/);
+  // ADD MODEL appends an empty row; REMOVE is the inline confirm of the shared table (a redraw closes
+  // every expander, so this runs before the one-changed edits below)
+  await dlg(page).getByRole('button', { name: 'ADD MODEL' }).click();
+  await expect(pane.locator('.cf-model')).toHaveCount(4);
+  await expect(pane.locator('.cf-model').last().getByLabel('Model id')).toHaveValue('');
+  await pane.locator('.cf-model').last().getByRole('button', { name: 'Remove model' }).click();
+  await expect(pane.locator('.cf-confirm')).toContainText('Remove this model from the Anthropic login?');
+  await pane.locator('.cf-confirm').getByRole('button', { name: 'REMOVE' }).click(); // the confirm's REMOVE drops the row
+  await expect(pane.locator('.cf-model')).toHaveCount(3);
+  await sonnet.getByRole('button', { name: 'Context limits' }).click();
   await expect(sonnet.locator('.cf-rx')).toBeVisible();
-  await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 50% of the window the session reports'); // the inherited default
-  // one-changed state: sonnet gets a window and a soft percent, the live line recounts in tokens
-  await sonnet.getByLabel('Context window of sonnet, tokens').fill('200000');
-  await sonnet.getByLabel('Soft limit').fill('40');
+  await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 90000 tokens of 180000'); // the inherited 50 / 75 defaults
+  // the one-changed state: sonnet gets a window and a soft percent (the live line recounts in tokens),
+  // the haiku web chip flips off, so the save carries capabilities too
+  await sonnet.getByLabel('Context window, tokens').fill('200000');
+  await sonnet.getByLabel('Soft limit', { exact: true }).fill('40');
   await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 80000 tokens of 200000');
   await expect(sonnet.getByRole('button', { name: '40%', exact: true })).toHaveClass(/on/);
+  const haikuWeb = haiku.locator('.cf-grid .cf-chips .cf-chip').nth(1);
+  await haikuWeb.click();
+  await expect(haikuWeb).not.toHaveClass(/on/);
+  await expect(haikuWeb).toHaveAttribute('aria-pressed', 'false');
   await dlg(page).getByLabel('medium sends').fill('high');
+  await expect(saveBtn).toBeEnabled(); // the first edit lights it
   // dirty: a row switch asks in the shared #choice overlay, KEEP EDITING stays
   await dlg(page).locator('.cd-row', { hasText: 'Beside gateway' }).click();
   await expect(page.locator('#choice')).toContainText('Unsaved changes:');
   await page.locator('#choice').getByRole('button', { name: 'KEEP EDITING' }).click();
-  await expect(pane.locator('.lg-limit')).toHaveCount(3); // still the login pane
-  // save: only the Settings block persists, into the login record
+  await expect(pane.locator('.cf-model')).toHaveCount(3); // still the login pane
+  // save: the full model entries persist into the login record (capabilities on every entry, the
+  // server materializes them), never a stored connection
   await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
   await expect(dlg(page).locator('.cf-result')).toHaveText('Saved');
-  const api = await (await page.request.get('/api/connections')).json();
-  expect(api.login).toEqual({ effortMap: { medium: 'high' }, models: [{ id: 'sonnet', contextWindow: 200000, reset: { softPercent: 40 } }] });
-  expect(api.connections.length).toBe(1); // the record never became a stored connection
-  expect(api.connections[0].id).toBe('e2e-lg');
-  // read back: the pane holds the saved values, haiku and opus stay at the inherited default
-  await expect(sonnet.getByLabel('Context window of sonnet, tokens')).toHaveValue('200000');
-  await expect(sonnet.getByLabel('Soft limit')).toHaveValue('40');
+  // read back: the pane holds the saved values
+  await expect(sonnet.getByLabel('Context window, tokens')).toHaveValue('200000');
+  await expect(sonnet.getByLabel('Soft limit', { exact: true })).toHaveValue('40');
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('high');
-  await expect(pane.locator('.lg-limit', { hasText: 'haiku' }).getByLabel('Context window of haiku, tokens')).toHaveValue('');
   // cancel closes the clean pane without the ask
   await dlg(page).getByRole('button', { name: 'CANCEL' }).click();
   await expect(pane.locator('.cf-result')).toHaveCount(0);
@@ -166,23 +212,28 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   const kb = await dlg(page).getByLabel('API key').boundingBox();
   expect(tb!.y).toBeGreaterThan(kb!.y + kb!.height);
   // the unit-suffixed column headers of the models table (Q24 B), with the Label column after the id
-  for (const c of ['Model id', 'Label', 'Vision', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
+  for (const c of ['Model id', 'Label', 'Capabilities', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
   // a header never wraps onto a second line, however narrow the table gets
   for (const hd of await d.locator('.cf-cols .cf-l').all()) expect((await hd.boundingBox())!.height).toBeLessThanOrEqual(20);
   // the live caption of the Models section names the count
   await expect(d.locator('.se-sec-c', { hasText: 'Ids this connection serves' })).toHaveText('Ids this connection serves. 2 models. An empty Label shows the id.');
   await expect(dlg(page).getByLabel('Name')).toHaveValue('Dialog gateway');
   await expect(dlg(page).getByLabel('API key')).toHaveAttribute('placeholder', 'stored, leave empty to keep');
-  // the vision control is a small 18 px checkbox (mockup F1), cyan when checked, not the 34 px input fill
-  const visOff = dlg(page).locator('.cf-model').nth(0).getByLabel('Vision');
-  const visOn = dlg(page).locator('.cf-model').nth(1).getByLabel('Vision');
-  for (const v of [visOff, visOn]) {
-    await expect(v).toHaveCSS('width', '18px');
-    await expect(v).toHaveCSS('height', '18px');
-  }
-  await expect(visOn).toBeChecked();
-  await expect(visOn).toHaveCSS('background-color', 'rgb(79, 216, 255)');
-  await expect(visOff).toHaveCSS('background-color', 'rgb(10, 17, 24)');
+  // the capability control (Q1 A): two fixed mini chips per row, "vision" and "web", lit = on, dim = off,
+  // one click toggles, the tooltip names the capability in full
+  const rowChips = (row: number) => dlg(page).locator('.cf-model').nth(row).locator('.cf-grid .cf-chips .cf-chip');
+  await expect(rowChips(0)).toHaveCount(2);
+  await expect(rowChips(0).nth(0)).toHaveText('vision');
+  await expect(rowChips(0).nth(1)).toHaveText('web');
+  await expect(rowChips(0).nth(0)).not.toHaveClass(/on/); // qwen3-max: vision off, dim
+  await expect(rowChips(0).nth(1)).not.toHaveClass(/on/); // web off, dim
+  await expect(rowChips(1).nth(0)).toHaveClass(/on/); // vision-model: vision on, lit
+  await expect(rowChips(1).nth(0)).toHaveAttribute('title', 'vision: this model reads screenshots and photos');
+  await expect(rowChips(1).nth(1)).toHaveAttribute('title', 'web: this model may use the WebSearch tool');
+  await expect(rowChips(1).nth(1)).toHaveAttribute('aria-pressed', 'false'); // dim until the click below
+  await rowChips(1).nth(1).click(); // one click toggles the capability
+  await expect(rowChips(1).nth(1)).toHaveClass(/on/);
+  await expect(rowChips(1).nth(1)).toHaveAttribute('aria-pressed', 'true');
   const model = dlg(page).locator('.cf-model').first();
   // the labeled expander with the effect caption (Q24 B): what the percents do, not "reset N percent"
   const xp = model.getByRole('button', { name: /Context limits/ });
@@ -461,6 +512,7 @@ test('closing the dialog with unsaved edits asks in the footer; DISCARD closes, 
 test('a clean form closes without the ask, and the close X works', async ({ page }) => {
   await openDlg(page);
   await dlg(page).locator('.cd-row', { hasText: 'Dialog gateway' }).click();
+  await expect(dlg(page).getByRole('button', { name: 'SAVE', exact: true })).toBeDisabled(); // clean: ghost+disabled (connstyle)
   await dlg(page).getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('#choice')).not.toBeVisible();
   await expect(dlg(page)).not.toBeVisible();
@@ -540,3 +592,65 @@ test('the row dot reports the row own connection, never the login outcome', asyn
     writeConnections([]);
   }
 });
+
+// A percent chip that already equals its field is a no-op (the user-reported no-op dirty): the click
+// neither changes the value nor dirties the form, so SAVE stays ghost+disabled and the X closes
+// without the ask.
+test('a percent chip that already equals its field is a no-op, not a dirtying edit', async ({ page }) => {
+  writeConnections([{ id: 'e2e-chip', name: 'Chip gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} }]);
+  await openDlg(page);
+  await dlg(page).locator('.cd-row', { hasText: 'Chip gateway' }).click();
+  const row = dlg(page).locator('.cf-model').first();
+  await row.getByRole('button', { name: 'Context limits' }).click();
+  await expect(row.locator('.cf-rx')).toBeVisible();
+  const softPct = row.locator('.cf-pct').first();
+  const soft = softPct.getByLabel('Soft limit', { exact: true });
+  await expect(soft).toHaveValue('50'); // the record's softPercent: the 50% chip is the lit preset
+  const save = dlg(page).getByRole('button', { name: 'SAVE', exact: true });
+  await expect(save).toBeDisabled(); // clean form
+  await softPct.getByRole('button', { name: '50%', exact: true }).click(); // the no-op click
+  await expect(soft).toHaveValue('50');
+  await expect(save).toBeDisabled(); // still clean: the chip did not dirty the form
+  await dlg(page).locator('.dlg-x').click();
+  await expect(dlg(page)).not.toBeVisible(); // no ask on close: the form was never dirty
+});
+
+// The login save through the server's record: the exact echo carries the full entries with their
+// capabilities (the server materializes the block on read, the valueless filter is gone: an id-only
+// row stores), and a REMOVE of a model a squad still names is refused with the referrer guard's
+// bullets in the result line. Both halves need the stage A server; this test sits last so its
+// failure never skips the dialog tests above it.
+test('the login save persists full entries; the referrer guard refuses a REMOVE a squad names', async ({ page }) => {
+  writeConnections([{ id: 'e2e-lg', name: 'Beside gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} }], { login: LOGIN });
+  await openDlg(page);
+  await dlg(page).locator('.cd-row.login').click();
+  const pane = dlg(page).locator('#connDetail');
+  const sonnet = pane.locator('.cf-model').nth(1); // the record's order: haiku, sonnet, opus
+  await sonnet.getByLabel('Context window, tokens').fill('200000');
+  await pane.locator('.cf-model').nth(0).locator('.cf-grid .cf-chips .cf-chip').nth(1).click(); // haiku web off: the save carries capabilities
+  await dlg(page).getByLabel('medium sends').fill('high');
+  await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+  await expect(dlg(page).locator('.cf-result')).toHaveText('Saved');
+  const api = await (await page.request.get('/api/connections')).json();
+  expect(api.login).toEqual({ effortMap: { medium: 'high' }, models: [
+    { id: 'haiku', capabilities: { vision: true, websearch: false }, contextWindow: 180000 },
+    { id: 'sonnet', capabilities: { vision: true, websearch: true }, contextWindow: 200000 },
+    { id: 'opus', capabilities: { vision: true, websearch: true }, contextWindow: 180000 },
+  ] });
+  expect(api.connections.length).toBe(1); // the record never became a stored connection
+  expect(api.connections[0].id).toBe('e2e-lg');
+  // the referrer guard: a REMOVE of a model a squad names is refused with its bullets in the result line
+  const squad = (await (await post(page, '/api/squads/create', { name: uniq('lgguard'), roles: [{ id: 'searcher', description: 'Mechanical lookups.', model: 'sonnet' }] })).json()) as any;
+  try {
+    await dlg(page).locator('.cd-row.login').click();
+    await pane.locator('.cf-model').nth(1).getByRole('button', { name: 'Remove model' }).click();
+    await pane.locator('.cf-confirm').getByRole('button', { name: 'REMOVE' }).click();
+    await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(dlg(page).locator('.cf-result')).toHaveClass(/bad/);
+    // the shared server also runs the example squad, which names sonnet: the count is not ours to assert
+    await expect(dlg(page).locator('.cf-result')).toContainText(/uses? model "sonnet" of the Anthropic login:/);
+    await expect(dlg(page).locator('.cf-result')).toContainText(': role searcher');
+    await expect(dlg(page).locator('.cf-result')).toContainText('Point them to another model first.');
+  } finally { await post(page, '/api/squads/delete', { id: squad.id }); }
+});
+

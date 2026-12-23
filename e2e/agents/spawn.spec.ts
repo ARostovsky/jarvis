@@ -1,6 +1,6 @@
 import { execFileSync, spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, open, uniq, tmp, say, events, DATA } from '../helpers.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
@@ -61,7 +61,10 @@ test('a parent is told when its agent passes the context or cost limit', async (
   const task = 'usage 250000\ncost 11\nsay big done';
   expect((await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'big', task })}`)).ok()).toBe(true);
   const routed = () => events(id).filter((e) => e.type === 'routed' && e.to === 'arbiter').map((e) => e.text as string);
-  await expect.poll(() => routed().some((t) => /^\[agent \S+ context 250k tokens, over 200k\]/.test(t))).toBe(true);
+  // the alert bound comes from the login record's model entry, which parallel specs rewrite on this shared
+  // server (a window and percents, or the plain soft percent of the reported window): whatever it holds, the
+  // parent must be told once
+  await expect.poll(() => routed().some((t) => /^\[agent \S+ context 250k tokens, over \d+k\]/.test(t))).toBe(true);
   await expect.poll(() => routed().some((t) => /^\[agent \S+ cost \$11\.00, over \$10\]/.test(t))).toBe(true);
   expect(routed().filter((t) => /context 250k/.test(t))).toHaveLength(1); // once per session
 });
@@ -159,13 +162,15 @@ test('two sub-agents finishing close together wake the lead once and it reports 
 test('a held lead that is stopped stays stopped, and resumes with a report of its own', async ({ page }) => {
   const t = await bossWith(page, [{ name: 'kid', task: 'sleep 30000' }]);
   await say(page, t.id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: t.boss.id })}`);
-  await expect.poll(() => t.lastStatus(t.boss.id)).toBe('stopped');
+  await expect.poll(() => t.lastStatus(t.boss.id), { timeout: 10_000 }).toBe('stopped');
   await say(page, t.id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: t.kid('kid').id })}`);
+  // the kid's stop must have run before the boss's state is final: say only queues, so poll for it
+  await expect.poll(() => t.lastStatus(t.kid('kid').id), { timeout: 10_000 }).toBe('stopped');
   expect(t.lastStatus(t.boss.id)).toBe('stopped'); // no false "finished idle"
   expect(t.toArbiter()).toHaveLength(0);
   await say(page, t.id, `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: t.boss.id, message: 'say resumed' })}`);
-  await expect.poll(() => t.toArbiter().some((e) => e.text.includes('resumed'))).toBe(true);
-  expect(t.lastStatus(t.boss.id)).toBe('idle');
+  await expect.poll(() => t.toArbiter().some((e) => e.text.includes('resumed')), { timeout: 30_000 }).toBe(true); // the resume restarts a stopped session: on a loaded host that turn can outlast 10 s
+  await expect.poll(() => t.lastStatus(t.boss.id)).toBe('idle'); // the idle event trails the report
 });
 
 test('the arbiter is never held: it is idle while its agent works', async ({ page }) => {
@@ -199,15 +204,20 @@ test('a message to a held lead carries the queued child result, and no result is
 
 // Role-based spawn (plan 3.4/6): the shared server has no squads file, so these tests run on a server of their
 // own whose data dir carries one (searcher/haiku/low, coder/sonnet/medium, reviewer/opus/high, squad "default").
+// Own config home too, holding the login triple: the [sees images] markers of the role list read the login
+// catalog, which must not depend on what other specs write into the shared worker config.
 test.describe('role-based spawn', () => {
   const URL = `http://127.0.0.1:${MAIN_PORT + 1006}`;
   const data = tmp('squads');
+  const cfg = tmp('squadsCfg');
   writeSquadsFile(data);
+  mkdirSync(join(cfg, 'jarvis'), { recursive: true });
+  writeFileSync(join(cfg, 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [], login: { models: ['haiku', 'sonnet', 'opus'].map((id) => ({ id, capabilities: { vision: true, websearch: true } })) } }));
   let server: ChildProcess | undefined;
   test.use({ baseURL: URL });
 
   test.beforeAll(async () => {
-    server = spawnProc(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(MAIN_PORT + 1006), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+    server = spawnProc(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(MAIN_PORT + 1006), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; } });
@@ -244,8 +254,9 @@ test.describe('role-based spawn', () => {
     ] })] });
     await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'gone', task: 'say no', role: 'reviewer' })}`, 'result');
     await expect.poll(() => texts(ws, 'arbiter')).toContain('unknown role "reviewer"');
-    expect(texts(ws, 'arbiter')).toContain('- searcher: mechanical lookups (effort low)');
-    expect(texts(ws, 'arbiter')).toContain('- coder: writes code (effort medium)');
+    // the seeded login catalog's entries see images, so both login roles carry the [sees images] marker
+    expect(texts(ws, 'arbiter')).toContain('- searcher: mechanical lookups [sees images] (effort low)');
+    expect(texts(ws, 'arbiter')).toContain('- coder: writes code [sees images] (effort medium)');
     expect(spawned(ws, 'gone')).toBeUndefined();
   });
 

@@ -27,9 +27,12 @@
   right: 20px;
 }
 
-/* the footer question and its buttons keep the mockup's 10 px gaps (mockup F2) */
+/* the footer question and its buttons keep the mockup's 10 px gaps (mockup F2); row, not the
+   generic stacked-label column of .dlg-left: "Unsaved changes:" + DISCARD + KEEP EDITING is one
+   line, nothing may grow past the 72 px footer into the dialog's overflow clip */
 #connections .dlg-foot .dlg-left {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 10px;
 }
@@ -266,15 +269,15 @@
   background: transparent;
 }
 
-/* one-line model rows: id, label, vision, context window, prices; the labeled Context limits expander
-   under the row opens the reset percents. The id and label columns share the free space: the id is the
-   machine string, the label the human name the UI shows in its place. The fixed columns stay narrow so
-   both flexible columns keep a real id and label readable; a longer value ellipsises, and the full text
-   rides the title tooltip of every ellipsising field (the id and the numeric columns) */
+/* one-line model rows: id, label, the two capability chips, context window, prices; the labeled Context
+   limits expander under the row opens the reset percents. The id and label columns share the free space:
+   the id is the machine string, the label the human name the UI shows in its place. The fixed columns stay
+   narrow so both flexible columns keep a real id and label readable; a longer value ellipsises, and the
+   full text rides the title tooltip of every ellipsising field (the id and the numeric columns) */
 .cf-cols,
 .cf-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 36px 80px 56px 64px 72px 26px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 112px 80px 56px 64px 72px 26px;
   gap: 8px;
   align-items: center;
 }
@@ -326,30 +329,10 @@
 #connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 72 px cache field fits its "optional" placeholder whole */
   font-size: 12px;
 }
-.cf-vis {
-  display: flex;
-  justify-content: flex-end; /* the checkbox hugs the right edge of its column, under the right-aligned header */
-}
-.cf-vis input {
-  width: auto;
-  height: auto;
-}
-/* the vision checkbox: a small 18 px box, cyan with a dark tick when checked (mockup F1), not the 34 px input fill */
-#connDetail .cf-vis input {
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  padding: 0;
-  flex: none; /* the global "input" flex rule would stretch the box to the 52 px grid column */
-  border: 1px solid var(--switch-border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  cursor: pointer;
-}
-#connDetail .cf-vis input:checked {
-  background: var(--cyan) var(--check) center / 14px no-repeat;
-  border-color: var(--cyan);
+/* the capability chips (Q1 A): the pair rides the shared .cf-chips flex group (its 4 px gap) on the
+   112 px column, reusing the preset-chip box (.cf-chips .cf-chip's tighter padding) so both fit */
+.cf-grid .cf-chips {
+  justify-content: flex-end; /* under the right-aligned Capabilities header, like the checkbox it replaced */
 }
 .cf-mdel {
   flex: none;
@@ -601,7 +584,8 @@
   color: var(--cyan);
 }
 
-/* ---- the Anthropic login pane (Q52 B): read-only identity rows + the editable Settings block ---- */
+/* ---- the Anthropic login pane (Q2 C): the stored-connection form wholesale, read-only where the login
+   has nothing of its own ---- */
 /* the title row above the sections: the login's own health dot (outcomes sit under the '' key) and the Built in chip */
 .lg-head {
   display: flex;
@@ -613,10 +597,11 @@
   font: 600 15px var(--font-ui);
   color: var(--text);
 }
-/* the per-model limit rows: the fixed mono id, the window input and the Context limits expander on one line;
-   the reset panel below is the stored rows' own .cf-rx */
-.lg-grid {
-  grid-template-columns: 90px 150px minmax(0, 1fr);
+/* the login's TEST CONNECTION never runs: it waits in its own colours, dimmed, so it does not read
+   broken (the .cd-add disabled precedent) */
+#connDetail .btn:disabled {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
 }
 .lg-models {
   display: flex;

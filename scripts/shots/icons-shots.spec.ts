@@ -216,16 +216,14 @@ test('icons-jobs-cross-5, icons-panel-cross-4, icons-tab-badge-9: the row cross,
   await shot(page, 'icons-tab-badge-9', tab(page, p.wsName));
 });
 
-// icons-conn-cross-6: the connections model row holds both text-tier marks the corpus documents: the
-// remove cross (one text-cross tier with the row cross: the var(--icon-box-sm) box riding
-// the global 600 12px button font, the 1px glyph nudge kept) and the vision check box (the data-URI
-// check mark of the --check token, its hex the --ink value baked in: a data-URI cannot read a CSS
-// variable, a mask swap would be a restyle).
-test('icons-conn-cross-6: the connections model-remove cross and the data-URI check mark', async ({ page }) => {
+// icons-conn-cross-6: the connections model row holds the remove cross of the text-cross tier (the
+// var(--icon-box-sm) box riding the global 600 12px button font, the 1px glyph nudge kept) beside the
+// two capability chips (Q1 A), text buttons of the preset-chip box: mono 12.5px, lit = cyan.
+test('icons-conn-cross-6: the connections model-remove cross and the capability chips', async ({ page }) => {
   test.setTimeout(120_000);
   writeConnections([{ id: 'icons-gw', name: 'Icons gateway', baseUrl: 'https://llm.example.com', apiKey: 'sk-icons-corpus-0123456789abcd', harness: 'claude-code', effortMap: {}, models: [
-    { id: 'qwen3-max', capabilities: { vision: false } },
-    { id: 'vision-model', capabilities: { vision: true } },
+    { id: 'qwen3-max', capabilities: { vision: false, websearch: false } },
+    { id: 'vision-model', capabilities: { vision: true, websearch: false } },
   ] }]);
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/');
@@ -243,17 +241,16 @@ test('icons-conn-cross-6: the connections model-remove cross and the data-URI ch
   expect(ink.found, 'the cross ink is visible').toBe(true);
   expect(Math.abs(ink.dx), 'the remove cross ink centred, x').toBeLessThanOrEqual(2);
   expect(Math.abs(ink.dy), 'the remove cross ink centred, y (the 1px nudge holds)').toBeLessThanOrEqual(2);
-  // the vision check box: an 18px box whose checked state paints the data-URI check mark (the second
-  // seeded model is the vision one; the model ids live in input values, not text, so the rows are picked
-  // by position)
-  const visBox = dlg.locator('.cf-vis input').nth(1);
+  // the capability chips of the second row (the vision one): two text chips, lit = on, riding the
+  // preset-chip box of the mono 12.5px tier
   const visRow = dlg.locator('.cf-model').nth(1);
-  await expect(visBox).toBeChecked();
-  const vb = await visBox.boundingBox();
-  expect([Math.round(vb!.width), Math.round(vb!.height)], 'the check box is the 18px square').toEqual([18, 18]);
-  const bg = await visBox.evaluate((e) => getComputedStyle(e).backgroundImage);
-  expect(bg, 'the checked box paints the data-URI check mark').toContain('data:image/svg+xml');
-  expect(bg, 'the check mark stroke is the --ink hex the palette holds').toContain('%2303141c');
+  const chips = visRow.locator('.cf-grid .cf-chips .cf-chip');
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(0)).toHaveText('vision');
+  await expect(chips.nth(0)).toHaveClass(/on/); // lit = cyan
+  await expect(chips.nth(0)).toHaveCSS('font-family', '"JetBrains Mono", monospace');
+  await expect(chips.nth(0)).toHaveCSS('font-size', '12.5px');
+  await expect(chips.nth(1)).not.toHaveClass(/on/); // dim = off
   await shot(page, 'icons-conn-cross-6', visRow);
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();
@@ -405,7 +402,7 @@ const CORPUS = [
   { surface: '.agh svg', tier: 'the archive chevron: a 14px glyph (var(--icon-xs)) on the select-chevron path at a 2.4 stroke, an actual weight of 1.4px', shot: 'icons-archive-chevron-7' },
   { surface: '.sm-eye svg', tier: 'the Show-mode eye: a 16px glyph (var(--icon-sm)) at a 1.4 stroke, an actual weight of 1.4px', shot: 'icons-eye-8' },
   { surface: '.pbadge', tier: 'the tab badge: the 11px --fs-min tier (a text glyph, the font is the only size)', shot: 'icons-tab-badge-9' },
-  { surface: 'select + .cf-vis data-URIs', tier: 'the one URI per glyph rides the --chevron/--check tokens: the 10x6 select chevron strokes the --muted hex, the 18px check box strokes the --ink hex; a data-URI cannot read a CSS variable, so the hexes stay baked, a mask swap would be a restyle', shot: 'icons-select-chevron-10, icons-conn-cross-6' },
+  { surface: 'select data-URI', tier: 'the one URI per glyph rides the --chevron token: the 10x6 select chevron strokes the --muted hex; a data-URI cannot read a CSS variable, so the hex stays baked, a mask swap would be a restyle', shot: 'icons-select-chevron-10' },
   { surface: 'the unicode line glyphs and the css dots', tier: 'documented, not tokenised: the log prefixes, the stepper and grip glyphs ride their line font tiers, the 10/7/6px dots stay raw (the loading spec whitelists them by raw key)', shot: 'none' },
 ];
 test('the report: the audit is clean and the gallery is complete', async () => {

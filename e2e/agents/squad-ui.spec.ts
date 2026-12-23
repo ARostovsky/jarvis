@@ -45,6 +45,16 @@ const makeSquad = async (page: Page) => {
   uiId = ((await (await post(page, '/api/squads/create', { name: uiName, ...TEMPLATE })).json()) as any).id;
   expect(uiId).toBeTruthy();
 };
+// The login catalog the squad-dialog model selects read under no connection (the template roles and
+// logists name the triple): set via the API, so the parallel specs' gateway writes keep their own
+// connections.json. The context windows only keep the entries whole for the current server.
+const seedLogin = (page: Page) => post(page, '/api/connections/login/update', {
+  models: [
+    { id: 'haiku', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+    { id: 'opus', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+  ],
+});
 
 test.afterEach(async ({ page }) => {
   // back to a clean shared server: the file default on the template squad, this spec's squad and its workspaces away
@@ -77,6 +87,7 @@ test('the list marks the default with a radio; a moved mark shows NEW DEFAULT, S
   await expect(editDlg(page)).toBeVisible();
   await expect(page.locator('#squadEditSub')).toHaveText('New squad');
   await expect(editDlg(page).getByLabel('Squad name')).toHaveValue('New squad');
+  await expect(editDlg(page).getByRole('button', { name: 'SAVE', exact: true })).toBeDisabled(); // clean on open: ghost+disabled (connstyle)
   await expect(squadsDlg(page).locator('.sq-add')).toBeDisabled(); // one form open at a time
   await expect(squadsDlg(page).locator('.sq-add')).toHaveAttribute('title', 'Save or cancel the open form first.');
   await editDlg(page).getByLabel('Squad name').fill(uiName);
@@ -110,6 +121,7 @@ test('the list marks the default with a radio; a moved mark shows NEW DEFAULT, S
 });
 
 test('the edit dialog tabs edit name, ceiling, roles, logists and the shared catalog; plain errors show in the result line', async ({ page }) => {
+  await seedLogin(page); // the role and logist model selects under the login list the catalog
   await makeSquad(page);
   await openSquadsUi(page);
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
@@ -247,11 +259,32 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(editDlg(page)).not.toBeVisible();
 });
 
+// The preset-chip twin of the connections no-op (the same symptom family): a Max turns chip that
+// already equals its field neither changes the value nor dirties the form, so SAVE stays
+// ghost+disabled and Escape closes without the ask.
+test('a squad-edit preset chip that already equals its field is a no-op, not a dirtying edit', async ({ page }) => {
+  uiId = ((await (await post(page, '/api/squads/create', { name: uiName, ...TEMPLATE, limits: { maxTurns: 500 } })).json()) as any).id;
+  expect(uiId).toBeTruthy();
+  await openSquadsUi(page);
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  const turnsRow = editDlg(page).locator('.se-row', { hasText: 'Max turns' });
+  await expect(editDlg(page).getByLabel('Max turns')).toHaveValue('500');
+  await expect(turnsRow.locator('.pchip.on')).toHaveText('500'); // the chip of the field value is lit
+  const save = editDlg(page).getByRole('button', { name: 'SAVE', exact: true });
+  await expect(save).toBeDisabled(); // clean on open
+  await turnsRow.getByRole('button', { name: '500', exact: true }).click(); // the no-op click
+  await expect(editDlg(page).getByLabel('Max turns')).toHaveValue('500');
+  await expect(save).toBeDisabled(); // still clean: the chip did not dirty the form
+  await page.keyboard.press('Escape');
+  await expect(editDlg(page)).not.toBeVisible(); // no ask on close: the form was never dirty
+});
+
 // The logist form's Scope / Mode / Tools row and the ADD FROM TEMPLATE picker: the Mode select
 // roundtrips every value writing `mode` (the old `alwaysOn` never comes back), the Tools dropdown
 // opens over the dialog, toggles a catalog server and its state survives a save, and the picker
 // lists the templates of the API payload, counsel prefilled as an editable form.
 test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE prefills a built-in entry', async ({ page }) => {
+  await seedLogin(page); // the counsel template's logist runs on the login: its model select lists the catalog
   await makeSquad(page);
   await openSquadsUi(page);
   const savedSquad = async () => (await store(page)).squads.find((s: any) => s.id === uiId);
@@ -525,7 +558,11 @@ test('the effort map: effect line, select suffix, popover with link, role meta s
   writeConnections([
     { id: 'ui-gw', name: 'UI gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-ui-gw-0123456789', harness: 'claude-code', models: [{ id: 'qwen2.5-72b', capabilities: { vision: true } }], effortMap: { medium: 'high', high: 'max' } },
     { id: 'plain-gw', name: 'Plain gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-plain-0123456789', harness: 'claude-code', models: [{ id: 'qwen-flash', capabilities: { vision: false } }] },
-  ], { login: { effortMap: { medium: 'high' } } }); // the login record's map applies to connectionless sessions (effortFor), so the dialog must show it too
+  ], { login: { effortMap: { medium: 'high' }, models: [
+    { id: 'haiku', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+    { id: 'opus', contextWindow: 200000, capabilities: { vision: true, websearch: true } },
+  ] } }); // the login record's map applies to connectionless sessions (effortFor), so the dialog must show it too; the catalog holds the model the loner role names
   try {
     const r = await post(page, '/api/squads/create', {
       name: uiName,
@@ -682,6 +719,19 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await expect(choice.locator('#choiceQuestion')).toHaveText('Reasoning effort for Jarvis. Higher is slower and pricier.');
       await choice.getByRole('button', { name: 'LOW' }).click();
       await expect.poll(() => config).toMatchObject({ id: 'arbiter', effort: 'low' });
+      // the login branch: a workspace on the default squad runs its arbiter under the Anthropic login,
+      // so the picker lists the login record's model catalog, not a hardcoded triple
+      await seedLogin(page);
+      const loginName = uniq('uipicklogin'), loginWs = await createWs(page, loginName);
+      try {
+        await open(page, loginName);
+        await page.locator('#core').click({ button: 'right', force: true });
+        await page.locator('#menu.open').getByRole('menuitem', { name: 'Model…' }).click();
+        await expect(choice.locator('#choiceQuestion')).toHaveText('Model for Jarvis on Anthropic login. A running session switches right away.');
+        for (const m of ['haiku', 'sonnet', 'opus']) await expect(choice.getByRole('button', { name: m })).toBeVisible();
+        await choice.getByRole('button', { name: 'sonnet' }).click();
+        await expect.poll(() => config).toMatchObject({ id: 'arbiter', model: 'sonnet' });
+      } finally { await post(page, '/api/workspaces/archive', { ws: loginWs }); }
     } finally { await post(page, '/api/workspaces/archive', { ws }); }
   } finally { writeConnections([]); }
 });

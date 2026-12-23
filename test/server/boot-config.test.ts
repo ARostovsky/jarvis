@@ -39,14 +39,20 @@ test('an unparseable connections.json is fatal; an unknown key only warns', () =
   assert.match(warned.warnings[0], /notASetting/);
 });
 
-test('a missing squads.json is created from the example and boots clean', () => {
+test('a missing squads.json is created from the example and boots clean; the first boot seeds the login catalog', () => {
   homes();
   const boot = initSquadsConfig();
-  assert.deepEqual(boot, { fatal: [], warnings: [], created: true });
+  assert.deepEqual(boot, { fatal: [], warnings: [], created: true, seeded: ['haiku', 'sonnet', 'opus'] });
   assert.ok(existsSync(squadsConfigFile()));
   const store = JSON.parse(readFileSync(squadsConfigFile(), 'utf8'));
   assert.ok(store.squads.length >= 1);
-  assert.equal(initSquadsConfig().created, false); // the second boot finds it
+  // the seed wrote the login record: the example squad's models, all capabilities true, no other field touched
+  assert.ok(existsSync(connectionsConfigFile()));
+  const login = JSON.parse(readFileSync(connectionsConfigFile(), 'utf8')).login;
+  assert.deepEqual(login.models.map((m: any) => [m.id, m.capabilities]), [['haiku', { vision: true, websearch: true }], ['sonnet', { vision: true, websearch: true }], ['opus', { vision: true, websearch: true }]]);
+  const again = initSquadsConfig();
+  assert.equal(again.created, false); // the second boot finds it
+  assert.deepEqual(again.seeded, []); // the catalog exists: nothing is adopted again
 });
 
 test('an unparseable or cross-rule-invalid squads.json is fatal', () => {

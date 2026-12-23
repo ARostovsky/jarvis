@@ -17,11 +17,11 @@ process.env.JARVIS_TMPGUARD = '0'; // test servers never sweep the real /tmp
 process.env.JARVIS_SEED_COLLECTORS = '0'; // no spec-spawned server seeds the bundled host-metrics collector; the seed spec turns it on itself
 
 // Every worker owns a server (port BASE + STRIDE * worker index) and a data dir, so specs running in parallel never see each other's state.
-// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, role-based spawn 1006, logists 1007, squad-cost 1008, api-routes and squads-config 1009, arbiter-reset 1100, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-arbiter 1700, turn-end 1400, health 2000, squads 1200, squad-ui 1221, logist-always 1235, soft-restart 1242, debug-logs 2100, idle-ttl 2200, host-metrics seed 2300).
-// No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers, i.e. by 10, 20, ... 90 (at most 10 workers). The offsets differ by 1-9 (inside 1000-1009), 91-100 (1100 against 1000-1009), 894-1000 and more (1300 against 1200: 100; against 1100: 200; 1500 against 1400: 100; 2100 against 2000: 100; 2200 against 2100: 100): never by 10-90.
+// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, role-based spawn 1006, logists 1007, squad-cost 1008, api-routes and squads-config 1009, arbiter-reset 1100, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-arbiter 1700, turn-end 1400, health 2000, squads 1200, squad-ui 1221, logist-always 1235, soft-restart 1242, debug-logs 2100, idle-ttl 2200, host-metrics seed 2300, login-catalog 2400, empty 2500).
+// No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers, i.e. by 10, 20, ... 90 (at most 10 workers). The offsets differ by 1-9 (inside 1000-1009), 91-100 (1100 against 1000-1009), 894-1000 and more (1300 against 1200: 100; against 1100: 200; 1500 against 1400: 100; 2100 against 2000: 100; 2200 against 2100: 100; 2500 against 2400: 100): never by 10-90.
 const BASE = Number(process.env.E2E_PORT || 7798);
 const STRIDE = 10;
-const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1100, 1200, 1221, 1235, 1242, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 1901, 2000, 2100, 2200, 2300];
+const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1100, 1200, 1221, 1235, 1242, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 1901, 2000, 2100, 2200, 2300, 2400, 2500];
 // A 2 vCPU CI runner gets 2 workers; a bigger machine half its CPUs (each worker is a browser plus a server), at most 8.
 const WORKERS = Number(process.env.E2E_WORKERS || (process.env.CI ? 2 : Math.min(8, Math.max(2, availableParallelism() >> 1))));
 if (!Number.isInteger(WORKERS) || WORKERS < 1 || WORKERS > 10) throw new Error(`bad E2E_WORKERS (1-10): ${process.env.E2E_WORKERS}`);
@@ -68,6 +68,9 @@ export default defineConfig({
   workers: WORKERS,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { actionTimeout: 10_000, trace: process.env.CI ? 'retain-on-failure' : 'off', baseURL: ORIGIN, browserName: 'chromium', launchOptions: { args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } },
+  // 10s instead of Playwright's 5s default: a poll that waits on an agent turn or a server render can outrun
+  // 5s on a loaded host while the suite is green; actionTimeout is 10s already, so this matches it.
+  expect: { timeout: 10_000 },
   // The runner starts one server per worker; workers only use theirs.
   webServer: Array.from({ length: WORKERS }, (_, i) => server(i)),
 });

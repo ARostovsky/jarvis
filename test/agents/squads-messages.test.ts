@@ -7,11 +7,15 @@ import { squadsProblems, initSquadsConfig, squadsConfigFile } from '../../src/ag
 
 // The form is `<file>: <path> (<title>) <why>. Allowed: <rule>.`: the title of the field stands in the brackets.
 // must-have faults end with "Jarvis does not start."; optional ones say what happens instead.
-const CONN = [{ id: 'gw', models: [{ id: 'qwen3-max', capabilities: { vision: false } }, { id: 'eye', capabilities: { vision: true } }] }];
+const CONN = [{ id: 'gw', models: [{ id: 'qwen3-max', capabilities: { vision: false, websearch: true } }, { id: 'eye', capabilities: { vision: true, websearch: true } }] }];
+// The login model catalog fixture: what the corpus names under no connection (plus the ids the cross rules use).
+const LOGIN = [{ id: 'qwen3-max', capabilities: { vision: false, websearch: true } }, { id: 'eye', capabilities: { vision: true, websearch: true } }, { id: 'm', capabilities: { vision: true, websearch: true } }];
 const ROLE = { id: 'coder', description: 'writes code', model: 'qwen3-max' };
 const SQUAD = { id: 's1', name: 'Main', roles: [ROLE] };
+// The squad the boot test writes after the seed: its role must name a model of the catalog the seed just wrote.
+const LOGIN_SQUAD = { ...SQUAD, roles: [{ ...ROLE, model: 'sonnet' }] };
 const raw = (o: object) => ({ version: 1, squads: [SQUAD], ...o });
-const msgs = (o: object) => squadsProblems(raw(o), CONN).map((p) => p.message);
+const msgs = (o: object) => squadsProblems(raw(o), CONN, LOGIN).map((p) => p.message);
 
 function home() { const d = mkdtempSync(join(tmpdir(), 'jarvis-squads-msg-')); process.env.XDG_DATA_HOME = d; process.env.XDG_CONFIG_HOME = join(d, 'config'); return d; }
 const write = (text: string) => { const f = squadsConfigFile(); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); return f; };
@@ -45,11 +49,22 @@ test('messages: the cross-field rules of section 6, in the same plain form', () 
     ['squads.json: squads item 1.arbiter.connection (connection) names "gone" which is not in connections.json. Allowed: the id of a connection in connections.json.']);
 });
 
+test('messages: the login catalog rules, in the same plain form', () => {
+  // a no-connection role naming a model outside the catalog: fatal, the allowed ids in the rule text
+  assert.deepEqual(msgs({ squads: [{ ...SQUAD, roles: [{ ...ROLE, model: 'alien' }] }] }),
+    ['squads.json: squads item 1.roles item 1.model (model) is "alien" which the Anthropic login does not serve. Allowed: one of the login model ids: qwen3-max, eye, m.']);
+  // a base-vision role on a login entry without vision: the same fatal shape as the connection rule
+  assert.deepEqual(msgs({ squads: [{ ...SQUAD, roles: [{ id: 'vision', description: 'sees', model: 'qwen3-max', base: 'vision' }] }] }),
+    ['squads.json: squads item 1.roles item 1.model (model) is "qwen3-max" of the Anthropic login which cannot see images, but the role has base "vision". Allowed: a model that sees images for a role with base "vision".']);
+  // an empty login list is lenient: the pre-catalog behavior of a fresh home and a hand-emptied record
+  assert.deepEqual(squadsProblems(raw({}), CONN, []), []);
+});
+
 test('a missing file is created from the example; a must-have fault stops the boot, an optional fault warns', () => {
   const d = home();
   try {
     const boot = initSquadsConfig();
-    assert.deepEqual([boot.fatal, boot.warnings, boot.created], [[], [], true]);
+    assert.deepEqual([boot.fatal, boot.warnings, boot.created, boot.seeded], [[], [], true, ['haiku', 'sonnet', 'opus']]); // the seed lands in this home's connections.json
     write('{ nope');
     const badJson = initSquadsConfig();
     assert.equal(badJson.created, false);
@@ -59,19 +74,20 @@ test('a missing file is created from the example; a must-have fault stops the bo
     const fatal = initSquadsConfig();
     assert.equal(fatal.fatal.length, 1);
     assert.ok(fatal.fatal[0].endsWith('Jarvis does not start.'));
-    write(JSON.stringify({ version: 1, logistIdleTtlMinutes: 0, squads: [SQUAD] }));
+    write(JSON.stringify({ version: 1, logistIdleTtlMinutes: 0, squads: [LOGIN_SQUAD] }));
     const warn = initSquadsConfig();
     assert.deepEqual(warn.fatal, []);
     assert.equal(warn.warnings.length, 1);
     assert.ok(warn.warnings[0].includes('logist idle minutes'));
-    write(JSON.stringify(raw({})));
-    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false });
+    write(JSON.stringify({ version: 1, squads: [LOGIN_SQUAD] }));
+    assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false, seeded: [] });
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('the shipped example squad passes validation with no connections at all', () => {
+test('the shipped example squad passes validation with the seeded catalog and no connections at all', () => {
   const example = JSON.parse(readFileSync(new URL('../../templates/squads/squads.example.json', import.meta.url), 'utf8'));
-  assert.deepEqual(squadsProblems(example, []), []);
+  const triple = ['haiku', 'sonnet', 'opus'].map((id) => ({ id, capabilities: { vision: true, websearch: true } }));
+  assert.deepEqual(squadsProblems(example, [], triple), []); // what a fresh boot validates after the seed
 });
 
 // The deny list of the runners messages (test/runners/runner-messages.test.ts): no regex or schema words ever reach a message.
