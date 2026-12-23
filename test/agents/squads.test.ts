@@ -140,12 +140,12 @@ test('CRUD round trip: create makes an id, update replaces and clears, a refused
     assert.throws(() => updateSquad(sq.id, squad({ roles: [{ ...ROLE, connection: 'gone' }] })), /names "gone" which is not in connections.json/);
     assert.throws(() => updateSquad('nope', squad()), /no squad nope/);
     assert.equal(readFileSync(squadsFile(), 'utf8'), before);
-    const u = updateSquad(sq.id, squad({ name: 'Renamed', costCeilingUsd: 10, leadMaxEffort: 'high', arbiter: { model: 'sonnet' }, limits: { maxTurns: 5 }, reset: { saveTimeoutMs: 1000 }, logists: [{ id: 'git-ops', description: 'git', model: 'sonnet' }] }));
+    const u = updateSquad(sq.id, squad({ name: 'Renamed', costCeilingUsd: 10, arbiter: { model: 'sonnet' }, limits: { maxTurns: 5 }, reset: { saveTimeoutMs: 1000 }, logists: [{ id: 'git-ops', description: 'git', model: 'sonnet' }] }));
     assert.equal(u.name, 'Renamed');
     const stored = readStore().squads.find((q) => q.id === sq.id)!;
-    assert.deepEqual([stored.costCeilingUsd, stored.leadMaxEffort, stored.arbiter, stored.limits, stored.reset?.saveTimeoutMs, stored.logists?.length], [10, 'high', { model: 'sonnet' }, { maxTurns: 5 }, 1000, 1]);
+    assert.deepEqual([stored.costCeilingUsd, stored.arbiter, stored.limits, stored.reset?.saveTimeoutMs, stored.logists?.length], [10, { model: 'sonnet' }, { maxTurns: 5 }, 1000, 1]);
     const cleared = updateSquad(sq.id, squad({ name: 'Bare' })); // optional fields left out are cleared, not kept
-    assert.deepEqual([cleared.costCeilingUsd, cleared.leadMaxEffort, cleared.arbiter, cleared.limits, cleared.reset, cleared.logists], [undefined, undefined, undefined, undefined, undefined, undefined]);
+    assert.deepEqual([cleared.costCeilingUsd, cleared.arbiter, cleared.limits, cleared.reset, cleared.logists], [undefined, undefined, undefined, undefined, undefined]);
     // the catalog is store-level and travels in the create/update body: a present body replaces it,
     // an absent key leaves the shared catalog alone, and a logist naming a catalog entry that is not
     // there any more is refused, so a half-edited catalog never lands in the file

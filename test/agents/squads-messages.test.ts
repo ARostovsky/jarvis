@@ -129,7 +129,6 @@ const BAD: unknown[] = [
   { version: 1, squads: [{ ...SQUAD, reset: { saveTimeoutMs: 10 } }] },
   { version: 1, squads: [{ ...SQUAD, reset: { softPercent: 50 } }] },
   { version: 1, squads: [{ ...SQUAD, costCeilingUsd: -1 }] },
-  { version: 1, squads: [{ ...SQUAD, leadMaxEffort: 'turbo' }] },
   { version: 1, defaultSquadId: 'gone', squads: [SQUAD] },
   { version: 1, defaultSquadId: 5, squads: [SQUAD] },
   { version: 1, logistIdleTtlMinutes: 0, squads: [SQUAD] },

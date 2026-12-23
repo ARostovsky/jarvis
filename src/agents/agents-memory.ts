@@ -2,7 +2,7 @@
 // which memory trees a running agent must not write into, and the promote/remove operations the arbiter calls.
 // A leaf module: only node builtins and the flag resolver, no SDK and no agents.ts dependency.
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { resolveFlag } from '../server/env-flag.ts';
@@ -35,6 +35,9 @@ export function projectKeyOf(repo: string): string {
 }
 
 export function globalMemoryDir(): string {
+  // Tests and e2e point the global tier at a throwaway dir with JARVIS_GLOBAL_MEMORY_DIR.
+  const env = process.env.JARVIS_GLOBAL_MEMORY_DIR;
+  if (env) return env;
   return join(homedir(), '.claude', 'jarvis-memory', 'global');
 }
 
@@ -70,10 +73,11 @@ export function probeMemorySettings(): Record<string, never> | { autoMemoryEnabl
   return memoryOn() ? { autoMemoryEnabled: false } : {};
 }
 
-// Every memory dir that exists right now and is not the agent's own. The global dir is always listed (existing or not):
-// agents must know it exists even before their first write creates it. Dirs that vanish mid-run are skipped.
+// Every memory dir that exists right now and is not the agent's own. The global dir and the promote staging dir are
+// always listed (existing or not): agents must know they exist even before a first write or promote creates them.
+// Dirs that vanish mid-run are skipped.
 export function foreignMemoryDirs(data: string, own?: string): string[] {
-  const out = new Set<string>([globalMemoryDir()]);
+  const out = new Set<string>([globalMemoryDir(), join(data, 'memory-promote-staging')]);
   const add = (d: string) => { try { lstatSync(d); out.add(d); } catch { /* gone mid-run: skip */ } };
   const list = (d: string): string[] => { try { return readdirSync(d); } catch { return []; } };
   const projects = join(data, 'memory', 'projects');
@@ -108,6 +112,7 @@ export function foreignMemoryWrite(target: string, own: string | undefined, data
   const p = resolve(target);
   if (own !== undefined && inside(p, own)) return false;
   if (inside(p, globalMemoryDir())) return true;
+  if (inside(p, join(data, 'memory-promote-staging'))) return true;
   if (inside(p, join(data, 'memory', 'projects'))) return true;
   const workspaces = join(data, 'workspaces');
   if (inside(p, workspaces) && p !== workspaces) {
@@ -184,33 +189,42 @@ function withIndexLock(indexPath: string, mutate: () => void): void {
   try { mutate(); } finally { try { unlinkSync(lockPath); } catch { /* already gone */ } }
 }
 
-// Promotes a memory file into another tier (copy, the source stays). Updates the target tier's MEMORY.md index
-// idempotently: the line for this name is replaced, not duplicated.
-export function promoteMemory(
-  file: string,
-  to: 'global' | 'project' | 'workspace',
-  opts: { name?: string; summary?: string },
-  dirs: { global: string; project?: string; workspace: string },
-): { target: string; name: string } {
+export const PROMOTE_NAME_RE = /^[a-z0-9-]+\.md$/;
+
+// The checks every promote path runs on the source: shape, size, the final name and secrets, with the one refusal
+// wording promoteMemory has always used. Stage and promote both call it, so nothing validates differently.
+function validatePromoteSource(file: string, name: string | undefined): { name: string } {
   if (!isAbsolute(file)) throw new Error(`memory promote: "${file}" is not an absolute path`);
   let st;
   try { st = statSync(file); } catch { throw new Error(`memory promote: "${file}" does not exist`); }
   if (!st.isFile()) throw new Error(`memory promote: "${file}" is not a regular file`);
   if (!file.endsWith('.md')) throw new Error(`memory promote: "${file}" is not a markdown file`);
   if (st.size > PROMOTE_MAX_BYTES) throw new Error(`memory promote: "${file}" is ${st.size} bytes, over the ${PROMOTE_MAX_BYTES} limit`);
-  if (to !== 'global' && to !== 'project' && to !== 'workspace') throw new Error(`memory promote: unknown tier "${to}"`);
-  const dir = dirs[to];
-  if (dir === undefined) throw new Error('memory promote: this workspace has no project');
-  let name = basename(file);
-  if (opts.name !== undefined) name = opts.name;
+  let final = basename(file);
+  if (name !== undefined) final = name;
   // Both checks run on the final name whatever its origin: a source file literally named MEMORY.md is just as
   // refused as an explicit name would be, and the default name must meet the same shape as a given one.
-  if (name === 'MEMORY.md') throw new Error('memory promote: "MEMORY.md" is the index name and cannot be a memory file name');
-  if (!/^[a-z0-9-]+\.md$/.test(name)) throw new Error(`memory promote: name "${name}" must match /^[a-z0-9-]+\\.md$/`);
+  if (final === 'MEMORY.md') throw new Error('memory promote: "MEMORY.md" is the index name and cannot be a memory file name');
+  if (!PROMOTE_NAME_RE.test(final)) throw new Error(`memory promote: name "${final}" must match /^[a-z0-9-]+\\.md$/`);
   const content = readFileSync(file, 'utf8');
   for (const [re, what] of SECRET_SHAPES) {
     if (re.test(content)) throw new Error(`memory promote: "${file}" looks like it contains ${what}`);
   }
+  return { name: final };
+}
+
+// Promotes a memory file into another tier (copy, the source stays). Updates the target tier's MEMORY.md index
+// idempotently: the line for this name is replaced, not duplicated.
+export function promoteMemory(
+  file: string,
+  to: 'global' | 'project' | 'workspace',
+  opts: { name?: string; summary?: string },
+  dirs: { global: string; project?: string; workspace?: string },
+): { target: string; name: string } {
+  const { name } = validatePromoteSource(file, opts.name);
+  if (to !== 'global' && to !== 'project' && to !== 'workspace') throw new Error(`memory promote: unknown tier "${to}"`);
+  const dir = dirs[to];
+  if (dir === undefined) throw new Error('memory promote: this workspace has no project');
   mkdirSync(dir, { recursive: true });
   const target = join(dir, name);
   atomicWrite(target, readFileSync(file));
@@ -231,6 +245,107 @@ export function promoteMemory(
     }
   });
   return { target, name };
+}
+
+// ---- global promote staging: the approval gate ----
+// A promote into the global folder never writes the tier: it stages the file here and waits for the user. Only the
+// user's approve call moves it (through promoteMemory, so the staged copy is re-validated); every function takes its
+// dirs explicitly, the way promoteMemory does, so unit tests pass throwaway folders.
+
+const HASH64_RE = /^[0-9a-f]{64}$/;
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+const STAGING_META = 'meta.json';
+// Staging layout: <staging>/<name>-<hash16>/ holds the copied md file named <name> plus meta.json { name, summary?, from, stagedAt, sha256 }.
+const stagingId = (name: string, hash: string) => `${name}-${hash.slice(0, 16)}`;
+const sha256Of = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+
+// Stages a copy for a global promote. Refuses everything promoteMemory refuses (same messages) before anything is
+// written. Re-staging the same name and content overwrites the folder, so it is idempotent. Never touches a tier dir.
+export function stageGlobalPromote(file: string, opts: { name?: string; summary?: string }, from: string, dirs: { staging: string }): { name: string; hash: string; id: string } {
+  const { name } = validatePromoteSource(file, opts.name);
+  const buf = readFileSync(file);
+  const hash = sha256Of(buf);
+  const id = stagingId(name, hash);
+  const folder = join(dirs.staging, id);
+  mkdirSync(folder, { recursive: true });
+  atomicWrite(join(folder, name), buf);
+  atomicWrite(join(folder, STAGING_META), JSON.stringify({ name, ...(opts.summary && { summary: opts.summary }), from, stagedAt: Date.now(), sha256: hash }, null, 2));
+  return { name, hash, id };
+}
+
+// The staged copy and its meta, or the runner-source stale refusal: a missing folder or a file that no longer hashes to the hash the card showed.
+function readStaged(name: string, hash: string, staging: string): { folder: string; meta: { name: string; summary?: string; from: string; stagedAt: number; sha256: string } } {
+  if (!PROMOTE_NAME_RE.test(name) || !HASH64_RE.test(hash)) throw fail(400, 'bad name or hash');
+  const folder = join(staging, stagingId(name, hash));
+  let meta, buf;
+  try { meta = JSON.parse(readFileSync(join(folder, STAGING_META), 'utf8')); buf = readFileSync(join(folder, name)); } catch { throw fail(409, 'stale: no copy matches that hash any more'); }
+  if (!meta || typeof meta.name !== 'string' || sha256Of(buf) !== hash) throw fail(409, 'stale: no copy matches that hash any more');
+  return { folder, meta };
+}
+
+// The user approved: the staged copy moves into the global tier through promoteMemory, so the full validation runs
+// again on it (oversize, name, secrets). A refusal from that re-validation drops the staging folder: the copy was
+// never valid, so there is nothing to re-approve. Stale (missing or re-hashed copy) keeps the folder and throws.
+// An error from the write itself (index lock, IO) also keeps the folder: it is transient, a retry works.
+export function approveGlobalPromote(name: string, hash: string, dirs: { staging: string; global: string }): { target: 'global'; name: string } {
+  const { folder, meta } = readStaged(name, hash, dirs.staging);
+  try {
+    validatePromoteSource(join(folder, name), meta.name); // the refusal path: its catch drops the folder, nothing below does
+  } catch (e) {
+    rmSync(folder, { recursive: true, force: true });
+    throw e;
+  }
+  mkdirSync(dirs.global, { recursive: true });
+  promoteMemory(join(folder, name), 'global', { name: meta.name, ...(meta.summary && { summary: meta.summary }) }, { global: dirs.global });
+  rmSync(folder, { recursive: true, force: true });
+  return { target: 'global', name };
+}
+
+// The user rejected: the staged copy is dropped. The source file stays wherever the promoting agent wrote it.
+export function rejectGlobalPromote(name: string, hash: string, dirs: { staging: string }): void {
+  if (!PROMOTE_NAME_RE.test(name) || !HASH64_RE.test(hash)) throw fail(400, 'bad name or hash');
+  const folder = join(dirs.staging, stagingId(name, hash));
+  if (!existsSync(folder)) throw fail(409, 'stale: no copy matches that hash any more');
+  rmSync(folder, { recursive: true, force: true });
+}
+
+// A workspace leaving the live list (archive, permanent delete) takes its staged promotes with it: nothing may wait
+// for an approval no proposal list will ever show again. Staged from other workspaces stay.
+export function dropWorkspacePromotes(data: string, ws: string): void {
+  const staging = join(data, 'memory-promote-staging');
+  for (const p of pendingGlobalPromotes({ staging })) {
+    if (p.from !== ws) continue;
+    try { rmSync(join(staging, stagingId(p.name, p.hash)), { recursive: true, force: true }); } catch { /* unreadable entry: skip */ }
+  }
+}
+
+// Every staged promote, oldest first. Unreadable entries are skipped, a missing staging dir means none.
+export function pendingGlobalPromotes(dirs: { staging: string }): { name: string; hash: string; summary?: string; from: string; stagedAt: number }[] {
+  let entries;
+  try { entries = readdirSync(dirs.staging, { withFileTypes: true }); } catch { return []; }
+  const out: { name: string; hash: string; summary?: string; from: string; stagedAt: number }[] = [];
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    try {
+      const meta = JSON.parse(readFileSync(join(dirs.staging, e.name, STAGING_META), 'utf8'));
+      if (!meta || typeof meta.name !== 'string' || typeof meta.sha256 !== 'string') continue;
+      out.push({ name: meta.name, hash: meta.sha256, ...(meta.summary && { summary: meta.summary }), from: meta.from, stagedAt: meta.stagedAt });
+    } catch { /* unreadable: skip */ }
+  }
+  return out.sort((a, b) => a.stagedAt - b.stagedAt);
+}
+
+// The staged text for the approval card: at most 400 lines and 64 KB, `truncated` plus `totalLines` like the runner
+// source files. A file with a NUL byte is not shown (binary: true, empty text). 400 bad name or hash, 409 stale.
+export function stagedPromoteContent(name: string, hash: string, dirs: { staging: string }): { name: string; summary?: string; from: string; stagedAt: number; text: string; truncated?: boolean; totalLines?: number; binary?: true } {
+  const { folder, meta } = readStaged(name, hash, dirs.staging);
+  const base = { name, ...(meta.summary && { summary: meta.summary }), from: meta.from, stagedAt: meta.stagedAt };
+  const buf = readFileSync(join(folder, name));
+  if (buf.includes(0)) return { ...base, text: '', binary: true };
+  const text = buf.toString('utf8');
+  const lines = text.slice(0, 65536).split('\n');
+  const truncated = buf.length > 65536 || lines.length > 400;
+  return { ...base, text: lines.slice(0, 400).join('\n'), truncated, ...(truncated && { totalLines: text.split('\n').length }) };
 }
 
 // Removes one task's memory dir and returns the files it held, relative to that dir in posix style. Nothing outside it is touched.

@@ -42,6 +42,8 @@ export const OPEN_LOG = join(tmpdir(), `jarvis-e2e-open-${PORT}.log`);
 // connections.json lives under XDG_CONFIG_HOME/jarvis; one config home per worker, never the real ~/.config.
 export const CONFIG_HOME = join(tmpdir(), `jarvis-e2e-config-${PORT}`);
 export const RUNNER_SOURCES_DIR = join(tmpdir(), `jarvis-e2e-runner-sources-${PORT}`);
+// The global memory tier of every test server: never the real ~/.claude/jarvis-memory (approve mkdirs it).
+export const GLOBAL_MEMORY_DIR = join(tmpdir(), `jarvis-e2e-global-memory-${PORT}`);
 process.env.XDG_CONFIG_HOME ??= CONFIG_HOME;
 // Tests never reach the real audio server: PulseAudio/PipeWire clients (wpctl, pw-record, Chromium) find no socket and fail instead of muting or recording.
 process.env.PULSE_SERVER = `unix:${join(process.env.JARVIS_TMP_ROOT, 'no-pulse')}`;
@@ -57,7 +59,7 @@ const server = (i: number) => {
     url: `http://127.0.0.1:${port}/api/workspaces`,
     // Nothing listens on port 1: the status poll fails fast and no spec touches the network.
     // Agent sessions run on a scripted fake of the SDK: no API calls, no cost.
-    env: { PORT: String(port), XDG_DATA_HOME: join(tmpdir(), `jarvis-e2e-data-${port}`), XDG_CONFIG_HOME: join(tmpdir(), `jarvis-e2e-config-${port}`), JARVIS_FAKE_SDK: join(import.meta.dirname, 'e2e', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_SEED_COLLECTORS: '0', JARVIS_OPEN_CMD: join(import.meta.dirname, 'e2e', 'fake-open.sh'), JARVIS_OPEN_LOG: join(tmpdir(), `jarvis-e2e-open-${port}.log`) },
+    env: { PORT: String(port), XDG_DATA_HOME: join(tmpdir(), `jarvis-e2e-data-${port}`), XDG_CONFIG_HOME: join(tmpdir(), `jarvis-e2e-config-${port}`), JARVIS_FAKE_SDK: join(import.meta.dirname, 'e2e', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_HEALTH_PROBE: '0', JARVIS_SEED_COLLECTORS: '0', JARVIS_GLOBAL_MEMORY_DIR: join(tmpdir(), `jarvis-e2e-global-memory-${port}`), JARVIS_OPEN_CMD: join(import.meta.dirname, 'e2e', 'fake-open.sh'), JARVIS_OPEN_LOG: join(tmpdir(), `jarvis-e2e-open-${port}.log`) },
     reuseExistingServer: false,
   };
 };

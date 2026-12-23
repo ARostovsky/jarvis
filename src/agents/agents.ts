@@ -61,7 +61,7 @@ import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
-import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
+import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
 import { WORKTREES, hasBranchA, branchOf, mainBranchA, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChangesA, wtIgnoredA, commitWorkA, workCommitA, makeWorkdirA, itemDir, itemWorkdirA, freeItemWorkdirA, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
@@ -88,6 +88,7 @@ export const HARNESS_PEER_TOOLS = ['SendMessage', 'ListAgents'] as const;
 
 // All runtime data lives outside the repo, in the XDG data dir.
 const DATA = DATA_DIR;
+const MEMORY_PROMOTE_STAGING = join(DATA, 'memory-promote-staging'); // staged global memory promotes wait here for the user
 const REGISTRY = join(DATA, 'workspaces.json');
 const ARCHIVE = join(DATA, 'archive');
 const RECENT = join(DATA, 'recent.json');
@@ -464,8 +465,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'tool' && e.agentId === ARBITER && e.name === 'mcp__jarvis__create_workspace') created++;
       else if (e.type === 'panel' || e.type === 'panel_removed') panels.restore(e);
       else if (e.type.startsWith('pipeline_')) pipelines.restore(e);
-      else if (e.type === 'runner_source_proposed' || e.type === 'metric_collector_proposed') proposals.set(`${e.type}:${e.name}:${e.hash}`, e);
-      else if (e.type === 'runner_source_decided' || e.type === 'metric_collector_decided') proposals.delete(`${e.type.replace('_decided', '_proposed')}:${e.name}:${e.hash}`);
+      else if (e.type === 'runner_source_proposed' || e.type === 'metric_collector_proposed' || e.type === 'memory_promote_proposed') proposals.set(`${e.type}:${e.name}:${e.hash}`, e);
+      else if (e.type === 'runner_source_decided' || e.type === 'metric_collector_decided' || e.type === 'memory_promote_decided') proposals.delete(`${e.type.replace('_decided', '_proposed')}:${e.name}:${e.hash}`);
       else if (!a) continue;
       else if (e.type === 'compacted' && e.trigger === 'reset') (resetUnseeded = true, lastReset = { unhandled: e.unhandled ?? [], handled: e.handled ?? [] });
       else if (e.type === 'status') (a.status = e.status, statusAt.set(e.agentId, { status: e.status, at: e.at }));
@@ -1828,12 +1829,19 @@ export function createWorkspace(meta: WorkspaceMeta) {
           words: z.array(z.string()).optional().describe('words or short phrases, for add and remove'),
         }, async ({ action, words }) => ok(voiceVocab(action, words))),
       ] : []), ...(owner === ARBITER && memoryOn() ? [
-        tool('memory_promote', 'Copy a durable rule file up into a memory tier; the only write path into the global folder. Refuses oversize, non-markdown, missing files, the name MEMORY.md and secret-shaped content; the source file stays.', {
+        tool('memory_promote', 'Copy a durable rule file up into a memory tier; the only write path into the global folder. A promote into the global folder only stages the file: the user approves it, and you are told when they decide. Refuses oversize, non-markdown, missing files, the name MEMORY.md and secret-shaped content; the source file stays.', {
           file: z.string().describe('absolute path of an existing .md file'),
           to: z.enum(['global', 'project', 'workspace']).describe('target tier (project means this workspace\'s project tier)'),
           name: z.string().optional().describe('target [a-z0-9-].md, default the file\'s own name'),
           summary: z.string().optional().describe('one-line index hook'),
-        }, async ({ file, to, name, summary }) => ok(promoteMemory(file, to, { name, summary }, { global: globalMemoryDir(), project: meta.project ? projectMemoryDir(DATA, meta.project) : undefined, workspace: workspaceMemoryDir(DATA, meta.id) }))),
+        }, async ({ file, to, name, summary }) => {
+          if (to !== 'global') return ok(promoteMemory(file, to, { name, summary }, { global: globalMemoryDir(), project: meta.project ? projectMemoryDir(DATA, meta.project) : undefined, workspace: workspaceMemoryDir(DATA, meta.id) }));
+          const staged = stageGlobalPromote(file, { name, summary }, meta.id, { staging: MEMORY_PROMOTE_STAGING });
+          const ev = { name: staged.name, hash: staged.hash, ...(summary && { summary }), from: meta.id };
+          proposals.set(`memory_promote_proposed:${staged.name}:${staged.hash}`, { type: 'memory_promote_proposed', ...ev });
+          emit('memory_promote_proposed', ev);
+          return ok({ staged: true, name: staged.name, hash: staged.hash, id: staged.id, message: 'staged, awaiting approval; an approval card waits for the user, you are told when they decide' });
+        }),
         tool('memory_task_remove', 'Remove one task memory folder of this workspace by its slug; lists every file it deleted. The arbiter decides the order (promote what should survive first). Stop the task\'s agents first: removal stays allowed while they are live, the result warns by agent id about every live (running or waiting) holder of the slug, and a live agent may recreate the folder on its next auto-memory write.', {
           task: z.string().describe('the task slug'),
         }, async ({ task }) => {
@@ -1846,7 +1854,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           message: z.string(),
         }, async ({ message }) => (notesMessage(message), ok('noted'))),
       ] : []), ...(team ? [
-        spawnAgentTool({ squadOf, agents, owner, spawnAgent, ok }),
+        spawnAgentTool({ squadOf, owner, spawnAgent, ok }),
         tool('send_to_agent', 'Send a follow-up message or context to an existing agent. A stopped agent is resumed with its previous conversation. A logist id of your squad addresses that long-lived session: it is started or reused, and a stopped one respawns with a fresh session; a logist of mode fresh starts a new session on every message.', {
           id: z.string(),
           message: z.string(),
@@ -1879,6 +1887,15 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // applies to the next session. globalMemorySection itself yields '' when memory is off or the file is blank.
   const globalIndex = () => { try { return readFileSync(join(globalMemoryDir(), 'MEMORY.md'), 'utf8'); } catch { return ''; } };
 
+  // This workspace's staged global promotes, for the arbiter's own prompt: it must know what still awaits the user.
+  // A decided or dropped promote leaves the map or loses its folder, so the section shrinks on its own.
+  const pendingPromotesSection = () => {
+    if (!memoryOn()) return '';
+    const rows = [...proposals.values()].filter((p: any) => p.type === 'memory_promote_proposed' && existsSync(join(MEMORY_PROMOTE_STAGING, `${p.name}-${String(p.hash).slice(0, 16)}`)));
+    if (!rows.length) return '';
+    return `\n\n# Pending global memory promotes\n${rows.map((p: any) => `${p.name} (${String(p.hash).slice(0, 12)}) - awaiting the user's approval${p.summary ? ` - ${p.summary}` : ''}`).join('\n')}`;
+  };
+
   function agentOptions(a: Agent): Options {
     const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
     const project = meta.project ? `\nThis workspace is about the project at ${meta.project}; spawn_agent uses it as repo unless you pass another.` : '';
@@ -1888,7 +1905,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) : '');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
@@ -2198,6 +2215,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     emitRunnerSettingsChanged: (d: object) => emit('runner_settings_changed', d),
     emitRunnerSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`runner_source_proposed:${d.name}:${d.hash}`), emit('runner_source_decided', d)),
     emitMetricCollectorDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`metric_collector_proposed:${d.name}:${d.hash}`), emit('metric_collector_decided', d)),
+    emitMemoryPromoteDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`memory_promote_proposed:${d.name}:${d.hash}`), emit('memory_promote_decided', d)),
     wake,
     isIdle: () => agent(ARBITER).status === 'idle',
     notesMessage,
@@ -2652,7 +2670,7 @@ export const getMetricCollectorDetails = (name: string) => metricCollectorDetail
 export const getMetricCollectorScreenshot = (name: string) => metricCollectorScreenshot(collectorRegistry(), name);
 
 // Tells the workspaces that hold the proposal (the card hides there too). Only the user's click gets here (POST with the Origin check); no tool approves.
-function decided(kind: 'runner_source' | 'metric_collector', name: string, hash: string, approved: boolean, text: string, reason?: string) {
+function decided(kind: 'runner_source' | 'metric_collector' | 'memory_promote', name: string, hash: string, approved: boolean, text: string, reason?: string) {
   for (const w of workspaces.values()) {
     if (!w.proposals().some((p) => p.type === `${kind}_proposed` && p.name === name && p.hash === hash)) continue;
     if (kind === 'metric_collector') {
@@ -2660,6 +2678,9 @@ function decided(kind: 'runner_source' | 'metric_collector', name: string, hash:
       // The collector guard: the decision note names the pipelines of this workspace that reference the collector.
       const dep = w.pipelines.usingCollector(name);
       w.systemNote(dep.length ? `${text} Pipeline${dep.length === 1 ? '' : 's'} ${dep.join(', ')} of this workspace reference${dep.length === 1 ? 's' : ''} it.` : text);
+    } else if (kind === 'memory_promote') {
+      w.emitMemoryPromoteDecided({ name, hash, approved, ...(reason && { reason }) });
+      w.systemNote(text);
     } else {
       w.emitRunnerSourceDecided({ name, hash, approved, ...(reason && { reason }) });
       w.systemNote(text);
@@ -2688,12 +2709,48 @@ export function approveMetricCollector(name: string, hash: string) {
   decided('metric_collector', name, hash, true, collectorApprovedNote(name));
   return { name, hash, approvedAt: rec.approvedAt };
 }
+// GET /api/memory-promotes/files?name=&hash=: the staged text for the approval card.
+export const listMemoryPromoteFiles = (name: string, hash: string) => stagedPromoteContent(name, hash, { staging: MEMORY_PROMOTE_STAGING });
 export function rejectMetricCollector(name: string, hash: string, reason?: string) {
   if (!NAME_RE.test(name) || !HASH_RE.test(hash)) throw new Error('bad name or hash');
   const why = reason?.trim().slice(0, 500);
   collectorRegistry().reject(name, hash);
   void collectorHubOf?.rescan();
   decided('metric_collector', name, hash, false, `[metric collectors] The user rejected metric collector ${name}${why ? `, reason (the user's words): ${why.replace(/\s+/g, ' ')}` : ''}. Do not propose it again unchanged.`, why);
+}
+// One click: the staged global memory promote moves into the global tier. Only the user's click gets here (POST with
+// the Origin check); no tool approves. A validation refusal from the staged copy (not a stale 409) drops the folder
+// and tells the holding workspaces their promote was dropped; a stale copy (changed or gone since the card) and a
+// transient failure of the write itself (index lock, IO) rethrow with the staged copy kept: a retry works.
+export function approveMemoryPromote(name: string, hash: string) {
+  if (!PROMOTE_NAME_RE.test(name) || !HASH_RE.test(hash)) throw fail(400, 'bad name or hash');
+  try {
+    approveGlobalPromote(name, hash, { staging: MEMORY_PROMOTE_STAGING, global: globalMemoryDir() });
+  } catch (e) {
+    if (/^stale/.test((e as Error).message)) throw e;
+    // The refusal path already dropped the folder; a folder still there means the failure is transient, so no drop, no decided note.
+    if (existsSync(join(MEMORY_PROMOTE_STAGING, `${name}-${hash.slice(0, 16)}`))) throw e;
+    decided('memory_promote', name, hash, false, `[memory] The global promote of ${name} was dropped: ${(e as Error).message}.`);
+    throw e;
+  }
+  decided('memory_promote', name, hash, true, `[memory] The user approved the global promote of ${name}; it is now in the global memory tier.`);
+  return { target: 'global', name, hash };
+}
+// Only the user's click gets here (POST with the Origin check); no tool rejects.
+export function rejectMemoryPromote(name: string, hash: string, reason?: string) {
+  if (!PROMOTE_NAME_RE.test(name) || !HASH_RE.test(hash)) throw fail(400, 'bad name or hash');
+  const why = reason?.trim().slice(0, 500);
+  rejectGlobalPromote(name, hash, { staging: MEMORY_PROMOTE_STAGING });
+  decided('memory_promote', name, hash, false, `[memory] The user rejected the global promote of ${name}${why ? `, reason (the user's words): ${why.replace(/\s+/g, ' ')}` : ''}. Do not propose it again unchanged. The file stays in this workspace only.`, why);
+}
+// GET /api/memory-promotes: the staged global memory promotes of all workspaces, while the staged copy still exists.
+// stagedAt prefers the logged event's `at` (every listed proposal is logged) and falls back to the staging folder's
+// meta.json time when no event time rides along.
+export function listMemoryPromotes() {
+  const stagedAt = new Map(pendingGlobalPromotes({ staging: MEMORY_PROMOTE_STAGING }).map((p) => [`${p.name}:${p.hash}`, p.stagedAt]));
+  const seen = new Map<string, any>();
+  for (const w of workspaces.values()) for (const p of w.proposals()) if (p.type === 'memory_promote_proposed' && existsSync(join(MEMORY_PROMOTE_STAGING, `${p.name}-${String(p.hash).slice(0, 16)}`))) seen.set(`${p.name}:${p.hash}`, { ...p, ws: w.meta.id });
+  return { proposals: [...seen.values()].map(({ type, at, ...p }) => ({ ...p, stagedAt: at ?? stagedAt.get(`${p.name}:${p.hash}`) })) };
 }
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 const wsOrFail = (id: unknown) => workspaces.get(String(id)) ?? (() => { throw fail(404, `no workspace ${JSON.stringify(String(id).slice(0, 60))}`); })();
@@ -2845,6 +2902,7 @@ export async function archiveWorkspace(id: string, commit = false) {
     await mkdirP(ARCHIVE, { recursive: true });
     await writeFileP(join(w.dir, 'meta.json'), JSON.stringify({ ...w.meta, archivedAt: new Date().toISOString() }, null, 2));
     await renameP(w.dir, join(ARCHIVE, id));
+    dropWorkspacePromotes(DATA, id); // its pending staged global promotes wait for a list that no longer shows them
     workspaces.delete(id);
     saveRegistry();
     w.bus.emit('event', { type: 'archived', at: Date.now() }); // live streams only, never logged (the folder has moved): the Telegram bridge removes the topic at once
@@ -2924,6 +2982,7 @@ export function deleteArchived(id: string, confirmName: string) {
   if (archiving.has(id)) throw new ArchiveInProgress(id); // its notes move is still pending
   const info = archivedInfo(id);
   if (confirmName !== info.name) throw new Error('the name does not match, nothing deleted');
+  dropWorkspacePromotes(DATA, id); // staged before the archive (or by an older build): no list will show them again
   rmSync(join(ARCHIVE, id), { recursive: true });
 }
 

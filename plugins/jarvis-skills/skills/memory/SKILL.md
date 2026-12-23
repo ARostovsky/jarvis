@@ -15,6 +15,8 @@ The index line format is `- [<name>](<file>) - <one-line hook>`. Promoting the s
 
 Pick the tier by scope: the global tier holds only rules that outlive projects; a rule only one repo needs goes to the project tier; a workspace-local fact goes to the workspace tier.
 
+A promote into the global tier only stages the file: the user approves it in the UI, and you are told when they decide. After a rejection, do not propose the same file unchanged.
+
 ## Close a task memory folder
 
 A finished task folder is closed with `memory_task_remove`, after what should survive was promoted. Stop the task's agents first: removal stays allowed while they are live, but the tool warns by agent id about every live (running or waiting) holder of the slug, and a live agent may recreate the folder on its next memory write. The tool lists the files it deleted; read the list before you confirm everything you needed was promoted.

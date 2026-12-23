@@ -1,12 +1,16 @@
 // Tiered memory foundation: the flag defaults on, task slugs normalize, dir resolution follows task > repo > workspace,
 // deny rules cover every foreign tree, promote copies and indexes idempotently (the index lock waits out a live holder
-// and takes over a stale one) and refuses secrets, taskRemove removes exactly its own dir, the live-holder warning
-// names only the agents that can still write. No SDK dependency, no API.
+// and takes over a stale one) and refuses secrets, a global promote stages for the user's approval instead of writing
+// the tier (a validation refusal drops the staged copy, a lock or IO failure of the write keeps it for a retry, archive
+// or delete of a workspace drops its staged promotes), taskRemove removes exactly its own dir, the live-holder warning
+// names only the agents that can still write.
+// No SDK dependency, no API.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-memory-test-'));
@@ -16,6 +20,7 @@ const {
   memoryOn, normalizeTaskSlug, projectKeyOf, globalMemoryDir, projectMemoryDir, workspaceMemoryDir, taskMemoryDir,
   memoryDirOf, memorySettings, probeMemorySettings, foreignMemoryDirs, memoryDenyRules, foreignMemoryWrite,
   GLOBAL_MEMORY_CAP, globalMemorySection, promoteMemory, taskRemove, liveTaskWarning,
+  stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, pendingGlobalPromotes, dropWorkspacePromotes, stagedPromoteContent, PROMOTE_NAME_RE,
 } = await import('../../src/agents/agents-memory.ts');
 
 const setMem = (v?: string) => { if (v === undefined) delete process.env.JARVIS_MEMORY; else process.env.JARVIS_MEMORY = v; };
@@ -101,6 +106,7 @@ test('foreignMemoryDirs: every existing foreign tree listed, own excluded, globa
   assert.ok(!dirs.includes(own), 'own dir is not foreign');
   for (const d of [
     globalMemoryDir(),
+    join(data, 'memory-promote-staging'),
     join(data, 'workspaces', 'w1', 'memory'),
     join(data, 'workspaces', 'w1', 'memory-tasks', 'b'),
     join(data, 'workspaces', 'w2', 'memory'),
@@ -118,6 +124,7 @@ test('foreignMemoryWrite: only foreign memory trees answer true', () => {
   assert.equal(t(join(own, 'MEMORY.md')), false, 'inside own');
   assert.equal(t(join(own, 'sub', 'deep.md')), false, 'a deeper file inside own');
   assert.equal(t(join(globalMemoryDir(), 'MEMORY.md')), true, 'inside the global dir');
+  assert.equal(t(join(data, 'memory-promote-staging', 'note-0011223344556677', 'meta.json')), true, 'inside the promote staging store');
   assert.equal(t(join(data, 'memory', 'projects', 'p1-12345678', 'MEMORY.md')), true, 'inside a project dir');
   assert.equal(t(join(data, 'workspaces', 'w2', 'memory', 'MEMORY.md')), true, 'inside another workspace memory');
   assert.equal(t(join(data, 'workspaces', 'w1', 'memory-tasks', 'sibling', 'MEMORY.md')), true, 'a sibling task dir is foreign');
@@ -189,6 +196,188 @@ test('promoteMemory: copies byte for byte, indexes idempotently, refuses bad inp
   assert.throws(() => promoteMemory(src, 'project', {}, tiers), /no project/);
   assert.throws(() => promoteMemory(src, 'project', {}, { ...tiers, project: undefined }), /no project/);
   assert.deepEqual(readdirSync(tiers.workspace).filter((f) => f.startsWith('.tmp-')), [], 'no temp files are left behind');
+});
+
+// ---- global promote staging: the approval gate ----
+
+const statusThrow = (status: number, re: RegExp) => (e: Error) => { assert.equal((e as any).status, status); assert.ok(re.test(e.message), e.message); return true; };
+
+test('stageGlobalPromote: stages a copy, never touches the global tier, re-stages idempotently', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-'));
+  const global = mkdtempSync(join(tmp, 'global-tier-'));
+  const src = mkfile(join(tmp, 'stage-note.md'), 'a durable rule\n');
+  const r = stageGlobalPromote(src, { summary: 'the hook' }, 'ws-stage', { staging });
+  assert.equal(r.name, 'stage-note.md');
+  assert.equal(r.id, `stage-note.md-${r.hash.slice(0, 16)}`);
+  const folder = join(staging, r.id);
+  assert.equal(readFileSync(join(folder, 'stage-note.md'), 'utf8'), 'a durable rule\n', 'the staged copy is byte for byte');
+  const meta = JSON.parse(readFileSync(join(folder, 'meta.json'), 'utf8'));
+  assert.equal(meta.name, 'stage-note.md');
+  assert.equal(meta.summary, 'the hook');
+  assert.equal(meta.from, 'ws-stage');
+  assert.equal(meta.sha256, r.hash);
+  assert.deepEqual(readdirSync(global), [], 'the global tier stays empty');
+  assert.ok(existsSync(src), 'the source stays');
+  stageGlobalPromote(src, { summary: 'the hook' }, 'ws-stage', { staging });
+  assert.deepEqual(readdirSync(staging), [r.id], 'a re-stage overwrites, still one folder');
+});
+
+test('stageGlobalPromote: refuses with the promote messages and stages nothing', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-refuse-'));
+  assert.throws(() => stageGlobalPromote(mkfile(join(tmp, 'big-stage.md'), 'x'.repeat(32 * 1024 + 1)), {}, 'w', { staging }), /32/);
+  assert.throws(() => stageGlobalPromote(mkfile(join(tmp, 'note-stage.txt'), 'text'), {}, 'w', { staging }), /markdown/);
+  assert.throws(() => stageGlobalPromote(join(tmp, 'no-such-stage.md'), {}, 'w', { staging }), /does not exist/);
+  assert.throws(() => stageGlobalPromote(mkfile(join(tmp, 'MEMORY.md'), 'index\n'), {}, 'w', { staging }), /index name/);
+  assert.throws(() => stageGlobalPromote(mkfile(join(tmp, 'ok-stage.md'), 'fine\n'), { name: 'Bad_Name.md' }, 'w', { staging }), /name/);
+  assert.throws(() => stageGlobalPromote(mkfile(join(tmp, 'key-stage.md'), '-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n'), {}, 'w', { staging }), /private key/);
+  assert.throws(() => stageGlobalPromote('relative.md', {}, 'w', { staging }), /absolute/);
+  assert.deepEqual(readdirSync(staging), [], 'nothing was staged');
+});
+
+test('approveGlobalPromote: writes the global tier with its index, removes staging', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-ok-'));
+  const global = mkdtempSync(join(tmp, 'global-ok-'));
+  const src = mkfile(join(tmp, 'approve-note.md'), 'rule text\n');
+  const { name, hash } = stageGlobalPromote(src, { summary: 'the hook' }, 'ws-approve', { staging });
+  assert.deepEqual(approveGlobalPromote(name, hash, { staging, global }), { target: 'global', name });
+  assert.equal(readFileSync(join(global, 'approve-note.md'), 'utf8'), 'rule text\n');
+  assert.ok(readFileSync(join(global, 'MEMORY.md'), 'utf8').includes('- [approve-note](approve-note.md) - the hook'), 'the index carries the line');
+  assert.deepEqual(readdirSync(staging), [], 'staging is empty');
+});
+
+test('approveGlobalPromote: a tampered copy is stale, staging kept, global untouched', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-tamper-'));
+  const global = mkdtempSync(join(tmp, 'global-tamper-'));
+  const src = mkfile(join(tmp, 'tamper-note.md'), 'original\n');
+  const { name, hash } = stageGlobalPromote(src, {}, 'w', { staging });
+  writeFileSync(join(staging, `tamper-note.md-${hash.slice(0, 16)}`, 'tamper-note.md'), 'tampered\n');
+  assert.throws(() => approveGlobalPromote(name, hash, { staging, global }), statusThrow(409, /stale/));
+  assert.ok(existsSync(join(staging, `tamper-note.md-${hash.slice(0, 16)}`)), 'staging is kept');
+  assert.deepEqual(readdirSync(global), [], 'the global tier stays empty');
+  assert.throws(() => approveGlobalPromote(name, 'f'.repeat(64), { staging, global }), statusThrow(409, /stale/), 'an unknown hash is stale too');
+  assert.throws(() => approveGlobalPromote('Bad_Name.md', hash, { staging, global }), statusThrow(400, /bad name or hash/));
+});
+
+test('approveGlobalPromote: re-validates the staged copy and drops it on refusal', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-smuggle-'));
+  const global = mkdtempSync(join(tmp, 'global-smuggle-'));
+  const name = 'smuggled.md';
+  const content = '-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n';
+  const hash = createHash('sha256').update(content).digest('hex');
+  const folder = join(staging, `smuggled.md-${hash.slice(0, 16)}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, name), content);
+  writeFileSync(join(folder, 'meta.json'), JSON.stringify({ name, from: 'ws-x', stagedAt: 1, sha256: hash }));
+  assert.throws(() => approveGlobalPromote(name, hash, { staging, global }), /private key/, 'the staged copy meets the same secret scan');
+  assert.ok(!existsSync(folder), 'the staging folder is dropped');
+  assert.deepEqual(readdirSync(global), [], 'the global tier stays empty');
+});
+
+test('rejectGlobalPromote: removes the staging folder only', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-reject-'));
+  const global = mkdtempSync(join(tmp, 'global-reject-'));
+  const src = mkfile(join(tmp, 'reject-note.md'), 'not for everyone\n');
+  const { name, hash } = stageGlobalPromote(src, {}, 'w', { staging });
+  rejectGlobalPromote(name, hash, { staging });
+  assert.deepEqual(readdirSync(staging), [], 'the staged copy is gone');
+  assert.deepEqual(readdirSync(global), [], 'the global tier stays empty');
+  assert.ok(existsSync(src), 'the source stays');
+  assert.throws(() => rejectGlobalPromote(name, hash, { staging }), statusThrow(409, /stale/), 'rejecting twice is stale');
+});
+
+test('approveGlobalPromote: an index-lock failure keeps the staged copy, a retry works', async () => {
+  const staging = mkdtempSync(join(tmp, 'staging-lockwait-'));
+  const global = mkdtempSync(join(tmp, 'global-lockwait-'));
+  const src = mkfile(join(tmp, 'lockwait-note.md'), 'locked out once\n');
+  const { name, hash } = stageGlobalPromote(src, {}, 'w', { staging });
+  const folder = join(staging, `lockwait-note.md-${hash.slice(0, 16)}`);
+  const lock = `${join(global, 'MEMORY.md')}.lock`;
+  // A child process holds the global index lock and keeps it fresh, so it is never stale and the promote times out on it.
+  const child = spawn(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(lock)}, ''); setInterval(() => { try { require('fs').utimesSync(${JSON.stringify(lock)}, new Date(), new Date()) } catch {} }, 500);`]);
+  try {
+    await new Promise<void>((r, rej) => {
+      const t0 = Date.now();
+      const t = setInterval(() => {
+        if (existsSync(lock)) (clearInterval(t), r());
+        else if (Date.now() - t0 > 5000) (clearInterval(t), rej(new Error('the child never took the lock')));
+      }, 10);
+    });
+    assert.throws(() => approveGlobalPromote(name, hash, { staging, global }), /never cleared/, 'the live lock refuses the approve');
+    assert.ok(existsSync(join(folder, name)), 'the staged copy stays for a retry');
+    assert.ok(!existsSync(join(global, 'MEMORY.md')), 'the index, the part the lock guards, was not written');
+  } finally {
+    child.kill();
+    await new Promise<number>((r) => child.once('exit', r));
+    try { unlinkSync(lock); } catch { /* already gone */ }
+  }
+  approveGlobalPromote(name, hash, { staging, global });
+  assert.equal(readFileSync(join(global, name), 'utf8'), 'locked out once\n');
+  assert.ok(!existsSync(folder), 'the retry consumed the staged copy');
+});
+
+test('dropWorkspacePromotes: removes the staged promotes of one workspace only', () => {
+  const dataHome = mkdtempSync(join(tmp, 'dropdata-'));
+  const staging = join(dataHome, 'memory-promote-staging');
+  const a = stageGlobalPromote(mkfile(join(tmp, 'drop-a.md'), 'a\n'), {}, 'ws-a', { staging });
+  const b = stageGlobalPromote(mkfile(join(tmp, 'drop-b.md'), 'b\n'), {}, 'ws-b', { staging });
+  dropWorkspacePromotes(dataHome, 'ws-a');
+  assert.ok(!existsSync(join(staging, a.id)), 'the staged promote of ws-a is gone');
+  assert.ok(existsSync(join(staging, b.id)), 'a promote staged from ws-b stays');
+  assert.doesNotThrow(() => dropWorkspacePromotes(dataHome, 'ws-no-such'), 'a workspace with nothing staged is fine');
+  dropWorkspacePromotes(dataHome, 'ws-b');
+  assert.deepEqual(readdirSync(staging), [], 'the second drop clears the rest');
+});
+
+test('pendingGlobalPromotes: lists the staged entries, empty after the decision', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-list-'));
+  assert.deepEqual(pendingGlobalPromotes({ staging }), [], 'a missing staging dir means none');
+  const a = stageGlobalPromote(mkfile(join(tmp, 'list-a.md'), 'a\n'), { summary: 'hook a' }, 'ws-a', { staging });
+  stageGlobalPromote(mkfile(join(tmp, 'list-b.md'), 'b\n'), {}, 'ws-b', { staging });
+  const pending = pendingGlobalPromotes({ staging });
+  assert.equal(pending.length, 2, 'both staged files are listed');
+  assert.deepEqual(pending.map((p) => p.name).sort(), ['list-a.md', 'list-b.md']);
+  const first = pending.find((p) => p.name === 'list-a.md')!;
+  assert.equal(first.hash, a.hash);
+  assert.equal(first.summary, 'hook a');
+  assert.equal(first.from, 'ws-a');
+  assert.equal(typeof first.stagedAt, 'number');
+  rejectGlobalPromote(a.name, a.hash, { staging });
+  assert.deepEqual(pendingGlobalPromotes({ staging }).map((p) => p.name), ['list-b.md'], 'the rejected one is gone');
+});
+
+test('stagedPromoteContent: the text for the card, 400 bad name, 409 stale', () => {
+  const staging = mkdtempSync(join(tmp, 'staging-content-'));
+  const src = mkfile(join(tmp, 'content-note.md'), 'line one\nline two\n');
+  const { name, hash } = stageGlobalPromote(src, { summary: 'the hook' }, 'ws-c', { staging });
+  const out = stagedPromoteContent(name, hash, { staging });
+  assert.equal(out.text, 'line one\nline two\n');
+  assert.equal(out.summary, 'the hook');
+  assert.equal(out.from, 'ws-c');
+  assert.equal(out.name, name);
+  assert.ok(!out.truncated, 'a small file is whole');
+  assert.throws(() => stagedPromoteContent('Bad_Name.md', hash, { staging }), statusThrow(400, /bad name or hash/));
+  assert.throws(() => stagedPromoteContent(name, '0'.repeat(64), { staging }), statusThrow(409, /stale/));
+  assert.throws(() => stagedPromoteContent(name, 'nothex', { staging }), statusThrow(400, /bad name or hash/));
+  const long = mkfile(join(tmp, 'long-note.md'), `${'line\n'.repeat(500)}`);
+  const big = stageGlobalPromote(long, {}, 'w', { staging });
+  const capped = stagedPromoteContent(big.name, big.hash, { staging });
+  assert.equal(capped.truncated, true, 'over 400 lines is truncated');
+  assert.equal(capped.totalLines, 501);
+  assert.equal(capped.text.split('\n').length, 400);
+});
+
+test('globalMemoryDir: JARVIS_GLOBAL_MEMORY_DIR points the global tier elsewhere', () => {
+  const env = join(tmp, 'env-global');
+  process.env.JARVIS_GLOBAL_MEMORY_DIR = env;
+  assert.equal(globalMemoryDir(), env);
+  delete process.env.JARVIS_GLOBAL_MEMORY_DIR;
+  assert.equal(globalMemoryDir(), join(homedir(), '.claude', 'jarvis-memory', 'global'));
+});
+
+test('PROMOTE_NAME_RE: the exported promote name shape', () => {
+  assert.ok(PROMOTE_NAME_RE.test('a-name.md'));
+  assert.ok(!PROMOTE_NAME_RE.test('Bad_Name.md'));
+  assert.ok(!PROMOTE_NAME_RE.test('MEMORY.md'));
 });
 
 test('taskRemove: removes exactly its own dir and reports the files it held', () => {

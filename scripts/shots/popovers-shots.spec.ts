@@ -108,7 +108,7 @@ test('popovers-menu-gear-1: the settings menu with its disabled first item and h
   await page.locator('#gear').click();
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  await expect(menu.getByRole('menuitem')).toHaveCount(5);
+  await expect(menu.getByRole('menuitem')).toHaveCount(5); // the Memory entry is gone
   await expect(menu.getByRole('menuitem').first()).toHaveAttribute('aria-disabled', 'true');
   await expect(menu.locator('button .sub')).toHaveText(['No archived workspaces']);
   expect(await audit(menu, MENU)).toEqual([]);

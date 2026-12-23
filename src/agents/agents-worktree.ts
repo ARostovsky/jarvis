@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, promises as fsP, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { lstat as lstatP, rm as rmP, unlink as unlinkP } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -38,26 +38,27 @@ export const hasBranchA = async (repo: string, branch: string) => {
 export const branchOf = (a: Agent) => a.branch ?? `jarvis/${basename(a.cwd)}`;
 export const mainBranch = (repo: string) => ['main', 'master'].find((b) => hasBranch(repo, b));
 export const mainBranchA = async (repo: string) => { for (const b of ['main', 'master']) if (await hasBranchA(repo, b)) return b; };
-// Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
+// Removes a worktree when that loses nothing, else returns why it stayed: no uncommitted or ignored files, except an untracked seeded folder (symlink: unlinked; real dir: deleted). Never --force. Throws when git refuses.
 type Wd = Pick<Agent, 'cwd' | 'repo'>;
 function removeCleanWorktree(a: Wd): string | undefined {
   const at = wtGit(a);
-  const nm = join(a.cwd, 'node_modules');
-  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
-  const dirty = wtChanges(a, at).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
-  const ignored = wtIgnored(a).filter((p) => !isNm(p));
+  const isSeed = (p: string) => SEED_DIRS.includes(p.replace(/\/$/, ''));
+  const dirty = wtChanges(a, at).split('\n').filter((l) => l && !(l.startsWith('?? ') && isSeed(l.slice(3))));
+  const ignored = wtIgnored(a).filter((p) => !isSeed(p));
   if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
-  // An untracked node_modules (a symlink or an npm ci dir) is the only thing it may hold besides the checkout, and blocks git worktree remove.
-  if (!git(a.cwd, ...at, 'ls-files', '--', 'node_modules').trim()) {
-    const st = lstatSync(nm, { throwIfNoEntry: false });
-    if (st?.isSymbolicLink()) unlinkSync(nm); // the link only, never its target
-    else if (st) rmSync(nm, { recursive: true });
+  // An untracked seeded folder (a symlink or an install's dir) is the only thing it may hold besides the checkout, and blocks git worktree remove. SEED_DIRS, not a hardcoded name, so a list extension cannot silently break the cleanup.
+  for (const name of SEED_DIRS) {
+    if (git(a.cwd, ...at, 'ls-files', '--', name).trim()) continue; // a tracked one is left to git
+    const p = join(a.cwd, name);
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) unlinkSync(p); // the link only, never its target
+    else if (st) rmSync(p, { recursive: true });
   }
   git(a.repo!, 'worktree', 'remove', a.cwd);
 }
 // Removes an agent's worktree and jarvis/<id> branch when that loses nothing, else returns why it was kept (undefined: removed or nothing to do).
 // Safe: every commit of the branch is on main (ancestor, or a rebase-merge that git cherry shows as all '-'; an agent that changed nothing is an ancestor too),
-// and the worktree has no uncommitted or ignored files, except an untracked node_modules (symlink: unlinked; real dir: deleted). Never --force, never -D unless cherry proved the commits are on main.
+// and the worktree has no uncommitted or ignored files, except an untracked seeded folder (symlink: unlinked; real dir: deleted). Never --force, never -D unless cherry proved the commits are on main.
 export function cleanupWorktree(a: Agent): string | undefined {
   if (!a.repo || a.id === ARBITER || a.sharedWorkdir) return; // a pipeline item's worktree outlives its step agents: only the pipeline frees it, when the item ends
   const branch = branchOf(a);
@@ -90,15 +91,17 @@ export function cleanupWorktree(a: Agent): string | undefined {
 // Async twins of removeCleanWorktree and cleanupWorktree for archiving; keep them in step with the sync versions.
 async function removeCleanWorktreeA(a: Wd): Promise<string | undefined> {
   const at = await wtGitA(a);
-  const nm = join(a.cwd, 'node_modules');
-  const isNm = (p: string) => p.replace(/\/$/, '') === 'node_modules';
-  const dirty = (await wtChangesA(a, at)).split('\n').filter((l) => l && !(l.startsWith('?? ') && isNm(l.slice(3))));
-  const ignored = (await wtIgnoredA(a)).filter((p) => !isNm(p));
+  const isSeed = (p: string) => SEED_DIRS.includes(p.replace(/\/$/, ''));
+  const dirty = (await wtChangesA(a, at)).split('\n').filter((l) => l && !(l.startsWith('?? ') && isSeed(l.slice(3))));
+  const ignored = (await wtIgnoredA(a)).filter((p) => !isSeed(p));
   if (dirty.length || ignored.length) return `${a.cwd} kept: it has uncommitted or ignored files`;
-  if (!(await gitA(a.cwd, ...at, 'ls-files', '--', 'node_modules')).trim()) {
-    const st = await lstatP(nm).catch(() => undefined);
-    if (st?.isSymbolicLink()) await unlinkP(nm); // the link only, never its target
-    else if (st) await rmP(nm, { recursive: true });
+  // An untracked seeded folder (a symlink or an install's dir) is the only thing it may hold besides the checkout, and blocks git worktree remove. SEED_DIRS, not a hardcoded name, so a list extension cannot silently break the cleanup.
+  for (const name of SEED_DIRS) {
+    if ((await gitA(a.cwd, ...at, 'ls-files', '--', name)).trim()) continue; // a tracked one is left to git
+    const p = join(a.cwd, name);
+    const st = await lstatP(p).catch(() => undefined);
+    if (st?.isSymbolicLink()) await unlinkP(p); // the link only, never its target
+    else if (st) await rmP(p, { recursive: true });
   }
   await gitA(a.repo!, 'worktree', 'remove', a.cwd);
 }
@@ -191,6 +194,68 @@ export async function workCommitA(a: Agent): Promise<string> {
   }
 }
 
+// The repo-local dependency folders seeded into a fresh worktree, in the order they are tried: present in the
+// checkout, expensive to rebuild. A folder may join the list only when it is path-independent (no embedded absolute
+// paths: npm's .bin links are relative, while a venv's console-script shebangs and activate scripts point back at the
+// python of the checkout they were made in, so pip from a seeded copy writes the checkout's site-packages) and not
+// rewritten in place under normal use (target and .gradle share lock inodes and rewrite caches): node_modules
+// qualifies, .venv, venv, target and .gradle do not. Extending the seeding is adding a name that passes that rule
+// here, nothing else.
+export const SEED_DIRS = ['node_modules'];
+
+// Seeds a fresh worktree's SEED_DIRS folders from the checkout of the repo it was made from: every file hardlinked
+// (the same inode, no data copied), dirs fresh, symlinks recreated as they are (a relative target stays inside the
+// seeded tree), so each worktree gets its own private folders, never a symlink, and the usual
+// "[ -d <folder> ] || <install>" gate (npm ci, uv sync, cargo) skips the install.
+// Hardlinks share inodes: replacing or deleting a seeded file (rm, mv, sed -i, a package manager's reinstall) is
+// confined to one worktree, but an in-place rewrite (patch-package, a plain > redirect, a write that does not unlink
+// first) writes the shared inode, which is also the checkout's copy and every other seeded worktree's.
+// A hardlink failure (cross-device, FS without hardlinks) falls back to a plain copy (symlinks verbatim: a relative
+// target stays inside the seeded tree, an absolute one keeps pointing where it did); a copy failure too removes the
+// partial seed, so the gate still runs the install on a clean tree. An ENOENT mid-walk means the checkout is being
+// rebuilt right now: the partial seed is removed the same way, so the gate re-runs the install instead of trusting a
+// half-copied folder.
+// Never throws and never slows the spawn beyond the metadata walk: one log line per folder. lstat, not existsSync,
+// for the worktree side: a folder already there, however broken or symlinked, is never seeded over.
+// The fs calls go through the fs.promises object, not bare import bindings, so a test can mock link or cp.
+export async function seedDirsA(repo: string, dir: string): Promise<void> {
+  for (const name of SEED_DIRS) await seedDirA(join(repo, name), join(dir, name));
+}
+async function seedDirA(from: string, to: string): Promise<void> {
+  const there = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
+  if (!existsSync(from) || there(to)) return;
+  const enoent = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
+  const why = (e: unknown) => (e as Error).message.trim().split('\n')[0];
+  const drop = () => fsP.rm(to, { recursive: true, force: true }).catch(() => {}); // a partial seed would pass the -d gate with broken deps
+  try {
+    await hardlinkTreeA(from, to);
+    console.log(`seed: ${to} (hardlinks of ${from})`);
+  } catch (e) {
+    if (enoent(e)) {
+      console.log(`seed: ${from} changed during seeding; the partial ${to} was removed, the gate will run install`);
+      await drop();
+      return;
+    }
+    console.log(`seed: hardlink of ${from} failed (${why(e)}), copying`);
+    try {
+      await fsP.cp(from, to, { recursive: true, verbatimSymlinks: true, force: false }); // force:false: a partial hardlink pass left identical files behind
+      console.log(`seed: ${to} (copy of ${from})`);
+    } catch (e2) {
+      console.log(enoent(e2) ? `seed: ${from} changed during seeding; the partial ${to} was removed, the gate will run install` : `seed of ${to} failed (${why(e2)}): the gate will run install`);
+      await drop();
+    }
+  }
+}
+async function hardlinkTreeA(from: string, to: string): Promise<void> {
+  await fsP.mkdir(to, { recursive: true });
+  for (const ent of await fsP.readdir(from, { withFileTypes: true })) {
+    const f = join(from, ent.name), t = join(to, ent.name);
+    if (ent.isDirectory()) await hardlinkTreeA(f, t);
+    else if (ent.isSymbolicLink()) await fsP.symlink(await fsP.readlink(f), t);
+    else await fsP.link(f, t); // hardlinks a fifo too; a dirent type the FS cannot report falls through and a link of a dir raises, which the copy fallback covers
+  }
+}
+
 // owner: the repo to record instead of repo, when repo is another agent's worktree.
 // ws: the workspace id of a logist (the only caller that passes it): its folder and branch end in a hash of the
 // workspace id, as itemDir's do, so two workspaces with the same logist id and the same git project never share a
@@ -203,6 +268,7 @@ export async function makeWorkdirA(id: string, repo?: string, from?: string, own
   // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
   if (repo && existsSync(join(repo, '.git'))) {
     await gitA(repo, 'worktree', 'add', '-b', `jarvis/${name}`, dir, ...(from ? [from] : []));
+    await seedDirsA(resolve(repo), dir);
     return { cwd: dir, repo: owner ?? resolve(repo), base: (await gitA(dir, 'rev-parse', 'HEAD')).trim() };
   }
   // shortcut: non-git repo is used in place (no isolation), add copy/sandbox if this bites
@@ -235,6 +301,7 @@ export async function itemWorkdirA(repo: string, ws: string, pid: string, branch
   if (at !== undefined) await gitA(repo, 'worktree', 'remove', cwd); // registered for this branch, but the folder is gone: drop only this registration
   if (await hasBranchA(repo, branch)) await gitA(repo, 'worktree', 'add', cwd, branch); // the branch outlived its worktree (item ended, archive)
   else await gitA(repo, 'worktree', 'add', '-b', branch, cwd, integrationBranch(pid));
+  await seedDirsA(resolve(repo), cwd); // only the fresh-add paths reach here: a found worktree keeps whatever it has
   return { cwd, repo, branch };
 }
 // The end of an item: its worktree is removed when it has nothing uncommitted or ignored, the branch always stays. Returns why the worktree stayed, or undefined.

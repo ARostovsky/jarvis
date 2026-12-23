@@ -22,7 +22,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -145,6 +145,8 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/runner-sources/reject': (b) => rejectRunnerSource(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/metric-collectors/approve': (b) => approveMetricCollector(String(b.name), String(b.hash)),
   '/api/metric-collectors/reject': (b) => rejectMetricCollector(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
+  '/api/memory-promotes/approve': (b) => approveMemoryPromote(String(b.name), String(b.hash)),
+  '/api/memory-promotes/reject': (b) => rejectMemoryPromote(String(b.name), String(b.hash), b.reason ? String(b.reason) : undefined),
   '/api/runners/cancel': (b) => cancelRunner(b.ws, b.source, b.runnerId),
   '/api/panels/action': ({ ws: id, panelId, action, ...args }) => {
     const p = String(panelId);
@@ -233,6 +235,11 @@ const server = createServer(async (req, res) => {
   } else if (req.method === 'GET' && (url.pathname === '/api/runner-sources' || url.pathname === '/api/runner-sources/files' || url.pathname === '/api/runner-sources/details')) {
     try {
       const out = url.pathname === '/api/runner-sources' ? listRunnerSources() : url.pathname === '/api/runner-sources/details' ? getRunnerSourceDetails(url.searchParams.get('name') ?? '') : listRunnerSourceFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+    } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && (url.pathname === '/api/memory-promotes' || url.pathname === '/api/memory-promotes/files')) {
+    try {
+      const out = url.pathname === '/api/memory-promotes' ? listMemoryPromotes() : listMemoryPromoteFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && (url.pathname === '/api/runner-sources/runs' || url.pathname === '/api/runner-sources/runs/log')) {

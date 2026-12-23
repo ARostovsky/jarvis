@@ -20,7 +20,7 @@ export type SquadArbiter = { connection?: string; model: string; effort?: Effort
 export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 // The squad reset block is timing ONLY: the soft and hard bounds live on the connection model entry (plan 3.3).
 export type SquadReset = { saveTimeoutMs?: number };
-export type Squad = { id: string; name: string; costCeilingUsd?: number; leadMaxEffort?: Efforts; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
+export type Squad = { id: string; name: string; costCeilingUsd?: number; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
 export type McpServer = { command: string; args?: string[] };
 export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; agentIdleTtlMinutes?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
 // The catalog is store-level (shared by every squad), but it travels in the squad create/update body:
@@ -66,7 +66,7 @@ const squadOf = (q: any): Squad => {
   const logists = (Array.isArray(q.logists) ? q.logists : []).filter(isObj).map(logistOf);
   return {
     id: q.id, name: str(q.name) || q.id,
-    ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}), ...(one(q.leadMaxEffort, EFFORTS) ? { leadMaxEffort: one(q.leadMaxEffort, EFFORTS) } : {}),
+    ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}),
     ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}),
     roles: (Array.isArray(q.roles) ? q.roles : []).filter(isObj).map(roleOf), ...(logists.length ? { logists } : {}),
   };
@@ -133,7 +133,6 @@ const squadFields = (q: SquadInput) => {
   return {
     name: str(q.name), roles: Array.isArray(q.roles) ? q.roles.filter(isObj).map(roleOf) : [],
     ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}),
-    ...(one(q.leadMaxEffort, EFFORTS) ? { leadMaxEffort: one(q.leadMaxEffort, EFFORTS) } : {}),
     ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}), ...(logists ? { logists } : {}),
   };
 };
@@ -158,7 +157,7 @@ export function updateSquad(id: string, q: SquadInput): Squad {
   const fields = squadFields(q);
   if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
   // The dialog sends the whole squad body: an optional field left out is cleared, not kept.
-  for (const k of ['costCeilingUsd', 'leadMaxEffort', 'arbiter', 'limits', 'reset', 'logists'] as const) if (!(k in fields)) delete sq[k];
+  for (const k of ['costCeilingUsd', 'arbiter', 'limits', 'reset', 'logists'] as const) if (!(k in fields)) delete sq[k];
   Object.assign(sq, fields);
   // The catalog is store-level and shared, so a body without it leaves the catalog alone (unlike the
   // squad's own optional fields); an empty object clears it, and the checked write below refuses a

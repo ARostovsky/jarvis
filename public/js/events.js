@@ -1,6 +1,7 @@
 import { showAsk } from './ask.js';
 import { autoFold, override, saveOverride } from './fold.js';
 import { layout } from './graph.js';
+import { showMemoryProposal } from './memory-promotes.js';
 import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
 import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
 import { appendLog, logEvent, showLog, toolDone } from './log.js';
@@ -121,6 +122,8 @@ Object.assign(handlers, {
   runner_source_decided: (e) => { document.querySelector(`[data-runner-source="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); runnerSrcSoon(); },
   metric_collector_proposed: (e) => { showCollProposal(e); metricCollectorsSoon(); },
   metric_collector_decided: (e) => { document.querySelector(`[data-metric-collector="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); metricCollectorsSoon(); },
+  memory_promote_proposed: (e) => { showMemoryProposal(e); },
+  memory_promote_decided: (e) => { document.querySelector(`[data-memory-promote="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); },
 });
 const ready = handlers.ready;
 handlers.ready = () => { ready(); schedulePanels(); };

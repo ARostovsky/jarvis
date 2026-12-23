@@ -119,7 +119,6 @@ Squad fields:
 
 - `id`, `name`
 - `costCeilingUsd`: see [Cost](#cost)
-- `leadMaxEffort`: the highest effort a lead may give its sub-agents, default medium
 - `arbiter`: `{connection?, model, effort}`; absent = the Anthropic login with the default model (sonnet) at medium effort
 - `limits`: `{maxTurns, maxBudgetUsd}`, defaults 1000 and 50, see [HARNESS.md](HARNESS.md#session-limits)
 - `reset`: `{saveTimeoutMs}` only, default 120000; the reset bounds themselves live on the model entry
@@ -148,7 +147,7 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `description` tells the arbiter what the role is for; it is shown in the spawn tool.
 - `connection` + `model`: which connection and which model id the role runs on. Left out: the built-in Anthropic login. `model` must be one of that connection's model ids, or, under the login, one of the login catalog's ids (validated at load and save).
 - `effort`: low, medium or high, sent through the connection's effort map.
-- `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It drives the lead clamp rank (searcher 0, coder 1, vision 1, planner 2, reviewer 3; a lead can spawn only roles at or below its own base rank, a role without a base is not clamped) and appends a one-line hint to the spawned agent's system prompt.
+- `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
 
 The canonical six (searcher, coder, reviewer, vision, planner, advisor) are the template, not a limit; add any number of your own.
