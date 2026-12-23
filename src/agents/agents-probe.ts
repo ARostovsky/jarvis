@@ -4,12 +4,13 @@ import { connectionKey, resolveConnection, withConnection, loginCatalog, loginEf
 import { resolveSquad } from './squads.ts';
 import { effortFor } from './agents-roles.ts';
 import { query, SETTINGS, claudeBinary } from './agents-types.ts';
+import { probeMemorySettings } from './agents-memory.ts';
 
 // The registry title of every probe below: no workspace or agent exists at these call sites, so the scope part is
 // 'server' and the name says which probe it is. crossSessionInbound 'refuse' closes them to harness peers, like
 // every other jarvis session.
 const probeTitle = (name: string) => `jarvis server/probe ${name}`;
-const PROBE_SETTINGS = { ...SETTINGS, crossSessionInbound: 'refuse' as const };
+const PROBE_SETTINGS = { ...SETTINGS, crossSessionInbound: 'refuse' as const, ...probeMemorySettings() }; // probes never keep memory
 
 // One cheap turn for a caller that treats the answer as untrusted text: no tools, no session, no settings files, 30 s at most.
 // With a workspace's squadId the squad of that workspace answers through its searcher role (else its first role);

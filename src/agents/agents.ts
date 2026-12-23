@@ -60,7 +60,8 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
 import { WORKTREES, hasBranchA, branchOf, mainBranchA, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChangesA, wtIgnoredA, commitWorkA, workCommitA, makeWorkdirA, itemDir, itemWorkdirA, freeItemWorkdirA, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
@@ -544,7 +545,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // crossSessionInbound 'refuse': no foreign harness session may message a jarvis session; everything jarvis
     // delivers (user turns, tell_workspace, logist sends, board notes) rides this in-process stream, not the
     // harness cross-session bus, so refusing costs jarvis nothing.
-    const { env, settings } = withConnection(claudeEnv(), { ...SETTINGS, crossSessionInbound: 'refuse' as const }, resolved);
+    // Tiered memory rides in the SDK settings object: the agent's own auto-memory dir plus deny rules for every
+    // foreign memory tree. With JARVIS_MEMORY=0 none of these keys exist (today's behavior).
+    const mem = memorySettings(a, DATA, meta.id);
+    const { env, settings } = withConnection(claudeEnv(), { ...SETTINGS, crossSessionInbound: 'refuse' as const, ...(mem ?? {}), ...(mem && { permissions: { deny: memoryDenyRules(foreignMemoryDirs(DATA, mem.autoMemoryDirectory)) } }) }, resolved);
     const conn = { env, settings };
     // WebSearch rides the fixed tool set of the session: a resolved model entry without the capability runs
     // without it. The known seam: a live /config model switch calls q.setModel without rebuilding the session,
@@ -578,6 +582,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
         resume: a.sessionId,
         canUseTool: (toolName, input) =>
           new Promise((done) => {
+            // The settings deny rules are the belt; this guard is the suspenders, and it also catches memory dirs created after session start.
+            if (mem && (toolName === 'Write' || toolName === 'Edit' || toolName === 'NotebookEdit') && foreignMemoryWrite(String((input as { file_path?: unknown; notebook_path?: unknown }).file_path ?? (input as { notebook_path?: unknown }).notebook_path ?? ''), mem.autoMemoryDirectory, DATA)) {
+              done({ behavior: 'deny', message: 'That memory folder is not yours: it is writable only through memory_promote.' });
+              return;
+            }
             const reqId = `${a.id}#${++seq}`;
             setStatus(a, 'waiting');
             const event = { type: 'ask', reqId, agentId: a.id, tool: toolName, input };
@@ -1233,9 +1242,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // What a spawn uses. `role` names a squad role of this workspace (its model, effort and connection apply, and its
   // prompt, the full text with the base hint as the fallback, becomes the step prompt); model/effort/connectionId override it, and stepPrompt wins over
   // the role's own prompt text. Without a role the agent runs on the workspace's own connection choice, else the squad arbiter's connection and model.
-  async function spawnAgentCore(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
+  async function spawnAgentCore(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
     noArchive();
     const parent = agent(parentId);
+    // Task memory scope is inherit-only below the arbiter: only the arbiter's own spawn call may set it, a sub-agent always takes its parent's slug.
+    const memoryTask = parentId === ARBITER ? spec.memoryTask : parent.memoryTask;
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
     ceilingCheck();
     const { role, stepPrompt } = spawnRoleParts(squadOf(), spec); // the role rules live in agents-spawn.ts
@@ -1243,7 +1254,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-4)}${++seq}`;
     const model = spec.model ?? role?.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL;
     const a: Agent = { id, name, task, cwd: '', status: 'idle', lastText: '', costUsd: 0, parentId, model, effort: spec.effort ?? role?.effort, lead: !!spec.lead,
-      ...(role && { role: role.id, connectionId: role.connection ?? '' }), ...(spec.connectionId !== undefined && { connectionId: spec.connectionId }), ...(stepPrompt && { stepPrompt }) };
+      ...(role && { role: role.id, connectionId: role.connection ?? '' }), ...(spec.connectionId !== undefined && { connectionId: spec.connectionId }), ...(stepPrompt && { stepPrompt }), ...(memoryTask && { memoryTask: normalizeTaskSlug(memoryTask) }) };
     // Refused before any worktree or work commit is made (offCatalog above).
     offCatalog(connectionOf(a), model);
     // Arbiter's agents default to the workspace project; sub-agents to their parent's checkout so they see its work.
@@ -1264,7 +1275,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The chained facade: every spawn of this workspace runs as one task of the per-workspace chain, in call order, so
   // two spawns can never interleave. Call only from outside the chain (tool handlers, routes, the boot seed); the
   // pipeline deps hooks and systemNote call the raw core, which they already run inside.
-  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
+  function spawnAgent(name: string, task: string, repo?: string, parentId = ARBITER, spec: { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string } = {}, workdir?: ItemWorkdir): Promise<Agent> {
     return chained(() => spawnAgentCore(name, task, repo, parentId, spec, workdir));
   }
 
@@ -1810,6 +1821,20 @@ export function createWorkspace(meta: WorkspaceMeta) {
           action: z.enum(['add', 'remove', 'list']),
           words: z.array(z.string()).optional().describe('words or short phrases, for add and remove'),
         }, async ({ action, words }) => ok(voiceVocab(action, words))),
+      ] : []), ...(owner === ARBITER && memoryOn() ? [
+        tool('memory_promote', 'Copy a durable rule file up into a memory tier; the only write path into the global folder. Refuses oversize, non-markdown, missing files, the name MEMORY.md and secret-shaped content; the source file stays.', {
+          file: z.string().describe('absolute path of an existing .md file'),
+          to: z.enum(['global', 'project', 'workspace']).describe('target tier (project means this workspace\'s project tier)'),
+          name: z.string().optional().describe('target [a-z0-9-].md, default the file\'s own name'),
+          summary: z.string().optional().describe('one-line index hook'),
+        }, async ({ file, to, name, summary }) => ok(promoteMemory(file, to, { name, summary }, { global: globalMemoryDir(), project: meta.project ? projectMemoryDir(DATA, meta.project) : undefined, workspace: workspaceMemoryDir(DATA, meta.id) }))),
+        tool('memory_task_remove', 'Remove one task memory folder of this workspace by its slug; lists every file it deleted. The arbiter decides the order (promote what should survive first). Stop the task\'s agents first: removal stays allowed while they are live, the result warns by agent id about every live (running or waiting) holder of the slug, and a live agent may recreate the folder on its next auto-memory write.', {
+          task: z.string().describe('the task slug'),
+        }, async ({ task }) => {
+          const { removed } = taskRemove(DATA, meta.id, task);
+          const warning = liveTaskWarning([...agents.values()], normalizeTaskSlug(task));
+          return ok(warning === undefined ? { removed } : { removed, warning });
+        }),
       ] : []), ...(owner === ARBITER && jobsOn() ? jobsTools() : []), ...(owner === ARBITER && metricCollectorsOn() ? collectorTools() : []), ...(owner === ARBITER && pipelinesOn() ? pipelineTools() : []), ...(owner === ARBITER && meta.notes ? [
         tool('notes_message', 'Set the git commit message for this turn\'s changes to the notes folder: one line in imperative mood saying what you changed and why, e.g. "Record PR #2 approval, fix verification and review gotchas". Call once per turn in which you changed the notes; a later call replaces the earlier one.', {
           message: z.string(),
@@ -1844,6 +1869,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     });
   }
 
+  // The arbiter alone sees the global memory index: read at each session start, so a promote by another workspace
+  // applies to the next session. globalMemorySection itself yields '' when memory is off or the file is blank.
+  const globalIndex = () => { try { return readFileSync(join(globalMemoryDir(), 'MEMORY.md'), 'utf8'); } catch { return ''; } };
+
   function agentOptions(a: Agent): Options {
     const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
     const project = meta.project ? `\nThis workspace is about the project at ${meta.project}; spawn_agent uses it as repo unless you pass another.` : '';
@@ -1853,14 +1882,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) : '');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead. The harness
       // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
       disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],

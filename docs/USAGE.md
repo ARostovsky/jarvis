@@ -7,6 +7,7 @@ The details behind the [README](../README.md): what the screen shows, controls, 
 - [What you see](#what-you-see): map, log, approvals, controls, pins, big teams, voice input (short), connections and squads, health dot, notes folder, workspace setup, panels and jobs, open items
 - [Safety](#safety)
 - [Costs](#costs)
+- [Agent memory](#agent-memory)
 - [Settings](#settings)
 
 ## What you see
@@ -155,6 +156,18 @@ With a notes folder, the read-only **Open items** panel shows the workspace's `o
 - Long context costs more. Press **COMPACT** to summarize. When a helper's context passes its soft alert bound (half of its context window: the window of its connection's model entry, else the one its session reported, else the fixed 150k; without any model entry the fixed 200k) or its cost passes $10, its lead (or Jarvis) is told, and can restart it with a summary. Nothing is stopped automatically.
 - Jarvis's own context is reset automatically. The bounds are percents of the model's context window (50 and 75 by default, set on the model entry of the connection): past the soft bound, at a calm moment (no agent of the workspace runs or waits), or past the hard bound regardless, always after a quiet second following one of its results, the server first asks it to update its `status.md`, `open-items.md` and journal in its workspace folder of the notes folder (one save-notes turn; skipped without a notes folder), then ends the session and starts a fresh one in the same workspace. The fresh session gets a seed: the agent list, its last message and the messages it may not have handled. A fresh session that starts large cannot reset again until it has grown 50k beyond its first turn. Workspace, agents, board and log are untouched; the log shows a compaction marked `reset`. The RESET button next to COMPACT in Jarvis's panel is a direct order: it resets whatever the size, and the save turn cannot stop it (Jarvis is told you ordered the reset and must not argue; if that turn fails or runs past the save wait, 2 minutes by default, the session is replaced anyway). The confirmation depends on the notes folder: with one, Jarvis saves its state there first; without one nothing is saved, only a short summary survives, so use COMPACT instead. The button is hidden while Jarvis works; a running turn is never interrupted. COMPACT is unchanged.
 
+## Agent memory
+
+Every agent keeps a memory folder of durable facts, so what was learned in one session is not lost in the next:
+
+- **Task memory**: when Jarvis starts a task with a memory name, every agent of that task shares one folder, helpers included. The same name reuses the same folder.
+- **Project memory**: agents working in the same git repository share one project folder, across workspaces.
+- **Workspace memory**: everything else remembers in its own workspace folder.
+
+Jarvis, the coordinator of a workspace, is the only one that reads the global rule book (`~/.claude/jarvis-memory/global/`, rules that outlive projects). Agents get nothing global: Jarvis puts the rules a task needs into its brief. Memory folders are read-only for every agent except its own resolved one: folders of other workspaces, projects and tasks, and an agent's own workspace folder when it works in a task or project folder; the only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets. Archiving a workspace moves its memory folders with it; the project and global folders stay.
+
+`JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.
+
 ## Settings
 
 `jarvis start` and `jarvis restart` print whether voice input and the Telegram bridge are on and where each setting came from. Details: [VOICE.md](VOICE.md#configuration), [TELEGRAM.md](TELEGRAM.md#start-with-jarvis).
@@ -170,6 +183,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_OPEN_CMD` | `xdg-open` (`open` on macOS) | Program that opens a clicked file; it gets the real path as its only argument (tests use a stub) |
 | `JARVIS_FILE_ROOTS` | `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`), `~/IdeaProjects` | Colon-separated folders whose files chat links may open (see Clickable files) |
 | `JARVIS_OPEN_ITEMS` | `1` | `0` turns off the Open items panel and its prompt text |
+| `JARVIS_MEMORY` | `1` (on) | Agent memory: per task, project and workspace memory folders plus the global rule book only Jarvis reads ([Agent memory](#agent-memory)). `0` turns it off |
 | `JARVIS_VERIFY_GATE` | unset | JSON object from repo path to a shell command that runs when an agent reports `VERDICT: verified` ([HARNESS.md](HARNESS.md#gate)); overrides `<notes>/gate` |
 | `JARVIS_VERIFY_GATE_TIMEOUT_S` | `600` | Time limit of a gate command |
 | `JARVIS_SLOW_EXEC_MS` | `500` | A git call or turn-end step slower than this many ms is logged to `server.log` as `slow ...` |

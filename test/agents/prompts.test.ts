@@ -173,6 +173,13 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
 });
 
+test('arbiter prompt: memory tiers and the close and promote rules; the memory skill ships in the plugin', () => {
+  for (const s of ['jarvis-skills:memory', 'Close a finished task folder with memory_task_remove after promoting what should survive', 'writable only through memory_promote', 'Never put secrets into any memory']) assert.ok(ARBITER_PROMPT.includes(s), s);
+  const skill = readFileSync(join(import.meta.dirname, '..', '..', 'plugins', 'jarvis-skills', 'skills', 'memory', 'SKILL.md'), 'utf8');
+  assert.match(skill, /^---\nname: memory\n/);
+  assert.ok(skill.includes('Stop the task\'s agents first'), 'the close duty names the stop-first rule');
+});
+
 test('the arbiter prompt gives the path of the pipeline-authoring skill, which exists, but only with a notes folder', async () => {
   const { pipelinePrompt } = await import('../../src/pipeline/pipeline-wiring.ts');
   const path = join(import.meta.dirname, '..', '..', 'templates', 'pipelines', 'SKILL.md');

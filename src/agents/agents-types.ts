@@ -38,6 +38,7 @@ export type Agent = {
   sessionId?: string;
   connection?: string; // connectionKey the session id belongs to; '' or unset = Anthropic login
   context?: { tokens: number; max: number; window: number; cap: number; soft: number }; // context window use after the last turn: max what the session reported, window the model entry's contextWindow (else max), cap the reset's hard bound, soft its soft bound (header colors)
+  memoryTask?: string; // the task memory slug this agent was spawned with; sub-agents inherit it; persists through the spawned event
 };
 
 // One tab in the UI: its own arbiter, agents, board and event log.
