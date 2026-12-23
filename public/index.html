@@ -47,6 +47,7 @@
     <radialGradient id="coreFill"><stop offset="0" stop-color="#bff3ff"/><stop offset=".35" stop-color="#4fd8ff" stop-opacity=".8"/><stop offset="1" stop-color="#0a3a55" stop-opacity=".2"/></radialGradient>
   </defs>
   <g id="world">
+  <g id="arcs"><path id="grayArcs"/></g>
   <g id="links"></g>
   <g id="pulses"></g>
   <g id="nodes"></g>
@@ -56,7 +57,9 @@
     <circle class="arc a3" r="64"/>
     <circle class="disc" r="44"/>
     <text y="150">JARVIS</text> <!-- below the selection reticle (r 118) -->
-    <g id="coreBadge" class="badge folded"><circle cx="90" cy="-90" r="14"/><text x="90" y="-86"></text></g>
+    <g id="coreBadge" class="badge folded"><circle cx="90" cy="-90" r="18"/><text x="90" y="-84"></text><line class="dash folded" x1="79.2" x2="100.8" y1="-90" y2="-90"/></g>
+    <g id="coreGray" class="badge gray folded"><circle r="15"/><text y="6"></text><line class="dash folded"/></g>
+    <g id="coreGrayMore" class="badge gray more folded"><circle r="15"/><text y="6"></text></g>
   </g>
   </g>
 </svg>

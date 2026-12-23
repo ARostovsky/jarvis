@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, open, tab, tmp, uniq, post, say, DATA } from '../helpers.ts';
 
-// A workspace of 6 leads with 14 sub-agents each (90 agents), idle for an hour. Restore resets a running agent to idle, so every lead is folded: Jarvis shows its 6 leads.
+// A workspace of 6 leads with 14 sub-agents each (90 agents), idle for an hour. Restore resets a running agent to idle, so every lead is folded: the five hour-idle leads sit long-stopped behind the core's gray handle, the one lead with the fresh sub stays on the ring.
 async function bigWorkspace(page: any, name: string) {
   const ws = await createWs(page, name);
   expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
@@ -54,7 +54,7 @@ test('switching to a workspace of 90 agents renders the tree once, without fold 
   console.log('switch', JSON.stringify(r));
   info.annotations.push({ type: 'switch', description: JSON.stringify(r) });
   expect(r.maxToggles).toBeLessThanOrEqual(1);
-  expect(r.shown).toBe(6);
+  expect(r.shown).toBe(1); // the fresh lead alone: the hour-idle ones are gray-pooled behind the core's gray handle
   expect(r.layouts).toBeLessThanOrEqual(5);
 });
 

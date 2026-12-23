@@ -1,6 +1,6 @@
 import { post } from './api.js';
-import { active, autoFold, hiddenByHand, isFolded, override, saveOverride } from './fold.js';
-import { hideAgent, toggleCollapse } from './foldops.js';
+import { active, autoFold, grayLabel, grayOf, hiddenByHand, isFolded, override, saveOverride } from './fold.js';
+import { hideAgent, revealGray, toggleCollapse, toggleGray } from './foldops.js';
 import { layout } from './graph.js';
 import { draggable } from './mapinput.js';
 import { menu } from './menu.js';
@@ -24,13 +24,24 @@ export function addAgent(agent, at = Date.now()) {
   const g = el('g', { class: 'node' + fold, role: 'button', tabindex: 0 }, $('nodes'));
   el('circle', { class: 'halo', r: 50 }, g);
   el('circle', { class: 'ring', r: 38 }, g);
-  el('text', { y: 5 }, g).textContent = short(agent.name, 12);
+  const name = el('text', { y: 5 }, g);
+  name.textContent = short(agent.name, 12);
   const sub = el('text', { class: 'sub', y: 72 }, g); // labels start below the selection reticle (r 58)
   const act = el('text', { class: 'act', y: 88 }, g);
   const badge = el('g', { class: 'badge folded' }, g);
-  el('circle', { cx: 36, cy: -36, r: 12 }, badge);
-  el('text', { x: 36, y: -32 }, badge);
+  el('circle', { cx: 36, cy: -36, r: 15 }, badge);
+  el('text', { x: 36, y: -30 }, badge);
+  el('line', { class: 'dash folded', x1: 27, x2: 45, y1: -36, y2: -36 }, badge); // the collapse dash: a deliberate minus, not a thin text glyph
   badge.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); toggleCollapse(agent.id); });
+  const gray = el('g', { class: 'badge gray folded' }, g); // the pool's rim control: parked +N closed, the minus open (graph.js places it)
+  el('circle', { r: 15 }, gray);
+  el('text', { y: 6 }, gray);
+  el('line', { class: 'dash folded' }, gray);
+  gray.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); toggleGray(agent.id); });
+  const more = el('g', { class: 'badge gray more folded' }, g); // the arc-end remainder of an open pool, +N with what is still hidden
+  el('circle', { r: 15 }, more);
+  el('text', { y: 6 }, more);
+  more.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); revealGray(agent.id); });
   draggable(g, agent.id);
   g.oncontextmenu = (ev) => menu(ev, [
     ['Open log', () => select(agent.id)],
@@ -45,7 +56,7 @@ export function addAgent(agent, at = Date.now()) {
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };
   const p = savedPos()[agent.id];
-  agents.set(agent.id, { agent, g, link, sub, act, badge, log: [], durs: new Map(), loaded: !replaying, p, pinned: !!p });
+  agents.set(agent.id, { agent, g, link, sub, act, badge, gray, more, name, log: [], durs: new Map(), loaded: !replaying, p, pinned: !!p });
   if (agent.parentId && agent.parentId !== ARBITER) link.classList.add('sublink');
   setStatus(agent.id, agent.status, at);
   layout();
@@ -71,8 +82,12 @@ export function setStatus(id, status, at = Date.now()) {
   if (was !== active(a) && lead) {
     // Replayed history must not drop overrides or unhide: its stretches are old, and the snapshot is replayed on every workspace switch.
     if (!replaying && lead !== ARBITER && override()[lead] === autoFold(lead)) { delete override()[lead]; saveOverride(); }
-    const top = lead === ARBITER ? id : lead;
-    if (active(a) && at > hiddenByHand()[top]) { delete hiddenByHand()[top]; saveJson(`jarvis.hidden.${WS}`, hiddenByHand()); }
+    if (active(a)) {
+      const hand = hiddenByHand();
+      for (const k of lead === ARBITER ? [id] : [id, lead]) { // its own hide and its lead group's hide both lift
+        if (hand[k] !== undefined && at > hand[k]) { delete hand[k]; saveJson(`jarvis.hidden.${WS}`, hand); }
+      }
+    }
     layout(); // may fold or unfold its lead, or show it among Jarvis's busy agents
   }
   a.g.classList.remove('running', 'idle', 'waiting', 'error', 'stopped');
@@ -81,7 +96,8 @@ export function setStatus(id, status, at = Date.now()) {
     // The model shows its display label; the raw id line rides a <title> tooltip on the node (never inside
     // the text element: its textContent stays what the line shows, so text assertions see the label only).
     const raw = [status, a.agent.model, a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
-    a.sub.textContent = [status, a.agent.model ? modelLabelOf(connOfAgent(id, a.agent), a.agent.model) : '', a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
+    // A gray-pool agent trades the model line for its age; the tooltip keeps the full line.
+    a.sub.textContent = grayOf(a) ? grayLabel(a) : [status, a.agent.model ? modelLabelOf(connOfAgent(id, a.agent), a.agent.model) : '', a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
     (a.tip ??= el('title', {}, a.g)).textContent = raw;
   }
   if (a.link) a.link.style.stroke = status === 'running' ? 'var(--cyan)' : '';

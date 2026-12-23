@@ -521,7 +521,7 @@ const FAMILY: [string, RegExp][] = [
   ['status.css', /#via\b|#conn\b|#hint\b|\.hpop\b/],
   ['tabs.css', /#tabs\b|\.tcost\b|\.mail\b|\.tn\b/],
   ['panel.css', /#panel (header )?h2|#pmeta\b|#taskhead\b|#stepprompt\b|#log th\b|#log \.codeblock button|#log:not\(\.hide-ts\) \[data-ts\]::before/],
-  ['graph.css', /\.node\b[^{]*?(text|\.sub|\.act)\b|#core text\b|\.badge text\b/],
+  ['graph.css', /\.node\b[^{]*?(text|\.sub|\.act)\b|#core text\b|\.badge(\.\w+)? text\b/],
   ['metrics.css', /\.ms-tag\b|\.ms \.grp\b|\.ms \.lb\b/],
   ['pins.css', /#pinDlg (label|\.hint)\b/],
   ['squads.css', /#squadPickQ\b|#squadPick \.sp-(name|sub)\b|#squadList \.(sq-head|sq-newdef|sp-name|sp-sub)\b/],

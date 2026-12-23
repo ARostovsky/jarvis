@@ -40,12 +40,12 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | `focus` | `focus-shots.spec.ts` | 13 | focus rings, hover tints, the send press, the disabled looks |
 | `chat` | `chat-shots.spec.ts` | 15 | log content kinds, task head, VIEW menu, context meter, composer, ask cards, error toast |
 | `voice` | `voice-shots.spec.ts` | 3 | voice input states: idle mic, recording strip, cancelled tap; boots its own stub server |
-| `graph` | `graph-shots.spec.ts` | 18 | the agent graph: tab badges, node statuses, fold state, core and tag menus, pin dialog |
+| `graph` | `graph-shots.spec.ts` | 22 | the agent graph: tab badges, node statuses, fold state, the gray arc of the newest long-stopped agents with the minus handle that closes it, the core gray handle parked and the gray tail it opens, the graph after Hide idle agents, a busy lead with running moons and its cyan count (the empty pool carries no gray handle), core and tag menus, pin dialog |
 | `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: gear menu, Archived workspaces, New workspace, dirty agent delete |
 | `panels-extra` | `panels-extra-shots.spec.ts` | 19 | checklist panel, Metrics panel edges, Jobs panel extras, the Pipelines dialog |
 | `runners-extra` | `runners-extra-shots.spec.ts` | 8 | Runners dialog and Metric collectors states the other specs skip |
 | `metrics-dialog` | `metrics-dialog-shots.sh` | 10 | every visual state of the Metric collectors dialog and the Metrics panel |
-| `ui-live` | `ui-live-shots.sh` | 49 | live shots of a RUNNING instance, 11 live specs (see Live shots) |
+| `ui-live` | `ui-live-shots.sh` | 50 | live shots of a RUNNING instance, 12 live specs (see Live shots) |
 
 The corpus galleries from `connstyle` on are never `@docs`: their pngs live in the notes gallery, not in `docs/`.
 
@@ -59,11 +59,11 @@ The corpus galleries from `connstyle` on are never `@docs`: their pngs live in t
 
 ## Live shots
 
-Live specs shoot a RUNNING Jarvis instance instead of a throwaway fake-SDK server. There are 11 of them, all named `*-live-shots.spec.ts`:
+Live specs shoot a RUNNING Jarvis instance instead of a throwaway fake-SDK server. There are 12 of them, all named `*-live-shots.spec.ts`:
 
-`agent-card`, `connections-squads`, `dialogs-panels`, `metrics-dialog`, `metrics-panel`, `panel-ux`, `pipe-panel`, `pipelines`, `pipelines-manage`, `runners`, `wssetup`.
+`agent-card`, `composer`, `connections-squads`, `dialogs-panels`, `metrics-dialog`, `metrics-panel`, `panel-ux`, `pipe-panel`, `pipelines`, `pipelines-manage`, `runners`, `wssetup`.
 
-`npm run shots:ui-live` runs `scripts/shots/ui-live-shots.sh`, which runs all 11 through `scripts/shots/live-shots.config.ts`:
+`npm run shots:ui-live` runs `scripts/shots/ui-live-shots.sh`, which runs all 12 through `scripts/shots/live-shots.config.ts`:
 
 - `SHOTS_BASE_URL` must point at the running instance, for example `SHOTS_BASE_URL=http://localhost:7777`. Without it the run refuses to start.
 - The outdir is the first argument, else `SHOTS_DIR`. With neither set the run refuses to start.

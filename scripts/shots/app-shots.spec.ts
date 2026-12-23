@@ -92,8 +92,8 @@ test('menu.png: the right-click menu on an agent node @docs', async ({ page }) =
   await page.screenshot({ path: join(dir!, 'menu.png') });
 });
 
-test('fold.png: two leads folded into +6 and +5, Jarvis hiding ten idle agents @docs', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
+test('fold.png: an expanded fan split into a bright and a gray arc, a folded lead, a long-stopped top behind the core gray handle @docs', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1650 });
   const name = uniq('shotfold'), ws = await createWs(page, name, { project: gitRepo() });
   await open(page, name);
   await say(page, ws,
@@ -103,27 +103,98 @@ test('fold.png: two leads folded into +6 and +5, Jarvis hiding ten idle agents @
   await expect.poll(spawnedId(ws, 'reviewer')).toBeTruthy();
   const frontend = spawnedId(ws, 'frontend')(), reviewer = spawnedId(ws, 'reviewer')();
   await idle(ws, frontend); await idle(ws, reviewer); // idle just now: still fresh, so they stay visible next to the folded crowd
-  // Two idle leads with children, and ten idle agents of Jarvis, all long idle: appended straight into the
-  // archived log like addFakeAgent does, with old `at` so the fold logic sees them as idle for a while.
+  // A fresh lead with two fresh moons and four stopped days-old ones, a second lead folded over two
+  // stopped moons, four fresh singles to keep the fans compact, and one long-stopped single on the
+  // gray tail: appended straight into the archived log like addFakeAgent does, `at` deciding fresh
+  // (a minute) against gray-pool (stopped two days ago).
   expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
-  const old = Date.now() - 20 * 60 * 1000;
-  const agent = (id: string, parentId: string) => ({ id, name: id, task: '', cwd: tmp('agent'), status: 'idle', lastText: '', costUsd: 0, parentId });
+  const fresh = Date.now() - 60_000, days = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  const agent = (id: string, parentId: string, status = 'idle') => ({ id, name: id, task: '', cwd: tmp('agent'), status, lastText: '', costUsd: 0, parentId });
   const lines = [];
-  for (let i = 0; i < 6; i++) lines.push({ type: 'spawned', at: old, agent: agent(`fe-${i}`, frontend) });
-  for (let i = 0; i < 5; i++) lines.push({ type: 'spawned', at: old, agent: agent(`rv-${i}`, reviewer) });
-  for (let i = 0; i < 10; i++) lines.push({ type: 'spawned', at: old, agent: agent(`idle-${i}`, 'arbiter') });
+  for (let i = 0; i < 2; i++) lines.push({ type: 'spawned', at: fresh, agent: agent(`fe-${i}`, frontend) });
+  for (let i = 2; i < 6; i++) lines.push({ type: 'spawned', at: days, agent: agent(`fe-${i}`, frontend, 'stopped') });
+  for (let i = 0; i < 2; i++) lines.push({ type: 'spawned', at: days, agent: agent(`rv-${i}`, reviewer, 'stopped') });
+  for (let i = 0; i < 4; i++) lines.push({ type: 'spawned', at: fresh, agent: agent(`single-${i}`, 'arbiter') });
+  lines.push({ type: 'spawned', at: days, agent: agent('stale', 'arbiter', 'stopped') });
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   await open(page, name);
   await expect(page.locator('#log .report, #log .text').first()).toBeAttached(); // the replay is through
   const lead = (id: string) => page.locator('#nodes .node', { hasText: id });
-  await expect(lead('frontend').locator('.badge')).toHaveText('+6');
-  await expect(lead('reviewer').locator('.badge')).toHaveText('+5');
-  // Jarvis folds: more than 8 children and the ten idle ones are idle for a while, so only the two fresh leads stay out.
-  // The folded subs of the leads carry the same class, so count the hidden tops by name.
-  await expect(page.locator('#nodes .node.folded', { hasText: /idle-/ })).toHaveCount(10);
-  await expect(page.locator('#coreBadge')).toHaveText('+10');
+  // Unfold the fresh lead: its two fresh moons stay on the bright inner arc, the three newest of its
+  // stopped ones sit dimmed on the gray outer arc, the gray minus handle at their end.
+  await lead('frontend').locator('.badge:not(.gray)').dispatchEvent('pointerdown');
+  for (let i = 0; i < 2; i++) await expect(lead(`fe-${i}`)).toHaveClass(/^(?!.*folded)(?!.*gray)/);
+  for (let i = 2; i < 5; i++) {
+    await expect(lead(`fe-${i}`)).toHaveClass(/gray/);
+    await expect(lead(`fe-${i}`)).not.toHaveClass(/folded/);
+    await expect(lead(`fe-${i}`).locator('.sub')).toHaveText(/^stopped · 2d$/); // the gray label trades the model line for the status and age
+  }
+  await expect(lead('fe-5')).toHaveClass(/folded/); // the pool's cap holds the fourth stopped moon behind the remainder
+  await expect(lead('frontend').locator('.badge.gray:not(.more)')).toHaveText('−'); // the open pool's minus, parked on the lead's own rim
+  await expect(lead('frontend').locator('.badge.gray.more')).toHaveText('+1'); // the remainder at the arc's end, with the one still hidden
+  // The other lead stays folded over its two stopped moons: one cyan badge, +2.
+  await expect(lead('reviewer').locator('.badge:not(.gray)')).toHaveText('+2');
+  await expect(lead('reviewer').locator('.badge.gray:not(.more)')).toBeHidden();
+  await expect(lead('reviewer').locator('.badge.gray.more')).toBeHidden();
+  // The long-stopped single never joins the ring: the pool is closed behind the core's gray handle,
+  // parked on the core's rim, until a click opens the gray tail.
+  await expect(lead('stale')).toHaveClass(/gray/);
+  await expect(lead('stale')).toHaveClass(/folded/);
+  await expect(page.locator('#coreGray')).toHaveText('+1');
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // zero fresh hidden, idle tops still hideable: the minus renders, no count
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', / A /); // the open fan's dotted trail threads its gray moons to the handle
   await settled(page);
   await via(page);
+  // Close the side panel: with it open the graph fits in under half the window and the glyphs come
+  // out unreadable in the docs picture.
+  if (await page.locator('#panel').evaluate((p) => p.classList.contains('open'))) await page.locator('#pclose').click();
+  await settled(page);
+  // Legibility guard: the viewport is tall enough that the fit itself renders the 12px fonts at
+  // 14px and up, and the badge circles at 20px and up.
+  const probe = await page.evaluate(() => {
+    const svg = document.querySelector('#view')!;
+    const vbW = Number.parseFloat(svg.getAttribute('viewBox')!.split(' ')[2]);
+    const svgR = svg.getBoundingClientRect();
+    const rect = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
+    return {
+      scale: svgR.width / vbW,
+      svg: { x: svgR.x, y: svgR.y, width: svgR.width, height: svgR.height },
+      core: rect(document.querySelector('#core')!),
+      coreGray: rect(document.querySelector('#coreGray')!),
+      handles: [...document.querySelectorAll('#nodes .badge.gray:not(.folded)')].map(rect),
+      glyphs: [...document.querySelectorAll('#core .badge:not(.folded) text:not(.folded), #nodes .badge:not(.folded) text:not(.folded)')].map((t) => t.getBoundingClientRect().height),
+      dashes: [...document.querySelectorAll('#core .badge .dash:not(.folded), #nodes .badge .dash:not(.folded)')].map((l) => {
+        const cs = getComputedStyle(l);
+        return { span: (l as SVGGraphicsElement).getBBox().width, sw: Number.parseFloat(cs.strokeWidth), da: cs.strokeDasharray, op: Number(cs.opacity) };
+      }),
+      nodes: [...document.querySelectorAll('#nodes .node:not(.folded)')].map(rect),
+      subs: [...document.querySelectorAll('#nodes .node:not(.folded) .sub')].map(rect),
+      hint: rect(document.querySelector('#hint')!),
+    };
+  });
+  expect(probe.scale).toBeGreaterThanOrEqual(1.2); // every 12px font renders at 14px or more
+  for (const h of probe.handles) expect(h.w).toBeGreaterThanOrEqual(20); // the badge circles read as controls
+  for (const g of probe.glyphs) expect(g).toBeGreaterThanOrEqual(12); // the badge glyphs carry real ink: '+N' reads, not decorate
+  expect(probe.dashes.length).toBeGreaterThanOrEqual(1); // the collapse state is on stage: the unfolded lead's dash replaces its minus glyph
+  for (const d of probe.dashes) { // the dash carries the same weight as the '+N' glyphs: a solid stroke, no hairline, a wide span
+    expect(d.sw).toBeGreaterThanOrEqual(2.4);
+    expect(d.span).toBeGreaterThanOrEqual(18); // 60 percent of the 30px badge circle's diameter
+    expect(d.da).toBe('none');
+    expect(d.op).toBeGreaterThanOrEqual(0.9);
+  }
+  // Every visible node, both gray handles and the core stay inside the frame.
+  const framed = [probe.core, probe.coreGray, ...probe.handles, ...probe.nodes];
+  for (const r of framed) {
+    expect(r.x).toBeGreaterThan(probe.svg.x - 1);
+    expect(r.right).toBeLessThan(probe.svg.x + probe.svg.width + 1);
+    expect(r.y).toBeGreaterThan(probe.svg.y - 1);
+    expect(r.bottom).toBeLessThan(probe.svg.y + probe.svg.height + 1);
+  }
+  // No sub-label runs under the fixed hint strip at the bottom-left corner.
+  for (const s of probe.subs) {
+    const under = s.x < probe.hint.right && s.right > probe.hint.x && s.y < probe.hint.bottom && s.bottom > probe.hint.y;
+    expect(under).toBe(false);
+  }
   await page.screenshot({ path: join(dir!, 'fold.png') });
 });

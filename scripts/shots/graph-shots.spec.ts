@@ -38,6 +38,12 @@ test.afterEach(async ({ page }) => {
 const spawnedId = (ws: string, name: string) => () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent.id;
 const idleAgent = (ws: string, id: string) => expect.poll(() => events(ws).some((e) => e.type === 'status' && e.agentId === id && e.status === 'idle')).toBe(true);
 const spawn = (page: Page, ws: string, name: string, task: string) => say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`);
+// Pushes an agent across the 10-minute gray-pool line without waiting: two status flips with an old `at`.
+const stopOld = (page: Page, id: string) => page.evaluate((k) => {
+  const old = Date.now() - 20 * 60 * 1000;
+  (window as any).handlers.status({ agentId: k, status: 'running', at: old });
+  (window as any).handlers.status({ agentId: k, status: 'stopped', at: old });
+}, id);
 const node = (page: Page, name: string) => page.locator('#nodes .node', { hasText: name });
 // The sub-label paint must equal the token: the dim state inks (idle, stopped) fall back to the
 // readable var(--label), the running state carries the bright status cyan.
@@ -69,6 +75,74 @@ const settled = (page: Page) => expect.poll(() => page.evaluate(() => new Promis
   const now = read();
   requestAnimationFrame(() => requestAnimationFrame(() => resolve(now === read())));
 })), { timeout: 15_000 }).toBe(true);
+
+// The gray geometry the vision round pinned, world points of the authored translates: the revealed gray
+// nodes, the visible gray handles, how many visible links pass inside another node's ring (r 38) with
+// their own two ends excluded, and the dotted trail #grayArcs: its ellipse segments, how far the
+// revealed moons sit off them, and the world points where it ends (the handle must terminate it).
+// The handle must sit next to the last revealed node of its own arc (one GAP at most, clear of the
+// node itself), and no link may cross a node it does not touch.
+const grayGeo = (page: Page) => page.evaluate(() => {
+  const at = (n: Element) => {
+    const m = /translate\(([^,]+)px, ([^)]+)px\)/.exec((n as HTMLElement).style.transform)!;
+    return { x: +m[1], y: +m[2] };
+  };
+  const nodes = [...document.querySelectorAll('#nodes .node:not(.folded)')].map(at);
+  const moons = [...document.querySelectorAll('#nodes .node.gray:not(.folded)')].map(at);
+  // The label rules of place(): no gray link runs under the core's JARVIS name (the fresh cyan
+  // ones keep their historic crossing), no link runs under its own node's caption lines, and no
+  // visible name runs wider than its ring.
+  const raw = [...document.querySelectorAll('#nodes .node')];
+  const rlinks = [...document.querySelectorAll('#links .link')];
+  const hits = (x1: number, y1: number, x2: number, y2: number, x0: number, y0: number, x3: number, y3: number) => {
+    const dx = x2 - x1, dy = y2 - y1;
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-dx, x1 - x0], [dx, x3 - x1], [-dy, y1 - y0], [dy, y3 - y1]]) {
+      if (!p) { if (q < 0) return false; continue; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return true;
+  };
+  const seg = (l: Element) => l as SVGLineElement;
+  const labelHits = rlinks.filter((l) => { // the gray links alone: the fresh cyan ones keep their historic crossing of the core's name
+    if (l.classList.contains('folded') || !l.classList.contains('gray')) return false;
+    const s = seg(l);
+    return hits(+s.getAttribute('x1')!, +s.getAttribute('y1')!, +s.getAttribute('x2')!, +s.getAttribute('y2')!, -72, 128, 72, 162);
+  }).length;
+  const capHits = rlinks.filter((l, i) => {
+    const n = raw[i];
+    if (!n || n.classList.contains('folded') || l.classList.contains('folded')) return false;
+    const s = seg(l), m = /translate\(([^,]+)px, ([^)]+)px\)/.exec((n as HTMLElement).style.transform)!;
+    const px = +m[1], py = +m[2];
+    return hits(+s.getAttribute('x1')!, +s.getAttribute('y1')!, +s.getAttribute('x2')!, +s.getAttribute('y2')!, px - 96, py + 56, px + 96, py + 100);
+  }).length;
+  const nameHits = raw.filter((n) => !n.classList.contains('folded') && (n.children[2] as SVGTextElement).getBBox().width > 78).length;
+  const handles = [...document.querySelectorAll('#nodes .badge.gray:not(.folded), #core .badge.gray:not(.folded)')].map((h) => {
+    const c = h.children[0] as SVGCircleElement;
+    const host = h.closest('.node');
+    const off = { x: +c.getAttribute('cx')!, y: +c.getAttribute('cy')! };
+    return host ? { x: at(host).x + off.x, y: at(host).y + off.y } : off; // the core sits at the origin
+  });
+  const crossings = [...document.querySelectorAll('#links .link:not(.folded)')].filter((l) => {
+    const s = l as SVGLineElement;
+    const x1 = +s.getAttribute('x1')!, y1 = +s.getAttribute('y1')!, x2 = +s.getAttribute('x2')!, y2 = +s.getAttribute('y2')!;
+    const dx = x2 - x1, dy = y2 - y1, len = dx * dx + dy * dy || 1;
+    return nodes.some((n) => {
+      if (Math.hypot(n.x - x1, n.y - y1) < 60 || Math.hypot(n.x - x2, n.y - y2) < 60) return false; // its own two ends
+      const t = Math.max(0, Math.min(1, ((n.x - x1) * dx + (n.y - y1) * dy) / len));
+      return Math.hypot(n.x - (x1 + t * dx), n.y - (y1 + t * dy)) < 38;
+    });
+  }).length;
+  const d = (document.querySelector('#grayArcs') as SVGPathElement).getAttribute('d') ?? '';
+  const arcs = [...d.matchAll(/A ([\d.]+) ([\d.]+) /g)].map((m) => ({ rx: +m[1]!, ry: +m[2]! }));
+  const ends = d.split('M ').slice(1).map((s) => { const n = s.trim().split(' '); return { x: +n[n.length - 2]!, y: +n[n.length - 1]! }; });
+  const off = arcs.length ? Math.max(...moons.map((m) => Math.min(...arcs.map((a) => Math.abs(Math.hypot(m.x / a.rx, m.y / a.ry) - 1))))) : 1;
+  return { nodes, moons, handles, crossings, d, ends, off, labelHits, capHits, nameHits };
+});
+const near = (geo: Awaited<ReturnType<typeof grayGeo>>, i: number) =>
+  Math.min(...geo.moons.map((m) => Math.hypot(m.x - geo.handles[i]!.x, m.y - geo.handles[i]!.y)));
 
 // The webfonts must be in before any shot, so no png shows fallback metrics or a half-rendered frame.
 const snap = (target: Locator | Page, file: string) => (target as unknown as Locator).screenshot({ path: join(dir!, file) });
@@ -329,6 +403,211 @@ test('graph-fold-hidden.png: one idle agent hidden by hand, the core badge count
   await shot(page, 'graph-fold-hidden', page.locator('#view'));
 });
 
+// graph-gray-arc: an unfolded lead fan, the bright inner arc of fresh moons and the outer gray arc of
+// the three newest long-stopped ones, the gray rim minus on the lead and the remainder +N at the
+// arc's end that reveals the next three (Q5=C, the 10-minute rule of Q6=C).
+test('graph-gray-arc.png: a lead fan split into a bright inner arc and a gray outer arc of the newest three, the rim minus and the arc-end remainder', async ({ page }) => {
+  test.setTimeout(120_000);
+  const name = uniq('shotgray');
+  const ws = await createWs(page, name);
+  made.push(ws);
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${spawnKid('scan1')}\n${spawnKid('scan2')}\n${spawnKid('old1')}\n${spawnKid('old2')}\n${spawnKid('old3')}\n${spawnKid('old4')}\n${spawnKid('old5')}\nsay fixer done`, lead: true })}`);
+  const fixer = node(page, 'fixer');
+  await expect.poll(spawnedId(ws, 'old5')).toBeTruthy();
+  for (const n of ['scan1', 'scan2', 'old1', 'old2', 'old3', 'old4', 'old5']) {
+    await expect.poll(spawnedId(ws, n)).toBeTruthy(); // the moons spawn from a concurrent session: gate each before its idle wait
+    await idleAgent(ws, spawnedId(ws, n)()!);
+  }
+  for (const n of ['old1', 'old2', 'old3', 'old4', 'old5']) await stopOld(page, spawnedId(ws, n)()!);
+  await fixer.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // unfold: both arcs appear
+  for (const n of ['scan1', 'scan2']) {
+    const m = node(page, n);
+    await expect(m).not.toHaveClass(/folded/);
+    await expect(m).not.toHaveClass(/gray/);
+  }
+  // newest first: old5 stopped last, so the open pool pages old5, old4 and old3 before old1
+  for (const n of ['old3', 'old4', 'old5']) {
+    const m = node(page, n);
+    await expect(m).not.toHaveClass(/folded/);
+    await expect(m).toHaveClass(/gray/);
+    await expect(m.locator('.sub')).toHaveText(/^stopped · \d+m$/);
+  }
+  for (const n of ['old1', 'old2']) { // the oldest stay behind the handle
+    const m = node(page, n);
+    await expect(m).toHaveClass(/folded/);
+    await expect(m).toHaveClass(/gray/);
+  }
+  await expect(fixer.locator('.badge.gray:not(.more)')).toHaveText('−'); // the open pool's minus, parked on the lead's own rim
+  await expect(fixer.locator('.badge.gray.more')).toHaveText('+2'); // the remainder at the arc's end, with the two still hidden
+  const geo = await grayGeo(page);
+  expect(geo.crossings).toBe(0); // no link crosses a node it does not touch
+  expect(geo.labelHits).toBe(0); // no link runs under the core's own name
+  expect(geo.capHits).toBe(0); // no link runs under its own node's caption
+  expect(geo.nameHits).toBe(0); // every name fits inside its ring
+  expect(geo.handles).toHaveLength(2);
+  expect(Math.hypot(geo.nodes[0]!.x - geo.handles[0]!.x, geo.nodes[0]!.y - geo.handles[0]!.y)).toBeLessThan(100); // the rim minus sits on the lead's rim, not out at the arc
+  expect(near(geo, 1)).toBeLessThan(165); // the remainder ends its own arc next to the last revealed moon
+  expect(near(geo, 1)).toBeGreaterThan(40);
+  expect(geo.off).toBeLessThan(0.02); // the dotted trail threads the revealed moons' slots
+  expect(geo.ends).toHaveLength(1);
+  expect(Math.hypot(geo.ends[0]!.x - geo.handles[1]!.x, geo.ends[0]!.y - geo.handles[1]!.y)).toBeLessThan(2); // the remainder terminates the trail
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // the idle lead group is still hideable: the minus renders, no count
+  await mapOnly(page);
+  await settled(page);
+  await shot(page, 'graph-gray-arc', page.locator('#view'));
+});
+
+// graph-gray-core-closed: every top agent long-stopped, nothing on the ring, the gray +N handle
+// parked on the core's rim, alone (no cyan badge with nothing fresh to show); graph-gray-core-arc:
+// after one click the three newest gray tops on the gray tail of the ring, the gray rim minus on the
+// arbiter's rim that closes the pool fully, the remainder +N at the tail's end with the rest, and the
+// core's cyan minus above them, the full-reach hide that would close the pool too (the live
+// watcher's scenario).
+test('graph-gray-core-closed.png and graph-gray-core-arc.png: the core gray handle parked on the rim, then the gray tail with its rim minus and arc-end remainder', async ({ page }) => {
+  test.setTimeout(180_000);
+  const name = uniq('shotgraycore');
+  const ws = await createWs(page, name);
+  made.push(ws);
+  await open(page, name);
+  for (const n of ['old1', 'old2', 'old3', 'old4', 'old5', 'old6', 'old7']) await spawn(page, ws, n, `say ${n} done`);
+  for (const n of ['old1', 'old2', 'old3', 'old4', 'old5', 'old6', 'old7']) {
+    await expect.poll(spawnedId(ws, n)).toBeTruthy(); // the moons spawn from a concurrent session: gate each before its idle wait
+    await idleAgent(ws, spawnedId(ws, n)()!);
+  }
+  for (const n of ['old1', 'old2', 'old3', 'old4', 'old5', 'old6', 'old7']) await stopOld(page, spawnedId(ws, n)()!);
+  const handle = page.locator('#coreGray');
+  for (const n of ['old1', 'old2', 'old3', 'old4', 'old5', 'old6', 'old7']) await expect(node(page, n)).toHaveClass(/folded/); // the pool is closed
+  await expect(handle).toHaveText('+7');
+  expect(await handle.evaluate((g) => (g.children[0] as SVGCircleElement).getAttribute('cx'))).toBe('90'); // parked on the rim, not out on the ring
+  await expect(page.locator('#coreGrayMore')).toBeHidden(); // closed: the rim badge alone, no remainder
+  await expect(page.locator('#coreBadge')).toBeHidden(); // nothing fresh, the pool closed: no cyan badge at all, the gray handle stands alone
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // closed pool: no trail
+  await mapOnly(page);
+  await settled(page);
+  await shot(page, 'graph-gray-core-closed', page.locator('#view'));
+  await handle.dispatchEvent('click'); // one click: the three newest gray tops on the tail, the rim minus and the remainder at its end
+  // newest first: old7 stopped last, so the open pool pages old7, old6 and old5 before old1
+  for (const n of ['old5', 'old6', 'old7']) {
+    const m = node(page, n);
+    await expect(m).not.toHaveClass(/folded/);
+    await expect(m).toHaveClass(/gray/);
+    await expect(m.locator('.sub')).toHaveText(/^stopped · \d+m$/);
+  }
+  for (const n of ['old1', 'old2', 'old3', 'old4']) await expect(node(page, n)).toHaveClass(/folded/); // the older ones wait behind the remainder
+  await expect(handle).toHaveText('−'); // the open pool's minus, parked on the arbiter's rim at any depth of the reveal
+  expect(await handle.evaluate((g) => Math.hypot(+(g.children[0] as SVGCircleElement).getAttribute('cx')!, +(g.children[0] as SVGCircleElement).getAttribute('cy')!))).toBeLessThan(160); // on the rim, never out at the arc
+  await expect(page.locator('#coreGrayMore')).toHaveText('+4'); // the remainder at the tail's end, with the four still hidden
+  await expect.poll(() => subPaintIs(page.locator('#coreGrayMore text'), '--muted')).toBe(true); // the nit of the vision round: the core's gray badges read the gray ink, never the cyan leak
+  await expect.poll(() => subPaintIs(page.locator('#coreGray text'), '--muted')).toBe(true);
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // the open gray tail keeps the cyan minus alive: the cyan click closes the pool too
+  const geo = await grayGeo(page);
+  expect(geo.crossings).toBe(0); // no link crosses a node it does not touch
+  expect(geo.labelHits).toBe(0); // no link runs under the core's own name
+  expect(geo.capHits).toBe(0); // no link runs under its own node's caption
+  expect(geo.nameHits).toBe(0); // every name fits inside its ring
+  expect(geo.handles).toHaveLength(2);
+  expect(near(geo, 1)).toBeLessThan(165); // the remainder takes the last slot of the tail, next to the last revealed top
+  expect(near(geo, 1)).toBeGreaterThan(40);
+  expect(geo.off).toBeLessThan(0.02); // the dotted trail threads the revealed tops' slots
+  expect(geo.ends).toHaveLength(1);
+  expect(Math.hypot(geo.ends[0]!.x - geo.handles[1]!.x, geo.ends[0]!.y - geo.handles[1]!.y)).toBeLessThan(2); // the remainder terminates the trail
+  await settled(page);
+  await shot(page, 'graph-gray-core-arc', page.locator('#view'));
+});
+
+// graph-hide-idle-after: after "Hide idle agents" every idle agent is gone at any level; the busy lead
+// stays with its cyan count alone (its stopped moon hand-hidden, no gray handle on the empty pool), the
+// stopped single lives on in the core's gray count (Q7=B).
+test('graph-hide-idle-after.png: the graph after Hide idle agents, a busy lead with its badges and the core gray count', async ({ page }) => {
+  test.setTimeout(120_000);
+  const name = uniq('shothide');
+  const ws = await createWs(page, name);
+  made.push(ws);
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${spawnKid('m1')}\n${spawnKid('m2')}\n${spawnKid('old')}\nsleep 60000\nsay fixer done`, lead: true })}`);
+  await spawn(page, ws, 'notes', 'say notes done');
+  await spawn(page, ws, 'stale', 'say stale done');
+  await expect.poll(spawnedId(ws, 'stale')).toBeTruthy();
+  for (const n of ['m1', 'm2', 'old', 'notes', 'stale']) {
+    await expect.poll(spawnedId(ws, n)).toBeTruthy(); // the moons spawn from a concurrent session: gate each before its idle wait
+    await idleAgent(ws, spawnedId(ws, n)()!);
+  }
+  await stopOld(page, spawnedId(ws, 'old')()!);
+  await stopOld(page, spawnedId(ws, 'stale')()!);
+  const fixer = node(page, 'fixer');
+  await fixer.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // the watched fan of the complaint
+  await expect(node(page, 'm1')).not.toHaveClass(/folded/);
+  await page.locator('#core').dispatchEvent('contextmenu');
+  await page.getByRole('menuitem', { name: 'Hide idle agents' }).click();
+  for (const n of ['m1', 'm2', 'old', 'notes', 'stale']) await expect(node(page, n)).toHaveClass(/folded/);
+  await expect(fixer).not.toHaveClass(/folded/); // the busy lead stays, alone with its badges
+  await expect(fixer.locator('.badge:not(.gray)')).toHaveText('+2');
+  await expect(fixer.locator('.badge.gray:not(.more)')).toBeHidden(); // the stopped moon is hand-hidden: an empty pool renders no controls
+  await expect(fixer.locator('.badge.gray.more')).toBeHidden();
+  await expect(page.locator('#coreGray')).toHaveText('+1'); // the stopped single lives on in the gray count
+  await expect(page.locator('#coreBadge')).toHaveText('+1'); // the idle single folds into the cyan count
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // nothing revealed: no trail
+  await mapOnly(page);
+  await settled(page);
+  await shot(page, 'graph-hide-idle-after', page.locator('#view'));
+});
+
+// graph-lead-mixed: a busy lead mid-flight with both sides of its fan on stage at once - its two running
+// moons out on their bright cyan dashed links with their captions, its idle moons folded into the cyan
+// +N badge on its rim and its stopped one hand-hidden with no gray handle (an empty pool renders
+// nothing, no parked minus); one long-stopped single behind the core's own parked gray handle.
+test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden idle moons in its cyan badge and no gray handle on the empty pool', async ({ page }) => {
+  test.setTimeout(120_000);
+  const name = uniq('shotmixed');
+  const ws = await createWs(page, name);
+  made.push(ws);
+  await open(page, name);
+  const spawnKid = (n: string, task: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task })}`;
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${spawnKid('run1', 'sleep 60000')}\n${spawnKid('run2', 'sleep 60000')}\n${spawnKid('idle1', 'say idle1 done')}\n${spawnKid('idle2', 'say idle2 done')}\n${spawnKid('old1', 'say old1 done')}\nsleep 60000\nsay fixer done`, lead: true })}`);
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'stale', task: 'say stale done' })}`);
+  for (const n of ['idle1', 'idle2', 'old1', 'stale']) {
+    await expect.poll(spawnedId(ws, n)).toBeTruthy();
+    await idleAgent(ws, spawnedId(ws, n)()!);
+  }
+  for (const n of ['run1', 'run2']) await expect.poll(spawnedId(ws, n)).toBeTruthy();
+  const lead = node(page, 'fixer');
+  await expect(lead).toHaveClass(/running/); // the lead is busy, so "Hide idle agents" keeps it with its moons folded in
+  for (const n of ['run1', 'run2']) {
+    const m = node(page, n);
+    await expect(m).toHaveClass(/running/);
+    await expect(m).not.toHaveClass(/folded/);
+    await expect(m.locator('.sub')).toHaveText(/^running · /); // the captions of the running moons are on stage
+  }
+  await stopOld(page, spawnedId(ws, 'old1')()!);
+  await stopOld(page, spawnedId(ws, 'stale')()!);
+  await page.locator('#core').dispatchEvent('contextmenu');
+  await page.getByRole('menuitem', { name: 'Hide idle agents' }).click();
+  for (const n of ['run1', 'run2']) await expect(node(page, n)).not.toHaveClass(/folded/); // running work never folds
+  for (const n of ['idle1', 'idle2']) await expect(node(page, n)).toHaveClass(/folded/);
+  await expect(node(page, 'old1')).toHaveClass(/folded/);
+  await expect(node(page, 'old1')).toHaveClass(/gray/);
+  await expect(lead.locator('.badge:not(.gray)')).toBeVisible();
+  await expect(lead.locator('.badge:not(.gray)')).toHaveText('+2'); // the hidden idle moons in the cyan badge on the rim
+  await expect(lead.locator('.badge.gray:not(.more)')).toBeHidden(); // the stopped moon is hand-hidden: an empty pool renders no controls
+  await expect(lead.locator('.badge.gray.more')).toBeHidden();
+  await expect(node(page, 'stale')).toHaveClass(/folded/); // the long-stopped single is behind the core's gray handle
+  await expect(page.locator('#coreGray')).toHaveText('+1');
+  expect(await page.locator('#coreGray').evaluate((g) => { const c = g.children[0] as SVGCircleElement; return Math.hypot(+(c.getAttribute('cx') ?? 0), +(c.getAttribute('cy') ?? 0)); })).toBeLessThan(160); // parked on the core's rim, nothing expanded
+  await expect(page.locator('#coreBadge')).toBeHidden(); // no fresh top hidden: no cyan badge on the core
+  const cyan = await page.evaluate(() => [...document.querySelectorAll('#links .link')].filter((l) => !l.classList.contains('folded') && !l.classList.contains('gray')).map((l) => (l as SVGLineElement).style.stroke));
+  expect(cyan).toEqual(['var(--cyan)', 'var(--cyan)', 'var(--cyan)']); // the running lead and its two moons on bright cyan dashed links
+  const geo = await grayGeo(page);
+  expect(geo.crossings).toBe(0); // no link crosses a node it does not touch
+  expect(geo.handles).toHaveLength(1); // the core's parked gray handle alone: the lead's empty pool renders none
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // both pools hand-hidden: no trail
+  await mapOnly(page);
+  await settled(page);
+  await shot(page, 'graph-lead-mixed', page.locator('#view'));
+});
+
 // The core menu with both fold entries: one agent hidden by hand (Show all agents) and one idle
 // agent still shown (Hide idle agents).
 test('graph-core-menu.png: the Jarvis core menu with Hide idle agents and Show all agents', async ({ page }) => {
@@ -484,7 +763,7 @@ const SHOTS = [
   'graph-empty-screen', 'graph-empty-screen-archive',
   'graph-tab-badges-warn', 'graph-tab-badges-full', 'graph-tab-long-name', 'graph-tab-drag', 'graph-conn-lost',
   'graph-node-waiting', 'graph-node-error', 'graph-node-streaming', 'graph-node-stopped',
-  'graph-fold-hidden', 'graph-core-menu', 'graph-menu-clamped', 'graph-node-long-name',
+  'graph-fold-hidden', 'graph-gray-arc', 'graph-gray-core-closed', 'graph-gray-core-arc', 'graph-hide-idle-after', 'graph-lead-mixed', 'graph-core-menu', 'graph-menu-clamped', 'graph-node-long-name',
   'graph-pins-empty-arc', 'graph-pins-limit', 'graph-pin-long-label',
   'graph-pin-dialog-edit', 'graph-pin-dialog-error', 'graph-pin-menu',
 ];

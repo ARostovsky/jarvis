@@ -114,11 +114,40 @@ body.panel-open svg {
   opacity: .5;
   animation: none;
 }
-/* nothing flows to a stopped agent */
+/* nothing flows to a stopped agent: a gray-pool link keeps the gray-line ink (a luminance step the
+   raw gray at half opacity would lose) but goes faint dotted, so the gray arc reads as a whisper of
+   the bright dashed cyan, never its equal */
+.link.gray {
+  stroke: var(--gray-line);
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
+  opacity: .7;
+  animation: none;
+}
+/* the dotted trail of an open gray arc (the Q8 A+C look): threads the revealed stopped moons along
+   their own radius and ends at the +N handle, so the badge visibly terminates the arc instead of
+   hanging in the air. The pool's own dotted gray ink, held above the 3.4:1 ink guard (the gray links
+   at .7 fall under it), no animation, no glow. Gone with the arc on re-cap. */
+#arcs path {
+  fill: none;
+  stroke: var(--gray-line);
+  stroke-width: 1.2;
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
+  opacity: .9;
+}
 .link.lit {
   stroke: var(--cyan);
   stroke-width: 2;
   opacity: 1;
+}
+/* a gray-pool agent sits on the outer arc of its parent's fan: the dashed ghost ring, a step brighter
+   than the idle cyan so the pool is told by luminance, not hue alone */
+.node.gray {
+  --c: var(--gray-line);
+}
+.node.gray .ring {
+  stroke-dasharray: 5 4;
 }
 .node {
   cursor: pointer;
@@ -140,10 +169,35 @@ body.panel-open svg {
 }
 .node .badge text,
 #core .badge text {
-  font-size: 12px;
+  font-size: 16px; /* the badge glyphs are controls: they must read at the fit scale, not decorate */
   letter-spacing: 0;
   font-weight: 400;
   fill: var(--cyan);
+}
+/* the small gray +N handle of the long-stopped pool: a dim archive expander next to the cyan badge,
+   bright enough to read (the pool's only control), attached to its parent's rim or its gray arc */
+.badge.gray circle {
+  stroke: var(--gray-line);
+  opacity: .9;
+}
+.badge.gray text {
+  fill: var(--muted);
+}
+/* the core's own gray badges need the id-qualified override: #core .badge text paints cyan and outranks the plain class */
+#core .badge.gray text {
+  fill: var(--muted);
+}
+/* the collapse dash: a deliberate minus with real ink, as heavy as the +N glyphs read */
+.badge .dash {
+  stroke: var(--cyan);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.badge.gray .dash {
+  stroke: var(--muted);
+  stroke-width: 2.5;
+  stroke-dasharray: none;
+  opacity: 1;
 }
 .node text {
   fill: var(--text);

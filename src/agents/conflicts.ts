@@ -2,8 +2,16 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { timed, logLine, allow } from '../server/perf.ts';
+import type { Status } from './agents-types.ts';
 
 export type Conflict = { a: string; b: string; paths: string[] };
+
+// A lane the arbiter may still have to sequence: working now, or idle/error for less than the TTL, on the same
+// idleSince clock the sweep reads (src/agents/idle-ttl.ts). ttl 0 (the knob off) keeps the old filter: every
+// non-stopped lane is live. An undefined idleSinceMs counts as stale: excluded.
+export const laneLive = (status: Status, idleSinceMs: number | undefined, ttlMinutes: number, now: number): boolean =>
+  status === 'running' || status === 'waiting' ||
+  (status === 'idle' || status === 'error') && (ttlMinutes === 0 || (idleSinceMs !== undefined && now - idleSinceMs < ttlMinutes * 60_000));
 
 // The git calls are async, so the event loop stays free; one check (all pairs of one branch) still gets BUDGET_MS in total, the pairs left after it are skipped.
 const BUDGET_MS = 10_000;
