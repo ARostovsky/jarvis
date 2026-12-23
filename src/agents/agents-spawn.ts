@@ -8,7 +8,7 @@ import { roleLines, roleModelEntry, rolePromptOf, resolveSpawn } from './agents-
 import { ARBITER, EFFORTS, type Agent } from './agents-types.ts';
 import type { ItemWorkdir } from './agents-worktree.ts';
 
-export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string };
+export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string };
 
 // spawnAgent's role resolution: the role of the squad (unknown id refused), and the step prompt from the
 // role: its own prompt when set, else the hint of its base (spec.stepPrompt wins).
@@ -40,11 +40,12 @@ export const spawnAgentTool = ({ squadOf, agents, owner, spawnAgent, ok }: Spawn
     role: (ids.length ? z.enum(ids as [string, ...string[]]) : z.string()).optional().describe('squad role from the list above; without it the agent runs on the workspace\'s own connection choice, else the squad arbiter\'s connection and model'),
     lead: z.boolean().optional().describe('default false: the agent has no spawn_agent and works alone. true for multi-part or scattered work the agent should split into sub-agents; the default once the work needs more than two agents.'),
     effort: z.enum(EFFORTS).optional().describe('reasoning effort, an override of the role\'s own'),
-  }, async ({ name, task, repo, role, effort, lead }) => {
+    memoryTask: z.string().min(1).optional().describe('task memory slug (lowercase letters, digits and dashes, at most 40 chars): agents spawned with the same slug share one task memory folder; sub-agents inherit it'),
+  }, async ({ name, task, repo, role, effort, lead, memoryTask }) => {
     const parent = agents.get(owner)!;
     const choice = resolveSpawn(squadOf(), role, effort, owner === ARBITER ? undefined : parent.role, parent.effort);
     if (!choice.ok) throw new Error(choice.error);
-    const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead });
+    const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead, memoryTask });
     return ok({ id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) });
   });
 };

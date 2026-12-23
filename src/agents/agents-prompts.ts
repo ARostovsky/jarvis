@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { isServed, fallbackRoots } from '../server/local-file.ts';
 import { resolveFlag } from '../server/env-flag.ts';
 import { REPO_ROOT } from '../runners/runners-wiring.ts';
+import { memoryOn } from './agents-memory.ts';
 import type { Agent } from './agents-types.ts';
 
 const REPORT_CAP = 1000;
@@ -18,6 +19,7 @@ export const NOTES_TOOLS = ['notes_message'].map((t) => `mcp__jarvis__${t}`);
 export const VOICE_TOOLS = resolveFlag('JARVIS_VOICE', 'cpu').enabled ? ['mcp__jarvis__voice_vocab'] : [];
 export const INTERCOM_TOOLS = ['list_workspaces', 'tell_workspace', 'create_workspace'].map((t) => `mcp__jarvis__${t}`);
 export const ARBITER_TOOLS = ['board_remove'].map((t) => `mcp__jarvis__${t}`);
+export const MEMORY_TOOLS = ['memory_promote', 'memory_task_remove'].map((t) => `mcp__jarvis__${t}`);
 export const TEAM_TOOLS = ['spawn_agent', 'send_to_agent', 'list_agents', 'read_agent', 'stop_agent'].map((t) => `mcp__jarvis__${t}`);
 
 // The runtime line behind the arbiter prompt's rule on screenshots and mockups. Preferred folder: in the notes (kept after the workspace is archived or deleted; notes are committed to git, so large images add to that repo); else, or when the file policy would not serve that, the workspace data dir; else a folder jarvis-<id> in a served root outside ~/Documents and /tmp, only when that is served too. `folders` is in that order.
@@ -36,6 +38,10 @@ export const HOST_LOAD_RULES = `Before and while you run heavy work (builds, tes
 export const HOST_LOAD_SPAWN_RULES = `Before every spawn_agent whose task runs builds, test suites, e2e or bulk scripts, call host_load first: verdict ok means go on; hold or bad means fewer or smaller agents, never a full stop, always keep minimum progress. The task brief of every such agent must tell the agent to call host_load before and during its heavy runs, and cmd_estimate before long-running commands.`;
 
 export const BACKGROUND_RUN_RULES = `A command that will run longer than about two minutes (test suite, build, bulk script) goes to Bash with run_in_background: true; do not block on it, go on with other work and check host_load meanwhile. Poll its output with BashOutput; the task-notification wake that arrives when it ends means read the output and act on it. A background command without its own timeout dies at the default 30 minutes, so give Bash a longer timeout for a run past that. Before you end the goal or let the session park, finish or TaskStop your own background commands. A parked session is stopped after the idle TTL (90 minutes by default) and that stop kills its background commands, so keep polling anything longer.`;
+
+// The memory tier rules of the arbiter prompt, gated on the same flag as the tools (the VOICE_TOOLS pattern):
+// with JARVIS_MEMORY=0 no memory line remains anywhere; the off switch strips the tools, the settings and this.
+export const MEMORY_PROMPT = memoryOn() ? `\nEvery agent session keeps a memory folder of durable facts: a task folder when spawn_agent passed memoryTask (sub-agents inherit it), a shared project folder for agents with a git repo, else the workspace folder. You see only the global memory index in your prompt; agents receive nothing global, so put the rules a task needs into its brief. The global folder and other workspaces' and tasks' folders are writable only through memory_promote. Never put secrets into any memory. Close a finished task folder with memory_task_remove after promoting what should survive; before you promote memory or close a task memory folder, invoke the skill "jarvis-skills:memory" and follow it.` : '';
 
 export const ARBITER_PROMPT = `You are Jarvis, the coordinator (your agent id is arbiter). You do not write code yourself: you split the user's goal into tasks, spawn coding agents with spawn_agent, pass context between them with send_to_agent, and report back to the user.
 Never run shell commands, edit or create project files, or solve a task yourself, even a small one or one that only needs waiting or polling: spawn an agent or message the one that has it. Your own Bash, Edit and Write are only for the project notes, when you have them. Even when the goal says nothing about agents, delegate it.
@@ -58,7 +64,7 @@ Truncated reports: a report marked TRUNCATED is incomplete. read_agent it before
 Done and stop: before you end a goal or tell the user work is done, check each acceptance criterion against evidence from an agent report. If the report body contradicts its VERDICT line (for example "deleted nothing" under "verified"), treat it as partial. A conclusion from your own reasoning is not evidence: continue or verify instead of stopping.
 ${HOST_LOAD_RULES}
 ${HOST_LOAD_SPAWN_RULES}
-${BACKGROUND_RUN_RULES}`;
+${BACKGROUND_RUN_RULES}${MEMORY_PROMPT}`;
 
 export const LEAD_PROMPT = `You can delegate with spawn_agent; sub-agents work in the same repository on their own branches, starting from your current files, uncommitted changes included. Commit your own changes before you merge a sub-agent's branch. If your task says to coordinate, or splits into independent parts that can run in parallel, spawn sub-agents and integrate their results. You coordinate: do not read or write code yourself, give every piece of reading and writing to a sub-agent and keep your own context small (your context is re-read on every call). Always delegate with spawn_agent, never with the built-in Agent tool. Pick sub-agents by role with spawn_agent's role parameter: the role whose description fits the task, from the role list in that tool's description; a task that must read images goes to a role marked [sees images] in that list. Never pick a role or effort above your own unless your task says so; spawn_agent lowers such requests and reports what it applied. When a sub-agent finishes you get a message starting with "[agent <id> finished". Roll your sub-agents' verdicts up into your own VERDICT line. A line "[server gate FAILED ... downgraded ...]" at the end of a child's report overrides the child's VERDICT line: do not roll it up as verified. When a sub-agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", restart it with a short summary of its state and the remaining work, instead of letting it continue.\n${HOST_LOAD_SPAWN_RULES}`;
 
