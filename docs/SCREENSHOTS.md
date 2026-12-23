@@ -1,52 +1,91 @@
 # Screenshots
 
-How the UI pngs are taken. The specs live in `scripts/shots/` (one per UI area), run through one shared Playwright config and are never part of the gates: `npm run check`, `npm test` and `npm run e2e` do not see them (the e2e config keeps `testDir: 'e2e'`).
+The UI pngs are taken by Playwright specs in `scripts/shots/`, one spec per UI area, run through one shared config (`scripts/shots/shots.config.ts`). They are never part of the gates: `npm run check`, `npm test` and `npm run e2e` do not see them, because the e2e config keeps `testDir: 'e2e'`.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run shots` | Retakes every `@docs` png straight into `docs/screenshots`, one server per area, areas sequential. Afterwards `git diff` shows exactly which pngs moved; a human reviews them before commit. |
+| `npm run shots` | Retakes every `@docs` png straight into `docs/screenshots`. One server per area, areas sequential. Afterwards `git diff` shows exactly which pngs moved; a human reviews them before commit. |
 | `SHOTS_DIR=<folder> npm run shots:<area>` | One area into an explicit folder: a scratch dir while iterating, or `docs/screenshots` to retake just that area. |
+| `npm run shots:metrics-dialog` | Shell wrapper (`scripts/shots/metrics-dialog-shots.sh`) around the Metric collectors spec; also has a live mode (see Live shots). |
+| `npm run shots:ui-live` | Shell wrapper (`scripts/shots/ui-live-shots.sh`) for live shots of a RUNNING instance (see Live shots). |
 
-Areas, one row per area. Every row runs through its alias with `SHOTS_DIR=<folder>` set; the spec is `scripts/shots/<area>-shots.spec.ts`. "Tests" is the number of `test()` blocks in the spec; a test can shoot more than one png.
+## Areas
 
-| Area | Command | Tests | Covers |
+Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-level `test()` blocks of the spec, counted from the spec file. One test can write several pngs: a frames test shoots the head, footer and frame pngs of one dialog in a single block.
+
+| Alias | Spec or script | Tests | Covers |
 | --- | --- | --- | --- |
-| `connections` | `npm run shots:connections` | 2 | the Connections dialog and its login pane |
-| `squads` | `npm run shots:squads` | 9 | the squads list and squad edit dialogs with their popovers and error cards |
-| `misc` | `npm run shots:misc` | 4 | chrome bits: menus, status strip, setup dialogs |
-| `panels` | `npm run shots:panels` | 6 | the panel columns popover, the pipeline panels, the checks and queue columns, the controls |
-| `app` | `npm run shots:app` | 4 | whole-app views: hero, an agent log, the node menu, a folded team |
-| `pins` | `npm run shots:pins` | 1 | the pin orbit around Jarvis |
-| `states` | `npm run shots:states` | 18 | the design backlog of raw dialog states |
-| `chips` | `npm run shots:chips` | 12 | the state-chip corpus gallery with its consistency audit |
-| `ux` | `npm run shots:ux` | 12 | the 43-shot layout self-check, outside the convention below |
-| `buttons` | `npm run shots:buttons` | 13 | the gallery of every button group, with the frame invariants asserted before each shot |
-| `connstyle` | `npm run shots:connstyle` | 7 | the form-sections gallery of the five scoped dialogs, with the canonical invariants asserted |
-| `frames` | `npm run shots:frames` | 15 | the dialog frame kit: the head, footer, close cross, dim guard and width rule of every `<dialog>`, with the frame invariants asserted |
-| `rows` | `npm run shots:rows` | 6 | the panel list rows gallery, jobs wide and narrow, pipeline and the Runners Jobs tab, with the one-line-per-run invariants asserted |
-| `popovers` | `npm run shots:popovers` | 10 | the guard gallery of the anchored menus and the panel and dialog popovers, with the shared frame rules asserted in the DOM: opaque fill tokens, pinned z tiers, one padding and item height per menu; the tooltips corpus stays separate, the surfaces differ in geometry by design, the spec pins the shared rules only |
-| `tooltips` | `npm run shots:tooltips` | 5 | the live tooltip surfaces: the panel divider's row-count bubble, the connections cache card below and above its row, the sparkline value tip, with the tier invariants asserted in the DOM: paint and radius from the tokens, one padding per family, pointer-events none; the native title hints are pinned as DOM invariants, never shot |
-| `empties` | `npm run shots:empties` | 14 | the no-data corpus gallery: the first-run page, the empty dialog lists, the panel stubs and the no-hit searches, with one font-size, weight and color per empty tier asserted in the DOM and swept in the CSS |
-| `labels` | `npm run shots:labels` | 16 | every text label outside the five connstyle dialogs: panel titles, column headers, toolbar labels, tile captions, field labels, status and legend text, with one computed size/weight/colour per tier, the tier geometry and a no-raw-hex sweep over the label rules asserted |
-| `loading` | `npm run shots:loading` | 14 | every busy and in-flight surface held open by gated routes, with the spinner, strip and list tier invariants asserted in the DOM |
-| `scroll` | `npm run shots:scroll` | 10 | every scrollable surface with its tier asserted in the DOM and swept in the CSS: the global thin bar, the hidden-bar mockup bodies, the squad-edit 8px webkit bar and the stable panel gutter |
-| `icons` | `npm run shots:icons` | 10 | the icon corpus: the gear and dialog cross of the 32px chrome slots, the small toast and panel crosses, the text crosses of the jobs and connections rows, the archive chevron, the Show-mode eye, the tab badge and the data-URI select chevron, with one glyph size, slot and actual stroke weight per tier, the cross ink centred, the --icon-* token reads and a no-raw-hex-or-size sweep over the icon rules asserted |
-| `focus` | `npm run shots:focus` | 13 | the interaction states: the keyboard focus ring of every focus family, the hover tints of menus, rows, chips and buttons, the send press and the disabled looks, with the one ring triple, the documented offset set, the three field-focus looks and a no-raw-hex sweep over the state rules asserted |
+| `connections` | `connections-shots.spec.ts` | 2 | the Connections dialog and its login pane |
+| `squads` | `squads-shots.spec.ts` | 9 | the squads list and squad edit dialogs, popovers, error cards |
+| `misc` | `misc-shots.spec.ts` | 4 | chrome bits: menus, status strip, setup dialogs |
+| `panels` | `panel-shots.spec.ts` | 6 | the panel columns popover, pipeline panels, checks and queue columns, controls |
+| `app` | `app-shots.spec.ts` | 4 | whole-app views: hero, an agent log, the node menu, a folded team |
+| `pins` | `pins-shots.spec.ts` | 1 | the pin orbit around Jarvis |
+| `states` | `states-shots.spec.ts` | 18 | the design backlog of raw dialog states |
+| `chips` | `chips-shots.spec.ts` | 12 | the state-chip corpus gallery with its consistency audit |
+| `ux` | `ux-shots.spec.ts` | 12 | the numbered whole-UX layout series, plus `layout-report.md` and `layout-report.json` |
+| `buttons` | `buttons-shots.spec.ts` | 13 | the gallery of every button group, frame invariants asserted |
+| `connstyle` | `connstyle-shots.spec.ts` | 7 | the form-sections gallery of the five scoped dialogs |
+| `frames` | `frames-shots.spec.ts` | 15 | the dialog frame kit: head, footer, close cross, dim guard, width rule |
+| `rows` | `rows-shots.spec.ts` | 7 | panel list rows, jobs wide and narrow, pipeline, the Runners Jobs tab |
+| `popovers` | `popovers-shots.spec.ts` | 10 | anchored menus and panel and dialog popovers, shared frame rules asserted |
+| `tooltips` | `tooltips-shots.spec.ts` | 5 | live tooltip surfaces, tier invariants asserted; native title hints asserted in the DOM, never shot |
+| `empties` | `empties-shots.spec.ts` | 14 | the no-data corpus: first-run page, empty dialog lists, panel stubs, no-hit searches |
+| `labels` | `labels-shots.spec.ts` | 16 | every text label outside the five connstyle dialogs |
+| `loading` | `loading-shots.spec.ts` | 14 | every busy and in-flight surface held open by gated routes |
+| `scroll` | `scroll-shots.spec.ts` | 10 | every scrollable surface with its scrollbar tier |
+| `icons` | `icons-shots.spec.ts` | 10 | the icon corpus: chrome slots, crosses, chevrons, badges, the select eye |
+| `focus` | `focus-shots.spec.ts` | 13 | focus rings, hover tints, the send press, the disabled looks |
+| `chat` | `chat-shots.spec.ts` | 15 | log content kinds, task head, VIEW menu, context meter, composer, ask cards, error toast |
+| `voice` | `voice-shots.spec.ts` | 3 | voice input states: idle mic, recording strip, cancelled tap; boots its own stub server |
+| `graph` | `graph-shots.spec.ts` | 18 | the agent graph: tab badges, node statuses, fold state, core and tag menus, pin dialog |
+| `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: gear menu, Archived workspaces, New workspace, dirty agent delete |
+| `panels-extra` | `panels-extra-shots.spec.ts` | 19 | checklist panel, Metrics panel edges, Jobs panel extras, the Pipelines dialog |
+| `runners-extra` | `runners-extra-shots.spec.ts` | 8 | Runners dialog and Metric collectors states the other specs skip |
+| `metrics-dialog` | `metrics-dialog-shots.sh` | 10 | every visual state of the Metric collectors dialog and the Metrics panel |
+| `ui-live` | `ui-live-shots.sh` | 49 | live shots of a RUNNING instance, 11 live specs (see Live shots) |
 
 The corpus galleries from `connstyle` on are never `@docs`: their pngs live in the notes gallery, not in `docs/`.
 
-`SHOTS_DIR` is explicit and required for the per-area aliases. Without it every test skips, no server starts and nothing is written, so no gate or stray invocation can ever produce a png.
+## Suite rules
 
-## Ports
+- `SHOTS_DIR` is explicit and required for every alias. Without it every test skips, no server starts and nothing is written, so no gate or stray invocation can ever produce a png.
+- Every capture is preceded by DOM assertions of the state it names. Nothing in the repo reads png bytes.
+- Most specs end with an afterAll self-check: every png written must exist and be non-trivially sized (over 2 KB). The state-to-png mapping lands in a manifest next to the pngs: `manifest.json` for the newer specs, `manifest-<area>.json` for the older corpus specs.
+- Every invocation is one Playwright worker with one fake-SDK server on `E2E_PORT` (default 7798, the e2e gate's base). A run uses more than that one port: the voice spec boots its own server at `E2E_PORT + 1000`, and panels-extra one at `E2E_PORT + 100`. Set `E2E_PORT` whenever anything runs concurrently.
+- Specs share their run's server, so they force preconditions through the API, never rely on suite order, and clean up their workspaces and collectors in afterEach. Some specs additionally pin serial mode for one shared scene.
 
-Every invocation starts one fake-SDK server on `E2E_PORT` (default 7798, the e2e gate's base). Set `E2E_PORT` (for example 4740 and up) whenever anything else runs concurrently, and run one Playwright process at a time: the config is one worker, one server.
+## Live shots
+
+Live specs shoot a RUNNING Jarvis instance instead of a throwaway fake-SDK server. There are 11 of them, all named `*-live-shots.spec.ts`:
+
+`agent-card`, `connections-squads`, `dialogs-panels`, `metrics-dialog`, `metrics-panel`, `panel-ux`, `pipe-panel`, `pipelines`, `pipelines-manage`, `runners`, `wssetup`.
+
+`npm run shots:ui-live` runs `scripts/shots/ui-live-shots.sh`, which runs all 11 through `scripts/shots/live-shots.config.ts`:
+
+- `SHOTS_BASE_URL` must point at the running instance, for example `SHOTS_BASE_URL=http://localhost:7777`. Without it the run refuses to start.
+- The outdir is the first argument, else `SHOTS_DIR`. With neither set the run refuses to start.
+- Nothing is booted: the live config has no webServer at all, it just reuses the instance at `SHOTS_BASE_URL`. Port 7777 is allowed, unlike every test server.
+- The run is strictly read-only. The specs only do what a viewer does: navigate, select rows, view tabs, scroll, open and close dialogs. No fixture is written.
+- What the states are is decided by the real data, not by the specs. A state the data does not hold is skipped with the reason, not failed.
+- The run writes only `live-*.png` and `manifest-live.json` into the outdir, after clearing old `live-*.png` first.
+- The Playwright process is pinned to the two most idle cores and niced, so it stays out of the machine's way. The script needs at least 2 cores.
+
+`npm run shots:metrics-dialog` has a live mode too: with `SHOTS_BASE_URL` set, the same wrapper drives only `metrics-dialog-live-shots.spec.ts` against the running instance, with the same read-only contract.
+
+## How a live run differs from a fake-SDK run
+
+- Fake-SDK run: Playwright boots one throwaway server (fake SDK, throwaway data dir) and the specs force every state through the API.
+- Live run: no server is booted, the real instance and its real data decide what can be shot, and nothing is ever written to the server.
+- The live specs are standalone on purpose: importing `e2e/helpers.ts` would pull in `playwright.config.ts`, which strips `JARVIS_*` env vars and makes throwaway XDG dirs, all wrong for a live instance whose env and data are the user's real ones. They import only `@playwright/test` and `scripts/shots/live-shots-lib.ts`.
+- The live config also waits longer (15s expects, 10s actions): a live instance answers slower than a throwaway one.
 
 ## The two audiences
 
-- **Docs shots.** Polished, committed in `docs/screenshots/`, referenced from `docs/*.md`. Their tests carry the `@docs` tag in the title, and `npm run shots` retakes exactly these. The png keeps the file name the docs prose references.
-- **Design states.** Raw states from a mockup round, never referenced by prose. Their tests carry no tag. They live in the notes workspace (`jarvis-notes/workspaces/jarvis-connection-refactoring-riga/shared/states/`), not in the repo: point `SHOTS_DIR` at a scratch dir or that folder, never at `docs/`. `npm run shots` cannot write them (no states test is `@docs`). They may go stale; that is accepted.
+- **Docs shots.** Polished, committed in `docs/screenshots/`, referenced from `docs/*.md`. Their tests carry the `@docs` tag in the title, and `npm run shots` retakes exactly these. The png keeps the file name the docs prose references. Only the six areas the `shots` alias loops over carry `@docs` tags: connections, squads, misc, panels, app, pins.
+- **Design states.** Raw states from a mockup round, never referenced by prose. Their tests carry no tag. They live in the notes workspace, not in the repo: point `SHOTS_DIR` at a scratch dir or that notes folder, never at `docs/`. `npm run shots` cannot write them (no states test is `@docs`). They may go stale; that is accepted.
 
 ## Naming
 
@@ -56,7 +95,7 @@ Every invocation starts one fake-SDK server on `E2E_PORT` (default 7798, the e2e
 
 ## Definition of done for a UI change
 
-1. The owning area spec pins the change with DOM assertions: an `expect()` before every screenshot, on the elements the change touched. Nothing in the repo reads png bytes.
+1. The owning area spec pins the change with DOM assertions: an `expect()` before every screenshot, on the elements the change touched.
 2. `npm run shots` (or the area alias) retakes the pngs, and the changed pngs are committed together with the code in the same change.
 3. Docs prose that references a renamed or retaken png is updated in the same change.
 4. No png is committed that no spec can reproduce.

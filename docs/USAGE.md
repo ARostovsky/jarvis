@@ -1,10 +1,10 @@
 # Using Jarvis
 
-The details behind the [README](../README.md): what the screen shows, controls, safety, costs and the settings. Topics with their own page: [voice input](VOICE.md), [runner sources](RUNNERS.md), [metric collectors](METRIC-COLLECTORS.md), [pipelines](PIPELINES.md), [notes](NOTES.md), [Telegram](TELEGRAM.md), [the harness](HARNESS.md) and [connections and squads](CONNECTIONS.md). For internals see [ARCHITECTURE.md](ARCHITECTURE.md).
+The details behind the [README](../README.md): what the screen shows, the controls, safety, costs and the settings. Topics with their own page: [voice input](VOICE.md), [runner sources](RUNNERS.md), [metric collectors](METRIC-COLLECTORS.md), [pipelines](PIPELINES.md), [notes](NOTES.md), [Telegram](TELEGRAM.md), [the harness](HARNESS.md) and [connections and squads](CONNECTIONS.md). For internals see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Contents
 
-- [What you see](#what-you-see): map, log, approvals, controls, pins, big teams, voice input (short), connections and squads, health dot, notes folder, workspace setup, panels and jobs, open items
+- [What you see](#what-you-see): the map, the log and chat, approvals, controls, pins, big teams, voice input, connections and squads, the health dot, the notes folder, workspace setup, panels and jobs, open items
 - [Safety](#safety)
 - [Costs](#costs)
 - [Agent memory](#agent-memory)
@@ -29,7 +29,9 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 ### Log and chat
 
 - Click a circle to open its log: task, messages, tool calls with their wall time, cost per step.
-- A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest (nothing is deleted). An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast. Switching workspace opens the Jarvis chat at once with a "loading…" line, until the new log arrives.
+- A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest. Nothing is deleted.
+- An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast.
+- Switching workspace opens the Jarvis chat at once with a "loading…" line, until the new log arrives.
 - Give goals in Jarvis's chat. Other agents' inputs are locked; double-click one to write anyway.
 
 ![An agent's log: the task, messages to its helpers, a board note, the cost](screenshots/agent.png)
@@ -44,29 +46,50 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 ### Controls
 
 - Drag a tab left or right to reorder workspaces; the order is kept across restarts.
-- Jarvis in one workspace can message Jarvis in another (`tell_workspace`, e.g. a heads-up about a shared branch). Messages are urgent by default and wake an idle target; a reply to an urgent message is urgent too. With `urgent: false` an idle one is not woken: its tab shows a count of unread messages, and they arrive with its next turn. A wake happens only if the target is idle (a stopped one stays stopped; the reply says which targets were not woken). To stop endless ping-pong, one Jarvis wakes the same one at most 4 times in 5 minutes, and two Jarvises wake each other at most 6 times in total until you write to one of them; further urgent messages are only queued and read at the recipient's next turn.
-- A workspace's Jarvis can start another workspace with a task (`create_workspace`). Use it when you ask a workspace to hand a separate task to a new one. The new workspace gets the same project (unless another is given), notes folder (for another project the one last used with it, else the creator's; with its own subfolder `workspaces/<id>/` in it) and Jarvis setup, and sees only the task text, so the task must be self-contained. The creating workspace keeps running. Refused while working on a message from another workspace, and after 3 creations until you write to it again.
 - Right-click an agent, Jarvis or a tab: model, effort, stop, delete, hide, rename, archive.
 
 ![Right-click menu on the frontend agent: Open log, Model, Effort, Hide, Stop, Delete agent](screenshots/menu.png)
+
+**Messages between workspaces.**
+
+- Jarvis in one workspace can message Jarvis in another (`tell_workspace`), for example a heads-up about a shared branch.
+- Messages are urgent by default and wake an idle target. A reply to an urgent message is urgent too.
+- With `urgent: false` an idle target is not woken: its tab shows a count of unread messages, and they arrive with its next turn.
+- A wake happens only if the target is idle. A stopped one stays stopped; the reply says which targets were not woken.
+- To stop endless ping-pong: one Jarvis wakes the same one at most 4 times in 5 minutes, and two Jarvises wake each other at most 6 times in total until you write to one of them. Further urgent messages are only queued and read at the recipient's next turn.
+
+**New workspaces from chat.**
+
+- A workspace's Jarvis can start another workspace with a task (`create_workspace`); use it to hand a separate task to a new one.
+- The new workspace gets the same project (unless another is given) and the same Jarvis setup. For the notes folder: another project gets the one last used with it, else the creator's, with its own subfolder `workspaces/<id>/` in it.
+- The new workspace sees only the task text, so the task must be self-contained. The creating workspace keeps running.
+- The request is refused while the creator works on a message from another workspace, and after 3 creations until you write to it again.
 
 ### Pins
 
 ![Three pins on the orbit around Jarvis; the Status pin has just been sent](screenshots/pins.png)
 
-Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin; tags are dimmed until you point at them (the pointer in the area of one side lights up that side, the tag under it a bit more). It stays on Jarvis whichever agent you select and whether the chat is open or not. The orbit moves and zooms with the map; when you zoom far out the tags stop shrinking at a readable size.
+Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin.
 
-- Click a tag to send its text to Jarvis at once. The tag flashes and a beam runs to the circle. Your draft in the chat input and the selected agent stay as they are, and a busy Jarvis queues the message like any other.
-- Hover the tags of a side (or tab into them) to light them up; the **+ PIN** tag shows only then, below the last tag (not at all once the list holds 12 pins); a new pin joins the side the tag was on. It opens a dialog: the text (sent as written, line breaks included, up to 4000 characters) and an optional label (up to 40 characters) that is shown on the tag instead of the first line of the text. Hover a tag for the full text.
-- Drag a tag to move it: up or down within its side, or across to the other side of the circle. The place is saved with the pin. Agents, the chat panel and the window do not shift them. The rows of a side re-centre on the circle when you add or delete a pin there, and the tags grow with the zoom only when the map is zoomed far out (they keep a readable size).
+- Tags are dimmed until you point at them. The pointer in the area of one side lights up that side, and the tag under it a bit more.
+- The orbit stays on Jarvis whichever agent you select, and whether the chat is open or not.
+- The orbit moves and zooms with the map. Zoomed far out, the tags stop shrinking at a readable size.
+- Click a tag to send its text to Jarvis at once: the tag flashes and a beam runs to the circle. Your draft in the chat input and the selected agent stay as they are; a busy Jarvis queues the message like any other.
+- Hover the tags of a side (or tab into them) to light them up. The **+ PIN** tag shows only then, below the last tag, and not at all once the list holds 12 pins; a new pin joins the side the tag was on.
+- The pin dialog takes the text, sent as written, line breaks included, up to 4000 characters. An optional label, up to 40 characters, is shown on the tag instead of the first line of the text. Hover a tag for the full text.
+- Drag a tag to move it: up or down within its side, or across to the other side. The place is saved with the pin. Agents, the chat panel and the window do not shift them.
+- The rows of a side re-centre on the circle when you add or delete a pin there. The tags grow with the zoom only when the map is zoomed far out; they keep a readable size.
 - Right-click a tag for **Edit…**, **Move up**, **Move down**, **Move to the other side** and **Delete**.
-- Pins are per project: every workspace on the same project folder shows the same list (up to 12 pins; at the limit the **+ PIN** tag is gone), another project has its own, and a new project starts empty. A workspace without a project uses one global list. Switching workspace swaps the tags. The lists live in `$XDG_CONFIG_HOME/jarvis/pins.json`.
+- Pins are per project: every workspace on the same project folder shows the same list, up to 12 pins; at the limit the **+ PIN** tag is gone. Another project has its own list, and a new project starts empty. A workspace without a project uses one global list. Switching workspace swaps the tags.
+- The lists live in `$XDG_CONFIG_HOME/jarvis/pins.json`.
 
 ### Big teams
 
-- Every agent ends its report with a `VERDICT: verified`, `partial` or `failed` line; Jarvis routes on it. A small task goes straight to one agent, a large or unclear goal gets a planner agent first.
+- Every agent ends its report with a `VERDICT: verified`, `partial` or `failed` line; Jarvis routes on it.
+- A small task goes straight to one agent. A large or unclear goal gets a planner agent first.
 - A lead folds its helpers into a `+N` badge while none of them works.
-- Only agents Jarvis starts as leads (for a large multi-part area) can hire helpers; other agents work alone. A lead shows as running until its helpers are done, then reports to Jarvis once (a restart in between loses that report).
+- Only agents Jarvis starts as leads (for a large multi-part area) can hire helpers; other agents work alone.
+- A lead shows as running until its helpers are done, then reports to Jarvis once. A restart in between loses that report.
 - Jarvis hides agents that were idle over 10 minutes once it has more than 8. Right-click Jarvis for **Hide idle agents** or **Show all agents**.
 
 ![A big team: two leads folded into +6 and +5, and Jarvis hiding 10 idle agents](screenshots/fold.png)
@@ -77,15 +100,18 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 ### Connections and squads
 
-**Connections...** (gear menu, top right) lists how agents reach an LLM: **Anthropic login** (built in) and gateways you add, for example a company LiteLLM. Clicking **Anthropic login** opens its own pane: read-only identity facts (your CLI login, the fixed haiku/sonnet/opus list) plus one editable Settings block (the effort map and per-model context limits) that saves into the login record, not into a connection. **ADD CONNECTION** asks for a name, the base URL of the gateway (a trailing `/` or `/v1` is removed), the API key and the models it serves; each model row carries the model id exactly as the gateway knows it, whether it sees images, its context window, its reset percents (defaults 50 and 75) and its prices. An `effortMap` row (low / medium / high) translates Jarvis effort words into the words the provider understands (for example high becomes max on Qwen). **TEST CONNECTION** sends a 1-token request per model to the gateway with the values in the form and saves nothing (an empty key field on an edit uses the stored key); the line under each model row reads ok or failed: with the reason, and the Models header shows the time of the run and how many models answered ok. **SAVE** stores the form. On edit, an empty key field keeps the stored key. Claude Code officially supports only Claude-named models through a gateway; other names may work, with no guarantee.
-
-Every workspace runs on a **squad**: the role pool the Jarvis of that workspace spawns from, the long-lived support agents (logists) it messages by id, the cost ceiling and the session limits. **Squads...** (gear menu) lists the squads, marks the default and edits them (roles, logists, arbiter, limits, ceiling). The New workspace form picks the squad (the default is preselected). The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the same choice as the tab menu entry **Squad...**. Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider. Everything about the two files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
-
-A connection that a squad role or logist names cannot be deleted, and neither can a squad that a workspace uses (the last squad never). Keys are stored in `~/.config/jarvis/connections.json` (readable only by you) and are never sent to the browser again; the list shows only the last 4 characters.
+- **Connections…** (the gear menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
+- Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists), the cost ceiling and the session limits. **Squads…** (gear menu) lists the squads, marks the default and edits them; the New workspace form picks the squad with the default preselected.
+- The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the same choice as the tab menu entry **Squad…**.
+- Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
+- Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
 
 ### Health dot
 
-The dot at the bottom left shows whether the connection of the open workspace works, from the outcome of real runs: green the last run through it succeeded, amber slow or rate limited, red auth, network or server error, grey nothing has run through it yet. Bad prompts, tool errors and aborted runs do not change it. Click to test now: one tiny request through the connection of the open workspace's squad; while it runs the dot is a spinner and the outcome lands like a real run. It follows the open workspace, not a global state.
+- The dot at the bottom left shows whether the connection of the open workspace works, from the outcome of real runs. It follows the open workspace, not a global state.
+- Green: the last run through it succeeded. Amber: slow or rate limited. Red: auth, network or server error. Grey: nothing has run through it yet.
+- Bad prompts, tool errors and aborted runs do not change it.
+- Click to test now: one tiny request through the connection of the open workspace's squad. While it runs the dot is a spinner, and the outcome lands like a real run.
 
 ### Notes folder
 
@@ -93,9 +119,12 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 
 ### Workspace setup
 
-Right-click a workspace tab for its menu: **Rename**, **Workspace setup…**, **Notes folder…**, **Squad…**, **Stop all agents** and, below a line, **Archive workspace**. The menu opens below the tab, never over it. The gear at the top right holds the global dialogs instead: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
-
-**Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the gear-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default). Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open, and a tab with unsaved changes carries a warn dot on its label. Closing the dialog with unsaved changes in any tab asks once and lists the tabs. The dialog always follows the workspace it was opened from, also when you open it from a background tab; when that workspace goes away (archived), it closes by itself.
+- Right-click a workspace tab for its menu: **Rename**, **Workspace setup…**, **Notes folder…**, **Squad…**, **Stop all agents** and, below a line, **Archive workspace**. The menu opens below the tab, never over it.
+- The gear menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
+- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the gear-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
+- Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open. A tab with unsaved changes carries a warn dot on its label.
+- Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
+- The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.
 
 ### Panels and jobs
 
@@ -103,21 +132,70 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 
 ![The panel zones: the Jobs table, the Metrics tiles and a pipeline above Jarvis's chat](screenshots/panels.png)
 
-- **Jobs** lists long jobs: CI runs, training, deploys. A job is a row with a state edge (failed red, waiting amber, running cyan, done dim), its label, id (a link when the runner source gives one), step, progress, time running and, when the runner source has it, the cost as `$12.40` (hover shows `Cost as of 14:05`). A field the runner source does not return is not shown at all, never as a placeholder.
-- Rows sort: failed first, then running, waiting and queued, the ended ones last; the most recent change first inside each group. Drag a row to put it where you want; the order is kept per workspace and **Reset order** brings the sort back. A failed row stays highlighted even under your own order.
-- A finished row stays until you press **×** on it or **Clear done**. **↻** checks now (the button shows only while the section is open). Rows that Jarvis cannot refresh (runner source failed, disabled or changed) are dimmed; the runner filter names the reason.
-- Each panel has a header with its summary as count chips (`1 failed`, `2 running`, `1 done`; hover lists every count), and a fold arrow. Folding and hiding are kept per workspace in your browser, except the Metrics switch, which Jarvis keeps per workspace on the server (a new workspace of a project starts with the layout you last used there). Hide or show a panel in **VIEW**, group **Panels**. A Jobs panel with nothing running or failed starts folded.
-- An open panel is a zone: it scrolls its own rows with the mouse wheel behind its opaque header, a fade at the bottom marks that more rows are below, and a divider under the zone sets its height. Drag the divider: the height snaps to whole rows and a tooltip near the pointer counts them; double-click the divider to go back to the automatic height (all rows, capped per panel: Jobs 8 rows, a pipeline 6, Metrics two tile rows or ten list rows). The height is kept per panel and workspace in your browser. If the panels together are taller than the window, the stack never scrolls: the bottom-most zone shrinks first, never below two rows, and the chat always keeps room (about 160 px).
-  In a wide panel, rows form one table: each column starts at the same x in every row, and the Jobs zone scrolls sideways when the columns need more room (nothing stays pinned). Drag the right edge of any column to set its width for all rows (from 40px up to 60% of the panel); double-click the edge to reset. These widths are kept the same way, also when you switch to another workspace and back. A header row names the columns: drag a name to another place (a line shows where it lands) to move the whole column, or press Alt+Left or Alt+Right on a focused name; Escape cancels a drag and a double-click on a name restores the default order. The order is kept per panel in the browser. A column no row fills is hidden by default until a row fills it. The ⋮ button at the right end of the header lists the columns with a checkbox each: untick one to hide it (the title column, Job or Ticket, is always shown; the button badge counts the hidden columns that some row fills, so an empty hidden column gives no badge). Until you tick or untick a column, the Jobs and pipeline panels show a column only while some row has a value in it (an empty column is unticked, and is shown when data arrives and hidden again when it empties); after your first toggle, your list stays as you left it; `Reset columns` restores order, widths and hidden columns of that panel. Hidden columns are kept per panel in the browser and apply to the wide layout only.
+**The Jobs panel.**
+
+- **Jobs** lists long jobs: CI runs, training, deploys. A job is a row with a state edge (failed red, waiting amber, running cyan, done dim), its label, id (a link when the runner source gives one), step, progress, time running and, when the runner source has it, the cost as `$12.40` (hover shows `Cost as of 14:05`).
+- A field the runner source does not return is not shown at all, never as a placeholder.
+- Rows sort: failed first, then running, waiting and queued, the ended ones last; the most recent change first inside each group. Drag a row to put it where you want; the order is kept per workspace, and **Reset order** (the jobs list) brings the sort back. A failed row stays highlighted even under your own order.
+- A finished row stays until you press **×** on it or **Clear done**. **↻** checks now; the button shows only while the section is open. Rows that Jarvis cannot refresh (runner source failed, disabled or changed) are dimmed; the runner filter names the reason.
+- Each panel has a header with its summary as count chips (`1 failed`, `2 running`, `1 done`; hover lists every count) and a fold arrow. A Jobs panel with nothing running or failed starts folded.
+- Folding and hiding are kept per workspace in your browser, except the Metrics switch, which Jarvis keeps per workspace on the server (a new workspace of a project starts with the layout you last used there). Hide or show a panel in **VIEW**, group **Panels**.
 - The tab shows a badge for Jobs: `✕2` failed, `⚠` stale, `◐1` waiting, `▶3` running. With nothing failed, stale, waiting or running there is no badge.
-- **Runner filter.** All jobs of the workspace sit in one flat list with a Runner column. The `Runner: All runners, 11 jobs` button in the section header opens a list with `All runners` and one entry per runner (name, mode, job count, and `stale` or `N failed` chips when they apply); picking one shows only its rows, and the choice is kept per workspace in your browser. Runners are added to a workspace in the **Runners** tab of **Workspace setup**, not in the panel. With one runner selected, a thin banner above the list names why it is stale or failed; with `All runners` there is no banner (the chips carry the state).
-- **Who watches.** Jarvis puts a job on the panel with `watch_runners` right after it starts the job, then Jarvis starts one runner of that runner source for the job and checks it every minute or so. The runners of one runner source share one request queue, so one service is not flooded; in **Runners…** the Settings tab of a runner sets how often Jarvis asks it (**Poll every**) and how many runs keep their log (**Keep logs**), and the global dialog also sets the queue tick of its type. A runner is either a program that runs on each check (oneshot) or one that keeps running and answers when asked (daemon; it can survive a restart of Jarvis). Nothing asks a model: a check costs no tokens. Jarvis gets one batched message per check round that lists every job that changed state, and a stopped Jarvis gets it with your next message. Cost and other slow numbers are fetched less often (default every 30 minutes).
-- **Cancel.** A runner source whose manifest has a `cancel` member can also cancel a job. Jarvis does it only when you ask (or a pipeline rule you wrote asks), never on its own and never in a poll. Its approval card says "Can cancel jobs" with the command.
-- **Runner sources** are small scripts that you approve once. When a job has no runner source and someone keeps checking it by hand, and the workspace has a notes folder, Jarvis offers to build one (it asks once per kind of job and records your answer in `runners.md` in the notes folder). A new runner source appears as an approval card with its manifest, files and test report; **Approve** stays off until the files are shown on the card, and pins those exact files, so a later change stops the runner source until you approve again. Without a notes folder Jarvis cannot build runner sources and tells you to set one. **Runners…** (gear menu ⚙; the gear shows an amber dot and the count in its tooltip while proposals wait) is one master-detail list of all runner sources: each row with its state chip and description, and a detail pane with the facts (mode, timeout, restart policy, approval date, folder), the code of the selected row (**Approve** turns on once the files are shown) and, in the workspace scope, the **Enabled in this workspace** switch; the global dialog has the **Disabled everywhere** switch instead, which turns a runner source off in every workspace at once. A runner source can set `"screenshot": "screenshot.png"` in its manifest (a png, webp or jpg of at most 1 MB inside its folder, no symlink or `..`) and Jarvis shows it in the detail pane; a bad value is ignored with a warning and does not affect the runner source, and the picture file is hashed like any other file of the runner source, so changing it after approval stops the runner source until you approve again. The **Runners** tab of **Workspace setup** (tab menu) picks which runner sources one workspace may use; no choice means all approved ones. Contract, safety rules and how to write one: [RUNNERS.md](RUNNERS.md).
-- A runner source runs on your machine with your rights, outside the agent permission checks. Approve only what you read.
-- **Metrics** shows the numbers and verdicts of systems you want to keep an eye on (a cluster, a web service) as one card per metric collector: values with a graph of the last 24 hours, text values as colored chips. A card that is fresh shows the time of the last good poll in the normal text color; a stale one (no good poll for 3 intervals, or the files changed since you approved) shows it in amber and a failed one (the last poll failed) in red, with `just now` or the age and the reason or error under the name; the last values stay, dimmed. **Graphs** hides the graphs. The panel is off by default: tick Metrics under Panels in **VIEW**. Under it, one box per collector hides or shows that collector in this workspace only, and **Group headers** shows the group titles in the cards (off by default, per workspace). The **Panel metrics** tab of **Workspace setup** chooses which metrics show: one checkbox per metric, a search across every collector, **Show all**, **Reset defaults** and **Reset order**; a metric a script marks `always` has no checkbox and cannot be hidden, and an off-by-default one says `the collector says off`. Drag a card by the dotted grip in its header, or a tile or row by its body, to put it where you want it (a drop mark shows where it lands); on a focused grip, `Alt`+arrow keys move it one place. The whole layout (panel switch, hidden collectors, shown metrics, order, group headers, graphs) is kept per workspace by Jarvis, not in your browser: it survives a restart and a fresh browser profile, and a new workspace of a project starts with the layout you last used there. New metrics and collectors go after the ones you ordered, and **Reset order** in the Panel metrics tab of Workspace setup brings back the order of the scripts. With group headers on, a metric stays under its own header and moves only within it. Metric collectors are approved like runner sources, in **Metric collectors…** (gear menu; the **Metric collectors** tab of **Workspace setup** picks which ones a workspace may use); the contract is in [METRIC-COLLECTORS.md](METRIC-COLLECTORS.md). The tab badge shows `✕N` for failed collectors, else `⚠` for stale ones; it counts all collectors the workspace allows, also those you hid in the panel.
-- **Pipeline.** Each running pipeline gets its own panel section: its items, a Pause/Resume button and a pool stepper. The Pipelines button of the header opens the Pipelines dialog, one overlay with the whole pipeline (the RUNS tab: steps, items, queue, escalations; the MANAGE tab: pool, autoscale overrides and metric targets; the read-only SPEC tab) and the spec catalog with a Start button. An escalation routed to you shows answer buttons there. Everything about pipelines: [PIPELINES.md](PIPELINES.md). Turn them off with `enabled: false` in `pipelines.json` (see Settings); there is no env flag.
-- Turn it all off with `enabled: false` in `metric-collectors.json` (see Settings); there is no env flag for the Metrics panel.
+
+**Panel zones and heights.**
+
+- An open panel is a zone: it scrolls its own rows with the mouse wheel behind its opaque header, and a fade at the bottom marks that more rows are below.
+- A divider under the zone sets its height. Drag it: the height snaps to whole rows and a tooltip near the pointer counts them. Double-click the divider to go back to the automatic height: all rows, capped per panel (Jobs 8 rows, a pipeline 6, Metrics two tile rows or ten list rows).
+- The height is kept per panel and workspace in your browser.
+- If the panels together are taller than the window, the stack never scrolls: the bottom-most zone shrinks first, never below two rows, and the chat always keeps room (about 160 px).
+
+**Columns (wide layout).**
+
+- In a wide panel, rows form one table: each column starts at the same x in every row. The Jobs zone scrolls sideways when the columns need more room; nothing stays pinned.
+- Drag the right edge of any column to set its width for all rows. There is no floor: 0 is the only bound, and the header label truncates like any cell. Double-click the edge to reset the width.
+- The widths are kept the same way, per panel in the browser, also when you switch to another workspace and back.
+- A header row names the columns. Drag a name to another place (a line shows where it lands) to move the whole column, or press Alt+Left or Alt+Right on a focused name. Escape cancels a drag; a double-click on a name restores the default order. The order is kept per panel in the browser.
+- A column no row fills is hidden by default until a row fills it.
+- The ⋮ button at the right end of the header lists the columns with a checkbox each. Untick one to hide it; the title column (Job or Ticket) is always shown. The button badge counts the hidden columns that some row fills, so an empty hidden column gives no badge.
+- Until you tick or untick a column, the Jobs and pipeline panels show a column only while some row has a value in it: an empty column is unticked, is shown when data arrives and hidden again when it empties. After your first toggle, your list stays as you left it.
+- **Reset columns** restores order, widths and hidden columns of that panel. Hidden columns are kept per panel in the browser and apply to the wide layout only.
+
+**The runner filter.**
+
+- All jobs of the workspace sit in one flat list with a Runner column. The `Runner: All runners, 11 jobs` button in the section header opens a list with `All runners` and one entry per runner: name, mode, job count, and `stale` or `N failed` chips when they apply.
+- Picking one shows only its rows; the choice is kept per workspace in your browser.
+- Runners are added to a workspace in the **Runners** tab of **Workspace setup**, not in the panel.
+- With one runner selected, a thin banner above the list names why it is stale or failed. With `All runners` there is no banner; the chips carry the state.
+
+**Runner sources.**
+
+- Runner sources are small scripts that you approve once. A runner source runs on your machine with your rights, outside the agent permission checks: approve only what you read.
+- When a job has no runner source and someone keeps checking it by hand, and the workspace has a notes folder, Jarvis offers to build one. It asks once per kind of job and records your answer in `runners.md` in the notes folder. Without a notes folder Jarvis cannot build runner sources and tells you to set one.
+- Jarvis puts a job on the panel with `watch_runners` right after it starts the job, then starts one runner of that runner source for the job and checks it every minute or so. Nothing asks a model: a check costs no tokens.
+- Jarvis gets one batched message per check round that lists every job that changed state; a stopped Jarvis gets it with your next message.
+- A runner source whose manifest has a `cancel` member can also cancel a job. Jarvis does it only when you ask (or a pipeline rule you wrote asks), never on its own and never in a poll. Its approval card says "Can cancel jobs" with the command.
+- While proposals wait, the gear shows an amber dot and the waiting count in its tooltip.
+- The **Runners** tab of **Workspace setup** picks which runner sources one workspace may use; no choice means all approved ones. The contract, the dialogs, the approval flow and how to write one: [RUNNERS.md](RUNNERS.md).
+
+**The Metrics panel.**
+
+- **Metrics** shows the numbers and verdicts of systems you want to keep an eye on (a cluster, a web service) as one card per metric collector: values with a graph of the last 24 hours, text values as colored chips. **Graphs** hides the graphs.
+- A card that is fresh shows the time of the last good poll in the normal text color.
+- A stale one (no good poll for 3 intervals, or the files changed since you approved) shows it in amber. A failed one (the last poll failed) shows it in red, with `just now` or the age and the reason or error under the name, and the last values stay, dimmed.
+- The panel is on by default; tick or untick Metrics under Panels in **VIEW**. Under the Metrics entry, one box per collector hides or shows that collector in this workspace only, and **Group headers** shows the group titles in the cards (off by default, per workspace).
+- The **Panel metrics** tab of **Workspace setup** chooses which metrics show: one checkbox per metric, a search across every collector, **Show all**, **Reset defaults** and **Reset order** (cards back to the order of the scripts).
+- A metric a script marks `always` has no checkbox and cannot be hidden; an off-by-default one says `the collector says off`. The **Metric collectors** tab of **Workspace setup** picks which collectors a workspace may use.
+- Drag a card by the dotted grip in its header, or a tile or row by its body, to put it where you want; a drop mark shows where it lands, and on a focused grip Alt+arrow keys move it one place.
+- New metrics and collectors go after the ones you ordered. With group headers on, a metric stays under its own header and moves only within it.
+- The whole layout (panel switch, hidden collectors, shown metrics, order, group headers, graphs) is kept per workspace by Jarvis, not in your browser: it survives a restart and a fresh browser profile, and a new workspace of a project starts with the layout you last used there.
+- The tab badge shows `✕N` for failed collectors, else `⚠` for stale ones; it counts all collectors the workspace allows, also those you hid in the panel.
+- Turn the whole feature off with `enabled: false` in `metric-collectors.json` (see Settings); there is no env flag for the Metrics panel. Cards, staleness, the dialog and the contract: [METRIC-COLLECTORS.md](METRIC-COLLECTORS.md).
+
+**The Pipeline panel.**
+
+- Each running pipeline gets its own panel section: its items, a Pause/Resume button and a pool stepper.
+- The Pipelines button of the header opens the Pipelines dialog: one overlay with the whole pipeline (the RUNS tab: steps, items, queue, escalations; the MANAGE tab: pool, autoscale overrides and metric targets; the read-only SPEC tab) and the spec catalog with a Start button. An escalation routed to you shows answer buttons there.
+- Turn pipelines off with `enabled: false` in `pipelines.json` (see Settings); there is no env flag. Everything about pipelines: [PIPELINES.md](PIPELINES.md).
 
 <!-- screenshot TBD: The Runners dialog: one master-detail list of all runner sources, github-prs selected with its Settings tab, code and facts -->
 
@@ -131,30 +209,50 @@ With a notes folder, the read-only **Open items** panel shows the workspace's `o
 
 ### Clickable files
 
-- An absolute path in a chat message (also inside `` `code` ``, not in fenced blocks or URLs) that ends in `png`, `jpg`, `jpeg`, `webp`, `gif`, `svg`, `pdf`, `txt`, `md`, `log`, `json`, `ts`, `tsx`, `js`, `mjs`, `css`, `html`, `yml`, `yaml`, `toml` or `py` is a link. A relative path (`src/server.ts`, `README.md`, with an optional `:123` or `:123:4` that is ignored) is a link only when it resolves to an existing file, looked up in this order: the workspace's project folder, its notes folder, the notes root, the agents' worktrees; the first match wins and no match stays plain text. A bare name such as `foo.ts` matches only at the top of one of those folders. A plain click opens the file in the system default program (`xdg-open`; `open` on macOS): image viewer, text editor, PDF reader. A brief note says "opened in system viewer"; an error shows as a message. The link keeps its address, so middle-click or ctrl-click still opens the file in a browser tab, served read-only by Jarvis (`GET /local-file?path=`). Jarvis runs on your machine, so the program opens there.
-- Only files below these folders open: `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`) and `~/IdeaProjects`. `JARVIS_FILE_ROOTS` (colon-separated) replaces the list. Opening uses the same rules and the same file types as the browser tab: images, `pdf`, `txt`, `md`, `log`, `json`. Scripts, executables, `.desktop`, `.AppImage` and unknown types never open. `html` and `svg` files open in a browser tab (html as plain text, svg sandboxed), never in the system viewer. At most 10 opens per 10 seconds.
+- An absolute path in a chat message (also inside `` `code` ``, not in fenced blocks or URLs) that ends in `png`, `jpg`, `jpeg`, `webp`, `gif`, `svg`, `pdf`, `txt`, `md`, `log`, `json`, `ts`, `tsx`, `js`, `mjs`, `css`, `html`, `yml`, `yaml`, `toml` or `py` is a link.
+- A relative path (`src/server.ts`, `README.md`, with an optional `:123` or `:123:4` that is ignored) is a link only when it resolves to an existing file. The lookup order: the workspace's project folder, its notes folder, the notes root, the agents' worktrees. The first match wins; no match stays plain text.
+- A bare name such as `foo.ts` matches only at the top of one of those folders.
+- A plain click opens the file in the system default program (`xdg-open`; `open` on macOS): image viewer, text editor, PDF reader. A brief note says "opened in system viewer"; an error shows as a message. Jarvis runs on your machine, so the program opens there.
+- The link keeps its address, so middle-click or ctrl-click still opens the file in a browser tab, served read-only by Jarvis (`GET /local-file?path=`).
+- Only files below these folders open: `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`) and `~/IdeaProjects`. `JARVIS_FILE_ROOTS` (colon-separated) replaces the list. Opening in a browser tab uses the same rules and these file types: images, `pdf`, `txt`, `md`, `log`, `json`. Scripts, executables, `.desktop`, `.AppImage` and unknown types never open. At most 10 opens per 10 seconds.
 - Screenshots and mockups that Jarvis makes for you go into a `shared/` folder of the workspace: `<notes folder>/workspaces/<workspace id>/shared/` when the workspace has a notes folder (notes are committed to git, so large images add to that repo), else in the workspace's data folder. Jarvis names them in chat as links.
 - Never served, whatever the folder: anything below a dot folder (`.ssh`, `.git`, `.config`, ...), names that look secret (`secret`, `password`, `token`, `credential`, `.env`, `.pem`, `.key`, ...), symlinks that leave the folders, directories and files over 20 MB. Jarvis answers 404 for all of these, so a denied file looks like a missing one.
-- SVG opens in a sandbox: its scripts do not run.
+- `html` and `svg` files open in a browser tab (html as plain text, svg sandboxed), never in the system viewer. SVG opens in a sandbox: its scripts do not run.
 
 ## Safety
 
-- **Your project folder is never edited directly** when it is a git repo. Each agent works in its own git worktree on branch `jarvis/<agent-id>`. You review and merge. When an agent is stopped or its workspace is archived, its worktree and branch are removed if the branch is merged into `main` (or has no commits) and the worktree has no uncommitted changes; anything else is kept and listed.
-- **Nothing is lost silently.** Deleting an agent with unsaved changes asks you to commit or discard them. It also names the files no commit keeps, which can only be discarded: files your `.gitignore` ignores (`.env`, `node_modules`), and all files of an agent that works outside git. Archiving refuses while agents work, and commits unsaved work first. Ignored files move into the archive with the workspace and come back on restore; one the restored branch now has a file for stays parked, and deleting the agent names it. Jarvis never deletes agent branches.
-- **Conflicts are flagged early.** When an agent's turn ends with a new commit, Jarvis trial-merges its branch with `main` and with the branches of the other live agents of the same repo. On a conflict, Jarvis gets a message naming both agents or branches and the conflicting files, and decides: let one agent rebase, split the files, or ignore it. The check changes no branch, worktree or file, resolves nothing and stops nobody. It sees a conflict only once the work is committed, and does not see semantic conflicts that merge cleanly (a renamed function and a new caller of the old name).
+- **Your project folder is never edited directly** when it is a git repo. Each agent works in its own git worktree on branch `jarvis/<agent-id>`. You review and merge.
+- When an agent is stopped or its workspace is archived, its worktree and branch are removed if the branch is merged into `main` (or has no commits) and the worktree has no uncommitted changes. Anything else is kept and listed.
+- **Nothing is lost silently.** Deleting an agent with unsaved changes asks you to commit or discard them. It also names the files no commit keeps, which can only be discarded: files your `.gitignore` ignores (`.env`, `node_modules`), and all files of an agent that works outside git.
+- Archiving refuses while agents work, and commits unsaved work first. Ignored files move into the archive with the workspace and come back on restore; one the restored branch now has a file for stays parked, and deleting the agent names it. Jarvis never deletes agent branches.
+- **Conflicts are flagged early.** When an agent's turn ends with a new commit, Jarvis trial-merges its branch with `main` and with the branches of the other live agents of the same repo.
+- On a conflict, Jarvis gets a message naming both agents or branches and the conflicting files, and decides: let one agent rebase, split the files, or ignore it.
+- The check changes no branch, worktree or file, resolves nothing and stops nobody. It sees a conflict only once the work is committed, and does not see semantic conflicts that merge cleanly (a renamed function and a new caller of the old name).
 - **Agents cannot run code through Jarvis's own git.** Jarvis takes the git dir from your repo, not from the worktree's `.git` file, which an agent could replace. Repos nested in a worktree are not looked into.
-- **Archive, not delete.** Closing a workspace archives it (also the last one: zero workspaces is fine and shows the empty screen), and you can restore it with all conversations. Agents whose branch you have since merged and deleted come back without a workdir; delete them. If a branch is checked out somewhere else, the restore fails with that error and the workspace stays in the archive. Permanent delete works only in the archive and asks you to type the workspace name.
+- **Archive, not delete.** Closing a workspace archives it (also the last one: zero workspaces is fine and shows the empty screen), and you can restore it with all conversations. Agents whose branch you have since merged and deleted come back without a workdir; delete them.
+- If a branch is checked out somewhere else, the restore fails with that error and the workspace stays in the archive. Permanent delete works only in the archive and asks you to type the workspace name.
 - **Local only.** The web UI listens on `127.0.0.1` and rejects requests from other websites.
 - **Restarts are safe.** Every event is written to disk. After a restart the map, logs and costs return, and agents continue on the next message.
 
 ## Costs
 
 - Every agent is a separate LLM session. Each panel shows its cost and the sum with its helpers; the workspace tab shows the full spend of the workspace, including stopped and deleted agents.
-- What a turn costs depends on the model entry of the connection: with prices in the model entry, Jarvis computes the cost from the token counts (input, output, cache reads at 10 percent of the input price when no cache price is set); without prices the turn costs $0, except the built-in Anthropic login, which counts the provider's own total. Details: [CONNECTIONS.md](CONNECTIONS.md#cost).
-- **Session budget** (the squad's `limits.maxBudgetUsd`, default $50 per session): at 80% the agent gets one wrap-up notice (commit, report, stop itself); at 100% the session stops at a turn boundary with one wrap-up turn for commit and report. A model entry without prices runs without the SDK's own budget backstop; the built-in Anthropic login keeps it. Restarting the agent resets the counter. The turn limit (default 1000) stops a session that runs too long: [HARNESS.md](HARNESS.md#session-limits).
-- **Squad ceiling** (`costCeilingUsd` of the squad, default $50, `0` = off): each workspace warns once at 80% and refuses new agents at 100%, with an error that names the squad. It never stops running agents. There is no per-workspace ceiling any more.
-- Long context costs more. Press **COMPACT** to summarize. When a helper's context passes its soft alert bound (half of its context window: the window of its connection's model entry, else the one its session reported, else the fixed 150k; without any model entry the fixed 200k) or its cost passes $10, its lead (or Jarvis) is told, and can restart it with a summary. Nothing is stopped automatically.
-- Jarvis's own context is reset automatically. The bounds are percents of the model's context window (50 and 75 by default, set on the model entry of the connection): past the soft bound, at a calm moment (no agent of the workspace runs or waits), or past the hard bound regardless, always after a quiet second following one of its results, the server first asks it to update its `status.md`, `open-items.md` and journal in its workspace folder of the notes folder (one save-notes turn; skipped without a notes folder), then ends the session and starts a fresh one in the same workspace. The fresh session gets a seed: the agent list, its last message and the messages it may not have handled. A fresh session that starts large cannot reset again until it has grown 50k beyond its first turn. Workspace, agents, board and log are untouched; the log shows a compaction marked `reset`. The RESET button next to COMPACT in Jarvis's panel is a direct order: it resets whatever the size, and the save turn cannot stop it (Jarvis is told you ordered the reset and must not argue; if that turn fails or runs past the save wait, 2 minutes by default, the session is replaced anyway). The confirmation depends on the notes folder: with one, Jarvis saves its state there first; without one nothing is saved, only a short summary survives, so use COMPACT instead. The button is hidden while Jarvis works; a running turn is never interrupted. COMPACT is unchanged.
+- What a turn costs depends on the model entry of the connection. With prices in the model entry, Jarvis computes the cost from the token counts; without prices the turn costs $0, except the built-in Anthropic login, which counts the provider's own total. Pricing rules and cache costs: [CONNECTIONS.md](CONNECTIONS.md#cost).
+- **Session budget** (the squad's `limits.maxBudgetUsd`, default $50 per session): at 80% the agent gets one wrap-up notice (commit, report, stop itself); at 100% the session stops at a turn boundary with one wrap-up turn for commit and report. Restarting the agent resets the counter. The turn limit (default 1000), the backstop rules and everything else about session limits: [HARNESS.md](HARNESS.md#session-limits).
+- **Squad ceiling** (`costCeilingUsd` of the squad, default $50, `0` = off): each workspace warns once at 80% and refuses new agents at 100%, with an error that names the squad. It never stops running agents. The ceiling belongs to the squad; workspaces have none of their own.
+- **Long context costs more.** Press **COMPACT** to summarize. When a helper's context passes its soft alert bound (half of its context window: the window of its connection's model entry, else the one its session reported, else the fixed 150k; without any model entry the fixed 200k) or its cost passes $10, its lead (or Jarvis) is told, and can restart it with a summary.
+- Nothing is stopped automatically.
+
+**Jarvis's own context resets automatically.**
+
+- The bounds are percents of the model's context window (50 and 75 by default, set on the model entry of the connection). Past the soft bound the reset happens at a calm moment (no agent of the workspace runs or waits); past the hard bound it happens regardless. Either way it waits a quiet second following one of Jarvis's results.
+- With a notes folder, the server first asks Jarvis to update its `status.md`, `open-items.md` and journal in its workspace folder of the notes folder (one save-notes turn; skipped without a notes folder), then ends the session and starts a fresh one in the same workspace.
+- The fresh session gets a seed: the agent list, its last message and the messages it may not have handled. A fresh session that starts large cannot reset again until it has grown 50k beyond its first turn.
+- Workspace, agents, board and log are untouched; the log shows a compaction marked `reset`.
+- The save-turn wait and the per-squad override of it: [NOTES.md](NOTES.md#context-reset).
+- The **RESET** button next to COMPACT in Jarvis's panel is a direct order: it resets whatever the size, and the save turn cannot stop it. Jarvis is told you ordered the reset and must not argue; if that turn fails or runs past the save wait, the session is replaced anyway.
+- The confirmation depends on the notes folder: with one, Jarvis saves its state there first; without one nothing is saved, only a short summary survives, so use COMPACT instead.
+- The button is hidden while Jarvis works; a running turn is never interrupted. COMPACT is unchanged.
 
 ## Agent memory
 
@@ -164,7 +262,12 @@ Every agent keeps a memory folder of durable facts, so what was learned in one s
 - **Project memory**: agents working in the same git repository share one project folder, across workspaces.
 - **Workspace memory**: everything else remembers in its own workspace folder.
 
-Jarvis, the coordinator of a workspace, is the only one that reads the global rule book (`~/.claude/jarvis-memory/global/`, rules that outlive projects). Agents get nothing global: Jarvis puts the rules a task needs into its brief. Memory folders are read-only for every agent except its own resolved one: folders of other workspaces, projects and tasks, and an agent's own workspace folder when it works in a task or project folder; the only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets. Archiving a workspace moves its memory folders with it; the project and global folders stay.
+Jarvis, the coordinator of a workspace, is the only one that reads the global rule book (`~/.claude/jarvis-memory/global/`, rules that outlive projects).
+
+- Agents get nothing global: Jarvis puts the rules a task needs into its brief.
+- Memory folders are read-only for every agent except its own resolved one: folders of other workspaces, projects and tasks, and an agent's own workspace folder when it works in a task or project folder.
+- The only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets.
+- Archiving a workspace moves its memory folders with it; the project and global folders stay.
 
 `JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.
 
@@ -194,9 +297,13 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_TELEGRAM` | unset (off) | `1` starts the Telegram bridge with Jarvis; off by default. Other values and the env file: [TELEGRAM.md](TELEGRAM.md#start-with-jarvis) |
 | `JARVIS_VOICE`, `JARVIS_VOICE_*` | unset (off) | Voice input (`1`, or `cpu` for CPU mode; off by default) and its tuning. All variables are in [VOICE.md](VOICE.md#configuration) |
 
-Everything about models, efforts, squads, session limits, the cost ceiling, agent plugins, the browser tool and the Claude binary moved out of env flags into the two config files; the old `JARVIS_AGENT_*`, `JARVIS_ARBITER_*`, `JARVIS_LEAD_MAX_EFFORT`, `JARVIS_PLUGINS`, `JARVIS_PLAYWRIGHT`, `JARVIS_RESET_*`, `JARVIS_CLAUDE_PATH`, `JARVIS_WORKSPACE_COST_CEILING_USD` and `JARVIS_STATUS_*` / `JARVIS_HEALTH_*` flags are no longer read. Where each one went: [CONNECTIONS.md](CONNECTIONS.md) and the table in [ARCHITECTURE.md](ARCHITECTURE.md#configuration).
+Models, efforts, squads, session limits, the cost ceiling, agent plugins, the browser tool and the Claude binary live in the two config files, not in env flags. The full developer table of every setting: [ARCHITECTURE.md](ARCHITECTURE.md#configuration).
 
-**Width of the chat panel.** The chat panel is 440 px wide by default. You can drag its edge wider but not narrower. In a window narrower than about 472 px the panel overlays the window at the window width instead of shrinking further. Its header keeps the name and the buttons on one row and the info items (model, effort, cost, context) below; a long line wraps between items, never inside one.
+**Width of the chat panel.**
+
+- The chat panel is 440 px wide by default. You can drag its edge wider but not narrower.
+- In a window narrower than about 472 px the panel overlays the window at the window width instead of shrinking further.
+- Its header keeps the name and the buttons on one row and the info items (model, effort, cost, context) below. A long line wraps between items, never inside one.
 
 Data lives in `~/.local/share/jarvis/` (or `$XDG_DATA_HOME/jarvis`), never in this repo.
 
@@ -212,4 +319,6 @@ JARVIS_LIMIT_SWAP_MAX=2G      # MemorySwapMax
 JARVIS_LIMIT_TASKS=4096       # TasksMax: processes and threads
 ```
 
-Before the start Jarvis tries the same `systemd-run --user` call with `true`. When that fails (no Linux, no systemd user session, or systemd rejects a value) or a value is invalid, Jarvis starts without limits and `jarvis start` prints one `limits skipped: ...` line with the reason. Limits are fixed when the daemon starts: change them, then run `jarvis restart` (which keeps them). Restarting the daemon any other way starts it without limits.
+- Before the start Jarvis tries the same `systemd-run --user` call with `true`.
+- When that fails (no Linux, no systemd user session, or systemd rejects a value) or a value is invalid, Jarvis starts without limits and `jarvis start` prints one `limits skipped: ...` line with the reason.
+- Limits are fixed when the daemon starts: change them, then run `jarvis restart` (which keeps them). Restarting the daemon any other way starts it without limits.

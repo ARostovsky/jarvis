@@ -37,8 +37,22 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | `escalate.rules` | none | Routes one escalation by its `SIGNATURE`: the first rule whose pattern matches decides who answers it. See [Escalation, caps and budget](#escalation-caps-and-budget). |
 | `escalate.same_failure`, `escalate.open_escalations` | 3, 2 | The same failure signature on `same_failure` items pauses the pipeline; no new item starts while `open_escalations` items wait. |
 | `start` | required | Name of the first step. It must be an agent or script step. |
-| `steps` | required | Map of step name to step, at most 30. Step fields: `kind` (`agent`, `watch` or `script`), `arbiter` (the pipeline's value), `agent` (`name`, `role`, `effort`, `reuse`, `serial`; `role` names a role of the squad of the workspace, resolved into connection, model and effort at spawn time), `prompt`, `system_prompt` (no placeholders in it), `workdir` (`item`: the item worktree, or `none`: an empty folder), `command` (a script step's argv, one word per entry, never a shell line; see [Script steps](#script-steps)), `timeout_s` (a script step's own command timeout; the default is `defaults.scriptTimeoutS` of [Settings](#settings)), `status_source` (a watch step), `on` (a missing key escalates; a script step also routes exit codes and `else`), `max_attempts` (2), `on_exhausted` (`escalate`, `skip` or a step, never `done`). |
+| `steps` | required | Map of step name to step, at most 30. The fields of one step are listed below the table. |
 | `checks`, `pool_autoscale` | none | See [Watch steps and checks](#watch-steps-and-checks) and [Pool and autoscale](#pool-and-autoscale). |
+
+Fields of one step:
+
+- `kind`: `agent`, `watch` or `script`.
+- `arbiter`: the pipeline's value.
+- `agent`: `name`, `role`, `effort`, `reuse`, `serial`. `role` names a role of the squad of the workspace, resolved into connection, model and effort at spawn time.
+- `prompt` and `system_prompt`: no placeholders in `system_prompt`.
+- `workdir`: `item` (the item worktree) or `none` (an empty folder).
+- `command`: a script step's argv, one word per entry, never a shell line; see [Script steps](#script-steps).
+- `timeout_s`: a script step's own command timeout. The default is `defaults.scriptTimeoutS` of [Settings](#settings).
+- `status_source`: a watch step's runner source.
+- `on`: a missing key escalates; a script step also routes exit codes and `else`.
+- `max_attempts`: default 2.
+- `on_exhausted`: `escalate`, `skip` or a step, never `done`.
 
 Prompt placeholders, filled from the item and its history: `{{item.id}}`, `{{item.title}}`, `{{item.link}}`, `{{item.payload}}` (quoted, item text is untrusted), `{{item.slug}}`, `{{attempt}}`, `{{max}}`, `{{branch}}`, `{{base}}`, `{{reports_dir}}`, `{{rerun}}`, `{{prev_refs}}`, `{{last_report}}`, `{{ref}}` and `{{history}}`. An unknown placeholder stays as written.
 
@@ -80,17 +94,28 @@ Ask Jarvis "start pipeline `<name>`". Only the arbiter has the pipeline tools. W
 | `pipeline_stop` | `pid`, optional `pause: true`, with `pause` an optional `reason` | Stops the pipeline and its step agents. With `pause`, no new item starts; the Pause button does the same without the arbiter. A `reason` lands in the pause note as `Paused by <agent>: <reason>`. |
 | `pipeline_pool` | `pid`, optional `pool`, `auto: true`, `every` (or its alias `tickEvery`), `min`, `max`, `onShrink`, `onGrow`, `revert: true` | Sets the pool by hand (`pool` suspends the autoscale of a spec with `pool_autoscale` until `auto: true` hands it back), or tunes the autoscale: `every`, `min`, `max`, `onShrink` and `onGrow` write the workspace override layer of the spec, exactly as the dialog's manage route (the spec file is never written, the values apply from the next tick on, a restart with a new pid keeps them); `revert: true` clears the whole entry and the spec values apply again. Bounds as the spec's: `every` 60 to 86400 seconds, `min` and `max` 1 to `limits.maxPool`, `onShrink` and `onGrow` 0 or more. `revert` goes alone, an empty call names every option. The answer names what changed. |
 
-The arbiter never runs `git merge`, never pushes and never deletes a pipeline branch. When an item reaches `done`, Jarvis collects its commits onto the integration branch `hatari/<pid>-fixes` (cherry-pick in a throwaway worktree; a conflict aborts and the item escalates with the git message). Each item works in its own worktree on its `branch`; the worktree goes at `done` or `skip` when it is clean, the branch always stays.
+The arbiter never runs `git merge`, never pushes and never deletes a pipeline branch.
+
+- When an item reaches `done`, Jarvis collects its commits onto the integration branch `hatari/<pid>-fixes` (cherry-pick in a throwaway worktree; a conflict aborts and the item escalates with the git message).
+- Each item works in its own worktree on its `branch`. The worktree goes at `done` or `skip` when it is clean; the branch always stays.
 
 ## Watch steps and checks
 
-A **watch step** makes an item wait on an external status, for example a CI run. The step before it tells its agent to end the report with `REF: <external id>`; the move into the watch step carries it as `ref`, and the item row shows the run. With the arbiter, the server suggests the verdict for a final status (`done` is `verified`, `failed` and `stopped` are `failed`) and the arbiter confirms; with `arbiter: false` the server moves the item itself. A `watch` step starts no agent and the first step cannot be one. Leaving a watch step by hand adds a note that the external run may still run; nothing is cancelled by itself.
+A **watch step** makes an item wait on an external status, for example a CI run.
 
-A **check** shows live values of a runner source next to each item, as columns of the pipeline panel. `checks.<check>.source` names an approved runner source, `id` is the id template (`{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}`), `every` paces the poll, `steps` limits where it is active, `columns` (1 to 8) names the shown fields. A check only displays: it never moves an item and never tells the arbiter.
+- The step before it tells its agent to end the report with `REF: <external id>`. The move into the watch step carries it as `ref`, and the item row shows the run.
+- With the arbiter, the server suggests the verdict for a final status (`done` is `verified`, `failed` and `stopped` are `failed`) and the arbiter confirms; with `arbiter: false` the server moves the item itself.
+- A `watch` step starts no agent, and the first step cannot be one.
+- Leaving a watch step by hand adds a note that the external run may still run; nothing is cancelled by itself.
+
+A **check** shows live values of a runner source next to each item, as columns of the pipeline panel.
+
+- `checks.<check>.source` names an approved runner source. `id` is the id template (`{{item.id}}`, `{{item.slug}}`, `{{pid}}`, `{{ref}}`), `every` paces the poll, `steps` limits where it is active, `columns` (1 to 8) names the shown fields.
+- A check only displays: it never moves an item and never tells the arbiter.
 
 ## Steps without the arbiter
 
-A step with `arbiter: false` (its own flag, or the pipeline's) never waits for a `pipeline_advance` call: on a clean `verified` report the server makes the move itself, so the arbiter spends no turn on the mechanical case. This is what makes per-trial pipelines cheap: launch, wait and collect of a clean item cost zero arbiter turns. It happens only when all of this holds, else the arbiter gets the report as before:
+A step with `arbiter: false` (its own flag, or the pipeline's) never waits for a `pipeline_advance` call: on a clean `verified` report the server makes the move itself, so the arbiter spends no turn on the mechanical case. This is what makes per-trial pipelines cheap: launch, wait and collect of a clean item cost zero arbiter turns. It happens only when all of this holds, else the arbiter gets the report:
 
 - the report starts with `VERDICT: verified`, is not `TRUNCATED` and has no `[server gate FAILED ...]` line;
 - the report has no `SIGNATURE:` line that names a failure (empty, `none` and `n/a` are fine);
@@ -105,12 +130,19 @@ A `watch` step with `arbiter: false` needs no report at all: when the watched ro
 
 A **script step** (`kind: script`) runs one command for the item instead of an agent. `command` is the argv of the command, one word per entry: Jarvis starts no shell, and a placeholder fills one whole word, so item text never reaches a shell and is never split into words. The command works in the step's `workdir`: `item` (the item's own worktree, or a plain folder of the item's name with no project repo) or `none` (a fresh empty folder that goes when the command ends).
 
-- **Routing.** The exit code goes first: the `on` map of a script step may name exit codes (`'0'` to `'255'`, digit keys), the three verdicts and the fallback word `else`. The key of the exact exit code wins; without one, the printed `VERDICT` line of stdout decides; without one of those, `else`; a key that matches nothing escalates. With no printed verdict, exit 0 is `verified` and any other code is `failed`: the code key comes before the classification, so exit 4 with `on: {'4': skip}` skips even though the classification says `failed`.
+- **Routing.** The exit code goes first: the `on` map of a script step may name exit codes (`'0'` to `'255'`, digit keys), the three verdicts and the fallback word `else`.
+  - The key of the exact exit code wins; without one, the printed `VERDICT` line of stdout decides; without one of those, `else`. A key that matches nothing escalates.
+  - With no printed verdict, exit 0 is `verified` and any other code is `failed`. The code key comes before the classification, so exit 4 with `on: {'4': skip}` skips even though the classification says `failed`.
 - **Line protocol.** The command's stdout ends with the same lines an agent report ends with: `VERDICT: <verified, partial or failed>`, `REPORT: <absolute path>`, `REF: <external id>` and `SIGNATURE: <short failure class>` (`REPORT` and `REF` one word each). The last valid line of each kind wins.
 - **Timeout and spawn failure.** The command may work `timeout_s` seconds (the default is `defaults.scriptTimeoutS` of [Settings](#settings)). A timeout kills the whole child tree and the item fails with the signature `script-timeout`; a spawn failure or a killed child (no exit code) fails with `script-error`. Neither carries an exit code, so only the verdict keys, `else` and escalate can route it.
 - **Log.** The command's output goes to a log file in the reports folder, one per item and named after its branch, so a same-titled pair writes two logs. The capture keeps at most the last 512 KB of stdout and of stderr, and the file holds a 256 KB tail of the combined text. An escalation of a script step names the log path in its reason, so whoever looks has the evidence.
-- **No agent, no arbiter turn.** A script step starts no agent, so no live or spawn cap counts its items, and it needs no arbiter: the server applies the move itself and logs a `pipeline_advanced` event (with `source: auto`). A dirty outcome (an escalation, a pause, a budget line) still wakes the arbiter, through the same system note a dirty watch auto-move uses. `arbiter: true` on a script step is refused at parse time.
-- **Lifecycle.** A script step may be the start step. A stop and the pipeline's own end (the goal or an exhausted source) kill the commands of the pipeline; a pause lets them finish. A move that routes an item back into the step while its command runs kills the running command and starts it again. A command in flight across a server restart sends no answer (see [Restart and reset](#restart-and-reset)). A script step closes a fix loop through any of its `on` keys.
+- **No agent, no arbiter turn.** A script step starts no agent, so no live or spawn cap counts its items, and it needs no arbiter: the server applies the move itself and logs a `pipeline_advanced` event (with `source: auto`).
+  - A dirty outcome (an escalation, a pause, a budget line) still wakes the arbiter, through the same system note a dirty watch auto-move uses.
+  - `arbiter: true` on a script step is refused at parse time.
+- **Lifecycle.** A script step may be the start step. A stop and the pipeline's own end (the goal or an exhausted source) kill the commands of the pipeline; a pause lets them finish.
+  - A move that routes an item back into the step while its command runs kills the running command and starts it again.
+  - A command in flight across a server restart sends no answer (see [Restart and reset](#restart-and-reset)).
+  - A script step closes a fix loop through any of its `on` keys.
 
 ## Escalation, caps and budget
 
@@ -133,9 +165,15 @@ escalate:
     - {signature: "image-missing", to: arbiter}
 ```
 
-The rules are checked top down and the first one whose `signature` matches the report's `SIGNATURE` decides who answers that escalation: whole-signature match, case-insensitive, `*` and `?` as wildcards, `to` with the same three meanings as `escalate.to`. An escalation without a signature, or whose signature matches no rule, falls back to `escalate.to`; a spec without the whole `escalate` block behaves as before. The route is decided once, when the item escalates, and is kept with the item (a reload that changes the rules does not reroute an escalation that is already open).
+- The rules are checked top down. The first one whose `signature` matches the report's `SIGNATURE` decides who answers that escalation.
+- A match is whole-signature, case-insensitive, with `*` and `?` as wildcards. `to` has the same three meanings as `escalate.to`.
+- An escalation without a signature, or whose signature matches no rule, falls back to `escalate.to`. A spec without the whole `escalate` block routes every escalation to the arbiter.
+- The route is decided once, when the item escalates, and is kept with the item: a reload that changes the rules does not reroute an escalation that is already open.
 
-The answers are the same everywhere: `retry` (the same step), `skip`, `step:<name>`, `resolve done` (with a note) and `rerun`. An escalated item holds its pool slot while it waits, so a retry or step resolve of it is never pool-refused, not even when autoscale shrank the pool below current usage; only a rerun needs a free slot and a goal that is not covered already.
+The answers are the same everywhere: `retry` (the same step), `skip`, `step:<name>`, `resolve done` (with a note) and `rerun`.
+
+- An escalated item holds its pool slot while it waits, so a retry or step resolve of it is never pool-refused, not even when autoscale shrank the pool below current usage.
+- Only a rerun needs a free slot and a goal that is not covered already.
 
 | Rule | Default | Effect |
 |---|---|---|
@@ -147,24 +185,31 @@ The answers are the same everywhere: `retry` (the same step), `skip`, `step:<nam
 | Spawn cap | `goal.done` x 8; with `all`: 20 per listed item, 400 for an `agent` source | Same. |
 | No progress | 6 hours | When items are in flight and none reached `done` in 6 hours, a notice. Nothing pauses. |
 
-The budget counts the spend of step agents and intake agents, not the arbiter. It uses the same computed cost as the tab totals ([CONNECTIONS.md](CONNECTIONS.md#cost)): steps on a model entry with `pricing` accrue toward `budget_usd`; steps on an unpriced gateway model cost $0 and never trip it (stated, accepted); steps through the built-in Anthropic login count the provider's own total and do.
+The budget counts the spend of step agents and intake agents, not the arbiter. Every turn counts at the computed cost of the tab totals ([CONNECTIONS.md](CONNECTIONS.md#cost)). The pipeline `budget_usd` is its own guard, separate from the per-session budget of the agent harness ([HARNESS.md](HARNESS.md#session-limits)).
 
 ## Queue and pause
 
 - The queue holds items added by hand (`@add`) that wait for a free pool slot. It survives a restart; queued items start before any source item, in queue order. `@add` also works while the pipeline is paused: the item waits in the queue and starts on resume.
 - **Add next from queue** (the dialog, and `POST /api/pipelines/<pid>/next`) starts the head queue item at once, also while paused. While paused it asks twice: the first click arms the button, the second within 3 seconds starts the item. A budget or cap pause refuses it with the same message the pipeline paused with: resume first.
-- **Pause** means no new item starts and a serial queue is held; agents at work keep working. Pause sources: you, a failed spawn, a cap, the budget, a failed intake. Every pause note names who or what paused: the panel says `Paused by you`, an agent tool says `Paused by <agent>: <reason>`, an automatic pause starts with `Paused at` (a cap, the budget) or `Paused after` (a failed start, the same failure on several items, a failed intake). The panel and the dialog show the full note. **Resume** starts items again.
+- **Pause** means no new item starts and a serial queue is held; agents at work keep working. Pause sources: you, a failed spawn, a cap, the budget, a failed intake.
+- Every pause note names who or what paused. The panel says `Paused by you`; an agent tool says `Paused by <agent>: <reason>`; an automatic pause starts with `Paused at` (a cap, the budget) or `Paused after` (a failed start, the same failure on several items, a failed intake). The panel and the dialog show the full note.
+- **Resume** starts items again.
 - A step with `agent.serial: true` works its items one at a time, first in first out, at most one agent at work. An escalated item at a serial step blocks the line until you resolve it. Recommended: `serial: true` with `max_attempts: 1` and `on.partial`/`on.failed` unset or `escalate`, so a failure stops the queue instead of looping.
 
 ## Spec reload
 
-The spec is a snapshot taken at start, but you never reload by hand: while a pipeline runs or is paused, the server hashes its spec file (and a list source's items file) every few seconds and applies a change at once, logged as `pipeline_reloaded` with `reason: auto`. There is no reload button and no `reload` start parameter.
-
-An invalid, half-written or unreadable file changes nothing: the running snapshot stays and the drift note says why, until the file is valid again. A reload is refused while an item sits in a step the file no longer has or a step with queued items loses `serial`. The pool set in the panel survives a reload; a changed agent, `workdir` or `system_prompt` releases parked step agents.
+- The spec is a snapshot taken at start, but you never reload by hand: while a pipeline runs or is paused, the server hashes its spec file (and a list source's items file) every few seconds and applies a change at once, logged as `pipeline_reloaded` with `reason: auto`.
+- There is no reload button and no `reload` start parameter.
+- An invalid, half-written or unreadable file changes nothing: the running snapshot stays and the drift note says why, until the file is valid again.
+- A reload is refused while an item sits in a step the file no longer has, or when a step with queued items loses `serial`.
+- The pool set in the panel survives a reload; a changed agent, `workdir` or `system_prompt` releases parked step agents.
 
 ## Pool and autoscale
 
-The effective pool is the single number everywhere: `pipeline_status`, the panel and the stepper show it. The stepper sets it from 1 to `limits.maxPool`; a bigger pool starts items at once, a smaller one stops nothing (running agents finish, nothing new starts until fewer items than the pool are in flight). The value is stored as an event, so it survives a restart and a reload. A spec without a `pool` starts with `defaults.pool` of the config.
+- The effective pool is the single number everywhere: `pipeline_status`, the panel and the stepper show it.
+- The stepper sets it from 1 to `limits.maxPool`. A bigger pool starts items at once; a smaller one stops nothing (running agents finish, nothing new starts until fewer items than the pool are in flight).
+- The value is stored as an event, so it survives a restart and a reload.
+- A spec without a `pool` starts with `defaults.pool` of the config.
 
 A spec section `pool_autoscale` lets metric collectors scale the pool:
 
@@ -181,18 +226,30 @@ pool_autoscale:
 ```
 
 - Every `every` seconds the server reads each named collector (read-only). An entry decides by the value of the row the collector prints under its `actionRow` id or label: `grow`, `hold` or `shrink`; the collector's own verdict is never read. Worst wins across the entries.
-- `grow` raises the pool by `on_grow`, up to `max`. `hold` keeps it. `shrink` lowers the pool by `on_shrink` (with `on_shrink: 0` it holds, with the shrink reason). A missing or stale collector counts as `warn`. Every decision also clamps the pool into `[min, max]`: a pool below `min` rises to `min` at once, one above `max` falls to `max` at once.
-- The workspace override layer: `pipeline-overrides.json` in the workspace data folder, one entry per spec name, so a restart with a new pid keeps the overrides and two workspaces sharing a spec stay independent. The Pipelines dialog (the MANAGE tab) and the arbiter tool `pipeline_pool` write it; the spec file is never written. Each of `every`, `min`, `max`, `on_shrink`, `on_grow` and the metrics list is overridden key by key over the spec value, the spec value is the default. `revert` clears the whole entry at once and the spec values apply again. A changed `every` reschedules the next tick of a running pipeline at once. The bounds are the spec schema's own: `every` a whole number of seconds from 60 to 86400, `min` and `max` 1 to `limits.maxPool` (an entry whose `min` is above its `max` is refused, also when only one side is overridden and it crosses the other side's effective value), `on_shrink` and `on_grow` whole numbers of 0 or more, the metrics list 1 to 10 entries and each entry `{name, actionRow}` (one collector may appear twice with two different actionRows, the same pair twice is refused).
-- Every tick that does not grow the pool leaves a trace: one compact `server.log` line with the pipeline, the decision, the pool and the reason (the entry, the row and its value, or the missing or stale collector, or the growth a status source refused). Every grow posts one chat line with the move, and the first tick of each hold or shrink episode posts one with the reason. The first tick of an episode also writes a `pipeline_pool` event (marked `source: auto`) that carries the reason; later ticks of the same episode only log, a shrink inside an episode still writes its pool event with the reason, and growth that ends an episode leaves one log line.
+- `grow` raises the pool by `on_grow`, up to `max`. `hold` keeps it. `shrink` lowers the pool by `on_shrink` (with `on_shrink: 0` it holds, with the shrink reason). A missing or stale collector counts as `warn`.
+- Every decision also clamps the pool into `[min, max]`: a pool below `min` rises to `min` at once, one above `max` falls to `max` at once.
+- **Override layer.** `pipeline-overrides.json` in the workspace data folder, one entry per spec name: a restart with a new pid keeps the overrides, and two workspaces sharing a spec stay independent.
+  - The Pipelines dialog (the MANAGE tab) and the arbiter tool `pipeline_pool` write it; the spec file is never written.
+  - Each of `every`, `min`, `max`, `on_shrink`, `on_grow` and the metrics list is overridden key by key over the spec value; the spec value is the default. `revert` clears the whole entry at once and the spec values apply again.
+  - A changed `every` reschedules the next tick of a running pipeline at once.
+  - Bounds are the spec schema's own: `every` a whole number of seconds from 60 to 86400; `min` and `max` 1 to `limits.maxPool` (an entry whose `min` is above its `max` is refused, also when only one side is overridden and it crosses the other side's effective value); `on_shrink` and `on_grow` whole numbers of 0 or more; the metrics list 1 to 10 entries, each `{name, actionRow}` (one collector may appear twice with two different actionRows, the same pair twice is refused).
+- **Trace.** Every tick that does not grow the pool leaves one compact `server.log` line with the pipeline, the decision, the pool and the reason (the entry, the row and its value, or the missing or stale collector, or the growth a status source refused).
+  - Every grow posts one chat line with the move, and the first tick of each hold or shrink episode posts one with the reason.
+  - The first tick of an episode also writes a `pipeline_pool` event (marked `source: auto`) that carries the reason. Later ticks of the same episode only log; a shrink inside an episode still writes its pool event with the reason; growth that ends an episode leaves one log line.
+  - Autoscale writes the same `pipeline_pool` event (marked `source: auto`), so the effective value stays the single source of truth.
 - An `actionRow` the collector does not print is a broken spec or script: the tick that first finds it pauses the pipeline with the reason (an `ESCALATE` line reaches the arbiter), and a resume after the fix scales again. A row that holds a value other than the three words holds the pool with the reason under the status; a tick with a good value heals it, and the next episode speaks again.
-- Autoscale writes the same `pipeline_pool` event (marked `source: auto`), so the effective value stays the single source of truth.
-- A manual stepper change suspends autoscale: the control block turns amber and an `Auto` button appears next to the stepper. Clicking Auto hands the pool back; the next tick applies. A spec without a `pool_autoscale` section has a plain stepper and no auto affordances.
+- A manual stepper change suspends autoscale: the control block turns amber and an `Auto` button appears next to the stepper. Clicking Auto hands the pool back; the next tick applies.
+- A spec without a `pool_autoscale` section has a plain stepper and no auto affordances.
 
 ## Settings
 
 Pipelines are configured by `$DATA/pipelines.json` (global, like `runners.json`), read once at server start; changes need a restart. A missing file is created from `templates/pipelines/pipelines.example.json` with one log line and the defaults. There are no env flags for pipelines.
 
-`$DATA/pipeline-settings.json` holds user settings that apply at once (written by the server, no restart): `globalEnabled` maps a spec name to `false` when it is "Disabled everywhere" (the switch in the spec's detail in the Pipelines dialog). A spec disabled everywhere cannot be started in any workspace, by the Start button or by the arbiter; pipelines already running keep running and pause and resume as before. Only `false` is stored: turning the switch off removes the key.
+`$DATA/pipeline-settings.json` holds user settings that apply at once (written by the server, no restart):
+
+- `globalEnabled` maps a spec name to `false` when it is "Disabled everywhere" (the switch in the spec's detail in the Pipelines dialog).
+- A spec disabled everywhere cannot be started in any workspace, by the Start button or by the arbiter. Pipelines already running keep running and can still be paused and resumed.
+- Only `false` is stored: turning the switch off removes the key.
 
 | Field | Default | Effect |
 |---|---|---|
@@ -223,13 +280,64 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 
 ## What you see
 
-- **Pipeline panel.** Each pipeline is a collapsible section titled with its id, beside Jobs. The summary is count chips: `N needs you` first, then `N running`, `N queued`, `N done` and `paused` (a part with 0 is left out); every further chip (`N skipped`, `N total`, `goal N`) also renders, and whatever the head row cannot fit by measured width folds into one `+N` chip, with the tooltip holding the full text. There is no pool chip: the stepper at the right edge shows the effective number. Controls: Pause/Resume, the pool stepper, the amber `Auto` button while a manual value suspends autoscale, and a `Pipelines` button that opens the Pipelines dialog at this pipeline (the header itself folds the section like every panel). The queue and the finished items live in the dialog, not the panel; the panel zone draws only the in-flight rows. A paused pipeline dims the progress bars of its in-progress items. An escalated item keeps its step name in the Step column, shows its reason on the second line of the Title cell, and a `Decide` button in its row opens the escalation dialog when its own route is `user` or `both` (`escalate.rules` may route single items differently from `escalate.to`).
-- **Pipelines dialog.** Opened by the `Pipelines` button of a pipeline panel. A master-detail: the list holds the running pipelines (state chip, an amber "N need you" chip) and, under "Start a pipeline", the spec catalog as plain rows (name, chip, a one-line reason or description); an invalid spec sorts after the valid ones, grey with chip "Invalid" and a one-line reason that names the file only; specs turned off everywhere sit in the "Disabled everywhere" sublist, grey, and a catalog over the cap ends with an "N more not listed" line. Clicking a spec shows its "Disabled everywhere" switch, which applies at once. The pipeline detail never opens blank: without a chosen pipeline it selects the one with items in flight, else the first running one, else the first startable spec. A running pipeline's detail has three top-level tabs, RUNS | MANAGE | SPEC (the choice stays for the open session, a fresh open starts on RUNS). The head band holds the title, the state chip and the state action flush right, vertically centered: START on a selected unstarted spec (disabled with its reason while the spec is invalid or turned off everywhere), Pause on a running pipeline, Resume on a paused one, nothing on an ended one; the full pause note shows under the band. Every action applies at once: the footer only says so, there is no Save.
-- **RUNS tab.** The steps are tabs: "All (N)" counts the queue in, each step tab counts its rows, a zero count hides, the current step carries a cyan dot, and a click filters the list to that step ("All" resets it; the filter narrows every section, and a queued item sits at no step, so a filter empties the queue). "Needs you" holds one block per escalated item: id, title, the reason, the who-decides line ("Waiting for you", "Waiting for you or Jarvis (first answer wins)", or "Waiting for Jarvis (arbiter)" with no buttons) and the answers. The items are one scrollable table (Item, Step, Title, Time) with a flat status bar on each row, folded into an accordion of four sections: Running (open by default, holds the Add next from queue control, armed "Confirm?" while paused), Queued (collapsed, its first six rows, an "and M more" line and Show all), Skipped and Done (each collapsed, the finished rows grouped by state, never merged; the panel payload carries the full finished list, so every section shows all of its rows, no truncation). The five answers of an escalated item are one row of equal buttons with hover tooltips instead of printed hints: Retry, Skip, Move to a step (an inline picker; Cancel or a scoped Escape restores the answers), Mark done (asks for a note), Rerun.
-- **MANAGE tab.** The pool line ("Pool: auto" or "Pool: manual") with the stepper, which is the single carrier of the pool number, the Auto toggle of a spec with `pool_autoscale` (pressed while autoscale owns the pool) and the limits text; the pool line holds no state button, Pause/Resume lives in the head band. A spec with `pool_autoscale` also shows the "Pool autoscale" section in the Metric collectors Settings formation: the title and its caption ("Workspace overrides of the spec's pool_autoscale values; a shrink steps the pool down, 0 holds it.") in a left column, one label-left field row right - every as the 84 px seconds box with the muted unit "s" inside and the preset chips 60 / 120 / 300 / 900, min and max as the same box without unit or chips, on shrink ("shrink the pool by N") and on grow ("raise the pool by N") as compact steppers - all committing at once, a bad value is refused with the bound named and nothing is sent; a row whose value differs from the spec keeps an amber tint and its hint names the spec value; there is no hold row, the caption carries the rule. Below it the metric targets: the effective list as compact rows (collector, action row id, a live value chip, a remove x) in their own box, then "+ Add target" as its own quiet row below the box unfolds the installed collectors of this workspace, each expanding to its live rows (id, label, value, state); a collector this workspace does not show is not offered, a row that is already a target is not, and a target whose collector prints no matching row says so loudly. The overrides footer counts the overridden fields and its Revert clears the whole entry. A pipeline that has ended shows only "The pipeline has ended. Start it again from the list."
-- **SPEC tab.** Read-only: one block per flow step in the order the spec walks from start (name, kind, every `on` target, the exhausted route, the checks), then the `pool_autoscale` config with the effective values; every field the workspace entry changes carries an "overridden" marker that names the spec value. No inputs anywhere on this tab.
-- **Escalation dialog.** Opened by the Decide button of an escalated item in the panel. Title "<item> needs you", the pipeline and step, the question, the who-decides line, and the same five answers as the RUNS tab (one row, hover tooltips). After it closes the focus goes back to the row's Decide, or the section header when the answer removed the row.
-- **Chat.** The server posts only what needs you: one `ESCALATE:` line per escalated item (unless its route is `user`), the 80% budget notice, a server-started pause, and the counts when the pipeline ends. Plain moves post nothing; `pipeline_status` gives the table. Screenshots: [pipeline panel](screenshots/pipeline-panel.png), [serial step queue](screenshots/pipeline-queue.png), [checks](screenshots/pipeline-checks.png).
+### Pipeline panel
+
+- Each pipeline is a collapsible section titled with its id, beside Jobs.
+- The summary is count chips: `N needs you` first, then `N running`, `N queued`, `N done` and `paused`; a part with 0 is left out. Every further chip (`N skipped`, `N total`, `goal N`) also renders, and whatever the head row cannot fit by measured width folds into one `+N` chip, with the tooltip holding the full text.
+- There is no pool chip: the stepper at the right edge shows the effective number.
+- Controls: Pause/Resume, the pool stepper, the amber `Auto` button while a manual value suspends autoscale, and a `Pipelines` button that opens the Pipelines dialog at this pipeline. The header itself folds the section like every panel.
+- The queue and the finished items live in the dialog, not the panel; the panel zone draws only the in-flight rows.
+- A paused pipeline dims the progress bars of its in-progress items.
+- An escalated item keeps its step name in the Step column and shows its reason on the second line of the Title cell. A `Decide` button in its row opens the escalation dialog when its own route is `user` or `both` (`escalate.rules` may route single items differently from `escalate.to`).
+
+### Pipelines dialog
+
+- Opened by the `Pipelines` button of a pipeline panel. A master-detail: the list holds the running pipelines (state chip, an amber "N need you" chip) and, under "Start a pipeline", the spec catalog as plain rows (name, chip, a one-line reason or description).
+- An invalid spec sorts after the valid ones: grey, chip "Invalid", a one-line reason that names the file only.
+- Specs turned off everywhere sit in the "Disabled everywhere" sublist, grey. A catalog over the cap ends with an "N more not listed" line.
+- Clicking a spec shows its "Disabled everywhere" switch, which applies at once.
+- The pipeline detail never opens blank: without a chosen pipeline it selects the one with items in flight, else the first running one, else the first startable spec.
+- A running pipeline's detail has three top-level tabs, RUNS | MANAGE | SPEC (the choice stays for the open session, a fresh open starts on RUNS).
+- The head band holds the title, the state chip and the state action flush right, vertically centered: START on a selected unstarted spec (disabled with its reason while the spec is invalid or turned off everywhere), Pause on a running pipeline, Resume on a paused one, nothing on an ended one. The full pause note shows under the band.
+- Every action applies at once: the footer only says so, there is no Save.
+
+### RUNS tab
+
+- The steps are tabs. "All (N)" counts the queue in; each step tab counts its rows; a zero count hides; the current step carries a cyan dot. A click filters the list to that step; "All" resets it. The filter narrows every section, and a queued item sits at no step, so a filter empties the queue.
+- "Needs you" holds one block per escalated item: id, title, the reason, the who-decides line ("Waiting for you", "Waiting for you or Jarvis (first answer wins)", or "Waiting for Jarvis (arbiter)" with no buttons) and the answers.
+- The items are one scrollable table (Item, Step, Title, Time) with a flat status bar on each row, folded into an accordion of four sections:
+  - Running: open by default, holds the Add next from queue control, armed "Confirm?" while paused.
+  - Queued: collapsed, its first six rows, an "and M more" line and Show all.
+  - Skipped and Done: each collapsed, the finished rows grouped by state, never merged. The panel payload carries the full finished list, so every section shows all of its rows, no truncation.
+- The five answers of an escalated item are one row of equal buttons with hover tooltips instead of printed hints: Retry, Skip, Move to a step (an inline picker; Cancel or a scoped Escape restores the answers), Mark done (asks for a note), Rerun.
+
+### MANAGE tab
+
+- The pool line ("Pool: auto" or "Pool: manual") with the stepper, which is the single carrier of the pool number, the Auto toggle of a spec with `pool_autoscale` (pressed while autoscale owns the pool) and the limits text. The pool line holds no state button; Pause/Resume lives in the head band.
+- A spec with `pool_autoscale` also shows the "Pool autoscale" section in the Metric collectors Settings formation: the title and its caption ("Workspace overrides of the spec's pool_autoscale values; a shrink steps the pool down, 0 holds it.") in a left column, one label-left field row right.
+  - `every` is the 84 px seconds box with the muted unit "s" inside and the preset chips 60 / 120 / 300 / 900; min and max are the same box without unit or chips; on shrink ("shrink the pool by N") and on grow ("raise the pool by N") are compact steppers.
+  - All commit at once; a bad value is refused with the bound named and nothing is sent.
+  - A row whose value differs from the spec keeps an amber tint and its hint names the spec value. There is no hold row; the caption carries the rule.
+- Below it the metric targets: the effective list as compact rows (collector, action row id, a live value chip, a remove x) in their own box, then "+ Add target" as its own quiet row below the box. It unfolds the installed collectors of this workspace, each expanding to its live rows (id, label, value, state).
+  - A collector this workspace does not show is not offered; a row that is already a target is not; a target whose collector prints no matching row says so loudly.
+- The overrides footer counts the overridden fields and its Revert clears the whole entry.
+- A pipeline that has ended shows only "The pipeline has ended. Start it again from the list."
+
+### SPEC tab
+
+- Read-only: one block per flow step in the order the spec walks from start (name, kind, every `on` target, the exhausted route, the checks), then the `pool_autoscale` config with the effective values.
+- Every field the workspace entry changes carries an "overridden" marker that names the spec value. No inputs anywhere on this tab.
+
+### Escalation dialog
+
+- Opened by the Decide button of an escalated item in the panel. Title "<item> needs you", the pipeline and step, the question, the who-decides line, and the same five answers as the RUNS tab (one row, hover tooltips).
+- After it closes the focus goes back to the row's Decide, or the section header when the answer removed the row.
+
+### Chat
+
+- The server posts only what needs you: one `ESCALATE:` line per escalated item (unless its route is `user`), the 80% budget notice, a server-started pause, and the counts when the pipeline ends.
+- Plain moves post nothing; `pipeline_status` gives the table.
+- Screenshots: [pipeline panel](screenshots/pipeline-panel.png), [serial step queue](screenshots/pipeline-queue.png), [checks](screenshots/pipeline-checks.png).
 
 ## Restart and reset
 
@@ -242,4 +350,4 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 
 - `jarvis pipeline-check` does not read runner source or metric collector approvals. It warns about each `watch` step and check; `pipeline_start` does the real check.
 - The budget counts only step agents and intake agents; the arbiter's own spend is not in it. The collect step needs a git identity (`user.name`, `user.email`) in the project repo: without it the item escalates; set them and answer with `retry`.
-- Autoscale reads only the verdicts of the collectors the section names; a feedback loop (pool size moves the metrics that drive it) is dampened by the slow `every` and the small `on_grow`/`on_bad` steps, not guaranteed away.
+- Autoscale reads only the verdicts of the collectors the section names; a feedback loop (pool size moves the metrics that drive it) is dampened by the slow `every` and the small `on_grow`/`on_shrink` steps, not guaranteed away.
