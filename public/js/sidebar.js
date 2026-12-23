@@ -1,7 +1,7 @@
 import { post } from './api.js';
 import { draftKey, drafts, setDraft, setUnlocked } from './drafts.js';
-import { anyHidden, idleShown } from './fold.js';
-import { hideIdle, showAll, toggleJarvis } from './foldops.js';
+import { anyHidden, handHidden, hideableIdle } from './fold.js';
+import { hideIdle, revealGray, showAll, toggleGray, toggleJarvis } from './foldops.js';
 import { menu } from './menu.js';
 import { markSelected, select } from './select.js';
 import { agents, ARBITER, connList, nameOf, selected, setSelected, WS } from './state.js';
@@ -29,7 +29,17 @@ $('direct').onsubmit = async (ev) => {
   $('dinput').oninput();
   setDraft('');
 };
-$('dinput').ondblclick = () => { const t = $('dinput'); if (t.readOnly) { setUnlocked(`${WS}/${selected}`); t.readOnly = false; t.placeholder = 'Message the agent directly…  (Enter to send, Shift+Enter for new line)'; } };
+$('dinput').ondblclick = () => {
+  const t = $('dinput');
+  if (!t.readOnly) return;
+  setUnlocked(`${WS}/${selected}`);
+  t.readOnly = false;
+  t.placeholder = 'Message the agent directly…  (Enter to send, Shift+Enter for new line)';
+  // The native double-click word-select ran while the field was still read-only: drop it, or the stale
+  // selection (over the form when the field is empty) swallows every keystroke until the next click clears it.
+  document.getSelection().removeAllRanges();
+  t.setSelectionRange(t.selectionStart, t.selectionStart);
+};
 $('dinput').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('direct').requestSubmit(); } };
 $('dinput').oninput = () => { const t = $('dinput'); t.style.height = 'auto'; if (t.value) t.style.height = t.scrollHeight + 'px'; }; // empty: skip, a wrapped placeholder would inflate scrollHeight
 $('pclose').onclick = () => { document.activeElement?.blur(); disarmAll(); $('panel').classList.remove('open'); document.body.classList.remove('panel-open'); setDraft(); setSelected(null); markSelected(null); };
@@ -73,15 +83,18 @@ export function deleteAgentUi(id) {
   post('/api/delete', { id });
 }
 $('pdelete').onclick = askTwice($('pdelete'), 'red', () => selected && deleteAgentUi(selected));
-$('core').onclick = (ev) => { if (!ev.target.closest('#coreBadge')) select(ARBITER); };
+$('core').onclick = (ev) => { if (!ev.target.closest('#coreBadge, #coreGray, #coreGrayMore')) select(ARBITER); };
 $('coreBadge').onclick = () => toggleJarvis();
+// The core's gray handle expands its own pool alone, three per click; the cyan badge keeps the fold state.
+$('coreGray').onclick = () => toggleGray(ARBITER);
+$('coreGrayMore').onclick = () => revealGray(ARBITER); // the arc-end remainder: the next three of the open pool
 $('core').oncontextmenu = (ev) => menu(ev, [
   ['Open log', () => select(ARBITER)],
   ['Copy hash id', () => copyText(WS), false, WS, WS], // the arbiter's own id is the fixed role name shared by every workspace, so the workspace id is the id that identifies it
   ['Model…', () => pickModel(ARBITER)],
   ['Effort…', () => pickEffort(ARBITER)],
-  ...(idleShown().length ? [['Hide idle agents', hideIdle]] : []),
-  ...(anyHidden() ? [['Show all agents', showAll]] : []),
+  ...(hideableIdle() ? [['Hide idle agents', hideIdle]] : []), // the cyan minus and the menu item are the same full-reach action
+  ...(anyHidden() || handHidden() ? [['Show all agents', showAll]] : []), // offered while any hand entry lives, a gray one included: the action wipes them all
   ['Stop all agents', () => stopAllWs(WS)],
 ]);
 $('core').onkeydown = (e) => { if (e.key === 'Enter') select(ARBITER); };

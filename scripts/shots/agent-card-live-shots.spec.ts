@@ -39,7 +39,14 @@ test('the chat header metadata stays on one line', async ({ page }) => {
   const title = (await meta.getAttribute('title')) ?? '';
   expect(title, 'the tooltip keeps the whole line').toContain('·');
   const text = (await meta.evaluate((e) => e.textContent)) ?? '';
-  expect(title.split(' · ').filter(Boolean).every((part) => text.includes(part)), 'the tooltip holds the same items the line shows').toBe(true);
+  // A labeled model swaps its raw id for the label in the line; the tooltip keeps the raw id and the
+  // label's own span tooltip pins it (title.js). So every item is shared, except that one swap.
+  const first = meta.locator('span').first();
+  const mid = (await first.evaluate((e) => e.getAttribute('title') || e.textContent)) ?? '';
+  const lab = (await first.textContent()) ?? '';
+  const tParts = title.split(' · ').filter(Boolean), xParts = text.split(' · ').filter(Boolean);
+  expect(tParts.every((p) => xParts.includes(p) || p === mid), 'every tooltip item shows in the line, or is the raw id a label replaces').toBe(true);
+  expect(xParts.every((p) => tParts.includes(p) || p === lab), 'every line item rides the tooltip, or is the label that replaces the raw id').toBe(true);
   await bk.shoot(page, 'agent-meta-one-line', page.locator('#panel header'));
 });
 
@@ -76,8 +83,15 @@ test('right-click on an agent offers Copy hash id', async ({ page, context }) =>
   await page.mouse.click(cx, cy, { button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Copy hash id' });
   await expect(item).toBeVisible();
-  const id = useCore ? 'arbiter' : hit!.id;
-  await expect(item).toHaveAttribute('title', id); // the tooltip previews the id before the click
+  // The live graph re-lays its nodes between the pick above and the click: the surface the menu opens
+  // for is whichever agent paints at the point now, so the id comes from the menu itself and is only
+  // pinned to belong to this workspace (the core, or one of its agents).
+  // The core's own item copies the workspace id: the arbiter's id is the fixed role name shared by
+  // every workspace, so the workspace id is what identifies it (sidebar.js).
+  const known = await page.evaluate(() => ['arbiter', (window as any).WS, ...(window as any).agents.keys()]);
+  const id = (await item.getAttribute('title')) ?? '';
+  expect(id, 'the menu previews the id before the click').not.toBe('');
+  expect(known, `the menu names the clicked surface's agent, not a stranger (${id})`).toContain(id);
   await expect(item).toContainText(id); // and the id shows as the item's own second line
   const m = (await page.locator('#menu').boundingBox())!;
   expect(Math.hypot(m.x - cx, m.y - cy), 'the menu opens at the right-clicked surface').toBeLessThan(200);

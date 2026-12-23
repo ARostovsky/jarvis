@@ -21,6 +21,7 @@
   --ok: #5fd39a;
   --crit: #a01818;
   --gray: #4a5a66;
+  --gray-line: #6a7e8c; /* the gray pool's ink: one luminance step over the raw gray, clear of the idle cyan-dim */
   --away: #888;
   --away-soft: #aaa;
   --muted: #93a9b9;

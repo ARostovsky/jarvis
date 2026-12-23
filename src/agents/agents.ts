@@ -23,7 +23,7 @@ import { createOpenItems, OPEN_ITEMS_PANEL_ID, openItemsFile, type OpenItemsSour
 import { createLintHint, openItemsOn, openItemsPrompt } from '../notes/openitems-wiring.ts';
 import { voiceVocab } from '../voice/voice-vocab.ts';
 import { resolveFlag } from '../server/env-flag.ts';
-import { conflictsOf } from './conflicts.ts';
+import { conflictsOf, laneLive } from './conflicts.ts';
 import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames, QUIET } from '../pipeline/pipeline-wiring.ts';
@@ -438,6 +438,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const repoAt = new Map<string, string>();
     const spawnedIds = new Set<string>();
     const danglingTools = new Map<string, string>(); // tool_use id -> agent: a tool call of the log whose result never came
+    const statusAt = new Map<string, { status: Status; at?: number }>(); // last status event per agent, from the log: its `at` seeds the true idle age at boot
     const log = readFileSync(LOG, 'utf8');
     if (log && !log.endsWith('\n')) appendFileSync(LOG, '\n'); // end a torn tail so the next event starts on its own line
     for (const { line, e } of readLog(LOG)) {
@@ -467,7 +468,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'runner_source_decided' || e.type === 'metric_collector_decided') proposals.delete(`${e.type.replace('_decided', '_proposed')}:${e.name}:${e.hash}`);
       else if (!a) continue;
       else if (e.type === 'compacted' && e.trigger === 'reset') (resetUnseeded = true, lastReset = { unhandled: e.unhandled ?? [], handled: e.handled ?? [] });
-      else if (e.type === 'status') a.status = e.status;
+      else if (e.type === 'status') (a.status = e.status, statusAt.set(e.agentId, { status: e.status, at: e.at }));
       else if (e.type === 'text') { if (!e.notice) a.lastText = e.text; }
       else if (e.type === 'result') a.costUsd = e.costUsd;
       else if (e.type === 'session') (a.sessionId = e.sessionId, a.connection = e.connection, e.sessionId && (resetUnseeded = false));
@@ -489,6 +490,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     for (const a of agents.values()) if (a.status !== 'stopped') (working(a) && restartCut.add(a.id), setStatus(a, 'idle'));
     // An agent whose logged status already was idle never passes through setStatus here: the idle-TTL clock starts at boot for it too.
     for (const a of agents.values()) if (a.status === 'idle') idleSince.set(a.id, Date.now());
+    // True idle ages: the resets above stamp every clock with NOW, so give back the last logged idle/error time; the
+    // sweep and the conflict watcher then see stale lanes as stale right after a restart, with no TTL amnesty window.
+    // An agent that was running at shutdown (restartCut) has no such last event and keeps the boot-time clock.
+    for (const [id, s] of statusAt) if ((s.status === 'idle' || s.status === 'error') && s.at !== undefined && agents.has(id)) idleSince.set(id, s.at);
   }
 
   // The squad of this workspace, re-read per use: the file is plain data and may change at any time.
@@ -1010,7 +1015,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, `[agent ${a.id} finished, status ${a.status}]\n${cap(a, a.lastText)}`, true);
   }
 
-  // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/agents/conflicts.ts, nothing is changed). A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
+  // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/agents/conflicts.ts, nothing is changed). Live means working now, or idle/error for less than agentIdleTtlMinutes (laneLive, the sweep's clock): a dead lane nobody will merge must not cost the arbiter a turn. A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
   const checkedTip = new Map<string, string>(), toldConflicts = new Map<string, string>();
   async function checkConflicts(a: Agent) {
     const arb = agents.get(ARBITER);
@@ -1023,7 +1028,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       checkedTip.set(a.id, tip);
       if (a.base && !(await hasChanges(a.cwd, a.base, await wtGitA(a), branch, meta.id))) return; // read-only agent: a trial merge would only show drift of the base
       const own = a.base ? new Set((await gitA(a.repo, 'diff', '--name-only', a.base, tip)).split('\n').filter(Boolean)) : undefined; // only files the agent changed
-      const candidates = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && x.status !== 'stopped');
+      const ttl = agentIdleTtlMinutes(readStore().agentIdleTtlMinutes); // read live per check, like the sweep: same knob, one meaning
+      const candidates = [...agents.values()].filter((x) => x.id !== ARBITER && x.repo === a.repo && laneLive(x.status, idleSince.get(x.id), ttl, Date.now()));
       const live: Agent[] = [];
       for (const x of candidates) if (await hasBranchA(a.repo, branchOf(x))) live.push(x);
       const names = new Map(live.map((x) => [branchOf(x), x.id]));

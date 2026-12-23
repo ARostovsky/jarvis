@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { baseRef, conflictPaths, conflictsOf } from '../../src/agents/conflicts.ts';
+import { baseRef, conflictPaths, conflictsOf, laneLive } from '../../src/agents/conflicts.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'jarvis-conflicts-test-'));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
@@ -98,4 +98,19 @@ test('a ref git cannot merge is no conflict', async () => {
   commit('jarvis/a', 'f', 'one\nA\nthree\n');
   assert.deepEqual(await conflictPaths(repo, 'jarvis/a', 'jarvis/missing'), []); // git exits 1 here too, with no tree id
   assert.deepEqual(await conflictsOf(repo, 'jarvis/a', ['jarvis/missing']), []);
+});
+
+test('laneLive: working lanes live, idle ones live only within the TTL, ttl 0 keeps every non-stopped lane', () => {
+  const now = 1_000_000, ttl = 10;
+  const age = (min: number) => now - min * 60_000;
+  assert.equal(laneLive('running', undefined, ttl, now), true);
+  assert.equal(laneLive('waiting', undefined, ttl, now), true);
+  assert.equal(laneLive('idle', age(9), ttl, now), true); // fresh: a lane between turns
+  assert.equal(laneLive('idle', age(10), ttl, now), false); // past the TTL: a dead lane
+  assert.equal(laneLive('error', age(10), ttl, now), false);
+  assert.equal(laneLive('stopped', age(9), ttl, now), false); // stopped never pairs
+  assert.equal(laneLive('idle', undefined, ttl, now), false); // unknown age counts as stale
+  // The knob off (0): the old watcher behavior, every non-stopped lane.
+  for (const status of ['running', 'waiting', 'idle', 'error'] as const) assert.equal(laneLive(status, undefined, 0, now), true);
+  assert.equal(laneLive('stopped', age(1000), 0, now), false);
 });

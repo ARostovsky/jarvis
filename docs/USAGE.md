@@ -88,11 +88,12 @@ Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis cir
 - Every agent ends its report with a `VERDICT: verified`, `partial` or `failed` line; Jarvis routes on it.
 - A small task goes straight to one agent. A large or unclear goal gets a planner agent first.
 - A lead folds its helpers into a `+N` badge while none of them works.
+- An agent idle or stopped for over 10 minutes, with nothing fresh under it, sits in the gray pool: on a folded node you cannot tell, an unfolded fan shows the newest three of them dimmed on a gray outer arc, a faint dotted trail threading them. Two gray controls per pool: a `+N` badge next to the fan while the pool is closed, one click reveals the newest three, and a `+N` remainder at the arc's end while the pool still hides someone, one click three more out; while the pool is open a gray `−` sits on the parent's own rim, one click closes the pool fully, nothing gray left on the map. The label of a gray agent shows its status and age instead of the model.
 - Only agents Jarvis starts as leads (for a large multi-part area) can hire helpers; other agents work alone.
 - A lead shows as running until its helpers are done, then reports to Jarvis once. A restart in between loses that report.
-- Jarvis hides agents that were idle over 10 minutes once it has more than 8. Right-click Jarvis for **Hide idle agents** or **Show all agents**.
+- Jarvis hides agents that were idle over 10 minutes once it has more than 8. Long-stopped top agents sit behind the gray `+N` handle parked at Jarvis's rim: one click opens their gray arc around the ring with the three newest, a `+N` remainder at the arc's end brings the next three, and the gray `−` that stays at Jarvis's rim while the arc is open closes it fully, nothing gray left on the map. The cyan badge's `−` hides like **Hide idle agents**: the fresh idle ones and the whole stopped generation behind the gray handle at once; its `+N` brings back exactly the fresh agents hidden by hand and never opens or closes the gray pool, and the gray handle never touches the cyan side. Right-click Jarvis for **Hide idle agents** (idle groups, the idle and stopped helpers of busy leads, idle and stopped singles, and the whole stopped generation behind the gray handle) or **Show all agents**, which clears every hide, gray hand-hides included: every pool counts its gray agents again and nothing stays hidden for good. A hidden agent is back the moment it works again.
 
-![A big team: two leads folded into +6 and +5, and Jarvis hiding 10 idle agents](screenshots/fold.png)
+![One lead's fan split into a bright inner arc and a gray outer arc of the newest three, behind the gray minus handle that closes the pool, another lead folded into +2, a long-stopped agent behind the core's gray handle](screenshots/fold.png)
 
 ### Voice input (optional)
 
