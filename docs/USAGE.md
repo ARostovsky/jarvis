@@ -38,10 +38,11 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ### Approvals
 
-- Agents run in Claude Code's `auto` mode. Only actions its classifier cannot decide show up as a card.
-- Read the command, press ALLOW or DENY. The agent waits.
+- Agents run in Claude Code's `auto` mode. Only actions its classifier cannot decide show up: permission prompts, the agent's questions and memory promotes arrive in the Questions dialog.
+- The first one opens on its own, over the chat without blocking it. Every later one docks to the Questions pill above the bottom-left corner lines: a count, and an amber dot while something was never opened. Click the pill to open the dialog on the first unseen item; the numbered rail on its left switches between the waiting items. The chevron beside the dialog's close cross docks everything back to the pill, like Esc.
+- Read the command, press ALLOW or DENY; for a question pick an option, type your own or add a note. The agent waits.
 
-![An approval card: the tests agent wants to run a shell command](screenshots/approve.png)
+![A permission pane in the Questions dialog: the tests agent wants to run a shell command, ALLOW and DENY below it](screenshots/approve.png)
 
 ### Controls
 
@@ -101,8 +102,8 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 ### Connections and squads
 
-- **Connections…** (the gear menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
-- Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists), the cost ceiling and the session limits. **Squads…** (gear menu) lists the squads, marks the default and edits them; the New workspace form picks the squad with the default preselected.
+- **Connections…** (the Settings menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
+- Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists), the cost ceiling and the session limits. **Squads…** (Settings menu) lists the squads, marks the default and edits them; the New workspace form picks the squad with the default preselected.
 - The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the same choice as the tab menu entry **Squad…**.
 - Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
 - Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
@@ -121,8 +122,8 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 ### Workspace setup
 
 - Right-click a workspace tab for its menu: **Rename**, **Workspace setup…**, **Notes folder…**, **Squad…**, **Stop all agents** and, below a line, **Archive workspace**. The menu opens below the tab, never over it.
-- The gear menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
-- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the gear-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
+- The Settings menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
+- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
 - Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open. A tab with unsaved changes carries a warn dot on its label.
 - Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
 - The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.
@@ -137,8 +138,9 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 
 - **Jobs** lists long jobs: CI runs, training, deploys. A job is a row with a state edge (failed red, waiting amber, running cyan, done dim), its label, id (a link when the runner source gives one), step, progress, time running and, when the runner source has it, the cost as `$12.40` (hover shows `Cost as of 14:05`).
 - A field the runner source does not return is not shown at all, never as a placeholder.
+- A runner source can also print free `fields` cells (key and value). Every key that any row carries becomes its own extra column, named by the key (at most eight); hide, move or resize them like every column from the **#** button. A row without a value shows a dash in that column, and when no row carries fields the columns are gone.
 - Rows sort: failed first, then running, waiting and queued, the ended ones last; the most recent change first inside each group. Drag a row to put it where you want; the order is kept per workspace, and **Reset order** (the jobs list) brings the sort back. A failed row stays highlighted even under your own order.
-- A finished row stays until you press **×** on it or **Clear done**. **↻** checks now; the button shows only while the section is open. Rows that Jarvis cannot refresh (runner source failed, disabled or changed) are dimmed; the runner filter names the reason.
+- A finished row stays until you press **×** on it or **Clear done**. **↻** checks now; while the check runs the button is a spinning glyph and ignores clicks, then restores. The button shows only while the section is open. Rows that Jarvis cannot refresh (runner source failed, disabled or changed) are dimmed; the runner filter names the reason.
 - Each panel has a header with its summary as count chips (`1 failed`, `2 running`, `1 done`; hover lists every count) and a fold arrow. A Jobs panel with nothing running or failed starts folded.
 - Folding and hiding are kept per workspace in your browser, except the Metrics switch, which Jarvis keeps per workspace on the server (a new workspace of a project starts with the layout you last used there). Hide or show a panel in **VIEW**, group **Panels**.
 - The tab shows a badge for Jobs: `✕2` failed, `⚠` stale, `◐1` waiting, `▶3` running. With nothing failed, stale, waiting or running there is no badge.
@@ -175,7 +177,7 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - Jarvis puts a job on the panel with `watch_runners` right after it starts the job, then starts one runner of that runner source for the job and checks it every minute or so. Nothing asks a model: a check costs no tokens.
 - Jarvis gets one batched message per check round that lists every job that changed state; a stopped Jarvis gets it with your next message.
 - A runner source whose manifest has a `cancel` member can also cancel a job. Jarvis does it only when you ask (or a pipeline rule you wrote asks), never on its own and never in a poll. Its approval card says "Can cancel jobs" with the command.
-- While proposals wait, the gear shows an amber dot and the waiting count in its tooltip.
+- While proposals wait, the SETTINGS button shows an amber dot and the waiting count in its tooltip.
 - The **Runners** tab of **Workspace setup** picks which runner sources one workspace may use; no choice means all approved ones. The contract, the dialogs, the approval flow and how to write one: [RUNNERS.md](RUNNERS.md).
 
 **The Metrics panel.**
@@ -183,7 +185,7 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - **Metrics** shows the numbers and verdicts of systems you want to keep an eye on (a cluster, a web service) as one card per metric collector: values with a graph of the last 24 hours, text values as colored chips. **Graphs** hides the graphs.
 - A card that is fresh shows the time of the last good poll in the normal text color.
 - A stale one (no good poll for 3 intervals, or the files changed since you approved) shows it in amber. A failed one (the last poll failed) shows it in red, with `just now` or the age and the reason or error under the name, and the last values stay, dimmed.
-- The panel is on by default; tick or untick Metrics under Panels in **VIEW**. Under the Metrics entry, one box per collector hides or shows that collector in this workspace only, and **Group headers** shows the group titles in the cards (off by default, per workspace).
+- The panel is on by default; tick or untick Metrics under Panels in **VIEW**. The gear button on the panel head opens its settings popover: **Group headers** shows the group titles in the cards (off by default; while it is on, a dragged tile stays inside its group), **Show graphs** writes the same setting as the **Graphs** head button, and one box per collector hides or shows that collector in this workspace only.
 - The **Panel metrics** tab of **Workspace setup** chooses which metrics show: one checkbox per metric, a search across every collector, **Show all**, **Reset defaults** and **Reset order** (cards back to the order of the scripts).
 - A metric a script marks `always` has no checkbox and cannot be hidden; an off-by-default one says `the collector says off`. The **Metric collectors** tab of **Workspace setup** picks which collectors a workspace may use.
 - Drag a card by the dotted grip in its header, or a tile or row by its body, to put it where you want; a drop mark shows where it lands, and on a focused grip Alt+arrow keys move it one place.
@@ -213,7 +215,7 @@ With a notes folder, the read-only **Open items** panel shows the workspace's `o
 - An absolute path in a chat message (also inside `` `code` ``, not in fenced blocks or URLs) that ends in `png`, `jpg`, `jpeg`, `webp`, `gif`, `svg`, `pdf`, `txt`, `md`, `log`, `json`, `ts`, `tsx`, `js`, `mjs`, `css`, `html`, `yml`, `yaml`, `toml` or `py` is a link.
 - A relative path (`src/server.ts`, `README.md`, with an optional `:123` or `:123:4` that is ignored) is a link only when it resolves to an existing file. The lookup order: the workspace's project folder, its notes folder, the notes root, the agents' worktrees. The first match wins; no match stays plain text.
 - A bare name such as `foo.ts` matches only at the top of one of those folders.
-- A plain click opens the file in the system default program (`xdg-open`; `open` on macOS): image viewer, text editor, PDF reader. A brief note says "opened in system viewer"; an error shows as a message. Jarvis runs on your machine, so the program opens there.
+- A plain click opens the file in the system default program (`xdg-open`; `open` on macOS): image viewer, text editor, PDF reader. An `md` file opens in Jarvis's own viewer window over the chat instead: drag its head to move it, drag its corner to resize it, the chevron folds it to the title bar; there is one window, a new file replaces what is in it. A brief note says "opened in system viewer" only for the system program; an error shows as a message. Jarvis runs on your machine, so the program opens there.
 - The link keeps its address, so middle-click or ctrl-click still opens the file in a browser tab, served read-only by Jarvis (`GET /local-file?path=`).
 - Only files below these folders open: `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`) and `~/IdeaProjects`. `JARVIS_FILE_ROOTS` (colon-separated) replaces the list. Opening in a browser tab uses the same rules and these file types: images, `pdf`, `txt`, `md`, `log`, `json`. Scripts, executables, `.desktop`, `.AppImage` and unknown types never open. At most 10 opens per 10 seconds.
 - Screenshots and mockups that Jarvis makes for you go into a `shared/` folder of the workspace: `<notes folder>/workspaces/<workspace id>/shared/` when the workspace has a notes folder (notes are committed to git, so large images add to that repo), else in the workspace's data folder. Jarvis names them in chat as links.
@@ -267,7 +269,7 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 
 - Agents get nothing global: Jarvis puts the rules a task needs into its brief.
 - Memory folders are read-only for every agent except its own resolved one: folders of other workspaces, projects and tasks, and an agent's own workspace folder when it works in a task or project folder.
-- The only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets. A promote into the global rule book never lands on its own: it waits for your approval on a card in the chat, and Jarvis is told when you decide. A rejection drops the waiting copy; the file stays in the workspace.
+- The only way in is Jarvis's `memory_promote`, which copies a file up after checking it holds no secrets. A promote into the global rule book never lands on its own: it waits for your approval in the Questions dialog, and Jarvis is told when you decide. A rejection drops the waiting copy; the file stays in the workspace.
 - Archiving a workspace moves its memory folders with it; the project and global folders stay.
 
 `JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.

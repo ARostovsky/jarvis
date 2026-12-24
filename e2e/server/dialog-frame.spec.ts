@@ -8,7 +8,7 @@ import { parseColor } from '../ux-support.ts';
 
 async function openFromMenu(page: Page, item: string) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: item }).click();
 }
 

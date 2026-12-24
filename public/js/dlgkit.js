@@ -1,11 +1,12 @@
+import { busyClick } from './api.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note } from './util/toast.js';
 
 // The dialog frame kit: one head, one close cross, a guarded footer, master-detail list rows, the
 // state chip map and the small builders (switch, the Connections Settings section pattern, warning
-// bar, detail tabs, empty state). Low layer: imports only util/ and ui.js, so every dialog module may
-// import it.
+// bar, detail tabs, empty state). Low layer: imports only util/, ui.js and api.js (itself low), so
+// every dialog module may import it.
 
 // ---- state chips: one look per state, the text always says the state ----
 const CHIPS = {
@@ -248,7 +249,7 @@ function renderFoot(dlg) {
     const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save'); // Q11: the per-tab footer says just Save
     cancel.type = save.type = 'button';
     cancel.onclick = () => { m?.discard?.(); renderFoot(dlg); };
-    save.onclick = async () => { if (await m?.save()) { note('Saved'); renderFoot(dlg); } };
+    save.onclick = () => busyClick(save, async () => { if (await m?.save()) { note('Saved'); renderFoot(dlg); } });
     save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
     right.append(cancel, save);
     f.replaceChildren(left, right);
@@ -271,7 +272,7 @@ function renderFoot(dlg) {
     const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save');
     cancel.type = save.type = 'button';
     cancel.onclick = () => { if (countOf(dlg) > 0) return dirtyBar(dlg); m?.discard?.(); dlg.close(); };
-    save.onclick = async () => { if (await m?.save()) { dlg.close(); note('Saved'); } };
+    save.onclick = () => busyClick(save, async () => { if (await m?.save()) { dlg.close(); note('Saved'); } });
     save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
     right.append(cancel, save);
     f.replaceChildren(left, right);
@@ -305,10 +306,20 @@ function dirtyBar(dlg) {
   dlg.append(h('div', 'dlg-dim'));
 }
 
+// show() is no close watcher: Escape never reaches a non-modal dialog. One stack of the open ones,
+// oldest first, and one listener: an Escape closes only the top-most, and never while a modal dialog
+// owns the key (the modal closes itself and the stack keeps its order for the next press).
+const nonModals = [];
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || !nonModals.length || document.querySelector('dialog:modal')) return;
+  ev.stopImmediatePropagation(); // the top-most non-modal takes the Escape: the chat panel behind it must not also close
+  nonModals.at(-1)?.close();
+});
+
 // Opens the dialog and remembers the opener for the focus return (P6). Default opener: what has the
 // focus now (a menu item hands the focus back before its action runs, so this is the gear or the
 // clicked control).
-export function openDlg(dlg, { opener } = /** @type {{ opener?: Element | null }} */ ({})) {
+export function openDlg(dlg, { opener, nonModal = false } = /** @type {{ opener?: Element | null, nonModal?: boolean }} */ ({})) {
   const op = opener ?? document.activeElement;
   openers.set(dlg, { el: op, fk: op?.dataset?.fk ?? '', panel: op?.closest?.('section.pn')?.dataset?.panel ?? '' });
   if (!framed.has(dlg)) {
@@ -324,7 +335,20 @@ export function openDlg(dlg, { opener } = /** @type {{ opener?: Element | null }
       else dlg.close();
     });
   }
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    // nonModal (the ask dialog, the md viewer): show() paints no backdrop and never closes on an outside
+    // click; its dialog focusing steps still grab the focus, so give back what the user had
+    if (nonModal) {
+      const ae = document.activeElement;
+      dlg.show();
+      if (ae instanceof HTMLElement && ae !== dlg) ae.focus();
+      if (!dlg.dataset.escWired) { // once per dialog: drop it from the Escape stack when it closes
+        dlg.dataset.escWired = '1';
+        dlg.addEventListener('close', () => { const i = nonModals.indexOf(dlg); if (i >= 0) nonModals.splice(i, 1); });
+      }
+      if (!nonModals.includes(dlg)) nonModals.push(dlg);
+    } else dlg.showModal();
+  }
 }
 
 // Closes the dialog, or holds it open with the dirty close bar when a guard sees changes.

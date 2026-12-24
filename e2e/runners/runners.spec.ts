@@ -52,8 +52,8 @@ test('propose_runner_source shows the card, Approve installs it and the arbiter 
   await expect(card).toBeVisible();
   expect(await draft.info(page)).toBeUndefined(); // nothing installed before the click
   await expect(card.locator('pre', { hasText: '── manifest.json' })).toContainText('manifest.json'); // the files are on the card before Approve works
-  await expect(page.getByRole('button', { name: 'Settings' })).toHaveAttribute('title', 'Settings, 1 proposal waiting for approval');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveAttribute('title', 'Settings, 1 proposal waiting for approval');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
   await expect(page.locator('#runners .md-list')).toContainText(`${draft.name}`); // pending proposals are listed in the dialog
   await page.locator('#runners').getByRole('button', { name: 'Close' }).click();

@@ -1,4 +1,4 @@
-import { patch, postJson } from './api.js';
+import { busyClick, patch, postJson } from './api.js';
 import { ARBITER, connList, setSquadsStore, squadList, squadsStore, wsConn, wsNames, wsSquad, WS } from './state.js';
 import { openDlg, rowOf, saveSync, sec, tabsRow } from './dlgkit.js';
 import { $, arr, h } from './util/dom.js';
@@ -87,7 +87,7 @@ function fillSquadPick(wsId, sel) {
 }
 
 $('squadPickCancel').onclick = () => $('squadPick').close();
-$('squadPickApply').onclick = async () => {
+$('squadPickApply').onclick = () => busyClick($('squadPickApply'), async () => {
   const id = pickSel, cur = wsSquad.get(pickWs) ?? null;
   if (!pickWs || !id || id === cur) return;
   const r = await patch('/api/workspaces/squad', { ws: pickWs, squadId: id });
@@ -95,7 +95,7 @@ $('squadPickApply').onclick = async () => {
   note(`Squad of ${wsNames.get(pickWs) ?? pickWs}: ${squadList().find((s) => s.id === id)?.name ?? id}. Agents restart with new sessions.`);
   $('squadPick').close();
   ui.refreshTabs();
-};
+});
 
 // A guard-style confirm used by the dialogs that hold unsaved edits (the choice dialog has its own close X).
 export const askUnsaved = () => choose('Unsaved changes:', '', 'The open form has edits that are not saved.', [
@@ -105,7 +105,7 @@ export const askUnsaved = () => choose('Unsaved changes:', '', 'The open form ha
 
 loadSquads();
 
-// ---- the Squads list dialog (gear menu) and the squad edit dialog (plan 3.12) ----
+// ---- the Squads list dialog (Settings menu) and the squad edit dialog (plan 3.12) ----
 // The list holds one row per squad with the Default radio, the bold name, the dim summary line and
 // EDIT; a moved radio mark (amber edge, NEW DEFAULT tag) is applied by SAVE CHANGES. EDIT opens the
 // tabbed edit dialog (General / Roles / Logists / Tools); ADD SQUAD prefills it from the template.
@@ -183,14 +183,14 @@ function renderSquadList() {
 }
 $('squadCancel').onclick = () => { pendingDefault = storeDefault(); renderSquadList(); };
 $('squadClose').onclick = () => $('squads').close();
-$('squadSave').onclick = async () => {
+$('squadSave').onclick = () => busyClick($('squadSave'), async () => {
   const r = await postJson('/api/squads/default', { id: pendingDefault }).catch((e) => e);
   if (r instanceof Error || !r.ok) return toast(`squads/default failed: ${r instanceof Error ? r.message : (await r.text()) || r.status}`);
   await loadSquads();
   pendingDefault = storeDefault();
   renderSquadList();
   note('Default squad saved');
-};
+});
 async function tryCloseSquads() {
   if (pendingDefault !== storeDefault() && !await askUnsaved()) return;
   $('squads').close();
@@ -409,7 +409,7 @@ async function seCall(path, data) {
   return text ? JSON.parse(text) : {};
 }
 
-$('squadEditSave').onclick = async () => {
+$('squadEditSave').onclick = () => busyClick($('squadEditSave'), async () => {
   const b = seBody();
   const s = await seCall(seId ? '/api/squads/update' : '/api/squads/create', seId ? { id: seId, ...b } : b);
   if (!s) return;
@@ -420,19 +420,23 @@ $('squadEditSave').onclick = async () => {
   pendingDefault = storeDefault();
   if ($('squads').open) renderSquadList();
   note(`Squad saved: ${s.name}`);
-};
+});
 $('squadEditCancel').onclick = async () => { if (seDirty && !await askUnsaved()) return; $('squadEdit').close(); };
+// the confirm runs before the busy state: the button behind the modal keeps its label while
+// the user deliberates, and busyClick guards only the actual delete POST once confirmed
 $('squadEditDelete').onclick = async () => {
   if (!seId) return $('squadEdit').close();
   if (await choose('DELETE SQUAD', '', `Delete "${seName}"? Workspaces on it must switch first.`, [{ value: 'ok', label: 'DELETE', danger: true }]) !== 'ok') return;
-  if (await seCall('/api/squads/delete', { id: seId })) {
-    seDirtySet(false);
-    $('squadEdit').close();
-    await loadSquads();
-    pendingDefault = storeDefault();
-    if ($('squads').open) renderSquadList();
-    note('Squad deleted');
-  }
+  busyClick($('squadEditDelete'), async () => {
+    if (await seCall('/api/squads/delete', { id: seId })) {
+      seDirtySet(false);
+      $('squadEdit').close();
+      await loadSquads();
+      pendingDefault = storeDefault();
+      if ($('squads').open) renderSquadList();
+      note('Squad deleted');
+    }
+  });
 };
 async function tryCloseSquadEdit() {
   if (seDirty && !await askUnsaved()) return;

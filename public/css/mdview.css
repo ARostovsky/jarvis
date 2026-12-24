@@ -1,0 +1,180 @@
+/* The standalone markdown viewer window (#mdview): a non-modal .dlg over the chat, movable by its
+   head, resizable by the corner grip, collapsible to its head bar. Everything here is scoped to
+   #mdview, nothing global. */
+
+#mdview {
+  position: fixed; /* x/y/w/h come from mdview.js, not the dialog centering */
+  inset: auto;
+  margin: 0;
+  z-index: 6; /* show() skips the top layer (the ask dialog tier, composer.css): above the panel and its grips, under the menus (z 10) */
+}
+
+/* the collapse control: the square icon-button look of .dlg-x (dlgkit.css) */
+#mdview .md-fold {
+  flex: none;
+  margin: 0 0 0 auto; /* the seat pair sits at the head's right end, the ask dock pattern: the fold takes the free space, the cross stays the rightmost button of every head */
+  width: var(--icon-box);
+  height: var(--icon-box);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  line-height: 0;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: transparent;
+}
+#mdview .md-fold svg {
+  position: static; /* base.css makes every bare svg the fixed full-window graph canvas; the chevron must stay in its button */
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4; /* the archive chevron tier, not the 1.8 cross: a shallow v paints half the ink of an x, the thin stroke read as nothing at window scale */
+  stroke-linecap: round;
+  pointer-events: none;
+  transition: transform 0.15s;
+}
+#mdview .md-fold:hover {
+  background: var(--selected);
+}
+#mdview .dlg-x {
+  margin-left: 0; /* the fold's auto margin already pushed the pair right, the cross must not add its own */
+}
+#mdview.collapsed .md-fold svg {
+  transform: rotate(180deg);
+}
+
+/* collapsed: the head bar alone */
+#mdview.collapsed {
+  height: auto;
+}
+#mdview.collapsed .dlg-body,
+#mdview.collapsed .md-grip {
+  display: none;
+}
+
+/* the resize grip: the panel grip pattern (panel.css), as a bottom-right corner */
+#mdview .md-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+#mdview .md-grip::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line-strong) 3px 4px);
+  opacity: 0;
+}
+#mdview .md-grip:hover::after,
+#mdview .md-grip.dragging::after {
+  opacity: 1;
+}
+
+/* the rendered markdown */
+#mdview .dlg-body {
+  font: 400 var(--fs-body) var(--font-ui);
+  color: var(--text);
+  /* a visible thumb (the squads F10 precedent, squads.css): the dialog bodies hide their bar
+     (scrollbar-width: none in dlgkit), but the viewer scrolls whole documents and its scroll must
+     read; scrollbar-color: auto is load-bearing, the universal "* {scrollbar-color}" in base.css
+     would otherwise make Chromium 121+ ignore every webkit rule below */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+#mdview .dlg-body::-webkit-scrollbar {
+  width: 8px;
+}
+#mdview .dlg-body::-webkit-scrollbar-track {
+  background: var(--raised);
+}
+#mdview .dlg-body::-webkit-scrollbar-thumb {
+  background: #2f8fb3; /* the mockup thumb (F10 .sl): brighter than --cyan-dim, readable on the track */
+  border-radius: 2px;
+}
+#mdview .dlg-body > :first-child {
+  margin-top: 0;
+}
+#mdview .dlg-body h1,
+#mdview .dlg-body h2,
+#mdview .dlg-body h3,
+#mdview .dlg-body h4,
+#mdview .dlg-body h5,
+#mdview .dlg-body h6 {
+  margin: 18px 0 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+#mdview .dlg-body h1 {
+  font-size: var(--fs-display);
+}
+#mdview .dlg-body h2 {
+  font-size: 18px;
+}
+#mdview .dlg-body h3 {
+  font-size: var(--fs-heading);
+}
+#mdview .dlg-body h4 {
+  font-size: var(--fs-body);
+}
+#mdview .dlg-body h5,
+#mdview .dlg-body h6 {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+#mdview .dlg-body ul,
+#mdview .dlg-body ol {
+  margin: 6px 0 10px;
+  padding-left: 26px;
+}
+#mdview .dlg-body li {
+  margin: 2px 0;
+}
+#mdview .dlg-body img {
+  display: block;
+  max-width: 100%;
+  margin: 8px 0;
+  border-radius: 2px;
+  align-self: flex-start; /* the flex-column body stretches a bare direct-child img to the window width; keep the natural size, max-width still caps */
+}
+#mdview .dlg-body a {
+  color: var(--cyan);
+  overflow-wrap: anywhere;
+}
+#mdview .dlg-body code {
+  color: var(--code);
+}
+#mdview .dlg-body pre {
+  margin: 8px 0;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, .3);
+  border-left: 2px solid var(--line);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 var(--fs-mono) var(--font-mono);
+}
+#mdview .dlg-body table {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+#mdview .dlg-body th,
+#mdview .dlg-body td {
+  border: var(--rule);
+  padding: 2px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+#mdview .dlg-body th {
+  color: var(--cyan);
+  font-weight: normal;
+}
+#mdview .dlg-body .md-miss {
+  margin: 0;
+  color: var(--muted);
+}

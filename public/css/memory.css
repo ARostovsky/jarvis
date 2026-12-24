@@ -1,14 +1,14 @@
-/* The global memory promote approvals: the card above the chat; only the card extras and the staged-file
-   box live here. */
-.ask.memory-promote .warn {
+/* The global memory promote approval: the promote tab pane of the ask dialog. Only the pane extras and
+   the staged-file box live here; the ask dialog frame comes with dlgkit.css. */
+.ask-pane.memory-promote .warn {
   color: var(--red);
 }
-.ask.memory-promote small {
+.ask-pane.memory-promote small {
   display: block;
   opacity: .7;
   margin: 4px 0;
 }
-.ask.memory-promote input {
+.ask-pane.memory-promote input {
   margin: 6px 0;
 }
 .mp-text {
@@ -21,4 +21,11 @@
   background: var(--bg);
   border: 1px solid var(--line);
   padding: 10px 12px;
+}
+/* the class bump beats the dialog frame's own `dialog pre` cap inside #askDlg */
+.ask-pane .mp-text {
+  margin: 6px 0;
+  max-height: 420px;
+  font-size: 12.5px;
+  color: var(--text);
 }

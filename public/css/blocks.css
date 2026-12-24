@@ -220,6 +220,12 @@
   opacity: var(--op-disabled);
   cursor: not-allowed;
 }
+/* the pending of a forced check (the jobs Check now seats): the glyph alone turns, the button keeps
+   its frame and its size, no words; disabled carries the house dim tier */
+.pn-btn.busy .spinning {
+  display: inline-block;
+  animation: spin .8s linear infinite;
+}
 .pn-btn:disabled:hover,
 .pn-step-b:disabled:hover {
   background: transparent;
@@ -341,6 +347,13 @@
   z-index: 3;
   touch-action: none;
   outline: none;
+}
+/* a handle's strip spans the panel's full height, so it also covers the rows above the list (a pause
+   note, the stale banner); their buttons stay clickable above it, the rest of the row keeps the strip */
+.pn-note button,
+.jb .pn-btn {
+  position: relative;
+  z-index: 4;
 }
 /* above the sticky header row (z-index 2) so the at-rest marker (bounded to the header height) paints
    over its background; the 10px strip over the header covers only the labels' right air, never their

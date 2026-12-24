@@ -251,17 +251,32 @@ a.btn {
 }
 .btn.warn {
   color: var(--fail-text);
-  border-color: rgba(242, 120, 120, .6);
+  border-color: var(--red); /* the reject look: a solid red outline, faint at .6 alpha it read as a tint */
   background: transparent;
 }
 .btn:disabled {
   opacity: var(--op-disabled);
   cursor: not-allowed;
 }
+/* the pending of a busyClick-guarded button, the Check now pattern: the glyph alone turns, the button
+   keeps its frame and its size, no words; the disabled rule above carries the house dim tier */
+.busy .spinning {
+  display: inline-block;
+  animation: spin .8s linear infinite;
+}
 .btn[aria-pressed='true'] {
   background: var(--cyan-a18);
   color: var(--cyan);
   border-color: var(--cyan);
+}
+/* equal-width button row: two or more .btn (or any buttons) inside share one width and baseline;
+   baseline, not stretch, so a mixed tier keeps each height (a .btn.sm stays 26px next to a 34px .btn) */
+.btn-pair {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: baseline;
+  gap: var(--gap);
 }
 /* the small framed action buttons of menu strips and list rows (the view menu's RESET/DEFAULT, the
    archived rows' RESTORE/DELETE): the bare base keeps the transparent fill, the cyan text and the
@@ -373,4 +388,254 @@ a.btn {
 }
 .q input {
   margin-top: 4px;
+}
+
+/* ---- the ask dialog and its dock pill (the #asks corner): the numbered bookmark rail, the panes, the
+   non-modal frame. The ask cards are gone; the runner-source and metric-collector cards keep the flow. ---- */
+button#askPill { /* the button type on the selector: the uppercase rule may sit on buttons only */
+  position: fixed;
+  left: 16px;
+  bottom: 60px; /* the eyeballed slot above the corner stack: the status line (bottom 16, 16px tall) and the graph hint (bottom 36, 14px tall, its top at 50) both sit under the pill with 10px of air, the outline clear of the hint line */
+  z-index: 4; /* above #asks (z 3): with the pill holding the corner, the shifted #asks stacks above its slot */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--cyan);
+  background: var(--panel);
+  backdrop-filter: blur(8px); /* the corner sits over the status strip and the drag hint: read like the .ask cards, not through them */
+  color: var(--cyan);
+  font: 600 12px var(--font-ui);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+#askPill[hidden] {
+  display: none; /* the id rule beats the UA's [hidden], so the pill needs its own */
+}
+#askPill b {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  background: var(--cyan-a18);
+  color: var(--cyan);
+  font: 600 11px var(--font-ui);
+}
+#askPill i {
+  display: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+/* the dot marks an unopened item; a pending promote lights the whole pill amber */
+#askPill.unopened i,
+#askPill.promote i {
+  display: block;
+}
+#askPill.promote {
+  border-color: var(--amber);
+  background: var(--amber-a12);
+  color: var(--amber);
+}
+#askPill.promote b {
+  background: var(--amber-a12);
+  color: var(--amber);
+}
+/* while the pill holds the corner, the approval cards stack above it */
+#asks.askpill {
+  bottom: 106px; /* the raised pill's slot (60 + 34) plus the same 12px gap as ever */
+}
+/* the non-modal Questions dialog, a content-sized card (Q15 FIT): the width caps at 600, the height
+   wraps the visible pane and caps at 76vh, the card hangs from the pill slot; show() paints no dim
+   layer and steals no focus, the transparent backdrop rule is belt and braces */
+#askDlg {
+  position: fixed;
+  inset: 0;
+  top: auto; /* the card sizes to its content: with top 0 a content height would stretch it to the viewport */
+  margin: 0 auto 98px; /* the raised pill's slot (60 + 34) plus the 4px pin: the dialog must never paint over the pill's badge */
+  width: min(600px, 94vw);
+  height: auto;
+  max-height: min(76vh, 680px);
+  z-index: 6; /* show() skips the top layer: above the pill (z 4) and #asks (z 3), under the menus (z 10) */
+}
+#askDlg::backdrop {
+  background: transparent;
+}
+/* the FIT head: the compact 46px strip with the 14px title and the 12px sub; every other dialog keeps
+   the 62px head and the 22px title of the shared frame (dlgkit.css) */
+#askDlg .dlg-head {
+  height: 46px;
+  padding: 0 14px 0 16px;
+}
+#askDlg .dlg-head .dlg-title {
+  font: 600 14px var(--font-ui);
+}
+#askDlg .dlg-sub {
+  font: 400 12px var(--font-ui);
+}
+/* the dock-to-pill seat beside the close cross: the mdview chevron pattern (mdview.css .md-fold),
+   the same collapse language on both non-modal windows; the click runs the same close as Esc */
+#askDlg .ask-dock {
+  flex: none;
+  margin: 0 0 0 auto; /* the seat pair sits at the head's right end: the dock takes the free space, the cross follows */
+  width: var(--icon-box);
+  height: var(--icon-box);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  line-height: 0;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: transparent;
+}
+#askDlg .ask-dock svg {
+  position: static; /* base.css makes every bare svg the fixed graph canvas: the chevron must stay in its seat */
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4; /* the mdview fold weight: the shallow chevron at the cross's 1.8 read as nothing */
+  stroke-linecap: round;
+  pointer-events: none;
+}
+#askDlg .ask-dock:hover {
+  background: var(--selected);
+}
+#askDlg .dlg-x {
+  margin-left: 0; /* the dock button's auto margin already pushed the pair right, the cross must not add its own */
+}
+#askBody {
+  flex-direction: row;
+}
+/* the book-edge rail: numbered bookmarks on the left edge, the active one outdented with the amber
+   accent; the 12px inner edge keeps even the outdented tab 4px off the dialog's left side */
+#askRail {
+  flex: none;
+  width: 46px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0 10px 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-right: 1px solid var(--line);
+  background: var(--raised);
+}
+.ask-tab {
+  flex: none;
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 2px 0 0 2px; /* bookmark: rounded outer edge, flush spine */
+  background: var(--selected);
+  color: var(--muted);
+  font: 600 13px var(--font-ui);
+}
+.ask-tab.on {
+  margin-left: -8px; /* outdented past the rail's inner edge */
+  width: 38px;
+  border-color: var(--amber);
+  background: var(--amber-a12);
+  color: var(--amber);
+}
+/* the pane column is the one scroll region; exactly one pane is visible */
+#askPanes {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 12px 16px 14px;
+}
+.ask-pane {
+  max-width: none;
+}
+.ask-pane[hidden] {
+  display: none;
+}
+.ask-pane .q {
+  font: 400 13.5px/1.4 var(--font-ui);
+  margin: 8px 0 10px;
+}
+.ask-pt {
+  font: 600 13.5px var(--font-ui);
+  color: var(--text);
+}
+.ask-who {
+  display: block;
+  font: 400 12px var(--font-ui);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+/* the command JSON in its framed block: 11px mono on the dark field, capped at 150px; the promote
+   pane's .mp-text keeps its own framed look (memory.css) */
+.ask-pane > pre:not(.mp-text) {
+  margin: 6px 0;
+  font: 400 11px/1.5 var(--font-mono);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  max-height: 150px;
+}
+.ask-pane .btn-pair {
+  margin-top: 10px;
+}
+/* the pair's own grid sizes the buttons: the dialog frame's per-button margin must not skew them */
+.ask-pane .btn-pair button {
+  margin: 0;
+}
+/* option rows: the dialog button family, but content-shaped: left-aligned labels, no uppercase, tall
+   enough for a description or an image */
+.ask-opt {
+  height: auto;
+  min-height: var(--btn-h);
+  display: block;
+  margin: 0; /* the .opts column gaps its rows: a trailing .btn margin ended the rows left of the inputs */
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 5px 10px;
+  font: 400 13px var(--font-ui);
+  color: var(--text);
+  white-space: normal;
+}
+.ask-opt small {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ask-opt img {
+  display: block;
+  max-height: 120px;
+  max-width: 100%;
+  border-radius: 2px;
+  margin-top: 4px;
+}
+.ask-opt.on {
+  border-color: var(--amber);
+  background: var(--amber-a12);
+  color: var(--text);
+}
+/* the FIT answer inputs of a question pane: one 28px row per line, Other and Notes stacked under the
+   options; the 12.5px type keeps both placeholders whole */
+#askPanes .q input {
+  height: 28px;
+  padding: 0 10px;
+  font: 400 12.5px var(--font-ui);
+}
+/* the picked option's preview: markdown rendered inside the row's reveal */
+.ask-prev {
+  margin-top: 4px;
+  font: 400 13px var(--font-ui);
+  overflow-x: auto;
+}
+.ask-prev .codeblock pre {
+  max-height: 260px;
+  white-space: pre;
 }

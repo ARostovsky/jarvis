@@ -296,6 +296,9 @@ test('every static scroll container carries its documented tier', async ({ page 
     const t = await T(sel);
     if (t.y !== 'scroll' || t.w !== 'none' || t.bar !== 0) off('static tiers', 'the mockup dialog bodies scroll with no bar', sel, `overflow-y ${t.y}, scrollbar-width ${t.w}, bar width ${t.bar}`);
   }
+  // the md viewer body: the squads F10 exception, it scrolls whole documents and shows its thumb
+  const md = await T('#mdBody');
+  if (md.y !== 'scroll' || md.w !== 'auto') off('static tiers', 'the viewer body scrolls with its own visible bar', '#mdBody', `overflow-y ${md.y}, scrollbar-width ${md.w}`);
   const toast = await T('#toast span');
   if (toast.x !== 'auto' || toast.y !== 'auto' || toast.w !== 'thin') off('static tiers', 'a toast scrolls its own text with the global tier', '#toast span', `${toast.x}/${toast.y}/${toast.w}`);
   for (const sel of ['#choiceText', '#stepprompt pre', '#taskhead pre']) {
@@ -312,7 +315,7 @@ test('every static scroll container carries its documented tier', async ({ page 
 // key, so the same selector under two conditions cannot silently absorb a drift in the other block.
 // A
 // declaration off the table is a drift, even one that renders fine.
-const CSS_FILES = ['archived.css', 'base.css', 'blocks.css', 'columns.css', 'composer.css', 'connections.css', 'dialog.css', 'dlgkit.css', 'empty.css', 'graph.css', 'jobs.css', 'menu.css', 'metric-collectors.css', 'metrics.css', 'panel.css', 'pins.css', 'pipeline.css', 'pipelines-dialog.css', 'runners.css', 'squads.css', 'status.css', 'tabs.css', 'tokens.css', 'workspace-dialogs.css', 'wssetup.css'];
+const CSS_FILES = ['archived.css', 'base.css', 'blocks.css', 'columns.css', 'composer.css', 'connections.css', 'dialog.css', 'dlgkit.css', 'empty.css', 'graph.css', 'jobs.css', 'menu.css', 'mdview.css', 'metric-collectors.css', 'metrics.css', 'panel.css', 'pins.css', 'pipeline.css', 'pipelines-dialog.css', 'runners.css', 'squads.css', 'status.css', 'tabs.css', 'tokens.css', 'workspace-dialogs.css', 'wssetup.css'];
 test('the rule sweep: every scrollbar rule sits in its documented tier', async ({ page }) => {
   const OK = new Set([
     'base.css * scrollbar-width thin',
@@ -329,9 +332,14 @@ test('the rule sweep: every scrollbar rule sits in its documented tier', async (
     'squads.css #squadEdit .se-result .se-names::-webkit-scrollbar width 8px',
     'squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-track background var(--raised)',
     'squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-thumb background #2f8fb3', // the mockup thumb (F10 .sl), brighter than --cyan-dim
+    'mdview.css #mdview .dlg-body scrollbar-width auto',
+    'mdview.css #mdview .dlg-body scrollbar-color auto',
+    'mdview.css #mdview .dlg-body::-webkit-scrollbar width 8px',
+    'mdview.css #mdview .dlg-body::-webkit-scrollbar-track background var(--raised)',
+    'mdview.css #mdview .dlg-body::-webkit-scrollbar-thumb background #2f8fb3', // the squads F10 thumb, one look for every visible bar
   ]);
-  // the one documented raw hex of the scrollbar rules: the F10 mockup thumb
-  const HEX_OK = new Set(['squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-thumb #2f8fb3']);
+  // the one documented raw hex of the scrollbar rules: the F10 mockup thumb (and its mdview twin)
+  const HEX_OK = new Set(['squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-thumb #2f8fb3', 'mdview.css #mdview .dlg-body::-webkit-scrollbar-thumb #2f8fb3']);
   // One pass over a stylesheet: the flat walk skips the @media blocks (their inner rules are keyed
   // with the condition instead), the media walk reads only inside them.
   const walk = (css: string, key: (sel: string) => string, where: string) => {

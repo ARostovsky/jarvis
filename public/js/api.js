@@ -27,3 +27,28 @@ export async function patch(path, data) {
   return false;
 }
 
+// The uniform honest-pending pattern for one button, the Check now pattern: while its handler runs,
+// the button is disabled with aria-busy and its label swapped for the one turning glyph (no words,
+// the frame and size untouched, the .busy spinner rule in composer.css), and a second click is a silent
+// no-op. The label swap alone would shrink a wide button to a glyph-square and jump the layout, so the
+// flight freezes the seat at the label's width. The label and the prior disabled state come back in
+// finally, so a button that was off for its own reason (a clean form's SAVE, files not shown yet)
+// stays off.
+const busyBtns = new WeakSet();
+export function busyClick(btn, fn) {
+  if (!btn || busyBtns.has(btn)) return Promise.resolve(undefined);
+  busyBtns.add(btn);
+  const label = btn.textContent, was = btn.disabled, w = btn.getBoundingClientRect().width;
+  if (w) btn.style.width = `${Math.ceil(w)}px`;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.classList.add('busy');
+  const spin = document.createElement('span');
+  spin.className = 'spinning';
+  spin.textContent = '↻';
+  btn.replaceChildren(spin);
+  return (async () => {
+    try { return await fn(); }
+    finally { busyBtns.delete(btn); btn.classList.remove('busy'); btn.style.width = ''; btn.disabled = was; btn.removeAttribute('aria-busy'); btn.textContent = label; }
+  })();
+}

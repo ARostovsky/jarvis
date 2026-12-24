@@ -21,17 +21,18 @@ const taken: string[] = [];
 const offences: { shot: string; rule: string; path: string; detail: string }[] = [];
 
 // The shots wait for the webfonts and a beat, so no screenshot shows fallback metrics or a half-rendered frame.
-async function shot(page: Page, file: string, loc?: Locator) {
+async function shot(page: Page, file: string, loc?: Locator, clip?: { x: number; y: number; width: number; height: number }) {
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
+  const opts = clip && !loc ? { path: join(dir!, file), clip } : { path: join(dir!, file) }; // a clip is a page screenshot: the dock corner, not one element
   for (let i = 0; i < 3; i++) {
     try {
-      await (loc ?? page).screenshot({ path: join(dir!, file) }); // a redraw between resolve and capture detaches the node: one fresh retry
+      await (loc ?? page).screenshot(opts as Parameters<Page['screenshot']>[0]); // a redraw between resolve and capture detaches the node: one fresh retry
       taken.push(file);
       return;
     } catch { await page.waitForTimeout(300); }
   }
-  await (loc ?? page).screenshot({ path: join(dir!, file) });
+  await (loc ?? page).screenshot(opts as Parameters<Page['screenshot']>[0]);
   taken.push(file);
 }
 
@@ -54,11 +55,11 @@ async function audit(page: Page, shotName: string, rootSel: string) {
 // 1 frame: every button carries a shared frame class (.btn, .pn-btn, .sw, .dtab, .code-tab), a known
 //   button-role class (rows, tabs, chips, steppers, crosses, icon slots) or sits in a documented
 //   bare-restyle context (the stylesheets' own frames: menus, the tab bar, the side-panel header,
-//   the ask and choice overlays, the empty page, the composer, archived rows, the view menu).
+//   the ask panes and choice overlays, the empty page, the composer, archived rows, the view menu).
 //   Anything else is a stray button the corpus does not know.
 // 2 equal heights per container (the ux-shots rule 3): buttons of one parent share their height.
 //   Not counted: the fold toggle of a panel head (the title line), a menu item that repeats its hint
-//   as a second line, the ask cards (an unfolded option preview makes its own button taller) and
+//   as a second line, the ask panes (an unfolded option preview makes its own button taller) and
 //   the view menu (its action button and its checkbox rows are not one row group).
 // 3 variant colours come from the tokens: pri fills with --cyan over --ink text, quiet is transparent,
 //   warn reads --fail-text, disabled dims to the one --op-disabled token (a blocked pri Save in a footer
@@ -91,17 +92,17 @@ const AUDIT_FN = (el: Element) => {
   // 1: frame
   const FRAMES = ['btn', 'pn-btn', 'sw', 'dtab', 'code-tab', 'sbtn'];
   const ROLES = ['pn-tog', 'pn-step-b', 'dlg-x', 'xg', 'jf', 'jf-it', 'cb', 'xb', 'chev', 'pchip', 'cf-chip', 'cf-xp', 'cf-mdel', 'cf-urlsnap', 'cd-add', 'cd-row', 'md-row', 'sq-add', 'pl-tab', 'pl-fold', 'pl-showall', 'mt-clear', 'log-back', 'rs', 'pa', 'runs-row', 'se-toolbtn', 'se-pop-tpl', 'se-efflink', 'jr-tab', 'agh', 'sm-grp', 'sm-eye', 'dlg-next', 'seg-b'];
-  const CTX = ['#menu', '#tabs', '#panel header', '.ask', '#empty', '#direct', '#choiceButtons', '#viewMenu', '#archivedList', '.pn-note', '#toast', '.codeblock'];
+  const CTX = ['#menu', '#tabs', '#panel header', '.ask-pane', '#empty', '#direct', '#choiceButtons', '#viewMenu', '#archivedList', '.pn-note', '#toast', '.codeblock'];
   for (const b of buttons) {
     const cls = [...b.classList];
-    if (FRAMES.some((c) => cls.includes(c)) || ROLES.some((c) => cls.includes(c)) || CTX.some((s) => b.closest(s)) || b.id === 'gear' || b.id === 'health') continue;
+    if (FRAMES.some((c) => cls.includes(c)) || ROLES.some((c) => cls.includes(c)) || CTX.some((s) => b.closest(s)) || b.id === 'health') continue;
     out.push({ rule: 'button frame', path: pathOf(b), detail: `bare button outside every frame and documented context: ${((b.textContent || '').trim().slice(0, 30)) || '(icon)'}` });
   }
 
   // 2: equal heights per container
   const groups = new Map<Element, Element[]>();
   for (const b of buttons) {
-    if (b.classList.contains('pn-tog') || b.classList.contains('pl-fold') || b.closest('.ask') || b.closest('#viewMenu') || b.querySelector(':scope > .sub')) continue; // the accordion fold is a text row beside the framed controls, not one of them
+    if (b.classList.contains('pn-tog') || b.classList.contains('pl-fold') || b.closest('.ask-pane') || b.closest('#viewMenu') || b.querySelector(':scope > .sub')) continue; // the accordion fold is a text row beside the framed controls, not one of them
     const parent = b.parentElement!;
     if (!groups.has(parent)) groups.set(parent, []);
     groups.get(parent)!.push(b);
@@ -146,9 +147,10 @@ const AUDIT_FN = (el: Element) => {
     } else if (b.classList.contains('btn')) {
       const want = b.classList.contains('sm') ? btnHsm : foot ? btnHlg : btnH; // .btn.sm wins over the footer tier (the quiet Close of the escalation dialog)
       const h = b.getBoundingClientRect().height;
-      // one approved .btn size override keeps its own height: ADD MODEL (the mockup-approved compact
-      // cyan outline). The escalation answers ride the unified --btn-h family height of the dialogs.
-      const bespoke = b.classList.contains('cf-add');
+      // two approved .btn size overrides keep their own height: ADD MODEL (the mockup-approved compact
+      // cyan outline) and the ask option rows (content-shaped: a description or image grows them).
+      // The escalation answers ride the unified --btn-h family height of the dialogs.
+      const bespoke = b.classList.contains('cf-add') || b.classList.contains('ask-opt');
       if (!bespoke && Math.abs(h - want) > 1) out.push({ rule: 'btn tier height', path: pathOf(b), detail: `${label}: ${h}px, want ${want}px` });
       if (b.classList.contains('pri') && foot && dis) {
         if (!near(parse(s.backgroundColor), raised[0], raised[1], raised[2]) || !near(parse(s.color), muted[0], muted[1], muted[2]) || Math.abs(parseFloat(s.opacity) - 1) > .01)
@@ -259,8 +261,8 @@ test('buttons-empty-page-1.png: the empty page buttons before any workspace exis
   await expect(page.locator('#emptyArchive')).toBeHidden(); // no archived workspaces on the fresh server
   await shot(page, 'buttons-empty-page-1.png', page.locator('#empty > div'));
   await audit(page, 'buttons-empty-page-1.png', '#empty');
-  await shot(page, 'buttons-gear-2.png', page.locator('#gear')); // the gear: the one icon-button frame of the chrome
-  await audit(page, 'buttons-gear-2.png', '#gear');
+  await shot(page, 'buttons-settings-2.png', page.locator('#gear')); // the SETTINGS head button: a .pn-btn of the chrome toolbar tier
+  await audit(page, 'buttons-settings-2.png', '#gear');
 });
 
 test('scene: runners, collectors, squads, a connection, jobs and an escalated pipeline', async ({ page }) => {
@@ -344,7 +346,7 @@ test('the dock panel heads and rows: jobs and pipeline', async ({ page }) => {
   await audit(page, 'buttons-panel-rows-jobs-5.png', `li.jr[data-key="${R.ci}:build-88"]`);
 });
 
-test('the composer and the ask cards', async ({ page }) => {
+test('the composer and the ask dialog', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
   await open(page, WS_NAME);
@@ -357,31 +359,33 @@ test('the composer and the ask cards', async ({ page }) => {
   const dim = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--op-disabled')));
   await expect(page.locator('#send')).toHaveCSS('opacity', String(dim));
   await page.evaluate(() => { (document.getElementById('dinput') as HTMLInputElement).readOnly = false; });
-  // the permission card: ALLOW / DENY
+  // the permission ask: the first live ask of the page session opens the dialog by itself, ALLOW / DENY in the pane
   await say(page, scene.ws, 'perm Bash {"command":"rm -rf build"}');
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter wants Bash');
-  await expect(card.getByRole('button', { name: 'ALLOW' })).toBeVisible();
-  await shot(page, 'buttons-ask-perm-8.png', page.locator('#asks'));
-  await audit(page, 'buttons-ask-perm-8.png', '#asks');
-  await card.getByRole('button', { name: 'DENY' }).click();
-  await expect(card).toHaveCount(0);
-  // the question card: options, ANSWER, SKIP. The status strip shares the card's corner
-  // (both fixed at bottom 16): the card must stack above it or the strip paints over the answer buttons.
-  await expect
-    .poll(async () => {
-      const [a, s] = await Promise.all([page.locator('#asks').evaluate((e) => parseInt(getComputedStyle(e).zIndex)), page.locator('#status').evaluate((e) => parseInt(getComputedStyle(e).zIndex))]);
-      return a > s;
-    })
-    .toBe(true);
+  await expect(page.locator('#askDlg')).toBeVisible();
+  const pane = page.locator('#askPanes .ask-pane:not([hidden])');
+  await expect(pane).toContainText('arbiter wants Bash');
+  await expect(pane.getByRole('button', { name: 'ALLOW' })).toBeVisible();
+  await shot(page, 'buttons-ask-perm-8.png', page.locator('#askDlg'));
+  await audit(page, 'buttons-ask-perm-8.png', '#askPanes');
+  await expect(page.locator('#askPillN')).toHaveText('1');
+  await pane.getByRole('button', { name: 'DENY' }).click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
+  // the question ask: every later arrival only docks, the pill carries the amber dot until it is opened
   const questions = [{ question: 'Which layout?', header: 'Layout', multiSelect: false, options: [{ label: 'Sidebar', description: 'agents listed on the left' }, { label: 'Tabs', description: 'one tab per agent' }] }];
   await say(page, scene.ws, 'perm AskUserQuestion ' + JSON.stringify({ questions }));
-  await expect(card).toContainText('arbiter asks');
-  await expect(card.getByRole('button', { name: 'ANSWER' })).toBeDisabled();
-  await shot(page, 'buttons-ask-question-9.png', page.locator('#asks'));
-  await audit(page, 'buttons-ask-question-9.png', '#asks');
-  await card.getByRole('button', { name: 'SKIP' }).click();
-  await expect(card).toHaveCount(0);
+  await expect(page.locator('#askPillN')).toHaveText('1');
+  await expect(page.locator('#askPill')).toHaveClass(/unopened/); // docked, never opened yet: the amber dot
+  await expect(page.locator('#askDlg')).not.toBeVisible(); // nothing paints over the pill's corner
+  expect((await page.evaluate(() => (window as unknown as { askInfo: () => { unopened: number } }).askInfo())).unopened).toBeGreaterThan(0); // the dot's state, straight from the source
+  await shot(page, 'buttons-ask-pill-38.png', undefined, { x: 0, y: 660, width: 360, height: 240 }); // the dock pill in the bottom-left corner: a body crop, the corner itself in frame
+  await page.locator('#askPill').click();
+  await expect(page.locator('#askDlg')).toBeVisible();
+  await expect(pane).toContainText('arbiter asks');
+  await expect(pane.getByRole('button', { name: 'ANSWER' })).toBeDisabled();
+  await shot(page, 'buttons-ask-question-9.png', page.locator('#askDlg'));
+  await audit(page, 'buttons-ask-question-9.png', '#askPanes');
+  await pane.getByRole('button', { name: 'SKIP' }).click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
 test('the new workspace dialog and its head cross', async ({ page }) => {

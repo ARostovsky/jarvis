@@ -8,7 +8,8 @@ export const atBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHe
 // Relative chat paths: one batched POST /api/local-file/resolve per 50 ms of rendering (per workspace), answers cached 30 s (misses too), so a long log is a few requests, not one per word.
 const relCache = new Map(), relWait = new Map();
 let relTimer = 0;
-function resolveRel(q, found) {
+// Relative-path resolver, exported for ask.js (option images): one batched POST for every caller.
+export function resolveRel(q, found) {
   const key = `${WS}\0${q}`, hit = relCache.get(key);
   if (hit && Date.now() - hit.t < 30000) return void (hit.abs && found(hit.abs));
   if (!relWait.has(key)) relWait.set(key, []);
@@ -55,16 +56,17 @@ function agentLinks(t) {
     return a;
   });
 }
-function inlineMd(text) {
+function inlineMd(text, base) {
   const link = (href, label, rel = 'noopener noreferrer') => Object.assign(document.createElement('a'), { href, textContent: label, target: '_blank', rel });
   // Path to a local file, served by /api/local-file (the server decides what is allowed): absolute, or relative with an optional :line[:col] (resolved lazily by resolveRel, plain text unless the server finds a file). Not after a word char, "/" or ":" so URLs stay text.
   const EXT = 'png|jpe?g|webp|gif|svg|pdf|txt|md|log|json|tsx?|m?js|css|html|ya?ml|toml|py';
   const FILE = `(?:[\\w.@+~-]+\\/)*[\\w.@+~-]+\\.(?:${EXT})`;
   const PATH = new RegExp(`((?<![\\w/.:~@-])(?:\\/${FILE}|${FILE}(?::\\d+(?::\\d+)?)?)(?![\\w/]|\\.\\w))`, 'i');
-  // Plain left click opens the file in the system program (POST /api/local-file/open); the href stays for middle/ctrl-click.
+  // Plain left click opens the file in the system program (POST /api/local-file/open); the href stays for middle/ctrl-click. A served .md opens the in-app viewer window instead (ui.openMdViewer, mdview.js); without the viewer the system program stays.
   const openFile = (q) => (e) => {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    if (/\.md$/i.test(q) && ui.openMdViewer) return void ui.openMdViewer(q);
     postJson('/api/local-file/open', { path: q }).then(async (r) => {
       if (r.ok) return note('opened in system viewer');
       if (r.status === 415) return void window.open(`/api/local-file?path=${encodeURIComponent(q)}`, '_blank', 'noopener'); // html/svg: browser tab only
@@ -80,8 +82,21 @@ function inlineMd(text) {
     resolveRel(q, (abs) => span.replaceWith(fileLink(q, abs)));
     return span;
   });
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/).flatMap((p, i) => {
+  // An image ![alt](src): http(s) direct, an absolute local path via /api/local-file, a relative one once resolveRel finds it. Same pattern as the ask option images (ask.js). With a base (the viewer, mdview.js) a relative src resolves against the md file's own directory, not the chat bases: resolveRel looks in the open workspace only.
+  const imgOf = (p, base) => {
+    const m = p.match(/^!\[([^\]\n]+)\]\((.+)\)$/), img = document.createElement('img');
+    img.loading = 'lazy';
+    img.alt = m[1];
+    const src = m[2];
+    if (/^https?:\/\//i.test(src)) img.src = src;
+    else if (src.startsWith('/')) img.src = `/api/local-file?path=${encodeURIComponent(src)}`;
+    else if (base) img.src = `/api/local-file?path=${encodeURIComponent(`${base}/${src}`)}`;
+    else resolveRel(src, (abs) => { img.src = `/api/local-file?path=${encodeURIComponent(abs)}`; });
+    return img;
+  };
+  return text.split(/(!\[[^\]\n]+\]\([^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/).flatMap((p, i) => {
     if (i % 2 === 0) return paths(p);
+    if (p[0] === '!') return [imgOf(p, base)];
     if (p[0] === '`') { const c = document.createElement('code'); c.append(...paths(p.slice(1, -1), false)); return [c]; }
     if (p[0] === '*') return [Object.assign(document.createElement('strong'), { textContent: p.slice(2, -2) })];
     if (p[0] === '[') { const m = p.match(/^\[(.+)\]\((.+)\)$/); return [/^https?:\/\//i.test(m[2]) ? link(m[2], m[1]) : document.createTextNode(p)]; }
@@ -90,13 +105,13 @@ function inlineMd(text) {
     return [link(url, url), document.createTextNode(p.slice(url.length))];
   });
 }
-export function renderMd(text) {
+export function renderMd(text, base) {
   const out = [], lines = text.split('\n'), para = [];
   const row = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
   const flush = () => {
     while (para.length && !para[0].trim()) para.shift();
     while (para.length && !para.at(-1).trim()) para.pop();
-    if (para.length) out.push(...inlineMd(para.join('\n')));
+    if (para.length) out.push(...inlineMd(para.join('\n'), base));
     para.length = 0;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -118,11 +133,28 @@ export function renderMd(text) {
     } else if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/.test(lines[i + 1] ?? '')) {
       flush();
       const table = document.createElement('table');
-      const tr = (cells, tag) => table.appendChild(document.createElement('tr')).append(...cells.map((c) => { const td = document.createElement(tag); td.append(...inlineMd(c)); return td; }));
+      const tr = (cells, tag) => table.appendChild(document.createElement('tr')).append(...cells.map((c) => { const td = document.createElement(tag); td.append(...inlineMd(c, base)); return td; }));
       tr(row(l), 'th');
       for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) tr(row(lines[i]), 'td');
       i--;
       out.push(table);
+    } else if (/^(#{1,6})\s/.test(l)) { // a full ATX heading line, block like a fence or a table
+      flush();
+      const m = l.match(/^(#{1,6})\s(.*)$/), h = document.createElement(`h${m[1].length}`);
+      h.append(...inlineMd(m[2], base));
+      out.push(h);
+    } else if (/^([-*]|\d+\.)\s+/.test(l)) { // consecutive top-level items make one list; deeper indentation stays plain text
+      flush();
+      const kind = (s) => (/^[-*]\s/.test(s) ? 'ul' : /^\d+\.\s/.test(s) ? 'ol' : null);
+      const list = document.createElement(kind(l));
+      while (i < lines.length && kind(lines[i]) === list.tagName.toLowerCase()) {
+        const item = document.createElement('li');
+        item.append(...inlineMd(lines[i].match(/^([-*]|\d+\.)\s+(.*)$/)[2], base));
+        list.append(item);
+        i++;
+      }
+      i--;
+      out.push(list);
     } else para.push(l);
   }
   flush();

@@ -6,29 +6,38 @@ import { choose } from './util/choose.js';
 import { $ } from './util/dom.js';
 import { noteTimer, toast } from './util/toast.js';
 
-export async function renameWs(w) {
+// One op of each kind at a time: the callers are menu items and double clicks, no button stays on
+// screen to disable, so an in-flight flag is the honest-pending guard here.
+const inFlight = new Set();
+const one = (key, fn) => async (...a) => {
+  if (inFlight.has(key)) return;
+  inFlight.add(key);
+  try { return await fn(...a); } finally { inFlight.delete(key); }
+};
+
+export const renameWs = one('rename', async (w) => {
   const name = prompt('Rename workspace', w.name)?.trim();
   if (name && name !== w.name) {
     const r = await wsPost('/api/workspaces/rename', { ws: w.id, name });
     if (!r.ok) toast(`rename failed: ${r.text}`);
   }
   ui.refreshTabs();
-}
+});
 
-export async function notesWs(w) {
+export const notesWs = one('notes', async (w) => {
   const notes = prompt('Notes folder (empty clears)', w.notes ?? '');
   if (notes !== null && notes.trim() !== (w.notes ?? '')) {
     const r = await wsPost('/api/workspaces/notes', { ws: w.id, notes: notes.trim() });
     if (!r.ok) toast(`notes failed: ${r.text}`);
   }
   ui.refreshTabs();
-}
+});
 
-export async function stopAllWs(id) {
+export const stopAllWs = one('stopall', async (id) => {
   const r = await wsPost('/api/stopall', { ws: id });
   if (!r.ok) toast(`stop failed: ${r.text}`);
   ui.refreshTabs();
-} // an open menu takes the Esc: it does not also close the agent panel
+}); // an open menu takes the Esc: it does not also close the agent panel
 
 
 export const archiving = new Set(); // workspace ids with an archive in flight: a second click must not start another

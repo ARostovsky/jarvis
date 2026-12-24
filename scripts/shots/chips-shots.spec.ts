@@ -351,23 +351,24 @@ test.describe('chip close-ups', () => {
     await expect(page.locator('.jf-pop')).toBeHidden();
   });
 
-  test('the ask card chip', async ({ page }) => {
+  test('the ask pane chip', async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 1400, height: 900 });
     await open(page, WS_NAME);
     await say(page, ws, `perm AskUserQuestion ${JSON.stringify({ questions: [{ question: 'Ship the release now?', header: 'Release', multiSelect: false, options: [{ label: 'Ship it' }, { label: 'Hold' }] }] })}`);
-    const card = page.locator('#asks .ask');
-    await expect(card).toContainText('arbiter asks');
-    await expect(card.locator('.q .chip')).toHaveText('Release');
-    // the ask-box margin rule is scoped to the ask card, so the ask chip keeps its 10px breathing
-    // room here while the bare q state class of the pipeline queued rows picks up nothing
-    await expect(card.locator('.q')).toHaveCSS('margin-top', '10px');
-    await expect(card.locator('.q')).toHaveCSS('margin-bottom', '10px');
-    await shot(page, 'chips-ask-1', card);
-    await audit(page, 'chips-ask-1', '#asks');
-    await card.getByRole('button', { name: /^Ship it/ }).click();
-    await card.getByRole('button', { name: 'ANSWER' }).click();
-    await expect(card).toHaveCount(0);
+    const pane = page.locator('#askPanes .ask-pane:not([hidden])'); // the first live ask opens the dialog
+    await expect(pane).toContainText('arbiter asks');
+    await expect(pane.locator('.q .chip')).toHaveText('Release');
+    // the ask-box margin rule is scoped to the ask pane, so the ask chip keeps its breathing room
+    // here while the bare q state class of the pipeline queued rows picks up nothing; the Q15 FIT
+    // density keeps the 8/10 rhythm of the compact card
+    await expect(pane.locator('.q')).toHaveCSS('margin-top', '8px');
+    await expect(pane.locator('.q')).toHaveCSS('margin-bottom', '10px');
+    await shot(page, 'chips-ask-1', pane);
+    await audit(page, 'chips-ask-1', '#askPanes');
+    await pane.getByRole('button', { name: /^Ship it/ }).click();
+    await pane.getByRole('button', { name: 'ANSWER' }).click();
+    await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
   });
 
   test('the Built in chip of the Anthropic login', async ({ page }) => {

@@ -50,7 +50,7 @@ const LOGIN = {
 const dlg = (page: Page) => page.locator('#connections');
 const openDlg = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   await expect(dlg(page)).toBeVisible();
 };
@@ -433,6 +433,57 @@ test('TEST CONNECTION runs every model; the answer sits inline next to the butto
   } finally { gw.close(); }
 });
 
+// The honest-pending TEST CONNECTION, the Check now pattern: the click clears the stale per-row
+// answers, the Tested line and the slot, and the button goes disabled with aria-busy and its label
+// swapped for the one turning glyph while the probe is in flight, a stray second click during the
+// flight sends no second probe, and an answer that lands after a row switch is dropped: it must
+// never paint another connection's results.
+test('TEST CONNECTION pending: a spinner-only disabled button in flight, a stale answer after a row switch is dropped', async ({ page }) => {
+  const gw = await gateway();
+  try {
+    writeConnections([
+      { id: 'e2e-pend', name: 'Pending gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: [MODELS[0]], effortMap: {} },
+      { id: 'e2e-pend2', name: 'Second gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} },
+    ]);
+    await openDlg(page);
+    await dlg(page).locator('.cd-row', { hasText: 'Pending gateway' }).click();
+    await dlg(page).getByLabel('Base URL').fill(gw.url);
+    await dlg(page).getByLabel('API key').fill(KEY);
+    const test = dlg(page).locator('.se-row .btn'); // the TEST CONNECTION button, stable while its label is the spinning glyph
+    const painted = () => dlg(page).locator('.cf-mres.good, .cf-mres.bad'); // only a result paints the class
+    await test.click();
+    await expect(dlg(page).locator('.cf-tres')).toHaveText('OK: 1 model'); // the green inline answer
+    await expect(painted()).toHaveCount(1); // the stale per-row answer sits on its row
+    // the second click runs behind a held probe, so the pending state is observable
+    let probes = 0, release = () => {};
+    await page.route('**/api/connections/probe', async (r) => { probes++; await new Promise<void>((res) => (release = res)); await r.continue(); });
+    const seat = Math.round((await test.boundingBox())!.width); // the label-width seat at rest
+    await test.click();
+    await expect(test).toBeDisabled();
+    await expect(test).toHaveAttribute('aria-busy', 'true');
+    await expect(test).toHaveText('↻'); // spinner-only pending: no Working or Testing words anywhere
+    await expect(test.locator('.spinning')).toHaveCSS('animation-name', 'spin'); // the glyph turns, the Check now pattern
+    expect(Math.abs((await test.boundingBox())!.width - seat), 'the spinner rides inside the label-width seat, no glyph-square jump').toBeLessThanOrEqual(1); // a subpixel of label round-up
+    await expect(dlg(page).locator('.cf-tres')).toHaveText(''); // the stale OK went with the click, the slot says nothing
+    await expect(painted()).toHaveCount(0); // the stale per-row answer cleared too
+    await expect(dlg(page).locator('.cf-tested')).toHaveText('');
+    await test.dispatchEvent('click'); // a stray second click during the flight: no second probe starts
+    await expect.poll(() => probes).toBe(1);
+    // the row switches under the probe (the form is dirty: the ask folds away with DISCARD)
+    await dlg(page).locator('.cd-row', { hasText: 'Second gateway' }).click();
+    await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+    await release(); // the probe answer travels now, into a form it must not paint
+    await page.waitForTimeout(400); // enough for the stale answer to arrive and be dropped
+    expect(probes).toBe(1); // still one probe: the stray click never sent another
+    await expect(dlg(page).locator('.cf-tres')).toHaveText('');
+    await expect(painted()).toHaveCount(0); // nothing painted on the second connection
+    // back on the first connection: its rows carry no result from the dropped probe either
+    await dlg(page).locator('.cd-row', { hasText: 'Pending gateway' }).click();
+    await expect(painted()).toHaveCount(0);
+    await expect(dlg(page).locator('.cf-tres')).toHaveText('');
+  } finally { gw.close(); }
+});
+
 // The hover that opens the tooltip auto-scrolls its row to the bottom edge of the scrolling form; with
 // no room left below, the card flips above the row instead of being clipped by the form's bottom.
 test('the tooltip flips above the row when the hovered row sits at the bottom of the form', async ({ page }) => {
@@ -533,9 +584,22 @@ test('SAVE stores the form, DELETE CONNECTION removes the connection after its c
     expect(JSON.stringify(api)).not.toContain(KEY);
     // the rename is saved, the key never reaches a response
     await dlg(page).locator('.cd-row', { hasText: 'Saved from dialog' }).click();
-    await dlg(page).getByRole('button', { name: 'DELETE CONNECTION' }).click();
+    let delPosts = 0, release = () => {};
+    await page.route('**/api/connections/delete', async (r) => { delPosts++; await new Promise<void>((res) => (release = res)); await r.continue(); });
+    const del = dlg(page).getByRole('button', { name: 'DELETE CONNECTION' });
+    await del.click();
+    await expect(page.locator('#choice')).toBeVisible(); // the confirm is up
+    await expect(del).toBeEnabled(); // the confirm runs before the busy state: the button keeps its label while the user deliberates
+    await expect(del).toHaveText('DELETE CONNECTION');
+    await expect(del).not.toHaveAttribute('aria-busy', 'true');
     await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click(); // the confirm
+    const delSeat = dlg(page).locator('.cf-del'); // by class: the label swap renames the role
+    await expect(delSeat).toBeDisabled(); // only the actual delete POST takes the spinner seat
+    await expect(delSeat).toHaveAttribute('aria-busy', 'true');
+    await expect(delSeat).toHaveText('↻');
+    await release();
     await expect(dlg(page).locator('.cd-row', { hasText: 'Saved from dialog' })).toHaveCount(0);
+    expect(delPosts).toBe(1);
   } finally { gw.close(); }
 });
 

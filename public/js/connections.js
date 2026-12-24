@@ -1,4 +1,4 @@
-import { postJson } from './api.js';
+import { busyClick, postJson } from './api.js';
 import { openDlg, rowOf, saveSync, sec } from './dlgkit.js';
 import { connList, squadList, setConnList } from './state.js';
 import { ui } from './ui.js';
@@ -42,6 +42,7 @@ let cfSave = null; // the open pane's SAVE; mark() and the dirty resets keep it 
 const syncSave = () => { if (cfSave) saveSync(cfSave, dirty); };
 let results = null; // ModelTest[] of the last TEST CONNECTION run, by model id
 let testedAt = 0; // when that run finished; 0 = no run in this form
+let probeSeq = 0; // numbers the probes: a row switch drops a stale answer before it paints (the prefillSeq pattern)
 let resultEl = null; // the live result line of the open form (a reload rebuilds it)
 const say = (text, cls = '') => { if (resultEl) { resultEl.textContent = text; resultEl.className = `cf-result ${cls}`; } };
 // POST with the plain-message result line: null on failure, the parsed body on success. Shared by both panes.
@@ -153,6 +154,7 @@ async function pickRow(id) {
   syncSave();
   results = null;
   testedAt = 0;
+  probeSeq++; // any probe still in flight belongs to the row left: its answer must not paint this one
   renderConnections();
   $('connDetail').querySelector('input')?.focus();
 }
@@ -459,32 +461,42 @@ function renderDetail() {
   connFoot.querySelector('.dlg-left').replaceChildren(del);
   connFoot.querySelector('.dlg-right').replaceChildren(cancel, save);
 
-  form.onsubmit = async (ev) => {
+  form.onsubmit = (ev) => {
     ev.preventDefault();
-    const c = await call(cfEditing ? '/api/connections/update' : '/api/connections/create', cfEditing ? { id: cfEditing, ...bodyOf() } : bodyOf());
-    if (!c) return;
-    dirty = false;
-    syncSave();
-    results = null;
-    testedAt = 0;
-    cfEditing = c.id;
-    await loadConnections();
-    say('Saved', 'good');
+    busyClick(save, async () => {
+      const c = await call(cfEditing ? '/api/connections/update' : '/api/connections/create', cfEditing ? { id: cfEditing, ...bodyOf() } : bodyOf());
+      if (!c) return;
+      dirty = false;
+      syncSave();
+      results = null;
+      testedAt = 0;
+      cfEditing = c.id;
+      await loadConnections();
+      say('Saved', 'good');
+    });
   };
   save.onclick = () => form.requestSubmit();
-  test.onclick = async () => {
+  test.onclick = () => busyClick(test, async () => {
+    const seq = ++probeSeq;
+    results = null; // a second click visibly restarts: the stale per-row answers and the Tested line go
+    testedAt = 0;
+    table.drawModels();
+    testSay(); // spinner-only pending: the slot clears with the stale answers, the button's turning glyph alone says the probe runs
     const t = await call('/api/connections/probe', { ...(cfEditing ? { id: cfEditing } : {}), ...bodyOf() });
-    if (!t) return;
+    if (seq !== probeSeq) return; // the row switched under the probe: the stale answer is dropped
+    if (!t) return testSay(); // the failure sits in the result line; the empty slot must not stay behind either
     results = arr(t.results);
     testedAt = Date.now();
     table.drawModels(); // the rows re-read `results`; the cache fields stay in the row tooltips
     testSay();
-  };
+  });
+  // the confirm runs before the busy state: the button behind the modal keeps its label while
+  // the user deliberates, and busyClick guards only the actual delete POST once confirmed
   del.onclick = async () => {
     const c = arr(connList.connections).find((x) => x.id === cfEditing);
     if (!c) return;
     if (await choose('DELETE CONNECTION', '', `Delete "${c.name}"? Its key is removed from this computer.`, [{ value: 'ok', label: 'DELETE', danger: true }]) !== 'ok') return;
-    if (await call('/api/connections/delete', { id: c.id })) { closeConnForm(); await loadConnections(); }
+    busyClick(del, async () => { if (await call('/api/connections/delete', { id: c.id })) { closeConnForm(); await loadConnections(); } });
   };
   cancel.onclick = async () => { if (dirty && !await askUnsaved()) return; closeConnForm(); renderConnections(); };
 
@@ -544,14 +556,14 @@ function renderLoginPane() {
   cancel.type = 'button';
   connFoot.querySelector('.dlg-left').replaceChildren();
   connFoot.querySelector('.dlg-right').replaceChildren(cancel, save);
-  save.onclick = async () => {
+  save.onclick = () => busyClick(save, async () => {
     if (!await call('/api/connections/login/update', loginBodyOf())) return;
     dirty = false;
     syncSave();
     await loadConnections(); // re-reads the record and rebuilds this pane from what the server kept
     draft = loginDraft();
     say('Saved', 'good');
-  };
+  });
   cancel.onclick = async () => { if (dirty && !await askUnsaved()) return; closeConnForm(); renderConnections(); };
 
   const pane = h('form', 'cf-form');

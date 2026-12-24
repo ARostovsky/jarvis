@@ -135,9 +135,12 @@ test('labels-hero-1: the empty hero, the app title and its lead line', async ({ 
   await expect(hero.locator('h2')).toHaveText('NO WORKSPACES');
   await expect(hero.locator('p')).toHaveText('Create a workspace to start.');
   await expect(hero.getByRole('button', { name: 'NEW WORKSPACE' })).toBeVisible();
+  // the SETTINGS head button of the chrome joins the panel toolbar tier
+  await expect(page.locator('#gear')).toHaveText('SETTINGS');
   await audit(page, 'labels-hero-1', null, [
     { sel: '#empty h2', size: '24px', weight: '700', color: '--cyan', ls: 0.3 },
     { sel: '#empty p', size: '16px', color: '--muted' },
+    { sel: '#gear', tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
   ]);
   await shot(page, 'labels-hero-1', hero);
 });
@@ -179,7 +182,7 @@ test('scene: one workspace with the checklist, jobs, metrics and a project', asy
 
 // The panels stack: the three panel heads side by side, every title on the one 17px/600 tier, the
 // count chips on the title line, the last-check meta in mono and the toolbar labels (Clear done,
-// the refresh glyph, Graphs, Panel metrics) on the shared 24px uppercase button tier.
+// the refresh glyph, Graphs, Panel metrics, the settings gear) on the shared 24px uppercase button tier.
 test('labels-panels-head-2: the panel titles, meta line and toolbar labels of the stack', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -195,8 +198,28 @@ test('labels-panels-head-2: the panel titles, meta line and toolbar labels of th
     { sel: '.pn-tog', min: 3, tier: 'panel-title', size: '17px', weight: '600', color: '--text', pad: '2px 8px 2px 12px', gap: '8px' },
     { sel: '.pn-title', min: 3, lh: '24px' },
     { sel: '.pn-meta', mono: true, size: '12px', color: '--muted' },
-    { sel: '.pn-btn', min: 4, tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
+    { sel: '.pn-btn:not(.ms-gear)', min: 4, tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
+    // the settings gear of the Metrics head: the square icon slot of the tier, same text look without the label, its dropped side padding pinned below with the glyph
+    { sel: '.pn-btn.ms-gear', min: 1, tier: 'icon-slot', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24 },
   ]);
+  // the gear glyph paints inside its square and centres: base.css fixes every bare svg to the viewport as the graph canvas, so the pin is part of the look, and the side padding the tier's text buttons keep would leave a 6px content box and bias the glyph right
+  const gear = panels.locator('.pn-btn.ms-gear');
+  await expect(gear.locator('svg')).toHaveCSS('position', 'static');
+  // the poll redraw that rebuilds the heads can detach the button between the locator read and the
+  // evaluate: keep reading until the box lands (the popovers loop pattern)
+  let g: { pad: string; w: number; in: boolean; off: number } | null = null;
+  await expect.poll(async () => {
+    g = await gear.evaluate((b) => {
+      if (!b.isConnected) return null;
+      const s = b.querySelector('svg')!.getBoundingClientRect(), r = b.getBoundingClientRect();
+      return s.width ? { pad: getComputedStyle(b).padding, w: s.width, in: s.x >= r.x && s.y >= r.y && s.right <= r.right && s.bottom <= r.bottom, off: s.x + s.width / 2 - (r.x + r.width / 2) } : null;
+    }).catch(() => null);
+    return !!g;
+  }).toBe(true);
+  expect(g!.pad, 'the gear square drops the tier side padding').toBe('0px');
+  expect(g!.w, 'the gear glyph is the 14px icon').toBe(14);
+  expect(g!.in, 'the gear glyph rect sits inside its button box').toBe(true);
+  expect(Math.abs(g!.off), 'the gear glyph centres in its square').toBeLessThanOrEqual(0.5);
   await shot(page, 'labels-panels-head-2', panels);
 });
 
@@ -222,6 +245,7 @@ test('labels-metrics-tiles-4: the tile captions, group heading and row labels of
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
   await open(page, WS_NAME);
+  await panelWidth(page, 1000); // pin the dock past the 640px container breakpoint of the tiles: the caption tier the wide dock carries is not the narrow one, and the default geometry sits 8px over the line
   const card = page.locator('section.pn[data-panel="metrics"] .ms');
   await expect(card.locator('.ms-tag')).toBeVisible();
   await expect(card.locator('.grp')).toHaveText('Throughput');
@@ -229,7 +253,7 @@ test('labels-metrics-tiles-4: the tile captions, group heading and row labels of
   await audit(page, 'labels-metrics-tiles-4', card, [
     { sel: '.ms-tag', tier: 'tag-11', size: '11px', weight: '500', color: '--muted', mono: true, h: 18, pad: '0px 8px' },
     { sel: '.grp', size: '12.5px', weight: '600', color: '--muted', mt: '12px', gap: '8px' },
-    { sel: '.mt .lb', min: 2, size: '14px', weight: '500', color: '--muted' },
+    { sel: '.mt .lb', min: 2, size: '12px', weight: '400', color: '--muted' }, // the wide-dock caption tier of the min-width:640 container block (metrics.css); a dock under 640px keeps the 14px/500 default
   ]);
   // the tag floats above the block and never touches the group label's text: the straddling variant
   // painted the opaque tag over the 16px label row at the card's top

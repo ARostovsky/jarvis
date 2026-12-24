@@ -57,13 +57,13 @@ const pickDlg = (page: Page) => page.locator('#squadPick');
 const store = async (page: Page) => (await page.request.get('/api/squads')).json();
 const openConnUi = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   await expect(connDlg(page)).toBeVisible();
 };
 const openSquadsUi = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Squads…' }).click();
   await expect(squadsDlg(page)).toBeVisible();
 };

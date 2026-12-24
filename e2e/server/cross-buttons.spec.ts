@@ -5,7 +5,7 @@ test.afterEach(({ page }) => archivePolling(page));
 // Screenshot the button, find the ink (pixels unlike the box's own background) inside a 3px inset, and return its centre minus the box centre.
 async function inkOffset(page: Page, sel: string, shot?: string) {
   const loc = page.locator(sel);
-  await loc.evaluate((e) => (e as HTMLElement).style.setProperty('opacity', '1', 'important')); // the dismiss plate is dimmed until hovered
+  await loc.evaluate((e) => (e as HTMLElement).style.setProperty('opacity', '1', 'important')); // a dimmed chrome button must not hide its ink
   await page.mouse.move(0, 0);
   const png = (await loc.screenshot()).toString('base64');
   if (shot) await loc.screenshot({ path: shot });

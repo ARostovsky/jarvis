@@ -1,4 +1,4 @@
-import { test, expect, patch, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, uniq, createWs, metricsUiOn, open, type Page } from '../helpers.ts';
+import { test, expect, patch, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, uniq, createWs, metricsUiOn, metricsUiOf, open, type Page } from '../helpers.ts';
 import { expectNoHOverflow } from '../ux-support.ts';
 
 // Phase: the Metrics panel content and header. One 640px breakpoint on the #panels container, the header chips
@@ -70,15 +70,111 @@ test('Graphs is a pressed toggle, folds away with the section; the Panel metrics
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveText('Panel metrics'); // Q11: the tab configures the panel, not the collectors
   await page.keyboard.press('Escape');
-  // a folded section is its header row: no Graphs, no Panel metrics and no hidden count in it, and the hover fill sits on the whole header
+  // a folded section is its header row: no Graphs, no Panel metrics, no gear and no hidden count in it, and the hover fill sits on the whole header
   await blk.locator('.pn-tog').click();
   await expect(graphs).toHaveCount(0);
   await expect(settings).toHaveCount(0);
+  await expect(blk.getByRole('button', { name: 'Metrics panel settings' })).toHaveCount(0);
   await expect(blk.locator('.ms-hide')).toHaveCount(0); // the hidden count appears nowhere
   await expect(blk.locator('.pn-h')).not.toContainText('hidden');
   await blk.locator('.pn-tog').click();
   await expect(graphs).toHaveAttribute('aria-pressed', 'true');
   await expect(blk.locator('.pn-h')).not.toContainText('hidden'); // expanded either: no "N hidden" line
+});
+
+test('the head gear opens the settings popover: Group headers and Show graphs with their hints, one box per source; the View menu keeps only the panel checkboxes', async ({ page }) => {
+  const a = fakeMetricCollector(), b = fakeMetricCollector();
+  a.set([{ id: 'l', label: 'Load one', group: 'Load', value: 1 }, { id: 'x', label: 'Free one', value: 2 }]);
+  b.set([{ id: 'u', label: 'Up', value: 3 }]);
+  const { ws } = await metricsWorkspace(page, a);
+  await b.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, b.name] })).ok()).toBe(true);
+  const blk = metricsBlock(page);
+  await expect(metricCard(page, b.name).locator('.mt')).toHaveCount(1, { timeout: 15_000 }); // both sources render as cards
+  const gear = blk.getByRole('button', { name: 'Metrics panel settings' });
+  await expect(gear).toHaveAttribute('aria-haspopup', 'dialog');
+  await gear.click();
+  const cfg = page.locator('.ms-cfg');
+  await expect(cfg).toBeVisible();
+  await expect(cfg.getByRole('checkbox', { name: 'Group headers' })).not.toBeChecked(); // off by default
+  await expect(cfg).toContainText('a dragged tile stays inside its group'); // the one-line hint under the toggle
+  await expect(cfg.getByRole('checkbox', { name: 'Show graphs' })).toBeChecked(); // on by default, the same setting as the head button
+  await expect(cfg.locator('label[data-src]', { hasText: a.name })).toHaveCount(1); // one box per source, the section that moved out of the View menu
+  await expect(cfg.locator('label[data-src]', { hasText: b.name })).toHaveCount(1);
+  // the source boxes sit flush with the toggles above: no indent carries over from the old View-menu subgroup list
+  const srcX = (await cfg.locator('label[data-src]', { hasText: a.name }).locator('input').boundingBox())!.x;
+  expect(srcX).toBe((await cfg.getByRole('checkbox', { name: 'Group headers' }).boundingBox())!.x);
+  // the gear glyph sits in its button: base.css fixes every bare svg to the viewport as the graph canvas, so the pin must hold
+  const gearSvg = await gear.locator('svg').evaluate((s) => { const b = s.getBoundingClientRect(), r = s.closest('button')!.getBoundingClientRect(); return { w: b.width, in: b.x >= r.x && b.y >= r.y && b.right <= r.right && b.bottom <= r.bottom, off: b.x + b.width / 2 - (r.x + r.width / 2) }; });
+  expect(gearSvg.w).toBe(14); // body.panel-open svg (graph.css) would flatten it to 0 without the .pn-btn specificity
+  expect(gearSvg.in).toBe(true);
+  expect(Math.abs(gearSvg.off)).toBeLessThanOrEqual(0.5); // the glyph centres in its square: the .pn-btn side padding would leave a 6px content box and bias it 4px right
+  // toggling Group headers regroups the cards at once, and the popover stays open across the redraw
+  await cfg.getByRole('checkbox', { name: 'Group headers' }).check();
+  await expect(metricCard(page, a.name).locator('.grp span')).toHaveText(['Load']);
+  await expect.poll(() => metricsUiOf(ws).groups).toBe(true);
+  await expect(cfg).toBeVisible();
+  // Show graphs writes the same per-workspace setting as the head button: the sparklines hide, the pressed state follows
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).uncheck();
+  await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect(blk.getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => metricsUiOf(ws).graphs).toBe(false);
+  await expect(cfg).toBeVisible();
+  // a source box hides that collector's card in this workspace only
+  await cfg.locator('label[data-src]', { hasText: b.name }).locator('input').uncheck();
+  await expect(metricCard(page, b.name)).toHaveCount(0);
+  await expect.poll(() => metricsUiOf(ws).hidden).toContain(b.name);
+  await page.keyboard.press('Escape');
+  await expect(cfg).toBeHidden();
+  await expect(gear).toBeFocused();
+  // the View menu keeps the panel on/off checkboxes only: the whole nested Metrics section is gone
+  await page.locator('#pview').click();
+  const menu = page.locator('#viewMenu');
+  await expect(menu.getByRole('checkbox', { name: 'Metrics' })).toBeVisible();
+  await expect(menu.locator('label[data-opt="groups"]')).toHaveCount(0);
+  await expect(menu.locator('label[data-src]')).toHaveCount(0);
+  // a workspace switch closes the open popover: its toggles and source boxes belong to the workspace it opened on
+  await page.mouse.click(5, 5); // the view menu closes on an outside press, not on Escape
+  await expect(menu).not.toHaveClass(/open/);
+  await gear.click();
+  await expect(cfg).toBeVisible();
+  const otherName = uniq('mx'), other = await createWs(page, otherName);
+  await metricsUiOn(page, other);
+  await open(page, otherName);
+  await expect(cfg).toBeHidden();
+});
+
+// The poll redraw rebuilds the section body wholesale (the sparkline tips and a hovered row do not
+// survive it): the saved scrollTop must come back with it, whatever holds the focus. The gear keeps
+// the focus after its popover closes, and a capture the focus path skips would leave the rebuild to
+// clamp the scroll to the top the first time anything reads layout while the body is empty.
+test('the metrics body keeps its scroll across the poll redraw, focused gear or not', async ({ page }) => {
+  const src = fakeMetricCollector();
+  const rows = (v: number) => Array.from({ length: 24 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i} of the overflow set`, group: `Group ${Math.floor(i / 8)}`, value: i + v, unit: 'ms' }));
+  src.set(rows(0));
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await metricsWorkspace(page, src, { groups: true });
+  const body = metricsBlock(page).locator('.pn-body');
+  await expect(body.locator('.ms .mt').first()).toBeVisible({ timeout: 15_000 });
+  expect(await body.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100); // the scene overflows: a mid scroll exists
+  const midScroll = async () => body.evaluate((e) => {
+    e.scrollTop = Math.floor((e.scrollHeight - e.clientHeight) / 2);
+    (e.querySelector('.mt') as HTMLElement).dataset.mark = 'x'; // a wholesale rebuild drops the mark
+    return { top: e.scrollTop, sh: e.scrollHeight };
+  });
+  const redrawKept = async (v: number, was: { top: number; sh: number }) => {
+    src.set(rows(v)); // the next poll lands a body with new values: the redraw this test is about
+    await expect.poll(() => body.evaluate((e) => (e.querySelector('.mt') as HTMLElement)?.dataset.mark ?? '')).toBe(''); // the rebuild really happened
+    const now = await body.evaluate((e) => ({ top: e.scrollTop, sh: e.scrollHeight }));
+    expect(now.sh, 'the redraw changed the content height').toBe(was.sh); // same row set: no height jump
+    expect(Math.abs(now.top - was.top), 'the redraw moved the scroll').toBeLessThanOrEqual(1);
+  };
+  await redrawKept(1, await midScroll()); // the plain poll redraw keeps the view
+  const gear = metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' });
+  await gear.click(); // the popover opens, the gear takes the focus
+  await page.keyboard.press('Escape'); // the close refocuses the gear: the focus stays in the section
+  await expect(gear).toBeFocused(); // the redraws below run with the focus inside the section
+  await redrawKept(2, await midScroll()); // the focused redraw keeps the view too
 });
 
 test('the narrow header: the count chips collapse into one "N issues" chip, the buttons stay, one row, no overflow', async ({ page }) => {

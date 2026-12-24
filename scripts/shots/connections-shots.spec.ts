@@ -47,7 +47,7 @@ test('connections dialog @docs', async ({ page }) => {
   writeConnections([GATEWAY]);
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   // the dialog opened with the built-in login row and the rich gateway row beside it
   await expect(dlg(page)).toBeVisible();
@@ -117,7 +117,7 @@ test('connections login pane @docs', async ({ page }) => {
   ] } });
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   await expect(dlg(page)).toBeVisible();
   await dlg(page).locator('.cd-row.login').click();

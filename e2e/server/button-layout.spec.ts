@@ -1,4 +1,13 @@
-import { test, expect, createWs, open, uniq } from '../helpers.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, createWs, open, uniq, say, post, callTool, DATA, type Page } from '../helpers.ts';
+import { GLOBAL_MEMORY_DIR } from '../../playwright.config.ts';
+
+// A global memory promote staged by the family tests must not outlive them: the staging area is server-wide.
+test.afterEach(async ({ page }) => {
+  try { for (const p of await listedPromotes(page)) await post(page, '/api/memory-promotes/reject', { name: p.name, hash: p.hash }); } catch { /* the server is down: nothing to clean */ }
+});
+const listedPromotes = async (page: Page) => ((await (await page.request.get('/api/memory-promotes')).json()).proposals ?? []) as { name: string; hash: string }[];
 
 const arbiter = (page: import('@playwright/test').Page) => page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
 const box = (page: import('@playwright/test').Page, sel: string) => page.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right, w: (e as HTMLElement).offsetWidth }; });
@@ -147,4 +156,87 @@ test('SEND idles with an empty box and is bright with a draft', async ({ page })
   expect(active.shadow).not.toBe('none');
   await page.fill('#dinput', '');
   await expect.poll(look).toEqual(idle);
+});
+
+test('choice dialog: buttons wear the .btn family, danger is the red outline, the pair is equal width', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const src = '/js/util/choose.js'; // a variable, so tsc does not try to resolve the served URL
+    const { choose } = await import(src);
+    void choose('LAYOUT', '', 'Classes and sizes of the family?', [
+      { value: 'go', label: 'GO' },
+      { value: 'del', label: 'DELETE', danger: true },
+    ]);
+  });
+  const go = page.locator('#choiceButtons button', { hasText: /^GO$/ });
+  const del = page.locator('#choiceButtons button', { hasText: /^DELETE$/ });
+  const cancel = page.locator('#choiceButtons button', { hasText: /^CANCEL$/ });
+  await expect(page.locator('#choice')).toBeVisible();
+  await expect(page.locator('#choice')).toHaveClass(/warn/); // a danger choice keeps the amber frame on the dialog
+  await expect(go).toHaveClass('btn');
+  await expect(del).toHaveClass('btn warn');
+  await expect(cancel).toHaveClass('btn'); // CANCEL stays the plain framed default
+  const h = (b: import('@playwright/test').Locator) => b.evaluate((e) => e.getBoundingClientRect().height);
+  expect(await h(go)).toBe(34); // --btn-h: the dialog tier of the family
+  expect(await h(del)).toBe(34);
+  expect(await h(cancel)).toBe(34);
+  const warn = await del.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, bc: s.borderTopColor, c: s.color }; });
+  expect(warn.bg).toBe('rgba(0, 0, 0, 0)'); // outline only, no fill
+  expect(warn.bc).toBe('rgb(242, 120, 120)'); // --red: the solid reject border
+  expect(warn.c).toBe('rgb(255, 157, 157)'); // --fail-text
+  // .btn.sm keeps the 26px inline tier; .btn-pair gives two or more buttons equal widths
+  const pair = await page.evaluate(() => {
+    const row = document.createElement('div');
+    row.className = 'btn-pair';
+    row.append(Object.assign(document.createElement('button'), { className: 'btn sm', textContent: 'A' }), Object.assign(document.createElement('button'), { className: 'btn', textContent: 'BBBB' }));
+    document.getElementById('choiceButtons')!.append(row);
+    const [a, b] = [...row.children].map((x) => x.getBoundingClientRect());
+    return { sm: a.height, md: b.height, wa: a.width, wb: b.width };
+  });
+  expect(pair.sm).toBe(26); // --btn-h-sm
+  expect(pair.md).toBe(34);
+  expect(Math.abs(pair.wa - pair.wb)).toBeLessThanOrEqual(1);
+  await cancel.click();
+  await expect(page.locator('#choice')).not.toBeVisible();
+});
+
+test('the ask dialog pair and the promote pane wear the .btn family', async ({ page }) => {
+  await page.goto('/');
+  const name = uniq('btnfamily');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  await say(page, ws, 'perm Bash {"command":"ls"}');
+  const allow = page.locator('#askPanes .btn-pair button', { hasText: 'ALLOW' });
+  const deny = page.locator('#askPanes .btn-pair button', { hasText: 'DENY' });
+  await expect(allow).toBeVisible(); // the first live ask opened the dialog
+  await expect(allow).toHaveClass('btn pri');
+  await expect(deny).toHaveClass('btn warn');
+  const h = (b: import('@playwright/test').Locator) => b.evaluate((e) => e.getBoundingClientRect().height);
+  expect(await h(allow)).toBe(34); // --btn-h, the dialog tier of the family
+  expect(await h(deny)).toBe(34);
+  const [aw, dw] = [await allow.boundingBox(), await deny.boundingBox()];
+  expect(Math.abs(aw!.width - dw!.width)).toBeLessThanOrEqual(1); // .btn-pair: the pair shares one width
+  const warn = await deny.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, bc: s.borderTopColor, c: s.color }; });
+  expect(warn.bg).toBe('rgba(0, 0, 0, 0)'); // outline only, no fill
+  expect(warn.bc).toBe('rgb(242, 120, 120)'); // --red: the solid reject border
+  expect(warn.c).toBe('rgb(255, 157, 157)'); // --fail-text
+  expect(await allow.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(79, 216, 255)'); // --cyan, the filled primary
+  await deny.click(); // the arbiter's turn can only run the next script once this ask is answered
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
+
+  // the promote pane of the ask dialog: the same family, Approve the filled primary, Reject the red outline
+  const src = join(DATA, 'workspaces', ws, 'promote-src.md');
+  writeFileSync(src, '# rule\nthe family rule\n');
+  await callTool(page, ws, 'memory_promote', { file: src, to: 'global', name: `${uniq('family')}.md`, summary: 'the family test' });
+  // The promote pane docks (the perm ask above already spent this epoch's auto-open): open the dialog on it.
+  await page.locator('#askPill').click();
+  const pane = page.locator('#askPanes .ask-pane.memory-promote');
+  const ap = pane.getByRole('button', { name: 'Approve', exact: true });
+  const rj = pane.getByRole('button', { name: 'Reject', exact: true });
+  await expect(ap).toBeEnabled(); // the staged text is on screen, the decision is open
+  await expect(ap).toHaveClass('btn pri');
+  await expect(rj).toHaveClass('btn warn');
+  expect(await h(ap)).toBe(34);
+  expect(await h(rj)).toBe(34);
+  expect(await rj.evaluate((e) => getComputedStyle(e).borderTopColor)).toBe('rgb(242, 120, 120)');
 });

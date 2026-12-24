@@ -68,22 +68,53 @@
   align-items: center;
   justify-content: center;
 }
-.jr .xb {
+/* the remove button: one framed 24px icon slot like the header's columns button (the glyph sized to
+   the box, the frame on all four sides, the house radius), anchored to its column's right edge with
+   the same 3px of air so it reads flush with the panel edge like the # chip; the danger reads in the
+   red hover only, the rest state is the same muted frame in every row, never a brighter box */
+.jr .x .xb {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+#panels .jr .xb {
   width: var(--icon-box-sm);
   height: var(--icon-box-sm);
   margin: 0;
-  padding: 0;
-  opacity: .5;
-  border-left: 0;
+  padding: 1px 0 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--rule); /* #panels .xb: the id rule `#panels button { border-left: 0 }` must not gut the frame's left side */
+  border-radius: var(--radius);
+  color: var(--muted);
+  line-height: 1;
+  font-size: var(--icon-md); /* the glyph fills the slot: the 18px tier of the dialog close cross */
+  transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast);
 }
-.jr .xb:hover,
-.jr .xb:focus-visible {
-  opacity: 1;
+#panels .jr .xb:hover,
+#panels .jr .xb:focus-visible {
+  color: var(--red);
+  border-color: var(--red);
   background: var(--red-a16);
-  box-shadow: inset 0 0 0 1px var(--red);
 }
-.jr:not(:hover):not(:focus-within) .x:not(:hover) .xb {
-  opacity: .35;
+/* the start stamp of a row: the house tip pattern (a fixed card on the body, clear of the scroll
+   clip), mono like the row's own time cell, below the row's right end so it never sits under the
+   cursor; a long stamp cuts with an ellipsis */
+.jr-tip {
+  position: fixed;
+  z-index: 6;
+  max-width: 320px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  font: 400 var(--fs-caption) var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 @container (max-width: 639px) {
   .jr:has(> .l1 > .x) {
@@ -227,6 +258,30 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* the free `fields` cells, one per extra column, the pipeline check-cell pattern (.pck): the value
+   clips with an ellipsis, the full text rides the title; the narrow layout has no header row, so a
+   cell names itself with its column label */
+.jr .fck {
+  min-width: 0;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jr .fck::before {
+  content: attr(data-label) ": ";
+  color: var(--label);
+}
+@container panels (min-width: 640px) {
+  .jr .fck::before {
+    content: none;
+  }
+}
+/* numbers and money sit on the right (W10) */
+.jr .fck.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 /* the exact progress: one thin bar, no text in the cell; the counts live in the title */
 .jr .prog {
   display: inline-flex;
@@ -294,6 +349,7 @@
   }
   .jr .x {
     padding: 0;
+    overflow: visible; /* the cell rule above clips every .l1 child; the framed cross is taller than the cell, its top and bottom frame must not be cut away */
     position: relative;
     top: auto;
     bottom: auto;
@@ -304,13 +360,7 @@
     width: 28px;
     min-width: 28px;
   }
-  /* one line per run: the 24px remove button centers in the cell instead of setting the row's height */
-  .jr .x .xb {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-  }
+  /* the wide grid only sets the slot: the button itself is right-anchored by the shared rule above */
   /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
   /* a column dragged to 0 still holds its 20px of air: it is cut at the list's edge instead of widening the list; the zone scrolls sideways as a whole (nothing sticky, C4) */
   .pn[data-kind='jobs'] .pn-body,

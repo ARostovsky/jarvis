@@ -276,8 +276,8 @@ test('each workspace of a project hides sources of its own: default all, kept ov
   for (const ws of [idA, idB]) expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, b.name] })).ok()).toBe(true);
   await metricsUiOn(page, idA);
   await metricsUiOn(page, idB); // each workspace switches its own panel on
-  const box = (src: string) => page.locator('#viewMenu label[data-src]', { hasText: src }).locator('input');
-  const menu = async () => { if (!(await page.locator('#viewMenu.open').count())) await page.locator('#pview').click(); };
+  const box = (src: string) => page.locator('.ms-cfg label[data-src]', { hasText: src }).locator('input');
+  const menu = async () => { if (!(await page.locator('.ms-cfg').isVisible())) await metricsBlock(page).locator('.ms-gear').click(); };
   await open(page, nA);
   await expect(metricCard(page, a.name)).toBeVisible();
   await expect(metricCard(page, b.name)).toBeVisible(); // default: all
@@ -327,7 +327,7 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-narrow.png') });
 });
 
-test('group headers are hidden by default, the metrics flow in the script order, and the Panels menu box brings the headers back and is kept over a reload', async ({ page }) => {
+test('group headers are hidden by default, the metrics flow in the script order, and the gear popover brings the headers back and is kept over a reload', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   await page.setViewportSize({ width: 1800, height: 1000 });
@@ -347,15 +347,15 @@ test('group headers are hidden by default, the metrics flow in the script order,
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-wide.png') });
   await expect.poll(async () => { await panelW(400); return cols(); }).toBe(1);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, 'metrics-nogroups-narrow.png') });
-  // switch the headers on in the menu: they are back, in the grouped order
-  await page.locator('#pview').click();
-  await page.locator('#viewMenu label[data-opt="groups"] input').setChecked(true);
+  // switch the headers on in the gear popover of the panel head: they are back, in the grouped order
+  await metricsBlock(page).locator('.ms-gear').click();
+  await page.locator('.ms-cfg input[data-k="groups"]').setChecked(true);
   await expect(card.locator('.grp span')).toHaveText(['Load', 'Cache']);
   await expect.poll(() => metricsUiOf(ws).groups).toBe(true);
   await page.reload();
   await expect(metricCard(page, src.name).locator('.grp span')).toHaveText(['Load', 'Cache']);
-  await page.locator('#pview').click();
-  await page.locator('#viewMenu label[data-opt="groups"] input').setChecked(false);
+  await metricsBlock(page).locator('.ms-gear').click();
+  await page.locator('.ms-cfg input[data-k="groups"]').setChecked(false);
   await expect(metricCard(page, src.name).locator('.grp')).toHaveCount(0);
   await expect.poll(() => metricsUiOf(ws).groups).toBe(false);
 });

@@ -1,4 +1,4 @@
-import { colHead, COLS } from './columns.js';
+import { colHead, colsFor } from './columns.js';
 import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pnBtn, pdrag, setPdrag, tickDurAll } from './jobrows.js';
 import { hotRows, runnerSrcList, replaying, rowSeen, WS, wsRunnerSources } from '../state.js';
 import { h } from '../util/dom.js';
@@ -77,6 +77,34 @@ function runnerNames(rows) {
 }
 const jobsOf = (rows, sel) => (sel ? rows.filter((r) => r.source === sel).length : rows.length);
 
+// The pending of a forced round, both Check now seats (the toolbar's ↻ and the stale banner's Refresh):
+// the button becomes the spinner alone, the same ↻ glyph turning (no words, the frame and the glyph
+// size untouched), disabled and aria-busy until the round's POST answers. The guard is the workspace,
+// not the button: the head rebuilds on every render, and a click while a round runs is a silent no-op.
+// The label swap alone would shrink the word seat (the banner's Refresh) to a glyph square and jump
+// the layout, so the flight freezes the seat at the label's width.
+const checking = new Set();
+const seatW = new Map(); // the frozen width of each seat (keyed by its label) while its round runs
+function checkBtn(ctx, act, label) {
+  const key = `${WS}:jobs`, busy = checking.has(key);
+  const b = pnBtn(busy ? '↻' : label, () => {
+    if (checking.has(key)) return;
+    checking.add(key);
+    seatW.set(label, b.getBoundingClientRect().width); // the idle build's word width, before the rerender
+    ctx.rerender();
+    act('refresh').finally(() => { checking.delete(key); seatW.delete(label); ctx.rerender(); }); // post() never rejects: it toasts on its own
+  }, 'Check now');
+  if (busy) {
+    b.replaceChildren(h('span', 'spinning', '↻'));
+    const w = seatW.get(label);
+    if (w) b.style.width = `${w}px`; // the busy build rides the frozen word seat, never a glyph square
+    b.classList.add('busy');
+    b.disabled = true;
+    b.setAttribute('aria-busy', 'true');
+  }
+  return b;
+}
+
 export const jobs = {
   rank: 10,
   rowSel: 'li.jr',
@@ -109,12 +137,12 @@ export const jobs = {
     return [
       !ctx.collapsed && ctx.ui.order?.length && pnBtn('Reset order', () => { hotRows.clear(); ctx.setUi({ order: undefined }); ctx.rerender(); }),
       jfBtn,
-      !ctx.collapsed && pnBtn('↻', () => act('refresh'), 'Check now'),
+      !ctx.collapsed && checkBtn(ctx, act, '↻'),
       !ctx.collapsed && rows.some((r) => JOB_END.has(r.state) && !r.source.startsWith('@')) && pnBtn('Clear done', () => act('clear')),
     ].filter(Boolean);
   },
   render(el, data, status, act, ctx) {
-    const rows = jobRows(data), st = jobStale(data, status);
+    const rows = jobRows(data), st = jobStale(data, status), cols = colsFor('jobs', data), dyn = cols.filter((c) => c.field);
     const names = runnerNames(rows), sel = names.includes(ctx.ui.runner) ? ctx.ui.runner : null;
     const keys = () => ordered.map(jobKey), ordered = jobOrder(rows, st, ctx.ui.order);
     // Lines above the list: a banner for the selected stale or failed runner, and the notes that belong to no single runner.
@@ -123,7 +151,7 @@ export const jobs = {
     if (sel && staleOf(sel)) {
       const b = h('div', 'jb warn', staleOf(sel));
       b.title = staleOf(sel);
-      b.append(pnBtn('Refresh', () => act('refresh'), 'Check now'));
+      b.append(checkBtn(ctx, act, 'Refresh'));
       above.push(b);
     } else if (sel) {
       const nf = rows.filter((r) => r.source === sel && r.state === 'failed').length;
@@ -167,10 +195,10 @@ export const jobs = {
       const key = jobKey(r), manual = !!ctx.ui.order?.length, sn = (jobChangeTime(r), rowSeen.get(key));
       if (sn.turned) { sn.turned = false; if (manual && r.state === 'failed' && sn.fresh) hotRows.add(`${key}@${sn.t}`); } // only a live turn to failed, not an old failure seen after a reload
       const hot = manual && r.state === 'failed' && hotRows.has(`${key}@${sn.t}`);
-      const sig = JSON.stringify([r, stale(r), hot]);
+      const sig = JSON.stringify([r, stale(r), hot, dyn.map((c) => c.key)]); // the field columns too: a row cached before a key first showed up must rebuild to gain its cell
       let c = cache.get(key);
       if (!c || c.sig !== sig) {
-        const li = jobRow(r, { key, act, stale: stale(r), hot });
+        const li = jobRow(r, { key, act, stale: stale(r), hot, cols: dyn });
         cache.set(key, c = { li, sig });
         if (!sn.shown) { sn.shown = true; if (!replaying && sn.fresh) li.classList.add('new'); }
       } else {
@@ -197,9 +225,9 @@ export const jobs = {
     // workspace, whatever the filter shows. While a filter is active the hidden rows live in a detached list the column
     // code measures against; the shown ones are already in the DOM, and a hidden column's cells stay in it either way.
     ctx.measure = sel
-      ? h('ul', 'pn-list', ...ordered.map((r) => jobRow(r, { key: jobKey(r), act, stale: stale(r), hot: false })))
+      ? h('ul', 'pn-list', ...ordered.map((r) => jobRow(r, { key: jobKey(r), act, stale: stale(r), hot: false, cols: dyn })))
       : el;
     jfSync(ctx, [{ name: null, label: 'All runners', chips: [], sub: `${rows.length} ${rows.length === 1 ? 'job' : 'jobs'}` }, ...names.map((n) => jfItem(n, rows, st, status))], sel, el.closest('.pn')?.querySelector('.jf') ?? null);
-    colHead(el, ctx, COLS.jobs);
+    colHead(el, ctx, cols);
   },
 };

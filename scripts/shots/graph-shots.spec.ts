@@ -309,7 +309,8 @@ test('graph-node-waiting.png: an agent node in the waiting state, its ask card o
   await expect.poll(spawnedId(ws, 'asker')).toBeTruthy();
   const n = node(page, 'asker');
   await expect(n).toHaveClass(/waiting/);
-  await expect(page.locator('#asks .ask')).toContainText('wants Bash');
+  await expect(page.locator('#askPanes .ask-pane')).toContainText('wants Bash'); // its ask is the open dialog's pane
+  await page.keyboard.press('Escape'); // collapse to the pill: the open dialog would paint over #view
   await mapOnly(page);
   await settled(page);
   await shot(page, 'graph-node-waiting', page.locator('#view'));

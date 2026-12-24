@@ -1,7 +1,7 @@
-import { showAsk } from './ask.js';
+import { removeAsk, showAsk } from './ask.js';
 import { autoFold, override, saveOverride } from './fold.js';
 import { layout } from './graph.js';
-import { showMemoryProposal } from './memory-promotes.js';
+import { removeMemoryProposal, showMemoryProposal } from './memory-promotes.js';
 import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
 import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
 import { appendLog, logEvent, showLog, toolDone } from './log.js';
@@ -112,7 +112,7 @@ export const handlers = {
   },
   compacted: (e) => logEvent(e),
   ask: showAsk,
-  answered: (e) => document.querySelector(`[data-req="${CSS.escape(e.reqId)}"]`)?.remove(),
+  answered: (e) => removeAsk(e.reqId),
 };
 Object.assign(handlers, {
   panel: (e) => { if (!replaying && (jobRows(e.data).some((r) => r.stale) || runnerSrcList.some((p) => p.status === 'changed'))) runnerSrcSoon(); if (e.kind === 'jobs') runnerPanelSoon(); const old = panelMap.get(e.panelId); panelMap.set(e.panelId, { panel: { panelId: e.panelId, kind: e.kind, title: e.title, data: e.data, badge: e.badge }, el: old?.el, head: old?.head, body: old?.body, grip: old?.grip, sig: '' }); if (e.kind === 'jobs') for (const q of panelMap.values()) if (q.panel.kind === 'pipeline') q.sig = ''; schedulePanels(); }, // a pipeline's lines show the runs of the jobs panel
@@ -123,7 +123,7 @@ Object.assign(handlers, {
   metric_collector_proposed: (e) => { showCollProposal(e); metricCollectorsSoon(); },
   metric_collector_decided: (e) => { document.querySelector(`[data-metric-collector="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); metricCollectorsSoon(); },
   memory_promote_proposed: (e) => { showMemoryProposal(e); },
-  memory_promote_decided: (e) => { document.querySelector(`[data-memory-promote="${CSS.escape(e.name)}"]${e.hash ? `[data-hash="${CSS.escape(e.hash)}"]` : ''}`)?.remove(); },
+  memory_promote_decided: (e) => { removeMemoryProposal(e); },
 });
 const ready = handlers.ready;
 handlers.ready = () => { ready(); schedulePanels(); };

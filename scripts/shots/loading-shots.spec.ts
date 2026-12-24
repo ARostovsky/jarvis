@@ -380,6 +380,8 @@ test('loading-tabs-10: a running workspace carries the cyan dot, a waiting one t
   expect(await run.evaluate((e) => getComputedStyle(e).boxShadow)).toContain('6px'); // the glow of the running dot
   await expect(wait).toHaveCSS('background-color', await tok(page, '--amber'));
   expect(await wait.evaluate((e) => { const s = getComputedStyle(e); return `${s.animationName} ${s.animationDuration}`; })).toBe('blink 0.8s');
+  await page.keyboard.press('Escape'); // the ask of the waiting workspace auto-opened the dialog: collapse it, it paints over #tabs
+  await expect(page.locator('#askDlg')).not.toBeVisible();
   await shot(page, 'loading-tabs-10', page.locator('#tabs'));
 });
 

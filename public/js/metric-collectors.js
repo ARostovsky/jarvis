@@ -1,4 +1,4 @@
-import { post, postJson } from './api.js';
+import { busyClick, post, postJson } from './api.js';
 import { chip, guardDlg, mdRow, openDlg, rowOf, secsField, sec, switchRow, tabsRow, valOf, warnBar } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { fmtNum, spark } from './panels/metrics-model.js';
@@ -395,7 +395,7 @@ const approveBtn = (name, hash) => {
     why.textContent = done ? apGoal(files.length) : ready ? `${apGoal(files.length)} (${seen} of ${files.length})` : 'Loading files…';
     why.classList.toggle('block', !done);
   };
-  ap.onclick = () => approveCollector(name, hash);
+  ap.onclick = () => busyClick(ap, () => approveCollector(name, hash));
   sync();
   apUpdate = sync;
   return h('span', 'rd-ap', ap, why);
@@ -444,8 +444,8 @@ function overviewTab(p, w) {
     const on = editOf(p.name).enabled ?? savedCollEnabled(p.name);
     const held = rv !== 'per-workspace';
     const hint = held
-      ? rv === false ? 'Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.'
-        : 'Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.'
+      ? rv === false ? 'Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (Settings menu) to use this setting.'
+        : 'Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (Settings menu) to use this setting.'
       : on ? `Runs in ${w.name} only. Other workspaces keep their own setting.`
         : `Off: does not run in ${w.name}. Other workspaces keep their own setting.`;
     const sw = switchRow({
@@ -817,7 +817,7 @@ function proposalDetail(e) {
   reason.oninput = () => collReason.set(e.name, reason.value);
   const rj = h('button', 'btn quiet', 'Reject');
   rj.type = 'button';
-  rj.onclick = async () => { if (await post('/api/metric-collectors/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { collProps = collProps.filter((x) => propKey(x) !== propKey(e)); collEdits.delete(e.name); collReason.delete(e.name); buildCollectors(); } };
+  rj.onclick = () => busyClick(rj, async () => { if (await post('/api/metric-collectors/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { collProps = collProps.filter((x) => propKey(x) !== propKey(e)); collEdits.delete(e.name); collReason.delete(e.name); buildCollectors(); } });
   return [
     ...(e.manifest?.description ? [h('p', 'rd-desc', e.manifest.description)] : []),
     factsLine(e.manifest ?? {}),

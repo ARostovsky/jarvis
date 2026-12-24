@@ -1,4 +1,4 @@
-import { post, postJson } from './api.js';
+import { busyClick, post, postJson } from './api.js';
 import { chip, emptyState, guardDlg, mdRow, openDlg, rowOf, secsField, sec, sortSublists, switchRow, tabsRow, valOf, warnBar } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { agents, ARBITER, runnerSrcAt, runnerSrcList, setRunnerSrcAt, setRunnerSrcList, wsRunnerSources } from './state.js';
@@ -8,7 +8,7 @@ import { note, toast } from './util/toast.js';
 import { fmtAge, fmtFull, fmtMoment, fmtStamp } from './util/time.js';
 
 // ---- runner sources: approval card, Runners dialog (master-detail, global and workspace scope) ----
-export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source], #asks [data-metric-collector], #asks [data-memory-promote]')].map((c) => c.dataset.runnerSource ?? c.dataset.metricCollector ?? c.dataset.memoryPromote);
+export const pendingProps = () => [...document.querySelectorAll('#asks [data-runner-source], #asks [data-metric-collector], #asks [data-memory-promote], #askDlg [data-memory-promote]')].map((c) => c.dataset.runnerSource ?? c.dataset.metricCollector ?? c.dataset.memoryPromote);
 // Fetch a runner source's files into a <pre>; resolves true once shown. Approving stays off until then.
 async function loadRunnerSourceFiles(name, hash, view) {
   try {
@@ -28,8 +28,18 @@ export function showProposal(e) {
   const reason = Object.assign(document.createElement('input'), { placeholder: 'Reason (optional)' });
   const decide = (ok) => post(ok ? '/api/runner-sources/approve' : '/api/runner-sources/reject', { name: e.name, hash: e.hash, ...(ok ? {} : { reason: reason.value.trim() || undefined }) });
   const approve = h('button', '', 'Approve'), reject = h('button', 'deny', 'Reject');
-  const click = async (ok) => { approve.disabled = reject.disabled = true; if (!(await decide(ok))) approve.disabled = reject.disabled = false; }; // one decision per card: a second click would race the first
-  approve.onclick = () => click(true); reject.onclick = () => click(false);
+  // one decision per card: the clicked button runs the busyClick pending (the spinner in its frozen
+  // seat, the shared pattern of api.js), its pair locks for the flight; a second click cannot race
+  const click = (b, ok) => () => {
+    if (card.dataset.decided) return;
+    busyClick(b, async () => {
+      card.dataset.decided = '1';
+      const other = b === approve ? reject : approve, was = other.disabled;
+      other.disabled = true; other.setAttribute('aria-busy', 'true');
+      if (!(await decide(ok))) { delete card.dataset.decided; other.disabled = was; other.removeAttribute('aria-busy'); }
+    });
+  };
+  approve.onclick = click(approve, true); reject.onclick = click(reject, false);
   approve.disabled = true; // the files must be on screen before Approve works
   loadRunnerSourceFiles(e.name, e.hash, view).then((ok) => { approve.disabled = !ok; });
   card.append(...[
@@ -216,7 +226,7 @@ function detailPane(w) {
     ap.type = 'button';
     ap.disabled = !runnerSrcSeen.get(p.hash);
     ap.title = 'Approve is enabled once the files are shown';
-    ap.onclick = () => approveRunner(p.name, p.hash);
+    ap.onclick = () => busyClick(ap, () => approveRunner(p.name, p.hash));
     head.append(ap);
   }
   d.append(head);
@@ -224,7 +234,7 @@ function detailPane(w) {
   if (w) {
     const on = editOf(p.name).enabled ?? savedEnabled(p.name);
     const hint = notApproved ? 'Approve it first'
-      : p.globalEnabled === false ? 'Disabled everywhere. Turn it off in Runners (gear menu) to use this setting.'
+      : p.globalEnabled === false ? 'Disabled everywhere. Turn it off in Runners (Settings menu) to use this setting.'
         : on ? `Runs in ${w.name} only. Other workspaces keep their own setting.`
           : `Off: does not run in ${w.name}. Other workspaces keep their own setting.`;
     d.append(switchRow({
@@ -611,12 +621,12 @@ function proposalDetail(e) {
   ap.type = 'button';
   ap.disabled = true;
   ap.title = 'Approve is enabled once the files are shown';
-  ap.onclick = () => approveRunner(e.name, e.hash);
+  ap.onclick = () => busyClick(ap, () => approveRunner(e.name, e.hash));
   head.append(ap);
   const reason = Object.assign(document.createElement('input'), { placeholder: 'Reason (optional)', className: 'rd-reason' });
   const rj = h('button', 'btn quiet', 'Reject');
   rj.type = 'button';
-  rj.onclick = async () => { if (await post('/api/runner-sources/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { runnerProps = runnerProps.filter((x) => x.name !== e.name); buildRunners(); } };
+  rj.onclick = () => busyClick(rj, async () => { if (await post('/api/runner-sources/reject', { name: e.name, hash: e.hash, reason: reason.value.trim() || undefined })) { runnerProps = runnerProps.filter((x) => x.name !== e.name); buildRunners(); } });
   const box = h('div', 'rd-tab', head, e.manifest?.description && h('p', 'rd-desc', e.manifest.description), warnBar('This runner stays off until you approve it. Read both files, then approve.'));
   const files = filesCache.get(`${e.name}:${e.hash}`);
   if (files) box.append(codeView(files, { warn: 'Read both files before you approve' }));
