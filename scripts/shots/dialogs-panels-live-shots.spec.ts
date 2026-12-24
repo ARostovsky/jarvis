@@ -94,18 +94,21 @@ test('the Jobs panel', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
   const wss = (await wssOf(page)).workspaces.filter((w: any) => w.panels?.some((p: any) => p.panelId === 'jobs'));
   let pick: any = null;
+  // A row the panel would collapse on does not count: every ended row collapses it (jobs.js), so the
+  // visible flat list needs a running, waiting, queued, unknown or failed row to exist at all.
   for (const w of wss) {
     const rows = ((await panelsOf(page, w.id)).find((p: any) => p.kind === 'jobs')?.data?.rows ?? []).filter((r: any) => !r?.parent);
-    if (rows.length) { pick = w; break; }
+    if (rows.some((r: any) => !['done', 'stopped'].includes(r?.state))) { pick = w; break; }
   }
-  test.skip(!pick, 'no workspace holds a job row outside a pipeline: the flat-list state is not held by the live data');
+  test.skip(!pick, 'no workspace holds a non-ended job row outside a pipeline: every flat list the live data holds is done-only and the panel collapses on it by design');
   await openLive(page, pick.id);
   const sec = jobsBlock(page);
   await expect(sec).toBeVisible({ timeout: 30_000 });
   await expect(sec.locator('li.jr').first()).toBeVisible();
   await expect(sec.locator('li.jr .runner-source').first()).toBeVisible(); // the Runner column
-  await expect(sec.locator('.jf')).toHaveText(/^Runner:/); // the runner filter button of the head
-  await expect(sec.locator('.pn-sum-w .chip').first()).toBeVisible(); // the header count chips
+  await expect(sec.locator('.pn-sum-w .chip').first()).toBeVisible(); // the header count chips (waits out the head's own poll)
+  // The filter button exists only while two or more runners hold rows (jobs.js): assert it only when the live data holds it, like the sibling filter test's own guard
+  if (await sec.locator('.jf').count()) await expect(sec.locator('.jf')).toHaveText(/^Runner:/);
   await bk.shoot(page, 'panels-jobs', sec); // the x of a row is never clicked: dismissing is forbidden
 });
 
@@ -119,8 +122,10 @@ test('the runner filter of the Jobs panel', async ({ page }) => {
   await openLive(page, wss[0].id);
   const sec = jobsBlock(page);
   await expect(sec).toBeVisible({ timeout: 30_000 });
+  const jfBtn = sec.locator('button.jf');
+  test.skip(!(await jfBtn.count()), 'no filter button: fewer than two runners have jobs');
   const pop = page.locator('.jf-pop');
-  await sec.locator('.jf').click();
+  await jfBtn.click();
   await expect(pop).toBeVisible();
   const opts = pop.locator('button[role=option]');
   await expect(opts.first()).toContainText('All runners');

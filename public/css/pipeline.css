@@ -1,4 +1,4 @@
-/* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, step, retry, steps, agent or run, then the dim title, and the time last. Narrow, as a job: the ticket (or nothing without one), the title and the time, then a small line with the rest. */
+/* Pipeline items are Jobs rows (.jr: status bar, type, progress bar, time) with their own columns. Wide: ticket, step, retry, steps, agent or run, then the title, and the time last. Narrow, as a job: the ticket (or nothing without one), the title and the time, then a small line with the rest. */
 /* the clip chain of every text cell, the Agent button too: a flex cell's own ellipsis never paints
    over a child box, the child carries the chain itself or a long agent name is cut bare mid-character */
 .pi .ptk,
@@ -17,14 +17,10 @@
   flex: none;
   max-width: 60%;
 }
+/* the title sits on the same ink tier as the ticket cell (a dimmed title read as second-class
+   next to its brighter ticket), so no opacity here; .ptl only marks a ticketless item */
 .pi .pt {
   flex: 1 1 0;
-  opacity: .6;
-}
-/* an item without a ticket: its title is the main text, in the Title column at full strength
-   (the ticket column shows nothing instead of truncating it) */
-.pi .pt.ptl {
-  opacity: 1;
 }
 .pi .pst {
   min-width: 0;

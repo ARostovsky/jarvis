@@ -57,7 +57,15 @@ const open = async (page: Page, width: number) => {
   if (!t) return null;
   await openLive(page, t.ws.id);
   const sec = page.locator(`#panels section.pn[data-panel="${t.pid}"]`);
-  if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // a fold is a browser pref only
+  // The fold click races the panel's own poll: a snapshot already in flight re-renders the section
+  // collapsed again, and a collapsed section's hidden list leaves every measured cell outside its
+  // strip. Click only while still collapsed, and require the expanded state to really land.
+  for (let i = 0; i < 3; i++) {
+    if (!(await sec.evaluate((e) => e.classList.contains('collapsed')))) break;
+    await sec.locator('.pn-tog').click();
+    await expect.poll(() => sec.evaluate((e) => !e.classList.contains('collapsed')), { timeout: 5000 }).toBe(true).catch(() => {});
+  }
+  await expect(sec).not.toHaveClass(/collapsed/);
   await page.evaluate((w) => document.documentElement.style.setProperty('--panel-w', `${w}px`), width);
   await expect(sec.locator('li.pi').first()).toBeVisible();
   return { ...t, sec };
@@ -119,6 +127,9 @@ test('the running rows of the pipeline panel keep one duration width under the s
   test.skip(!(await pick(page)), 'no pipeline with check columns in the live data');
   const t = (await open(page, 1700))!;
   await page.setViewportSize({ width: 1800, height: 1600 }); // a taller dock: every running row fits in the shot
+  // The resize handler re-applies the panel's own remembered box (panelgeom.js), which clobbers the
+  // wide dock open() played through --panel-w: set it again, after that handler has run.
+  await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1700px'));
   const runs = await t.sec.evaluate(runsOf);
   if (runs.length && Math.max(...runs.map(tier)) <= 1) expect(new Set(runs.map((s) => s.length)).size, `one width among [${runs.join(', ')}]`).toBe(1);
   const vis = await t.sec.evaluate((el) => {

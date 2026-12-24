@@ -155,7 +155,7 @@ const panelWidth = async (page: Page, w: number) => {
 // collector, an approved / disabled / unapproved runner source, and a pipeline with one escalated item.
 const WS_NAME = 'chipshots';
 const at = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
-const R = { ci: 'chips-ci', off: 'chips-off', fresh: 'chips-fresh' };
+const R = { ci: 'chips-ci', off: 'chips-off', fresh: 'chips-fresh', run2: 'chips-run2' };
 const C = { m: 'chips-metrics', broken: 'chips-broken', draft: 'chips-draft' };
 let ws = '';
 // What the scene made on the server: archived and deleted at the end, because a bare run without the
@@ -209,12 +209,14 @@ test('scene: every chip state in one workspace', async ({ page }) => {
   const ci = fakeRunnerSource({ description: 'Runs of the release pipeline' }, undefined, R.ci);
   const off = fakeRunnerSource({ description: 'The old nightly sync, off everywhere' }, undefined, R.off);
   const fresh = fakeRunnerSource({ description: 'A proposal, not approved yet' }, undefined, R.fresh);
-  made.push(ci.dir, off.dir, fresh.dir);
+  const run2 = fakeRunnerSource({ description: 'The second busy runner, for the filter' }, undefined, R.run2);
+  made.push(ci.dir, off.dir, fresh.dir, run2.dir);
   await ci.approve(page);
   await off.approve(page);
+  await run2.approve(page);
   expect((await patch(page, '/api/runner-sources/settings', { name: R.off, globalEnabled: false })).ok()).toBe(true);
   ws = await createWs(page, WS_NAME);
-  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [R.ci] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws, runnerSources: [R.ci, R.run2] })).ok()).toBe(true);
 
   const cm = fakeMetricCollector({}, undefined, C.m);
   const cb = fakeMetricCollector({}, undefined, C.broken);
@@ -245,12 +247,14 @@ test('scene: every chip state in one workspace', async ({ page }) => {
   ci.set('rel-5', { state: 'failed', label: 'Integration tests', startedAt: at(60), finishedAt: at(50), error: 'tests failed: exit code 1' });
   ci.set('rel-6', { state: 'stopped', label: 'Load test', startedAt: at(120), finishedAt: at(100) });
   await watchRunners(page, ws, R.ci, ['rel-1', 'rel-2', 'rel-3', 'rel-4', 'rel-5', 'rel-6']);
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(6);
+  run2.set('aux-1', { state: 'running', label: 'Second runner job', startedAt: at(10), progress: { done: 1, total: 2 } });
+  await watchRunners(page, ws, R.run2, ['aux-1']); // a second occupied runner: the filter button exists
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(7);
   // the jobs head folds its summary at three chips: crit, warn, ok show, the neutral tail folds into "+1"
   const J = jobsBlock(page);
   await expect(J.locator('.pn-sum .chip.crit')).toHaveText('1 failed');
   await expect(J.locator('.pn-sum .chip.warn')).toHaveText('1 waiting');
-  await expect(J.locator('.pn-sum .chip.ok')).toHaveText('2 running');
+  await expect(J.locator('.pn-sum .chip.ok')).toHaveText('3 running');
   await expect(J.locator('.pn-sum .chip.more')).toHaveText('+1');
   await expect(J.locator('.jr.st-failed .jx .chip')).toHaveText('Failed');
   // the failed collector: no block, one crit chip on the head
@@ -318,7 +322,7 @@ test.describe('chip close-ups', () => {
     expect(await failed.locator('.err').evaluate((e) => getComputedStyle(e).whiteSpace)).toBe('nowrap');
     expect(await failed.locator('.err').evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis');
     const hs = await J.locator('li.jr').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
-    expect(hs, 'six rows in the shot list').toHaveLength(6);
+    expect(hs, 'seven rows in the shot list').toHaveLength(7);
     expect(Math.max(...hs), 'every row stays the single-row tier').toBeLessThan(34);
     expect(Math.max(...hs) - Math.min(...hs), 'the error and the failed chip add no line').toBeLessThanOrEqual(3);
     // the shot must read as a list: give the jobs zone the whole dock height (fold the metrics and

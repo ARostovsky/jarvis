@@ -319,7 +319,7 @@ test.describe('the gallery', () => {
     await audit(page, 'rows-jobs-1', 'section.pn[data-panel="jobs"]', JOBS_AUDIT);
     // the row hover: every row list takes the one --cyan-a08 wash, perceivable over the panel's own fill
     const hoverRow = jobRow(page, R.ci, 'run-02');
-    await hoverRow.hover();
+    await hoverRow.locator('.lab').hover(); // a cell, not the row's center: a column edge strip (the resize hit area) can sit there
     const wash = await page.evaluate(() => {
       const d = document.createElement('div');
       d.style.backgroundColor = 'var(--cyan-a08)';

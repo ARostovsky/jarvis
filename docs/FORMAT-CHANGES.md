@@ -52,7 +52,6 @@ The next breaking change updates this file:
 
 These optional additions changed nothing about the version:
 
-- `ticketFrom`: an optional spec field, a literal prefix string of 1 to 60 chars with no `:` in it. A title that starts with the prefix carries as its ticket the text before the first `:`. A version 2 file without the field parses with the plain ticket rules (the id and link rules of the ticket column).
 - `pool_autoscale` grows the optional fields `on_shrink` and `on_grow`: whole numbers of 0 or more, default 1 each. A `shrink` tick lowers the pool by `on_shrink` per tick, not to `min` at once; a `grow` tick raises it by `on_grow`, not by 1. A version 2 file without the fields parses and scales with those defaults.
 - A `pool_autoscale` metrics entry accepts only `{ name, actionRow }`; the plain collector-name form is not accepted. A version 2 file with a plain entry fails parse at `pool_autoscale.metrics.N` with `Invalid input: expected object, received string`. Fix: replace the plain entry with its action-row object, `{ name: <collector>, actionRow: <row id or label>}`.
 

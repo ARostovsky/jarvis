@@ -7,7 +7,7 @@ import { formats } from '../formats.ts';
 import { type ScriptHandle, type ScriptRun } from './pipeline-script.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, maxItems, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, maxItems, type Item, type ItemState, type MetricVerdict, type PanelRow, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { logLine } from '../server/perf.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
@@ -54,7 +54,7 @@ export type PipelineDeps = {
   checkSource?(source: string): void; // throws a one-line reason when the status source cannot be used here (not approved, not enabled, changed, off)
   canCancel?(source: string): boolean; // the status source has a cancel command (cancel_runner works with it)
   watching?(source: string, ref: string): boolean; // a row for the external id exists (a restart or the row cap can lose it)
-  watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row); throws when the status source or the id is refused
+  watch?(source: string, ref: string, label: string, parent: string): void; // starts watching an external id, without waiting for a poll, as a row under `parent` (the key of its item row) in the pipeline's own poller, never the jobs panel; throws when the status source or the id is refused
   // Checks (the spec's `checks`), optional like the watch deps: without them a spec with checks cannot start.
   checks?: {
     check(source: string, o: { id?: string; everyS?: number; ids: number }): void; // throws a one-line reason: the status source cannot be used here, the id or interval is refused, or `ids` ids at once exceed its maxIds
@@ -62,6 +62,9 @@ export type PipelineDeps = {
     drop(parent: string, check?: string): void; // removes the check rows of an item
     poll(source: string): void; // polls the source now (fire and forget)
   };
+  // The live rows of the pipeline's own polls (watch refs and check ids), read-only: the pipeline panel payload joins them in (they are in no jobs payload). Optional: without it the panel shows no run or check values (a test wiring).
+  runRow?(source: string, id: string): PanelRow | undefined; // the watched run of an item at a watch step
+  checkRow?(source: string, id: string, parent: string, name: string): PanelRow | undefined; // the check row of one item and check
   // Script steps, optional like the watch deps (a workspace always has both; a test can inject a fake). exec runs one argv command, never a shell; scriptDir is the working folder of one command, made for it.
   exec?(argv: string[], o: { cwd: string; timeoutMs: number }): ScriptHandle;
   scriptDir?(pid: string, branch: string, workdir: 'item' | 'none'): Promise<string>;
@@ -995,8 +998,8 @@ export function createPipelines(d: PipelineDeps) {
 
     seedLines: () => [...states.values()].map(seedLine).filter(Boolean),
 
-    // One panel per pipeline (see panelViews).
-    views: (interrupted?: (agentId: string) => boolean) => panelViews(states.values(), interrupted),
+    // One panel per pipeline (see panelViews). The live row lookup joins the pipeline's own polled rows into the payload.
+    views: (interrupted?: (agentId: string) => boolean) => panelViews(states.values(), interrupted, d.runRow && d.checkRow ? { run: d.runRow, check: d.checkRow } : undefined),
 
     status(pid?: string): string {
       const line = (st: PipelineState) => renderStatus(st) + drift(st) + autoNote(st);

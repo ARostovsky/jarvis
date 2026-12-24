@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobRows, panelsOf, jobsBlock, jobRow, watchRunners, jobsWorkspace, onlyRunnerSources, archivePolling, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, uniq, tmp, post, say, events, callTool, fakeRunnerSource, jobRows, panelsOf, jobsBlock, jobRow, watchRunners, jobsWorkspace, onlyRunnerSources, archivePolling, DATA, type Page } from '../helpers.ts';
 import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 
 const block = jobsBlock, row = jobRow, watch = watchRunners, setup = jobsWorkspace;
@@ -14,6 +14,9 @@ const act = (page: Page, ws: string, action: string, args: object = {}) => post(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test.afterEach(({ page }) => archivePolling(page));
+// The workspaces of the Check now specs below: archived even when the test fails midway, so their 30 s polls never linger on the shared server.
+const spun: string[] = [];
+test.afterEach(async ({ page }) => { for (const ws of spun.splice(0)) await post(page, '/api/workspaces/archive', { ws }); });
 
 test('prompt gating: no offer text and no propose_runner_source without notes; both with notes; never-poll rules in both', async ({ page }) => {
   const bare = await createWs(page, uniq('bare'));
@@ -199,7 +202,11 @@ test('a failing runner source: a stale chip on its filter item, the error in the
   await expect(row(page, p.name, 'ok-1')).toHaveClass(/st-running/);
   await watch(page, p.ws, p.name, ['fail-1']);
   await expect(block(page)).toHaveClass(/\bstale\b/);
-  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources()); // the shared server holds other tests' sources
+  const b = fakeRunnerSource(); // a second runner with a row: the filter button needs two occupied runners
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Healthy' });
+  await watch(page, p.ws, b.name, ['b1']);
+  await onlyRunnerSources(page, () => [p.name, b.name]); await page.evaluate(() => (window as any).loadRunnerSources()); // the shared server holds other tests' sources
   await expect(block(page).locator('.pn-note, .jb')).toHaveCount(0); // All runners: the state lives in the filter item
   await block(page).locator('button.jf').click();
   const item = page.locator('.jf-pop .jf-it', { hasText: p.name });
@@ -221,7 +228,11 @@ test('unknown fields are ignored; a schema 2 runner source shows its error in th
   expect(Object.keys((await jobRows(page, p.ws))[0]).sort()).not.toContain('flavour');
   await watch(page, p.ws, p.name, ['v2-1']);
   await expect(block(page)).toHaveClass(/\bstale\b/);
-  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources());
+  const b = fakeRunnerSource(); // a second runner with a row: the filter button needs two occupied runners
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Healthy' });
+  await watch(page, p.ws, b.name, ['b1']);
+  await onlyRunnerSources(page, () => [p.name, b.name]); await page.evaluate(() => (window as any).loadRunnerSources());
   await block(page).locator('button.jf').click();
   await page.locator('.jf-pop .jf-it', { hasText: p.name }).click();
   await expect(block(page).locator('.jb')).toContainText('schema 2');
@@ -280,7 +291,11 @@ test('editing an installed runner source file asks for approval again and stops 
   await expect(row(page, p.name, 'c1')).toHaveClass(/st-running/);
   appendFileSync(join(p.dir, 'fake.ts'), '\n// edited\n');
   p.set('c1', { state: 'failed', error: 'late' });
-  await onlyRunnerSources(page, () => [p.name]); await page.evaluate(() => (window as any).loadRunnerSources());
+  const b = fakeRunnerSource(); // a second runner with a row, watched after c1 so jobRows()[0] stays c1: the filter button needs two occupied runners
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Healthy' });
+  await watch(page, p.ws, b.name, ['b1']);
+  await onlyRunnerSources(page, () => [p.name, b.name]); await page.evaluate(() => (window as any).loadRunnerSources());
   await block(page).locator('button.jf').click();
   await page.locator('.jf-pop .jf-it', { hasText: p.name }).click();
   await expect(block(page).locator('.jb')).toContainText('files changed, approve again'); // the banner of the selected runner names the reason
@@ -294,6 +309,66 @@ test('editing an installed runner source file asks for approval again and stops 
   await act(page, p.ws, 'refresh');
   await expect(row(page, p.name, 'c1')).toHaveClass(/st-failed/);
   await expect(block(page).locator('.jb')).toContainText('1 job failed'); // the stale banner is gone, the selected runner's failed job counts
+});
+
+// Check now must not ride the round: the action acks at once, so the spinner clears in a blink however slow
+// the runner source is. Both cases below use a source whose call lingers 3 s past its answer (a round ends at
+// the process exit): a refresh that awaited its round held the spinner that whole time, and on the empty panel
+// the old rerender race (the round's own panel event replaced the record the spinner's rerender cleared) could
+// wedge the busy button until a minute boundary repainted it. The forced round still runs behind the ack, and
+// the pollS of 30 s proves it: its change lands in seconds, never on the poll timer.
+const slowSource = async (page: Page) => {
+  const p = fakeRunnerSource({ pollS: 30, timeoutS: 10 });
+  appendFileSync(join(p.dir, 'fake.ts'), '\nawait new Promise((r) => setTimeout(r, 3000));\n');
+  await p.approve(page);
+  return p;
+};
+const spunWs = async (page: Page) => {
+  const name = uniq('spn');
+  const ws = await createWs(page, name);
+  spun.push(ws);
+  await open(page, name);
+  return { ws, name };
+};
+
+test('Check now on an empty Jobs panel: the spinner clears at once while the forced round polls the invisible rows', async ({ page }) => {
+  test.setTimeout(90_000);
+  const p = await slowSource(page);
+  const { ws, name } = await spunWs(page);
+  // A pre-assembly payload, the live shape of the bug: the panel holds only pipeline watch rows. They restore
+  // into the poller (load keeps non-check rows), render nothing (every row is a hidden parent) and are still polled.
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
+  const hidden = [1, 2].map((n) => ({ id: `w${n}`, source: p.name, state: 'queued', parent: `@pipelines:spn/${n}:go`, label: `hidden ${n}` }));
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), JSON.stringify({ type: 'panel', at: Date.now(), panelId: 'jobs', kind: 'jobs', title: 'Jobs', data: { rows: hidden } }) + '\n');
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
+  await open(page, name);
+  await expect(block(page)).toBeVisible({ timeout: 15_000 });
+  await expect(block(page).locator('li.jr')).toHaveCount(0); // empty: both restored rows are hidden pipeline watches
+  await expect.poll(async () => (await jobRows(page, ws)).map((r: any) => r.state), { timeout: 15_000 }).toEqual(['running', 'running']); // the start round read the files
+  await block(page).locator('.pn-tog').click(); // the empty panel folds: open it, so the head shows Check now
+  const btn = block(page).getByRole('button', { name: 'Check now' });
+  await expect(btn).toBeVisible();
+  p.set('w1', { state: 'done' });
+  await btn.click();
+  await expect(btn).toBeEnabled({ timeout: 1500 }); // the reply never rides the 3 s round, and no rerender race wedges it
+  await expect.poll(async () => (await jobRows(page, ws)).map((r: any) => r.state), { timeout: 10_000 }).toEqual(['done', 'running']); // the forced round ran behind the ack
+});
+
+test('Check now with rows: an unchanged round and a round that lands a change both clear the spinner at once', async ({ page }) => {
+  test.setTimeout(90_000);
+  const p = await slowSource(page);
+  const { ws } = await spunWs(page);
+  p.set('v1', { state: 'running', label: 'Run one' });
+  await watch(page, ws, p.name, ['v1']); // the watch call itself rides its own 3 s round
+  await expect(row(page, p.name, 'v1')).toBeVisible();
+  const btn = block(page).getByRole('button', { name: 'Check now' });
+  await btn.click(); // nothing changed: the forced round re-reads the same state
+  await expect(btn).toBeEnabled({ timeout: 1500 }); // the reply never rides the round, changed rows or not
+  await expect.poll(async () => !((await panelsOf(page, ws)).find((x: any) => x.panelId === 'jobs')?.status?.detail ?? []).some((d: any) => d.busy), { timeout: 15_000 }).toBe(true); // the round behind the ack ended
+  p.set('v1', { state: 'failed', error: 'late' });
+  await btn.click();
+  await expect(btn).toBeEnabled({ timeout: 1500 });
+  await expect(row(page, p.name, 'v1')).toHaveClass(/st-failed/, { timeout: 10_000 }); // the forced round ran now, not on the 30 s poll
 });
 
 test('× and Clear done remove rows, and a reload keeps what is left', async ({ page }) => {
@@ -356,6 +431,8 @@ test('absent fields are not in the DOM at all', async ({ page }) => {
   for (const sel of ['.cost', '.asof', '.bar', '.cnt', '.step', 'a', '.err', 'button']) await expect(row(page, p.name, 'bare-1').locator(sel)).toHaveCount(0);
   await expect(row(page, p.name, 'bare-1').locator('.l2 > *')).toHaveCount(1); // the runner column only: the id is on the first line
   await expect(row(page, p.name, 'bare-1').locator('.runner-source')).toHaveText(p.name);
+  const ink = await row(page, p.name, 'bare-1').evaluate((li) => [li.querySelector('.runner-source')!, li.querySelector('.lab')!].map((e) => { const s = getComputedStyle(e); return `${s.color}/${s.opacity}`; }));
+  expect(ink[0]).toEqual(ink[1]); // the runner cell sits on the title's ink tier, never muted
 });
 
 test('the progress bar is vertically centered with the row text', async ({ page }) => {

@@ -33,6 +33,7 @@ const moves = (log: any[], item: string) => log.filter((e) => e.type === 'pipeli
 // Messages the server sent the arbiter (a `[runners]` message with its `[pipeline ..]` line, restart notes).
 const system = (log: any[]) => log.filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'system').map((e) => e.text as string);
 // The `[pipeline ..]` line about a ref (several lines can share one message) that suggests a verdict.
+const statusRows = (call: ReturnType<typeof caller>) => async () => (JSON.parse(await call('runners_status', {})).rows) as any[];
 const lineOf = (log: any[], ref: string) => system(log).flatMap((t) => t.split('\n')).filter((l) => l.includes(`external status of ${JSON.stringify(ref)} is`) && l.includes('Suggested verdict'));
 
 // Plays the arbiter until the pipeline reaches its goal: one turn per round for all items that can move. An agent step is advanced with verified; a watch step only after its line arrived, with the verdict and the ref that line names.
@@ -81,8 +82,9 @@ test('the unmodified benchmark-loop.yaml starts and runs to its goal of 50 with 
   expect(lineOf(log, 'R-bench-2-1')[0]).toContain('pipeline_advance(pipeline: "bench", item: "bench-2", verdict: "failed", ref: "R-bench-2-1")');
   expect(lineOf(log, 'R-bench-1-1')[0]).toContain('pipeline_advance(pipeline: "bench", item: "bench-1", verdict: "verified", ref: "R-bench-1-1")');
   expect(events(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'reporter' && e.agent.task.includes('R-bench-1-1'))).toHaveLength(1); // {{ref}} reached the next step's prompt
-  // the watched ids are rows of the jobs panel, all final
-  const rows = (await jobRows(page, ws)).filter((r) => r.source === 'bench');
+  // the watched ids are the pipeline's own rows: none in the jobs panel, all final in runners_status
+  expect(await jobRows(page, ws)).toEqual([]);
+  const rows = (await statusRows(call)()).filter((r) => r.source === 'bench');
   expect(rows).toHaveLength(51);
   expect(rows.filter((r) => r.state === 'failed').map((r) => r.id)).toEqual(['R-bench-2-1']);
 });
@@ -132,8 +134,9 @@ steps:
   expect(await advance('x1', { verdict: 'verified', agent: agent('x1'), ref: 'a1' })).toMatch(/^ok: x1 go -> wait\n/);
   expect(await advance('x2', { verdict: 'verified', agent: agent('x2'), ref: 'a2' })).toMatch(/^ok: x2 go -> wait\n/);
   expect(await advance('x3', { verdict: 'verified', agent: agent('x3'), ref: 'a1' })).toMatch(/ref "a1" belongs to item x1 of pipeline ext/); // one id, one item
-  // the ids are rows of the jobs panel, labelled with the item
-  await expect.poll(async () => (await jobRows(page, ws)).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}:${r.label}`).sort()).toEqual(['a1:running:one', 'a2:running:two']);
+  // the ids are the pipeline's own rows, labelled with the item: they ride the pipeline panel payload, and the jobs panel holds none of them
+  await expect.poll(async () => (await panelsOf(page, ws)).filter((p) => p.panelId === 'pipeline:ext').flatMap((p) => p.data.items.filter((i: any) => i.run).map((i: any) => `${i.run.ref}:${i.run.row?.state}:${i.run.row?.watchLabel}`)).sort()).toEqual(['a1:running:one', 'a2:running:two']);
+  expect((await jobRows(page, ws)).filter((r) => r.source === src.name)).toEqual([]);
   // a wrong or a missing ref, from a status of another id, moves nothing
   expect(await advance('x1', { verdict: 'verified', ref: 'a2' })).toMatch(/ref "a2" is not bound to item x1 \(bound: "a1"\)/);
   expect(await advance('x1', { verdict: 'verified' })).toMatch(/ref is required: item x1 waits on external id "a1" \(step wait\)/);
@@ -254,7 +257,8 @@ steps:
   await sleep(2500); // however many more polls pass
   expect(system(events(ws))).toEqual([]); // never a wake
   expect(events(ws).some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'q1' && e.step === 'wait' && e.to === 'done' && e.agent === undefined)).toBe(true);
-  expect((await jobRows(page, ws)).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}`)).toEqual(['Q-1:done']); // the jobs row keeps showing
+  expect((await statusRows(call)()).filter((r) => r.source === src.name).map((r) => `${r.id}:${r.state}`)).toEqual(['Q-1:done']); // the pipeline's own row keeps showing
+  expect(await jobRows(page, ws)).toEqual([]); // and the jobs panel holds none of it
   expect(await call('pipeline_status', { pid: 'quiet' })).toMatch(/^quiet \[done\]: done 1 of all/);
 });
 
@@ -306,6 +310,47 @@ steps:
   expect(system(events(ws))[1]).toContain('A-2');
   expect(system(events(ws))[1]).toContain('failed');
   expect(system(events(ws))[1]).not.toContain('[pipeline');
+});
+
+test('a waiting watch step puts no row in the jobs panel: the jobs refresh polls nothing of the pipeline and advances nothing, the item moves on the pipeline own poll only', async ({ page }) => {
+  const { ws, ...src } = await jobsWorkspace(page);
+  const spec = `pipeline: own
+version: 2
+source: {kind: list, items: [{id: o1, title: one}]}
+goal: {done: all}
+pool: 1
+start: go
+steps:
+  go:
+    agent: {name: starter, role: coder}
+    workdir: none
+    prompt: say started
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ${src.name}
+    arbiter: false
+    on: {verified: done}
+`;
+  const call = caller((...l) => say(page, ws, ...l), () => events(ws));
+  src.set('W-1', { state: 'running' });
+  await watchRunners(page, ws, src.name, ['mine']); // a row of the arbiter own, so the Jobs panel and its refresh button exist
+  expect(await call('pipeline_start', { spec: specFile('own', spec) })).toContain('started own');
+  expect(await call('pipeline_advance', { pipeline: 'own', item: 'o1', verdict: 'verified', ref: 'W-1', agent: inflight(events(ws), 'go').get('o1')!.agent })).toMatch(/^ok: o1 go -> wait\n/);
+  await sleep(1500); // the pipeline own poller has seen W-1 running; nothing advanced
+  expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['mine']); // the jobs payload holds no pipeline-owned row
+  expect(moves(events(ws), 'o1')).toEqual(['wait']);
+  // the jobs refresh forces a round of every row the panel holds: the one user row, nothing of the pipeline, and the item does not move
+  expect((await post(page, '/api/panels/action', { ws, panelId: 'jobs', action: 'refresh' })).ok()).toBe(true);
+  await sleep(1200); // a poll round of the pipeline runs in this window too: still nothing
+  expect(moves(events(ws), 'o1')).toEqual(['wait']);
+  expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['mine']);
+  // the item moves only on the pipeline own poll, when the status turns final
+  src.set('W-1', { state: 'done' });
+  await expect.poll(() => moves(events(ws), 'o1')).toEqual(['wait', 'done']);
+  expect(events(ws).some((e) => e.type === 'pipeline_advanced' && e.source === 'auto' && e.item === 'o1')).toBe(true);
+  expect(system(events(ws)).filter((t) => t.startsWith('[runners]'))).toEqual([]); // arbiter: false: no wake ever, also not from the refresh
+  expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['mine']); // still nothing of the pipeline
 });
 
 test('an escalated item no longer owns its ref: a change of the ref still wakes the arbiter', async ({ page }) => {

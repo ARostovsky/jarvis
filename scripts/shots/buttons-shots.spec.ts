@@ -213,7 +213,7 @@ const panelWidth = async (page: Page, w: number) => {
 const WS_NAME = 'buttons-shots';
 const BASE = Date.now();
 const at = (minAgo: number) => new Date(BASE - minAgo * 60_000).toISOString();
-const R = { ci: 'buttons-ci', li: 'buttons-importer', ls: 'buttons-legacy' };
+const R = { ci: 'buttons-ci', li: 'buttons-importer', ls: 'buttons-legacy', run2: 'buttons-run2' };
 const C = { ch: 'buttons-health', fp: 'buttons-probe' };
 const scene: { runners: Record<string, ReturnType<typeof fakeRunnerSource>>; cols: Record<string, ReturnType<typeof fakeMetricCollector>>; ws: string; call: null | ReturnType<typeof caller> } = { runners: {}, cols: {}, ws: '', call: null };
 const GATEWAY = { id: 'buttons-gw', name: 'Buttons gateway', baseUrl: 'https://llm.example.com', apiKey: 'sk-shots-buttons-0123456789', harness: 'claude-code', models: [
@@ -273,10 +273,11 @@ test('scene: runners, collectors, squads, a connection, jobs and an escalated pi
   r.ci = fakeRunnerSource({ description: 'Runs of the CI: builds, tests and deploys' }, undefined, R.ci);
   r.li = fakeRunnerSource({ description: 'One-off import of the legacy tickets' }, undefined, R.li);
   r.ls = fakeRunnerSource({ description: 'Old nightly sync of the legacy database' }, undefined, R.ls);
-  for (const k of ['ci', 'ls'] as const) await r[k].approve(page);
+  r.run2 = fakeRunnerSource({ description: 'The second busy runner, for the filter' }, undefined, R.run2);
+  for (const k of ['ci', 'ls', 'run2'] as const) await r[k].approve(page);
   expect((await patch(page, '/api/runner-sources/settings', { name: R.ls, globalEnabled: false })).ok()).toBe(true);
   scene.ws = await createWs(page, WS_NAME);
-  expect((await patch(page, '/api/runner-sources/enabled', { ws: scene.ws, runnerSources: [R.ci] })).ok()).toBe(true);
+  expect((await patch(page, '/api/runner-sources/enabled', { ws: scene.ws, runnerSources: [R.ci, R.run2] })).ok()).toBe(true);
 
   const c = scene.cols;
   c.ch = fakeMetricCollector({}, undefined, C.ch);
@@ -291,6 +292,8 @@ test('scene: runners, collectors, squads, a connection, jobs and an escalated pi
   r.ci.set('build-88', { state: 'failed', label: 'Nightly backend build', step: 'test', error: 'tests failed: exit code 2', startedAt: at(180), finishedAt: at(120), progress: { done: 5, total: 7 } });
   r.ci.set('lint-12', { state: 'running', label: 'Lint and format check', step: 'lint', startedAt: at(44), progress: { done: 1, total: 4 } });
   await watchRunners(page, scene.ws, R.ci, ['build-88', 'lint-12']);
+  r.run2.set('aux-1', { state: 'running', label: 'Second runner job', startedAt: at(30), progress: { done: 1, total: 2 } });
+  await watchRunners(page, scene.ws, R.run2, ['aux-1']); // a second occupied runner: the filter button exists
 
   scene.call = caller(page, scene.ws);
   expect(await scene.call('pipeline_start', { spec: specFile('buttons-tickets', TICKETS) })).toContain('started buttons-tickets');

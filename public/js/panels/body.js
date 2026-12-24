@@ -195,7 +195,7 @@ function updateBlock(p, ui) {
   p.el.classList.toggle('stale', !!kind.stale?.(data, status));
   p.body.setAttribute('aria-label', title);
   const act = (action, args) => post('/api/panels/action', { panelId, action, ...args });
-  const ctx = { panelId, colsId: cid, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => { p.sig = ''; renderPanels(); } };
+  const ctx = { panelId, colsId: cid, ui, collapsed, setUi: (patch) => setPanelUi(panelId, patch), rerender: () => rerenderOf(panelId) };
   const parts = kind.summary(data, status) ?? [], sumText = parts.map((x) => (x.n ? `${x.n} ${x.word}` : x.word)).join(', ');
   const meta = kind.meta?.(data, status), tog = h('button', 'pn-tog', h('i', 'chev'), h('span', 'pn-title', title), sumChips(parts, kind), !collapsed && meta && h('span', 'pn-meta', meta));
   tog.type = 'button'; tog.dataset.fk = 'tog'; tog.title = kind.tip?.(data, sumText) ?? sumText;
@@ -223,6 +223,10 @@ function updateBlock(p, ui) {
   p.body.parentNode.place?.();
 }
 // Shown only with the arbiter selected and at least one panel not hidden by hand.
+// A panel event replaces a record mid-flight (a button's ctx may hold the old one), so a rerender looks the
+// CURRENT record up by id: clearing a detached record's sig changes nothing and the matching sig of the live
+// one makes updateBlock skip, leaving a stale button on screen (a Check now that never came back).
+function rerenderOf(panelId) { const q = panelMap.get(panelId); if (q) q.sig = ''; renderPanels(); }
 export function renderPanels() {
   const box = $('panels'), all = loadJson(panelUiKey());
   const vis = selected === ARBITER ? [...panelMap.values()].filter((p) => !panelHidden(p.panel.panelId, all)) : [];

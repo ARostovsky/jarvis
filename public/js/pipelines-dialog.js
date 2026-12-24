@@ -5,7 +5,7 @@ import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
 import { busy, poolPendingOf, poolStepper } from './panels/pipeline.js';
-import { pnBtn, tickDur, tickDurAll, watchedRun } from './panels/jobrows.js';
+import { pnBtn, tickDur, tickDurAll } from './panels/jobrows.js';
 import { fmtNum } from './panels/metrics-model.js';
 
 // The Pipelines dialog: a master-detail like Runners. The list holds the running pipelines and the
@@ -577,9 +577,10 @@ function tableRow(item, { state = '', step = '', time = null, title = '-', err =
   return row;
 }
 
-// The watched run of a running item, from the jobs panel's rows; shared by the row builder and the
-// row's change signature, so the two can never disagree.
-const runOf = (i) => (i.state === 'running' && !i.cut && i.run ? watchedRun(i.run.source, i.run.ref) : null);
+// The watched run of a running item, from the row the pipeline panel payload carries (the pipeline
+// polls its watched ids itself); shared by the row builder and the row's change signature, so the
+// two can never disagree.
+const runOf = (i) => (i.state === 'running' && !i.cut && i.run ? i.run.row ?? null : null);
 
 // The row of one item of the pipeline: the step column carries the waiting words, a retry appends
 // its attempt, the time column counts from the watched run's start.

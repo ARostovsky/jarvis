@@ -201,9 +201,11 @@ test('popovers-columns-6, popovers-jobs-filter-7: the columns picker and the run
   a.set('a1', { state: 'running', label: 'Job one' });
   a.set('a2', { state: 'running', label: 'Job two' });
   await watchRunners(page, a.ws, a.name, ['a1', 'a2']);
+  b.set('b1', { state: 'running', label: 'Job three' });
+  await watchRunners(page, a.ws, b.name, ['b1']); // a second occupied runner: the filter button exists
   await onlyRunnerSources(page, () => [a.name, b.name]);
   await page.evaluate(() => (window as unknown as { loadRunnerSources: () => void }).loadRunnerSources());
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2, { timeout: 15_000 });
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(3, { timeout: 15_000 });
   // the wide layout: the header row with the columns button and the resize handles lives above the
   // 640px container breakpoint, so widen the dock first (the panels-extra pattern)
   await panelWidth(page, 1000);

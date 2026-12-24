@@ -300,6 +300,22 @@ test('watch refuses unapproved, disabled and invalid ids; clear and unwatch', as
   await assert.rejects(async () => h.handlers.get('jobs')!('nope', {}), { status: 400 });
 });
 
+// The refresh action (the Check now click) answers without waiting for the forced round: the client's
+// spinner rides the reply, and a slow round must not hold it, also not when the panel shows nothing.
+// The round still starts at once behind the ack and lands its changes.
+test('the refresh action acks before the round ends, and the round behind the ack still lands its change', async () => {
+  const f = fixture({ pollS: 60 }), j = f.make();
+  f.ctl({ sleeps: { a: 500 }, rows: { a: { state: 'running' } } });
+  await j.watch('fake', ['a']);
+  f.ctl({ sleeps: { a: 500 }, rows: { a: { state: 'done' } } });
+  const t0 = Date.now();
+  assert.deepEqual(await f.handlers.get('jobs')!('refresh', {}), { rows: 1 });
+  const took = Date.now() - t0;
+  assert.ok(took < 400, `the ack came in ${took}ms, before the 500ms round ends`);
+  await until(() => f.rows()[0]?.state === 'done');
+  assert.ok(f.calls().filter((c) => c.argv.includes('a')).length >= 2, 'the forced round ran');
+});
+
 test('the effective poll period: the row override, then the runner source override, then the manifest; a change of the override recomputes the due times live', async () => {
   let t = 1_000_000;
   const f = fixture({ pollS: 0.2 }, { now: () => t });

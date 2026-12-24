@@ -1,4 +1,4 @@
-import { runnerSrcList, panelMap, replaying, rowSeen, WS } from '../state.js';
+import { runnerSrcList, replaying, rowSeen, WS } from '../state.js';
 import { metricsUi, setPanelOn } from './metrics-ui.js';
 import { METRICS_PANEL } from './metrics-model.js';
 import { chip, chipLabel } from '../dlgkit.js';
@@ -33,9 +33,6 @@ export const pnBtn = (label, fn, aria = label) => { const b = h('button', 'pn-bt
 
 export const JOB_END = new Set(['done', 'failed', 'stopped']), JOB_STATES = new Set(['queued', 'running', 'waiting', 'done', 'failed', 'stopped', 'unknown']);
 export const jobRows = (data) => (Array.isArray(data?.rows) ? data.rows : []).filter((r) => !r?.parent); // a run watched for a pipeline item shows in that pipeline's panel
-export const watchedRun = (source, ref) => { const j = [...panelMap.values()].find((p) => p.panel.kind === 'jobs'); return (Array.isArray(j?.panel.data?.rows) ? j.panel.data.rows : []).find((r) => r?.parent && r.source === source && r.id === ref); };
-const jobsRows = () => { const j = [...panelMap.values()].find((p) => p.panel.kind === 'jobs'); return Array.isArray(j?.panel.data?.rows) ? j.panel.data.rows : []; };
-export const checkRow = (parent, name) => jobsRows().find((r) => r?.parent === parent && r.check === name); // the row of a pipeline check: one per item and check
 export const jobKey = (r) => `${r.source}:${r.id}`;
 export const runnerSrcLabel = (n) => runnerSrcList.find((p) => p.name === n)?.label || n; // the manifest's display label when it has one, else the id
 // Runner sources that cannot be trusted right now: a failed poll, or files changed since approval. Rows of those are dimmed and sort as "needs attention".

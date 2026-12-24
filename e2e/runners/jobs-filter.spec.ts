@@ -71,6 +71,38 @@ test('choosing a runner filters the list, the choice survives a reload, a stored
   expect((await page.evaluate((ws) => JSON.parse(localStorage.getItem(`jarvis.panels.${ws}`) ?? '{}').jobs, a.ws)).runner).toBeUndefined();
 });
 
+// The button exists only when it can choose: two or more runners with rows. No rows at all, or rows
+// of one runner only, means the default view already shows everything, so no button; the list then
+// offers All runners plus exactly the runners that have rows, never an idle approved one.
+test('the filter button shows only for two or more occupied runners, the list carries no idle runner', async ({ page }) => {
+  const a = await jobsWorkspace(page);
+  const b = fakeRunnerSource();
+  const idle = fakeRunnerSource(); // approved, but never given a row
+  await b.approve(page);
+  await idle.approve(page);
+  await scoped(page, [a.name, b.name, idle.name]);
+  await expect(jf(page)).toHaveCount(0); // no rows anywhere: no button, approved sources or not
+  a.set('solo-1', { state: 'running', label: 'Solo' });
+  await watchRunners(page, a.ws, a.name, ['solo-1']);
+  await expect(block(page).locator('li.jr')).toHaveCount(1);
+  await expect(jf(page)).toHaveCount(0); // one runner with jobs: still nothing to choose
+  b.set('pair-1', { state: 'running', label: 'Pair' });
+  await watchRunners(page, a.ws, b.name, ['pair-1']);
+  await expect(jf(page)).toBeVisible();
+  await expect(jf(page)).toHaveText(/^Runner: All runners, 2 jobs$/); // the button counts every row of every state
+  await block(page).locator('.pn-tog').click();
+  await expect(block(page)).toHaveClass(/collapsed/);
+  await expect(jf(page)).toBeVisible(); // on a folded head the filter stays reachable
+  await block(page).locator('.pn-tog').click();
+  await jf(page).click();
+  await expect(pop(page).locator('[role="option"]')).toHaveCount(3); // All runners plus the two occupied ones, the idle one never listed
+  await expect(option(page, a.name)).toBeVisible();
+  await expect(option(page, b.name)).toBeVisible();
+  await expect(pop(page).locator('.jf-it', { hasText: idle.name })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(pop(page)).toBeHidden();
+});
+
 test('a stale runner: a stale chip on its item, a banner when it is selected, none for All runners or a healthy runner', async ({ page }) => {
   const a = await jobsWorkspace(page);
   const b = fakeRunnerSource();
@@ -175,6 +207,10 @@ test('a tight head cuts the last-check meta with an ellipsis, never a mid-word h
   p.set('m-run', { state: 'running', label: 'Job one' });
   p.set('m-done', { state: 'done', finishedAt: new Date().toISOString() });
   await watchRunners(page, p.ws, p.name, ['m-fail', 'm-wait', 'm-run', 'm-done']);
+  const b = fakeRunnerSource(); // a second runner with a row: the tight head must carry the filter button too
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Second' });
+  await watchRunners(page, p.ws, b.name, ['b1']);
   const meta = block(page).locator('.pn-meta');
   await expect(meta).toHaveText(/^checked /); // the check ran, the head carries its time
   await page.evaluate(() => localStorage.setItem('jarvis.panel', JSON.stringify({ w: 620 })));
@@ -194,7 +230,7 @@ test('the refresh button shows only while the section is open', async ({ page })
   await block(page).locator('.pn-tog').click();
   await expect(block(page)).toHaveClass(/collapsed/);
   await expect(refresh).toHaveCount(0);
-  await expect(jf(page)).toBeVisible(); // the filter stays reachable on a folded head
+  await expect(jf(page)).toHaveCount(0); // one runner with jobs: no filter button, folded or not
   await block(page).locator('.pn-tog').click();
   await expect(refresh).toBeVisible();
 });

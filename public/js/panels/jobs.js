@@ -1,11 +1,12 @@
 import { colHead, colsFor } from './columns.js';
 import { hm, JOB_END, jobChangeTime, jobKey, jobOrder, jobRow, jobRows, runnerSrcLabel, jobStale, pnBtn, pdrag, setPdrag, tickDurAll } from './jobrows.js';
-import { hotRows, runnerSrcList, replaying, rowSeen, WS, wsRunnerSources } from '../state.js';
+import { hotRows, runnerSrcList, replaying, rowSeen, WS } from '../state.js';
 import { h } from '../util/dom.js';
 
 // The runner filter of the Jobs header: one popover for the whole page, opened by the section's
-// `button.jf`. Every render stores the current items; while it is open the popover follows its
-// button through redraws and rebuilds its list only when what it shows changed.
+// `button.jf`. The button exists only while two or more runners have rows: with none, or with one,
+// there is nothing to choose. Every render stores the current items; while it is open the popover
+// follows its button through redraws and rebuilds its list only when what it shows changed.
 const jf = { el: null, btn: null, panel: null, sig: '', ctx: null, items: null, sel: null };
 function jfEnsure() {
   if (jf.el) return;
@@ -69,17 +70,19 @@ function jfItem(name, rows, st, status) {
   if (Array.isArray(status?.detail) && status.detail.some((d) => d?.source === name && d.outdated)) chips.push(['outdated', 'n']);
   return { name, label: runnerSrcLabel(name), chips, sub: `${p?.mode ?? 'oneshot'}, ${mine.length} ${mine.length === 1 ? 'job' : 'jobs'}` };
 }
-// Runners offered by the filter: the ones enabled in this workspace plus any runner that still has rows here, alphabetical.
+// Runners offered by the filter: only the ones that still have rows here, alphabetical. An approved runner
+// without rows has nothing to filter away, so it is never listed; a runner the workspace allow-list dropped
+// but whose rows remain still is, so its rows stay reachable.
 function runnerNames(rows) {
-  const allow = wsRunnerSources.get(WS);
-  const enabled = runnerSrcList.filter((p) => (p.status === 'approved' || p.status === 'changed') && (!allow?.length || allow.includes(p.name))).map((p) => p.name);
-  return [...new Set([...enabled, ...rows.map((r) => r.source)])].sort();
+  return [...new Set(rows.map((r) => r.source))].sort();
 }
 const jobsOf = (rows, sel) => (sel ? rows.filter((r) => r.source === sel).length : rows.length);
 
 // The pending of a forced round, both Check now seats (the toolbar's ↻ and the stale banner's Refresh):
 // the button becomes the spinner alone, the same ↻ glyph turning (no words, the frame and the glyph
-// size untouched), disabled and aria-busy until the round's POST answers. The guard is the workspace,
+// size untouched), disabled and aria-busy until the action's POST answers. The server acks the click at
+// once and runs the forced round on its own, so the spinner is a short blink whatever the round costs;
+// the round's panel_status event lands when it ends. The guard is the workspace,
 // not the button: the head rebuilds on every render, and a click while a round runs is a silent no-op.
 // The label swap alone would shrink the word seat (the banner's Refresh) to a glyph square and jump
 // the layout, so the flight freezes the seat at the label's width.
@@ -92,7 +95,7 @@ function checkBtn(ctx, act, label) {
     checking.add(key);
     seatW.set(label, b.getBoundingClientRect().width); // the idle build's word width, before the rerender
     ctx.rerender();
-    act('refresh').finally(() => { checking.delete(key); seatW.delete(label); ctx.rerender(); }); // post() never rejects: it toasts on its own
+    act('refresh').finally(() => { checking.delete(key); seatW.delete(label); ctx.rerender(); }); // post() never rejects: it toasts on its own; the rerender looks the current record up (see body.js)
   }, 'Check now');
   if (busy) {
     b.replaceChildren(h('span', 'spinning', '↻'));
@@ -136,7 +139,7 @@ export const jobs = {
     jfBtn.onclick = () => (jf.panel === ctx.panelId ? jfClose(true) : ((jf.panel = ctx.panelId), (jf.btn = jfBtn), jfBuild(null), jfBtn.setAttribute('aria-expanded', 'true')));
     return [
       !ctx.collapsed && ctx.ui.order?.length && pnBtn('Reset order', () => { hotRows.clear(); ctx.setUi({ order: undefined }); ctx.rerender(); }),
-      jfBtn,
+      names.length > 1 && jfBtn, // two or more occupied runners: fewer means no choice to make
       !ctx.collapsed && checkBtn(ctx, act, '↻'),
       !ctx.collapsed && rows.some((r) => JOB_END.has(r.state) && !r.source.startsWith('@')) && pnBtn('Clear done', () => act('clear')),
     ].filter(Boolean);

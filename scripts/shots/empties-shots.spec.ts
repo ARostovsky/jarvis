@@ -375,23 +375,8 @@ test('empties-runners-jobs-15, empties-runners-logs-16, empties-runner-files-17,
   await shot(page, 'empties-runner-files-17', dlg);
   await page.keyboard.press('Escape');
   await expect(dlg).not.toBeVisible();
-  // the Jobs panel filtered to runner b: the wide layout first, the filter popover, the empty list
-  await expect.poll(async () => {
-    await page.evaluate((x) => document.documentElement.style.setProperty('--panel-w', `${x}px`), 1000);
-    await page.waitForTimeout(120);
-    return Math.abs((await page.locator('#panels').boundingBox())!.width - 1000);
-  }).toBeLessThan(5);
-  const jb = jobsBlock(page);
-  for (let i = 0; i < 5 && !(await page.locator('.jf-pop').isVisible()); i++) { await jb.locator('button.jf').click().catch(() => {}); await page.waitForTimeout(200); }
-  const pop = page.locator('.jf-pop');
-  await expect(pop).toBeVisible();
-  await pop.locator('.jf-it', { hasText: b.name }).click();
-  const filtered = jb.locator('.pn-empty');
-  await expect(filtered).toHaveText('No jobs from ' + b.name + ' yet.');
-  await collect('jobs panel filtered', 'panel', filtered);
-  await expect(filtered).toHaveCSS('color', await tok(page, '--muted'));
-  await inFrame(jb, filtered); // a running row keeps this panel open, but the line must sit in the crop
-  await shot(page, 'empties-jobs-filtered-18', jb);
+  // no filtered-empty shot any more: the filter button exists only with two or more occupied runners,
+  // and a selected runner always has rows, so "No jobs from X yet" is no longer a reachable surface
 });
 
 // The seeded pipeline scene: both items hold the pool, so the queue section of the Pipelines dialog
@@ -630,7 +615,7 @@ const SHOTS = [
   'empties-connections-6', 'empties-pipelines-7', 'empties-metrics-panel-8', 'empties-wssetup-9',
   'empties-metrics-disabled-10', 'empties-collector-noreport-11', 'empties-collector-search-12',
   'empties-collector-desc-13', 'empties-wssetup-search-14', 'empties-runners-jobs-15', 'empties-runners-logs-16',
-  'empties-runner-files-17', 'empties-jobs-filtered-18', 'empties-pipeline-queue-19', 'empties-jobs-20',
+  'empties-runner-files-17', 'empties-pipeline-queue-19', 'empties-jobs-20',
   'empties-pipeline-idle-21', 'empties-archived-search-22', 'empties-connection-models-23',
 ];
 test('the report: every shot exists', () => {

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
-import { test, expect, open, tmp, uniq } from '../helpers.ts';
+import { test, expect, open, tmp, uniq, fakeRunnerSource } from '../helpers.ts';
 import { writeCollectorConfig, writeRunnersConfig } from '../runners-config-file.ts';
 import { block, specFile, tool } from './panel-support.ts';
 
@@ -90,6 +90,12 @@ test('a runner source with an older manifest is marked in the dialog, keeps its 
   await page.keyboard.press('Escape');
   await call(ws, 'watch_runners', { source: src, ids: ['x1'] });
   await expect(page.locator('#panels section.pn[data-panel="jobs"] li.jr', { hasText: 'x1' })).toBeVisible();
+  const b = fakeRunnerSource({}, runnerSources); // a second runner with a row: the filter button needs two occupied runners
+  const binfo = async () => ((await (await fetch(`${URL}/api/runner-sources`)).json()).runnerSources as any[]).find((p) => p.name === b.name);
+  expect((await send('/api/runner-sources/approve', { name: b.name, hash: (await binfo()).hash })).ok).toBe(true);
+  b.set('b1', { state: 'running', label: 'Healthy' });
+  await call(ws, 'watch_runners', { source: b.name, ids: ['b1'] });
+  await expect(page.locator('#panels section.pn[data-panel="jobs"] li.jr')).toHaveCount(2);
   await page.locator('#panels section.pn[data-panel="jobs"] button.jf').click();
   await expect(page.locator('.jf-pop button.jf-it', { hasText: src }).locator('.chip', { hasText: 'outdated' })).toBeVisible();
   await page.keyboard.press('Escape');
