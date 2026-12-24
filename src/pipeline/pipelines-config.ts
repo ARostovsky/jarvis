@@ -7,7 +7,7 @@ import { logLine } from '../server/perf.ts';
 import { dataFolder } from '../runners/runners-config.ts';
 import { nodeAt, validateAgainst } from '../runners/runner-schema.ts';
 
-export type PipelineLimits = { maxPool: number; gitTimeoutMs: number };
+export type PipelineLimits = { maxPool: number; maxItems: number; gitTimeoutMs: number };
 export type PipelinesConfig = {
   enabled: boolean;
   limits: PipelineLimits;

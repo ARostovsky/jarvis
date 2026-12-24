@@ -23,7 +23,7 @@ test.describe.configure({ mode: 'serial' });
 
 // The live data, read-only: what the states are is decided by it, not by this file.
 const getJson = async (page: Page, path: string): Promise<any> => (await (await page.request.get(path)).json());
-type Coll = { name: string; description?: string; status: string; pollS?: number; runs?: string; globalEnabled?: boolean; envSet?: Record<string, string | null>; fail?: { at?: number; error?: string } | null };
+type Coll = { name: string; label?: string; description?: string; status: string; pollS?: number; runs?: string; globalEnabled?: boolean; envSet?: Record<string, string | null>; fail?: { at?: number; error?: string } | null };
 const list = (page: Page) => getJson(page, '/api/metric-collectors') as Promise<{ metricCollectors: Coll[]; proposals: { name: string }[] }>;
 const runsIn = (w: any, name: string) => !w?.metricCollectors?.length || w.metricCollectors.includes(name);
 
@@ -108,7 +108,9 @@ test('the global scope of the dialog', async ({ page }) => {
     const p = j.metricCollectors.find((c) => c.status === status && c.name !== auto);
     if (!p) continue;
     await row(page, p.name).click();
-    await expect(detail(page).locator('.coll-name')).toHaveText(p.name);
+    // the fixed head shows the display label; a label that replaces the name keeps the raw name in its tooltip
+    await expect(detail(page).locator('.coll-name')).toHaveText(p.label ?? p.name);
+    if (p.label && p.label !== p.name) await expect(detail(page).locator('.coll-name')).toHaveAttribute('title', p.name);
     await expect(detail(page).locator('.chip').first()).toHaveText(LABEL[status]);
     const d = detail(page);
     if (status === 'not-approved' || status === 'changed') {
@@ -120,10 +122,11 @@ test('the global scope of the dialog', async ({ page }) => {
     await expect(d.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toBeVisible(); // the exact-stamp approval row (the Commit row holds the hash)
     await shoot(page, `dialog-${status}`);
     if (status !== 'approved') continue;
-    // the code viewer on the real script file (a tab switch is a view change only, nothing is edited)
+    // the code viewer on the real script file (a tab switch is a view change only, nothing is edited).
+    // manifest.json has its own Manifests tab: the Code tab lists only the code files (the script)
     await d.getByRole('tab', { name: 'Code' }).click();
-    await expect(d.locator('.code .code-tab', { hasText: 'manifest.json' })).toBeVisible({ timeout: 15_000 });
-    const tab = d.locator('.code .code-tab').filter({ hasNotText: 'manifest.json' }).first();
+    const tab = d.locator('.code .code-tab').first();
+    await expect(tab).toBeVisible({ timeout: 15_000 });
     if (await tab.count()) {
       await tab.click();
       await expect(tab).toHaveAttribute('aria-selected', 'true');
@@ -141,10 +144,13 @@ test('the global scope of the dialog', async ({ page }) => {
     await expect(detail(page).getByRole('button', { name: 'Reject' })).toBeVisible();
     await shoot(page, 'dialog-proposal');
   }
-  // a collector saved as Runs Nowhere, and one saved as Everywhere, when the real data holds them
+  // a collector saved as Runs Nowhere, and one saved as Everywhere, when the real data holds them.
+  // The detail keeps the tab of the last view (the Code shot above): the Runs segment and the Run
+  // settings live in the Settings pane, so switch back before asserting them.
   const off = j.metricCollectors.find((c) => c.runs === 'nowhere');
   if (off) {
     await row(page, off.name).click();
+    await detail(page).getByRole('tab', { name: 'Settings' }).click();
     await expect(detail(page).locator('.runs-seg .runs-b[data-val="nowhere"]')).toHaveAttribute('aria-checked', 'true');
     await expect(detail(page).locator('.runs-hint')).toContainText('Nowhere: no workspace runs it');
     await shoot(page, 'dialog-runs-nowhere');
@@ -152,6 +158,7 @@ test('the global scope of the dialog', async ({ page }) => {
   const all = j.metricCollectors.find((c) => c.runs === 'everywhere');
   if (all) {
     await row(page, all.name).click();
+    await detail(page).getByRole('tab', { name: 'Settings' }).click();
     await expect(detail(page).locator('.runs-seg .runs-b[data-val="everywhere"]')).toHaveAttribute('aria-checked', 'true');
     await shoot(page, 'dialog-runs-everywhere');
   }
@@ -162,6 +169,7 @@ test('the global scope of the dialog', async ({ page }) => {
   if (envColl) {
     const key = Object.keys(envColl.envSet!)[0];
     await row(page, envColl.name).click();
+    await detail(page).getByRole('tab', { name: 'Settings' }).click();
     const d = detail(page);
     const envRow = d.locator('.se-row').filter({ hasText: key }).first();
     await expect(envRow.locator('.se-l')).toHaveText(key);

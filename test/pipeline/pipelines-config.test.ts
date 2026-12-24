@@ -14,7 +14,7 @@ const MODULE = resolve('src/pipeline/pipelines-config.ts');
 function start(file?: string) {
   const data = mkdtempSync(join(tmpdir(), 'jarvis-pipelines-config-test-'));
   if (file !== undefined) { mkdirSync(join(data, 'jarvis')); writeFileSync(join(data, 'jarvis', 'pipelines.json'), file); }
-  const code = `const { initPipelinesConfig } = await import(${JSON.stringify(MODULE)}); const c = initPipelinesConfig(); console.log('listening ' + JSON.stringify({ enabled: c.enabled, maxPool: c.limits.maxPool, gitTimeoutMs: c.limits.gitTimeoutMs, pool: c.defaults.pool, scriptTimeoutS: c.defaults.scriptTimeoutS }));`;
+  const code = `const { initPipelinesConfig } = await import(${JSON.stringify(MODULE)}); const c = initPipelinesConfig(); console.log('listening ' + JSON.stringify({ enabled: c.enabled, maxPool: c.limits.maxPool, maxItems: c.limits.maxItems, gitTimeoutMs: c.limits.gitTimeoutMs, pool: c.defaults.pool, scriptTimeoutS: c.defaults.scriptTimeoutS }));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: data } });
   return { data, status: r.status, out: r.stdout, err: r.stderr, lines: r.stderr.split('\n').filter(Boolean), file: join(data, 'jarvis', 'pipelines.json') };
 }
@@ -32,7 +32,7 @@ test('missing file: created from the example, logged, and the loader returns', (
 });
 
 for (const [what, cfg, text] of [
-  ['maxPool 0', { ...GOOD, limits: { maxPool: 0 } }, 'pipelines.json: limits.maxPool (largest pool) is 0. Allowed: a whole number from 1 to 500. Jarvis does not start.'],
+  ['maxPool 0', { ...GOOD, limits: { maxPool: 0 } }, 'pipelines.json: limits.maxPool (largest pool) is 0. Allowed: a whole number from 1 to 100000. Jarvis does not start.'],
   ['enabled "yes"', { ...GOOD, enabled: 'yes' }, 'pipelines.json: enabled (pipelines on) is "yes". Allowed: true or false. Jarvis does not start.'],
   ['missing limits', { version: 1, enabled: true }, 'pipelines.json: limits (limits) is missing. Allowed: an object with maxPool and optional bounds. Jarvis does not start.'],
   ['version 2', { ...GOOD, version: 2 }, 'pipelines.json: version (config version) is 2. Allowed: the number 1. Jarvis does not start.'],
@@ -70,7 +70,8 @@ test('unknown key: a warning that names it, the rest is used', () => {
 
 test('resolve: defaults come from the schema, the default pool is clamped into maxPool', () => {
   const c = resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4 } }, []);
-  assert.deepEqual([c.enabled, c.limits.maxPool, c.limits.gitTimeoutMs, c.defaults.pool], [true, 4, 120000, 1]);
+  assert.deepEqual([c.enabled, c.limits.maxPool, c.limits.maxItems, c.limits.gitTimeoutMs, c.defaults.pool], [true, 4, 500, 120000, 1]);
+  assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 4, maxItems: 540 } }, []).limits.maxItems, 540);
   assert.equal(resolvePipelinesConfig({ version: 1, enabled: true, limits: { maxPool: 2 }, defaults: { pool: 9 } }, []).defaults.pool, 2);
 });
 test('resolve: the script step timeout defaults to 600 and clamps into 1 to 86400', () => {
@@ -100,4 +101,32 @@ test('enabled: false gives the arbiter no pipeline tools, the same for the promp
     assert.equal(pipelinePrompt(), '');
   } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
   assert.deepEqual(pipelineToolNames(), PIPELINE_TOOLS);
+});
+
+test('maxPool boundary: 540 and 100000 load, 100001 is a must-have fault with the allowed range named', () => {
+  for (const maxPool of [540, 100000]) {
+    const r = start(json({ ...GOOD, limits: { maxPool } }));
+    assert.equal(r.status, 0, `maxPool ${maxPool}`);
+    assert.equal(r.lines.length, 0, `maxPool ${maxPool}`);
+    assert.equal(JSON.parse(r.out.replace('listening ', '')).maxPool, maxPool);
+  }
+  const over = start(json({ ...GOOD, limits: { maxPool: 100001 } }));
+  assert.equal(over.status, 1);
+  assert.ok(!over.out.includes('listening'));
+  assert.deepEqual(over.lines, ['pipelines.json: limits.maxPool (largest pool) is 100001. Allowed: a whole number from 1 to 100000. Jarvis does not start.']);
+});
+
+test('limits.maxItems: absent means the default 500, 540 and 100000 load, 100001 warns and the default is used', () => {
+  assert.equal(JSON.parse(start(json(GOOD)).out.replace('listening ', '')).maxItems, 500);
+  for (const maxItems of [540, 100000]) {
+    const r = start(json({ ...GOOD, limits: { maxPool: 50, maxItems } }));
+    assert.equal(r.status, 0, `maxItems ${maxItems}`);
+    assert.equal(r.lines.length, 0, `maxItems ${maxItems}`);
+    assert.equal(JSON.parse(r.out.replace('listening ', '')).maxItems, maxItems);
+  }
+  const over = start(json({ ...GOOD, limits: { maxPool: 50, maxItems: 100001 } }));
+  assert.equal(over.status, 0);
+  assert.equal(over.lines.length, 1);
+  assert.match(over.lines[0], /pipelines\.json: limits\.maxItems \(largest item list\) is 100001\. Allowed: a whole number from 1 to 100000\. Using the default 500\.$/);
+  assert.equal(JSON.parse(over.out.replace('listening ', '')).maxItems, 500);
 });

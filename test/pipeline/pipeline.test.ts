@@ -1974,3 +1974,15 @@ steps:
   const out = p.move({ item: 't-1', verdict: 'failed', exit: 4 });
   assert.ok(out.ok && out.to === 'skip', 'attempts used up: on_exhausted, not an endless loop');
 });
+
+test('the inline item cap is limits.maxItems of the config: default 500, a set value enforced', () => {
+  const items = (n: number) => Array.from({ length: n }, (_, i) => `{id: i${i}, title: T${i}}`).join(', ');
+  const head = (n: number) => `source: {kind: list, items: [${items(n)}]}\ngoal: {done: all}\npool: 1`;
+  assert.ok(parse(spec(head(500))));
+  assert.match(errs(spec(head(501))), /source\.items: at most 500 items \(limits\.maxItems of pipelines\.json\), got 501/);
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { maxItems: 540 } }), []));
+  try {
+    assert.ok(parse(spec(head(540))));
+    assert.match(errs(spec(head(541))), /source\.items: at most 540 items \(limits\.maxItems of pipelines\.json\), got 541/);
+  } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
+});

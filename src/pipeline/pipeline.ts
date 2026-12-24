@@ -7,7 +7,11 @@ import type { EffectiveAutoscale } from './pipeline-overrides.ts';
 
 // Largest pool a spec or the panel may set: limits.maxPool of pipelines.json (loaded once at server start; a test sets its own with setPipelinesConfig).
 export const maxPool = () => getPipelinesConfig().limits.maxPool;
-export const MAX_PREV_REFS = 10, MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_ITEMS = 500, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5, MAX_ESCALATE_RULES = 20;
+// Largest item list a list source may hold: limits.maxItems of the same config.
+export const maxItems = () => getPipelinesConfig().limits.maxItems;
+// The default of limits.maxItems, used when the config leaves it out; pipelines-config.schema.json carries the same number as its default.
+export const MAX_ITEMS = 500;
+export const MAX_PREV_REFS = 10, MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5, MAX_ESCALATE_RULES = 20;
 const TERMINALS = ['done', 'skip', 'escalate'] as const;
 const DEFAULT_MAX_ATTEMPTS = 2;
 
@@ -49,7 +53,7 @@ const stepSchema = z.strictObject({
   timeout_s: z.number().int().min(1).max(86_400).optional(), // a script step's own timeout; the default comes from defaults.scriptTimeoutS of the pipelines config
 });
 const sourceSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('list'), items: z.array(itemSchema).max(MAX_ITEMS).optional(), file: absPath.optional() }),
+  z.strictObject({ kind: z.literal('list'), items: z.array(itemSchema).optional(), file: absPath.optional() }),
   z.strictObject({ kind: z.literal('agent'), agent: agentSchema.optional(), prompt: z.string().min(1).max(MAX_PROMPT) }),
   z.strictObject({ kind: z.literal('counter'), title: z.string().min(1).max(200).optional() }),
 ]);
@@ -235,6 +239,7 @@ export function parse(text: string, file?: string): Spec {
   if (s.pool_autoscale && s.pool_autoscale.min > s.pool_autoscale.max) bad(['pool_autoscale', 'min'], `min ${s.pool_autoscale.min} is above max ${s.pool_autoscale.max}`);
   if (s.source.kind === 'counter' && s.goal.done === 'all') bad(['goal', 'done'], '"all" needs a source that ends; a counter source needs a number');
   if (s.source.kind === 'list' && !!s.source.items === !!s.source.file) bad(['source'], 'a list source needs exactly one of items or file');
+  if (s.source.kind === 'list' && s.source.items && s.source.items.length > maxItems()) bad(['source', 'items'], `at most ${maxItems()} items (limits.maxItems of pipelines.json), got ${s.source.items.length}`);
   if (s.source.kind === 'list' && s.source.items) {
     const seen = new Set<string>();
     for (const [i, it] of s.source.items.entries()) { if (seen.has(it.id)) bad(['source', 'items', i, 'id'], `duplicate id "${it.id}"`); seen.add(it.id); }

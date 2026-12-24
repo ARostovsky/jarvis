@@ -64,9 +64,9 @@
               "title": "fixed items",
               "type": "array",
               "minItems": 1,
-              "maxItems": 500,
-              "description": "The items of the pipeline, inline.",
-              "x-allowed": "up to 500 items",
+              "maxItems": 100000,
+              "description": "The items of the pipeline, inline. The live bound is limits.maxItems of pipelines.json, default 500.",
+              "x-allowed": "up to limits.maxItems items (default 500)",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

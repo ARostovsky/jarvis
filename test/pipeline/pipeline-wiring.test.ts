@@ -2693,3 +2693,20 @@ test('script steps: two items of one title write two logs, named after their bra
   assert.ok(existsSync(join(reports, 'same.s.log')) && existsSync(join(reports, 'same-2.s.log')), 'the -2 of the second branch tells the logs apart');
   assert.deepEqual([...new Set(s.notices.filter((n) => n.includes('log: ')).map((n) => n.split('log: ')[1]))].sort(), [join(reports, 'same-2.s.log'), join(reports, 'same.s.log')]);
 });
+
+test('a list file obeys limits.maxItems of the config: the default 500, then a set value', async () => {
+  const dir = tmp(), list = join(dir, 'items.jsonl');
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => JSON.stringify({ id: `f${i}`, title: `T${i}` })).join('\n') + '\n';
+  const spec = SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`);
+  writeFileSync(list, lines(540));
+  await fails(() => setup().p.start({ spec: write(spec) }), /list file has 540 items, at most 500 \(limits\.maxItems of pipelines\.json\)/);
+  setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig({ limits: { maxItems: 540 } }), []));
+  try {
+    const { p, spawned } = setup();
+    await p.start({ spec: write(spec) });
+    assert.equal(spawned.length, 2); // pool 2: the raised cap does not stop a start
+    assert.match(p.status('demo'), /in progress 2/);
+    writeFileSync(list, lines(541));
+    await fails(() => setup().p.start({ spec: write(spec) }), /list file has 541 items, at most 540 \(limits\.maxItems of pipelines\.json\)/);
+  } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
+});

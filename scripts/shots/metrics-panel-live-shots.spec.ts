@@ -4,8 +4,10 @@
 // control tier, and a scrolled-down body that holds its place across the poll redraws. Read-only
 // like the sibling panel-ux-live-shots.spec.ts, with the same allowance that
 // spec records: clicking a section head to unfold it, which is pure UI state (a localStorage pref of
-// the browser the spec drives), never a server change. Run against a throwaway instance seeded with a
-// Metrics panel. Not part of `npm run e2e`.
+// the browser the spec drives), never a server change. One further allowance the graphs case below
+// records: clicking the GRAPHS head button, which writes the workspace's metrics-ui.json graphs flag
+// through the panel's own setter - the case restores the flag it found before it ends. Run against a
+// throwaway instance seeded with a Metrics panel. Not part of `npm run e2e`.
 // Usage: SHOTS_BASE_URL=http://localhost:7811 SHOTS_DIR=<folder> npx playwright test -c scripts/shots/live-shots.config.ts scripts/shots/metrics-panel-live-shots.spec.ts
 // Every capture is preceded by DOM assertions of the state it names; states the live data does not
 // hold are skipped with the reason, and the afterAll check fails the run unless every png written
@@ -105,6 +107,120 @@ test('a scrolled-down metrics body holds its scroll across the poll redraws', as
   await page.waitForTimeout(4000); // a few poll ticks redraw the zone with fresh values
   expect(await body.evaluate((e) => e.scrollTop)).toBe(top);
   await bk.shoot(page, 'metrics-scrolled', metricsBlock(page));
+});
+
+// ---- an upward card drag with its drop strip visible: the surface of the reported dead-strip bug
+// (the strip painted outside the card boxes, over list margin no drop accepted). The drag is cancelled
+// with Escape before any drop, so the order is never written and the run stays read-only. The live
+// layout can cover a grip with foreign content, so every card pair is tried until one drags.
+test('an upward card drag paints its drop strip on the card above', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const w = (await wssOf(page)).workspaces.find((x: any) => hasPanel(x, 'metrics'));
+  test.skip(!w, 'no workspace shows a Metrics panel: the drag state is not held by the live data');
+  await openLive(page, w.id);
+  const sec = metricsBlock(page);
+  await expect(sec).toBeVisible({ timeout: 30_000 });
+  if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // pure UI state of this browser
+  const cards = sec.locator('.ms');
+  // the wide layout can cover the top-rule grips with foreign content: the list-mode width of this
+  // browser (a localStorage panel pref, the same class of state as the unfold click) clears them
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ w: 440 })), `jarvis.panel.${w.id}`);
+  await openLive(page, w.id);
+  await expect(sec).toBeVisible({ timeout: 30_000 });
+  const n = await cards.count();
+  test.skip(n < 2, 'fewer than two collector cards: no upward card drag is held by the live data');
+  let shot = false;
+  for (let i = 1; i < n && !shot; i++) {
+    const target = cards.nth(i - 1), dragged = cards.nth(i);
+    const grip = await dragged.locator('.mo-s').boundingBox();
+    const free = grip && await page.evaluate(([x, y, src]) => { const e = document.elementFromPoint(x, y); const own = e ? (e as HTMLElement).closest<HTMLElement>('.ms') : null; return !!own && own.dataset.src === src; }, [grip.x + grip.width / 2, grip.y + grip.height / 2, (await dragged.getAttribute('data-src')) ?? ''] as [number, number, string]);
+    if (!free) continue; // a foreign element covers this grip on the live layout: the press would not reach it
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    const tb = (await target.boundingBox())!;
+    let marked = '';
+    for (let k = 0; k < 10 && !marked; k++) {
+      await page.mouse.move(tb.x + 60 + (k % 3) * 7, tb.y + 3 + (k % 2) * 5, { steps: 3 });
+      marked = (await target.getAttribute('class')) ?? '';
+      if (/mo-(before|after)/.test(marked)) break;
+    }
+    if (/mo-/.test(marked)) {
+      await bk.shoot(page, 'metrics-card-drag-strip', sec);
+      shot = true;
+    }
+    await page.keyboard.press('Escape'); // the drag cancels: no drop, no save, read-only kept
+    await expect(page.locator('#panels .mo-before, #panels .mo-after')).toHaveCount(0);
+  }
+  if (!shot) { // every card grip is covered or clipped on this layout: a tile of the first card still drags
+    const card = cards.first();
+    const tiles = card.locator('.mt');
+    test.skip((await tiles.count()) < 2, 'no card drags and no tile pair: the drag state is not held by the live data');
+    const tile = tiles.last(), top = tiles.first();
+    const tb = (await tile.boundingBox())!;
+    await page.mouse.move(tb.x + 60, tb.y + tb.height / 2);
+    await page.mouse.down();
+    const ub = (await top.boundingBox())!;
+    let marked = '';
+    for (let k = 0; k < 10 && !/mo-/.test(marked); k++) {
+      await page.mouse.move(ub.x + 60 + (k % 3) * 7, ub.y + 12 + (k % 2) * 5, { steps: 3 });
+      marked = (await top.getAttribute('class')) ?? '';
+    }
+    test.skip(!/mo-/.test(marked), 'no drag marked a zone: the drag state is not held by the live data');
+    await bk.shoot(page, 'metrics-card-drag-strip', sec);
+    await page.keyboard.press('Escape'); // the drag cancels: no drop, no save, read-only kept
+    await expect(page.locator('#panels .mo-before, #panels .mo-after')).toHaveCount(0);
+    shot = true;
+  }
+});
+
+// ---- the GRAPHS toggle narrows the tiles: the reported live bug was that the press only hid the plots
+// and left every tile tall and empty, because the fixed tile tier priced the graphs-off tiles too. Off,
+// every non-text tile narrows to its head row and no sparkline track stays; on, the plots draw again on
+// the fixed tier. The click writes the workspace's metrics-ui graphs flag (the one sanctioned write of
+// this spec); the case ends with the flag back the way it found it.
+test('the GRAPHS toggle narrows the tiles to their head row and the plots draw again on the fixed tier', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const w = (await wssOf(page)).workspaces.find((x) => hasPanel(x, 'metrics'));
+  test.skip(!w, 'no workspace shows a Metrics panel: the graphs tier state is not held by the live data');
+  // the wide dock of the e2e specs' viewer gesture, the same localStorage class as the unfold click:
+  // the tile grid (the 640px container) is where the tier lives
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ w: 1000 })), `jarvis.panel.${w.id}`);
+  await openLive(page, w.id);
+  const sec = metricsBlock(page);
+  await expect(sec).toBeVisible({ timeout: 30_000 });
+  if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // pure UI state of this browser
+  const card = sec.locator('.ms').first();
+  test.skip(!(await card.count()) || (await card.evaluate((e) => getComputedStyle(e).display)) !== 'grid', 'no card lays out as the tile grid: the tier state is not held by the live data');
+  const graphs = sec.getByRole('button', { name: 'Graphs' });
+  const wasOn = (await graphs.getAttribute('aria-pressed')) === 'true';
+  const tier = () => sec.locator('.ms .mt').evaluateAll((els) => ({
+    hs: els.map((e) => Math.round(e.getBoundingClientRect().height)),
+    plain: els.filter((e) => !e.querySelector('.txt')).map((e) => Math.round(e.getBoundingClientRect().height)), // a text tile keeps its clamped lines off the tier
+    plots: els.map((e) => { const s = e.querySelector('.sp'); return s ? [getComputedStyle(s).display, Math.round(s.getBoundingClientRect().height)] : null; }).filter((x): x is [string, number] => !!x),
+  }));
+  if (!wasOn) await graphs.click(); // start from graphs on: the fixed tier with the plots
+  await expect(graphs).toHaveAttribute('aria-pressed', 'true');
+  const on = await tier();
+  expect(on.hs.length, 'the live data shows metric tiles').toBeGreaterThan(0);
+  expect(on.hs.every((h) => Math.abs(h - 91) <= 1), `the fixed tier, every tile: ${on.hs}`).toBe(true);
+  expect(on.plots.some(([d, h]) => d !== 'none' && h >= 30), 'at least one plot draws in its slot').toBe(true);
+  await bk.shoot(page, 'metrics-graphs-tier', sec);
+  await graphs.click(); // the press the report names: the tiles narrow, the plots do not just vanish
+  await expect(sec.locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect.poll(async () => {
+    const t = await tier();
+    return t.hs.length > 0 && t.plots.length > 0 && t.plots.every(([d]) => d === 'none') && t.plain.every((h) => h < 60);
+  }, { message: 'every plain tile narrowed to its head row, no sparkline track left' }).toBe(true);
+  await bk.shoot(page, 'metrics-graphs-narrowed', sec);
+  await graphs.click(); // back on, then the flag the way this case found it
+  await expect.poll(async () => {
+    const t = await tier();
+    return t.hs.every((h) => Math.abs(h - 91) <= 1) && t.plots.some(([d, h]) => d !== 'none' && h >= 30);
+  }, { message: 'the fixed tier back, the plots drawing again' }).toBe(true);
+  if (!wasOn) await graphs.click(); // the live data held graphs off: leave it off
+  await expect(graphs).toHaveAttribute('aria-pressed', wasOn ? 'true' : 'false');
 });
 
 // The self-check: every png written exists and is non-trivially sized; the mapping lands in manifest-live.json.

@@ -144,37 +144,59 @@ test('the head gear opens the settings popover: Group headers and Show graphs wi
   await expect(cfg).toBeHidden();
 });
 
-// The poll redraw rebuilds the section body wholesale (the sparkline tips and a hovered row do not
-// survive it): the saved scrollTop must come back with it, whatever holds the focus. The gear keeps
-// the focus after its popover closes, and a capture the focus path skips would leave the rebuild to
-// clamp the scroll to the top the first time anything reads layout while the body is empty.
-test('the metrics body keeps its scroll across the poll redraw, focused gear or not', async ({ page }) => {
-  const src = fakeMetricCollector();
+// A poll that changes only values updates the changed block in place (the keepRows reuse): the other
+// blocks keep their DOM nodes - a marker on an untouched row survives -, the mid scroll does not move,
+// the open gear popover stays open, and the same holds with the gear focused after its popover closes.
+// The generic scrollTop capture in body.js stays for the structural redraws; this pin is the finer
+// one the reuse owes.
+test('a value-only poll updates its block in place: the others keep their DOM, the scroll and the popover', async ({ page }) => {
+  const a = fakeMetricCollector(), b = fakeMetricCollector();
   const rows = (v: number) => Array.from({ length: 24 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i} of the overflow set`, group: `Group ${Math.floor(i / 8)}`, value: i + v, unit: 'ms' }));
-  src.set(rows(0));
+  a.set(rows(0));
+  b.set([{ id: 'u', label: 'Up', value: 3 }]);
+  const { ws } = await metricsWorkspace(page, a, { groups: true });
+  await b.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, b.name] })).ok()).toBe(true);
   await page.setViewportSize({ width: 1400, height: 900 });
-  await metricsWorkspace(page, src, { groups: true });
-  const body = metricsBlock(page).locator('.pn-body');
-  await expect(body.locator('.ms .mt').first()).toBeVisible({ timeout: 15_000 });
+  const blk = metricsBlock(page), cardA = metricCard(page, a.name), cardB = metricCard(page, b.name);
+  await expect(cardB).toBeVisible({ timeout: 15_000 });
+  await expect(cardB.locator('.sp svg')).toHaveCount(1, { timeout: 15_000 }); // two polls in: the once-per-metric presence flip is past, the node below is final
+  const body = blk.locator('.pn-body');
   expect(await body.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100); // the scene overflows: a mid scroll exists
-  const midScroll = async () => body.evaluate((e) => {
-    e.scrollTop = Math.floor((e.scrollHeight - e.clientHeight) / 2);
-    (e.querySelector('.mt') as HTMLElement).dataset.mark = 'x'; // a wholesale rebuild drops the mark
-    return { top: e.scrollTop, sh: e.scrollHeight };
-  });
-  const redrawKept = async (v: number, was: { top: number; sh: number }) => {
-    src.set(rows(v)); // the next poll lands a body with new values: the redraw this test is about
-    await expect.poll(() => body.evaluate((e) => (e.querySelector('.mt') as HTMLElement)?.dataset.mark ?? '')).toBe(''); // the rebuild really happened
-    const now = await body.evaluate((e) => ({ top: e.scrollTop, sh: e.scrollHeight }));
-    expect(now.sh, 'the redraw changed the content height').toBe(was.sh); // same row set: no height jump
-    expect(Math.abs(now.top - was.top), 'the redraw moved the scroll').toBeLessThanOrEqual(1);
-  };
-  await redrawKept(1, await midScroll()); // the plain poll redraw keeps the view
-  const gear = metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' });
-  await gear.click(); // the popover opens, the gear takes the focus
-  await page.keyboard.press('Escape'); // the close refocuses the gear: the focus stays in the section
-  await expect(gear).toBeFocused(); // the redraws below run with the focus inside the section
-  await redrawKept(2, await midScroll()); // the focused redraw keeps the view too
+  await body.evaluate((e) => { e.scrollTop = Math.floor((e.scrollHeight - e.clientHeight) / 2); });
+  const top = await body.evaluate((e) => e.scrollTop);
+  await cardB.locator('.mt').first().evaluate((e) => e.dataset.mark = 'x'); // a node the value-only poll must not touch
+  const gear = blk.getByRole('button', { name: 'Metrics panel settings' });
+  await gear.click(); // the popover stays open across the poll below
+  const cfg = page.locator('.ms-cfg');
+  await expect(cfg).toBeVisible();
+  a.set(rows(100)); // the next poll lands new values in A only
+  await expect.poll(() => cardA.locator('.mt .vl').first().textContent()).toContain('100'); // the changed block updated in place
+  await expect(cardB.locator('.mt').first()).toHaveAttribute('data-mark', 'x'); // the untouched block kept its node
+  expect(Math.abs((await body.evaluate((e) => e.scrollTop)) - top)).toBeLessThanOrEqual(1); // the view did not move
+  await expect(cfg).toBeVisible(); // the popover lived through the poll
+  await page.keyboard.press('Escape'); // the close refocuses the gear: the poll below runs with the focus in the section
+  await expect(gear).toBeFocused();
+  a.set(rows(200));
+  await expect.poll(() => cardA.locator('.mt .vl').first().textContent()).toContain('200');
+  await expect(cardB.locator('.mt').first()).toHaveAttribute('data-mark', 'x');
+  expect(Math.abs((await body.evaluate((e) => e.scrollTop)) - top)).toBeLessThanOrEqual(1);
+});
+
+// A structural poll rebuilds what changed: an added collector's block appears with its own group line,
+// a removed one leaves the list. The section may rebuild here; the value-only pin above is the finer one.
+test('a membership poll: an added collector appears with its groups, a removed one goes', async ({ page }) => {
+  const a = fakeMetricCollector(), c = fakeMetricCollector();
+  a.set([{ id: 'l', label: 'Load', group: 'Alpha', value: 1 }, { id: 'x', label: 'Free', group: 'Alpha', value: 2 }, { id: 'n', label: 'No group', value: 3 }]);
+  c.set([{ id: 'u', label: 'Up', group: 'Beta', value: 3 }, { id: 'd', label: 'Down', group: 'Beta', value: 1 }]);
+  const { ws } = await metricsWorkspace(page, a, { groups: true });
+  await expect(metricCard(page, a.name).locator('.grp')).toHaveText(['Alpha'], { timeout: 15_000 }); // the no-group metric renders no heading
+  await c.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, c.name] })).ok()).toBe(true);
+  await expect(metricCard(page, c.name).locator('.grp')).toHaveText(['Beta'], { timeout: 15_000 }); // the added block, its own group line
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name] })).ok()).toBe(true);
+  await expect(metricCard(page, c.name)).toHaveCount(0, { timeout: 15_000 }); // the removed block goes
+  await expect(metricCard(page, a.name).locator('.grp')).toHaveText(['Alpha']);
 });
 
 test('the narrow header: the count chips collapse into one "N issues" chip, the buttons stay, one row, no overflow', async ({ page }) => {
