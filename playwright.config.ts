@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 
 // The runner starts from a clean slate: a JARVIS_* flag in the caller's shell must not reach the servers or specs (workers inherit the cleaned env; JARVIS_TMP_ROOT is the one value a caller may preset).
 if (!process.env.TEST_PARALLEL_INDEX) for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_') && k !== 'JARVIS_TMP_ROOT') delete process.env[k];
@@ -18,21 +18,27 @@ process.env.JARVIS_SEED_COLLECTORS = '0'; // no spec-spawned server seeds the bu
 
 // Every worker owns a server (port BASE + STRIDE * worker index) and a data dir, so specs running in parallel never see each other's state.
 // Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, role-based spawn 1006, logists 1007, squad-cost 1008, api-routes and squads-config 1009, arbiter-reset 1100, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-arbiter 1700, turn-end 1400, health 2000, squads 1200, squad-ui 1221, logist-always 1235, soft-restart 1242, debug-logs 2100, idle-ttl 2200, host-metrics seed 2300, login-catalog 2400, empty 2500, conflicts-idle 2600).
-// No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers, i.e. by 10, 20, ... 90 (at most 10 workers). The offsets differ by 1-9 (inside 1000-1009), 91-100 (1100 against 1000-1009), 894-1000 and more (1300 against 1200: 100; against 1100: 200; 1500 against 1400: 100; 2100 against 2000: 100; 2200 against 2100: 100; 2500 against 2400: 100; 2600 against 2500: 100): never by 10-90.
+// No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers. 17 is the smallest stride where that never happens for up to 12 workers (two offsets differ by 100, so stride 10 clashes from 11 workers on; by 96, so stride 12 clashes from 9 on; the check below proves it instead of trusting this comment).
 const BASE = Number(process.env.E2E_PORT || 7798);
-const STRIDE = 10;
+const STRIDE = 17;
 const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1100, 1200, 1221, 1235, 1242, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 1901, 2000, 2100, 2200, 2300, 2400, 2500, 2600];
-// A 2 vCPU CI runner gets 2 workers; a bigger machine half its CPUs (each worker is a browser plus a server), at most 8.
-const WORKERS = Number(process.env.E2E_WORKERS || (process.env.CI ? 2 : Math.min(8, Math.max(2, availableParallelism() >> 1))));
-if (!Number.isInteger(WORKERS) || WORKERS < 1 || WORKERS > 10) throw new Error(`bad E2E_WORKERS (1-10): ${process.env.E2E_WORKERS}`);
+// A 2 vCPU CI runner gets 2 workers; every other run gets 12 (each worker is a browser plus a server).
+const WORKERS = Number(process.env.E2E_WORKERS || (process.env.CI ? 2 : 12));
+if (!Number.isInteger(WORKERS) || WORKERS < 1 || WORKERS > 12) throw new Error(`bad E2E_WORKERS (1-12): ${process.env.E2E_WORKERS}`);
 const MAX_BASE = 65535 - Math.max(...OFFSETS) - STRIDE * (WORKERS - 1);
 if (!Number.isInteger(BASE) || BASE < 1 || BASE > MAX_BASE) throw new Error(`bad E2E_PORT (1-${MAX_BASE} for ${WORKERS} workers): ${process.env.E2E_PORT}`);
-// 7777 is the real Jarvis: no test server may ever bind it.
-for (let i = 0; i < WORKERS; i++) for (const o of OFFSETS) if (BASE + STRIDE * i + o === 7777) throw new Error(`E2E_PORT ${BASE} with ${WORKERS} workers would use port 7777, which is the real Jarvis; pick another base`);
+// 7777 is the real Jarvis: no test server may ever bind it. The set also catches a stride that makes two workers share an offset port.
+const ports = new Set<number>();
+for (let i = 0; i < WORKERS; i++) for (const o of OFFSETS) {
+  const port = BASE + STRIDE * i + o;
+  if (port === 7777) throw new Error(`E2E_PORT ${BASE} with ${WORKERS} workers would use port 7777, which is the real Jarvis; pick another base`);
+  if (ports.has(port)) throw new Error(`E2E_PORT ${BASE} with ${WORKERS} workers and stride ${STRIDE} would use port ${port} twice; pick another stride`);
+  ports.add(port);
+}
 
 // Playwright sets TEST_PARALLEL_INDEX in each worker process, which loads this file again; the runner itself has none.
 const index = Number(process.env.TEST_PARALLEL_INDEX || 0);
-if (index >= WORKERS) throw new Error(`worker ${index} has no server: only ${WORKERS} are started; raise E2E_WORKERS (max 10) instead of passing a larger --workers`);
+if (index >= WORKERS) throw new Error(`worker ${index} has no server: only ${WORKERS} are started; raise E2E_WORKERS (max 12) instead of passing a larger --workers`);
 export const PORT = BASE + STRIDE * index;
 export const ORIGIN = `http://127.0.0.1:${PORT}`;
 export const DATA_HOME = join(tmpdir(), `jarvis-e2e-data-${PORT}`);
