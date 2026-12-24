@@ -14,7 +14,7 @@
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4782 npm run shots:empties
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, post, patch, uniq, writeConnections, fakeRunnerSource, fakeMetricCollector, metricsUiOn, jobsWorkspace, jobsBlock, watchRunners, onlyRunnerSources, openSetup, metricsCleanup, archivePolling, type Page } from '../../e2e/helpers.ts';
+import { test, expect, createWs, open, post, patch, uniq, writeConnections, fakeRunnerSource, fakeMetricCollector, metricsUiOn, jobsWorkspace, jobsBlock, jobRows, panelsOf, watchRunners, onlyRunnerSources, openSetup, metricsCleanup, archivePolling, type Page } from '../../e2e/helpers.ts';
 import { writeSquadsFile } from '../../e2e/write-squads-file.ts';
 import { DATA_HOME } from '../../playwright.config.ts';
 import { specFile, caller, agentOf } from '../../e2e/pipeline/panel-support.ts';
@@ -424,9 +424,9 @@ steps:
   await expect(dlg).not.toBeVisible();
 });
 
-// The unfiltered Jobs stub: a pipeline watch step binds the runner row to its item (a parent), so the
-// jobs panel exists with data but no row joins the list, the head chip says "no jobs".
-test('empties-jobs-20: the Jobs panel of a workspace whose only rows belong to pipeline items', async ({ page }) => {
+// A pipeline watch never enters the Jobs panel: the pipeline polls its watched ids itself, so a
+// workspace whose only rows belong to pipeline items holds no user rows and renders no Jobs panel.
+test('empties-jobs-20: a workspace whose only rows belong to pipeline items has no Jobs panel', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize(VP);
   const src = fakeRunnerSource();
@@ -434,9 +434,6 @@ test('empties-jobs-20: the Jobs panel of a workspace whose only rows belong to p
   const name = uniq('empjobs');
   const ws = await createWs(page, name);
   made.push(ws);
-  // an all-quiet jobs panel folds to its head and the zone squeeze keeps it there: open it with a
-  // fixed height up front, or the shot would show no line at all
-  await page.addInitScript(([w, v]) => localStorage.setItem(`jarvis.panels.${w}`, v), [ws, JSON.stringify({ jobs: { collapsed: false, h: 120 } })]);
   await open(page, name);
   src.set('a1', { state: 'running' });
   const call = caller(page, ws);
@@ -460,16 +457,17 @@ steps:
   await expect.poll(() => agentOf(ws, 'x1'), { timeout: 20_000 }).toBeTruthy();
   const agent = agentOf(ws, 'x1')!;
   expect(await call('pipeline_advance', { pipeline: 'empw', item: 'x1', verdict: 'verified', agent, ref: 'a1' })).toContain('x1 go -> wait');
+  // the watched id rides the pipeline's own poller: the pipeline panel row carries the live run, labelled with the item
+  const pb = page.locator('#panels section.pn[data-panel="pipeline:empw"]');
+  await expect(pb).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => (await panelsOf(page, ws)).filter((p) => p.panelId === 'pipeline:empw').flatMap((p) => p.data.items.filter((i: any) => i.run).map((i: any) => `${i.run.ref}:${i.run.row?.state}:${i.run.row?.watchLabel}`))).toEqual(['a1:running:one']);
+  // and the Jobs panel never exists: the jobs poller holds the user's rows alone, and this workspace has none
+  expect(await jobRows(page, ws)).toEqual([]);
   const jb = jobsBlock(page);
-  await expect(jb).toBeVisible({ timeout: 15_000 }); // the panel exists: the watched row is its data
-  const stub = jb.locator('.pn-empty');
-  await expect(stub).toHaveText('No jobs yet.'); // ...but the row carries a parent, so the list stays empty
-  await collect('jobs panel unfiltered', 'panel', stub);
-  await expect(jb.locator('.pn-tog')).toContainText('no jobs');
-  await expect(jb).not.toHaveClass(/collapsed/);
-  await expect(stub).toBeVisible();
-  await inFrame(jb, stub);
-  await shot(page, 'empties-jobs-20', jb);
+  await expect(jb).toHaveCount(0);
+  await page.waitForTimeout(2500); // however many more jobs polls pass, no row enlists
+  await expect(jb).toHaveCount(0);
+  expect(await jobRows(page, ws)).toEqual([]);
 });
 
 // The empty pipeline panel: a list source with no items completes at once (done 0 of the goal), so
@@ -615,7 +613,7 @@ const SHOTS = [
   'empties-connections-6', 'empties-pipelines-7', 'empties-metrics-panel-8', 'empties-wssetup-9',
   'empties-metrics-disabled-10', 'empties-collector-noreport-11', 'empties-collector-search-12',
   'empties-collector-desc-13', 'empties-wssetup-search-14', 'empties-runners-jobs-15', 'empties-runners-logs-16',
-  'empties-runner-files-17', 'empties-pipeline-queue-19', 'empties-jobs-20',
+  'empties-runner-files-17', 'empties-pipeline-queue-19',
   'empties-pipeline-idle-21', 'empties-archived-search-22', 'empties-connection-models-23',
 ];
 test('the report: every shot exists', () => {
