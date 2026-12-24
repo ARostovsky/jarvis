@@ -1696,6 +1696,57 @@ test('resolve: a serial-escalated head is not pool-refused when autoscale shrank
   assert.equal(queued(p.st, p.st.items.i1), true, 'back at the head of the line, before i3');
 });
 
+// The pool is a hard cap on running items. A resolve of an escalated item takes back the slot the item holds while
+// escalated, so below the pool it needs no free slot of its own; at or above the pool (a pool lowered below the
+// running items) it is the one start that would run past the cap, so it is refused and the caller queues it as a
+// waiting rerun instead. No new item starts either: refill and addItem keep the cap of the lowered pool.
+test('resolve: the pool is a hard cap: below it an escalated resolve takes its own slot, at it it is refused and nothing starts', () => {
+  const p = drive(spec(list(4).replace('pool: 4', 'pool: 3')));
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [3, 0], 'i1 to i3 run, i4 waits');
+  p.move({ item: 'i3', verdict: 'failed' }); // escalated: holds its slot, i4 stays out
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [2, 1]);
+  assert.ok(p.move({ item: 'i3', resolve: 'retry' }).ok, 'below the pool the resolve converts the item\'s own held slot');
+  assert.equal(p.st.items.i3!.state, 'in_flight');
+  p.move({ item: 'i3', verdict: 'failed' }); // escalated again at a full pool of 3
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 2, at: 9020 }]); // lowered below the running items
+  p.fill();
+  assert.ok(!p.st.items.i4, 'a freed slot is not refilled over the lowered pool');
+  const refused = p.move({ item: 'i3', resolve: 'retry' });
+  assert.ok(!refused.ok && /no free pool slot for the resolve \(2 in progress, pool 2\)$/.test(refused.error));
+  const stepped = p.move({ item: 'i3', resolve: 'step:b' });
+  assert.ok(!stepped.ok && /no free pool slot for the resolve \(2 in progress, pool 2\)$/.test(stepped.error));
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 3, at: 9021 }]); // raised again: the resolve takes its slot back
+  const ok = p.move({ item: 'i3', resolve: 'step:b' });
+  assert.ok(ok.ok && ok.to === 'b', JSON.stringify(ok));
+  assert.deepEqual([p.st.counts.inFlight, p.st.counts.escalated, heldSlots(p.st)], [3, 0, 0]);
+});
+
+// The same cap refuses the resolve while the pipeline is paused at it, with the resume hint.
+test('resolve: at the cap a paused pipeline refuses the resolve of an escalated item', () => {
+  const p = drive(spec(list(4).replace('pool: 4', 'pool: 2')));
+  p.move({ item: 'i1', verdict: 'failed' }); // escalated: holds its slot, i2 runs
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [1, 1]);
+  p.emit([{ type: 'pipeline_pool', pid: 't', pool: 1, at: 9030 }]); // lowered to the running item
+  p.emit([{ type: 'pipeline_stopped', pid: 't', reason: 'paused', at: 9031 }]);
+  const paused = p.move({ item: 'i1', resolve: 'retry' });
+  assert.ok(!paused.ok && /no free pool slot for the resolve \(1 in progress, pool 1\): the pipeline is paused, resume it first$/.test(paused.error));
+  assert.equal(p.st.items.i1!.state, 'escalated', 'the refusal leaves the escalation open');
+});
+
+// A rerun of a skipped item needs a real slot (it holds none while skipped), so a full pool refuses it the same
+// way; the wiring queues it as a waiting rerun.
+test('rerun: a full pool refuses the rerun of a skipped item, which holds no slot', () => {
+  const p = drive(spec(list(4).replace('pool: 4', 'pool: 2')));
+  p.move({ item: 'i1', verdict: 'failed' }); // escalated: holds its slot
+  p.move({ item: 'i1', resolve: 'skip' }); // releases it: i3 starts on the same refill
+  assert.deepEqual([p.st.counts.inFlight, heldSlots(p.st)], [2, 0]);
+  const refused = p.move({ item: 'i1', resolve: 'retry' });
+  assert.ok(!refused.ok && /no free pool slot for the rerun \(2 in progress, pool 2\)$/.test(refused.error));
+  assert.equal(p.st.items.i1!.state, 'skipped');
+  p.move({ item: 'i2', verdict: 'verified' }); // i2 moves on: still 2 in flight, the rerun keeps waiting
+  assert.equal(p.st.items.i1!.state, 'skipped');
+});
+
 test('plain refill stops at the spawn cap within one call; a parked agent per item needs no cap room', () => {
   const fresh = () => reduce([{ type: 'pipeline_started', pid: 't', name: 't', spec: parse(spec(list(5).replace('goal: {done: all}', 'goal: {done: 5}'), STEPS)), at: 1 }]);
   const st = fresh();

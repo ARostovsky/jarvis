@@ -2065,6 +2065,57 @@ test('rerun of a skipped item with the pool full waits at the head of the pendin
   assert.equal(spawned.at(-1)?.task.includes('"i1"'), true);
 });
 
+// The pool is a hard cap on running items: a resolve of an escalated item at or above the lowered pool does not
+// start its step (the rate-limit burn: each resolve relaunched a paid run at the old concurrency). The escalation
+// is answered as a skip, releasing the held slot, and the resolve waits in `reruns` like a skipped one, before
+// the queue and the source; settle() starts it as soon as the running items fall below the pool.
+test('resolve of an escalated item at the lowered cap waits as a rerun, never above the cap, and starts when a slot frees', async () => {
+  const { p, spawned, log } = setup();
+  await p.start({ spec: write(SPEC.replace('pool: 2', 'pool: 3')) }); // i1, i2, i3 run
+  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', agent: 'ag-1' }); // escalated
+  await p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed', agent: 'ag-2' }); // escalated
+  await p.setPool('demo', 1); // lowered below the running items: one may run
+  const n = spawned.length;
+  assert.match(await p.advance({ pipeline: 'demo', item: 'i1', resolve: 'retry' }), /^ok: i1 is skipped and the pool is full \(1 of 1\): it is rerun \(retry\) before the queued items as soon as a slot is free$/);
+  assert.match(await p.advance({ pipeline: 'demo', item: 'i2', resolve: 'step:b' }), /^ok: i2 is skipped and the pool is full \(1 of 1\): it is rerun \(step:b\) before the queued items as soon as a slot is free$/);
+  assert.equal(spawned.length, n, 'no agent starts above the cap');
+  const moved = log.filter((e) => e.type === 'pipeline_moved' && (e.item === 'i1' || e.item === 'i2')).filter((e) => (e as { to?: string }).to === 'skip');
+  assert.equal(moved.length, 2, 'both escalations are answered by the skip that queues the rerun');
+  assert.deepEqual(log.filter((e) => e.type === 'pipeline_rerun_queued').map((e) => (e as { item: string; resolve: string }).item + ':' + (e as { resolve: string }).resolve), ['i1:retry', 'i2:step:b']);
+  assert.match(p.status('demo'), /in progress 1.*rerun waiting 2/);
+  const next = async (item: string, ag: string) => ((await p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: ag })).match(/agent (\S+)/) as RegExpMatchArray)[1];
+  const b = await next('i3', 'ag-3'); // i3 moves to b: still one in flight, nothing above the cap
+  const out = await p.advance({ pipeline: 'demo', item: 'i3', verdict: 'verified', agent: b }); // i3 done: the slot frees
+  assert.match(out, /i3 b -> done/);
+  assert.match(out, /ok: i1 a -> a, agent /, 'the waiting rerun starts, ahead of any queued item');
+  assert.equal(spawned.length, n + 2, 'one agent for i3 at b, one for the rerun of i1');
+  assert.match(p.status('demo'), /in progress 1.*rerun waiting 1/);
+  await p.setPool('demo', 2); // a raised pool settles at once: the second rerun starts
+  assert.match(p.status('demo'), /in progress 2/);
+  assert.doesNotMatch(p.status('demo'), /rerun waiting/);
+  assert.equal(spawned.at(-1)?.task.includes('"i2"'), true, 'the rerun of i2 enters step b');
+});
+
+// A pool lowered mid-run starts nothing new: freed slots are not refilled over the new cap (refill rechecks the
+// live pool on every add), and the recovery path (retry of a cut-off agent) needs no pool room: the item never
+// left the pool, so its step runs again under the cap it already held.
+test('a lowered pool refills no freed slot over the new cap, and a restart retry of a cut-off agent keeps its slot', async () => {
+  const { p, spawned } = setup();
+  await p.start({ spec: write() }); // pool 2: i1, i2 run
+  await p.setPool('demo', 1);
+  const next = async (item: string, ag: string) => ((await p.advance({ pipeline: 'demo', item, verdict: 'verified', agent: ag })).match(/agent (\S+)/) as RegExpMatchArray)[1];
+  const b = await next('i1', 'ag-1'); // i1 moves to b: two items still in flight, i3 stays out
+  let n = spawned.length;
+  await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'verified', agent: b }); // i1 done: one slot frees
+  assert.equal(spawned.length, n, 'a freed slot is not refilled over the lowered pool');
+  assert.match(p.status('demo'), /in progress 1/);
+  assert.doesNotMatch(p.status('demo'), /\| i3 \|/, 'i3 waits below the cap');
+  const rerun = await p.advance({ pipeline: 'demo', item: 'i2', retry: true, agent: 'ag-2' }); // a restart cut ag-2 off: the step runs again
+  assert.match(rerun, /^ok: i2 step a runs again, agent /);
+  assert.equal(spawned.length, n + 1, 'the retry replaces the agent of the item that never left the pool');
+  assert.match(p.status('demo'), /in progress 1/);
+});
+
 test('resolve skip on a skipped item is refused', async () => {
   const { p } = setup();
   await p.start({ spec: write() });

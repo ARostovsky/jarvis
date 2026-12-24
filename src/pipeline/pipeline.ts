@@ -602,7 +602,8 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
     const again = starts && (it.state === 'skipped' || it.state === 'done'); // a rerun
     if (again && !slotFree(st)) return bad(`no free pool slot for the rerun (${st.counts.inFlight} in progress, pool ${st.spec.pool})`);
     if (again && goalCovered(st)) return bad(`the goal of ${st.spec.goal.done} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: no rerun`);
-    // A resolve of an escalated item is slot-neutral: it takes back the slot the item holds while escalated (heldSlots counts it), so it is never pool-refused, not even when autoscale shrank the pool below current usage. Only a rerun needs a real slot, checked above.
+    // A resolve of an escalated item takes back the slot the item holds while escalated (heldSlots counts it), so it needs no free slot while the running items stay under the pool. At or above the pool it is the one start that would run past the cap (a pool lowered below the running items), so the hard cap refuses it and the caller queues it as a waiting rerun instead.
+    if (starts && it.state === 'escalated' && !poolRoom(st)) return bad(`no free pool slot for the resolve (${st.counts.inFlight} in progress, pool ${st.spec.pool})${st.status !== 'running' ? ': the pipeline is paused, resume it first' : ''}`);
     const goal = st.spec.goal.done; // refill keeps done + in flight within the goal: a resolve must too, or the goal ends the pipeline with an agent still running
     if (starts && goal !== 'all' && st.counts.done + st.counts.inFlight >= goal) return bad(`the goal of ${goal} is covered by ${st.counts.done} done and ${st.counts.inFlight} in progress: resolve with skip, or retry after an item in progress ends without finishing`);
     const lineUp = starts && isSerial(st, t); // a serial step starts its agent at dispatch: no agent here, so no cap
@@ -787,6 +788,8 @@ export type RefillResult = { events: PipelineEvent[]; intake: boolean };
 export const heldSlots = (st: PipelineState) => Object.values(st.items).filter((i) => i.state === 'escalated').length;
 // Whether one more item may enter the pool now: the same count refill() uses (in flight, held slots, and the slot an agent source's intake at work keeps for the item it fetches).
 export const slotFree = (st: PipelineState) => st.counts.inFlight + heldSlots(st) + (st.intake ? 1 : 0) < st.spec.pool;
+// The hard cap every start of an item goes through, whatever freed the way: fewer items may run (be in flight) than the pool allows. Every path that adds an item already implies it (refill, addItem and a rerun all need a free slot against a stricter count); a resolve of an escalated item is the one move that starts work without a free slot, so it passes here too: at or above the cap (a pool lowered below the running items) the resolve waits as a rerun instead, never above the cap. Pure conversion of the item's own held slot below the cap stays immediate.
+export const poolRoom = (st: PipelineState) => st.counts.inFlight < st.spec.pool;
 const goalCovered = (st: PipelineState) => { const goal = st.spec.goal.done; return goal !== 'all' && st.counts.done + st.counts.inFlight + heldSlots(st) >= goal; };
 
 export function refill(st: PipelineState, at: number, other?: BranchTaken, reusable?: (step: string, item: string) => boolean): RefillResult {
