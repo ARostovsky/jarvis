@@ -78,8 +78,16 @@ test('the collapsed Metrics head without the hidden count', async ({ page }) => 
 test('the pipeline head folds like every panel and its title aligns with the other heads', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1400, height: 1000 });
-  const w = (await wssOf(page)).workspaces.find((x: any) => hasPanel(x, 'pipeline') && hasPanel(x, 'metrics'));
-  test.skip(!w, 'no workspace shows a pipeline beside another panel: the alignment cannot be compared');
+  // The head buttons (fold, Resume/Pause, Pipelines dialog) exist only while the pipeline runs: a done
+  // or stopped one holds no actions row at all, so pick a workspace whose pipeline is live.
+  let w: any = null;
+  for (const x of (await wssOf(page)).workspaces) {
+    if (!hasPanel(x, 'pipeline') || !hasPanel(x, 'metrics')) continue;
+    const ps = (await getJson(page, `/api/panels?ws=${encodeURIComponent(x.id)}`)) as any[];
+    const st = ps?.find((p: any) => String(p.panelId).startsWith('pipeline:'))?.data?.status;
+    if (st && st !== 'done' && st !== 'stopped') { w = x; break; }
+  }
+  test.skip(!w, 'no workspace runs a pipeline beside another panel: the alignment cannot be compared');
   await openLive(page, w.id);
   const pid = w.panels.find((p: any) => String(p.panelId).startsWith('pipeline:'))!.panelId.slice('pipeline:'.length);
   const sec = pipeBlock(page, pid);
@@ -163,10 +171,17 @@ test('check columns of the pipeline items table size to their content', async ({
   expect(w1!.width, 'a check column sizes to its cells, not to its title: a short value is a narrow column').toBeLessThan(70);
   const lab = sec.locator('.ch .chc[data-col^="c-"]').first();
   if (await lab.count()) {
-    const cut = await lab.evaluate((e) => e.scrollWidth > e.clientWidth + 1); // the label truncates with an ellipsis where the track is narrower
+    const cut = await lab.evaluate((e) => e.scrollWidth > e.clientWidth + 1); // a user-sized column drops the floor: its label truncates with an ellipsis
     const lw = await lab.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().width); });
     if (cut) await expect(lab).toHaveCSS('text-overflow', 'ellipsis');
-    expect(w1!.width, 'a check column is narrower than its own title when the values are short').toBeLessThan(lw + 20);
+    else {
+      // By default (columns.js colsApply) a check column sits on its readable header floor: the full
+      // label stays visible, and short values never widen the column past that floor.
+      expect(w1!.width, 'the floor keeps the whole header label readable').toBeGreaterThanOrEqual(lw);
+      const key = await cell.getAttribute('data-ck');
+      const floor = await sec.evaluate((el, k) => parseFloat(getComputedStyle(el.querySelector('.pi')!).getPropertyValue(`--ckmin-${k}`)) || 0, key!);
+      expect(w1!.width, 'a check column with short values sits on its readable header floor, never wider').toBeLessThanOrEqual(floor + 1);
+    }
   }
   await bk.shoot(page, 'pipelines-check-columns', sec);
 });

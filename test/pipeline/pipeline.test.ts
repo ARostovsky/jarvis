@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, resolveRoleSpec, heldSlots, type Move, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, resolveRoleSpec, heldSlots, type Move, type PanelRow, type PanelRows, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
@@ -1088,6 +1088,41 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   assert.deepEqual([panelViews([p.st])[0].data.status, panelViews([p.st])[0].data.note], ['paused', 'budget']);
 });
 
+test('panelViews joins the pipeline\'s own polled rows into the payload: the run of a waiting item and the checks of an item, only with the lookup', () => {
+  const text = spec('source: {kind: list, items: [{id: w1, title: One}]}\ngoal: {done: all}\npool: 1\nstart: go', `steps:
+  go:
+    prompt: do go
+    on: {verified: wait}
+  wait:
+    kind: watch
+    status_source: ci
+    on: {verified: done}
+checks:
+  k:
+    source: ci
+    id: "{{item.id}}"
+    columns: [{key: p, label: Pods, field: fields.ready}]
+`);
+  const p = drive(text);
+  const r = p.move({ item: 'w1', verdict: 'verified', ref: 'CI-1' });
+  assert.ok(r.ok && r.to === 'wait');
+  const bare = items(panelViews([p.st])[0]).find((i) => i.id === 'w1')!;
+  assert.deepEqual(bare.run, { source: 'ci', ref: 'CI-1' }, 'no lookup: the run names the source and ref, no row');
+  assert.deepEqual(bare.checks, [{ name: 'k', source: 'ci', ref: 'w1' }], 'no lookup: the check names the id, no row');
+  const row: PanelRow = { state: 'running', stale: 'source is off', error: 'boom', detail: 'rolling', step: 'wave 2', progress: { done: 2, total: 5 }, costUsd: 0.5, fields: { ready: '2/3' }, startedAt: '2026-12-24T10:00:00Z', link: 'https://x.test/CI-1', srcLabel: 'a run', watchLabel: 'One' };
+  const rows: PanelRows = {
+    run: (source, id) => (source === 'ci' && id === 'CI-1' ? row : undefined),
+    check: (source, id, parent, name) => (source === 'ci' && id === 'w1' && parent === '@pipelines:t/w1' && name === 'k' ? row : undefined),
+  };
+  const joined = items(panelViews([p.st], () => false, rows)[0]).find((i) => i.id === 'w1')!;
+  assert.deepEqual(joined.run, { source: 'ci', ref: 'CI-1', row }, 'the run carries the live row');
+  assert.deepEqual(joined.checks, [{ name: 'k', source: 'ci', ref: 'w1', row }], 'the check carries the live row');
+  const no = panelViews([p.st], () => false, { run: () => undefined, check: () => undefined });
+  const none = items(no[0]).find((i) => i.id === 'w1')!;
+  assert.equal(none.run!.row, undefined, 'a lookup with no row yet: no row field value');
+  assert.equal(JSON.stringify(none.checks![0]), '{"name":"k","source":"ci","ref":"w1"}', 'and no row key in the payload');
+});
+
 test('@add refuses an id that is still an unstarted list item, so a removed one cannot come back from the list', () => {
   const p = drive(spec('source: {kind: list, items: [{id: a1, title: A1}, {id: a2, title: A2}]}\ngoal: {done: all}\npool: 1'));
   const r = queueItem(p.st, { id: 'a2', title: 'Again' }, 5000);
@@ -1242,16 +1277,14 @@ test('panelViews: an item at a watch step says what it waits on and which run', 
   assert.deepEqual([i.step, i.attempt, i.max, i.run], ['Waiting on zenml-runs', undefined, undefined, { source: 'zenml-runs', ref: 'R1' }]);
 });
 
-test('panelViews: a title that starts with the item id carries the id as the ticket, the title always raw; an id anywhere else in the title is the ticket too; no id, no ticket', () => {
-  const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-30, title: "IDEA-3 not the id"}, {id: IDEA-4, title: "IDEA-4"}, {id: IDEA-5, title: "Luna IDEA-5 trial 2 EU"}, {id: IDEA-6, title: "not IDEA-60 here"}, {id: IDEA-7, title: "no such word"}]}\ngoal: {done: all}\npool: 7'));
+test('panelViews: the title is never read for a ticket, it always shows raw; the link rule alone can set the ticket', () => {
+  const p = drive(spec('source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon", link: "https://x.test/2"}, {id: IDEA-4, title: "IDEA-4"}, {id: IDEA-5, title: "Luna IDEA-5 trial 2 EU"}, {id: IDEA-7, title: "no such word"}]}\ngoal: {done: all}\npool: 5'));
   const by = (id: string) => items(panelViews([p.st])[0]).find((i) => i.id === id)!;
-  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['IDEA-1 Spring 7: fix', 'IDEA-1']); // the lead: the id is the ticket, the title stays raw
-  assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['IDEA-2: colon', 'IDEA-2']);
-  assert.deepEqual([by('IDEA-30').title, by('IDEA-30').ticket], ['IDEA-3 not the id', undefined]); // another id's text: never a ticket
-  assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', 'IDEA-4']); // the title is the id alone: a ticket, the title whole
-  assert.deepEqual([by('IDEA-5').title, by('IDEA-5').ticket], ['Luna IDEA-5 trial 2 EU', 'IDEA-5']); // mid-title: a ticket, the title stays whole
-  assert.deepEqual([by('IDEA-6').title, by('IDEA-6').ticket], ['not IDEA-60 here', undefined]); // the hit runs into a word (IDEA-60): no boundary, no ticket
-  assert.deepEqual([by('IDEA-7').title, by('IDEA-7').ticket], ['no such word', undefined]); // no id, no link: no ticket
+  assert.deepEqual([by('IDEA-1').title, by('IDEA-1').ticket], ['IDEA-1 Spring 7: fix', undefined]); // a title that leads with the id: no ticket, the title raw
+  assert.deepEqual([by('IDEA-2').title, by('IDEA-2').ticket], ['IDEA-2: colon', 'IDEA-2']); // the http link carries the id, the title stays whole
+  assert.deepEqual([by('IDEA-4').title, by('IDEA-4').ticket], ['IDEA-4', undefined]); // the title is the id alone: still no ticket
+  assert.deepEqual([by('IDEA-5').title, by('IDEA-5').ticket], ['Luna IDEA-5 trial 2 EU', undefined]); // mid-title id: no ticket
+  assert.deepEqual([by('IDEA-7').title, by('IDEA-7').ticket], ['no such word', undefined]); // no link: no ticket
 });
 
 // ---- Agent reuse (reducer) ----

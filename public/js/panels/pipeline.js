@@ -1,12 +1,11 @@
 import { colHead, colsFor } from './columns.js';
-import { checkRow, JOB_STATES, pnBtn, progCell, tickDur, tickDurAll, watchedRun } from './jobrows.js';
+import { JOB_STATES, pnBtn, progCell, tickDur, tickDurAll } from './jobrows.js';
 import { wsPost } from '../api.js';
 import { agents, panelMap, WS } from '../state.js';
 import { ui } from '../ui.js';
 import { h } from '../util/dom.js';
 import { toast } from '../util/toast.js';
 
-const PIPELINE_SOURCE = '@pipelines'; // the parent key of a row for an item: @pipelines:<pid>/<item>
 const ended = (d) => d.status === 'done' || d.status === 'stopped';
 const POOL_DEBOUNCE_MS = 800; // the stepper sends one request this long after the last click
 const pending = new Map(); // pid -> { value, timer, sent }: a pool value the user chose that the panel data does not show yet
@@ -133,7 +132,6 @@ export const pipeline = {
     if (!parts.length) parts.push({ n: 0, word: d.status, sev: d.status === 'running' ? 'ok' : 'n' });
     return parts;
   },
-  deps: (d) => (d.columns?.length ? d.items.flatMap((i) => (i.checks ?? []).map((c) => { const r = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, c.name); return r && [r.state, r.stale, r.error, r.fields, r.progress, r.costUsd, r.detail, r.step]; })) : undefined), // the cells read the check rows of the jobs panel: a change in what they show redraws this panel (not asOf or changedAt, which move every poll)
   tip: (d, sum) => (d.status === 'paused' && d.note ? `${sum}\n${d.note}` : sum), // the whole reason, also for a folded panel
   collapsed: (d) => d.status === 'done' || d.status === 'stopped' || [...panelMap.values()].filter((p) => p.panel.kind === 'pipeline').length > 1, // several pipelines: all folded until opened
   // Pause or Resume, and the pool stepper (expanded only). Each request goes to /api/pipelines/<pid>/<action>; errors show as a toast.
@@ -175,8 +173,9 @@ export const pipeline = {
 export function itemCells(d, i, o = {}) {
   const cols = colsFor('pipeline', d).filter((c) => c.check), cell = (cls, ...c) => h('span', cls, ...c);
   const checkCell = (col) => {
-    if (!i.checks?.some((c) => c.name === col.check)) return null; // the check is not active at this step: no cell
-    const row = checkRow(`${PIPELINE_SOURCE}:${d.pid}/${i.id}`, col.check), f = col.field, pr = row?.progress;
+    const c = i.checks?.find((x) => x.name === col.check);
+    if (!c) return null; // the check is not active at this step: no cell
+    const row = c.row, f = col.field, pr = row?.progress; // the live row rides the payload: the pipeline polls its checks itself
     const v = !row || row.stale ? undefined : f.startsWith('fields.') ? row.fields?.[f.slice(7)] : f === 'progress' ? (Number.isFinite(pr?.done) ? (Number.isFinite(pr.total) ? `${pr.done}/${pr.total}` : String(pr.done)) : undefined) : f === 'costUsd' ? (Number.isFinite(row.costUsd) ? `$${row.costUsd.toFixed(2)}` : undefined) : row[f];
     const num = f !== 'state' && v !== undefined && v !== '' && /^-?[$\d]/.test(String(v)); // numbers and money sit on the right (W10)
     const td = h('span', `pck${num ? ' num' : ''}${f === 'state' && JOB_STATES.has(v) ? ` ck-${v}` : ''}`, v === undefined || v === '' ? '-' : String(v)); // text only: the script's text is never markup
@@ -186,7 +185,7 @@ export function itemCells(d, i, o = {}) {
     td.title = !row ? `${col.label}: no result yet` : row.stale ? `${col.label}: ${row.stale}` : row.error ? `${col.label}: ${row.error}` : v === undefined ? `${col.label}: no value` : `${col.label}: ${v}`;
     return td;
   };
-  const run = !i.cut && i.state === 'running' && i.run ? watchedRun(i.run.source, i.run.ref) : null;
+  const run = !i.cut && i.state === 'running' && i.run ? i.run.row ?? null : null; // the live run rides the payload: the pipeline polls its watched ids itself
   const js = i.cut ? 'unknown' : i.state === 'escalated' ? 'waiting' : i.state === 'done' || i.state === 'skipped' ? 'done' : i.state === 'stopped' ? 'stopped' : run && JOB_STATES.has(run.state) ? run.state : i.queued ? 'queued' : 'running'; // queued: in line at a serial step, gray (amber is the needs-you color alone; the header's `queued` counts list items not added yet and `@add` items waiting)
   const li = h('li', `jr pi st-${js}`); li.dataset.item = i.id; li.dataset.key = `${d.pid}/${i.id}`; li.dataset.state = i.state;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);

@@ -588,8 +588,12 @@ test('a tight jobs head ellipsizes its chips and the time cell uses the free wid
   const p = await jobsWorkspace(page);
   p.set('t1', { state: 'running', step: 'compile', startedAt: new Date(Date.now() - 8_400_000).toISOString() }); // "running 2h 20m": longer than the old fixed 90px
   await watchRunners(page, p.ws, p.name, ['t1']);
+  const b = fakeRunnerSource(); // a second runner with a row: the tight head must carry the filter button too
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Second', startedAt: new Date().toISOString() });
+  await watchRunners(page, p.ws, b.name, ['b1']);
   const block = jobsBlock(page);
-  await expect(block.locator('li.jr')).toHaveCount(1);
+  await expect(block.locator('li.jr')).toHaveCount(2);
   const width = (v: number) => expect.poll(async () => { await page.evaluate((x) => document.documentElement.style.setProperty('--panel-w', `${x}px`), v); return Math.round((await page.locator('#panels').boundingBox())!.width); }).toBeLessThan(v + 30); // a late resize clamps the panel: set it on every try
   // narrow: the chip stays inside the toggle and its text cuts with an ellipsis, not a raw clip
   await width(340);
@@ -602,8 +606,9 @@ test('a tight jobs head ellipsizes its chips and the time cell uses the free wid
   expect(tight.cut).toBe(true); // the pressure really reached the chip: the ellipsis is what shows, the full text stays in the title
   // wide: the Time cell keeps its whole text, the free width of the table is its to take
   await width(900);
-  await expect(block.locator('.jr .dur')).toHaveText(/running 2h/);
-  const dur = await block.locator('.jr .dur').evaluate((e) => ({ cw: e.clientWidth, sw: e.scrollWidth }));
+  const dur1 = jobRow(page, p.name, 't1').locator('.dur');
+  await expect(dur1).toHaveText(/running 2h/);
+  const dur = await dur1.evaluate((e) => ({ cw: e.clientWidth, sw: e.scrollWidth }));
   expect(dur.sw).toBeLessThanOrEqual(dur.cw); // the whole text fits: no ellipsis while the table has room
 });
 
@@ -629,9 +634,10 @@ test('running rows share one duration tier: minutes only, then hours with padded
 });
 
 // The remove cross of an ended row: one framed 24px icon slot (the glyph sized to the box, the frame
-// on all four sides, the house radius), anchored to its column's right edge with the same 3px of air
-// as the header's # chip, the danger red only on its own hover (a plain row hover changes nothing).
-test('the remove cross: a framed 24px slot flush with its column edge, red only on its own hover', async ({ page }) => {
+// on all four sides, the house radius) riding the # column, its slot exactly under the header's #
+// chip slot, its right edge meeting the chip's own right edge (both carry the same 3px of air), the
+// danger red only on its own hover (a plain row hover changes nothing).
+test('the remove cross: a framed 24px slot under the # chip, aligned with its right edge, red only on its own hover', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('d1', { state: 'done', label: 'Done one', startedAt: new Date(Date.now() - 3600_000).toISOString(), finishedAt: new Date().toISOString() });
@@ -646,7 +652,9 @@ test('the remove cross: a framed 24px slot flush with its column edge, red only 
     return { w: Math.round(b.width), h: Math.round(b.height), radius: cs.borderRadius, fs: cs.fontSize,
       borders: [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth],
       color: cs.color, bg: cs.backgroundColor, shadow: cs.boxShadow, air: Math.round(slot.right - b.right),
-      cbAir: cb && cbSlot ? Math.round(cbSlot.right - cb.getBoundingClientRect().right) : null };
+      cbAir: cb && cbSlot ? Math.round(cbSlot.right - cb.getBoundingClientRect().right) : null,
+      chip: cb ? Math.round(b.right - cb.getBoundingClientRect().right) : null,
+      seat: cbSlot ? Math.round(slot.right - cbSlot.right) : null };
   });
   expect([seat.w, seat.h], 'the cross is the square 24px icon slot').toEqual([24, 24]);
   expect(seat.fs, 'the glyph fills the box').toBe('18px');
@@ -654,8 +662,10 @@ test('the remove cross: a framed 24px slot flush with its column edge, red only 
   expect(new Set(seat.borders).size, 'the frame sits on all four sides alike').toBe(1);
   expect(seat.borders[0]).not.toBe('0px');
   expect(seat.shadow, 'no glow ring, the frame alone').toBe('none');
-  expect(seat.air, 'the cross is anchored to its column edge with the chip 3px of air').toBe(3);
-  expect(seat.cbAir, 'the # chip carries the same air in its own column').toBe(3);
+  expect(seat.seat, 'the cross slot sits exactly under the # chip slot').toBe(0);
+  expect(seat.chip, 'the cross right edge meets the # chip own right edge').toBe(0);
+  expect(seat.air, 'the cross carries the same 3px of air to the column edge as the chip').toBe(3);
+  expect(seat.cbAir, 'the # chip carries the same air in its column').toBe(3);
   // the wide-grid cell rule clips every .l1 child; the 24px cross sits in an 18px cell, so the slot
   // must stay unclipped or the frame loses its top and bottom sides (the stripes defect)
   expect(await xb.evaluate((e) => getComputedStyle(e.closest('.x') as Element).overflow), 'the slot clips nothing of the taller cross').toBe('visible');
@@ -715,15 +725,21 @@ test('the start stamp of a row: the painted tip below the row, never the native 
 });
 
 // The pending of a forced round is honest without words: both Check now seats (the toolbar's ↻ and
-// the stale banner's Refresh) become the spinning glyph alone, disabled and aria-busy for the whole
-// round; a click while a round runs is a silent no-op (no second round), and the button restores.
+// the stale banner's Refresh) become the spinning glyph alone, disabled and aria-busy until the click's
+// POST answers (the server acks at once and the round runs on; the test gates the reply itself, so the
+// pending is on screen as long as the reply is held); a click while a reply runs is a silent no-op
+// (no second round), and the button restores.
 test('Check now: the spinner-only pending of a forced round, a mid-round click ignored, the button restored', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('c1', { state: 'running', label: 'Run one', startedAt: new Date().toISOString() });
   await watchRunners(page, p.ws, p.name, ['c1', 'fail-1']); // no row file for fail-1: every poll of the id exits 1, the source goes stale
+  const b = fakeRunnerSource(); // a second runner with a row: the filter button needs two occupied runners
+  await b.approve(page);
+  b.set('b1', { state: 'running', label: 'Healthy' });
+  await watchRunners(page, p.ws, b.name, ['b1']);
   const block = jobsBlock(page);
-  await expect(block.locator('li.jr')).toHaveCount(2);
+  await expect(block.locator('li.jr')).toHaveCount(3); // c1, fail-1 and the healthy second runner's row
   // the refresh gate: the forced round answers only when the test frees it, so the pending is on screen
   const gate = () => {
     let free: () => void = () => {};

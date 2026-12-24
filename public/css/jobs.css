@@ -69,9 +69,10 @@
   justify-content: center;
 }
 /* the remove button: one framed 24px icon slot like the header's columns button (the glyph sized to
-   the box, the frame on all four sides, the house radius), anchored to its column's right edge with
-   the same 3px of air so it reads flush with the panel edge like the # chip; the danger reads in the
-   red hover only, the rest state is the same muted frame in every row, never a brighter box */
+   the box, the frame on all four sides, the house radius), anchored with the same 3px of air: in the
+   narrow layout to the row's right edge, in the wide grid to the # chip's own right edge (the chip
+   carries the same air in the header); the danger reads in the red hover only, the rest state is
+   the same muted frame in every row, never a brighter box */
 .jr .x .xb {
   position: absolute;
   right: 3px;
@@ -177,10 +178,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* the runner name sits on the same ink tier as the row's other readable cells (a muted runner read
+   as second-class next to the brighter step and detail), so no color here */
 .jr .runner-source {
   flex: none;
   font: 400 13.5px var(--font-ui);
-  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -311,7 +313,7 @@
   box-shadow: inset 0 -2px 0 var(--cyan);
 }
 @container panels (min-width: 640px) {
-  /* one line per job, columns: label, source, id, step, detail, progress, duration, cost, x */
+  /* one line per job, columns: label, source, id, step, detail, progress, duration, cost; the remove cross rides the pinned # column, directly under the chip */
   /* a shared grid: the list owns the tracks, each row takes them as a subgrid, so every column starts at the same x in all rows; a column nobody fills is 0 wide */
   .pn-list:has(> .jr) {
     display: grid;
@@ -355,12 +357,13 @@
     bottom: auto;
     align-self: stretch;
     margin: 2px 0;
-    grid-column: var(--g-x);
+    grid-column: var(--g-cb); /* the # column: the cross sits directly under the header's chip */
     grid-row: 1;
-    width: 28px;
-    min-width: 28px;
+    width: auto; /* the narrow rule's fixed 28px must not keep the slot from spanning the track */
   }
-  /* the wide grid only sets the slot: the button itself is right-anchored by the shared rule above */
+  /* the wide grid only sets the slot: the slot lands exactly under the header's # chip slot (the row
+     and the header carry the same 4px of right padding), so the shared 3px right anchor above meets
+     the chip's own right edge */
   /* 13 + a cell's 10px air = the 23px the status bar and text were set in; the first track includes these 13px (ROW_PAD), whichever column is first */
   /* a column dragged to 0 still holds its 20px of air: it is cut at the list's edge instead of widening the list; the zone scrolls sideways as a whole (nothing sticky, C4) */
   .pn[data-kind='jobs'] .pn-body,
@@ -420,11 +423,13 @@
   text-transform: none;
   font: 600 13px var(--font-ui);
 }
-/* the filter popover: one list of All runners plus one option per runner */
+/* the filter popover: one list of All runners plus one option per runner; capped to the viewport so a long list scrolls instead of clipping */
 .jf-pop {
   position: fixed;
   z-index: 11;
   min-width: 280px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: 4px 0;
   background: var(--pop-bg);
   border: 1px solid var(--line-strong);

@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
-import { test, expect, createWs, open, patch, post, say, uniq, tmp, panelsOf, archivePolling, metricsCleanup, fakeMetricCollector, metricsWorkspace, metricsBlock, metricCard, fakeRunnerSource, jobsWorkspace, jobsBlock, jobRow, watchRunners, onlyRunnerSources, type Page } from '../../e2e/helpers.ts';
+import { test, expect, createWs, open, patch, post, say, uniq, tmp, panelsOf, archivePolling, metricsCleanup, fakeMetricCollector, metricsWorkspace, metricsBlock, metricCard, jobsWorkspace, jobsBlock, jobRow, watchRunners, onlyRunnerSources, type Page } from '../../e2e/helpers.ts';
 import { PORT } from '../../playwright.config.ts';
 import { writeServerConfigs } from '../../e2e/runners-config-file.ts';
 import { tool, specFile, caller, agentOf, block, line, TIX } from '../../e2e/pipeline/panel-support.ts';
@@ -252,27 +252,8 @@ test('panels-extra-metrics-620-list: a 620px panel keeps the list layout and dro
 // ---- the Jobs panel ----
 
 const scoped = async (page: Page, names: () => string[]) => { await onlyRunnerSources(page, names); await page.evaluate(() => (window as unknown as { loadRunnerSources: () => void }).loadRunnerSources()); };
-const jfPop = (page: Page) => page.locator('.jf-pop');
-
-test('panels-extra-jobs-filtered-empty: the filter names a runner with no rows', async ({ page }) => {
-  const a = await jobsWorkspace(page);
-  const b = fakeRunnerSource();
-  await b.approve(page);
-  a.set('a1', { state: 'running', label: 'Job one' });
-  a.set('a2', { state: 'running', label: 'Job two' });
-  await watchRunners(page, a.ws, a.name, ['a1', 'a2']);
-  await scoped(page, () => [a.name, b.name]);
-  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(2, { timeout: 15_000 });
-  const empty = jobsBlock(page).locator('.pn-empty');
-  for (let i = 0; i < 5 && !(await empty.textContent().catch(() => '') ?? '').includes(b.name); i++) {
-    if (!(await jfPop(page).isVisible())) await jobsBlock(page).locator('button.jf').click().catch(() => {});
-    await jfPop(page).locator('.jf-it', { hasText: b.name }).click().catch(() => {});
-    await page.waitForTimeout(300);
-  }
-  await expect(empty).toHaveText(`No jobs from ${b.name} yet.`);
-  await expect(jfPop(page)).toBeHidden();
-  await shot(page, 'panels-extra-jobs-filtered-empty.png', jobsBlock(page));
-});
+// No filtered-empty shot any more: the filter button exists only with two or more occupied runners,
+// and a selected runner always has rows, so the filter can never name a runner with no rows.
 
 test('panels-extra-jobs-drag: the drop marker on the row under the pointer', async ({ page }) => {
   const a = await jobsWorkspace(page);
@@ -517,7 +498,7 @@ const SHOTS = [
   'panels-extra-text-tile-clamp', 'panels-extra-metrics-popover', 'panels-extra-sparkline-tooltip',
   'panels-extra-graphs-on', 'panels-extra-groups', 'panels-extra-stale-tag',
   'panels-extra-metrics-narrow-sum', 'panels-extra-metrics-620-list',
-  'panels-extra-jobs-filtered-empty', 'panels-extra-jobs-drag',
+  'panels-extra-jobs-drag',
   'panels-extra-pipeline-single', 'panels-extra-pipeline-long-title', 'panels-extra-pipeline-summary-fold',
   'panels-extra-pipeline-version', 'panels-extra-pipeline-ended',
   'panels-extra-queue-empty', 'panels-extra-queue-many',

@@ -13,7 +13,7 @@ import { classify, recordOutcome } from '../server/health.ts';
 import { slugOf, journalKey, uniqueSuffix } from '../server/slug.ts';
 import { arbiterNotesPrompt, creatorNotesLine, ensureWorkspaceNotes, migrationNotice, saveTurnText, restoreArchivedNotes, archiveNotesAsync, countOpenItems, lintOpenItems, readPlain, migrateArchivedNotes, workspaceDir, writeIndex } from '../notes/notes-layout.ts';
 import { createPanels, type Panel } from '../panels/panels.ts';
-import { activeIn, createJobs } from '../runners/runners.ts';
+import { activeIn, createJobs, type Change, type PanelsApi } from '../runners/runners.ts';
 import { getRunnersConfig } from '../runners/runners-config.ts';
 import { pollSProblem, queueTickProblem, setGlobalEnabled, setKeepLogs, setPollSOverride, setQueueTickOverride } from '../runners/runner-settings.ts';
 import { pruneAllRuns, RUN_ID_RE, runLog, runsOf } from '../runners/runner-runs.ts';
@@ -60,7 +60,7 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, logistsRoster, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
@@ -394,25 +394,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // stepPrompt is the step's own system_prompt as written: the role text the spawn merged into the agent's prompt cancels out of the comparison (the pipeline pins the role itself).
     agentInfo: (id) => { const a = agents.get(id); if (!a || a.status === 'stopped' || a.status === 'error') return undefined; const role = a.role ? squadOf()?.roles.find((r) => r.id === a.role) : undefined; return { idle: a.status === 'idle' && !restartCut.has(id), tokens: a.ctxTokens ?? a.context?.tokens ?? 0, costUsd: a.costUsd, model: a.model, effort: a.effort, stepPrompt: a.stepPrompt === rolePromptOf(role) ? undefined : a.stepPrompt, cwd: a.cwd }; },
     send: (id, text) => sendToAgentCore(id, text), // the raw core: begin() runs it inside chained api tasks
-    checkSource: (source) => { jobs.check(source); },
-    canCancel: (source) => { try { return !!jobs.check(source).manifest.cancel; } catch { return false; } },
-    watching: (source, ref) => jobs.has(source, ref),
-    // A watch step: the external id goes on the jobs list at once and is polled now. A row that was final is set back to unknown, so the poll tells the final status it has now (`always`), after the move is logged.
+    checkSource: (source) => { pipeJobs.check(source); },
+    canCancel: (source) => { try { return !!pipeJobs.check(source).manifest.cancel; } catch { return false; } },
+    watching: (source, ref) => pipeJobs.has(source, ref) || jobs.has(source, ref),
+    // A watch step: the external id goes to the pipeline's own poller at once and is polled now, never to the jobs panel. An id the jobs panel already holds (the arbiter watched it itself) stays that one row: the pipeline reads it and never watches it twice.
     watch: (source, ref, label, parent) => {
-      jobs.enlist(source, [ref], { [ref]: label }, parent);
-      void jobs.poll(source).catch(() => {});
+      if (jobs.has(source, ref)) { void jobs.poll(source).catch(() => {}); return; }
+      pipeJobs.enlist(source, [ref], { [ref]: label }, parent);
+      void pipeJobs.poll(source).catch(() => {});
     },
     checks: {
       check: (source, o) => {
-        const m = jobs.check(source).manifest;
+        const m = pipeJobs.check(source).manifest;
         if (o.id !== undefined && !idOk(m, o.id)) throw new Error(`id ${JSON.stringify(String(o.id).slice(0, 60))} is not accepted by the idPattern of ${source}`);
         if (o.everyS !== undefined && o.everyS < m.pollS) throw new Error(`every is shorter than the poll interval of ${source} (${m.pollS}s)`);
-        if (o.ids > m.maxIds) throw new Error(`up to ${o.ids} items at once (pool x checks) need more ids than ${source} allows (maxIds ${m.maxIds})`);
+        if (liveIds(source) + o.ids > m.maxIds) throw new Error(`up to ${o.ids} items at once (pool x checks) need more ids than ${source} allows (maxIds ${m.maxIds})`);
       },
-      enlist: (source, id, parent, name, everyS) => { jobs.enlistCheck(source, id, parent, name, everyS); },
-      drop: (parent, name) => { jobs.unwatchParent(parent, name); },
-      poll: (source) => { void jobs.poll(source).catch(() => {}); },
+      enlist: (source, id, parent, name, everyS) => { if (!jobs.has(source, id)) pipeJobs.enlistCheck(source, id, parent, name, everyS); },
+      drop: (parent, name) => { pipeJobs.unwatchParent(parent, name); },
+      poll: (source) => { void pipeJobs.poll(source).catch(() => {}); void jobs.poll(source).catch(() => {}); },
     },
+    // The live rows of the pipeline's own polls, joined into the pipeline panel payload; a check whose id the jobs panel already holds reads that row instead.
+    runRow: (source, id) => pipeJobs.row(source, id) ?? jobs.row(source, id),
+    checkRow: (source, id, parent, name) => pipeJobs.checkRow(source, id, parent, name) ?? jobs.row(source, id),
     // A script step runs one argv command, never a shell. workdir item: the item's own worktree, or (with no project repo) a plain folder of the item's name; workdir none: a fresh empty folder that goes when the command ends.
     exec: (argv, o) => runScriptCommand(argv, o),
     scriptDir: async (pid, branch, workdir) => {
@@ -1691,13 +1695,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
       const ok_ = usableSources(runnerSourceList(registry()), meta.runnerSources, activeIn);
       return ok(ok_.length ? ok_.map(({ name, description, mode, restartPolicy, queueTickS, idPattern, needs, pollS, maxIds, canCancel }) => ({ name, description, mode, restartPolicy, queueTickS, idPattern, needs, pollS, maxIds, canCancel })) : 'no approved runner source is enabled for this workspace');
     }),
-    tool('watch_runners', 'Put jobs on the jobs panel (one runner per id) and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[runners]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed runner source and for ids its idPattern does not accept.', {
+    tool('watch_runners', 'Put jobs on the jobs panel (one runner per id) and have Jarvis poll them with an approved source, with no model turn per poll. You get one batched "[runners]" message when a job changes state. Call it right after a job starts. Refused for an unapproved, disabled or changed runner source and for ids its idPattern does not accept. An id a pipeline item waits on is already polled by the pipeline and is not watched again.', {
       source: z.string().describe('runner source name from list_runner_sources'),
       ids: z.array(z.string()).describe('job ids, as the runner source expects them'),
       labels: z.record(z.string(), z.string()).optional().describe('short label per id'),
     }, async ({ source, ids, labels }) => {
-      const r = await jobs.watch(source, ids, labels);
-      return ok(r.rows.map((x) => ({ id: x.id, runnerId: x.runnerId, state: x.state, ...(x.stale && { stale: x.stale }) })));
+      const free = ids.filter((id) => !pipelines.watching(source, id)); // a pipeline-owned id is never a row of the jobs panel
+      if (!free.length) return ok(ids.map((id) => ({ id, note: 'polled by a pipeline item that waits on it' })));
+      const r = await jobs.watch(source, free, labels);
+      const rows = r.rows.map((x) => ({ id: x.id, runnerId: x.runnerId, state: x.state, ...(x.stale && { stale: x.stale }) }));
+      return ok(ids.length === free.length ? rows : [...rows, ...ids.filter((id) => !free.includes(id)).map((id) => ({ id, note: 'polled by a pipeline item that waits on it' }))]);
     }),
     tool('clear_runners', 'Drop rows from the jobs panel: the given ids, and with keepCurrent every finished row (done, failed, stopped), keeping the queued, running and waiting ones.', {
       ids: z.array(z.string()).optional(),
@@ -1706,11 +1713,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (!ids?.length && !keepCurrent) throw new Error('give ids, or keepCurrent true');
       return ok(jobs.clear({ ids, keepCurrent }));
     }),
-    tool('runners_status', 'Current rows of the jobs panel and the freshness of each source, from Jarvis memory. Runs no runner source and makes no external call.', {}, async () => ok(jobs.jobs())),
+    tool('runners_status', 'Current rows of the jobs panel and of the pipeline watches and checks, and the freshness of each source, from Jarvis memory. Runs no runner source and makes no external call.', {}, async () => {
+      const a = jobs.jobs(), b = pipeJobs.jobs();
+      return ok({ rows: [...a.rows, ...b.rows], status: [...a.status, ...b.status.filter((p) => !a.status.some((q) => q.source === p.source))] });
+    }),
     tool('cancel_runner', 'Cancel the external job of one runner with the cancel command of its runner source (canCancel in list_runner_sources). Call it only when the user asks for it or a pipeline rule requires it, never on your own. Refused for a runnerId that is not of that source and this workspace, for a runner source without cancel, and for an unapproved, disabled or changed one; then nothing runs. The runner source is polled right after.', {
       source: z.string().describe('runner source name from list_runner_sources'),
       runnerId: z.string().describe('the runnerId from watch_runners or runners_status'),
-    }, async ({ source, runnerId }) => ok(await jobs.cancel(source, runnerId))),
+    }, async ({ source, runnerId }) => ok(await cancelAny(source, runnerId))),
     ...(meta.notes ? [tool('propose_runner_source', 'Offer a finished runner source folder for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
       name: z.string().describe('runner source name, equal to the manifest name'),
       dir: z.string().describe('absolute path of the runner source folder'),
@@ -1748,11 +1758,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
       resume: z.boolean().optional(),
     }, async (a) => ok(await pipelines.start(a))),
     tool('pipeline_list', 'List the specs in the pipelines folder of this workspace\'s data folder: name, description, steps, source, goal, whether each is valid (else its first error) and which pipelines of this workspace use it. Starts nothing.', {}, async () => ok(pipelines.list())),
-    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". A skipped item is rerun with resolve "retry" (the step it was skipped at) or "step:<name>", only when the user asks and only while the pipeline is working; with no free pool slot it waits before the queued items; a paused pipeline refuses it (resume first); at a serial step retry lands at the head of the line of that step. A done item is run again with resolve "retry" or "step:<name>" and rerun: true, only when the user asks and while the pipeline is working (refused when the goal is covered; it waits like a skipped rerun when the pool is full); the earlier refs of the item stay as its previous runs and a move with one of them is refused, as is a ref another item holds or held unless ref_reuse: true. resolve "done" with note (why) finishes an escalated or skipped item without a step agent, also while paused, when the user says its work is already done; its branch is collected as for any done item unless collect: false, and a failed collect refuses the call. It is refused when it would reach a numeric goal while other items are in progress (the pipeline would end and stop their agents): wait for them to finish, or resolve skip. resolve "skip" also removes an item that waits and never started, while the pipeline runs or is paused: an "@add" item still in the queue, a waiting rerun (the item stays as it was: skipped or done) or an item in line at a serial step with no agent yet (it is skipped; the next in line gets the agent). Unstarted items of a list source stay in the spec file: edit it, and the server applies the change on its own. An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room, also while the pipeline is paused (it starts on resume; refused for a duplicate id, the id of a list source item that has not started (it starts by itself), an invalid new_item, a bad position or a pipeline that has ended). A new_item may carry an explicit ticket: the Ticket column of the pipeline panel shows it first and falls back to the title and link rules when it is absent.', {
+    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". A skipped item is rerun with resolve "retry" (the step it was skipped at) or "step:<name>", only when the user asks and only while the pipeline is working; with no free pool slot it waits before the queued items; a paused pipeline refuses it (resume first); at a serial step retry lands at the head of the line of that step. A done item is run again with resolve "retry" or "step:<name>" and rerun: true, only when the user asks and while the pipeline is working (refused when the goal is covered; it waits like a skipped rerun when the pool is full); the earlier refs of the item stay as its previous runs and a move with one of them is refused, as is a ref another item holds or held unless ref_reuse: true. resolve "done" with note (why) finishes an escalated or skipped item without a step agent, also while paused, when the user says its work is already done; its branch is collected as for any done item unless collect: false, and a failed collect refuses the call. It is refused when it would reach a numeric goal while other items are in progress (the pipeline would end and stop their agents): wait for them to finish, or resolve skip. resolve "skip" also removes an item that waits and never started, while the pipeline runs or is paused: an "@add" item still in the queue, a waiting rerun (the item stays as it was: skipped or done) or an item in line at a serial step with no agent yet (it is skipped; the next in line gets the agent). Unstarted items of a list source stay in the spec file: edit it, and the server applies the change on its own. An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room, also while the pipeline is paused (it starts on resume; refused for a duplicate id, the id of a list source item that has not started (it starts by itself), an invalid new_item, a bad position or a pipeline that has ended). A new_item may carry an explicit ticket: the Ticket column of the pipeline panel shows it; without it the column shows the id only when the item has an http(s) link, never anything read out of the title.', {
       pipeline: z.string(),
       item: z.string(),
       verdict: z.enum(['verified', 'partial', 'failed']).optional(),
-      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional(), ticket: z.string().trim().min(1).max(200).optional() }).optional().describe('item "@source": the item the intake agent found (its ITEM line and text); item "@add": the item to add. ticket: an explicit ticket id for the panel Ticket column (optional; without it the column falls back to the title and link rules)'),
+      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional(), ticket: z.string().trim().min(1).max(200).optional() }).optional().describe('item "@source": the item the intake agent found (its ITEM line and text); item "@add": the item to add. ticket: an explicit ticket id for the panel Ticket column (optional; without it the column shows the id only when the item has an http(s) link)'),
       position: z.union([z.number().int().min(0), z.enum(['front', 'end'])]).optional().describe('item "@add" only: place in the queue of waiting items; "front" or 0 = next in line, a number = that index, "end" (default) = last; past the end counts as end'),
       exhausted: z.boolean().optional().describe('item "@source" only: the intake agent found no more items'),
       report: z.string().optional().describe('absolute path of the report file, if the agent named one'),
@@ -1918,7 +1928,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() : '');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf()) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
@@ -2023,6 +2033,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (still.length) throw new Error(`agents are still working or waiting for you: ${still.join(', ')}. Stop them first.`);
     closed = true;
     await jobs.dispose(); // the workspace leaves: its daemons are killed whatever their restart policy
+    await pipeJobs.dispose();
     collectors.stop();
     openItems?.stop();
     // shortcut: aborts at once, so the spend of a turn still being interrupted is lost; wait for its result if archiving mid-stop matters
@@ -2041,6 +2052,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // Half-detached: put back what was already moved so the workspace stays usable, then report.
       closed = false;
       if (jobs.hasWork()) jobs.start();
+      if (pipeJobs.hasWork()) void pipeJobs.start();
       collectors.start();
   if (!jobsOn()) panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
@@ -2106,26 +2118,48 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   restore();
-  // Jobs source: the watch list comes back from the panel's last rows; it polls at startup only when a job is unfinished.
+  // The shared sink of the runners pollers: every state change of a row goes through externalLine() first (it applies the auto-move of an arbiter: false watch step itself, so filtering before it would kill those moves). Its verdict then splits the batch: true (a pipeline-owned id whose change needs no arbiter turn) drops the change whole, so a part of only such changes wakes nobody; false (no item waits: the arbiter may watch the id itself) and { line } (a watch step the arbiter routes, or a dirty auto-move) keep it, the line following the status message with the exact pipeline_advance call.
+  // One change at a time, in order: each auto-move runs on the workspace chain. A failed move keeps the change, with no line: the arbiter reads the status itself.
+  const routeChanges = async (changes: Change[]) => {
+    const kept: typeof changes = [], lines: string[] = [];
+    for (const c of changes) {
+      const v = await pipelines.externalLine(c).catch(() => false as const);
+      if (v === true) continue;
+      kept.push(c);
+      if (v !== false) lines.push(v.line);
+    }
+    if (kept.length) await systemNote(jobsMessage(kept) + lines.map((l) => `\n${l}`).join(''));
+  };
+  // Jobs source: the watch list comes back from the panel's last rows; it polls at startup only when a job is unfinished. It holds the user's rows only: a pipeline's watches and checks never enlist here.
   const jobs = createJobs({
     ws: meta.id, panels, registry: registry(), allowed: () => meta.runnerSources,
     always: (source, id) => pipelines.watching(source, id),
-    onChanges: async (changes) => {
-      // externalLine() first for every change: it applies the auto-move of an arbiter: false watch step itself, so filtering before it would kill those moves. Its verdict then splits the batch: true (a pipeline-owned id whose change needs no arbiter turn) drops the change whole, so a part of only such changes wakes nobody; false (no item waits: the arbiter may watch the id itself) and { line } (a watch step the arbiter routes, or a dirty auto-move) keep it, the line following the status message with the exact pipeline_advance call.
-      // One change at a time, in order: each auto-move runs on the workspace chain. A failed move keeps the change, with no line: the arbiter reads the status itself.
-      const kept: typeof changes = [], lines: string[] = [];
-      for (const c of changes) {
-        const v = await pipelines.externalLine(c).catch(() => false as const);
-        if (v === true) continue;
-        kept.push(c);
-        if (v !== false) lines.push(v.line);
-      }
-      if (kept.length) await systemNote(jobsMessage(kept) + lines.map((l) => `\n${l}`).join(''));
-    },
+    onChanges: routeChanges,
     onNotice: (n) => systemNote(`[runners] ${n.text}`),
     onCancel: (c) => emit('runner_cancel_requested', c),
   });
   if (jobs.hasWork()) jobs.start();
+  // The pipeline's own poller: the same machinery over the same registry, but its rows (watch refs and check ids) live in memory only, never in the jobs panel, and its timer is the pipeline's alone. The sink keeps no panel: it only repaints the pipeline panels, whose payload joins the live rows through the runRow/checkRow deps.
+  const pipelineSink: PanelsApi = { setPanel: () => publishPipelines(), removePanel: () => publishPipelines(), setPanelStatus: () => {}, panels: () => [], onPanelAction: () => {} };
+  const pipeJobs = createJobs({
+    ws: meta.id, panels: pipelineSink, registry: registry(), allowed: () => meta.runnerSources,
+    always: (source, id) => pipelines.watching(source, id),
+    onChanges: routeChanges,
+    onNotice: (n) => systemNote(`[runners] ${n.text}`),
+    onCancel: (c) => emit('runner_cancel_requested', c),
+  });
+  // The live ids a runner source is polled for here, across both pollers: the start gate of a spec's checks counts them against its maxIds.
+  const liveIds = (source: string) => new Set([...jobs.jobs().rows, ...pipeJobs.jobs().rows].filter((r) => r.source === source && (r.pending || ['queued', 'running', 'waiting', 'unknown'].includes(r.state))).map((r) => r.id)).size;
+  // cancel_runner and the /api/runners/cancel route: the row may live in either poller (a user row or a pipeline watch). A check row is refused by both, as before.
+  const cancelAny = async (source: string, runnerId: string) => {
+    try { return await jobs.cancel(source, runnerId); } catch (e) { if ((e as { status?: number }).status !== 404) throw e; }
+    return await pipeJobs.cancel(source, runnerId);
+  };
+  // The tick of a runner may sit on a pipeline watch row too (the Runners dialog): the same fallback.
+  const setPollSAny = (runnerId: string, pollS: number | null) => {
+    try { return jobs.setPollS(runnerId, pollS); } catch (e) { if ((e as { status?: number }).status !== 404) throw e; }
+    return pipeJobs.setPollS(runnerId, pollS);
+  };
   // Metric collectors: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.
   const collectors = createMetricCollectors({ hub: metricCollectorsHub(), file: join(DATA, 'metric-collector-samples.jsonl'), allowed: () => meta.metricCollectors, panels, timers: true });
   collectors.start();
@@ -2150,7 +2184,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // api calls) and fills restartCovered, so the cut note must be computed after it: without it their arbiter would
   // wait for a report that never comes. One note per item, then the one cut note.
   setImmediate(() => void (async () => {
-    const interruptedSteps = await pipelines.restartNotes((id) => restartCut.has(id) && !!restartCovered.add(id), (source, ref) => jobs.jobs().rows.find((r) => r.source === source && r.id === ref)?.state); // read now: restartCut empties as agents run again
+    const interruptedSteps = await pipelines.restartNotes((id) => restartCut.has(id) && !!restartCovered.add(id), (source, ref) => (pipeJobs.row(source, ref) ?? jobs.row(source, ref))?.state); // read now: restartCut empties as agents run again
     for (const l of interruptedSteps) await systemNote(l);
     const cutNote = restartCutNote(restartCut, restartCovered, (id) => !!agents.get(id)?.logist);
     if (cutNote) await systemNote(cutNote);
@@ -2189,6 +2223,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     summary,
     panels,
     jobs,
+    pipeJobs, // the pipeline's own poller (watch refs and check ids): the routes below fall back to it for a row the jobs panel does not hold
+    setRunnerTick: (runnerId: string, pollS: number | null) => setPollSAny(runnerId, pollS),
+    cancelRunner: (source: string, runnerId: string) => cancelAny(source, runnerId),
     collectors,
     syncOpenItems,
     refreshOpenItems: () => openItems?.refresh(),
@@ -2331,7 +2368,7 @@ export const sweepIdleAgents = async (now = Date.now()): Promise<void> => {
 setInterval(() => void sweepIdleAgents().catch((e) => console.error(`idle sweep failed: ${(e as Error).message}`)), 30_000).unref();
 
 // Server shutdown: stops every workspace's runners (kill_on_stop daemons are killed, survive daemons keep running).
-export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => w.jobs.stop()));
+export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => Promise.all([w.jobs.stop(), w.pipeJobs.stop()])));
 
 function saveRegistry() {
   // Temp file + rename: a crash mid-write never leaves a half-written registry.
@@ -2808,8 +2845,8 @@ export function setRunnerSourceConfig(b: { name?: unknown; label?: unknown }) {
     throw fail(400, (e as Error).message);
   }
 }
-// GET /api/runners?ws=: the runners of one workspace.
-export const listRunners = (ws: unknown) => wsOrFail(ws).jobs.runners();
+// GET /api/runners?ws=: the runners of one workspace (the user's rows and the pipeline watch rows; check rows are not listed: their tick comes from the pipeline spec).
+export const listRunners = (ws: unknown) => { const w = wsOrFail(ws); return [...w.jobs.runners(), ...w.pipeJobs.runners()]; };
 // GET /api/pipelines?ws=: the spec catalog and the running pipelines of one workspace.
 export const pipelineOverview = (ws: unknown) => wsOrFail(ws).pipelines.overview();
 // POST /api/pipelines/start: the same start as the arbiter's pipeline_start tool, from the UI.
@@ -2859,11 +2896,11 @@ export const pipelineNext = async (ws: unknown, pid: string) => wsOrFail(ws).pip
 export function setRunnerPollS(ws: unknown, runnerId: unknown, pollS: unknown) {
   const w = wsOrFail(ws);
   if (pollS === undefined) throw fail(400, 'runner settings: pollS is missing. Allowed: a number of seconds, or null to reset.');
-  const r = w.jobs.setPollS(String(runnerId), pollS as number | null);
+  const r = w.setRunnerTick(String(runnerId), pollS as number | null);
   w.emitRunnerSettingsChanged(r);
 }
 // POST /api/runners/cancel: the same code as the cancel_runner tool.
-export const cancelRunner = (ws: unknown, source: unknown, runnerId: unknown) => wsOrFail(ws).jobs.cancel(String(source), String(runnerId));
+export const cancelRunner = (ws: unknown, source: unknown, runnerId: unknown) => wsOrFail(ws).cancelRunner(String(source), String(runnerId));
 // Empty or no list = all approved of the kind.
 export function setWorkspaceRunnerSources(id: string, list?: unknown) {
   const w = wsOrFail(id);

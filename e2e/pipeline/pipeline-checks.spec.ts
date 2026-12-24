@@ -30,6 +30,7 @@ checks:
       - {key: state, label: Cluster, field: state}
 `;
 const POD = 'c-k8s-pods', STATE = 'c-k8s-state';
+const statusRows = (call: ReturnType<typeof caller>) => async () => (JSON.parse(await call('runners_status', {})).rows) as any[];
 const cell = (l: ReturnType<typeof line>, key: string) => l.locator(`[data-ck="${key}"]`);
 
 // A box that exists and held still over two reads: the panel redraws after a drag or a state update, and a read in between sees a detached element (null) or a half-laid-out one.
@@ -66,8 +67,9 @@ test('check columns: the values are cells of the item lines, follow the source (
     const xs = await b.locator(`li.pi [data-ck="${POD}"]`).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
     return xs.length === 3 && xs.every((x) => x > 0) && new Set(xs).size === 1;
   }, { message: 'the Pods cell keeps one column x in every row' }).toBe(true);
-  // the check rows are job rows under the item, not rows of the Jobs panel
-  const rows = (await jobRows(page, ws)).filter((r) => r.check === 'k8s');
+  // the check rows are the pipeline own rows, under the item: never rows of the jobs panel, still listed by runners_status
+  expect((await jobRows(page, ws)).filter((r) => r.check === 'k8s')).toEqual([]);
+  const rows = (await statusRows(call)()).filter((r) => r.check === 'k8s');
   expect(rows.map((r) => r.parent).sort()).toEqual(['@pipelines:chk/c1', '@pipelines:chk/c2', '@pipelines:chk/c3']);
   await expect(page.locator('#panels li.jr[data-key^="@pipelines"], #panels li.jr[data-key^="' + src.name + ':"]')).toHaveCount(0);
   // a change shows within polls; a failed source is polled on and may recover
@@ -101,10 +103,11 @@ test('check columns: the values are cells of the item lines, follow the source (
   // an item that is done loses its cells and its rows
   expect(await call('pipeline_advance', { pipeline: 'chk', item: 'c1', verdict: 'verified', agent: agentOf(ws, 'c1') })).toContain('c1 a -> done');
   await expect(line(page, 'chk', 'c1')).toHaveCount(0);
-  await expect.poll(async () => (await jobRows(page, ws)).filter((r) => r.check === 'k8s').map((r) => r.parent).sort()).toEqual(['@pipelines:chk/c2', '@pipelines:chk/c3']);
+  expect((await statusRows(call)()).filter((r) => r.check === 'k8s').map((r) => r.parent).sort()).toEqual(['@pipelines:chk/c2', '@pipelines:chk/c3']);
+  expect((await jobRows(page, ws)).filter((r) => r.check)).toEqual([]);
   // the whole pipeline ends: no rows, no columns
   for (const i of ['c2', 'c3']) await call('pipeline_advance', { pipeline: 'chk', item: i, verdict: 'verified', agent: agentOf(ws, i) });
-  await expect.poll(async () => (await jobRows(page, ws)).filter((r) => r.check).length).toBe(0);
+  expect((await statusRows(call)()).filter((r) => r.check)).toEqual([]);
   await expect(b.locator('.chc[data-col^="c-k8s-"]')).toHaveCount(0);
 });
 

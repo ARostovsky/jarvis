@@ -465,7 +465,11 @@ export function createJobs(o: JobsOpts) {
         return { removed: ids.reduce((n: number, id: unknown) => n + unwatch(String(id ?? ''), source).removed, 0) };
       }
       if (action === 'clear') return clear({ keepCurrent: args?.keepCurrent !== false, ids: Array.isArray(args?.ids) ? args.ids : undefined });
-      if (action === 'refresh') return refresh();
+      // Check now acks at once: the reply frees the client's spinner whatever the round costs, however slow the
+      // runner source, also on a panel whose rows render nothing (a restored pipeline watch is polled but never
+      // shown). The forced round still starts now, and its flush sends panel_status, changed rows or not, so the
+      // UI hears it landed. refresh() stays the awaited form: the way tests drive one full forced round.
+      if (action === 'refresh') { void refresh().catch((e) => console.warn(`runners ${ws}: refresh: ${String(e)}`)); return { rows: rows.size }; }
       throw Object.assign(new Error(`unknown jobs action "${action}"`), { status: 400 });
     });
   }
@@ -608,6 +612,9 @@ export function createJobs(o: JobsOpts) {
   return {
     watch, enlist, enlistCheck, unwatchParent, poll, check, clear, unwatch, refresh, tick, load, cancel, runners, setPollS, retime,
     has: (source: string, id: string) => rows.has(key(source, id)),
+    // The live row of an id (a watched run), and the check row of one item and check. Read-only, for a payload join: the pipeline panel shows these values.
+    row: (source: string, id: string) => rows.get(key(source, id)),
+    checkRow: (source: string, id: string, parent: string, check: string) => rows.get(`${source}\0${id}\0${parent}\0${check}`),
     // True when a poll has a row to run for (a finished row needs none; a check row always does).
     hasWork: () => pollable().length > 0,
     // Publishes the panel again after the pipelines changed their rows.

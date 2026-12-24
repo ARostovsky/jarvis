@@ -52,9 +52,9 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await expect(t2).toHaveClass(/\bjr\b.*st-waiting/); // a Jobs row with the amber bar of a waiting job
   await expect(t2.locator('.pwhy')).toHaveText('step a verdict failed: no transition'); // the reason rides the Title cell's one line after the title
   await expect(t2.locator('.pst')).toHaveText('a'); // the Step cell keeps the step name, never the words "needs you"
-  // the id sits mid-title (no link): the ticket cell carries it, the title stays whole in the Title column, not dim
+  // the id sits mid-title (no link, no ticket field): the ticket cell stays empty, the title is the row's main text at full strength
   const t4 = line(page, 'tix', 't4');
-  await expect(t4.locator('.ptk')).toHaveText('t4');
+  await expect(t4.locator('.ptk')).toHaveText('');
   await expect(t4.locator('.pt')).toHaveText('Update docs for t4');
   await expect(t4.locator('.pst')).toHaveText('a');
   await expect(t4.locator('.prt')).toHaveCount(0); // the first attempt is not named
@@ -193,8 +193,9 @@ test('a watch step: the run is in the item line, not a row; the Jobs panel count
   await expect(chips(page, 'cnt')).toHaveText(['2 running', 'goal 4']); // the goal renders too; a counter source has no total
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'jobs')!.badge)).toMatchObject({ text: '▶1' });
   expect(await panelsOf(page, ws).then((ps) => ps.find((p) => p.panelId === 'pipeline:cnt')!.badge)).toMatchObject({ text: '▶2' });
-  // the snapshot keeps the parent of the watched run
-  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === RID)).toMatchObject({ parent: '@pipelines:cnt/cnt-1' });
+  // the watched run is the pipeline own row: the jobs panel keeps no row for it, not even in its payload
+  expect((await jobRows(page, ws)).find((r) => r.source === src.name && r.id === RID)).toBeUndefined();
+  expect((await jobRows(page, ws)).map((r) => r.id)).toEqual(['plain-1']);
   // a paused pipeline dims the progress bars of its in-progress items (P16)
   await call('pipeline_stop', { pid: 'cnt', pause: true });
   await expect(item.locator('.prog .bar i')).toHaveCSS('background-color', 'rgb(147, 169, 185)');
@@ -252,8 +253,8 @@ steps:
     await call('pipeline_advance', { pipeline: 'lab', item: id, verdict: 'verified', ref: `run-${id}`, agent: agentOf(ws, id) });
   }
   await expect(line(page, 'lab', 'T-4').locator('.plab')).toHaveText('Sun run');
-  await expect(line(page, 'lab', 'T-1').locator('.pt')).toHaveText('T-1: Fix it'); // the leading id stays: the title renders raw even with a ticket
-  await expect(line(page, 'lab', 'PROJ-12').locator('.pt')).toHaveText('PROJ-12: Fix it'); // the ticket column carries the id, the Title cell still shows the whole title
+  await expect(line(page, 'lab', 'T-1').locator('.pt')).toHaveText('T-1: Fix it'); // the title renders raw; its ticket-shaped id stays in the title, the ticket column holds only the link rule
+  await expect(line(page, 'lab', 'PROJ-12').locator('.pt')).toHaveText('PROJ-12: Fix it'); // the link rule carries the id into the ticket column, the Title cell still shows the whole title
   await expect(line(page, 'lab', 'PROJ-12').locator('.plab')).toHaveText('Fix it'); // the title shows raw ("PROJ-12: Fix it"), so the label is news
   for (const id of ['T-1', 'T-2', 'T-3']) await expect(line(page, 'lab', id).locator('.pwho')).toContainText(`run-${id}`), await expect(line(page, 'lab', id).locator('.plab')).toHaveCount(0);
   // a run of a few seconds shows its seconds and they move without waiting for the 30 s tick
@@ -559,7 +560,7 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   const row = P.locator('li.pi[data-item="t3"]');
   expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']); // t3 has no ticket: its row keeps the ticket cell under the header, empty
   await expect(row.locator('.ptk')).toHaveText(''); // the ticket column shows nothing readable
-  await expect(row.locator('.pt')).toHaveClass('pt ptl'); // the ticketless title is the main text of the Title column, at full strength, not dim
+  await expect(row.locator('.pt')).toHaveClass('pt ptl'); // the ticketless title is the main text of the Title column, ptl only marks it
   // the reason stays on the Title cell's one line, whatever the order
   const t2row = line(page, 'tix', 't2'), edges = await t2row.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, pt.right, why.left, why.top, why.right]; });
   expect(Math.abs(edges[4] - edges[1])).toBeLessThanOrEqual(1); // the reason text sits on the title's own line, never a wrapped second one
@@ -873,7 +874,7 @@ steps:
   await expect.poll(async () => (await pdata()).pool).toBe(7);
 });
 
-test('an explicit ticket field: the Ticket column shows it first and the title stays raw; without it the derived rules decide as before', async ({ page }) => {
+test('an explicit ticket field: the Ticket column shows it and the title stays raw; without it only the link rule can fill the column, never the title', async ({ page }) => {
   await showAllColumns(page);
   const name = uniq('pipetixf'), ws = await createWs(page, name);
   await open(page, name);
@@ -896,10 +897,15 @@ steps:
   const k1 = line(page, 'tixf', 'k1');
   await expect(k1.locator('.ptk')).toHaveText('JIRA-100'); // the explicit field, not the id
   await expect(k1.locator('.pt')).toHaveText('Fix the login form'); // the title renders raw, never rewritten
-  await expect(k1.locator('.pt')).not.toHaveClass(/ptl/); // beside a ticket the title dims
+  await expect(k1.locator('.pt')).not.toHaveClass(/ptl/); // beside a ticket the class marks a ticketed item
+  const k1ink = await k1.evaluate((li) => [li.querySelector('.pt')!, li.querySelector('.ptk')!].map((e) => { const s = getComputedStyle(e); return `${s.color}/${s.opacity}`; }));
+  expect(k1ink[0]).toEqual(k1ink[1]); // a running row's title sits on the ticket cell's ink tier, never dim
   const k2 = line(page, 'tixf', 'k2');
-  await expect(k2.locator('.ptk')).toHaveText('k2'); // no field: the link rule carries the id, today behavior
-  await expect(line(page, 'tixf', 'IDEA-3').locator('.ptk')).toHaveText('IDEA-3'); // no field: the leading-id rule, today behavior
+  await expect(k2.locator('.ptk')).toHaveText('k2'); // no field: the link rule carries the id
+  const idea = line(page, 'tixf', 'IDEA-3');
+  await expect(idea.locator('.ptk')).toHaveText(''); // a title that leads with the id is no ticket: the cell stays empty
+  await expect(idea.locator('.pt')).toHaveText('IDEA-3 Luna trial'); // the raw title shows whole, never rewritten
+  await expect(idea.locator('.pt')).toHaveClass('pt ptl'); // ticketless: ptl only marks it now, every title reads at full strength
   // a hand-added item carries its ticket too, and a blank one is refused
   expect(await call('pipeline_advance', { pipeline: 'tixf', item: '@add', new_item: { id: 'x9', title: 'Hand added', ticket: 'JIRA-900' } })).toContain('ok: item x9 added');
   await expect(line(page, 'tixf', 'x9').locator('.ptk')).toHaveText('JIRA-900');

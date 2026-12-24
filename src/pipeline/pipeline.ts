@@ -97,8 +97,6 @@ const specSchema = z.strictObject({
   pipeline: name,
   version: z.number().int().min(1).default(1), // gated by formats() in parse() before this schema runs
   description: z.string().max(200).optional(),
-  // The literal prefix a title leads with when it carries a ticket: the ticket is the title's text before the first ":" (e.g. ticketFrom: "PROJ-" makes "PROJ-123: fix" carry "PROJ-123"). No prefix, no ticket; the id and link rules below keep working for the titles they match.
-  ticketFrom: z.string().min(1).max(60).refine((v) => !v.includes(':'), 'a ticketFrom prefix cannot hold ":" (the ticket ends at the first colon)').optional(),
   source: sourceSchema,
   goal: z.strictObject({ done: z.union([z.number().int().min(1), z.literal('all')]) }),
   pool: z.number().int().min(1).superRefine((n, ctx) => { if (n > maxPool()) ctx.addIssue({ code: 'custom', message: `pool must be at most ${maxPool()}` }); }).default(() => getPipelinesConfig().defaults.pool), // the effective value: a pipeline_pool event and a reload both write it
@@ -861,8 +859,28 @@ const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.te
 
 export type PanelItem = {
   id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; stepName?: string; attempt?: number; max?: number;
-  link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; run?: { source: string; ref: string }; // run: the external id a watch step waits on; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo)
-  checks?: { name: string; source: string; ref: string }[]; // the checks active for this item now: the id each asks `source` for; the row is in the jobs panel with parent = itemKey(pid, id) and check = name
+  link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; run?: { source: string; ref: string; row?: PanelRow }; // run: the external id a watch step waits on, with the live row the pipeline's own polls hold; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo)
+  checks?: { name: string; source: string; ref: string; row?: PanelRow }[]; // the checks active for this item now: the id each asks `source` for, with the live row of the pipeline's own polls
+};
+// The live display fields of one polled row (a watched run or a check), as the pipeline panel joins them into its payload: the pipeline polls its rows itself, so they are in no jobs payload.
+export type PanelRow = { state: string; stale?: string; error?: string; detail?: string; step?: string; progress?: { done: number; total?: number }; costUsd?: number; fields?: Record<string, unknown>; startedAt?: string; finishedAt?: string; link?: string; srcLabel?: string; watchLabel?: string };
+// The row lookup the wiring injects: `run` for the ref an item waits on, `check` for one item and check. Structural: the jobs instances' rows fit without an import.
+export type PanelRows = { run(source: string, id: string): PanelRow | undefined; check(source: string, id: string, parent: string, name: string): PanelRow | undefined };
+// The payload projection of a live row: only what the panel and the dialog read, absent fields left out so an unchanged row keeps the panel signature stable.
+const rowOf = (r?: PanelRow): PanelRow | undefined => r && {
+  state: r.state,
+  ...(r.stale !== undefined && { stale: r.stale }),
+  ...(r.error !== undefined && { error: r.error }),
+  ...(r.detail !== undefined && { detail: r.detail }),
+  ...(r.step !== undefined && { step: r.step }),
+  ...(r.progress !== undefined && { progress: r.progress }),
+  ...(r.costUsd !== undefined && { costUsd: r.costUsd }),
+  ...(r.fields !== undefined && { fields: r.fields }),
+  ...(r.startedAt !== undefined && { startedAt: r.startedAt }),
+  ...(r.finishedAt !== undefined && { finishedAt: r.finishedAt }),
+  ...(r.link !== undefined && { link: r.link }),
+  ...(r.srcLabel !== undefined && { srcLabel: r.srcLabel }),
+  ...(r.watchLabel !== undefined && { watchLabel: r.watchLabel }),
 };
 export type PipelinePanel = {
   pid: string; status: PipelineState['status']; note?: string; pool: number; poolMax: number; /* pool: ended pipelines show the last value */ goal: number | 'all'; done: number; skipped: number; queued: number; queuedNext: string[]; total?: number; inFlight: number; retrying: number; escalated: number; // total and queued: a list source knows its items in advance; any source shows them while an @add item waits; queuedNext: the first ids that wait to start, in start order
@@ -901,12 +919,14 @@ function flowOf(st: PipelineState): NonNullable<PipelinePanel['flow']> {
     return { name, at: Object.values(st.items).filter((i) => (i.state === 'in_flight' || i.state === 'escalated') && i.step === name).length, kind: s.kind, on: Object.entries(s.on), onExhausted: s.on_exhausted, checks: Object.entries(st.spec.checks ?? {}).filter(([, c]) => !c.steps || c.steps.includes(name)).map(([n]) => n) };
   });
 }
-// The checks that apply to an item now (its step is covered and its id is known), with the id each asks for.
-const activeChecks = (st: PipelineState, i: ItemState) => Object.entries(st.spec.checks ?? {}).flatMap(([name, c]) => {
+// The checks that apply to an item now (its step is covered and its id is known), with the id each asks for and the live row of its polls.
+const activeChecks = (st: PipelineState, i: ItemState, rows?: PanelRows) => Object.entries(st.spec.checks ?? {}).flatMap(([name, c]) => {
   const ref = checkId(c.id, { item: i.item, pid: st.pid, ref: i.ref });
-  return ref && (!c.steps || c.steps.includes(i.step)) ? [{ name, source: c.source, ref }] : [];
+  if (!ref || (c.steps && !c.steps.includes(i.step))) return [];
+  const row = rows ? rowOf(rows.check(c.source, ref, itemKey(st.pid, i.item.id), name)) : undefined;
+  return [{ name, source: c.source, ref, ...(row && { row }) }];
 });
-export function panelViews(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false): PipelineView[] {
+export function panelViews(states: Iterable<PipelineState>, interrupted: (agentId: string) => boolean = () => false, rows?: PanelRows): PipelineView[] {
   const list = [...states], dropped = new Set(list.filter((s) => s.status === 'done' || s.status === 'stopped').slice(0, -PANEL_ENDED));
   return list.filter((st) => !dropped.has(st)).map((st) => {
     const ended = st.status === 'done' || st.status === 'stopped', c = st.counts;
@@ -914,16 +934,12 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
     const line = (i: ItemState): PanelItem => {
       const fin = i.state === 'done' || i.state === 'skipped', step = own(st.spec.steps, i.step), watch = step?.kind === 'watch';
       const cut = !ended && i.state === 'in_flight' && !!i.agent && interrupted(i.agent);
-      const checks = !ended && (i.state === 'in_flight' || i.state === 'escalated') ? activeChecks(st, i) : [];
+      const checks = !ended && (i.state === 'in_flight' || i.state === 'escalated') ? activeChecks(st, i, rows) : [];
       const wait = !ended && queued(st, i);
-      const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item, from = st.spec.ticketFrom;
-      const pre = from !== undefined && title.startsWith(from) ? title.indexOf(':') : -1; // ticketFrom: a title that leads with the literal prefix carries as its ticket the text before the first ":"
-      const tk = pre >= 0 ? title.slice(0, pre) : '';
-      const rest = pre >= 0 ? '' : title.startsWith(id) ? title.slice(id.length) : '', led = !!rest && /^[\s:\u2013\u2014-]/.test(rest) && !!rest.replace(/^[\s:\u2013\u2014-]+/, ''); // the title leads with the id: the id alone is the ticket
-      const whole = (s: string) => { let k = s.indexOf(id); while (k >= 0) { if ((k === 0 || !/\w/.test(s[k - 1])) && (k + id.length >= s.length || !/\w/.test(s[k + id.length]))) return true; k = s.indexOf(id, k + 1); } return false; }; // the id as a whole word anywhere in the title: carry it as the ticket, but never strip it out of the title
-      const mid = !led && pre < 0 && whole(title);
+      const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item;
+      const live = !ended && i.state === 'in_flight' && watch && i.ref !== undefined && step.status_source ? { source: step.status_source, ref: i.ref, ...(rows && { row: rowOf(rows.run(step.status_source, i.ref)) }) } : undefined;
       return {
-        id, title, ...((i.item.ticket || tk || led || mid || httpLink(i.item.link)) && { ticket: i.item.ticket || tk || id }), // the title shows raw, never rewritten; the ticket is an explicit item field first, else derived: from ticketFrom, a leading or mid-title id, or a link
+        id, title, ...((i.item.ticket || httpLink(i.item.link)) && { ticket: i.item.ticket || id }), // the title shows raw, never rewritten and never read for a ticket; the ticket is the explicit item field, else the link rule: an item with an http(s) link shows its id
         state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
         step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}` : i.step,
         ...((watch || wait) && { stepName: i.step }), // the raw step behind the wait/watch wording: the Pipelines dialog's step tabs group by it
@@ -931,7 +947,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
         ...(wait && { queued: true as const }),
         ...(httpLink(i.item.link) && { link: i.item.link }),
         ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
-        ...(i.state === 'in_flight' && !ended && watch && i.ref !== undefined && step.status_source && { run: { source: step.status_source, ref: i.ref } }),
+        ...(live && { run: live }),
         ...(i.state === 'escalated' && !ended && { reason: i.reason ?? 'no reason given', ...(i.escTo && { escTo: i.escTo }) }),
         ...(cut && { cut }),
         ...(checks.length && { checks }),

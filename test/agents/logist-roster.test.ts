@@ -1,0 +1,55 @@
+// The arbiter prompt carries a roster of the active squad's logists, so a context reset does not erase
+// which long-lived sessions exist. One line per logist, the squad's prompt bodies stay out.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const tmp = mkdtempSync(join(tmpdir(), 'jarvis-logist-roster-'));
+process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
+const { createWorkspace } = await import('../../src/agents/agents.ts');
+const { logistsRoster } = await import('../../src/agents/agents-prompts.ts');
+const { parseStore, squadsFile } = await import('../../src/agents/squads.ts');
+
+const role = { id: 'coder', description: 'c', model: 'sonnet' };
+mkdirSync(dirname(squadsFile()), { recursive: true });
+writeFileSync(squadsFile(), JSON.stringify({
+  version: 1,
+  defaultSquadId: 's-glm',
+  squads: [
+    { id: 's-glm', name: 'GLM', roles: [role], logists: [
+      { id: 'counsel', description: 'Independent second opinion.', model: 'opus', mode: 'fresh' },
+      { id: 'browser', description: 'Holds the shared browser.', model: 'sonnet', tools: ['playwright'] },
+    ] },
+    { id: 's-other', name: 'Other', roles: [role], logists: [{ id: 'ghost', description: 'Other squad logist.', model: 'sonnet', mode: 'alwaysOn' }] },
+    { id: 's-empty', name: 'Empty', roles: [role] },
+  ],
+}));
+
+const squad = (id: string) => parseStore().store.squads.find((q) => q.id === id);
+
+test('arbiter prompt: the active squad\'s logists appear as one line each, addressed by plain id', () => {
+  const p = createWorkspace({ id: 'w-r1', name: 'r' }).arbiterPrompt();
+  assert.ok(p.includes('# Logists of your squad'), 'the roster block is there');
+  assert.ok(p.includes('address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent'), p.slice(-600));
+  assert.ok(p.includes('- counsel - Independent second opinion. (mode fresh)'), p.slice(-600));
+  assert.ok(p.includes('- browser - Holds the shared browser. (mode default, tools: playwright)'), p.slice(-600));
+  assert.ok(!p.includes('ghost'), 'the other squad\'s logist stays out');
+  assert.equal(p.split('- counsel - ').length - 1, 1, 'the counsel line appears once');
+});
+
+test('arbiter prompt: a workspace on another squad sees that squad\'s logists only', () => {
+  const p = createWorkspace({ id: 'w-r2', name: 'r2', squadId: 's-other' } as never).arbiterPrompt();
+  assert.ok(p.includes('- ghost - Other squad logist. (mode alwaysOn)'), p.slice(-600));
+  assert.ok(!p.includes('- counsel - '), 'the default squad\'s counsel line stays out');
+  assert.ok(!p.includes('Holds the shared browser'), 'the default squad\'s browser line stays out');
+});
+
+test('arbiter prompt: a squad without logists injects no roster block', () => {
+  const p = createWorkspace({ id: 'w-r3', name: 'r3', squadId: 's-empty' } as never).arbiterPrompt();
+  assert.ok(!p.includes('# Logists of your squad'), 'no dead weight for an empty squad');
+  assert.equal(logistsRoster(squad('s-empty')), '');
+  assert.equal(logistsRoster(undefined), '');
+  assert.equal(logistsRoster(squad('s-glm')).split('\n').length, 6, 'two leading newlines, a header line, an intro line and one line per logist');
+});

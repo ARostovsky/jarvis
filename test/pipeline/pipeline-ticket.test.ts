@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, parse, panelViews, PipelineSpecError, refill, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
-// The `ticketFrom` spec field: an optional literal title prefix; a title that leads with it carries as its ticket the text before the first ":". Without the field the id and link rules decide the ticket exactly as before. An explicit `ticket` item field wins over every derived rule.
+// The ticket lives only in the explicit `ticket` item field. The title is raw everywhere: it is never rewritten, and nothing is ever read out of it. The one other source of the panel Ticket column is the link rule: an item with an http(s) link shows its id.
 
 const STEPS = `start: a
 steps:
@@ -24,36 +24,11 @@ function drive(text: string): PipelineState {
 const items = (st: PipelineState) => panelViews([st])[0].data.items;
 const by = (st: PipelineState, id: string) => items(st).find((i) => i.id === id)!;
 
-test('ticketFrom: parse takes a literal prefix, stays optional, and a bad value fails with file, line and column', () => {
-  const head = (t: string) => `ticketFrom: ${t}\nsource: {kind: list, items: []}\ngoal: {done: all}\npool: 1`;
-  assert.equal(parse(spec(head('"PROJ-"'))).ticketFrom, 'PROJ-');
-  assert.equal(parse(spec('source: {kind: list, items: []}\ngoal: {done: all}\npool: 1')).ticketFrom, undefined);
+test('the ticketFrom field is gone: a spec that names it fails parse', () => {
   assert.match(
-    errs(spec(head('"A:B"')), 's.yaml'),
-    /^s\.yaml:3:1: ticketFrom: a ticketFrom prefix cannot hold ":" \(the ticket ends at the first colon\)$/,
+    errs(spec('ticketFrom: "PROJ-"\nsource: {kind: list, items: []}\ngoal: {done: all}\npool: 1'), 's.yaml'),
+    /Unrecognized key: "ticketFrom"/,
   );
-  assert.match(errs(spec(head('""'))), /3:1: ticketFrom: Too small: expected string to have >=1 characters/);
-  assert.match(errs(spec(head('5'))), /3:1: ticketFrom: Invalid input: expected string, received number/);
-});
-
-test('ticketFrom: a title that leads with the prefix carries the text before the first ":" as its ticket, the title always shows raw; a title without the prefix or without a colon keeps today behavior', () => {
-  const st = drive(spec(`ticketFrom: "PROJ-"
-source: {kind: list, items: [{id: p1, title: "PROJ-123: fix the login"}, {id: p2, title: "PROJ-9 fix, no colon"}, {id: p3, title: "not the prefix: PROJ-1 here"}, {id: p4, title: "PROJ-7:"}, {id: p5, title: "PROJ-55: spaced out"}, {id: PROJ-2, title: "PROJ-2 mid ticket"}]}
-goal: {done: all}\npool: 7`));
-  assert.deepEqual([by(st, 'p1').ticket, by(st, 'p1').title], ['PROJ-123', 'PROJ-123: fix the login']); // the title is never cut: the ticket is derived from it
-  assert.deepEqual([by(st, 'p2').ticket, by(st, 'p2').title], [undefined, 'PROJ-9 fix, no colon']); // no colon: not a ticketFrom ticket
-  assert.deepEqual([by(st, 'p3').ticket, by(st, 'p3').title], [undefined, 'not the prefix: PROJ-1 here']); // the prefix must lead; the id word inside the title stays whole
-  assert.deepEqual([by(st, 'p4').ticket, by(st, 'p4').title], ['PROJ-7', 'PROJ-7:']); // nothing after the colon: the ticket still carries, the title stays whole
-  assert.deepEqual([by(st, 'p5').ticket, by(st, 'p5').title], ['PROJ-55', 'PROJ-55: spaced out']);
-  assert.deepEqual([by(st, 'PROJ-2').ticket, by(st, 'PROJ-2').title], ['PROJ-2', 'PROJ-2 mid ticket']); // the ticketFrom match wins over the id rules: one ticket, no title rewrite
-});
-
-test('ticketFrom absent: the id and link rules behave exactly as today', () => {
-  const st = drive(spec(`source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-5, title: "Luna IDEA-5 trial"}, {id: p3, title: "PROJ-1: shaped like a ticket"}]}
-goal: {done: all}\npool: 3`));
-  assert.deepEqual([by(st, 'IDEA-1').ticket, by(st, 'IDEA-1').title], ['IDEA-1', 'IDEA-1 Spring 7: fix']); // the leading id is the ticket, the title shows raw
-  assert.deepEqual([by(st, 'IDEA-5').ticket, by(st, 'IDEA-5').title], ['IDEA-5', 'Luna IDEA-5 trial']); // mid-title: the title stays whole
-  assert.equal(by(st, 'p3').ticket, undefined); // without ticketFrom a colon-shaped title carries nothing
 });
 
 test('an explicit ticket field: parse takes it trimmed, a blank or a too long one is refused, absent stays undefined', () => {
@@ -65,12 +40,27 @@ test('an explicit ticket field: parse takes it trimmed, a blank or a too long on
   assert.match(errs(spec(head(`{id: t1, title: Fix, ticket: "${'x'.repeat(201)}"}`))), /ticket: Too big/);
 });
 
-test('an explicit ticket field wins over every derived rule: the title shows raw; without it the rules decide exactly as today', () => {
-  const st = drive(spec(`ticketFrom: "PROJ-"
-source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix", ticket: JIRA-1}, {id: IDEA-2, title: "Luna IDEA-2 trial", ticket: JIRA-2, link: "https://t.test/2"}, {id: p3, title: "PROJ-3: shaped like a ticket"}, {id: p4, title: "a plain title"}]}
-goal: {done: all}\npool: 4`));
-  assert.deepEqual([by(st, 'IDEA-1').ticket, by(st, 'IDEA-1').title], ['JIRA-1', 'IDEA-1 Spring 7: fix']); // the field beats the leading-id rule, the title is never rewritten
-  assert.deepEqual([by(st, 'IDEA-2').ticket, by(st, 'IDEA-2').link], ['JIRA-2', 'https://t.test/2']); // the field beats the mid-title id, the link still renders
-  assert.equal(by(st, 'p3').ticket, 'PROJ-3'); // no field: ticketFrom still decides
-  assert.equal(by(st, 'p4').ticket, undefined); // no field, no rule match: no ticket, today behavior
+test('an explicit ticket field shows as the ticket, the title stays raw; the round trip keeps the two apart', () => {
+  const st = drive(spec(`source: {kind: list, items: [{id: k1, title: "JIRA-1: Fix the login form", ticket: JIRA-1}, {id: k2, title: Add export, ticket: JIRA-2, link: "https://t.test/2"}]}
+goal: {done: all}\npool: 2`));
+  assert.deepEqual([by(st, 'k1').ticket, by(st, 'k1').title], ['JIRA-1', 'JIRA-1: Fix the login form']); // the title carries a ticket-shaped text and stays whole: only the field decides
+  assert.deepEqual([by(st, 'k2').ticket, by(st, 'k2').link], ['JIRA-2', 'https://t.test/2']); // the field wins, the link still renders
+});
+
+test('a title that looks like a ticket never populates the ticket field: raw title, no ticket', () => {
+  const st = drive(spec(`source: {kind: list, items: [{id: ABC-123, title: "ABC-123 fix"}, {id: IDEA-1, title: "IDEA-1 Spring 7: fix"}, {id: IDEA-2, title: "IDEA-2: colon"}, {id: IDEA-4, title: "IDEA-4"}, {id: IDEA-5, title: "Luna IDEA-5 trial 2 EU"}, {id: p3, title: "PROJ-1: shaped like a ticket"}]}
+goal: {done: all}\npool: 6`));
+  for (const id of ['ABC-123', 'IDEA-1', 'IDEA-2', 'IDEA-4', 'IDEA-5', 'p3']) {
+    const it = by(st, id);
+    assert.equal(it.ticket, undefined, `${id}: no ticket read out of the title`);
+    assert.ok(it.title.length > 0, `${id}: the raw title shows whole`);
+  }
+});
+
+test('the link rule stays: an item with an http(s) link shows its id as the ticket; a javascript link shows none', () => {
+  const st = drive(spec(`source: {kind: list, items: [{id: L-1, title: One, link: "https://x.test/1"}, {id: L-2, title: Two, link: "javascript:alert(1)"}, {id: L-3, title: Three}]}
+goal: {done: all}\npool: 3`));
+  assert.deepEqual([by(st, 'L-1').ticket, by(st, 'L-1').link], ['L-1', 'https://x.test/1']);
+  assert.equal(by(st, 'L-2').ticket, undefined); // not an http(s) link: no ticket
+  assert.equal(by(st, 'L-3').ticket, undefined); // no field, no link: no ticket
 });

@@ -28,14 +28,6 @@
       "description": "One line shown in the Pipelines dialog.",
       "x-allowed": "one line of text, at most 200 characters"
     },
-    "ticketFrom": {
-      "title": "ticket prefix",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 60,
-      "description": "The literal prefix a title leads with when it carries a ticket: the ticket is the title's text before the first colon (ticketFrom \"PROJ-\" makes \"PROJ-123: fix\" carry \"PROJ-123\"). The id and link rules keep working for the titles they match.",
-      "x-allowed": "one line of text, 1 to 60 characters, no colon"
-    },
     "arbiter": {
       "title": "arbiter routing default (NEW)",
       "type": "boolean",
@@ -107,7 +99,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "Optional explicit ticket id for the panel Ticket column; without it the column falls back to the ticketFrom and id/link rules.",
+                    "description": "Optional explicit ticket id for the panel Ticket column; without it the column shows the item id only when the item has an http(s) link.",
                     "x-allowed": "text, trimmed, 1 to 200 characters"
                   }
                 }
