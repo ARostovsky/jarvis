@@ -18,6 +18,12 @@ test('a metric update does not move the scroll of a scrolled-down metrics panel'
   await page.evaluate((v) => document.documentElement.style.setProperty('--panel-w', `${v}px`), 1000);
   // a dragged-tall zone: the wide tile grid caps itself at two tile rows, a stored height shows more and scrolls
   await page.evaluate((w) => localStorage.setItem(`jarvis.panels.${w}`, JSON.stringify({ metrics: { h: 430 } })), ws);
+  // the stored height applies at the next poll render after the write: a scroll set against the still-auto
+  // two-row zone is legal then clamps when the zone grows under it, so wait for the third tile row to show
+  await expect.poll(async () => body.evaluate((e) => {
+    const rows = [...new Set([...e.querySelectorAll('.mt')].map((m) => Math.round(m.getBoundingClientRect().bottom - e.getBoundingClientRect().top)))].filter((y) => y > 0).sort((a, b) => a - b);
+    return rows.length > 2 && e.clientHeight >= rows[2] - 1;
+  }), { timeout: 15_000 }).toBe(true);
   await expect.poll(async () => body.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100);
   await expect(body.locator('.ms .mt .more')).toHaveCount(1); // the cut text tile has its More button: the placed content is taller than a fresh redraw
   const top = await body.evaluate((e) => { e.scrollTop = Math.round(e.scrollHeight / 2); return e.scrollTop; });

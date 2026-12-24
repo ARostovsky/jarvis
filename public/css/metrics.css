@@ -364,7 +364,7 @@
 .ms .mt.mo-after::after {
   bottom: -1px;
 }
-/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); group lines span the full width. Min tile 180px, the last row left aligned. */
+/* Wide panel: the rows of a card become a grid of tiles (label and value on top, sparkline under them); group lines span the full width. Min tile 180px, the last row left aligned. Every tile sits on one fixed tier: 16px padding + a 28px head (a More button at its 26px tier plus its 2px margin) + a 6px gap + two 19.5px text lines + the 2px frame, so no tile grows with its content; the sparkline keeps its 30px slot, centered in what the tier leaves under the head. */
 @container panels (min-width: 640px) {
   .ms {
     display: grid;
@@ -380,12 +380,14 @@
   .ms .grp + .mt {
     grid-template-columns: minmax(3em, 1fr) minmax(0, auto);
     grid-template-areas: 'lb vl' 'sp sp';
+    grid-template-rows: auto minmax(30px, 1fr);
     row-gap: 6px;
     margin: 0;
     padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: 2px;
     background: var(--raised);
+    height: 91px; /* the one fixed tile tier every variant lands on: text, sparkline, chip and no-data alike; only a graphs-off tile narrows off it (the no-spark rule below) */
   }
   .ms .mt.lv-warn {
     background: var(--warn-bg);
@@ -436,8 +438,7 @@
   }
   .ms .sp {
     grid-area: sp;
-    height: 30px;
-    min-height: 30px;
+    min-height: 30px; /* no fixed height any more: align-items keeps the 30px plot centered in the slot the fixed tier leaves */
     margin-right: 3px;
   }
   .ms .sp:empty {
@@ -448,13 +449,17 @@
     font: 400 13px/1.5 var(--font-ui);
     color: var(--text);
     display: -webkit-box;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2; /* two lines on the fixed tier, the full text in the tile title and the More popover */
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
   .ms .mt .more {
+    grid-area: vl; /* the value slot a text tile leaves empty: the button rides the head row, never a row of its own */
     justify-self: start;
     margin-top: 2px;
+  }
+  #panels .ms .mt .more {
+    border: var(--rule); /* the id rule `#panels button { border-left: 0 }` (blocks.css) must not gut the frame's left side, the .xb pattern (jobs.css) */
   }
   .ms .mt:has(> .sp:empty) {
     grid-template-areas: 'lb vl';
@@ -462,6 +467,8 @@
   .no-spark .ms .mt {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: 'lb vl';
+    grid-template-rows: none; /* the sparkline track leaves the tile too: no empty minmax(30px, 1fr) row would stay */
+    height: auto; /* graphs off narrows the tile off the fixed tier: the head is the whole tile, a text tile keeps its clamped lines */
   }
   .no-spark .ms .txt {
     grid-area: auto;
