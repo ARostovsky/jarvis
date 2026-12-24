@@ -126,15 +126,18 @@ export function renderConnections() {
   const loginRow = rich('Anthropic login', `Built in, ${n} model${n === 1 ? '' : 's'}`, 'Used by default', cfEditing === LOGIN ? LOGIN : null, () => pickRow(LOGIN), null);
   loginRow.classList.add('login');
   const rows = [loginRow];
-  for (const c of arr(connList.connections)) {
+  // the list reads alphabetically, the pinned login row above aside; the id tie-break keeps duplicate
+  // names in one deterministic order across reloads
+  for (const c of [...arr(connList.connections)].sort((a, b) =>
+    String(a.name ?? '').localeCompare(String(b.name ?? '')) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const users = usedBy(c.id);
     rows.push(rich(c.name, `${arr(c.models).length} model${arr(c.models).length === 1 ? '' : 's'}, ${HARNESS[c.harness] ?? c.harness}`,
       users.length ? `Used by ${users.join(', ')}` : 'Not used by any squad', cfEditing === c.id ? c.id : null, () => pickRow(c.id), c));
   }
+  // Always active, also with a row picked: it is the row click of a virtual "new" row, so pickRow's
+  // dirty ask guards the open form's unsaved edits the same way a row switch does.
   const add = h('button', 'cd-add', 'ADD CONNECTION');
   add.type = 'button';
-  add.disabled = cfEditing !== null;
-  add.title = cfEditing !== null ? 'Save or cancel the open form first.' : '';
   add.onclick = () => pickRow('');
   const host = $('connList');
   const kids = [...rows];

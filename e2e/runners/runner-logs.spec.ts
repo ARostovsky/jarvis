@@ -88,6 +88,45 @@ test('the Jobs tab shows running and finished jobs; Open log opens the log view 
   expect(under.when).toBe(true);
 });
 
+test('Follow tail rides the scroll: on at open, off when scrolling up, back on at the bottom', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  // a wide row: every tick prints about 40 lines of pretty JSON, so the log overflows the view within a tick or two
+  const fields = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`field_${String(i).padStart(2, '0')}`, `value-${String(i).padStart(2, '0')}`]));
+  p.set('ok-3', { state: 'running', ...fields });
+  await callTool(page, p.ws, 'watch_runners', { source: p.name, ids: ['ok-3'] });
+  await openWs(page, p.ws);
+  await page.locator(`#runners .md-row[data-name="${p.name}"]`).click();
+  await jobsTab(page);
+  await jrRow(page, 'ok-3').getByRole('button', { name: 'Open log' }).click();
+  const pre = detail(page).locator('.log-pre');
+  await expect(pre).toContainText('job started');
+  const follow = detail(page).getByRole('button', { name: 'Follow tail' });
+  await expect(follow).toHaveAttribute('aria-pressed', 'true'); // a fresh open starts with follow on
+  await expect.poll(() => pre.evaluate((e) => e.scrollHeight - e.clientHeight), { timeout: 20_000 }).toBeGreaterThan(60); // the log overflows the view
+  const lines = () => pre.evaluate((e) => e.children.length);
+
+  // scrolling up hands the log to the reader: follow goes off (re-applied: a follow tick landing in
+  // the same instant could snap the view back to the bottom before the scroll event fires)
+  await expect.poll(async () => {
+    await pre.evaluate((e) => { e.scrollTop = 0; });
+    return await follow.getAttribute('aria-pressed');
+  }, { timeout: 10_000 }).toBe('false');
+  // the view stays where the reader put it: a follow tick would have snapped it back to the bottom
+  await page.waitForTimeout(2500);
+  await expect(pre.evaluate((e) => e.scrollTop)).resolves.toBe(0);
+
+  // scrolling back to the bottom re-enables follow: the missed tail is fetched and the view sticks to it again
+  await expect.poll(async () => {
+    await pre.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    return await follow.getAttribute('aria-pressed');
+  }, { timeout: 10_000 }).toBe('true');
+  const rejoin = await lines();
+  await expect.poll(async () => {
+    const n = await lines();
+    return n > rejoin && await pre.evaluate((e) => e.scrollTop + e.clientHeight >= e.scrollHeight - 1);
+  }, { timeout: 15_000 }).toBe(true);
+});
+
 test('a running job: Follow tail is on and new tick lines arrive; env values are redacted', async ({ page }) => {
   const p = await jobsWorkspace(page, { env: { set: { API_TOKEN: 'abcdef123456' } } });
   p.set('ok-2', { state: 'running', startedAt: new Date().toISOString() });

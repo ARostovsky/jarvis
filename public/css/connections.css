@@ -143,14 +143,6 @@
   border: 1px solid var(--cyan);
   background: var(--cyan-a08);
 }
-#connList .cd-add:disabled {
-  /* a form is open: the button waits in its own colours, dimmed, so it does not read broken (Q24 B) */
-  opacity: var(--op-disabled);
-  color: var(--cyan);
-  border-color: var(--cyan);
-  background: transparent;
-  cursor: not-allowed;
-}
 /* the legend of the row dots, at the sidebar bottom (Q24 B) */
 .cd-legend {
   margin: 0 16px 12px;
@@ -277,7 +269,7 @@
 .cf-cols,
 .cf-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 112px 80px 56px 64px 72px 26px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 112px 80px 64px 70px 78px 26px;
   gap: 8px;
   align-items: center;
 }
@@ -326,7 +318,7 @@
   padding: 0 8px;
   text-overflow: ellipsis;
 }
-#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 72 px cache field fits its "optional" placeholder whole */
+#connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 64/70/78 px tracks fit "in $/M", "out $/M" and "optional" whole, canvas-measured */
   font-size: 12px;
 }
 /* the capability chips (Q1 A): the pair rides the shared .cf-chips flex group (its 4 px gap) on the
@@ -598,7 +590,7 @@
   color: var(--text);
 }
 /* the login's TEST CONNECTION never runs: it waits in its own colours, dimmed, so it does not read
-   broken (the .cd-add disabled precedent) */
+   broken */
 #connDetail .btn:disabled {
   opacity: var(--op-disabled);
   cursor: not-allowed;

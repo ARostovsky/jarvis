@@ -7,7 +7,8 @@ import { test, expect, post, uniq, writeConnections, createWs, say, open, events
 // map), one-line model rows with the labeled Context limits expander (percent inputs, preset chips, live
 // token counts), TEST CONNECTION beside the Base URL and API key with the inline answer, the middle-
 // truncated Base URL, read-only harness text, per-model inline results with the cache fields in the row
-// tooltip, the disabled ADD while a form is open, and the dirty-close ask. The login pane is the same
+// tooltip, the always-active ADD (its click asks before discarding a dirty form), and the dirty-close
+// ask. The login pane is the same
 // form wholesale (Q2 C): read-only Identity without the Models row (the list row counts them, Q4 A), a
 // read-only endpoint block with a disabled TEST CONNECTION, the shared models table with the capability
 // chips (Q1 A), and Settings with the effort map. The spec replaces the whole connections file, so its
@@ -57,7 +58,7 @@ const openDlg = async (page: Page) => {
 
 test.afterAll(() => { writeConnections([]); }); // leave nothing for the specs after this one on the same server
 
-test('the built-in login row and the empty state; ADD CONNECTION opens the form and disables itself with the tooltip', async ({ page }) => {
+test('the built-in login row and the empty state; ADD CONNECTION stays active with a form open, a dirty form asks first', async ({ page }) => {
   writeConnections([], { login: LOGIN });
   await openDlg(page);
   await expect(dlg(page).locator('.cd-row.login .cd-name')).toHaveText('Anthropic login');
@@ -76,17 +77,33 @@ test('the built-in login row and the empty state; ADD CONNECTION opens the form 
   const add = dlg(page).locator('.cd-add');
   await add.click();
   await expect(dlg(page).getByLabel('Name')).toBeFocused();
-  // the add-wipe bug fix: ADD is disabled and dimmed while the form is open, the tooltip names the way out
-  await expect(add).toBeDisabled();
-  await expect(add).toHaveAttribute('title', 'Save or cancel the open form first.');
+  // the user bug fix: ADD stays active also while a form is open, with no tooltip naming a way out
+  await expect(add).toBeEnabled();
+  await expect(add).not.toHaveAttribute('title');
   await dlg(page).getByLabel('Name').fill('Half written');
-  await add.click({ force: true }); // a click on the disabled button must not wipe the form
+  // a dirty form asks before ADD discards it; KEEP EDITING keeps the edits in place
+  await add.click();
+  await expect(page.locator('#choice')).toContainText('Unsaved changes:');
+  await page.locator('#choice').getByRole('button', { name: 'KEEP EDITING' }).click();
   await expect(dlg(page).getByLabel('Name')).toHaveValue('Half written');
+  await add.click();
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(dlg(page).locator('.dlg-sub')).toHaveText('New connection');
+  await expect(dlg(page).getByLabel('Name')).toHaveValue('');
   await expect(dlg(page).getByLabel('Base URL')).toHaveValue('');
   // no models, nothing to test: the button is hidden until a model row exists (mockup F10 card 6)
   await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toBeHidden();
   await dlg(page).getByRole('button', { name: 'ADD MODEL' }).click();
   await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toBeVisible();
+});
+
+// The left list order: the built-in Anthropic login pins first, the stored connections follow
+// alphabetically by name, whatever order the file keeps them in.
+test('the list pins the Anthropic login first and sorts the connections alphabetically', async ({ page }) => {
+  const conn = (id: string, name: string) => ({ id, name, baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: [MODELS[0]], effortMap: {} });
+  writeConnections([conn('e2e-z', 'Zeta gateway'), conn('e2e-a', 'Alpha gateway'), conn('e2e-b', 'Beta gateway')]);
+  await openDlg(page);
+  await expect(dlg(page).locator('#connList .cd-row .cd-name')).toHaveText(['Anthropic login', 'Alpha gateway', 'Beta gateway', 'Zeta gateway']);
 });
 
 // The Anthropic login pane (Q2 C): full stored-form parity. Identity keeps its read-only rows minus the
@@ -200,9 +217,14 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   const row = dlg(page).locator('.cd-row', { hasText: 'Dialog gateway' });
   await expect(row).toContainText('2 models, Claude Code');
   await row.click();
-  // the form is open: ADD is disabled with the tooltip here too, not only from its own click
-  await expect(dlg(page).locator('.cd-add')).toBeDisabled();
-  await expect(dlg(page).locator('.cd-add')).toHaveAttribute('title', 'Save or cancel the open form first.');
+  // the user bug fix: a selected connection never disables ADD; its click moves the clean form to the
+  // new-connection form, and the row click moves back without an ask (nothing was dirty)
+  await expect(dlg(page).locator('.cd-add')).toBeEnabled();
+  await dlg(page).locator('.cd-add').click();
+  await expect(dlg(page).locator('.dlg-sub')).toHaveText('New connection');
+  await expect(dlg(page).getByLabel('Name')).toHaveValue('');
+  await row.click();
+  await expect(page.locator('#choice')).not.toBeVisible();
   await expect(dlg(page).locator('.dlg-sub')).toHaveText('Edit connection');
   // the subtitle sits under the title, not inline next to it (mockup F2)
   expect((await dlg(page).locator('.dlg-sub').boundingBox())!.y).toBeGreaterThan((await dlg(page).locator('.dlg-title').boundingBox())!.y);

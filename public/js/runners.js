@@ -425,7 +425,7 @@ async function showLogView(p, w, run) {
     const r = await fetch(`/api/runner-sources/runs/log?${q}`);
     const j = r.ok ? await r.json() : null;
     if (!j || logView?.run.runId !== run.runId) return;
-    Object.assign(logView, { text: j.text ?? '', size: j.size ?? 0, live: !!j.live });
+    Object.assign(logView, { text: j.text ?? '', size: j.size ?? 0, live: !!j.live, follow: !!j.live || logView.follow }); // fresh open: follow rides the log's own live flag, not the run row's
   } catch { return; }
   fillLogDom();
   startLogFollow();
@@ -480,6 +480,19 @@ function logMatches(text, q) {
   let n = 0;
   for (let f = low.indexOf(q); f >= 0; f = low.indexOf(q, f + q.length)) n++;
   return n;
+}
+// The follow tail rides the scroll: scrolling up hands the log back to the reader (follow off),
+// reaching the bottom again (within FOLLOW_EPS px) turns follow back on. Only a live log follows.
+const FOLLOW_EPS = 30;
+function syncFollowFromScroll(pre) {
+  const v = logView;
+  if (!v?.live) return;
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight <= FOLLOW_EPS;
+  if (atBottom === v.follow) return;
+  v.follow = atBottom;
+  if (v.follow) startLogFollow();
+  else stopLogFollow();
+  fillLogDom();
 }
 // Fills (or refills) the body of the open log view from its state. The first error line is in view when the run failed;
 // a live log with follow on sits at the bottom; anything else keeps the saved scroll position.
@@ -536,7 +549,7 @@ function logViewDom() {
   tools.append(copy, dl);
   const pre = h('pre', 'log-pre');
   pre.setAttribute('role', 'log');
-  pre.onscroll = () => { v.preScroll = pre.scrollTop; };
+  pre.onscroll = () => { v.preScroll = pre.scrollTop; syncFollowFromScroll(pre); };
   const view = h('div', 'log-view', head, tools, pre, h('div', 'log-status', ''));
   view.dataset.run = v.run.runId;
   fillLogDomSoon();
@@ -787,8 +800,11 @@ export function openRunnerSources(w = null) {
   loadRunners().then(() => renderRunnerSources());
   loadRunnerSources();
 }
-// Closing the dialog ends the log view and its follow polling.
+// Closing the dialog ends the log view and its follow polling. The workspace setup dialog embeds the
+// same runners view, so its close ends the log view too: a stale logView would outlive the dialog
+// and resurface with its old follow state the next time the Logs tab opens.
 $('runners').addEventListener('close', () => { closeLogView(); runsCache = null; });
+$('wsSetup').addEventListener('close', () => { closeLogView(); });
 // The jobs panel of the dialog scope changed: fetch it again while the dialog is open (the Jobs tab shows live rows),
 // at most once per 2 s like runnerSrcSoon: a jobs event per poll would fetch /panels once per tick otherwise.
 let runnerPanelTimer = 0, runnerPanelAt = 0;

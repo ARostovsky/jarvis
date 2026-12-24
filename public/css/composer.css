@@ -232,7 +232,12 @@ button:focus-visible {
 }
 a.btn {
   /* an anchor in .btn clothes must read as the framed button it sits next to: without this the
-     UA link underline and the inherited 400 weight make DOWNLOAD plain text next to COPY */
+     UA link underline and the inherited 400 weight make DOWNLOAD plain text next to COPY, and
+     without the flex box the anchor's text sits at the top of the height the .btn frame sets
+     (a real button centers its label), DOWNLOAD rode high inside its frame */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-decoration: none;
   font-weight: 600;
 }

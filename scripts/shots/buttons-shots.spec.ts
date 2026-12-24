@@ -164,8 +164,8 @@ const AUDIT_FN = (el: Element) => {
       if (b.getAttribute('aria-pressed') === 'true' && !near(parse(s.backgroundColor), cy[0], cy[1], cy[2], .18)) out.push({ rule: 'pressed fills with the cyan .18 step', path: pathOf(b), detail: `${label}: ${s.backgroundColor}` });
       if (dis && !(b.classList.contains('pri') && foot) && Math.abs(parseFloat(s.opacity) - dim) > .01) out.push({ rule: 'disabled dims to the --op-disabled tier', path: pathOf(b), detail: `${label}: opacity ${s.opacity}` });
     } else if (dis && !b.classList.contains('sq-add') && Math.abs(parseFloat(s.opacity) - dim) > .01) {
-      // every other disabled control dims to the same token: the ask ANSWER, the add strip's cd-add, the
-      // view menu's sbtn, the switch. The squad add keeps its muted-colour override at full opacity.
+      // every other disabled control dims to the same token: the ask ANSWER, the view menu's sbtn, the
+      // switch. The squad add keeps its muted-colour override at full opacity.
       out.push({ rule: 'disabled dims to the --op-disabled tier', path: pathOf(b), detail: `${label}: opacity ${s.opacity}` });
     }
   }
@@ -521,10 +521,9 @@ test('the Connections dialog: footer, the form buttons, the choice overlay', asy
   // legitimately empty strip, so select one first or the shot shows no buttons at all
   await dlg.locator('.cd-row', { hasText: 'Buttons gateway' }).click();
   await expect(dlg.getByRole('button', { name: 'TEST CONNECTION' })).toBeVisible();
-  // the form is open, so the add strip waits disabled, dimmed to the one --op-disabled token
-  await expect(dlg.locator('.cd-add')).toBeDisabled();
-  const dim = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--op-disabled')));
-  await expect(dlg.locator('.cd-add')).toHaveCSS('opacity', String(dim));
+  // the form is open, and the add strip stays active beside it (the disabled-dim audit below now walks
+  // the other disabled controls only)
+  await expect(dlg.locator('.cd-add')).toBeEnabled();
   await expect(dlg.locator('.dlg-foot .btn', { hasText: 'SAVE' })).toBeVisible();
   await shot(page, 'buttons-connections-foot-22.png', dlg.locator('.dlg-foot'));
   await audit(page, 'buttons-connections-foot-22.png', '#connections .dlg-foot');
