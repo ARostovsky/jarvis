@@ -97,7 +97,7 @@
   --fs-mono: 12.5px;
   --fs-min: 11px;
   --fs-ctl: 11.5px;
-  --btn-h: 30px;
+  --btn-h: 34px;
   --btn-h-sm: 26px;
   --btn-h-lg: 38px;
   --btn-pad-sm: 10px;
@@ -115,7 +115,7 @@
   --chip-in-xs: 6px; /* the ask chip */
 
   /* icons: the svg glyph sizes and their square frames */
-  --icon-md: 18px; /* the glyph of the 32px dialog frames: the close cross and the gear */
+  --icon-md: 18px; /* the glyph of the 32px dialog frames: the close cross */
   --icon-sm: 16px;
   --icon-xs: 14px;
   --icon-box-sm: 24px; /* the text cross slots: the job rows and the Connections model rows */

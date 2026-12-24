@@ -27,29 +27,6 @@ dialog button {
   padding: 8px var(--pad);
   margin-right: 6px;
 }
-/* the gear shares the square icon button look with the dialogs' close cross (dlgkit.css) */
-#gear {
-  width: var(--icon-box);
-  height: var(--icon-box);
-  padding: 0;
-  display: grid;
-  place-items: center;
-  line-height: 0;
-  color: var(--cyan);
-  border: 1px solid var(--cyan);
-  background: var(--cyan-a08);
-}
-#gear svg {
-  position: static;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  pointer-events: none;
-}
-#gear:hover {
-  background: var(--cyan-a22);
-}
 dialog form[method="dialog"]:not(.dlg-body) {
   margin-top: 14px;
 }

@@ -1,9 +1,3 @@
-#gear svg {
-  width: var(--icon-md);
-  height: var(--icon-md);
-  cursor: inherit;
-  stroke-linejoin: round;
-}
 #gear.pending::after {
   content: '';
   position: absolute;

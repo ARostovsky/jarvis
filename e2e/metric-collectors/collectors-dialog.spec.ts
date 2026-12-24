@@ -1,4 +1,4 @@
-// The Metric collectors dialog as a master-detail, in the global scope (gear menu) and the workspace scope (tab menu):
+// The Metric collectors dialog as a master-detail, in the global scope (Settings menu) and the workspace scope (tab menu):
 // list rows with state chips, the sublists per C9 and C10, the detail pane with facts and the code viewer, the failure
 // box of a failed collector, the live strip of the fixed head, the Show mode override list (eye + effective-state
 // label), the dirty guard and the proposals. Mirrors e2e/runners/runners-dialog.spec.ts.
@@ -404,7 +404,7 @@ test('Runs: the three states store the tri-state; the per-workspace switch is he
   await row(page, src.name).click();
   await expect(detail(page).locator('[role=switch]')).toBeDisabled();
   await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true'); // the stored value is kept
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.');
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Nowhere: no workspace runs it, whatever this switch says. Change Runs in Metric collectors (Settings menu) to use this setting.');
   await page.locator('#collectors .dlg-x').click();
 
   // Everywhere: set through the settings route, the workspace switch is held with its own wording
@@ -425,7 +425,7 @@ test('Runs: the three states store the tri-state; the per-workspace switch is he
   await openWs(page, ws);
   await row(page, src.name).click();
   await expect(detail(page).locator('[role=switch]')).toBeDisabled();
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (gear menu) to use this setting.');
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Runs Everywhere: every workspace runs it, whatever this switch says. Change Runs in Metric collectors (Settings menu) to use this setting.');
 
   // back to Per workspace: the workspace value takes effect again, the list untouched all along
   expect((await patch(page, '/api/metric-collectors/settings', { name: src.name, globalEnabled: 'per-workspace' })).ok()).toBe(true);

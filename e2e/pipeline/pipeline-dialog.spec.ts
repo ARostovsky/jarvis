@@ -130,8 +130,8 @@ test('the master-detail frame: widths, the rail with chips, the detail head, the
   await answers.nth(0).focus();
   await expect(tip).toBeVisible();
   // the answers ride the unified family height of the dialog (--pl-row-h = --btn-h)
-  expect((await box(answers.first())).height).toBeGreaterThan(28.5);
-  expect((await box(answers.first())).height).toBeLessThan(31.5);
+  expect((await box(answers.first())).height).toBeGreaterThan(33.5);
+  expect((await box(answers.first())).height).toBeLessThan(34.5);
   // no "Resolve done" anywhere
   await expect(d.getByRole('button', { name: /resolve done/i })).toHaveCount(0);
   // at 900 x 700 the list is a horizontal strip above the detail

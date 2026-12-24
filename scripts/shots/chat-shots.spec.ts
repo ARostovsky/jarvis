@@ -315,22 +315,22 @@ test('chat-composer-locked.png, chat-composer-unlocked.png, chat-composer-draft.
   await input.fill('');
 });
 
-test('chat-ask-permission.png: the ALLOW/DENY card of a tool the agent wants', async ({ page }) => {
+test('chat-ask-permission.png: the ALLOW/DENY pane of a tool the agent wants', async ({ page }) => {
   test.setTimeout(120_000);
   const { name, ws } = await wsOf(page);
   await open(page, name);
   await say(page, ws, 'perm Bash {"command":"rm -rf build"}');
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter wants Bash');
-  await expect(card.locator('pre')).toContainText('"command": "rm -rf build"');
+  const pane = page.locator('#askPanes .ask-pane:not([hidden])'); // the first live ask opens the dialog
+  await expect(pane).toContainText('arbiter wants Bash');
+  await expect(pane.locator('pre')).toContainText('"command": "rm -rf build"');
   await expect(page.locator('#core')).toHaveClass(/\bwaiting\b/);
-  await shoot(page, 'chat-ask-permission', page.locator('#asks'));
-  await card.getByRole('button', { name: 'DENY' }).click();
-  await expect(card).toHaveCount(0);
+  await shoot(page, 'chat-ask-permission', page.locator('#askDlg'));
+  await pane.getByRole('button', { name: 'DENY' }).click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
   await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
 });
 
-test('chat-ask-question.png: the question card with described options, a preview, the Other input and the notes', async ({ page }) => {
+test('chat-ask-question.png: the question pane with described options, a preview, the Other input and the notes', async ({ page }) => {
   test.setTimeout(120_000);
   const { name, ws } = await wsOf(page);
   await open(page, name);
@@ -339,40 +339,45 @@ test('chat-ask-question.png: the question card with described options, a preview
     { label: 'Tabs', description: 'one tab per agent' },
   ] }];
   await say(page, ws, 'perm AskUserQuestion ' + JSON.stringify({ questions }));
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter asks');
-  await expect(card).toContainText('Which layout?');
-  await expect(card.getByRole('button', { name: /^Tabs/ })).toContainText('one tab per agent');
-  const answer = card.getByRole('button', { name: 'ANSWER' });
+  const pane = page.locator('#askPanes .ask-pane:not([hidden])');
+  await expect(pane).toContainText('arbiter asks');
+  await expect(pane).toContainText('Which layout?');
+  await expect(pane.getByRole('button', { name: /^Tabs/ })).toContainText('one tab per agent');
+  const answer = pane.getByRole('button', { name: 'ANSWER' });
   await expect(answer).toBeDisabled();
-  await card.getByRole('button', { name: /^Sidebar/ }).click();
-  await expect(card.locator('pre')).toBeVisible(); // the picked option's preview unfolds
+  await pane.getByRole('button', { name: /^Sidebar/ }).click();
+  await expect(pane.locator('.ask-prev')).toBeVisible(); // the picked option's preview unfolds
   await expect(answer).toBeEnabled();
-  await expect(card.getByPlaceholder('Other…')).toBeVisible();
-  await expect(card.getByPlaceholder('Notes for the agent (optional)…')).toBeVisible();
-  await shoot(page, 'chat-ask-question', page.locator('#asks'));
-  await card.getByRole('button', { name: 'SKIP' }).click();
-  await expect(card).toHaveCount(0);
+  await expect(pane.getByPlaceholder('Other…')).toBeVisible();
+  await expect(pane.getByPlaceholder('Notes for the agent (optional)…')).toBeVisible();
+  await shoot(page, 'chat-ask-question', page.locator('#askDlg'));
+  await pane.getByRole('button', { name: 'SKIP' }).click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
-test('chat-ask-stacked.png: a permission ask and a runner approval card wait together', async ({ page }) => {
+test('chat-ask-stacked.png: a runner approval card and two asks wait together, the rail holds the stack', async ({ page }) => {
   test.setTimeout(120_000);
   const { name, ws } = await wsOf(page, { notes: tmp('notes') });
   const draft = fakeRunnerSource({}, tmp('drafts'));
   await open(page, name);
   await callTool(page, ws, 'propose_runner_source', { name: draft.name, dir: draft.dir, report: 'ok' });
-  const runnerCard = page.locator(`#asks [data-runner-source="${draft.name}"]`);
+  const runnerCard = page.locator(`#asks [data-runner-source="${draft.name}"]`); // the runner card keeps the #asks flow
   await expect(runnerCard).toBeVisible();
+  // one session holds one pending ask, so the second ask comes from a spawned agent whose task is its perm script
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'asker', task: 'perm Write {"file_path":"/tmp/a","content":"b"}' })}`);
+  await expect(page.locator('#askRail .ask-tab')).toHaveCount(1); // the first live ask opened the dialog
   await say(page, ws, 'perm Bash {"command":"ls -la"}');
-  const permCard = page.locator('#asks .ask').filter({ hasText: 'arbiter wants Bash' });
-  await expect(permCard).toBeVisible();
-  await expect(page.locator('#asks .ask')).toHaveCount(2); // both cards hold the stack
-  await shoot(page, 'chat-ask-stacked', page.locator('#asks'));
-  await permCard.getByRole('button', { name: 'DENY' }).click();
-  await expect(permCard).toHaveCount(0);
+  const tabs = page.locator('#askRail .ask-tab');
+  await expect(tabs).toHaveCount(2); // the stack: one tab per ask
+  await expect(page.locator('#askPanes .ask-pane:not([hidden])')).toHaveCount(1); // exactly one pane visible
+  await shoot(page, 'chat-ask-stacked', page.locator('#askDlg')); // the rail with its two tabs and the visible pane
+  const denyPane = () => page.locator('#askPanes .ask-pane:not([hidden])').getByRole('button', { name: 'DENY' });
+  await denyPane().click();
+  await expect(tabs).toHaveCount(1);
+  await denyPane().click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
   await runnerCard.getByRole('button', { name: 'Reject' }).click();
   await expect(runnerCard).toHaveCount(0);
-  await expect(page.locator('#asks .ask')).toHaveCount(0);
 });
 
 test('chat-toast.png: a refused send shows the error toast with its close cross', async ({ page }) => {

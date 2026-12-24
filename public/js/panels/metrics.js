@@ -1,7 +1,7 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
 import { dragItem } from './metrics-drag.js';
-import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, orderLoad, orderSave, overOf, setGraphs } from './metrics-ui.js';
+import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, orderLoad, orderSave, overOf, setGraphs, setGroupsOn, setSrcHidden } from './metrics-ui.js';
 import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSources, spark, visibleOf, withOrder } from './metrics-model.js';
 import { fmtMoment } from '../util/time.js';
 import { WS, wsNames } from '../state.js';
@@ -129,6 +129,73 @@ function popOpen(btn, text) {
   popPlace();
   btn.focus();
 }
+
+// The settings popover of the head gear (Q9-C): the panel's own switches - group headers (with its drag effect), graphs - and one box per source, the section that moved out of the View menu. One popover on the body, synced after every redraw of the panel like the columns popover.
+const mpop = { el: null, btn: null, ctx: null, names: [], sig: '', ws: '' };
+function mpopEnsure() {
+  if (mpop.el) return;
+  const el = mpop.el = h('div', 'ms-cfg');
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Metrics panel settings'); el.hidden = true; document.body.append(el);
+  addEventListener('pointerdown', (ev) => { if (mpop.btn && !el.contains(ev.target) && !mpop.btn.contains(ev.target)) mpopClose(false); }, true);
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && mpop.btn) { ev.stopPropagation(); mpopClose(true); } }, true); // capture: the page's own Escape (leave the agent) must not also fire
+  addEventListener('resize', () => { if (mpop.btn) mpopPlace(); });
+}
+function mpopClose(refocus) { const b = mpop.btn; mpop.btn = null; mpop.sig = ''; if (mpop.el) mpop.el.hidden = true; b?.setAttribute('aria-expanded', 'false'); if (refocus && b?.isConnected) b.focus(); }
+function mpopPlace() {
+  const r = mpop.btn.getBoundingClientRect(), el = mpop.el;
+  el.style.left = `${Math.max(4, Math.min(r.right - el.offsetWidth, innerWidth - el.offsetWidth - 4))}px`; // right-aligned with the trigger
+  el.style.top = `${Math.max(4, r.bottom + 4 + el.offsetHeight > innerHeight - 4 ? r.top - 4 - el.offsetHeight : r.bottom + 4)}px`; // 4px gap under the trigger
+}
+// Rebuilds the rows only when what they show changed (a poll redraw leaves the boxes alone, so a click is never lost), and puts the focus back on the same control.
+function mpopFill() {
+  const { el, ctx, names } = mpop, groups = groupsOn(), graphs = graphsOn(), hid = hiddenSrc();
+  const sig = JSON.stringify([groups, graphs, hid, names]);
+  if (sig === mpop.sig) return;
+  mpop.sig = sig;
+  const focus = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const toggle = (k, on, set, label, hint) => {
+    const box = h('input'); box.type = 'checkbox'; box.checked = on; box.dataset.k = k;
+    box.onchange = () => { set(box.checked); ctx.rerender(); };
+    return h('div', '', h('label', '', box, h('span', '', label)), h('p', 'hint', hint));
+  };
+  const rows = [
+    toggle('groups', groups, setGroupsOn, 'Group headers', 'Heading lines inside each metric card; while on, a dragged tile stays inside its group'),
+    toggle('graphs', graphs, setGraphs, 'Show graphs', 'Sparkline plots on every metric tile; the GRAPHS head button writes the same setting'),
+  ];
+  if (names.length) {
+    rows.push(h('h3', '', 'Sources'));
+    for (const n of names) { // one box per source, for this workspace only
+      const box = h('input'); box.type = 'checkbox'; box.checked = !hid.includes(n); box.dataset.k = `s:${n}`;
+      box.onchange = () => { setSrcHidden(n, !box.checked); ctx.rerender(); };
+      const l = h('label', '', box, h('span', '', n)); l.dataset.src = n; // flush with the toggles above: no View-menu subgroup indent carries over
+      rows.push(l);
+    }
+  }
+  el.replaceChildren(...rows);
+  if (focus) el.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
+}
+function mpopOpen(btn, ctx, names) {
+  mpopEnsure();
+  mpop.btn = btn; mpop.ctx = ctx; mpop.names = names; mpop.sig = ''; mpop.ws = WS;
+  btn.setAttribute('aria-expanded', 'true');
+  mpopFill();
+  mpop.el.hidden = false;
+  mpopPlace();
+  mpop.el.querySelector('input')?.focus();
+}
+// The gear icon button of the head (Q9-C): the square cyan icon look of the dialog gear, on the shared .pn-btn frame, the words in the label and title only.
+function gearBtn(ctx, names) {
+  const b = h('button', 'pn-btn ms-gear');
+  b.type = 'button'; b.dataset.fk = 'b:Metrics panel settings';
+  b.setAttribute('aria-label', 'Metrics panel settings'); b.title = 'Metrics panel settings';
+  b.setAttribute('aria-haspopup', 'dialog');
+  b.setAttribute('aria-expanded', String(!!mpop.btn));
+  const svg = sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  svg.append(sv('path', { d: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z' }), sv('circle', { cx: '12', cy: '12', r: '3' }));
+  b.append(svg);
+  b.onclick = () => (mpop.btn === b ? mpopClose(true) : mpopOpen(b, ctx, names));
+  return b;
+}
 // The summary of the section head: failed and stale collectors, metrics above their threshold, and the collectors that are fine. The failed chip opens the collectors dialog on the failing collector, with the error in its tooltip (Q6/M8).
 function summaryParts(data) {
   const shown = shownSources(sources(data), hiddenSrc());
@@ -169,6 +236,7 @@ export const metrics = {
       const st = pnBtn('Panel metrics', () => openWsSetup(w, 'metrics')); // Q11/S5: it opens the panel-layout tab, not the collectors dialog
       st.title = 'Metrics settings';
       out.push(st);
+      out.push(gearBtn(ctx, sources(data).map((s) => s.name)));
     }
     return out;
   },
@@ -189,6 +257,11 @@ export const metrics = {
     el.append(list);
   },
   after(p) { // a text tile cut by the two-line clamp gets a MORE button with the full text in a popover
+    if (mpop.btn) { // the open settings popover follows the panel across a redraw (the cpop pattern): a folded section has no gear any more, and a workspace switch closes it, its toggles and source boxes belong to the workspace it opened on
+      const btn = p.el.querySelector('.ms-gear');
+      if (mpop.ws !== WS || p.el.classList.contains('collapsed') || !btn) mpopClose(false);
+      else { mpop.btn = btn; mpopFill(); mpopPlace(); }
+    }
     if (p.el.classList.contains('collapsed')) return;
     for (const t of p.body.querySelectorAll('.ms .txt')) {
       if (t.scrollHeight <= t.clientHeight + 1 || t.parentElement.querySelector('.more')) continue;

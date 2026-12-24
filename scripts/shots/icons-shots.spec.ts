@@ -1,7 +1,8 @@
-// The icons corpus gallery: every icon mechanism of the web UI shot at its surface (the gear and the
-// dialog close cross of the 32px chrome slots, the toast and panel crosses of the small 16px tier, the
+// The icons corpus gallery: every icon mechanism of the web UI shot at its surface (the
+// dialog close cross of the 32px chrome slot, the toast and panel crosses of the small 16px tier, the
 // text crosses of the jobs rows and the connections model rows, the archive group chevron, the
-// Show-mode eye, the tab badge, the data-URI chevron of the native select), plus the invariants of the
+// ask card's dock-to-pill chevron, the Show-mode eye, the tab badge, the data-URI chevron of the
+// native select), plus the invariants of the
 // icon tiers: one glyph size, slot and actual stroke weight per tier (the svg crosses 1.35-1.4px, the
 // text crosses one 24px slot tier), the sizes read from the --icon-* tokens, the cross ink
 // centred in its box, and a rule sweep over the icon families for raw hex and sizes the tokens already
@@ -12,7 +13,7 @@
 // Writes the shots, manifest-icons.json and icons-report.json into SHOTS_DIR.
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, post, patch, uniq, fakeMetricCollector, writeConnections, jobsWorkspace, jobRow, watchRunners, archivePolling, metricsCleanup, tab, type Page } from '../../e2e/helpers.ts';
+import { test, expect, createWs, post, patch, uniq, fakeMetricCollector, writeConnections, jobsWorkspace, jobRow, watchRunners, archivePolling, metricsCleanup, tab, say, open, type Page } from '../../e2e/helpers.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=7871 npm run shots:icons');
@@ -98,26 +99,8 @@ test.afterEach(async ({ page }) => {
   await archivePolling(page);
 });
 
-// icons-gear-1: the gear button, the one icon slot of the open-page chrome. The mockup round shrank the
-// glyph from 20px to the 18px of the dialog close cross, so the two 32px slots carry one look.
-test('icons-gear-1: the gear in its 32px slot', async ({ page }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto('/');
-  const gear = page.locator('#gear');
-  await expect(gear).toBeVisible();
-  const m = await measure(gear);
-  expect([m.w, m.h], 'the gear slot is the square 32px frame').toEqual([32, 32]);
-  expect(m.glyph, 'the gear glyph joins the dialog cross at 18px').toBe(18);
-  expect(m.sw, 'the gear keeps the 1.8 stroke of the dialog frames').toBe(1.8);
-  expect(m.actual, 'the actual stroke weight of the 32px tier').toBe(1.35);
-  await expect(gear.locator('svg')).toHaveCSS('position', 'static'); // base.css fixes every bare svg to the viewport without it
-  await expect(gear).toHaveCSS('width', await tok(page, '--icon-box'));
-  await expect(gear.locator('svg')).toHaveCSS('width', await tok(page, '--icon-md'));
-  await shot(page, 'icons-gear-1', gear);
-});
-
-// icons-dlg-cross-2: the dialog close cross, the peer of the gear in the same 32px slot tier.
+// icons-dlg-cross-2: the dialog close cross, the one 32px chrome slot left since the old gear button
+// became the SETTINGS text label (a .pn-btn of the toolbar tier, covered by the labels corpus).
 test('icons-dlg-cross-2: the dialog close cross', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -180,15 +163,22 @@ test('icons-jobs-cross-5, icons-panel-cross-4, icons-tab-badge-9: the row cross,
   await watchRunners(page, p.ws, p.name, ['run-1', 'done-1']);
   const row = jobRow(page, p.name, 'done-1');
   await expect(row).toBeVisible({ timeout: 15_000 });
-  // the text cross of the rows: the 24px slot, the global 600 12px button font the glyph inherits
+  // the text cross of the rows: the 24px slot, the glyph at the 18px tier (sized to fill the box,
+  // the frame on all four sides, the house radius)
   const xb = row.locator('.xb');
   const bm = await measure(xb);
   expect([bm.w, bm.h], 'the row cross slot is 24px').toEqual([24, 24]);
-  expect(bm.fs, 'the row cross glyph rides the global button font').toBe('12px');
+  expect(bm.fs, 'the row cross glyph fills its slot').toBe('18px');
   const xInk = await inkOffset(page, xb);
   expect(xInk.found, 'the cross ink is visible').toBe(true);
   expect(Math.abs(xInk.dx), 'the row cross ink centred, x').toBeLessThanOrEqual(2);
   expect(Math.abs(xInk.dy), 'the row cross ink centred, y').toBeLessThanOrEqual(2);
+  // the frame keeps its full box: the wide-grid cell rule clips every .l1 child and the 24px cross
+  // is taller than its cell, so the cell must clip nothing (overflow: visible on .jr .x, jobs.css)
+  const xCell = row.locator('.x');
+  await expect(xCell, 'the cell clips nothing of the taller framed cross').toHaveCSS('overflow', 'visible');
+  const xbB = (await xb.boundingBox())!, xB = (await xCell.boundingBox())!;
+  expect(xbB.height, 'the framed cross rides past the shorter cell, its top and bottom sides stay painted').toBeGreaterThan(xB.height);
   await shot(page, 'icons-jobs-cross-5', row);
   // the side panel opens on the core click; its header carries the second small svg cross
   await page.locator('#core').click({ force: true });
@@ -227,7 +217,7 @@ test('icons-conn-cross-6: the connections model-remove cross and the capability 
   ] }]);
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
   const dlg = page.locator('#connections');
   await expect(dlg).toBeVisible();
@@ -294,7 +284,7 @@ test('icons-eye-8: the Show-mode eye', async ({ page }) => {
   expect((await patch(page, '/api/metric-collectors/enabled', { ws: p.ws, metricCollectors: [col.name] })).ok()).toBe(true);
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect.poll(async () => ((await (await page.request.get(`/api/metric-collectors/metrics?name=${col.name}`)).json()) as unknown[]).length, { timeout: 20_000 }).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Metric collectors…' }).click();
   const collectors = page.locator('#collectors');
   await expect(collectors).toBeVisible();
@@ -314,6 +304,40 @@ test('icons-eye-8: the Show-mode eye', async ({ page }) => {
   await expect(collectors).toBeHidden();
 });
 
+// icons-ask-dock-11: the ask card's dock-to-pill chevron, the collapse glyph of the Questions head. The
+// mdview fold pattern riding the 32px chrome tier: the var(--icon-box) seat beside the close cross, the
+// var(--icon-md) glyph at the 2.4 stroke of the mdview fold (the down fold the window makes), the ink
+// centred in its box.
+test('icons-ask-dock-11: the ask dialog dock-to-pill chevron', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const name = uniq('icons-ask');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, 'perm Bash {"command":"ls"}'); // the session's first live ask opens the card
+  const dlg = page.locator('#askDlg');
+  await expect(dlg).toBeVisible();
+  const pane = dlg.locator('.ask-pane:not([hidden])');
+  await expect(pane).toContainText('arbiter wants Bash');
+  const dock = dlg.locator('#askDock');
+  const m = await measure(dock);
+  expect([m.w, m.h], 'the dock seat is the square 32px frame').toEqual([32, 32]);
+  expect(m.glyph, 'the dock chevron joins the 18px tier of the chrome slots').toBe(18);
+  expect(m.sw, 'the dock chevron carries the 2.4 stroke of the mdview fold').toBe(2.4);
+  expect(m.actual, 'the actual stroke weight of the 32px tier').toBe(1.8);
+  await expect(dock.locator('svg path')).toHaveAttribute('d', 'M6 9l6 6 6-6'); // the fold points down: the card folds down to the pill
+  await expect(dock.locator('svg')).toHaveCSS('position', 'static'); // base.css fixes every bare svg to the viewport without it
+  await expect(dock).toHaveCSS('width', await tok(page, '--icon-box'));
+  await expect(dock.locator('svg')).toHaveCSS('width', await tok(page, '--icon-md'));
+  const ink = await inkOffset(page, dock);
+  expect(ink.found, 'the chevron ink is visible').toBe(true);
+  expect(Math.abs(ink.dx), 'the chevron ink centred, x').toBeLessThanOrEqual(2);
+  expect(Math.abs(ink.dy), 'the chevron ink centred, y').toBeLessThanOrEqual(2);
+  await shot(page, 'icons-ask-dock-11', dlg.locator('.dlg-head'));
+  await pane.getByRole('button', { name: 'ALLOW' }).click();
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0); // answered: no pane, no pill left for the later tests
+});
+
 // icons-archive-chevron-7: the archive group chevron, the svg the mockup round moved onto the select
 // chevron geometry (the path M6 9l6 6-6 6, a 2.4 stroke, an actual weight of 1.4px) and the last icons
 // shot: the test archives its workspaces, so it runs after every other scene.
@@ -324,7 +348,7 @@ test('icons-archive-chevron-7: the archive group chevron', async ({ page }) => {
   expect((await post(page, '/api/workspaces/archive', { ws: a1 })).ok()).toBe(true);
   expect((await post(page, '/api/workspaces/archive', { ws: a2 })).ok()).toBe(true);
   await page.goto('/'); // reboot the client with the archived count: the menu item is built from it at gear click
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const archItem = page.getByRole('menuitem', { name: 'Archived workspaces…' });
   await expect.poll(() => archItem.isEnabled(), { timeout: 15_000 }).toBe(true); // the item stays disabled until the client's archived count poll lands
   await archItem.click();
@@ -355,8 +379,6 @@ test('icons-archive-chevron-7: the archive group chevron', async ({ page }) => {
 // family's own geometry).
 test('the icon rules carry no raw hex colours and no raw sizes outside the tokens and the documented slots', async ({ page }) => {
   const fams: [string, RegExp][] = [
-    ['tabs.css', /#gear svg/],
-    ['dialog.css', /#gear\b/],
     ['dlgkit.css', /dialog \.dlg-x/],
     ['panel.css', /(#pclose svg|#toastClose svg|#panel header #pclose)/],
     ['status.css', /#toastClose/],
@@ -364,15 +386,18 @@ test('the icon rules carry no raw hex colours and no raw sizes outside the token
     ['metric-collectors.css', /\.sm-eye/],
     ['connections.css', /\.cf-mdel/],
     ['runners.css', /\.pbadge/],
+    ['jobs.css', /\.xb/],
+    ['composer.css', /#askDlg \.ask-dock/],
   ];
   const OK = new Set([
-    'dialog.css #gear padding 0',
     'dlgkit.css dialog .dlg-x padding 0',
+    'composer.css #askDlg .ask-dock padding 0',
     'panel.css #panel header #pclose padding 0',
     'status.css #toast #toastClose padding 0',
     'metric-collectors.css .sm-eye padding 3px',
     'connections.css .cf-mdel padding 0',
     'runners.css .pbadge padding 0 5px',
+    'jobs.css #panels .jr .xb padding 1px 0 0',
   ]);
   const found: string[] = [];
   for (const [f, re] of fams) {
@@ -394,12 +419,13 @@ test('the icon rules carry no raw hex colours and no raw sizes outside the token
 
 // The report: the audit found no offence, every gallery png exists and is non-trivially sized, and the
 // corpus map lands in manifest-icons.json and icons-report.json.
-const SHOTS = ['icons-gear-1', 'icons-dlg-cross-2', 'icons-toast-cross-3', 'icons-panel-cross-4', 'icons-jobs-cross-5', 'icons-conn-cross-6', 'icons-select-chevron-10', 'icons-eye-8', 'icons-archive-chevron-7', 'icons-tab-badge-9'];
+const SHOTS = ['icons-dlg-cross-2', 'icons-toast-cross-3', 'icons-panel-cross-4', 'icons-jobs-cross-5', 'icons-conn-cross-6', 'icons-select-chevron-10', 'icons-eye-8', 'icons-ask-dock-11', 'icons-archive-chevron-7', 'icons-tab-badge-9'];
 const CORPUS = [
-  { surface: '#gear + .dlg-x', tier: 'the 32px chrome slots: an 18px glyph (var(--icon-md) in var(--icon-box)) at a 1.8 stroke, an actual weight of 1.35px', shot: 'icons-gear-1, icons-dlg-cross-2' },
+  { surface: '.dlg-x', tier: 'the 32px chrome slot: an 18px glyph (var(--icon-md) in var(--icon-box)) at a 1.8 stroke, an actual weight of 1.35px', shot: 'icons-dlg-cross-2' },
   { surface: '#toastClose + #pclose', tier: 'the small svg crosses: a 16px glyph (var(--icon-sm)) in the 28px var(--icon-box-lg) slots at a 1.2 stroke, an actual weight of 1.37px; the panel slot is the symmetric 28x28 of the toast since the mockup round', shot: 'icons-toast-cross-3, icons-panel-cross-4' },
-  { surface: '.xb + .cf-mdel', tier: 'the text crosses: one slot tier, var(--icon-box-sm), one font tier (both glyphs ride the global 600 12px button font; the connections cross keeps its 1px glyph nudge)', shot: 'icons-jobs-cross-5, icons-conn-cross-6' },
+  { surface: '.xb + .cf-mdel', tier: 'the text crosses: one slot tier, var(--icon-box-sm); the jobs cross fills its box at the 18px glyph tier of the dialog close cross, the connections cross rides the global 600 12px button font with its 1px glyph nudge', shot: 'icons-jobs-cross-5, icons-conn-cross-6' },
   { surface: '.agh svg', tier: 'the archive chevron: a 14px glyph (var(--icon-xs)) on the select-chevron path at a 2.4 stroke, an actual weight of 1.4px', shot: 'icons-archive-chevron-7' },
+  { surface: '#askDock', tier: 'the ask card dock-to-pill chevron: an 18px glyph (var(--icon-md)) in the 32px var(--icon-box) seat at a 1.8 stroke, an actual weight of 1.35px, the mdview fold pattern beside the close cross', shot: 'icons-ask-dock-11' },
   { surface: '.sm-eye svg', tier: 'the Show-mode eye: a 16px glyph (var(--icon-sm)) at a 1.4 stroke, an actual weight of 1.4px', shot: 'icons-eye-8' },
   { surface: '.pbadge', tier: 'the tab badge: the 11px --fs-min tier (a text glyph, the font is the only size)', shot: 'icons-tab-badge-9' },
   { surface: 'select data-URI', tier: 'the one URI per glyph rides the --chevron token: the 10x6 select chevron strokes the --muted hex; a data-URI cannot read a CSS variable, so the hex stays baked, a mask swap would be a restyle', shot: 'icons-select-chevron-10' },

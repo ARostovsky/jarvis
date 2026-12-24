@@ -33,11 +33,12 @@
 <link rel="stylesheet" href="/css/squads.css">
 <link rel="stylesheet" href="/css/pins.css">
 <link rel="stylesheet" href="/css/pipelines-dialog.css">
+<link rel="stylesheet" href="/css/mdview.css">
 </head>
 <body>
 <div id="grid"></div>
 <nav id="tabs" aria-label="Workspaces"></nav>
-<button id="gear" aria-label="Settings" title="Settings" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+<button id="gear" class="pn-btn" aria-label="Settings" title="Settings" aria-haspopup="menu">SETTINGS</button>
 <div id="empty"><h2>NO WORKSPACES</h2><p>Create a workspace to start.</p><div><button id="emptyNew">NEW WORKSPACE</button><button id="emptyArchive" hidden>ARCHIVE</button></div></div>
 <div id="menu" role="menu"></div>
 <div id="status"><div id="conn">LINK…</div><div id="via" role="button" tabindex="0" title="Squad of this workspace: click to change"></div><button type="button" id="health" aria-label="Health of the connection of this workspace"></button></div>
@@ -66,6 +67,7 @@
 </svg>
 
 <div id="asks"></div>
+<button type="button" id="askPill" aria-label="Questions" hidden><span>Questions</span><b id="askPillN"></b><i aria-hidden="true"></i></button>
 <div id="note" role="status"></div>
 <div id="toast" role="alert"><span id="toastText"></span><button id="toastClose" class="xg" aria-label="Dismiss error"><svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg></button></div>
 <dialog id="newws" class="dlg">
@@ -118,6 +120,20 @@
 <dialog id="collectors" class="dlg wide">
   <div class="dlg-head"><h3 id="collectorTitle" class="dlg-title">Metric collectors</h3><small id="collectorSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body" id="collectorBody"></div>
+</dialog>
+
+<dialog id="askDlg" class="dlg wide">
+  <div class="dlg-head"><h3 class="dlg-title">Questions</h3><small id="askSub" class="dlg-sub"></small><button type="button" id="askDock" class="ask-dock" aria-label="Collapse to the pill" title="Collapse to the pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body" id="askBody">
+  <nav id="askRail" role="tablist" aria-orientation="vertical" aria-label="Pending questions"></nav>
+  <div id="askPanes"></div>
+  </div>
+</dialog>
+
+<dialog id="mdview" class="dlg wide">
+  <div class="dlg-head"><h3 id="mdTitle" class="dlg-title"></h3><button type="button" id="mdCollapse" class="md-fold" aria-label="Collapse" title="Collapse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body dlg-scroll" id="mdBody"></div>
+  <div id="mdGrip" class="md-grip" title="Drag to resize"></div>
 </dialog>
 
 <dialog id="connections" class="dlg cd">

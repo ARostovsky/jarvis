@@ -1,4 +1,4 @@
-import { wsPost } from './api.js';
+import { busyClick, wsPost } from './api.js';
 import { openDlg } from './dlgkit.js';
 import { ui } from './ui.js';
 import { $ } from './util/dom.js';
@@ -45,13 +45,13 @@ function drawArchived() {
       const when = new Date(a.archivedAt).toLocaleString();
       const label = Object.assign(document.createElement('span'), { className: 'arn', textContent: a.name, title: a.name });
       const date = Object.assign(document.createElement('span'), { className: 'ard', textContent: when, title: `archived ${when}` });
-      const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', className: 'sbtn', onclick: async () => {
+      const btn = Object.assign(document.createElement('button'), { textContent: 'RESTORE', className: 'sbtn', onclick: () => busyClick(btn, async () => {
         const r = await wsPost('/api/workspaces/restore', { id: a.id });
         if (!r.ok) return toast(`restore failed: ${r.text}`);
         $('archived').close();
         ui.switchTo(a.id);
-      } });
-      const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'sbtn danger', onclick: () => deleteArchivedUi(a) });
+      }) });
+      const del = Object.assign(document.createElement('button'), { textContent: 'DELETE', className: 'sbtn danger', onclick: () => busyClick(del, () => deleteArchivedUi(a)) });
       row.append(label, date, btn, del);
       return row;
     }));

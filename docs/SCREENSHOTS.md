@@ -19,7 +19,7 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | --- | --- | --- | --- |
 | `connections` | `connections-shots.spec.ts` | 2 | the Connections dialog and its login pane |
 | `squads` | `squads-shots.spec.ts` | 9 | the squads list and squad edit dialogs, popovers, error cards |
-| `misc` | `misc-shots.spec.ts` | 4 | chrome bits: menus, status strip, setup dialogs |
+| `misc` | `misc-shots.spec.ts` | 5 | chrome bits: menus, status strip, the Questions dialog on a permission ask, setup dialogs |
 | `panels` | `panel-shots.spec.ts` | 6 | the panel columns popover, pipeline panels, checks and queue columns, controls |
 | `app` | `app-shots.spec.ts` | 4 | whole-app views: hero, an agent log, the node menu, a folded team |
 | `pins` | `pins-shots.spec.ts` | 1 | the pin orbit around Jarvis |
@@ -31,20 +31,20 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | `frames` | `frames-shots.spec.ts` | 15 | the dialog frame kit: head, footer, close cross, dim guard, width rule |
 | `rows` | `rows-shots.spec.ts` | 7 | panel list rows, jobs wide and narrow, pipeline, the Runners Jobs tab |
 | `popovers` | `popovers-shots.spec.ts` | 10 | anchored menus and panel and dialog popovers, shared frame rules asserted |
-| `tooltips` | `tooltips-shots.spec.ts` | 5 | live tooltip surfaces, tier invariants asserted; native title hints asserted in the DOM, never shot |
+| `tooltips` | `tooltips-shots.spec.ts` | 6 | live tooltip surfaces, tier invariants asserted; native title hints asserted in the DOM, never shot |
 | `empties` | `empties-shots.spec.ts` | 14 | the no-data corpus: first-run page, empty dialog lists, panel stubs, no-hit searches |
 | `labels` | `labels-shots.spec.ts` | 16 | every text label outside the five connstyle dialogs |
 | `loading` | `loading-shots.spec.ts` | 14 | every busy and in-flight surface held open by gated routes |
 | `scroll` | `scroll-shots.spec.ts` | 10 | every scrollable surface with its scrollbar tier |
-| `icons` | `icons-shots.spec.ts` | 10 | the icon corpus: chrome slots, crosses, chevrons, badges, the select eye |
+| `icons` | `icons-shots.spec.ts` | 9 | the icon corpus: chrome slot, crosses, chevrons, badges, the select eye |
 | `focus` | `focus-shots.spec.ts` | 13 | focus rings, hover tints, the send press, the disabled looks |
 | `chat` | `chat-shots.spec.ts` | 15 | log content kinds, task head, VIEW menu, context meter, composer, ask cards, error toast |
 | `voice` | `voice-shots.spec.ts` | 3 | voice input states: idle mic, recording strip, cancelled tap; boots its own stub server |
 | `graph` | `graph-shots.spec.ts` | 22 | the agent graph: tab badges, node statuses, fold state, the gray arc of the newest long-stopped agents with the minus handle that closes it, the core gray handle parked and the gray tail it opens, the graph after Hide idle agents, a busy lead with running moons and its cyan count (the empty pool carries no gray handle), core and tag menus, pin dialog |
-| `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: gear menu, Archived workspaces, New workspace, dirty agent delete |
+| `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: Settings menu, Archived workspaces, New workspace, dirty agent delete |
 | `panels-extra` | `panels-extra-shots.spec.ts` | 19 | checklist panel, Metrics panel edges, Jobs panel extras, the Pipelines dialog |
 | `runners-extra` | `runners-extra-shots.spec.ts` | 8 | Runners dialog and Metric collectors states the other specs skip |
-| `memory` | `memory-shots.spec.ts` | 1 | the staged global promote approval card |
+| `memory` | `memory-shots.spec.ts` | 1 | the staged global promote pane in the ask dialog |
 | `metrics-dialog` | `metrics-dialog-shots.sh` | 10 | every visual state of the Metric collectors dialog and the Metrics panel |
 | `ui-live` | `ui-live-shots.sh` | 50 | live shots of a RUNNING instance, 12 live specs (see Live shots) |
 

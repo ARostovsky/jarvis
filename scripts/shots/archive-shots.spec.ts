@@ -34,7 +34,7 @@ const shot = async (page: Page, name: string, loc: Locator) => {
 let anchor = '';
 const booted = async (page: Page) => {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
 };
 
 // Every workspace a test made; wiped in afterEach (archived ones deleted, live ones archived
@@ -96,7 +96,7 @@ test('archive-menu-disabled.png: the gear menu with zero archived workspaces', a
   const name = uniq('anchor');
   anchor = await createWs(page, name); // the live workspace every later test falls back to
   await open(page, name);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const item = page.getByRole('menuitem', { name: 'Archived workspaces…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');
   await expect(item).toHaveAttribute('title', 'No archived workspaces');

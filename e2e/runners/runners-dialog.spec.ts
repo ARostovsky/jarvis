@@ -1,4 +1,4 @@
-// The Runners dialog as a master-detail, in the global scope (gear menu) and the workspace scope (tab menu):
+// The Runners dialog as a master-detail, in the global scope (Settings menu) and the workspace scope (tab menu):
 // list rows with state chips, sublists per C9 and C10, the detail pane with facts, code viewer and switches, the dirty
 // guard, Poll every and the empty state.
 import { writeFileSync } from 'node:fs';
@@ -108,6 +108,38 @@ test('not approved: the row sits below the cap, Approve is off until the files l
   await expect.poll(async () => (await src(page, p.name))?.status).toBe('approved');
 });
 
+// The honest-pending Approve, the Check now pattern: while the approve POST is in flight the button
+// is disabled with aria-busy and its label swapped for the one turning glyph, and a stray second click
+// during the flight never sends a second POST (the duplicate would land as a 409).
+test('Approve is spinner-only and disabled while in flight; a second click during the flight is a no-op', async ({ page }) => {
+  const p = fakeRunnerSource();
+  let approvePosts = 0, release = () => {}, holdList = false, releaseList = () => {};
+  await page.route('**/api/runner-sources/approve', async (r) => { approvePosts++; await new Promise<void>((res) => (release = res)); await r.continue(); });
+  // a runnerSrcSoon reload rebuilds the dialog and would replace the pending button: hold the list
+  // fetch from the click on, so the flight sees one and the same button
+  await page.route('**/api/runner-sources', async (r) => { if (holdList) await new Promise<void>((res) => (releaseList = res)); await r.continue(); });
+  await openGlobal(page);
+  await row(page, p.name).click();
+  const ap = detail(page).locator('.rd-title .btn'); // stable while the label is the spinning glyph
+  await expect(ap).toBeEnabled(); // the files load with the row
+  let seat = 0; // the label-width seat at rest, polled: a dialog rebuild detaches the button and boundingBox() reads null
+  await expect.poll(async () => { const b = await ap.boundingBox(); if (b) seat = Math.round(b.width); return seat; }).toBeGreaterThan(0);
+  holdList = true;
+  await ap.click();
+  await expect(ap).toBeDisabled();
+  await expect(ap).toHaveAttribute('aria-busy', 'true');
+  await expect(ap).toHaveText('↻'); // spinner-only pending, no words
+  await expect(ap.locator('.spinning')).toHaveCSS('animation-name', 'spin');
+  await expect.poll(async () => { const b = await ap.boundingBox(); return b ? Math.abs(b.width - seat) : 1; }, { message: 'the spinner rides inside the label-width seat, no glyph-square jump' }).toBeLessThanOrEqual(1);
+  await ap.dispatchEvent('click'); // a stray click during the flight
+  holdList = false;
+  releaseList(); // let a held list fetch (if any) through before the approve resolves
+  await release();
+  await expect(page.locator('#note')).toHaveText(`Approved ${p.name}`);
+  await expect(row(page, p.name).locator('.chip')).toHaveText('Approved');
+  expect(approvePosts).toBe(1); // one POST, not two
+});
+
 test('workspace scope: the Enabled switch, the Not running here sublist and the save', async ({ page }) => {
   const name = uniq('dlg');
   const [a, b] = [fakeRunnerSource(), fakeRunnerSource()], c = fakeRunnerSource();
@@ -168,7 +200,7 @@ test('Disabled everywhere: the global switch stores the flag, the workspace keep
   await row(page, p.name).click();
   await expect(detail(page).locator('[role=switch]')).toBeDisabled();
   await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true'); // the stored value is kept
-  await expect(detail(page).locator('.sw-hint')).toHaveText('Disabled everywhere. Turn it off in Runners (gear menu) to use this setting.');
+  await expect(detail(page).locator('.sw-hint')).toHaveText('Disabled everywhere. Turn it off in Runners (Settings menu) to use this setting.');
   await page.locator('#runners .dlg-x').click();
 
   // back on: the workspace value takes effect again

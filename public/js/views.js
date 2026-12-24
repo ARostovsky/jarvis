@@ -1,6 +1,4 @@
 import { renderPanels } from './panels/body.js';
-import { groupsOn, hiddenSrc, setGroupsOn, setSrcHidden } from './panels/metrics-ui.js';
-import { METRICS_PANEL } from './panels/metrics-model.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
@@ -56,26 +54,11 @@ function renderViewMenu() {
   const setDefault = id === ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: same ? '✓ DEFAULT FOR ALL WORKSPACES' : 'USE AS DEFAULT FOR ALL WORKSPACES', disabled: same, className: 'sbtn', onclick: () => { saveJson(VIEW_DEFAULT, Object.fromEntries(VIEW.map(([k]) => [k, shown(id, k)]))); renderViewMenu(); } })]
     : [];
-  const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].flatMap((p) => {
+  const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].map((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
     c.dataset.fk = `p:${p.panel.panelId}`;
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
-    const lab = h('label', '', c, p.panel.title);
-    if (p.panel.panelId !== METRICS_PANEL || c.checked === false) return [lab];
-    const hid = hiddenSrc(), names = (Array.isArray(p.panel.data?.sources) ? p.panel.data.sources : []).map((s) => s?.name).filter((n) => typeof n === 'string');
-    const gb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: groupsOn() }); // per workspace, in the server-side layout config
-    gb.dataset.fk = 'groups';
-    gb.onchange = () => { setGroupsOn(gb.checked); renderPanels(); renderViewMenu(); };
-    const gl = h('label', '', gb, 'Group headers'); gl.style.paddingLeft = '18px'; gl.dataset.opt = 'groups';
-    const sub = h('div', '', gl, ...names.map((n) => { // one box per source, for this workspace only
-      const b = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !hid.includes(n) });
-      b.dataset.fk = `s:${n}`;
-      b.onchange = () => { setSrcHidden(n, !b.checked); renderPanels(); renderViewMenu(); };
-      const l = h('label', '', b, n); l.style.paddingLeft = '18px'; l.dataset.src = n;
-      return l;
-    }));
-    sub.setAttribute('role', 'group'); sub.setAttribute('aria-label', 'Metrics panel options');
-    return [lab, sub];
+    return h('label', '', c, p.panel.title);
   })] : [];
   if (pr.length) pr[0].style.cssText = 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0';
   $('viewMenu').replaceChildren(head, ...rows, ...pr, ...reset, ...setDefault);

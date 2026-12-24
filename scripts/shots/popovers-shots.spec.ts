@@ -293,6 +293,35 @@ test('popovers-metrics-text-8: the full-text popover of a cut tile', async ({ pa
   await expect(pop).toBeHidden();
 });
 
+// The settings popover of the Metrics head gear: the panel's own switches (Group headers with its
+// drag-scope hint, Show graphs) and one box per source, the section that moved out of the View menu.
+// The source boxes sit flush with the toggles above: no indent carries over from the old View-menu
+// subgroup list.
+test('popovers-metrics-gear-13: the settings popover of the Metrics head gear', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const src = fakeMetricCollector();
+  src.set([{ id: 'load', label: 'Load', value: 5 }]);
+  await metricsWorkspace(page, src);
+  await panelWidth(page, 1000);
+  const gear = metricsBlock(page).locator('.pn-btn.ms-gear');
+  await expect(gear).toBeVisible();
+  const pop = page.locator('.ms-cfg');
+  for (let i = 0; i < 5 && !(await pop.isVisible()); i++) { await gear.click().catch(() => {}); await page.waitForTimeout(200); }
+  await expect(pop).toBeVisible();
+  await expect(gear).toHaveAttribute('aria-expanded', 'true');
+  await expect(pop.getByRole('checkbox', { name: 'Group headers' })).toBeVisible();
+  await expect(pop.getByRole('checkbox', { name: 'Show graphs' })).toBeVisible();
+  await expect(pop.locator('h3')).toHaveText('Sources');
+  await expect(pop.locator('label[data-src]', { hasText: src.name })).toHaveCount(1);
+  const srcX = (await pop.locator('label[data-src]', { hasText: src.name }).locator('input').boundingBox())!.x;
+  expect(srcX, 'the source boxes sit flush with the Group headers toggle').toBe((await pop.getByRole('checkbox', { name: 'Group headers' }).boundingBox())!.x);
+  expect(await audit(pop, { item: 'label', z: 11 })).toEqual([]);
+  await shot(page, 'popovers-metrics-gear-13', pop);
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+});
+
 // The health dot popover: the pure tooltip above the status strip, current state on top, the legend of
 // every dot state below. The current state follows the run history of the server, so the shot pins the
 // frame (the legend, the two blocks), not the state word.
@@ -343,7 +372,7 @@ test('popovers-choice-10: the delete confirm on the shared dialog frame', async 
   await expect(choice.locator('#choiceQuestion')).toContainText('Delete "Shots gateway"?');
   const buttons = choice.locator('#choiceButtons button');
   await expect(buttons).toHaveText(['DELETE', 'CANCEL']);
-  await expect(buttons.first()).toHaveClass(/danger/);
+  await expect(buttons.first()).toHaveClass(/warn/); // the danger choice wears the red outline tier, not a .danger class (button-layout spec)
   expect(await audit(choice, { item: '#choiceButtons button' })).toEqual([]);
   await shot(page, 'popovers-choice-10', choice);
   await buttons.last().click(); // CANCEL closes without deleting
@@ -401,7 +430,7 @@ test('the popover rules carry no raw hex colors', async ({ page }) => {
   for (const f of files) {
     const css = await (await page.request.get(`/css/${f}`)).text();
     for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (!/(^|[\s,>~])(#menu|#viewMenu|\.cpop|\.jf-pop|\.hpop|\.ms-pop|\.se-pop|\.se-effpop)([\s-]|$|[,:\[.])/.test(m[1])) continue;
+      if (!/(^|[\s,>~])(#menu|#viewMenu|\.cpop|\.jf-pop|\.hpop|\.ms-pop|\.ms-cfg|\.se-pop|\.se-effpop)([\s-]|$|[,:\[.])/.test(m[1])) continue;
       for (const h of m[2].matchAll(/#[0-9a-fA-F]{3,8}\b/g)) hex.push(`${f}: ${m[1].trim().split('\n').at(-1)} carries ${h[0]}`);
     }
   }
@@ -412,7 +441,7 @@ test('the popover rules carry no raw hex colors', async ({ page }) => {
 const SHOTS = [
   'popovers-menu-gear-1', 'popovers-menu-tab-2', 'popovers-menu-node-3', 'popovers-menu-core-4', 'popovers-view-5',
   'popovers-columns-6', 'popovers-jobs-filter-7', 'popovers-metrics-text-8', 'popovers-health-9', 'popovers-choice-10',
-  'popovers-effort-map-11', 'popovers-logist-templates-12',
+  'popovers-effort-map-11', 'popovers-logist-templates-12', 'popovers-metrics-gear-13',
 ];
 test('the report: every shot exists', () => {
   const missing = SHOTS.filter((n) => !taken.includes(n));

@@ -87,7 +87,7 @@ A pipeline whose `pool_autoscale.metrics` names a collector ticks on it ([PIPELI
 Scope and views:
 
 - Which approved collectors a workspace may use: the **Enabled in this workspace** switch of each collector in the **Metric collectors** tab of Workspace setup (right-click the workspace tab). No choice means all.
-- The view (gear menu **Metric collectors...** globally, that tab in one workspace) is one master-detail list.
+- The view (Settings menu **Metric collectors...** globally, that tab in one workspace) is one master-detail list.
 
 The sidebar is quiet:
 
@@ -137,6 +137,7 @@ The **Code** tab and the review pane of a not-approved or changed collector shar
 ## The Metrics panel
 
 - The panel is on by default for a new workspace; the switch lives per workspace in `metrics-ui.json`.
+- The gear button on the panel head opens the settings popover: **Group headers** (off by default; while on, a dragged tile stays inside its group), **Show graphs** (the same setting as the **Graphs** head button) and one box per source (hidden sources of this workspace).
 - Which metrics the panel shows is a per-workspace choice in the **Panel metrics** tab of Workspace setup: one checkbox per metric (**Always shown** metrics have no checkbox), the order of the cards and their tiles by drag, graphs on by default. The tab saves the whole layout (`metrics-ui.json`) with its **Save**; the panel's own Graphs button still toggles the graphs at once.
 - The header counts what is wrong: **N failed** (a failed collector; a link opens it selected in the **Metric collectors** dialog), **N critical** and **N warning** (metrics above their threshold), **N stale**; with nothing wrong it shows the neutral **N collectors**.
 - Under a 520px panel the counts collapse into one **N issues** chip whose tooltip lists the parts. The **N hidden** link and the **Panel metrics** button open the **Panel metrics** tab; a folded section keeps only the header row.

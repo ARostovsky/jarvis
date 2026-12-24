@@ -39,7 +39,7 @@ test('archive moves it from the tabs to the archive', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Archive workspace' }).click();
   await page.locator('#choiceButtons button', { hasText: /^ARCHIVE$/ }).click();
   await expect(tab(page, renamed)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Archived workspaces…' })).toBeEnabled(); // something is archived now
   await page.keyboard.press('Escape');
   await expect(archivedRow(page, renamed)).toHaveCount(1);

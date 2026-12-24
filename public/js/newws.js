@@ -1,4 +1,4 @@
-import { postJson } from './api.js';
+import { busyClick, postJson } from './api.js';
 import { openArchived } from './archived.js';
 import { openDlg } from './dlgkit.js';
 import { loadSquads, arbiterConn, connName, modelLabelOf } from './squads.js';
@@ -126,11 +126,13 @@ $('wsProject').addEventListener('input', async () => {
 });
 $('emptyNew').onclick = openNewWs;
 $('emptyArchive').onclick = openArchived;
-$('newwsForm').onsubmit = async (ev) => {
+$('newwsForm').onsubmit = (ev) => {
   if (ev.submitter?.value !== 'ok') return;
-  // squadId only: the model, effort, connection and ceiling fields died with the squad (plan 3.1)
-  const r = await postJson('/api/workspaces', { name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), squadId: wsSquadId });
-  if (!r.ok) return toast(`create failed: ${await r.text()}`);
-  $('wsName').value = $('wsProject').value = $('wsNotes').value = ''; prefilled = ''; syncNewWs();
-  ui.switchTo((await r.json()).id);
+  busyClick(ev.submitter, async () => {
+    // squadId only: the model, effort, connection and ceiling fields died with the squad (plan 3.1)
+    const r = await postJson('/api/workspaces', { name: $('wsName').value.trim(), project: $('wsProject').value.trim(), notes: $('wsNotes').value.trim(), squadId: wsSquadId });
+    if (!r.ok) return toast(`create failed: ${await r.text()}`);
+    $('wsName').value = $('wsProject').value = $('wsNotes').value = ''; prefilled = ''; syncNewWs();
+    ui.switchTo((await r.json()).id);
+  });
 };

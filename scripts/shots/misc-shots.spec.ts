@@ -3,7 +3,7 @@
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, openSetup, post, uniq, fakeRunnerSource, fakeMetricCollector } from '../../e2e/helpers.ts';
+import { test, expect, createWs, open, openSetup, post, say, uniq, fakeRunnerSource, fakeMetricCollector } from '../../e2e/helpers.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc');
@@ -42,7 +42,7 @@ test('gear-menu.png: the Settings gear menu with its entries @docs', async ({ pa
   // an archived workspace, so the Archived workspaces entry is enabled and carries no "none" hint
   await post(page, '/api/workspaces/archive', { ws: await createWs(page, uniq('shotarch')) });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
   for (const item of ['Archived workspaces…', 'Runners…', 'Metric collectors…', 'Connections…', 'Squads…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
@@ -67,6 +67,24 @@ test.describe(() => {
   const box = (await page.locator('#status').boundingBox())!;
   await page.screenshot({ path: join(dir!, 'status-bar.png'), clip: { x: box.x - 4, y: box.y - 4, width: box.width + 8, height: box.height + 8 } });
   });
+});
+
+test('approve.png: the Questions dialog on a permission ask, ALLOW and DENY in the pane @docs', async ({ page }) => {
+  const name = uniq('shotask');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, 'perm Bash {"command":"rm -rf build"}');
+  const dlg = page.locator('#askDlg');
+  await expect(dlg).toBeVisible(); // the first live ask of the page session opens the dialog by itself
+  const pane = page.locator('#askPanes .ask-pane:not([hidden])');
+  await expect(pane).toContainText('arbiter wants Bash');
+  await expect(pane.locator('pre')).toContainText('"command": "rm -rf build"');
+  await expect(pane.getByRole('button', { name: 'ALLOW' })).toBeVisible();
+  await expect(pane.getByRole('button', { name: 'DENY' })).toBeVisible();
+  await expect(page.locator('#askSub')).toHaveText('1 waiting');
+  await dlg.screenshot({ path: join(dir!, 'approve.png') });
+  await pane.getByRole('button', { name: 'DENY' }).click(); // the fake's turn waits for the answer: never leave it hanging
+  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
 test('workspace-setup.png: the Workspace setup dialog with its tabs, no Cost ceiling tab @docs', async ({ page }) => {

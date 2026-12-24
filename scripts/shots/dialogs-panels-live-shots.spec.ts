@@ -49,7 +49,8 @@ test('the new-workspace dialog', async ({ page }) => {
 
 // ---- the choice dialog: only a choice the live instance really holds pending. #choice is shown by
 // choose() from a user action inside a live tab (a delete, an archive, a settings change); a pending
-// ask of an agent renders in #asks instead and never opens it. Nothing read-only can put one up, so
+// ask of an agent renders in the Questions dialog instead (its dock pill in the corner) and never
+// opens the choice. Nothing read-only can put one up, so
 // the state is checked, not manufactured - and when one is up it is never answered or closed.
 test('the choice dialog', async ({ page }) => {
   test.setTimeout(180_000);
@@ -197,6 +198,35 @@ test('the panel zones', async ({ page }) => {
   await expect(heads.first()).toBeVisible();
   expect(await heads.count(), 'the stack must show section headers').toBeGreaterThanOrEqual(2);
   await bk.shoot(page, 'panels-zones'); // no target: the whole viewport is the state
+});
+
+// ---- the md viewer: the first served .md link any workspace log carries, opened read-only by its
+// plain click (the viewer replaces its own content, nothing is written). The user-reported bug: a
+// relative image src inside the opened md must resolve against the md file own directory and paint -
+// on an instance older than the fix the broken img has no src at all, so this case is red until landed.
+test('the md viewer paints the relative images of the opened md', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = (await wssOf(page)).workspaces;
+  let hit: { id: string; n: number } | null = null;
+  for (const w of wss) {
+    await openLive(page, w.id);
+    const links = page.locator('#log a[href^="/api/local-file?path="]');
+    const count = await links.count();
+    for (let i = 0; i < count && !hit; i++)
+      if (decodeURIComponent((await links.nth(i).getAttribute('href')) ?? '').endsWith('.md')) hit = { id: w.id, n: i };
+    if (hit) break;
+  }
+  test.skip(!hit, 'no workspace log carries a served .md link: the viewer state is not held by the live data');
+  await openLive(page, hit!.id);
+  await page.locator('#log a[href^="/api/local-file?path="]').nth(hit!.n).click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  const imgs = page.locator('#mdBody img');
+  test.skip(!(await imgs.count()), 'the opened md holds no image: the relative-src state is not held by the live data');
+  await expect.poll(() => imgs.evaluateAll((ns) => Math.min(...ns.map((n) => (n as HTMLImageElement).naturalWidth))), { timeout: 30_000 }).toBeGreaterThan(0); // a relative src the resolver missed never sets src, so the img paints 0x0
+  await bk.shoot(page, 'dialogs-mdview', page.locator('#mdview'));
+  await page.locator('#mdview .dlg-x').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
 // The self-check: every png written exists and is non-trivially sized; the mapping merges into manifest-live.json.

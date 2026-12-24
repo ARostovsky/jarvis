@@ -2,20 +2,32 @@ import { test, expect, createWs, open, uniq, say, post, events, type Page } from
 
 // The fake's perm command calls canUseTool and says what came back: "allow <input>" or "deny <message>".
 const reply = (page: Page, start: string) => page.locator('#log div:not(.user)').filter({ hasText: new RegExp(`^${start}`) });
+const panes = (page: Page) => page.locator('#askPanes .ask-pane');
+const pill = (page: Page) => page.locator('#askPill');
 
 test('a permission prompt: allowed in the UI, the session gets the input back', async ({ page }) => {
   const name = uniq('perm');
   const id = await createWs(page, name);
   await open(page, name);
   await say(page, id, 'perm Bash {"command":"rm -rf build"}');
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter wants Bash');
-  await expect(card.locator('pre')).toContainText('"command": "rm -rf build"');
+  const pane = panes(page);
+  await expect(pane).toContainText('arbiter wants Bash');
+  await expect(pane.locator('pre')).toContainText('"command": "rm -rf build"');
+  await expect(page.locator('#askDlg')).toBeVisible(); // the first live ask opens the dialog by itself
+  await expect(page.locator('#askSub')).toHaveText('1 waiting');
   await expect(page.locator('#core')).toHaveClass(/\bwaiting\b/);
   await page.reload(); // a live ask is part of the snapshot
-  await expect(card).toHaveCount(1);
-  await card.getByRole('button', { name: 'ALLOW' }).click();
-  await expect(card).toHaveCount(0);
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(page.locator('#askDlg')).not.toBeVisible(); // the replayed ask docks quietly: no auto-open
+  await expect(pill(page)).toBeVisible();
+  await expect(page.locator('#askPillN')).toHaveText('1');
+  await pill(page).click();
+  await expect(page.locator('#askDlg')).toBeVisible();
+  await expect(pane).toContainText('arbiter wants Bash');
+  await pane.getByRole('button', { name: 'ALLOW' }).click();
+  await expect(pane).toHaveCount(0);
+  await expect(page.locator('#askDlg')).not.toBeVisible(); // the last pane is gone: back to the pill
+  await expect(pill(page)).toBeHidden();
   await expect(reply(page, 'allow')).toHaveText('allow {"command":"rm -rf build"}');
   await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
 });
@@ -25,9 +37,10 @@ test('a permission prompt: denied in the UI, the session gets the denial', async
   const id = await createWs(page, name);
   await open(page, name);
   await say(page, id, 'perm Write {"file_path":"/tmp/x","content":"y"}');
-  const card = page.locator('#asks .ask');
-  await card.getByRole('button', { name: 'DENY' }).click();
-  await expect(card).toHaveCount(0);
+  const pane = panes(page);
+  await expect(pane).toContainText('arbiter wants Write');
+  await pane.getByRole('button', { name: 'DENY' }).click();
+  await expect(pane).toHaveCount(0);
   await expect(reply(page, 'deny')).toHaveText('deny User denied');
   await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
 });
@@ -38,21 +51,24 @@ test('AskUserQuestion: the picked option and the note reach the session', async 
   await open(page, name);
   const questions = [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cold' }] }];
   await say(page, id, `perm AskUserQuestion ${JSON.stringify({ questions })}`);
-  const card = page.locator('#asks .ask');
-  await expect(card).toContainText('arbiter asks');
-  await expect(card).toContainText('Which color?');
-  const answer = card.getByRole('button', { name: 'ANSWER' });
+  const pane = panes(page);
+  await expect(pane).toContainText('arbiter asks');
+  await expect(pane).toContainText('Which color?');
+  const answer = pane.getByRole('button', { name: 'ANSWER' });
   await expect(answer).toBeDisabled();
-  await card.getByRole('button', { name: /^Blue/ }).click();
-  const notes = card.getByPlaceholder('Notes for the agent (optional)…');
-  // N6O-2: the ask card input keeps the look the composer draft rule used to give every input
-  await expect(notes).toHaveCSS('padding', '6px 10px');
+  await pane.getByRole('button', { name: /^Blue/ }).click();
+  const notes = pane.getByPlaceholder('Notes for the agent (optional)…');
+  // N6O-2 / Q15 FIT: the pane input keeps the bare look (transparent, framed, the UI font) at the
+  // compact 28px row height and the 12.5px type of the ask card
+  await expect(notes).toHaveCSS('padding', '0px 10px');
+  await expect(notes).toHaveCSS('height', '28px');
+  await expect(notes).toHaveCSS('font-size', '12.5px');
   await expect(notes).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(notes).toHaveCSS('border-top-width', '1px');
   await expect(notes).toHaveCSS('font-family', 'Rajdhani, sans-serif');
   await notes.fill('navy is fine');
   await answer.click();
-  await expect(card).toHaveCount(0);
+  await expect(pane).toHaveCount(0);
   const input = { questions, answers: { 'Which color?': 'Blue' }, annotations: { 'Which color?': { notes: 'navy is fine' } } };
   await expect(reply(page, 'allow')).toHaveText(`allow ${JSON.stringify(input)}`);
 });
@@ -62,8 +78,8 @@ test('AskUserQuestion: SKIP denies it', async ({ page }) => {
   const id = await createWs(page, name);
   await open(page, name);
   await say(page, id, 'perm AskUserQuestion {"questions":[{"question":"Go on?","header":"Go","multiSelect":false,"options":[{"label":"Yes"},{"label":"No"}]}]}');
-  await page.locator('#asks .ask').getByRole('button', { name: 'SKIP' }).click();
-  await expect(page.locator('#asks .ask')).toHaveCount(0);
+  await panes(page).getByRole('button', { name: 'SKIP' }).click();
+  await expect(panes(page)).toHaveCount(0);
   await expect(reply(page, 'deny')).toHaveText('deny User denied');
 });
 
@@ -72,11 +88,12 @@ test('STOP while a prompt waits: the prompt goes away and the next message resum
   const id = await createWs(page, name);
   await open(page, name);
   await say(page, id, 'perm Bash {"command":"ls"}');
-  await expect(page.locator('#asks .ask')).toHaveCount(1);
+  await expect(panes(page)).toHaveCount(1);
+  await page.keyboard.press('Escape'); // the open dialog covers STOP: collapse to the pill, the pane stays
   await page.locator('#pstop').click(); // STOP asks twice: the first click only arms it
   await page.waitForTimeout(400);
   await page.locator('#pstop').click();
-  await expect(page.locator('#asks .ask')).toHaveCount(0);
+  await expect(panes(page)).toHaveCount(0);
   await expect(page.locator('#core')).toHaveClass(/\bstopped\b/);
   await say(page, id, 'say back');
   await expect(reply(page, 'back')).toHaveText('back');

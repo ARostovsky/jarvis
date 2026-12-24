@@ -85,7 +85,7 @@ One JSON object (oneshot: stdout, exit 0; daemon: the status file):
 - `error` and `errorKind` (`auth`, `network`, `other`) report a failure the program caught itself; such an output fails the run.
 - Every row needs a string `id`. A row the call did not ask for is dropped with a warning.
 - `state` is `queued`, `running`, `waiting` (needs a person), `done`, `failed`, `stopped` or `unknown`. A missing or unknown state shows as `unknown` with a warning. Terminal: `done`, `failed`, `stopped`.
-- Optional row fields: `label`, `detail`, `step`, `progress {done, total?}`, `startedAt`, `finishedAt`, `link` (http or https only), `costUsd` (the `cost` key of `slow_fields`), `error`, and `fields` (flat key/value cells for pipeline checks: at most 20 keys matching `[a-z][a-z0-9_]{0,23}`, values string up to 200 chars, finite number or boolean).
+- Optional row fields: `label`, `detail`, `step`, `progress {done, total?}`, `startedAt`, `finishedAt`, `link` (http or https only), `costUsd` (the `cost` key of `slow_fields`), `error`, and `fields` (flat key/value cells shown as extra Jobs columns and read by pipeline checks: at most 20 keys matching `[a-z][a-z0-9_]{0,23}`, values string up to 200 chars, finite number or boolean).
 - The server validates at this boundary: string caps, unknown `state` becomes `unknown`, a bad `link` is dropped, numbers are finite. An absent field is never filled in. Unknown fields are ignored. Adding an optional field is not a version change.
 - Output is untrusted: the UI shows it as text, the arbiter sees it only in a marked `[runners]` block. It is written to the event log, so never print secrets.
 
@@ -137,7 +137,7 @@ Every job keeps a log of its run: one run is one job (one `runnerId`) from the m
 
 ## The Runners dialog
 
-The gear menu opens the global dialog (subtitle "All workspaces"); the **Runners** tab of Workspace setup opens the same view for one workspace (subtitle "Workspace <name>").
+The Settings menu opens the global dialog (subtitle "All workspaces"); the **Runners** tab of Workspace setup opens the same view for one workspace (subtitle "Workspace <name>").
 
 - The left list holds one row per runner source with its state chip; the right pane shows the detail of the selected one.
 - Save sits in the footer and applies every changed row at once; a changed row shows a fill and an Undo link until then.

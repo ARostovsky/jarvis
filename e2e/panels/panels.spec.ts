@@ -627,3 +627,155 @@ test('running rows share one duration tier: minutes only, then hours with padded
   await expect(block.locator('li.jr')).toHaveCount(3);
   await expect.poll(texts).toEqual(['running 0h 03m', 'running 0h 47m', 'running 1h 05m']);
 });
+
+// The remove cross of an ended row: one framed 24px icon slot (the glyph sized to the box, the frame
+// on all four sides, the house radius), anchored to its column's right edge with the same 3px of air
+// as the header's # chip, the danger red only on its own hover (a plain row hover changes nothing).
+test('the remove cross: a framed 24px slot flush with its column edge, red only on its own hover', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('d1', { state: 'done', label: 'Done one', startedAt: new Date(Date.now() - 3600_000).toISOString(), finishedAt: new Date().toISOString() });
+  p.set('r1', { state: 'running', label: 'Still running', startedAt: new Date().toISOString() }); // a done-only panel folds itself
+  await watchRunners(page, p.ws, p.name, ['d1', 'r1']);
+  const row = jobRow(page, p.name, 'd1');
+  const xb = row.getByRole('button', { name: /^Remove/ });
+  await expect(xb).toBeVisible();
+  const seat = await xb.evaluate((e) => {
+    const cs = getComputedStyle(e), b = e.getBoundingClientRect(), slot = (e.closest('.x') as HTMLElement).getBoundingClientRect();
+    const cb = document.querySelector('.pn-list .cb') as HTMLElement | null, cbSlot = cb?.closest('.cb-slot')?.getBoundingClientRect();
+    return { w: Math.round(b.width), h: Math.round(b.height), radius: cs.borderRadius, fs: cs.fontSize,
+      borders: [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth],
+      color: cs.color, bg: cs.backgroundColor, shadow: cs.boxShadow, air: Math.round(slot.right - b.right),
+      cbAir: cb && cbSlot ? Math.round(cbSlot.right - cb.getBoundingClientRect().right) : null };
+  });
+  expect([seat.w, seat.h], 'the cross is the square 24px icon slot').toEqual([24, 24]);
+  expect(seat.fs, 'the glyph fills the box').toBe('18px');
+  expect(seat.radius, 'the house radius').toBe('2px');
+  expect(new Set(seat.borders).size, 'the frame sits on all four sides alike').toBe(1);
+  expect(seat.borders[0]).not.toBe('0px');
+  expect(seat.shadow, 'no glow ring, the frame alone').toBe('none');
+  expect(seat.air, 'the cross is anchored to its column edge with the chip 3px of air').toBe(3);
+  expect(seat.cbAir, 'the # chip carries the same air in its own column').toBe(3);
+  // the wide-grid cell rule clips every .l1 child; the 24px cross sits in an 18px cell, so the slot
+  // must stay unclipped or the frame loses its top and bottom sides (the stripes defect)
+  expect(await xb.evaluate((e) => getComputedStyle(e.closest('.x') as Element).overflow), 'the slot clips nothing of the taller cross').toBe('visible');
+  const shot = (await xb.screenshot()).toString('base64');
+  const edges = await page.evaluate(async (b64) => {
+    const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d')!; g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const px = (x: number, y: number) => { const i = 4 * (y * c.width + x); return [d[i], d[i + 1], d[i + 2]] as const; };
+    const ref = px(3, 3), mid = (n: number) => Math.floor(n / 2);
+    const ink = (x: number, y: number) => { const p = px(x, y); return Math.abs(p[0] - ref[0]) + Math.abs(p[1] - ref[1]) + Math.abs(p[2] - ref[2]) > 50; };
+    // a 2px band per side: the absolute cross sits on a fractional y, so the 1px frame line can land one device row outside the crop
+    const band = (pts: [number, number][]) => pts.some(([x, y]) => ink(x, y));
+    const mx = mid(c.width), my = mid(c.height);
+    return { top: band([[mx, 0], [mx, 1]]), bottom: band([[mx, c.height - 1], [mx, c.height - 2]]), left: band([[0, my], [1, my]]), right: band([[c.width - 1, my], [c.width - 2, my]]) };
+  }, shot);
+  expect(edges, 'the frame paints on all four sides, not only the left and right stripes').toEqual({ top: true, bottom: true, left: true, right: true });
+  // the row hover alone leaves the cross at its rest state
+  await row.locator('.lab').hover();
+  const rest = await xb.evaluate((e) => { const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor, cs.borderColor]; });
+  await xb.hover();
+  const hot = () => xb.evaluate((e) => { const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor, cs.borderColor]; });
+  expect(rest[1]).toBe('rgba(0, 0, 0, 0)'); // no fill on a hovered row, the cross included
+  expect(rest[0]).toBe('rgb(147, 169, 185)'); // --muted: the row hover alone does not turn the cross red
+  await expect.poll(async () => (await hot())[0], 'the cross fades to red on its own hover (--red, .12s)').toBe('rgb(242, 120, 120)');
+  await expect.poll(async () => (await hot())[2]).toBe('rgb(242, 120, 120)');
+  expect((await hot())[1]).not.toBe(rest[1]);
+});
+
+// The start stamp of a row rides the painted .jr-tip (the house tip pattern: a fixed card on the
+// body, mono, below the row, clear of the pointer), never the native title with its own font.
+test('the start stamp of a row: the painted tip below the row, never the native title', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('t1', { state: 'running', label: 'Run one', startedAt: new Date(Date.now() - 60_000).toISOString() });
+  await watchRunners(page, p.ws, p.name, ['t1']);
+  const row = jobRow(page, p.name, 't1');
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute('data-tip', /^started /);
+  expect(await row.getAttribute('title'), 'no native title over the painted tip').toBeNull();
+  await row.locator('.lab').hover();
+  const tip = page.locator('.jr-tip');
+  await expect(tip).toHaveText(/^started /);
+  const read = await tip.evaluate((e) => {
+    const li = document.querySelector('.jr[data-tip]')!, t = e.getBoundingClientRect(), r = li.getBoundingClientRect(), cs = getComputedStyle(e);
+    return { top: t.top, rowBottom: r.bottom, left: t.left, rowRight: r.right, mono: cs.fontFamily, size: cs.fontSize, max: cs.maxWidth, ell: cs.textOverflow, events: cs.pointerEvents };
+  });
+  expect(read.top).toBeGreaterThanOrEqual(read.rowBottom + 3); // below the row, never under the cursor
+  expect(read.mono).toContain('JetBrains Mono'); // mono like the row's own time cell
+  expect(read.size).toBe('14px'); // the app text size
+  expect(read.max).toBe('320px'); // a long stamp cuts with an ellipsis
+  expect(read.ell).toBe('ellipsis');
+  expect(read.events).toBe('none');
+  await page.mouse.move(0, 0); // the pointer leaves the row: the tip closes
+  await expect(tip).toHaveCount(0);
+});
+
+// The pending of a forced round is honest without words: both Check now seats (the toolbar's ↻ and
+// the stale banner's Refresh) become the spinning glyph alone, disabled and aria-busy for the whole
+// round; a click while a round runs is a silent no-op (no second round), and the button restores.
+test('Check now: the spinner-only pending of a forced round, a mid-round click ignored, the button restored', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('c1', { state: 'running', label: 'Run one', startedAt: new Date().toISOString() });
+  await watchRunners(page, p.ws, p.name, ['c1', 'fail-1']); // no row file for fail-1: every poll of the id exits 1, the source goes stale
+  const block = jobsBlock(page);
+  await expect(block.locator('li.jr')).toHaveCount(2);
+  // the refresh gate: the forced round answers only when the test frees it, so the pending is on screen
+  const gate = () => {
+    let free: () => void = () => {};
+    const hold = new Promise<void>((r) => (free = r));
+    let hits = 0;
+    void page.route('**/api/panels/action', async (route) => {
+      if (route.request().postDataJSON()?.action === 'refresh') { hits++; await hold; }
+      await route.continue();
+    });
+    return { free, hits: () => hits };
+  };
+  // the toolbar seat: the ↻ keeps its box, the glyph alone turns
+  const btn = block.getByRole('button', { name: 'Check now' });
+  await expect(btn).toBeVisible();
+  const box = (await btn.boundingBox())!;
+  const g1 = gate();
+  await btn.click();
+  await expect(btn).toBeDisabled();
+  await expect(btn).toHaveAttribute('aria-busy', 'true');
+  await expect(btn).toHaveText('↻'); // the spinner glyph alone, no Checking or Queued word anywhere
+  await expect(block).not.toContainText('Checking');
+  expect(await btn.evaluate((e) => getComputedStyle(e.querySelector('.spinning')!).animationName)).toBe('spin');
+  const busy = (await btn.boundingBox())!;
+  expect([busy.width, busy.height]).toEqual([box.width, box.height]); // dimensions unchanged
+  await btn.evaluate((e) => e.dispatchEvent(new MouseEvent('click'))); // a real click cannot land on a disabled button; the guard must hold anyway
+  await page.waitForTimeout(200);
+  expect(g1.hits()).toBe(1); // silent no-op: no second round
+  g1.free();
+  await expect(btn).toBeEnabled();
+  await expect(btn).not.toHaveAttribute('aria-busy', 'true');
+  expect(g1.hits()).toBe(1);
+  // the stale banner seat: the same pending from the Refresh word
+  await expect(jobRow(page, p.name, 'fail-1')).toHaveClass(/stale/, { timeout: 15_000 }); // the failed poll marked the source
+  await block.locator('button.jf').click();
+  await page.locator('.jf-pop .jf-it').filter({ has: page.locator('.jf-name', { hasText: new RegExp(`^${p.name}$`) }) }).click();
+  const banner = block.locator('.jb.warn');
+  await expect(banner).toBeVisible();
+  const refresh = banner.getByRole('button', { name: 'Check now' });
+  await expect(refresh).toHaveText('Refresh');
+  const seat = (await refresh.boundingBox())!; // the word label's seat at rest
+  const g2 = gate();
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  await expect(refresh).toHaveAttribute('aria-busy', 'true');
+  await expect(refresh).toHaveText('↻');
+  const busySeat = (await refresh.boundingBox())!;
+  expect([busySeat.width, busySeat.height]).toEqual([seat.width, seat.height]); // the word seat keeps its box: the spinner rides the frozen width, no glyph-square collapse
+  await refresh.evaluate((e) => e.dispatchEvent(new MouseEvent('click')));
+  await page.waitForTimeout(200);
+  expect(g2.hits()).toBe(1); // one round from this seat, the mid-round click added none
+  g2.free();
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toHaveText('Refresh');
+  expect(g2.hits()).toBe(1);
+});

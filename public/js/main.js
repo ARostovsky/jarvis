@@ -11,6 +11,7 @@ import './log.js';
 import './markdown.js';
 import './select.js';
 import './ask.js';
+import './mdview.js';
 import './events.js';
 import './tabs.js';
 import './squads.js';

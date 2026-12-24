@@ -1,6 +1,7 @@
 // The tooltips corpus gallery: every live painted tooltip surface of the web UI (the panel divider's
 // row-count tip while a zone is dragged, the connections dialog's cache card below and above its row,
-// the metrics sparkline's value tip with its guide line) shot side by side, plus the invariants of the
+// the metrics sparkline's value tip with its guide line, the jobs row's start stamp under the row)
+// shot side by side, plus the invariants of the
 // tooltip tiers: the light bubble paint of the drag and sparkline tips reads from the --tip-bg/--tip-ink
 // tokens at one shared size (--fs-caption), the cache card paints from --raised/--line like every
 // popover, one padding per family, radius from --radius, pointer-events none everywhere, and the native
@@ -12,7 +13,7 @@
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, writeConnections, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, archivePolling, jobsWorkspace, jobsBlock, watchRunners, tab, type Page } from '../../e2e/helpers.ts';
+import { test, expect, writeConnections, fakeMetricCollector, metricsWorkspace, metricsCleanup, metricsBlock, metricCard, archivePolling, jobsWorkspace, jobsBlock, watchRunners, callTool, tab, type Page } from '../../e2e/helpers.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=7851 npm run shots:tooltips');
@@ -151,7 +152,7 @@ test('tooltips-conn-hover-2, tooltips-conn-flip-3: the cache card below and abov
   try {
     await page.setViewportSize({ width: 1400, height: 1000 });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Connections…' }).click();
     const dlg = page.locator('#connections');
     await expect(dlg).toBeVisible();
@@ -212,11 +213,12 @@ test('tooltips-conn-hover-2, tooltips-conn-flip-3: the cache card below and abov
 // The sparkline tip (metrics.css .sp-tip with its .sp-guide): the nearest point's value and time over
 // the hovered plot. The hover is the state, the shot holds it. The FIRST row is the hovered one: the
 // tip paints above its plot and the panel body is a scroll container, so .sp-tip is fixed on the body
-// like .pn-tip (z-index 6) to escape the body's scroll clip; the escape guard proves the whole bubble
-// paints above the body's top edge, where the old absolute tip was half-clipped off the page itself.
-// The clip unions the whole Metrics section (header included) with the open tip, and the containment
-// loop keeps every box whole inside it. The tile's own native title (the label, the value and the
-// collector's hint) is pinned on the same row: the OS renders it, a png cannot show it.
+// like .pn-tip (z-index 6) to escape the body's scroll clip; the guard proves the whole bubble sits
+// above the hovered plot, and the fixed position (the tipAudit pin) is what escapes the clip, the old
+// absolute tip was half-clipped by it. The clip unions the whole Metrics section (header included)
+// with the open tip, and the containment loop keeps every box whole inside it. The tile's own native
+// title (the label, the value and the collector's hint) is pinned on the same row: the OS renders it,
+// a png cannot show it.
 test('tooltips-metrics-spark-4: the first-row sparkline value tip with its guide line', async ({ page }) => {
   test.setTimeout(120_000);
   const src = fakeMetricCollector();
@@ -243,17 +245,25 @@ test('tooltips-metrics-spark-4: the first-row sparkline value tip with its guide
   await expect(tip).toHaveCSS('white-space', 'nowrap');
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
-  // the escape guard: the first-row tip must sit whole above the panel body's top edge, where the
-  // old absolute tip was cut in half by the body's own scroll clip (fixed escapes the clip, so the
-  // bounding box is the painted box)
-  const tbox = (await tip.boundingBox())!;
-  const bodyTop = (await metricsBlock(page).locator('.pn-body').boundingBox())!.y;
-  expect(tbox.y, 'the first-row tip must escape the panel body top, not sit inside it').toBeLessThan(bodyTop);
-  expect(tbox.y, 'the tip runs off the viewport top').toBeGreaterThanOrEqual(0);
+  // the panel's periodic redraw removes every .sp-tip from the body (metrics.js render) and the
+  // parked pointer never re-fires pointermove over the rebuilt plot: leave the plot and come back,
+  // and keep reading until the tip box lands (the popovers retry-loop pattern)
+  let tbox: { x: number; y: number; width: number; height: number } | null = null;
+  await expect.poll(async () => {
+    if (!(await tip.isVisible().catch(() => false))) { await page.mouse.move(1, 1); await sp.hover().catch(() => {}); return false; }
+    tbox = await tip.boundingBox().catch(() => null);
+    return !!tbox;
+  }).toBe(true);
+  // the placement guard: the tip sits whole above the hovered plot, and its fixed position (the
+  // tipAudit pin) is what escapes the panel body's scroll clip, wherever the row sits inside it - the
+  // old absolute tip was cut in half by that clip
+  const plotTop = (await sp.boundingBox())!.y;
+  expect(tbox!.y + tbox!.height, 'the tip must sit whole above the hovered plot').toBeLessThan(plotTop);
+  expect(tbox!.y, 'the tip runs off the viewport top').toBeGreaterThanOrEqual(0);
   // the clip holds the whole Metrics section (its header included) and the whole open tip
   const sectionBox = (await metricsBlock(page).boundingBox())!;
-  const clip = clip2(sectionBox, tbox);
-  for (const [name, box] of [['section', sectionBox], ['tip', tbox]] as [string, { x: number; y: number; width: number; height: number }][]) {
+  const clip = clip2(sectionBox, tbox!);
+  for (const [name, box] of [['section', sectionBox], ['tip', tbox!]] as [string, { x: number; y: number; width: number; height: number }][]) {
     expect(box.y, `${name} cut at the clip top`).toBeGreaterThanOrEqual(clip.y);
     expect(box.y + box.height, `${name} cut at the clip bottom`).toBeLessThanOrEqual(clip.y + clip.height);
     expect(box.x, `${name} cut at the clip left`).toBeGreaterThanOrEqual(clip.x);
@@ -270,17 +280,53 @@ test('tooltips-metrics-spark-4: the first-row sparkline value tip with its guide
   await expect(tip).toHaveCount(0); // the pointer left: the tip stays gone
 });
 
-// The rule sweep: the tooltip selector families of blocks.css, connections.css, menu.css and
-// metrics.css carry no raw hex colour, and no padding/margin/gap/width/height bypasses the geometry
-// tokens role by role (a raw 14px padding or margin where var(--pad) exists, a raw 8px gap where
-// var(--gap) exists, a raw 24px/30px width or height where var(--ctl-min)/var(--btn-h) exist).
+// The jobs row start stamp (jobs.css .jr-tip): the painted tip under the hovered row's right end,
+// mono like the row's own time cell, never the native title (the OS bubble sat under the cursor and
+// covered the rows below). Fixed on the body like .pn-tip, so it escapes the panel body's scroll
+// clip; the pointer rests on the row's label, clear of the card.
+test('tooltips-jobs-row-5: the start stamp under the hovered jobs row', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const p = await jobsWorkspace(page);
+  p.set('t1', { state: 'running', label: 'Release build', step: 'build', startedAt: new Date(Date.now() - 44 * 60_000).toISOString() });
+  await watchRunners(page, p.ws, p.name, ['t1']);
+  const row = jobsBlock(page).locator('li.jr');
+  await expect(row).toHaveCount(1, { timeout: 15_000 });
+  await expect(row.first()).not.toHaveAttribute('title', /.*/); // the painted card replaced the native tooltip
+  await row.locator('.lab').hover();
+  const tip = page.locator('.jr-tip');
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText(/^started /);
+  const rb = (await row.boundingBox())!, tb = (await tip.boundingBox())!;
+  expect(tb.y).toBeGreaterThanOrEqual(rb.y + rb.height + 3); // below the row, never under the pointer
+  expect(tb.x + tb.width).toBeLessThanOrEqual(rb.x + rb.width + 1); // under the row's right end
+  await tipAudit(tip, { fam: 'jr-tip', bg: '--tip-bg', fg: '--tip-ink', pad: '4px 10px', z: 6, pos: 'fixed' });
+  await expect(tip).toHaveCSS('font-size', '14px'); // the shared tip size, --fs-caption
+  await expect(tip).toHaveCSS('font-family', /JetBrains Mono/); // mono like the row's own time cell
+  await shot(page, 'tooltips-jobs-row-5');
+  await page.mouse.move(1, 1);
+  await expect(tip).toHaveCount(0); // the pointer left the row: the tip closes
+  // a row removed under the parked pointer (clear_runners) takes its open card with it: no stale
+  // .jr-tip stays fixed on the body
+  await row.locator('.lab').hover();
+  await expect(tip).toBeVisible();
+  await callTool(page, p.ws, 'clear_runners', { ids: ['t1'] });
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+  await expect(tip).toHaveCount(0); // the card went with its row, the pointer never moved
+});
+
+// The rule sweep: the tooltip selector families of blocks.css, connections.css, menu.css,
+// metrics.css and jobs.css carry no raw hex colour, and no padding/margin/gap/width/height bypasses
+// the geometry tokens role by role (a raw 14px padding or margin where var(--pad) exists, a raw 8px
+// gap where var(--gap) exists, a raw 24px/30px width or height where var(--ctl-min)/var(--btn-h)
+// exist).
 test('the tooltip rules carry no raw hex colours and no raw geometry a token already holds', async ({ page }) => {
-  const FAMS = /(^|[\s,>~])(\.pn-tip|\.sp-tip|\.sp-guide|\.cf-tip|\.cf-tln)([\s,:\[.>-]|$)/;
+  const FAMS = /(^|[\s,>~])(\.pn-tip|\.sp-tip|\.sp-guide|\.cf-tip|\.cf-tln|\.jr-tip)([\s,:\[.>-]|$)/;
   const tokensCss = await (await page.request.get('/css/tokens.css')).text();
   const tokOf = (name: string) => tokensCss.match(new RegExp(`--${name}:\\s*([0-9.]+px)`))?.[1] ?? '';
   const PAD = tokOf('pad'), GAP = tokOf('gap'), CTL = tokOf('ctl-min'), BTN = tokOf('btn-h');
   const found: string[] = [];
-  for (const f of ['blocks.css', 'connections.css', 'menu.css', 'metrics.css']) {
+  for (const f of ['blocks.css', 'connections.css', 'menu.css', 'metrics.css', 'jobs.css']) {
     const css = ((await (await page.request.get(`/css/${f}`)).text())).replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (!FAMS.test(m[1])) continue;
@@ -300,11 +346,12 @@ test('the tooltip rules carry no raw hex colours and no raw geometry a token alr
 
 // The report: the audit found no offence, every gallery png exists and is non-trivially sized, and the
 // corpus map lands in manifest-tooltips.json and tooltips-report.json.
-const SHOTS = ['tooltips-panels-drag-1', 'tooltips-conn-hover-2', 'tooltips-conn-flip-3', 'tooltips-metrics-spark-4'];
+const SHOTS = ['tooltips-panels-drag-1', 'tooltips-conn-hover-2', 'tooltips-conn-flip-3', 'tooltips-metrics-spark-4', 'tooltips-jobs-row-5'];
 const CORPUS = [
   { surface: '.pn-tip', css: 'public/css/blocks.css', js: 'public/js/panels/body.js', trigger: 'pointer drag on the zone divider', paint: 'the light bubble, --tip-bg/--tip-ink', shot: 'tooltips-panels-drag-1' },
   { surface: '.cf-tip', css: 'public/css/connections.css', js: 'public/js/connections.js', trigger: 'hover or focus on the cache-read cell, .up flips above the last row', paint: 'the popover card, --raised/--line', shot: 'tooltips-conn-hover-2, tooltips-conn-flip-3' },
   { surface: '.sp-tip + .sp-guide', css: 'public/css/metrics.css', js: 'public/js/panels/metrics.js', trigger: 'pointer move over the sparkline', paint: 'the light bubble, --tip-bg/--tip-ink', shot: 'tooltips-metrics-spark-4' },
+  { surface: '.jr-tip', css: 'public/css/jobs.css', js: 'public/js/panels/jobrows.js', trigger: 'hover on a jobs row, below the row right end', paint: 'the light bubble, --tip-bg/--tip-ink, mono', shot: 'tooltips-jobs-row-5' },
   { surface: 'native title attributes', css: '', js: 'panels/body.js, panels/metrics.js, tabs.js', trigger: 'OS-rendered, not shootable: pinned as DOM invariants (the grip title, the fold-toggle summary, the metric tile title, the workspace tab title)', paint: 'the browser chrome', shot: 'none' },
 ];
 test('the report: the audit is clean and the gallery is complete', async () => {

@@ -1,5 +1,6 @@
-// Screenshots of the global memory promote approvals: the approval card above the chat (title, summary,
-// proposing workspace, the staged file, Approve still off until the file is shown). Not part of `npm run e2e`.
+// Screenshots of the global memory promote approval: the promote as a pane of the ask dialog (title,
+// summary, proposing workspace, the staged file, Approve still off until the file is shown).
+// Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4761 npm run shots:memory
 // Every capture is preceded by DOM assertions of the state it names; the staged promote is driven through
 // the fake SDK (the callTool helper), like the e2e memory spec, and cleaned up in afterEach.
@@ -17,7 +18,7 @@ const shot = async (page: Page, name: string) => {
   await page.mouse.move(1, 1); // park the mouse: no hovered row or button in the shot
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
-  await page.locator('#asks').screenshot({ path: join(dir!, `${name}.png`) });
+  await page.locator('#askDlg').screenshot({ path: join(dir!, `${name}.png`) });
 };
 
 let made = { id: '', name: '' };
@@ -33,7 +34,7 @@ test.afterEach(async ({ page }) => {
   await page.keyboard.press('Escape'); // close a dialog or menu a failed test left open
 });
 
-test('memory-promote-card.png: the staged global promote waiting for approval @docs', async ({ page }) => {
+test('memory-promote-pane.png: the staged global promote waiting for approval @docs', async ({ page }) => {
   const name = uniq('shotmem');
   made = { id: await createWs(page, name), name };
   await open(page, name);
@@ -42,19 +43,22 @@ test('memory-promote-card.png: the staged global promote waiting for approval @d
   writeFileSync(src, `# ${promote} rule\n\nDurable rule promoted from this workspace.\n\n- applies to every workspace\n- approved once, shared everywhere\n`);
   await callTool(page, made.id, 'memory_promote', { file: src, to: 'global', name: `${promote}.md`, summary: `${promote} rule, shared by every workspace` });
 
-  // State 1: the approval card above the chat, the staged file loaded, Approve enabled.
-  const card = page.locator(`#asks [data-memory-promote="${promote}.md"]`);
-  await expect(card).toBeVisible();
-  await expect(card).toContainText(`Global memory: ${promote}.md`);
-  await expect(card).toContainText(`${promote} rule, shared by every workspace`);
-  await expect(card).toContainText(`From workspace ${name}`);
-  await expect(card.locator('pre')).toContainText('Durable rule promoted from this workspace.');
-  await expect(card.getByRole('button', { name: 'Approve' })).toBeEnabled();
-  await shot(page, 'memory-promote-card');
+  // State 1: the promote as the pane of the ask dialog (a live promote opens it), the staged file
+  // loaded, Approve enabled. The pill in the corner carries the amber promote tint.
+  const pane = page.locator(`#askPanes .ask-pane[data-memory-promote="${promote}.md"]`);
+  await expect(page.locator('#askDlg')).toBeVisible();
+  await expect(page.locator('#askPill')).toHaveClass(/promote/);
+  await expect(pane).toBeVisible();
+  await expect(pane).toContainText(`Global memory: ${promote}.md`);
+  await expect(pane).toContainText(`${promote} rule, shared by every workspace`);
+  await expect(pane).toContainText(`From workspace ${name}`);
+  await expect(pane.locator('pre')).toContainText('Durable rule promoted from this workspace.');
+  await expect(pane.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  await shot(page, 'memory-promote-pane');
 });
 
 // The self-check: every state png exists and is non-trivially sized; the mapping lands in manifest.json.
-const SHOTS = ['memory-promote-card'];
+const SHOTS = ['memory-promote-pane'];
 test.afterAll(() => {
   if (!dir) return;
   const mf = join(dir, 'manifest.json');

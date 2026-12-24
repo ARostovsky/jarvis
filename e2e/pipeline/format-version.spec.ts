@@ -78,7 +78,7 @@ test('a runner source with an older manifest is marked in the dialog, keeps its 
   expect((await info()).warnings.join('\n')).toContain('manifest: runner manifest is version 1, Jarvis writes 2. Changes since:');
   const name = uniq('fmtdlg'), ws = (await (await send('/api/workspaces', { name })).json()).id as string;
   await open(page, name);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
   const row = page.locator(`#runners .md-row[data-name="${src}"]`);
   await row.click();

@@ -215,7 +215,7 @@ function updateBlock(p, ui) {
     const cs = cols, def = colsTouched(cid) ? [] : cs.filter((c) => !c.pin && !c.essential && c.cell && colsEmpty(p.measure, c)).map((c) => c.key);
     if (def.join() !== [...(colsDef.get(cid) ?? [])].join()) { colsDef.set(cid, new Set(def)); ctx.rerender(); } // shortcut: one redraw; the cells stay in the DOM when hidden, so the second pass finds the same set
   }
-  if (!fk) p._top = top; // the scroll comes back from renderPanels, after kind.after has given the fresh content its final height: a restore here would clamp against the still-short content (the More buttons of cut text tiles land only once the tree is attached) and drop the view
+  p._top = top; // the scroll comes back from renderPanels, after kind.after has given the fresh content its final height: a restore here would clamp against the still-short content (the More buttons of cut text tiles land only once the tree is attached) and drop the view. Captured whatever holds the focus: a focused head button (the gear) must not leave the restore skipped, the wholesale rebuild would clamp the scroll to the top the first time anything reads layout while the body is empty
   if (fk) { const t = [...p.el.querySelectorAll('[data-fk]')].find((e) => e.dataset.fk === fk); if (t) { if (draft !== null && t instanceof HTMLInputElement && t.value !== draft) t.value = draft; t.focus(); } } // the focus and a mid-edit draft survive the head rebuild
   if (cpop.id === cid) cpopSync(p); else if (cpop.panel === panelId) cpopClose(false); // another runner source tab: the popover shows the old one
   pipelinesTick(); // an open Pipelines dialog follows the panel data

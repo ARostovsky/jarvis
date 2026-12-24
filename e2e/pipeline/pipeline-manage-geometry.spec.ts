@@ -110,8 +110,8 @@ test('the MANAGE geometry: the steppers, the number boxes, the chips, the label 
   for (const f of ['min', 'max', 'onGrow', 'onShrink']) {
     const row = d.locator(`.pl-mg-row[data-field="${f}"]`);
     const cells = row.locator('.pn-step-b');
-    expect((await box(cells.nth(0))).width).toBeLessThanOrEqual(28.5);
-    expect((await box(cells.nth(0))).width).toBeGreaterThanOrEqual(27.5);
+    expect((await box(cells.nth(0))).width).toBeLessThanOrEqual(32.5);
+    expect((await box(cells.nth(0))).width).toBeGreaterThanOrEqual(31.5);
     await stepperGeometry(page, row.locator('.pn-step'), `the ${f} stepper`);
   }
   // the every box: the muted mono unit sits INSIDE the box at its left edge, the value is

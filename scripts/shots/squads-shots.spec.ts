@@ -1,6 +1,6 @@
 // Screenshots of the squads dialogs (the Squads list and the squad edit dialog) for a human to look at (and the docs images). Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4742 npm run shots:squads
-import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { test, expect, post, writeConnections, type Page } from '../../e2e/helpers.ts';
@@ -13,7 +13,7 @@ const editDlg = (page: Page) => page.locator('#squadEdit');
 const store = async (page: Page) => (await page.request.get('/api/squads')).json();
 const openSquadsUi = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Squads…' }).click();
   await expect(squadsDlg(page)).toBeVisible();
 };
@@ -410,6 +410,7 @@ test.afterAll(() => {
   const map: Record<string, string> = {};
   for (const s of SHOTS) {
     const f = join(dir, `${s}.png`);
+    if (!existsSync(f)) continue; // npm run shots greps @docs: the full-UI states never ran, their pngs are not there to stat
     const size = statSync(f).size; // a missing png fails the run here
     expect(size, `${s}.png is only ${size} bytes`).toBeGreaterThan(2048);
     map[s] = f;

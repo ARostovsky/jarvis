@@ -1,4 +1,4 @@
-import { post, wsPost } from './api.js';
+import { busyClick, post, wsPost } from './api.js';
 import { openDlg } from './dlgkit.js';
 import { closeMenu, menu } from './menu.js';
 import { agents, ARBITER, nameOf, WS } from './state.js';
@@ -53,30 +53,42 @@ async function sendPin(p) {
 }
 
 async function move(p, by) { // one row up or down on its own side
-  const peers = pins.filter((x) => sideOf(x) === sideOf(p)), q = peers[peers.indexOf(p) + by];
-  if (!q) return;
-  const ids = pins.map((x) => x.id), i = ids.indexOf(p.id), j = ids.indexOf(q.id);
-  [ids[i], ids[j]] = [ids[j], ids[i]];
-  const r = await req('/api/pins/reorder', { ids });
-  if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
-  loadPins();
+  if (busy.has(p.id)) return; // the shared in-flight set: one reorder or delete per pin, like the send
+  busy.add(p.id);
+  try {
+    const peers = pins.filter((x) => sideOf(x) === sideOf(p)), q = peers[peers.indexOf(p) + by];
+    if (!q) return;
+    const ids = pins.map((x) => x.id), i = ids.indexOf(p.id), j = ids.indexOf(q.id);
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    const r = await req('/api/pins/reorder', { ids });
+    if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
+    loadPins();
+  } finally { busy.delete(p.id); }
 }
 
 async function moveSide(p) { // to the end of the other side
-  const to = sideOf(p) < 0 ? 'right' : 'left', ids = pins.filter((x) => x.id !== p.id).map((x) => x.id);
-  const at = pins.findLastIndex((x) => x.id !== p.id && x.side === to);
-  ids.splice(at < 0 ? ids.length : ids.indexOf(pins[at].id) + 1, 0, p.id);
-  quiet = true;
-  const r = await req('/api/pins/reorder', { ids, sides: { [p.id]: to } });
-  if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
-  loadPins();
+  if (busy.has(p.id)) return;
+  busy.add(p.id);
+  try {
+    const to = sideOf(p) < 0 ? 'right' : 'left', ids = pins.filter((x) => x.id !== p.id).map((x) => x.id);
+    const at = pins.findLastIndex((x) => x.id !== p.id && x.side === to);
+    ids.splice(at < 0 ? ids.length : ids.indexOf(pins[at].id) + 1, 0, p.id);
+    quiet = true;
+    const r = await req('/api/pins/reorder', { ids, sides: { [p.id]: to } });
+    if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
+    loadPins();
+  } finally { busy.delete(p.id); }
 }
 
 async function remove(p) {
-  if (p.text.length > LONG && await choose('DELETE PIN', short(p.text, 400), 'Delete this pin?', [{ value: 'delete', label: 'DELETE', danger: true }]) !== 'delete') return;
-  const r = await req('/api/pins/delete', { id: p.id });
-  if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
-  loadPins();
+  if (busy.has(p.id)) return;
+  busy.add(p.id);
+  try {
+    if (p.text.length > LONG && await choose('DELETE PIN', short(p.text, 400), 'Delete this pin?', [{ value: 'delete', label: 'DELETE', danger: true }]) !== 'delete') return;
+    const r = await req('/api/pins/delete', { id: p.id });
+    if (!r.ok) toast(`pins failed: ${r.text || r.status}`);
+    loadPins();
+  } finally { busy.delete(p.id); }
 }
 
 const tagMenu = (ev, p) => { // p may be an older copy of the pin (tags are not rebuilt when a reload brings the same list): look it up by id
@@ -105,16 +117,18 @@ function openDialog(p = null, side = 'right') {
   $('pinText').focus();
 }
 $('pinText').addEventListener('input', () => err());
-$('pinForm').onsubmit = async (ev) => {
+$('pinForm').onsubmit = (ev) => {
   if (ev.submitter?.value !== 'ok') return;
   ev.preventDefault();
   const text = $('pinText').value.trim();
   if (!text) { err('Write the text to send.'); return $('pinText').focus(); }
-  const body = { text, label: $('pinLabel').value };
-  const r = editing ? await req('/api/pins/update', { id: editing.id, ...body }) : await req('/api/pins/add', { ...body, side: newSide });
-  if (!r.ok) return err(r.text || 'The pin was not saved.');
-  $('pinDlg').close();
-  loadPins();
+  busyClick(ev.submitter, async () => {
+    const body = { text, label: $('pinLabel').value };
+    const r = editing ? await req('/api/pins/update', { id: editing.id, ...body }) : await req('/api/pins/add', { ...body, side: newSide });
+    if (!r.ok) return err(r.text || 'The pin was not saved.');
+    $('pinDlg').close();
+    loadPins();
+  });
 };
 
 // ---- orbit geometry ----
@@ -143,17 +157,21 @@ function dropAt(tags, p, id) { // p: point in the orbit's own coordinates
   return { side, others, n, y };
 }
 async function commitDrop(p, d) {
-  const ids = pins.map((x) => x.id).filter((x) => x !== p.id);
-  ids.splice(d.others.length ? ids.indexOf(d.others[Math.min(d.n, d.others.length - 1)].it.id) + (d.n < d.others.length ? 0 : 1) : ids.length, 0, p.id);
-  const sides = Object.fromEntries(pins.map((x) => [x.id, (x.id === p.id ? d.side : sideOf(x)) < 0 ? 'left' : 'right']));
-  if (ids.every((x, i) => x === pins[i].id) && sides[p.id] === p.side) return;
-  const by = new Map(pins.map((x) => [x.id, x]));
-  pins = ids.map((x) => ({ ...by.get(x), side: sides[x] })); // shown at once, the server answer confirms it
-  quiet = true; // the view stays where the user has it
-  lastSig = ''; schedule();
-  const r = await req('/api/pins/reorder', { ids, sides });
-  if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
-  loadPins();
+  if (busy.has(p.id)) return; // a second drop of the same pin while the first reorder is in flight
+  busy.add(p.id);
+  try {
+    const ids = pins.map((x) => x.id).filter((x) => x !== p.id);
+    ids.splice(d.others.length ? ids.indexOf(d.others[Math.min(d.n, d.others.length - 1)].it.id) + (d.n < d.others.length ? 0 : 1) : ids.length, 0, p.id);
+    const sides = Object.fromEntries(pins.map((x) => [x.id, (x.id === p.id ? d.side : sideOf(x)) < 0 ? 'left' : 'right']));
+    if (ids.every((x, i) => x === pins[i].id) && sides[p.id] === p.side) return;
+    const by = new Map(pins.map((x) => [x.id, x]));
+    pins = ids.map((x) => ({ ...by.get(x), side: sides[x] })); // shown at once, the server answer confirms it
+    quiet = true; // the view stays where the user has it
+    lastSig = ''; schedule();
+    const r = await req('/api/pins/reorder', { ids, sides });
+    if (!r.ok) { quiet = false; toast(`pins failed: ${r.text || r.status}`); }
+    loadPins();
+  } finally { busy.delete(p.id); }
 }
 function startDrag(ev, sat, p, g) {
   const ws = WS, toLocal = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(g.getScreenCTM().inverse());

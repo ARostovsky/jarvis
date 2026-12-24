@@ -17,7 +17,7 @@ const editDlg = (page: Page) => page.locator('#squadEdit');
 const store = async (page: Page) => (await page.request.get('/api/squads')).json();
 const openSquadsUi = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Squads…' }).click();
   await expect(squadsDlg(page)).toBeVisible();
 };
@@ -439,7 +439,11 @@ test('a squad delete refused by a live workspace names the workspaces in the res
   try {
     await openSquadsUi(page);
     await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
-    await editDlg(page).getByRole('button', { name: 'DELETE SQUAD' }).click();
+    const del = editDlg(page).getByRole('button', { name: 'DELETE SQUAD' });
+    await del.click();
+    await expect(page.locator('#choice')).toBeVisible(); // the confirm is up
+    await expect(del).toBeEnabled(); // the confirm runs before the busy state: the button keeps its label while the user deliberates
+    await expect(del).not.toHaveAttribute('aria-busy', 'true');
     await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click();
     await expect(editDlg(page)).toBeVisible(); // refused: the guard message stays in the form
     const line = page.locator('#squadEditResult');

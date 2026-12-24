@@ -72,11 +72,32 @@ export function progCell(pr, state = 'running') {
   cell.append(bar);
   return cell;
 }
+// The full start stamp of a row rides a painted tooltip (the house tip pattern of .pn-tip and
+// .sp-tip: a fixed card on the body, so it escapes the panel body's scroll clip), never the native
+// title: the OS tooltip is another font, opens under the cursor and covers the rows below. The card
+// sits below the row's right end, clear of the pointer, mono like the row's own time cell.
+let jtip = null, jtipRow = null;
+const jtipHide = () => { jtip?.remove(); jtip = null; jtipRow = null; };
+addEventListener('pointerover', (ev) => {
+  const li = ev.target instanceof Element ? ev.target.closest('.jr[data-tip]') : null;
+  if (!li) { if (jtipRow) jtipHide(); return; } // a row removed under a parked pointer: its open card goes with it
+  if (jtipRow === li) return;
+  jtipHide();
+  jtipRow = li;
+  jtip = h('div', 'jr-tip', li.dataset.tip ?? '');
+  document.body.append(jtip);
+  const r = li.getBoundingClientRect(), w = jtip.offsetWidth, hgt = jtip.offsetHeight;
+  jtip.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
+  jtip.style.top = `${r.bottom + hgt + 4 > innerHeight - 4 ? Math.max(4, r.top - hgt - 4) : r.bottom + 4}px`; // clear of the pointer, flipped above the row at the screen's bottom
+});
+addEventListener('pointerout', (ev) => { if (jtipRow && !(ev.relatedTarget instanceof Node && jtipRow.contains(ev.relatedTarget))) jtipHide(); });
+addEventListener('pointerdown', jtipHide, true); // a press (drag, remove) drops the tip: the row may leave under the pointer
+addEventListener('scroll', jtipHide, true); // a scrolled tip would sit over the wrong row; the next pointer move opens it again
 export function jobRow(r, o) {
   const state = JOB_STATES.has(r.state) ? r.state : 'unknown', end = JOB_END.has(state), t = jobChangeTime(r);
   const li = h('li', `jr st-${state}${o.stale ? ' stale' : ''}${o.hot ? ' hot' : ''}${rowSeen.get(o.key)?.fresh && Date.now() - t < 1500 ? ' chg' : ''}`);
   li.dataset.key = o.key; li.draggable = true;
-  if (Date.parse(r.startedAt)) li.title = `started ${fmtFull(Date.parse(r.startedAt))}`;
+  if (Date.parse(r.startedAt)) li.dataset.tip = `started ${fmtFull(Date.parse(r.startedAt))}`;
   const sid = r.id; // the id shows once: under the label, or as the label when there is none; CSS cuts it with an ellipsis at the end of a narrow column
   let idEl;
   if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', 'id', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
@@ -115,6 +136,19 @@ export function jobRow(r, o) {
     const at = typeof r.asOf === 'string' ? r.asOf : r.asOf?.costUsd ?? r.asOf?.cost, c = h('span', 'cost', `$${r.costUsd.toFixed(2)}`);
     if (hm(at)) c.title = `Cost as of ${hm(at)}`;
     l2.append(c);
+  }
+  // The free `fields` cells, one per extra column (the pipeline check-cell pattern): data-ck pairs
+  // the cell with its column (the hide rule and the picker read it), the track and the label floor
+  // come from colsApply's vars, a row without the key shows the dash like a check without a result.
+  for (const c of o.cols ?? []) {
+    const v = r.fields?.[c.field];
+    const num = typeof v === 'number' || (typeof v === 'string' && /^-?[$\d]/.test(v)); // numbers and money sit on the right (W10)
+    const td = h('span', `fck${num ? ' num' : ''}`, v === undefined || v === '' ? '-' : String(v)); // text only: the script's text is never markup
+    td.dataset.ck = c.key; td.dataset.label = c.label;
+    td.style.minWidth = `var(--ckmin-${c.key}, 0px)`;
+    td.style.gridColumn = `var(--g-${c.key})`;
+    td.title = v === undefined || v === '' ? `${c.label}: no value` : `${c.label}: ${v}`;
+    l2.append(td);
   }
   li.append(h('span', 'dgrip', '⋮⋮'), l1, l2);
   li.querySelector('.dgrip').setAttribute('aria-hidden', 'true');

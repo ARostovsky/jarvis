@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobsWorkspace, watchRunners, archivePolling, showAllColumns, fakeRunnerSource, onlyRunnerSources, type Page } from '../helpers.ts';
+import { test, expect, events, say, tmp, uniq, open, jobsBlock, jobRow, jobsWorkspace, watchRunners, archivePolling, showAllColumns, fakeRunnerSource, onlyRunnerSources, type Page } from '../helpers.ts';
 import { setup, block, popover, hiddenKey, setHidden, TIX } from './columns-support.ts';
 import { caller, agentOf } from '../pipeline/panel-support.ts';
 
@@ -65,7 +65,7 @@ for (const P of PANELS) {
       const b = cb.getBoundingClientRect();
       return { last: tracks.at(-1) ?? 0, w: Math.round(b.width), h: Math.round(b.height) };
     }));
-    expect(slot.last).toBe(P.id === 'jobs' ? 28 : 24); // jobs: the 28px cross track is last; pipeline: the fixed cb icon-slot
+    expect(slot.last).toBe(P.id === 'jobs' ? 31 : 24); // jobs: the 31px # track is last, it carries the row cross under the chip; pipeline: the fixed cb icon-slot
     expect(slot.w).toBe(24); expect(slot.h).toBe(19); // 19px in the 22px row: 1px of air above and below the 21px fill
     // opening the popover moves nothing
     expect(await stable(() => geometry(blk))).toEqual(base);
@@ -88,7 +88,8 @@ for (const P of PANELS) {
       return { inter: g.left < d.right && d.left < g.right && g.top < d.bottom && d.top < g.bottom, mark: hit ? getComputedStyle(hit, '::after').display : null };
     });
     expect(dot.inter).toBe(false); // zero glyph pixels under the badge
-    expect(dot.mark).toBe('none');
+    // jobs: the 31px # track holds the chip fully, no handle sits over the button any more; pipeline: the chip still overhangs the last movable column's edge, the marker over it stays off
+    expect(dot.mark).toBe(P.id === 'jobs' ? null : 'none');
     await expect(blk.locator(`li.jr ${P.cell}`).first()).toBeHidden();
     // the header labels still sit over their cells
     await expect.poll(async () => { const ds = await over(blk, P.id === 'jobs' ? JOB : PIPE); return ds !== null && ds.every((d) => d === 0); }, { message: 'the header labels still sit over their cells' }).toBe(true);
@@ -157,9 +158,9 @@ for (const P of PANELS) {
       const jx = await blk.evaluate((el) => { const jx = el.querySelector('li.jr .jx') as HTMLElement | null; return jx ? { w: jx.offsetWidth, o: !!jx.offsetParent } : null; });
       expect(jx).toEqual({ w: 0, o: false });
     }
-    // every column that can hide, hidden: the Jobs essential column (and the cross) stays, the pipeline keeps only its pinned tracks
+    // every column that can hide, hidden: the Jobs essential column and its # column (with the cross) stay, the pipeline keeps only its pinned tracks
     const all = P.id === 'jobs' ? ['runnerSource', 'id', 'step', 'det', 'prog', 'dur', 'cost'] : ['ticket', 'status', 'retry', 'prog', 'who', 'title', 'dur'];
-    await check(JSON.stringify(all), P.essential ? [P.essential] : [], 3);
+    await check(JSON.stringify(all), P.essential ? [P.essential] : [], P.id === 'jobs' ? 2 : 3);
   });
 }
 
@@ -377,4 +378,50 @@ test('the runner filter leaves the column defaults alone: a column only another 
   await expect(blk.locator('li.jr')).toHaveCount(2);
   await expect(blk.locator('.cb-slot b')).toHaveText('1');
   expect(await page.evaluate((k) => localStorage.getItem(k), hiddenKey(a.ws, 'jobs'))).toBe(JSON.stringify(['step']));
+});
+
+// The free `fields` cells a runner prints become extra Jobs columns, client-side, through the same
+// machinery a pipeline's checks use: one column per key of the union of every row's fields,
+// first-seen order, at most eight, the raw key the label; no row carries fields, no extra column.
+test('jobs: rows with fields get one column per key, first-seen, at most eight; no fields, no extra column', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const p = await jobsWorkspace(page);
+  p.set('a-1', { state: 'running', label: 'A one', startedAt: new Date().toISOString(), fields: { ready: '3/3', zone: 'eu-1' } });
+  p.set('a-2', { state: 'running', label: 'A two', startedAt: new Date().toISOString(), fields: { zone: 'us-1', wave: 'blue' } });
+  await watchRunners(page, p.ws, p.name, ['a-1', 'a-2']);
+  const blk = jobsBlock(page);
+  await expect(blk.locator('li.jr')).toHaveCount(2);
+  // the empty base columns hide by default; the field columns ride between Detail and Progress
+  await expect.poll(async () => labels(blk)).toEqual(['Job', 'Runner', 'Id', 'ready', 'zone', 'wave', 'Time']);
+  const one = jobRow(page, p.name, 'a-1'), two = jobRow(page, p.name, 'a-2');
+  await expect(one.locator('[data-ck="f-ready"]')).toHaveText('3/3');
+  await expect(two.locator('[data-ck="f-ready"]')).toHaveText('-'); // a row without the key shows the dash, like a check without a result
+  await expect(one.locator('[data-ck="f-wave"]')).toHaveText('-');
+  expect(await one.locator('[data-ck="f-ready"]').evaluate((e) => e.className)).toContain('num'); // 3/3 is numeric: right-aligned like a check column
+  expect(await one.locator('[data-ck="f-zone"]').getAttribute('title')).toBe('zone: eu-1'); // the raw key names the value in the title
+  // the cells sit under their headers like every column
+  const FIELDS = { ...JOB, ready: '[data-ck="f-ready"]', zone: '[data-ck="f-zone"]', wave: '[data-ck="f-wave"]' };
+  await expect.poll(async () => { const ds = await over(blk, FIELDS); return ds !== null && ds.every((d) => d === 0); }, { message: 'the field headers sit over their cells' }).toBe(true);
+  // the picker lists them in the same order, before Progress, and hides one like any column
+  await blk.locator('.ch .cb').click();
+  await expect(popover(page).locator('label span:first-of-type')).toHaveText(['Job', 'Runner', 'Id', 'Step', 'Detail', 'ready', 'zone', 'wave', 'Progress', 'Time', 'Cost']);
+  await popover(page).locator('label', { hasText: 'zone' }).locator('input').uncheck();
+  await expect(blk.locator('.ch > .chc[data-col="f-zone"]')).toHaveCount(0);
+  await expect(one.locator('[data-ck="f-zone"]')).toBeHidden();
+  await expect(two.locator('[data-ck="f-zone"]')).toBeHidden();
+  await popover(page).locator('label', { hasText: 'zone' }).locator('input').check();
+  await expect(blk.locator('.ch > .chc[data-col="f-zone"]')).toHaveText('zone');
+  await page.keyboard.press('Escape');
+  // at most eight: a row with ten keys gets the first eight, first-seen
+  const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k_${i}`, String(i)]));
+  p.set('a-3', { state: 'running', label: 'A three', startedAt: new Date().toISOString(), fields: many });
+  await watchRunners(page, p.ws, p.name, ['a-3']);
+  await expect(blk.locator('li.jr')).toHaveCount(3);
+  await expect.poll(async () => labels(blk)).toEqual(['Job', 'Runner', 'Id', 'ready', 'zone', 'wave', 'k_0', 'k_1', 'k_2', 'k_3', 'k_4', 'Time']);
+  // no row carries fields any more: the extra columns are gone entirely
+  p.set('a-1', { state: 'running', label: 'A one', startedAt: new Date().toISOString() });
+  p.set('a-2', { state: 'running', label: 'A two', startedAt: new Date().toISOString() });
+  p.set('a-3', { state: 'running', label: 'A three', startedAt: new Date().toISOString() });
+  await expect.poll(async () => labels(blk)).toEqual(['Job', 'Runner', 'Id', 'Time']);
+  await expect(blk.locator('[data-ck^="f-"]')).toHaveCount(0);
 });

@@ -3,13 +3,34 @@ import { h, loadJson } from '../util/dom.js';
 
 // One column system for every panel with a grid (the first track also holds the row's 13px left padding, ROW_PAD, so a width is the column's own whatever place it has): a panel kind lists its columns in default order as { key, v: CSS variable of its grid track, def: the track's default width, label: header text, pin: stays last and cannot be moved }. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is then only its header floor wide, 0 wide with a stored 0 width; the handles then overlap exactly on the shared edge (the keyboard reaches both)); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }, the order of the columns in `jarvis.colorder.<workspace>.<panelId>` as [key] (all by column name). Reordering: the header row (colHead) shows one label per column, dragging a label moves the whole column; colsApply writes the track list (`--tracks`) and each column's number (`--g-<key>`) on the panel body, the CSS of the cells reads them.
 export const COLS = {
-  jobs: [{ key: 'name', v: '--col-name', def: 'minmax(240px, 2fr)', label: 'Job', essential: true, cell: '.jr .lab' }, { key: 'runnerSource', v: '--col-runner-source', def: '120px', label: 'Runner', cell: '.jr .runner-source' }, { key: 'id', v: '--col-id', def: 'auto', label: 'Id', cell: '.jr .l2 > .id, .jr .l2 > a' }, { key: 'step', v: '--col-step', def: '120px', label: 'Step', cell: '.jr .step' }, { key: 'det', v: '--col-det', def: 'minmax(180px, 1fr)', label: 'Detail', cell: '.jr .jx' }, { key: 'prog', v: '--col-prog', def: '80px', label: 'Progress', cell: '.jr .prog' }, { key: 'dur', v: '--col-dur', def: 'minmax(90px, max-content)', label: 'Time', cell: '.jr .dur' }, { key: 'cost', v: '--col-cost', def: '72px', label: 'Cost', cell: '.jr .cost' }, { key: 'cb', v: '--col-cb', def: '24px', pin: true }, { key: 'x', v: '--col-x', def: '28px', pin: true }],
+  // The jobs cb track is wider than the pipeline's (31px against 24px): besides the header's # chip it
+  // carries each row's remove cross directly under the chip. The row and the header share the same 4px
+  // of right padding, so the 31px track leaves both a 27px slot: the chip's 24px with its 3px of air,
+  // and the cross's 24px with the same 3px anchor, their right edges meeting.
+  jobs: [{ key: 'name', v: '--col-name', def: 'minmax(240px, 2fr)', label: 'Job', essential: true, cell: '.jr .lab' }, { key: 'runnerSource', v: '--col-runner-source', def: '120px', label: 'Runner', cell: '.jr .runner-source' }, { key: 'id', v: '--col-id', def: 'auto', label: 'Id', cell: '.jr .l2 > .id, .jr .l2 > a' }, { key: 'step', v: '--col-step', def: '120px', label: 'Step', cell: '.jr .step' }, { key: 'det', v: '--col-det', def: 'minmax(180px, 1fr)', label: 'Detail', cell: '.jr .jx' }, { key: 'prog', v: '--col-prog', def: '80px', label: 'Progress', cell: '.jr .prog' }, { key: 'dur', v: '--col-dur', def: 'minmax(90px, max-content)', label: 'Time', cell: '.jr .dur' }, { key: 'cost', v: '--col-cost', def: '72px', label: 'Cost', cell: '.jr .cost' }, { key: 'cb', v: '--col-cb', def: '31px', pin: true }],
   // The pipeline Time track is content-locked (its min is max-content too): at a narrow dock a max-content MAX alone never grows once the track minimums together exceed the room, so the one-line time would still cut. The content-locked min keeps it whole, the zone scrolls instead; only a width the user chooses can cut it again.
   pipeline: [{ key: 'ticket', v: '--col-ticket', def: 'auto', label: 'Ticket', cell: '.pi .ptk' }, { key: 'status', v: '--col-status', def: 'auto', label: 'Step', cell: '.pi .pst' }, { key: 'retry', v: '--col-retry', def: 'auto', label: 'Retry', cell: '.pi .prt' }, { key: 'prog', v: '--col-prog', def: '80px', label: 'Steps', cell: '.pi .prog' }, { key: 'who', v: '--col-who', def: 'auto', label: 'Agent / run', cell: '.pi .pwho' }, { key: 'title', v: '--col-title', def: 'minmax(240px, 1fr)', label: 'Title', cell: '.pi .pt' }, { key: 'dur', v: '--col-dur', def: 'minmax(max-content, max-content)', label: 'Time', cell: '.pi .dur' }, { key: 'act', v: '--col-act', def: 'minmax(auto, max-content)', pin: true, cell: '.pi .pdecide' }, { key: 'cb', v: '--col-cb', def: '24px', pin: true }],
 };
-// The columns of one panel: the pipeline panel adds one column per entry of the spec's `checks` (data.columns, from the server) before its title; each is { key: `c-<check>-<key>`, v, def: 'auto', label, cell: its cells (data-ck) }. A column removed from the spec simply is not in the list: its saved width, place and hidden name are ignored.
+// The columns of one panel. The jobs panel adds one column per key of its rows' `fields` (the free
+// key/value cells a runner prints, the same cells a pipeline check reads): the union of every row
+// without a parent, first-seen order, at most eight (the server caps a row at twenty keys; eight
+// columns is the most the table has room for). The pipeline panel adds one column per entry of the
+// spec's `checks` (data.columns, from the server) before its title; each is { key: `c-<check>-<key>`, v, def: 'auto', label, cell: its cells (data-ck) }.
+// A column removed from the spec simply is not in the list: its saved width, place and hidden name are ignored.
+const JOB_FIELD = /^[a-z][a-z0-9_]{0,23}$/; // the server's own field-key rule (runner-process.ts): keys outside it never leave the server
 export function colsFor(kind, d) {
   const base = COLS[kind] ?? [];
+  if (kind === 'jobs') {
+    const seen = new Set(), keys = [];
+    for (const r of (Array.isArray(d?.rows) ? d.rows : [])) {
+      if (!r || r.parent || !r.fields || typeof r.fields !== 'object') continue; // a check row of a pipeline item never shows in the Jobs panel
+      for (const k of Object.keys(r.fields)) if (JOB_FIELD.test(k) && !seen.has(k)) { seen.add(k); if (keys.length < 8) keys.push(k); }
+    }
+    if (!keys.length) return base;
+    const dyn = keys.map((k) => { const key = `f-${k}`; hideRule(key); return { key, v: `--col-${key}`, def: 'auto', label: k, cell: `.jr [data-ck="${key}"]`, field: k }; }); // auto like a check column: the track sizes to the cells, the raw key is the label
+    const at = base.findIndex((c) => c.key === 'prog');
+    return [...base.slice(0, at), ...dyn, ...base.slice(at)];
+  }
   if (kind !== 'pipeline' || !Array.isArray(d?.columns) || !d.columns.length) return base;
   const dyn = d.columns.filter((c) => c && /^[a-z0-9-]+$/.test(c.check) && /^[a-z][a-z0-9_]*$/.test(c.key)).map((c) => { const key = `c-${c.check}-${c.key}`; hideRule(key); return { key, v: `--col-${key}`, def: 'auto', label: String(c.label), cell: `.pi [data-ck="${key}"]`, check: c.check, field: c.field }; }); // auto: the track sizes to the cells' content with the header label as its floor (colsApply), so a narrow dock scrolls sideways instead of squeezing the label; only a width the user chooses can cut it
   const at = base.findIndex((c) => c.key === 'title');
