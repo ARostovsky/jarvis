@@ -218,6 +218,29 @@ test('runners-extra-log-follow and runners-extra-log-search: the live Follow tai
     return { a: s(a), b: s(b) };
   });
   expect(pair.a, 'the Download anchor wears the same frame as the Copy button').toBe(pair.b);
+  // geometry: the label sits vertically centered in every tool control, the anchor Download and the
+  // Copy and Follow buttons alike, and the padding around it is symmetric. The frame check above
+  // passed while DOWNLOAD's text rode the top of its box: an anchor in the flex row is a block,
+  // and only a real button centers its label, so the boxes need their own assert.
+  const geo = await d.locator('.log-tools').evaluate((t) => {
+    const one = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      const q = document.createRange();
+      q.selectNodeContents(e);
+      const tr = q.getBoundingClientRect();
+      return { h: Math.round(r.height), dy: Math.abs((tr.top + tr.height / 2) - (r.top + r.height / 2)), pad: Math.abs((tr.top - r.top) - (r.bottom - tr.bottom)) };
+    };
+    return {
+      dl: one(t.querySelector('a.btn')!),
+      copy: one([...t.querySelectorAll('button.btn')].find((x) => (x.textContent ?? '').trim().toUpperCase() === 'COPY')!),
+      follow: one(t.querySelector('button.log-follow')!),
+    };
+  });
+  for (const [name, g] of Object.entries(geo)) {
+    expect(g.dy, `${name}: the label is vertically centered in its box`).toBeLessThanOrEqual(2);
+    expect(g.pad, `${name}: the padding above and below the label is symmetric`).toBeLessThanOrEqual(2);
+  }
+  expect(new Set([geo.dl.h, geo.copy.h, geo.follow.h]).size, 'the Download anchor is as tall as its button siblings').toBe(1);
   await shot(page, 'runners-extra-log-follow', view);
   await d.locator('.log-back').click(); // back to the run history
   const errRun = d.locator('.runs-row', { hasText: errId });

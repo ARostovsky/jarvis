@@ -17,7 +17,14 @@
 // case at the end: it types a single effort-map word to light the SAVE and then discards it; no save
 // ever fires, so the record stays untouched like everywhere else.
 import { test, expect, type Page } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
 import { needShotsDir, getJson, openLive, makeShots } from './live-shots-lib.ts';
+
+// The live instance serves the checkout it was started from, which may predate this branch. The css
+// under test is served from THIS checkout instead, through the test browser alone (the pipe-panel
+// spec's routeFix): the server itself is only read (GETs), never written, restarted or reconfigured.
+const fixed = (rel: string) => fileURLToPath(new URL(`../../public/css/${rel}`, import.meta.url));
+test.beforeEach(({ page }) => { page.route('**/css/connections.css', (r) => r.fulfill({ path: fixed('connections.css') })); });
 
 const bk = makeShots('connections-squads');
 needShotsDir();

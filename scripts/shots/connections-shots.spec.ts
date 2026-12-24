@@ -65,14 +65,8 @@ test('connections dialog @docs', async ({ page }) => {
   for (const t of ['Identity', 'Endpoint', 'Models', 'Effort map']) await expect(dlg(page).locator('.se-sec-t', { hasText: t })).toBeVisible();
   await expect(dlg(page).locator('#connDetail .cf-ro').first()).toHaveText('Claude Code');
   await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toHaveCount(1);
-  // the form is open: ADD is disabled with the tooltip, the footer carries DELETE CONNECTION / CANCEL / SAVE
-  await expect(dlg(page).locator('.cd-add')).toBeDisabled();
-  await expect(dlg(page).locator('.cd-add')).toHaveAttribute('title', 'Save or cancel the open form first.');
-  // the disabled add strip dims to the one --op-disabled token
-  {
-    const dim = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--op-disabled')));
-    await expect(dlg(page).locator('.cd-add')).toHaveCSS('opacity', String(dim));
-  }
+  // a selected connection never disables ADD: the strip stays active next to the open form
+  await expect(dlg(page).locator('.cd-add')).toBeEnabled();
   await expect(dlg(page).locator('.dlg-foot')).toContainText('DELETE CONNECTION');
   await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
   // the opened Context limits expander of the first model: percent inputs with the live token count
