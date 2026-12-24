@@ -159,5 +159,10 @@ Object.assign(ui, { refreshTabs, switchTo });
 
 // Vertical wheel scrolls the tab strip sideways.
 $('tabs').addEventListener('wheel', (ev) => { if (!ev.deltaY) return; ev.preventDefault(); $('tabs').scrollLeft += ev.deltaY; }, { passive: false });
+// A drag that leaves a tab for a gap, an edge, the + button or the dragged tab itself is refused there: dragenter and dragleave fire where dragover does not, and the bubble dragover runs after the hovered tab's own handler, so a refused spot never keeps the last mark lit.
+const refusedDrop = (ev) => { if (!(ev.target instanceof Element) || !ev.target.closest('button[draggable]')) clearDrop(); };
+$('tabs').addEventListener('dragenter', refusedDrop);
+$('tabs').addEventListener('dragleave', refusedDrop);
+$('tabs').addEventListener('dragover', (ev) => { if (!ev.defaultPrevented) clearDrop(); });
 refreshTabs();
 setInterval(refreshTabs, 2000);

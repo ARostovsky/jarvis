@@ -38,6 +38,38 @@ test('the active tab stays visible in a scrolled tab bar and a poll keeps the sc
   await expect.poll(inView).toBe(true);
 });
 
+test('no drop bar stays lit in the gap between tabs and a drop there is inert', async ({ page }) => {
+  const [a, b, c] = [uniq('gapA'), uniq('gapB'), uniq('gapC')];
+  for (const n of [a, b, c]) await createWs(page, n);
+  await open(page, a);
+  const posts: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/workspaces/reorder')) posts.push(r.url()); });
+  const idx = async (n: string) => (await (await page.request.get('/api/workspaces')).json()).workspaces.findIndex((w: { name: string }) => w.name === n);
+  await tab(page, b).scrollIntoViewIfNeeded();
+  const [src, dst] = [(await tab(page, b).boundingBox())!, (await tab(page, a).boundingBox())!];
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + src.width / 2 - 5, src.y + src.height / 2, { steps: 3 });
+  await page.mouse.move(dst.x + 4, dst.y + dst.height / 2, { steps: 10 });
+  await expect(tab(page, a)).toHaveClass(/drop-before/); // lit on the hovered tab
+  await page.mouse.move(dst.x + dst.width + 2, dst.y + dst.height / 2, { steps: 5 }); // the 4px gap between a and b
+  await expect.poll(() => page.locator('#tabs button.drop-before, #tabs button.drop-after').count()).toBe(0); // refused there: nothing stays lit
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(posts).toEqual([]); // the gap never posts a reorder
+  expect(await idx(b)).toBeGreaterThan(await idx(a)); // order untouched: a, b, c
+  expect(await idx(c)).toBeGreaterThan(await idx(b));
+  // a normal before/after drop still reorders
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + src.width / 2 - 5, src.y + src.height / 2, { steps: 3 });
+  await page.mouse.move(dst.x + 4, dst.y + dst.height / 2, { steps: 10 });
+  await expect(tab(page, a)).toHaveClass(/drop-before/);
+  await page.mouse.up();
+  await expect.poll(async () => (await idx(b)) < (await idx(a))).toBe(true);
+  expect(posts).toHaveLength(1);
+});
+
 test('a real mouse drag shows the drop bar on the hovered tab and reorders', async ({ page }) => {
   const [a, b] = [uniq('barA'), uniq('barB')];
   await createWs(page, a);
