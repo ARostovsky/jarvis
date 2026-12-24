@@ -284,6 +284,11 @@ function fit(handles = []) {
   const view = () => { // the pins orbit is in world units like the nodes: it zooms with the view
     let a0 = x0, b0 = y0, a1 = x1, b1 = y1;
     if (orbit.box) { a0 = Math.min(a0, orbit.box.x0); b0 = Math.min(b0, orbit.box.y0); a1 = Math.max(a1, orbit.box.x1); b1 = Math.max(b1, orbit.box.y1); }
+    // The core sits at the world origin, and an empty or one-sided orbit (the hint arc and the add
+    // slot default to the right) widens the union on one side only, shifting the core off center:
+    // mirror the wider side so it stays horizontally centered. The vertical union is untouched.
+    const hw = Math.max(-a0, a1);
+    a0 = -hw; a1 = hw;
     const pad = Math.max(40, 0.05 * Math.max(a1 - a0, b1 - b0));
     a0 -= pad; b0 -= pad; a1 += pad; b1 += pad;
     // Never zoom in so far that a lone core fills the screen.

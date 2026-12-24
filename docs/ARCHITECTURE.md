@@ -1259,7 +1259,7 @@ The UI is `public/index.html` (markup only), `public/css/` and `public/js/`. Cod
   - Escape, `pointercancel`, a lost capture or a release outside the map cancel; a drop is ignored when the pin is gone or the workspace changed.
   - The menu has Move up and down (within the side) and Move to the other side.
   - A new pin gets the side `+ PIN` was shown on (`side` in `/pins/add`).
-  - Auto-fit (`graph.js fit()`) includes the orbit bounds (`orbit.box` in `viewport.js`, in world units, reported by `render()`); a drop or a side move does not refit the view.
+  - Auto-fit (`graph.js fit()`) includes the orbit bounds (`orbit.box` in `viewport.js`, in world units, reported by `render()`); the union is widened symmetrically around the core (the world origin), so a one-sided or empty orbit keeps the moon horizontally centered; a drop or a side move does not refit the view.
   - Tags stop `pointerdown` and `dblclick` so the map neither pans, drags nor resets and no circle is selected; the right-click menu is the shared `menu()`.
   - Pins can lie under an approval card or other circles (they do not avoid them); a tag shows at most 24 characters of its label (the tooltip has the whole text).
   - Limits: no long-press menu on iOS.
