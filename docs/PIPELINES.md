@@ -171,7 +171,7 @@ escalate:
 
 The answers are the same everywhere: `retry` (the same step), `skip`, `step:<name>`, `resolve done` (with a note) and `rerun`.
 
-- An escalated item holds its pool slot while it waits, so a retry or step resolve of it is never pool-refused, not even when autoscale shrank the pool below current usage.
+- An escalated item holds its pool slot while it waits, so below the pool a retry or step resolve of it takes the slot back instead of demanding a new one. At or above the pool (a pool lowered below the running items) the resolve is deferred, not refused: the escalation is answered as a skip, the slot is released and the resolve waits as a rerun (`pipeline_rerun_queued`) that starts when a slot frees, ahead of the queue and the source. A paused pipeline at the cap refuses the resolve with a resume hint.
 - Only a rerun needs a free slot and a goal that is not covered already.
 
 | Rule | Default | Effect |

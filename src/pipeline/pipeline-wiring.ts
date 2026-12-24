@@ -7,7 +7,7 @@ import { formats } from '../formats.ts';
 import { type ScriptHandle, type ScriptRun } from './pipeline-script.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, maxItems, type Item, type ItemState, type MetricVerdict, type PanelRow, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, poolRoom, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, maxItems, type Item, type ItemState, type MetricVerdict, type PanelRow, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { logLine } from '../server/perf.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
@@ -674,7 +674,14 @@ export function createPipelines(d: PipelineDeps) {
         announce(st, was, notes.filter((l) => l.startsWith('ESCALATE:')));
         return [cur.agent ? `ok: ${a.item} got agent ${cur.agent}` : `${a.item} is queued at ${it.step}`, ...notes].join('\n');
       }
-      if (!inner && (it?.state === 'skipped' || (it?.state === 'done' && a.rerun)) && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && !slotFree(st)) { // no free slot: the rerun waits at the head of the pending items
+      // No free slot: the resolve waits at the head of the pending items. A resolve of an escalated item takes back the slot the item holds while escalated, so only the hard cap on running items (in flight at or above the pool, a pool lowered below them) refuses it; at the cap the escalation is answered (the item skips, releasing its slot) and the rerun waits like a skipped one.
+      const full = it?.state === 'escalated' ? !poolRoom(st) : !slotFree(st);
+      if (!inner && (it?.state === 'escalated' || it?.state === 'skipped' || (it?.state === 'done' && a.rerun)) && a.resolve && a.resolve !== 'skip' && a.resolve !== 'done' && !a.retry && st.status === 'running' && full) {
+        if (it.state === 'escalated') {
+          const answered = advance(st, { item: a.item, resolve: 'skip', note: a.note }, now());
+          if (!answered.ok) throw new Error(answered.error);
+          commit(answered.events);
+        }
         const q = queueRerun(st, a.item, a.resolve, now(), { ref: a.ref, refReuse: a.ref_reuse });
         if (!q.ok) throw new Error(q.error);
         commit(q.events);
