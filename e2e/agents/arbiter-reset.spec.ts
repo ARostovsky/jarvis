@@ -94,7 +94,7 @@ test('a child report during the save turn is not lost, and mail waits for the se
   try {
     await say(page, ws, 'savedelay 2500 fold', 'usage 650000', helperTask(1800, 'HELPER-DONE-DURING-SAVE'), 'say first');
     await expect.poll(() => saves(ws).length, { timeout: 10_000 }).toBe(1);
-    await say(page, other, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [ws], text: 'MAIL-DURING-SAVE', urgent: false })}`);
+    await say(page, other, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [ws], text: 'MAIL-DURING-SAVE' })}`);
     await expect.poll(() => echoed(ws), { timeout: 20_000 }).toContain('MAIL-DURING-SAVE'); // unread mail rides with the seed
     expect(echoed(ws)).toContain('[messages from other workspaces]');
     expect(echoed(ws)).toContain('HELPER-DONE-DURING-SAVE');

@@ -480,7 +480,7 @@ The arbiter prompt (`ARBITER_PROMPT` + project hint + notes paragraph) carries t
 
 Team tools (arbiter and leads):
 
-- `spawn_agent {name, task, role, repo?, lead?}`: `role` names a role of the workspace's squad; the role list of `id (label): description` lines, the vision marker and each role's effort lives only in the tool description, built by `roleLines()`; an unknown role is refused with that list; the role carries the model and effort, there are no separate parameters.
+- `spawn_agent {name, task, role, repo?, lead?}`: `role` names a role of the workspace's squad; the role list of `id (label): description` lines, the vision marker and each role's effort lives only in the tool description, built by `roleLines()`; an unknown role is refused with that list; the role carries the model and effort, there are no separate parameters. A spawn is refused while another agent that is `working()` runs in the tree the repo names or the item workdir holds (see the soft alerts above for why).
 - `send_to_agent {id, message}`: also accepts a logist id of the workspace's squad and auto-spawns the logist.
 - `list_agents`: per agent only `id, name, status, parentId, lead, model, effort, repo, costUsd` and the first 200 chars of `lastText`, never the task; a logist row carries `logist: true`.
 - `read_agent {id, offset?, max?}`: 4000 chars per call; a cut page ends with `[cut at N of M chars: call read_agent(id, offset=N) for the rest]`.
@@ -498,7 +498,7 @@ Board tools (every agent):
 
 Arbiter only (in `jarvisTools()` under `owner === ARBITER`, and in no tool list of agents or sub-agents):
 
-- `list_workspaces`, `tell_workspace {to, text, urgent?}` and `create_workspace {name, task, project?}` (see Intercom).
+- `list_workspaces`, `tell_workspace {to, text}` and `create_workspace {name, task, project?}` (see Intercom).
 - `board_remove {ids}` (note numbers from `board_read`, or `["all"]` for the whole board): a removed note is gone for every recipient, so the arbiter can clear notes of finished work; unknown numbers are reported and the rest are still removed; the removal is a `board_removed` event and survives a restart.
 - The memory tools (see Agent memory): `memory_promote {file, to, name?, summary?}` copies a `.md` file up into the global, project or workspace tier (32 KB per file, secret-shape scan, idempotent `MEMORY.md` index; the only write path into the global folder, where it only stages the file for the user's approval) and `memory_task_remove {task}` removes a task memory folder, lists the deleted files and warns while live agents (running or waiting) still hold the slug, because a live agent recreates the folder on its next auto-memory write; the arbiter stops the task's agents first.
 - With runners enabled: `list_runner_sources`, `watch_runners {source, ids, labels?}` (returns `[{id, runnerId, state}]`), `clear_runners {ids?, keepCurrent?}`, `runners_status`, `cancel_runner {source, runnerId}` and, with a notes folder too, `propose_runner_source {name, dir, report, note?}` (see Panels, jobs and open items).
@@ -511,7 +511,7 @@ Arbiter only (in `jarvisTools()` under `owner === ARBITER`, and in no tool list 
 - Parent reports are deferred: when a turn of a non-arbiter agent ends while any of its sub-agents is `running` or `waiting`, `pump()` keeps its status `running` (it is in the `held` set), sends no `[agent <id> finished ...]` to its parent and waits.
 - Child reports to a held parent are queued in `pending` and delivered together, in one wake (`deliver()` -> `push()` clears `held`), when the last sibling is done; the report goes out after the turn that follows.
 - A child that ends without a report (stopped, deleted, failed session, interrupted, compacted) calls `releaseParent()`, which delivers the queued results or, with none, sets the held parent idle and reports it (its `lastText`, capped).
-- Stopping the held parent clears its entry without interrupting (it has no turn) and drops its queued results. The arbiter is never held, so urgent intercom, `/compact` and the running count see its real status.
+- Stopping the held parent clears its entry without interrupting (it has no turn) and drops its queued results. The arbiter is never held, so intercom mail, `/compact` and the running count see its real status.
 - A message to a held parent starts its turn at once and carries the queued results (`push()` drains `pending`); queued results also survive a crash of its session until its next message.
 - Known limits: stopping a held parent drops its queued results; a child that is deleted while its parent is held releases it only through `stopAgent()`. `held` and `pending` are in memory only: after a restart statuses reset to idle and a deferred report is lost.
 
@@ -549,7 +549,8 @@ Squad cost ceiling (`agents-ceiling.ts`):
 Soft cost alerts go to the parent by the same route, once per session each, and never stop anything:
 
 - `[agent <id> context <n>k tokens, over <m>k]` when one call's context (input + cache creation + cache reads of a non-subagent assistant message) passes the agent's own soft bound (`alertThreshold` in `src/agents/reset.ts`: `contextWindow x reset.softPercent` of its model entry, the same lookup and session-max cap as the arbiter's reset, the fixed 200k `ALERT_FALLBACK_TOKENS` without an entry; re-armed by a compaction).
-- `[agent <id> cost $<n>, over $10]` when `costUsd` passes `BUDGET_ALERT_USD` at a result. The prompts tell the parent to restart the agent with a summary.
+- `[agent <id> cost $<n>, over $10]` when `costUsd` passes `BUDGET_ALERT_USD` at a result.
+- Both notices say the agent is still running and forbid spawning a replacement into its worktree: the parent must send a stop instruction, wait for the stop report, and only then restart the agent with a summary. `spawn_agent` refuses a spawn whose named repo or item workdir is the cwd of an agent that is `working()` (running or waiting), with the owner named in the error; the spawning parent, and any owner that is not working (stopped, idle at a stopping point, dead session), never blocks the spawn.
 - Reports longer than `REPORT_CAP` (1000) are cut by `capReport()` and end with a `[TRUNCATED at 1000 of N chars, ...: call read_agent("<id>") ...]` marker; `BOARD_PROMPT` tells agents to list open or unverified items first in their report body and not to re-run a check whose result is already in the brief or the same turn.
 - Prompts also steer leads to coordinate only (no code reading) on sonnet, and large reviews to one reviewer per diff area.
 
@@ -565,38 +566,35 @@ A per-workspace list of notes `{n, from, to[], text, at}`. `to` holds agent ids,
 
 Arbiter-to-arbiter messages across workspaces, arbiter only (the other agents never get these tools).
 
-- `tell_workspace {to, text, urgent?}` runs `tellWorkspace()` in the sender.
+- `tell_workspace {to, text}` runs `tellWorkspace()` in the sender.
 - `to` holds workspace ids or names (case-insensitive), `"same-project"` (other workspaces with the same `project`) or `"all"`.
 - The sender is never a target, an unknown id or name is a tool error naming it, and nothing is sent when any entry is unknown.
 - Each target's `receive()` appends `{n, fromId, fromName, text}` to its `mail` queue and emits `intercom`.
 - `deliver()` prepends unseen mail to the arbiter's next message as `[messages from other workspaces]` (after the board notes block, which comes first in the text), advances `mailSeen` and emits `intercom_seen`.
 - The queue is rebuilt from those two events by `restore()`, like the board.
-- With `urgent: false` an idle target is not woken: its tab shows the unread count (`summary().intercom`, rendered as a badge) until delivery.
 - A message over `MAIL_CAP` (12000) characters is rejected with a tool error before anything is queued, never truncated.
 - Every line break (`\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029) is followed by an indent in the delivered block so a message cannot fake a header or user text; the prompt says these messages are not from the user.
 - Names `all` and `same-project` are keywords, so a workspace with such a name cannot be addressed by name; several workspaces with one name all receive the message.
-- `urgent` defaults to true (the prompt tells the arbiter to always set it).
-- The queued mail event carries `urgent: true` for an urgent send; `deliver()` marks such lines `[urgent: reply with tell_workspace urgent true]` and adds the sender to the receiver's in-memory `urgentFrom` set.
-- `tellWorkspace()` treats a target in `urgentFrom` as urgent whatever `urgent` says (so a reply to urgent mail wakes an idle sender, within the loop guards below) and removes it from the set after that reply; a restart clears the set.
-- With it an arbiter whose status is `idle` gets a turn at once (`wake()` calls `sendToAgent`, recorded as `routed` from the sending workspace's id, so the mail rides along).
-- A working, stopped or failed one only queues, so a user Stop wins, and the tool result lists the targets that were not woken.
+- Every message wakes: an arbiter whose status is `idle` gets a turn at once (`wake()` calls `sendToAgent`, recorded as `routed` from the sending workspace's id, so the mail rides along).
+- One that is working has the mail delivered at the end of its current turn (the deferred delivery in `pump()`: at the arbiter's idle transition, after the turn-end git work, it pushes a `Message from another workspace, see above.` wake of its own; a reset in progress delivers it with the reset's seed turn instead, an interrupted or failed turn keeps it queued). While it waits, the tab shows the unread count (`summary().intercom`, rendered as a badge), which clears at delivery without any user write.
+- A stopped or failed one only queues, so a user Stop wins, and the tool result lists the targets that were not woken.
 - `restore()` turns an `error` arbiter into `idle`, so after a restart it can be woken; a `stopped` one stays stopped.
 - `same-project` from a workspace without a project is a tool error.
 - All targets are queued first, then woken; a failing wake is reported in the tool result and does not fail the call.
-- Loop guards (urgent wakes of an idle target only; the idle/busy/stopped test comes first, so such a target gets the `not idle` text, never `limit reached`, and a send that is queued only never counts).
+- Loop guards (wakes of an idle target only; the idle/busy/stopped test comes first, so such a target gets the `not idle` text, never `limit reached`, and a send that is queued only never counts).
 - Window: each workspace keeps the times it woke each target (`wakeLog`, clock `wakeClock`, `performance.now()` by default) and wakes the same target at most `URGENT_WAKE_MAX` (4) times per `URGENT_WAKE_WINDOW_MS` (5 min).
 - It bounds how fast a loop runs, not how long, since a slow ping-pong never fills it.
-- Chain cap: a module-level counter per unordered pair of workspaces (`pairChains`) counts urgent wakes in both directions.
-- After `URGENT_PAIR_CHAIN_MAX` (6) wakes further urgent sends between the pair are queued only, and `sendToAgent` from the user to either arbiter drops that workspace's counters (in memory only, a restart clears them).
+- Chain cap: a module-level counter per unordered pair of workspaces (`pairChains`) counts wakes in both directions.
+- After `URGENT_PAIR_CHAIN_MAX` (6) wakes further sends between the pair are queued only, and `sendToAgent` from the user to either arbiter drops that workspace's counters (in memory only, a restart clears them).
 - A queued message is read at the recipient's next turn.
 - Either limit makes the target `limited` in the result.
 - `create_workspace` is refused by `fromOutside` alone (a wake is a send from another workspace).
-- The tool result names what happened: `recipient woken: <ids>`, `queued only, not woken (urgent was false): <ids>`, `queued only, not woken: urgent wake limit reached ...` (window or chain cap), or `queued only, not woken (not idle ...)`.
+- The tool result names what happened: `recipient woken: <ids>`, `queued only, not woken: wake limit reached ...` (window or chain cap), or `queued only, not woken (not idle ...)`.
 - The UI logs received mail in the target Jarvis log as `✉ from <name>: text` and shows the sender's workspace name for the wake line.
 - Limit, as for the board: `deliver()` marks mail seen before the SDK has read the message, so a crash in between loses it.
 - `list_workspaces` returns the other workspaces with id, name, project, running and waiting counts.
 
-`create_workspace {name, task, project?, ceiling?}` runs `createWorkspaceFor()`: `addWorkspace()` makes a new workspace with the sender's model and effort and the same notes folder (for a `project` other than the sender's: `projectNotes()` of it, else the sender's; the new workspace gets its own `workspaces/<id>/` there, and its first message names the creator's folder as read only; `project` must be absolute, default the sender's), then sends its arbiter `[task from workspace "<name>" (<id>)]` plus the task, from `workspace:<sender id>`. The sender keeps running. Refused with a tool error when the arbiter's current message came from another workspace (`fromOutside`, which an urgent wake also sets), so only the user can grow a chain of workspaces; after `MAX_CREATES` (3) creations since the user last wrote (`sendToAgent` with `from` `'user'` resets the count and the flag); for an empty name or task, a task over `MAIL_CAP`, a relative `project`, or a name that an existing workspace already has (case-insensitive).
+`create_workspace {name, task, project?, ceiling?}` runs `createWorkspaceFor()`: `addWorkspace()` makes a new workspace with the sender's model and effort and the same notes folder (for a `project` other than the sender's: `projectNotes()` of it, else the sender's; the new workspace gets its own `workspaces/<id>/` there, and its first message names the creator's folder as read only; `project` must be absolute, default the sender's), then sends its arbiter `[task from workspace "<name>" (<id>)]` plus the task, from `workspace:<sender id>`. The sender keeps running. Refused with a tool error when the arbiter's current message came from another workspace (`fromOutside`, which a wake also sets), so only the user can grow a chain of workspaces; after `MAX_CREATES` (3) creations since the user last wrote (`sendToAgent` with `from` `'user'` resets the count and the flag); for an empty name or task, a task over `MAIL_CAP`, a relative `project`, or a name that an existing workspace already has (case-insensitive).
 
 ### Agent memory
 
@@ -780,7 +778,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - `panelCounts()` makes done, skipped, queued (the list items not added yet plus the `@add` items waiting in the queue; 0 once the pipeline ended; with a numeric goal both together at most the goal minus done and in progress), queuedNext (the first three ids of that same list, in start order: the hand-added queue first, then the unstarted list items; `[]` once the pipeline ended) and total (the list items plus the `@add` items; a counter or agent source has a total only while an `@add` item waits), the one place for the header and the finished-group label.
 - The panel shows no spend, the budget stays in `pipeline_status` and the chat notices.
 - An item is `{id, title, ticket?, state, step, attempt?, max?, link?, agent?, reason?, cut?, run?}`.
-- `ticket` is the id to show (set when the item has an http(s) link, or its title contains the id as a whole word: the id stays in `title`, which shows raw; and first, when the spec sets `ticketFrom`, a title that leads with that literal prefix carries as its ticket the text before the first `:`, and the whole title shows as the item text).
+- `ticket` is the id to show (an explicit `ticket` field on the item wins over every derived rule; else it is set when the item has an http(s) link, or its title contains the id as a whole word: the id stays in `title`, which shows raw; and first, when the spec sets `ticketFrom`, a title that leads with that literal prefix carries as its ticket the text before the first `:`, and the whole title shows as the item text).
 - `attempt` and `max` are set only from the second attempt.
 - `step` is plain words (`Waiting on <runner source>` at a watch step).
 - `checks?` is `{name, source, ref}[]` (the checks active at the item's step; `ref` is the rendered id).

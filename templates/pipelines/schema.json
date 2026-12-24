@@ -101,6 +101,14 @@
                     "maxLength": 4000,
                     "description": "Optional free text the step prompts get as {{item.payload}}.",
                     "x-allowed": "free text, at most 4000 characters"
+                  },
+                  "ticket": {
+                    "title": "item ticket",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Optional explicit ticket id for the panel Ticket column; without it the column falls back to the ticketFrom and id/link rules.",
+                    "x-allowed": "text, trimmed, 1 to 200 characters"
                   }
                 }
               }

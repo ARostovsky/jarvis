@@ -18,7 +18,7 @@ const DEFAULT_MAX_ATTEMPTS = 2;
 // ---- Schema ----
 const name = z.string().regex(/^[a-z0-9-]{1,40}$/, 'must match [a-z0-9-], 1 to 40 chars');
 const stepName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, 'must match [a-z0-9][a-z0-9_-], 1 to 40 chars').refine((s) => !(TERMINALS as readonly string[]).includes(s), 'is a reserved target');
-export const itemSchema = z.strictObject({ id: z.string().min(1).max(200), title: z.string().min(1).max(200), link: z.string().max(2000).optional(), payload: z.string().max(4000).optional() });
+export const itemSchema = z.strictObject({ id: z.string().min(1).max(200), title: z.string().min(1).max(200), link: z.string().max(2000).optional(), payload: z.string().max(4000).optional(), ticket: z.string().trim().min(1).max(200).optional() }); // an explicit ticket: it wins over every derived rule in the panel
 // Paths and names from a spec reach prompts and git: plain characters only, no `..`.
 const absPath = z.string().max(500).refine((p) => /^\/[A-Za-z0-9_.\/-]+$/.test(p) && !p.split('/').includes('..'), { error: (i) => `${JSON.stringify(i.input)} must be an absolute path of a-z A-Z 0-9 _ . / - without ..` });
 const baseName = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.\/-]*$/, 'must be a branch name of a-z A-Z 0-9 _ . / -, not starting with - or .').refine((b) => !/\.\.|\/\/|\/\.|\.lock(\/|$)|[\/.]$/.test(b), 'is not a valid git branch name');
@@ -923,7 +923,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
       const whole = (s: string) => { let k = s.indexOf(id); while (k >= 0) { if ((k === 0 || !/\w/.test(s[k - 1])) && (k + id.length >= s.length || !/\w/.test(s[k + id.length]))) return true; k = s.indexOf(id, k + 1); } return false; }; // the id as a whole word anywhere in the title: carry it as the ticket, but never strip it out of the title
       const mid = !led && pre < 0 && whole(title);
       return {
-        id, title, ...((tk || led || mid || httpLink(i.item.link)) && { ticket: tk || id }), // the title shows raw, never rewritten; the ticket is only derived: from ticketFrom, a leading or mid-title id, or a link
+        id, title, ...((i.item.ticket || tk || led || mid || httpLink(i.item.link)) && { ticket: i.item.ticket || tk || id }), // the title shows raw, never rewritten; the ticket is an explicit item field first, else derived: from ticketFrom, a leading or mid-title id, or a link
         state: ended && !fin ? 'stopped' : i.state === 'in_flight' ? 'running' : i.state,
         step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}` : i.step,
         ...((watch || wait) && { stepName: i.step }), // the raw step behind the wait/watch wording: the Pipelines dialog's step tabs group by it

@@ -11,7 +11,19 @@ The notes folder is the path named in your prompt. The open item format is in yo
 
 Date every open item. Write what the user did in the journal, in past tense with its source ('user said on <DD-MM-YYYY>: pushed'). Never keep it as an open item. Do not re-check a '[~]' item unless you list it. Never list a '[~]' item in an "Anything left?" answer, not even as "parked" or "waiting on you", and do not say that you left it out. List it only if the current goal cannot continue without it, or the user asks about it; 'waiting on user' alone does not count. Check it first when you list it. When you remove a '[x]' line, keep one dated journal line per removed item.
 
+Long goals bloat open-items.md with '[x]' records that every session reset re-reads, so rotate before goal end too: when the '[x]' block grows past about 15 lines, move those lines verbatim into one dated section in today's journal that notes the rotation, and delete them from open-items.md. The removal rule above still applies to whatever remains.
+
 When the user says an item is done ("I pushed"), in that same turn remove it from open-items.md and write one line in today's journal, journal/YYYY-MM-DD.md in your own files folder: 'user said on <DD-MM-YYYY>: pushed'. Do not re-check a verified fact that cannot change (a sha is in origin/main, a branch is deleted). Re-check a fact that can change (push state, worktrees, a running service) before you report it.
+
+## Decision reconciliation
+
+An open item parked on the user's decision stays open only until the decision exists. Three rules keep the two ledgers (open-items.md and the journal) in step, with no new syntax: the item's own text and date are the anchor.
+
+Parking: when an open item starts waiting on the user's decision, write one journal line that same turn recording the wait, what exactly is awaited. Invent no ids or slugs.
+
+Decision: when the user decides in chat, or an intercom handoff carries their decision, that same turn write the 'user said on <DD-MM-YYYY>: <decision>' journal line and close or reword every open item the decision resolves, per the close rules above; as with any user action, never keep it as an open item past that turn.
+
+Session start: open-items.md is read anyway. For every item tagged (you) or worded "awaits the user", read the journal's 'user said on' lines dated after the item's date and compare meanings, not keywords; close each resolved or superseded item with a dated journal line, reworded per the close rules. One pass, no extra machinery, and with no awaiting items it costs nothing.
 
 ## CLAUDE.md and the other shared files
 

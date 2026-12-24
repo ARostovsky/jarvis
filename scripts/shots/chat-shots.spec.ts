@@ -157,9 +157,9 @@ test('chat-log-board-intercom.png: a board note and mail from another workspace 
   await open(page, a.name);
   await callTool(page, a.ws, 'board_post', { to: ['arbiter'], text: 'decision: the chat area shots live in scripts/shots' });
   await expect(page.locator('#log .note').filter({ hasText: /✎ board #\d+ → jarvis: decision/ })).toBeVisible();
-  await callTool(page, b.ws, 'tell_workspace', { to: [a.name], text: 'the intercom message from the second workspace', urgent: true });
+  await callTool(page, b.ws, 'tell_workspace', { to: [a.name], text: 'the intercom message from the second workspace' });
   await expect(page.locator('#log .note').filter({ hasText: `✉ from ${b.name}: the intercom message` })).toBeVisible();
-  await expect.poll(() => events(a.ws).filter((e) => e.type === 'status' && e.agentId === 'arbiter').at(-1)?.status).toBe('idle'); // the urgent wake settles
+  await expect.poll(() => events(a.ws).filter((e) => e.type === 'status' && e.agentId === 'arbiter').at(-1)?.status).toBe('idle'); // the wake settles
   await shoot(page, 'chat-log-board-intercom');
 });
 
