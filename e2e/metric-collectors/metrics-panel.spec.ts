@@ -82,6 +82,43 @@ test('Graphs is a pressed toggle, folds away with the section; the Panel metrics
   await expect(blk.locator('.pn-h')).not.toContainText('hidden'); // expanded either: no "N hidden" line
 });
 
+// The graphs toggle is a tier change, not a vanish: off, the tiles drop the sparkline and narrow to
+// their head row; on, the plots draw again on the fixed 91px tier. The tier of 0888a4de priced the
+// no-spark tiles too, so the press only hid the plots and left tall empty tiles (the reported live bug).
+test('the GRAPHS toggle narrows the tiles to their head row and back, the plots visible on the fixed tier', async ({ page }) => {
+  const src = fakeMetricCollector();
+  src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'two', label: 'Two', value: 2 }]);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const { ws } = await metricsWorkspace(page, src);
+  const blk = metricsBlock(page), card = metricCard(page, src.name);
+  await expect(card.locator('.mt', { hasText: 'Up' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 }); // two polls in: the history exists, the plot is final
+  await panelW(page, 1000);
+  await expect.poll(async () => (await blk.boundingBox())!.width).toBeGreaterThan(900); // the wide tile grid
+  const graphs = blk.getByRole('button', { name: 'Graphs' });
+  // the whole tier in one read: the panel re-renders on every poll round, and two separate reads can straddle a rebuild
+  const tier = () => card.locator('.mt').evaluateAll((els) => ({
+    hs: els.map((e) => Math.round(e.getBoundingClientRect().height)),
+    sp: els.map((e) => { const s = e.querySelector('.sp')!; return [getComputedStyle(s).display, Math.round(s.getBoundingClientRect().height)] as [string, number]; }),
+  }));
+  const on = await tier();
+  expect(on.hs).toHaveLength(2);
+  expect(on.hs.every((h) => Math.abs(h - 91) <= 1)).toBe(true); // the fixed tier, both tiles
+  for (const [d, h] of on.sp) { expect(d).not.toBe('none'); expect(h).toBeGreaterThanOrEqual(30); } // the plot draws in its slot
+  await graphs.click();
+  await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect.poll(async () => {
+    const t = await tier();
+    return t.hs.length === 2 && t.hs.every((h) => h < 60) && t.sp.every(([d]) => d === 'none');
+  }, { message: 'the tiles narrowed to their head row, the sparkline gone' }).toBe(true);
+  await expect.poll(() => metricsUiOf(ws).graphs).toBe(false);
+  await graphs.click();
+  await expect.poll(async () => {
+    const t = await tier();
+    return t.hs.every((h) => Math.abs(h - 91) <= 1) && t.sp.every(([, h]) => h >= 30);
+  }, { message: 'the fixed tier back, the plots drawing again' }).toBe(true);
+  await expect.poll(() => metricsUiOf(ws).graphs).toBe(true);
+});
+
 test('the head gear opens the settings popover: Group headers and Show graphs with their hints, one box per source; the View menu keeps only the panel checkboxes', async ({ page }) => {
   const a = fakeMetricCollector(), b = fakeMetricCollector();
   a.set([{ id: 'l', label: 'Load one', group: 'Load', value: 1 }, { id: 'x', label: 'Free one', value: 2 }]);
@@ -253,11 +290,14 @@ test('a hovered sparkline shows a tooltip with the value and the time, and a gui
   expect(tops).toEqual(tops.map(() => '12px'));
 });
 
-test('a text tile takes one grid column like the others, wraps and clamps in it, and opens its full text in a popover', async ({ page }) => {
+test('a text tile takes one grid column like the others, wraps and clamps in two lines on the fixed tile tier, and opens its full text in a popover', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([
     { id: 'reason', label: 'Reason', text: true, value: `the queue is growing faster than the workers drain it, which has happened every afternoon this week and needs a bigger pool before the evening peak, and the percentile latencies have started to creep up as well` },
+    { id: 's', label: 'Short text', text: true, value: 'all good here' },
     { id: 'n', label: 'Plain number', value: 3 },
+    { id: 'ch', label: 'State', value: 'running' },
+    { id: 'nd', label: 'No data', value: null },
   ]);
   await page.setViewportSize({ width: 1400, height: 900 });
   await metricsWorkspace(page, src);
@@ -266,15 +306,34 @@ test('a text tile takes one grid column like the others, wraps and clamps in it,
   await expect.poll(async () => (await metricsBlock(page).boundingBox())!.width).toBeGreaterThan(900);
   const txt = card.locator('.mt', { hasText: 'the queue is growing' }).locator('.txt');
   await expect(txt).toBeVisible();
-  // both tiles in one polled read: the panel re-renders on every poll round, and two separate reads can straddle a rebuild
+  // every tile in one polled read: the panel re-renders on every poll round, and two separate reads can straddle a rebuild
   await expect.poll(async () => {
     const ws = await card.locator('.mt').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
-    return ws.length === 2 && ws[0] > 0 && ws[0] === ws[1];
+    return ws.length === 5 && ws[0] > 0 && ws.every((w) => w === ws[0]);
   }, { message: 'one column, like every tile' }).toBe(true);
   await expect.poll(() => txt.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true); // clamped
+  await expect(card.locator('.mt', { hasText: 'Plain number' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 }); // two polls in: the history exists, the plot is final
+  // the fixed tile tier: every variant (long text, short text, number, chip, no data) lands on one height, none grows with its content
+  const tier = await card.locator('.mt').evaluateAll((els) => {
+    const hs = els.map((e) => e.getBoundingClientRect().height);
+    return { hs, sp: els.filter((e) => e.querySelector('.sp svg')).map((e) => { const t = e.getBoundingClientRect(), s = e.querySelector('.sp')!.getBoundingClientRect(); return [s.height, s.bottom <= t.bottom + 0.5]; }) };
+  });
+  expect(tier.hs.length).toBe(5);
+  expect(Math.max(...tier.hs) - Math.min(...tier.hs)).toBeLessThanOrEqual(1); // one tier whatever the text length
+  for (const [h, inTile] of tier.sp) { expect(h).toBeGreaterThanOrEqual(30); expect(inTile).toBe(true); } // the sparkline keeps its slot inside the fixed tier
+  // a text that would take more lines clamps to exactly two lines with an ellipsis, the full text in the title
+  await expect(txt).toHaveCSS('-webkit-line-clamp', '2');
+  const lines = await txt.evaluate((e) => e.clientHeight / parseFloat(getComputedStyle(e).lineHeight));
+  expect(lines).toBeCloseTo(2, 1); // exactly two rendered lines
+  await expect(card.locator('.mt', { hasText: 'the queue is growing' })).toHaveAttribute('title', /^Reason: the queue is growing[\s\S]*creep up as well$/); // the title holds the full text
   const more = card.getByRole('button', { name: 'More' });
   await expect(more).toBeVisible();
-  await expect(card.locator('.mt', { hasText: 'the queue is growing' })).toHaveAttribute('title', new RegExp('^Reason: the queue is growing')); // the title holds the full text
+  // the More button keeps its whole frame: the #panels button rule drops border-left, the tile rule sets it back
+  const frame = await more.evaluate((e) => { const s = getComputedStyle(e); return { w: [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth].map(parseFloat), c: [s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor] }; });
+  expect(frame.w.length).toBe(4);
+  expect(frame.w.every((w) => w > 0)).toBe(true); // all four sides draw
+  expect(Math.max(...frame.w) - Math.min(...frame.w)).toBeLessThanOrEqual(1); // equally thick within 1px
+  expect(new Set(frame.c).size).toBe(1); // one frame colour
   const pop = page.locator('.ms-pop');
   // the whole open-close cycle, retried: the panel re-renders on every poll round (the collector polls every
   // second here), and a rebuild inside the open popover detaches the trigger, so the close guard skips the

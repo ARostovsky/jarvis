@@ -104,10 +104,15 @@ function fitZones() {
     zones.push({ p, want });
   }
   let deficit = total - cap;
-  for (let i = zones.length - 1; i >= 0 && deficit > 0; i--) {
-    const z = zones[i], cands = rowCands(kindOf(z.p), z.p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
-    const h = Math.max(min, snapPx(cands, z.want - deficit));
-    if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; }
+  // Two passes: the first never shrinks a zone below two rows; the second, only while the stack still does
+  // not fit (tall fixed-height tiles can price the metrics zone's two rows past the cap), drops the floor
+  // to one row rather than leaving the overshoot to flexbox, which shaves every zone mid-row.
+  for (let pass = 1; pass <= 2 && deficit > 0; pass++) {
+    for (let i = zones.length - 1; i >= 0 && deficit > 0; i--) {
+      const z = zones[i], cands = rowCands(kindOf(z.p), z.p.body), min = pass === 1 ? cands[1] ?? cands[0] ?? 24 : cands[0] ?? 24;
+      const h = Math.max(min, snapPx(cands, z.want - deficit));
+      if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; z.want = h; }
+    }
   }
 }
 // The window or the panel resized and rows rewrapped: every zone height is computed again.
