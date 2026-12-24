@@ -595,7 +595,7 @@ export function createPipelines(d: PipelineDeps) {
   // The "item" name for a new item the arbiter adds by hand to a running pipeline of any source; it waits in the queue when the pool is full.
   const ADD = '@add';
   async function advanceAdd(a: { pipeline: string; new_item?: Item; position?: number | 'front' | 'end' }): Promise<string> {
-    if (!a.new_item) throw new Error(`${ADD} needs new_item: {id, title, link?, payload?}`);
+    if (!a.new_item) throw new Error(`${ADD} needs new_item: {id, title, link?, payload?, ticket?}`);
     const st = get(a.pipeline), was = st.status, r = queueItem(st, a.new_item, now(), a.position);
     if (!r.ok) throw new Error(r.error);
     commit(r.events);
@@ -953,7 +953,7 @@ export function createPipelines(d: PipelineDeps) {
         if (st.status === 'done' || st.status === 'stopped') continue;
         if (st.intake === agentId) {
           const ended = agentStatus === 'error' || agentStatus === 'stopped' ? ` The agent ended with status ${agentStatus}: use verdict failed.` : '';
-          return `\n[pipeline ${st.pid}] source: the intake agent reported: route with pipeline_advance(${JSON.stringify(st.pid)},"${SOURCE}",verdict, new_item: {id, title, link?, payload?} or exhausted: true, agent: ${JSON.stringify(agentId)}). verified with new_item adds the item; verified with exhausted: true says no items are left; partial means nothing usable, fetch again; failed pauses the pipeline.${ended}`;
+          return `\n[pipeline ${st.pid}] source: the intake agent reported: route with pipeline_advance(${JSON.stringify(st.pid)},"${SOURCE}",verdict, new_item: {id, title, link?, payload?, ticket?} or exhausted: true, agent: ${JSON.stringify(agentId)}). verified with new_item adds the item; verified with exhausted: true says no items are left; partial means nothing usable, fetch again; failed pauses the pipeline.${ended}`;
         }
         const it = Object.values(st.items).find((i) => i.state === 'in_flight' && i.agent === agentId);
         if (!it) continue;

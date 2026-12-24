@@ -1,4 +1,5 @@
 // Intercom mail is persisted in the event log: unseen mail survives a restart, seen mail is not delivered again.
+// Every message wakes an idle target; a working one gets it at the end of its turn (deferred delivery in pump).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -13,37 +14,84 @@ const { addWorkspace, loadWorkspaces, workspaces, URGENT_WAKE_MAX, URGENT_WAKE_W
 const idle = async (...ws: ReturnType<typeof addWorkspace>[]) => { for (let i = 0; i < 200 && ws.some((w) => w.summary().running); i++) await new Promise((r) => setTimeout(r, 50)); };
 // A send returns before its turn starts (spawn and the session begin are async): wait for the turn to begin, so the next wake finds a busy then an idle arbiter.
 const started = async (w: ReturnType<typeof addWorkspace>) => { for (let i = 0; i < 40 && !w.summary().running; i++) await new Promise((r) => setTimeout(r, 50)); };
+const events = (w: ReturnType<typeof addWorkspace>) => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-test('a reply to an urgent message wakes the idle sender, and the result says so', async () => {
+test('a message wakes the idle target, and a reply wakes the idle sender', async () => {
   const a = addWorkspace('ra'), b = addWorkspace('rb');
-  const first = a.tellWorkspace([b.meta.id], 'question', true);
-  assert.deepEqual(first.woken, [b.meta.id]); // B's turn is urgent-woken
+  const first = a.tellWorkspace([b.meta.id], 'question');
+  assert.deepEqual(first.woken, [b.meta.id]); // B's turn is woken
   await idle(a, b);
-  const reply = b.tellWorkspace([a.meta.id], 'answer', true);
+  const reply = b.tellWorkspace([a.meta.id], 'answer');
   assert.deepEqual(reply.woken, [a.meta.id]);
   assert.deepEqual(reply.limited, []);
-  const fyi = b.tellWorkspace([a.meta.id], 'fyi', false);
-  assert.deepEqual([fyi.woken, fyi.quiet], [[], [a.meta.id]]);
   await idle(a, b);
 });
 
-test('urgent wakes of the same workspace beyond the limit are queued only', async () => {
+test('wakes of the same workspace beyond the limit are queued only', async () => {
   const a = addWorkspace('la'), b = addWorkspace('lb');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) {
-    assert.deepEqual(a.tellWorkspace([b.meta.id], `n`, true).woken, [b.meta.id]);
+    assert.deepEqual(a.tellWorkspace([b.meta.id], `n`).woken, [b.meta.id]);
     await started(b);
     await idle(a, b);
   }
-  const over = a.tellWorkspace([b.meta.id], 'too many', true);
+  const over = a.tellWorkspace([b.meta.id], 'too many');
   assert.deepEqual([over.woken, over.limited, over.ids], [[], [b.meta.id], [b.meta.id]]);
-  assert.equal(b.summary().intercom, 1); // queued, delivered with its next message
+  assert.equal(b.summary().intercom, 1); // queued, delivered with its next turn
   assert.equal(b.summary().running, 0);
+});
+
+// Mail to a working target queues and is delivered at the end of its turn: no user write needed, the badge clears by itself.
+test('mail to a working arbiter is delivered at the end of its turn, seen marked, badge cleared', async () => {
+  const a = addWorkspace('da'), b = addWorkspace('db');
+  b.tellArbiter('sleep 1500\nresult');
+  await started(b);
+  const r = a.tellWorkspace([b.meta.id], 'while busy');
+  assert.deepEqual([r.woken, r.notWoken], [[], [b.meta.id]]); // busy: queued, not woken
+  assert.equal(b.summary().intercom, 1);
+  await idle(b); // the busy turn ends, the deferred delivery starts and ends the mail turn
+  assert.equal(b.summary().intercom, 0);
+  const es = events(b);
+  assert.ok(es.some((e) => e.type === 'intercom_seen' && e.n === 1), 'intercom_seen missing');
+  assert.ok(es.some((e) => e.type === 'routed' && e.to === 'arbiter' && e.text === 'Message from another workspace, see above.'), 'deferred wake not routed');
+  assert.equal(es.filter((e) => e.type === 'intercom_seen').length, 1); // delivered once, not again with the next turn
+});
+
+test('two queued messages are delivered together at one turn end, count 0 after', async () => {
+  const a = addWorkspace('ta'), b = addWorkspace('tb'), c = addWorkspace('tc');
+  b.tellArbiter('sleep 1500\nresult');
+  await started(b);
+  a.tellWorkspace([b.meta.id], 'one');
+  c.tellWorkspace([b.meta.id], 'two');
+  assert.equal(b.summary().intercom, 2);
+  await idle(b);
+  assert.equal(b.summary().intercom, 0);
+  const seen = events(b).filter((e) => e.type === 'intercom_seen');
+  assert.deepEqual(seen.map((e) => e.n), [2]); // both in one delivery, one deferred wake
+  assert.equal(events(b).filter((e) => e.type === 'routed' && e.text === 'Message from another workspace, see above.').length, 1);
+});
+
+// The wake caps stay the loop guard; beyond them mail queues, and a working target's turn end still delivers it.
+test('mail beyond the wake cap to a working target queues and its turn end still delivers it', async () => {
+  t = 0;
+  const a = addWorkspace('ka'), b = addWorkspace('kb');
+  for (let i = 0; i < URGENT_WAKE_MAX; i++) { t = i * 1000; const r = a.tellWorkspace([b.meta.id], `n${i}`); await started(b); await idle(a, b); assert.deepEqual(r.woken, [b.meta.id]); }
+  t = URGENT_WAKE_WINDOW_MS - 1;
+  b.tellArbiter('sleep 1500\nresult'); // busy now, so the cap sends below queue, not limited
+  await started(b);
+  for (let i = 0; i < 3; i++) {
+    const r = a.tellWorkspace([b.meta.id], `over${i}`);
+    assert.deepEqual([r.woken, r.limited, r.notWoken], [[], [], [b.meta.id]]); // busy first: queued, none of the quota spent
+  }
+  assert.equal(b.summary().intercom, 3);
+  await idle(b);
+  assert.equal(b.summary().intercom, 0);
+  assert.ok(events(b).some((e) => e.type === 'intercom_seen' && e.n === 7), 'cap-overflow mail not delivered');
 });
 
 // Fake clock for the window; every test starts it at 0.
 let t = 0;
 wakeClock.now = () => t;
-const wake = async (from: ReturnType<typeof addWorkspace>, to: ReturnType<typeof addWorkspace>, text = 'n') => { const r = from.tellWorkspace([to.meta.id], text, true); await started(to); await idle(from, to); return r; };
+const wake = async (from: ReturnType<typeof addWorkspace>, to: ReturnType<typeof addWorkspace>, text = 'n') => { const r = from.tellWorkspace([to.meta.id], text); await started(to); await idle(from, to); return r; };
 
 test('window: entries older than the window drop out', async () => {
   t = 0;
@@ -59,10 +107,10 @@ test('window: entries older than the window drop out', async () => {
 test('a busy or stopped target gets the not-idle result, never counts and is never limited', async () => {
   t = 0;
   const a = addWorkspace('ba'), b = addWorkspace('bb');
-  b.tellArbiter('sleep 1500\nresult');
+  b.tellArbiter('sleep 2500\nresult');
   await started(b);
   for (let i = 0; i < URGENT_WAKE_MAX + 2; i++) {
-    const r = a.tellWorkspace([b.meta.id], `busy${i}`, true);
+    const r = a.tellWorkspace([b.meta.id], `busy${i}`);
     assert.deepEqual([r.woken, r.limited, r.notWoken], [[], [], [b.meta.id]]);
   }
   await idle(b);
@@ -81,7 +129,7 @@ test('a target list with several ids is limited per target', async () => {
   t = 0;
   const a = addWorkspace('ma'), b = addWorkspace('mb'), c = addWorkspace('mc');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) await wake(a, b);
-  const r = a.tellWorkspace([b.meta.id, c.meta.id], 'both', true);
+  const r = a.tellWorkspace([b.meta.id, c.meta.id], 'both');
   assert.deepEqual([r.woken, r.limited], [[c.meta.id], [b.meta.id]]);
   await idle(a, b, c);
 });
@@ -108,12 +156,12 @@ test('chain cap counts both directions of a pair, a user message to either arbit
   assert.deepEqual((await wake(a, c)).woken, [c.meta.id]);
 });
 
-test('create_workspace is refused after an urgent wake and after mail from another workspace', async () => {
+test('create_workspace is refused after a wake and after mail from another workspace', async () => {
   const a = addWorkspace('ua'), b = addWorkspace('ub'), c = addWorkspace('uc');
-  const texts = (w: typeof a) => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string);
+  const texts = (w: typeof a) => events(w).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string);
   const create = (name: string) => `tool mcp__jarvis__create_workspace ${JSON.stringify({ name, task: 'x' })}\nresult`;
-  // urgent wake: the woken turn runs the indented lines of the message
-  a.tellWorkspace([b.meta.id], `go\n${create('woken child').replace(/^/gm, '  ')}`, true);
+  // a wake: the woken turn runs the indented lines of the message
+  a.tellWorkspace([b.meta.id], `go\n${create('woken child').replace(/^/gm, '  ')}`);
   await started(b);
   await idle(a, b);
   assert.ok(texts(b).some((x) => /refused while working on a message from another workspace/.test(x)), texts(b).join('|'));
@@ -130,8 +178,7 @@ test('unseen mail survives a restart and seen mail is not delivered again', asyn
   const a = addWorkspace('a'), b = addWorkspace('b');
   b.receive(a.meta.id, 'a', 'first');
   assert.equal(b.summary().intercom, 1);
-  const bLog = join(tmp, 'data', 'jarvis', 'workspaces', b.meta.id, 'events.jsonl');
-  const texts = () => readFileSync(bLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'text').map((e) => e.text as string);
+  const texts = () => events(b).filter((e) => e.type === 'text').map((e) => e.text as string);
   const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(f()); };
 
   // restart 1: still unread, and delivered with the next message

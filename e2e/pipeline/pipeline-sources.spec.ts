@@ -70,7 +70,7 @@ test('an agent source: the intake agent adds 2 items, a repeated id is refused, 
   const first = intakeAgent(events(ws));
   // the intake agent's report reaches the arbiter with the exact call to make
   await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === first && e.text.includes('[pipeline tk] source:'))).toBe(true);
-  expect(events(ws).find((e) => e.type === 'routed' && e.from === first)?.text).toContain(`pipeline_advance("tk","@source",verdict, new_item: {id, title, link?, payload?} or exhausted: true, agent: "${first}")`);
+  expect(events(ws).find((e) => e.type === 'routed' && e.from === first)?.text).toContain(`pipeline_advance("tk","@source",verdict, new_item: {id, title, link?, payload?, ticket?} or exhausted: true, agent: "${first}")`);
   const source = (input: object, agent = intakeAgent(events(ws))) => call('pipeline_advance', { pipeline: 'tk', item: '@source', agent, ...input });
   expect(await source({ verdict: 'verified', new_item: { id: 'T-1', title: 'one' } })).toContain('item T-1 added');
   expect(named(events(ws), 'wa')).toHaveLength(1);

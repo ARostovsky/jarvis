@@ -69,6 +69,28 @@ test('a parent is told when its agent passes the context or cost limit', async (
   expect(routed().filter((t) => /context 250k/.test(t))).toHaveLength(1); // once per session
 });
 
+test('a spawn into the worktree of a running agent is refused with the owner named, and goes through once it stopped', async ({ page }) => {
+  const repo = tmp('repo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  g('init', '-q');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const id = await createWs(page, uniq('clash'), { project: repo });
+  // The uncommitted file keeps the owner's worktree through the stop's cleanup, so the same repo path still names a tree.
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'owner', task: 'write kept.txt mine\nsleep 30000\nsay owner done' })}`);
+  const spawned = (name: string) => events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
+  await expect.poll(() => spawned('owner')).toBeTruthy();
+  const owner = spawned('owner');
+  await expect.poll(() => events(id).some((e) => e.type === 'status' && e.agentId === owner.id && e.status === 'running')).toBe(true);
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'succ', task: 'say done', repo: owner.cwd })}`, 'result');
+  await expect.poll(() => events(id).filter((e) => e.type === 'text' && e.agentId === 'arbiter').some((e) => (e.text as string).includes(`worktree ${owner.cwd} is owned by running agent ${owner.id} (owner); stop it first`))).toBe(true);
+  expect(events(id).some((e) => e.type === 'spawned' && e.agent.name === 'succ')).toBe(false);
+  await say(page, id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: owner.id })}`);
+  await expect.poll(() => events(id).some((e) => e.type === 'status' && e.agentId === owner.id && e.status === 'stopped')).toBe(true);
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'succ', task: 'say done', repo: owner.cwd })}`);
+  await expect.poll(() => spawned('succ')).toBeTruthy();
+  expect(spawned('succ').cwd).not.toBe(owner.cwd); // a worktree of its own, made from what the owner left
+});
+
 test('an agent has no spawn tool and no sub-agent text unless the arbiter passes lead=true', async ({ page }) => {
   const repo = tmp('repo');
   const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();

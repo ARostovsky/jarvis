@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, parse, panelViews, PipelineSpecError, refill, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 
-// The `ticketFrom` spec field: an optional literal title prefix; a title that leads with it carries as its ticket the text before the first ":". Without the field the id and link rules decide the ticket exactly as before.
+// The `ticketFrom` spec field: an optional literal title prefix; a title that leads with it carries as its ticket the text before the first ":". Without the field the id and link rules decide the ticket exactly as before. An explicit `ticket` item field wins over every derived rule.
 
 const STEPS = `start: a
 steps:
@@ -54,4 +54,23 @@ goal: {done: all}\npool: 3`));
   assert.deepEqual([by(st, 'IDEA-1').ticket, by(st, 'IDEA-1').title], ['IDEA-1', 'IDEA-1 Spring 7: fix']); // the leading id is the ticket, the title shows raw
   assert.deepEqual([by(st, 'IDEA-5').ticket, by(st, 'IDEA-5').title], ['IDEA-5', 'Luna IDEA-5 trial']); // mid-title: the title stays whole
   assert.equal(by(st, 'p3').ticket, undefined); // without ticketFrom a colon-shaped title carries nothing
+});
+
+test('an explicit ticket field: parse takes it trimmed, a blank or a too long one is refused, absent stays undefined', () => {
+  const head = (items: string) => `source: {kind: list, items: [${items}]}\ngoal: {done: all}\npool: 1`;
+  const ticket = (items: string) => (parse(spec(head(items))).source as { items?: { ticket?: string }[] }).items![0]!.ticket;
+  assert.equal(ticket('{id: t1, title: Fix, ticket: "  JIRA-9  "}'), 'JIRA-9'); // trimmed
+  assert.equal(ticket('{id: t1, title: Fix}'), undefined); // absent: no field, no ticket
+  assert.match(errs(spec(head('{id: t1, title: Fix, ticket: "  "}'))), /ticket: Too small/); // trimmed to empty: refused
+  assert.match(errs(spec(head(`{id: t1, title: Fix, ticket: "${'x'.repeat(201)}"}`))), /ticket: Too big/);
+});
+
+test('an explicit ticket field wins over every derived rule: the title shows raw; without it the rules decide exactly as today', () => {
+  const st = drive(spec(`ticketFrom: "PROJ-"
+source: {kind: list, items: [{id: IDEA-1, title: "IDEA-1 Spring 7: fix", ticket: JIRA-1}, {id: IDEA-2, title: "Luna IDEA-2 trial", ticket: JIRA-2, link: "https://t.test/2"}, {id: p3, title: "PROJ-3: shaped like a ticket"}, {id: p4, title: "a plain title"}]}
+goal: {done: all}\npool: 4`));
+  assert.deepEqual([by(st, 'IDEA-1').ticket, by(st, 'IDEA-1').title], ['JIRA-1', 'IDEA-1 Spring 7: fix']); // the field beats the leading-id rule, the title is never rewritten
+  assert.deepEqual([by(st, 'IDEA-2').ticket, by(st, 'IDEA-2').link], ['JIRA-2', 'https://t.test/2']); // the field beats the mid-title id, the link still renders
+  assert.equal(by(st, 'p3').ticket, 'PROJ-3'); // no field: ticketFrom still decides
+  assert.equal(by(st, 'p4').ticket, undefined); // no field, no rule match: no ticket, today behavior
 });

@@ -872,3 +872,36 @@ steps:
   await expect(n).toHaveClass(/\bpend\b/);
   await expect.poll(async () => (await pdata()).pool).toBe(7);
 });
+
+test('an explicit ticket field: the Ticket column shows it first and the title stays raw; without it the derived rules decide as before', async ({ page }) => {
+  await showAllColumns(page);
+  const name = uniq('pipetixf'), ws = await createWs(page, name);
+  await open(page, name);
+  const call = caller(page, ws);
+  const spec = `pipeline: tixf
+version: 2
+source: {kind: list, items: [{id: k1, title: Fix the login form, ticket: JIRA-100}, {id: k2, title: Add export, link: "https://tracker.test/k2"}, {id: IDEA-3, title: "IDEA-3 Luna trial"}]}
+goal: {done: all}
+pool: 4
+start: a
+steps:
+  a:
+    agent: {name: coder, role: coder}
+    workdir: none
+    prompt: say working on {{item.id}}
+    on: {verified: done, partial: a, failed: escalate}
+`;
+  expect(await call('pipeline_start', { spec: specFile('tixf', spec) })).toContain('started tixf');
+  await expect(block(page, 'tixf')).toBeVisible();
+  const k1 = line(page, 'tixf', 'k1');
+  await expect(k1.locator('.ptk')).toHaveText('JIRA-100'); // the explicit field, not the id
+  await expect(k1.locator('.pt')).toHaveText('Fix the login form'); // the title renders raw, never rewritten
+  await expect(k1.locator('.pt')).not.toHaveClass(/ptl/); // beside a ticket the title dims
+  const k2 = line(page, 'tixf', 'k2');
+  await expect(k2.locator('.ptk')).toHaveText('k2'); // no field: the link rule carries the id, today behavior
+  await expect(line(page, 'tixf', 'IDEA-3').locator('.ptk')).toHaveText('IDEA-3'); // no field: the leading-id rule, today behavior
+  // a hand-added item carries its ticket too, and a blank one is refused
+  expect(await call('pipeline_advance', { pipeline: 'tixf', item: '@add', new_item: { id: 'x9', title: 'Hand added', ticket: 'JIRA-900' } })).toContain('ok: item x9 added');
+  await expect(line(page, 'tixf', 'x9').locator('.ptk')).toHaveText('JIRA-900');
+  expect(await call('pipeline_advance', { pipeline: 'tixf', item: '@add', new_item: { id: 'x10', title: 'Bad', ticket: '   ' } })).toContain('ticket'); // the tool refuses a blank ticket
+});

@@ -2710,3 +2710,15 @@ test('a list file obeys limits.maxItems of the config: the default 500, then a s
     await fails(() => setup().p.start({ spec: write(spec) }), /list file has 541 items, at most 540 \(limits\.maxItems of pipelines\.json\)/);
   } finally { setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), [])); }
 });
+
+test('a ticket field: a list-file item and a new_item keep it, a blank one is refused', async () => {
+  const dir = tmp(), list = join(dir, 'items.jsonl');
+  writeFileSync(list, '{"id":"f1","title":"First","ticket":"JIRA-1"}\n');
+  const spec = SPEC.replace(/source: .*\n/, `source: {kind: list, file: ${list}}\n`).replace('pool: 2', 'pool: 1');
+  const { p, log } = setup();
+  await p.start({ spec: write(spec) });
+  assert.equal((log.find((e) => e.type === 'pipeline_item_added') as { item: { ticket?: string } }).item.ticket, 'JIRA-1'); // the JSONL intake keeps the field
+  assert.match(await p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'x1', title: 'Extra', ticket: ' JIRA-2 ' } }), /ok: item x1 queued/);
+  assert.equal((log.find((e) => e.type === 'pipeline_item_queued') as { item: { ticket?: string } }).item.ticket, 'JIRA-2'); // the @add intake keeps it, trimmed
+  await fails(() => p.advance({ pipeline: 'demo', item: '@add', new_item: { id: 'x2', title: 'Two', ticket: '  ' } }), /item: ticket: Too small/); // trimmed to empty: refused
+});

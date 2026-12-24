@@ -186,14 +186,14 @@ const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v 
 // The arbiter is not alerted: its session is reset in place. Above soft at the first calm moment, above hard at its next result.
 // The bounds (src/agents/reset.ts, resetBounds): percents of the context window of the arbiter's model entry (defaults 50 and 75),
 // else of the window its session reported, else the fixed defaults; a percent of 0 switches that bound off.
-// Loop guards of tell_workspace, both only for urgent wakes of an idle target (a send that is queued only never counts). Window: one workspace
+// Loop guards of tell_workspace, both only for wakes of an idle target (a send that is queued only never counts). Window: one workspace
 // wakes the same target at most URGENT_WAKE_MAX times per URGENT_WAKE_WINDOW_MS; it bounds how fast a loop runs, not how long. Chain: one counter
-// per unordered pair of workspaces counts urgent wakes in both directions; at URGENT_PAIR_CHAIN_MAX further urgent sends between the two are queued
+// per unordered pair of workspaces counts wakes in both directions; at URGENT_PAIR_CHAIN_MAX further sends between the two are queued
 // only (read at the recipient's next turn) until the user writes to either arbiter.
 export const URGENT_WAKE_MAX = 4;
 export const URGENT_WAKE_WINDOW_MS = 5 * 60_000;
 export const URGENT_PAIR_CHAIN_MAX = 6;
-const pairChains = new Map<string, number>(); // "idA|idB" (sorted) -> urgent wakes since the user last wrote to either
+const pairChains = new Map<string, number>(); // "idA|idB" (sorted) -> wakes since the user last wrote to either
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 // Clock of the window; tests replace it. performance.now() is monotonic, so a wall-clock jump cannot open or close the window.
 export const wakeClock = { now: () => performance.now() };
@@ -276,8 +276,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const boardSeen = new Map<string, number>(); // agent id -> last note number delivered to it
   const boardRemoved = new Set<number>(); // note numbers taken off the board: their log lines must not reach any agent either, the board_removed events stay for audit
   // Intercom: messages from other workspaces' arbiters, delivered with this arbiter's next message.
-  type Mail = { n: number; fromId: string; fromName: string; text: string; urgent?: boolean };
-  const urgentFrom = new Set<string>(); // workspaces whose urgent mail was delivered here and not answered yet: a reply to them is always urgent
+  type Mail = { n: number; fromId: string; fromName: string; text: string };
   const mail: Mail[] = [];
   let mailSeen = 0; // last mail number delivered
   let fromOutside = false; // the arbiter's latest incoming message came from another workspace; until the user writes it may not create workspaces
@@ -742,7 +741,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }
           if (a.parentId && m.parent_tool_use_id === null && !ctxAlerted && used > alertAt && !pipelines.managed(a.id)) {
             ctxAlerted = true;
-            report(a, `[agent ${a.id} context ${Math.round(used / 1000)}k tokens, over ${Math.round(alertAt / 1000)}k]\nEvery call re-reads this context. When it reaches a stopping point, restart it with a short summary of its state and the remaining work.`);
+            report(a, `[agent ${a.id} context ${Math.round(used / 1000)}k tokens, over ${Math.round(alertAt / 1000)}k]\nThe agent is still running and may self-compact or finish on its own. Do not spawn a replacement into its worktree: send it an instruction to commit or park its work and stop, wait for its stop report, then restart it (a fresh session or a successor) with a short summary of its state and the remaining work.`);
           }
           for (const block of m.message.content) {
             if (block.type === 'text') {
@@ -813,7 +812,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }
           cancelGate(a.id); // a gate of an earlier result is stale now: no process and no out-of-order report may outlive it
           const text = m.subtype === 'success' ? m.result : `error: ${m.subtype}`;
-          const waitsForChildren = !!a.parentId && !interrupted && m.subtype === 'success' && children(a.id).some(working); // the arbiter is never held: urgent mail, /compact and the running count need its real status
+          const waitsForChildren = !!a.parentId && !interrupted && m.subtype === 'success' && children(a.id).some(working); // the arbiter is never held: intercom mail, /compact and the running count need its real status
           const compacted = compacting.delete(a.id);
           const verdict = m.subtype === 'success' ? parseVerdict(text) : 'none';
           const sends = !!a.parentId && !compacted && !interrupted && !waitsForChildren; // a report goes to the parent
@@ -824,7 +823,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           emit('result', { agentId: a.id, text, costUsd: a.costUsd, usage: tokenUsage(m.usage), verdict, failed: !interrupted && m.subtype !== 'success' });
           if (a.parentId && !budgetAlerted && a.costUsd > BUDGET_ALERT_USD && !pipelines.managed(a.id)) {
             budgetAlerted = true;
-            report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. Check whether the work still justifies the spend; consider restarting it with a summary.`);
+            report(a, `[agent ${a.id} cost $${a.costUsd.toFixed(2)}, over $${BUDGET_ALERT_USD}]\nSoft limit, nothing was stopped. The agent is still running: do not spawn a replacement into its worktree. When the spend no longer justifies the work, send it a stop instruction, wait for its stop report, then restart it with a summary if the work must go on.`);
           }
           if (ceilingNow() > 0) {
             const ceiling = ceilingNow(), total = summary().costUsd, soft = ceiling * 0.8;
@@ -941,6 +940,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
           } else if (step === 'stop' && current()) {
             const g = a.logist ? squadOf()?.logists?.find((x) => x.id === a.id) : undefined; // the marker, not the registry: a released entry must not hide a live logist
             await (g ? stopLogist(g) : stopAgent(a.id)); // a logist stops through its registry so its entry dies with the session
+          }
+          // Deferred intercom delivery: mail that arrived while the arbiter was working is delivered at the end of its
+          // turn, not only on the next user write, so the badge never waits for one. A reset in progress delivers it
+          // with its own next turn instead (the seed path), an interrupted or failed turn keeps it queued.
+          if (a.id === ARBITER && a.status === 'idle' && resetPhase === 'none' && current() && sessions.get(ARBITER) === s && !s.interrupting && mail.some((m) => m.n > mailSeen)) {
+            const text = 'Message from another workspace, see above.';
+            emit('routed', { from: 'system', to: ARBITER, text });
+            deliver(a, text);
           }
         }
       }
@@ -1126,10 +1133,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (msgs.length) {
       // shortcut: marked seen before the SDK has read the text, as the board is, so a crash in between loses it; ack after the turn starts if that bites.
       mailSeen = msgs.at(-1)!.n;
-      msgs.forEach((m) => m.urgent && urgentFrom.add(m.fromId));
       emit('intercom_seen', { n: mailSeen });
       // Continuation lines are indented so a message cannot fake a header, another "- from" line or user text.
-      text = `[messages from other workspaces]\n${msgs.map((m) => `- from ${m.fromName} (${m.fromId})${m.urgent ? ' [urgent: reply with tell_workspace urgent true]' : ''}: ${m.text}`.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, '\n  ')).join('\n')}\n\n${text}`;
+      text = `[messages from other workspaces]\n${msgs.map((m) => `- from ${m.fromName} (${m.fromId}): ${m.text}`.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, '\n  ')).join('\n')}\n\n${text}`;
     }
     const notes = unread(a);
     if (notes.length) {
@@ -1183,13 +1189,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
   }
 
   // Queued for the arbiter's next turn.
-  function receive(fromId: string, fromName: string, text: string, urgent = false) {
-    const m = { n: (mail.at(-1)?.n ?? 0) + 1, fromId, fromName, text, ...(urgent && { urgent }) };
+  function receive(fromId: string, fromName: string, text: string) {
+    const m = { n: (mail.at(-1)?.n ?? 0) + 1, fromId, fromName, text };
     mail.push(m);
     emit('intercom', m);
   }
 
-  // Urgent: an idle arbiter gets a turn now. One that is working gets the mail with its next turn; a stopped or failed one stays as the user left it.
+  // An idle arbiter gets a turn now (every message wakes). One that is working gets the mail at the end of its turn; a stopped or failed one stays as the user left it.
   // Recorded as sent by the other workspace, not the user.
   function wake(fromId: string) {
     const a = agent(ARBITER);
@@ -1267,6 +1273,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // Arbiter's agents default to the workspace project; sub-agents to their parent's checkout so they see its work.
     const base = repo ?? (parentId === ARBITER ? meta.project : parent.repo ?? parent.cwd);
     const at = base && resolve(base);
+    // Restart guard: the tree the spawn would work in, the repo it names or an item workdir, is already the cwd of a
+    // running agent: two owners of one tree pollute each other's edits (an arbiter that misread the context alert as
+    // the agent already dead spawned a successor into its worktree, twice in one day). Actual worktree paths are
+    // compared, never the repo string: a spawn that names the shared checkout gets a fresh worktree and stays allowed.
+    // The parent's own tree is exempt: a sub-agent starts from what the parent has now (in a git repo in a tree of its
+    // own, and in a plain dir inside the parent's, where the parent's other sub-agents live too). An owner that is not
+    // working() has stopped or is at a stopping point (the pipeline parks its step agents this way), so a stopped,
+    // idle or dead-session owner never blocks the spawn; `sessions` is deliberately not consulted, a parked agent's
+    // live session is the reuse path of the pipeline, not a second owner.
+    const paths = [workdir?.cwd, ...(at ? [at] : [])];
+    const busy = [...agents.values()].find((x) => working(x) && x.id !== parentId && x.cwd && x.cwd !== parent.cwd && paths.includes(x.cwd));
+    if (busy) throw new Error(`worktree ${busy.cwd} is owned by running agent ${busy.id} (${busy.name}); stop it first (send it a stop instruction and wait for its stop) or spawn into a fresh worktree`);
     // Another agent's worktree as repo: record that agent's repo, since archive or delete may remove the worktree first.
     const owner = [...agents.values()].find((x) => x.repo && x.cwd === at);
     // In the parent's repo or its worktree, start from what the parent has now, uncommitted work included, not from a HEAD.
@@ -1600,7 +1618,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // `to` takes workspace ids or names (case-insensitive), "same-project" or "all"; this workspace is never a target.
   // A workspace named "all" or "same-project" cannot be addressed by name; several with one name all receive it.
-  function tellWorkspace(to: string[], text: string, urgent?: boolean): { ids: string[]; woken: string[]; quiet: string[]; limited: string[]; errors: string[]; notWoken: string[] } {
+  function tellWorkspace(to: string[], text: string): { ids: string[]; woken: string[]; limited: string[]; errors: string[]; notWoken: string[] } {
     if (text.length > MAIL_CAP) throw new Error(`message is ${text.length} chars, limit is ${MAIL_CAP}: shorten it, split it into several messages, or put the details in a notes file and send its path`);
     const all = [...workspaces.values()];
     const hits = new Set<Workspace>();
@@ -1612,20 +1630,17 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (!found.length && t !== 'all' && t !== 'same-project') throw new Error(`unknown workspace "${t}". Known: ${all.map((w) => `${w.meta.id} (${w.meta.name})`).join(', ')}`);
       found.forEach((w) => w.meta.id !== meta.id && hits.add(w));
     }
-    // A reply to a workspace that sent urgent mail is urgent whatever the model passed.
-    const wakes: Workspace[] = [...hits].filter((w) => urgent || urgentFrom.has(w.meta.id));
-    hits.forEach((w) => (w.receive(meta.id, meta.name, text, wakes.includes(w)), urgentFrom.delete(w.meta.id)));
+    hits.forEach((w) => w.receive(meta.id, meta.name, text));
     const errors: string[] = [], notWoken: string[] = [], woken: string[] = [], limited: string[] = [];
     // After everyone is queued: a failing wake must not leave a half-sent call that gets retried.
-    for (const w of wakes) {
+    for (const w of hits) {
       if (!w.isIdle()) { notWoken.push(w.meta.id); continue; } // the true reason first: a busy or stopped target is not "limit reached"
       const now = wakeClock.now(), recent = (wakeLog.get(w.meta.id) ?? []).filter((t) => now - t < URGENT_WAKE_WINDOW_MS), pair = pairKey(meta.id, w.meta.id);
       wakeLog.set(w.meta.id, recent);
       if (recent.length >= URGENT_WAKE_MAX || (pairChains.get(pair) ?? 0) >= URGENT_PAIR_CHAIN_MAX) { limited.push(w.meta.id); continue; }
       try { if (w.wake(meta.id)) (woken.push(w.meta.id), recent.push(now), pairChains.set(pair, (pairChains.get(pair) ?? 0) + 1)); else notWoken.push(w.meta.id); } catch (e) { errors.push(`${w.meta.id}: ${(e as Error).message}`); }
     }
-    const quiet = [...hits].map((w) => w.meta.id).filter((id) => !wakes.some((w) => w.meta.id === id));
-    return { ids: [...hits].map((w) => w.meta.id), woken, quiet, limited, errors, notWoken };
+    return { ids: [...hits].map((w) => w.meta.id), woken, limited, errors, notWoken };
   }
 
   // A new workspace for a separate task: same project (unless given), notes folder (that of a given other project when known) and arbiter setup. This one is not touched.
@@ -1733,11 +1748,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
       resume: z.boolean().optional(),
     }, async (a) => ok(await pipelines.start(a))),
     tool('pipeline_list', 'List the specs in the pipelines folder of this workspace\'s data folder: name, description, steps, source, goal, whether each is valid (else its first error) and which pipelines of this workspace use it. Starts nothing.', {}, async () => ok(pipelines.list())),
-    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". A skipped item is rerun with resolve "retry" (the step it was skipped at) or "step:<name>", only when the user asks and only while the pipeline is working; with no free pool slot it waits before the queued items; a paused pipeline refuses it (resume first); at a serial step retry lands at the head of the line of that step. A done item is run again with resolve "retry" or "step:<name>" and rerun: true, only when the user asks and while the pipeline is working (refused when the goal is covered; it waits like a skipped rerun when the pool is full); the earlier refs of the item stay as its previous runs and a move with one of them is refused, as is a ref another item holds or held unless ref_reuse: true. resolve "done" with note (why) finishes an escalated or skipped item without a step agent, also while paused, when the user says its work is already done; its branch is collected as for any done item unless collect: false, and a failed collect refuses the call. It is refused when it would reach a numeric goal while other items are in progress (the pipeline would end and stop their agents): wait for them to finish, or resolve skip. resolve "skip" also removes an item that waits and never started, while the pipeline runs or is paused: an "@add" item still in the queue, a waiting rerun (the item stays as it was: skipped or done) or an item in line at a serial step with no agent yet (it is skipped; the next in line gets the agent). Unstarted items of a list source stay in the spec file: edit it, and the server applies the change on its own. An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room, also while the pipeline is paused (it starts on resume; refused for a duplicate id, the id of a list source item that has not started (it starts by itself), an invalid new_item, a bad position or a pipeline that has ended).', {
+    tool('pipeline_advance', 'Move one item after its step agent reported: give the verdict you read from the report. The server applies the spec, starts the next step agent and refills the pool. An escalated item is answered with resolve: "retry", "skip" or "step:<name>". A skipped item is rerun with resolve "retry" (the step it was skipped at) or "step:<name>", only when the user asks and only while the pipeline is working; with no free pool slot it waits before the queued items; a paused pipeline refuses it (resume first); at a serial step retry lands at the head of the line of that step. A done item is run again with resolve "retry" or "step:<name>" and rerun: true, only when the user asks and while the pipeline is working (refused when the goal is covered; it waits like a skipped rerun when the pool is full); the earlier refs of the item stay as its previous runs and a move with one of them is refused, as is a ref another item holds or held unless ref_reuse: true. resolve "done" with note (why) finishes an escalated or skipped item without a step agent, also while paused, when the user says its work is already done; its branch is collected as for any done item unless collect: false, and a failed collect refuses the call. It is refused when it would reach a numeric goal while other items are in progress (the pipeline would end and stop their agents): wait for them to finish, or resolve skip. resolve "skip" also removes an item that waits and never started, while the pipeline runs or is paused: an "@add" item still in the queue, a waiting rerun (the item stays as it was: skipped or done) or an item in line at a serial step with no agent yet (it is skipped; the next in line gets the agent). Unstarted items of a list source stay in the spec file: edit it, and the server applies the change on its own. An agent cut off by a restart is restarted with retry: true. The report of the intake agent of an agent source is routed with item "@source", verdict, and new_item or exhausted: true. A new item is added by hand with item "@add" and new_item and optional position ("front", "end" or an index): it starts at once, or waits in the queue until the pool has room, also while the pipeline is paused (it starts on resume; refused for a duplicate id, the id of a list source item that has not started (it starts by itself), an invalid new_item, a bad position or a pipeline that has ended). A new_item may carry an explicit ticket: the Ticket column of the pipeline panel shows it first and falls back to the title and link rules when it is absent.', {
       pipeline: z.string(),
       item: z.string(),
       verdict: z.enum(['verified', 'partial', 'failed']).optional(),
-      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional() }).optional().describe('item "@source": the item the intake agent found (its ITEM line and text); item "@add": the item to add'),
+      new_item: z.object({ id: z.string(), title: z.string(), link: z.string().optional(), payload: z.string().optional(), ticket: z.string().trim().min(1).max(200).optional() }).optional().describe('item "@source": the item the intake agent found (its ITEM line and text); item "@add": the item to add. ticket: an explicit ticket id for the panel Ticket column (optional; without it the column falls back to the title and link rules)'),
       position: z.union([z.number().int().min(0), z.enum(['front', 'end'])]).optional().describe('item "@add" only: place in the queue of waiting items; "front" or 0 = next in line, a number = that index, "end" (default) = last; past the end counts as end'),
       exhausted: z.boolean().optional().describe('item "@source" only: the intake agent found no more items'),
       report: z.string().optional().describe('absolute path of the report file, if the agent named one'),
@@ -1802,16 +1817,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
         }),
         tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run or wait for the user.', {}, async () =>
           ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting }; }))),
-        tool('tell_workspace', 'Send a message to the arbiter of other workspaces. It gets it with its next message; an idle one is woken unless urgent is false (the result says whether it was woken or only queued; urgent wakes are capped per workspace pair, then queued only). Only for things another workspace needs. Text over 12000 chars is rejected.', {
+        tool('tell_workspace', 'Send a message to the arbiter of other workspaces. An idle one is woken now; one that is working reads the message at the end of its current turn (the result says which). Wakes are capped per workspace pair, beyond the cap it is queued for the target\'s next turn. Only for things another workspace needs. Text over 12000 chars is rejected.', {
           to: z.array(z.string()).describe('workspace ids or names, or ["same-project"] (other workspaces on your project), or ["all"]'),
           text: z.string(),
-          urgent: z.boolean().default(true).describe('wake an idle arbiter now (default true); false only queues it for its next message'),
-        }, async ({ to, text, urgent }) => {
-          const { ids, woken, quiet, limited, errors, notWoken } = tellWorkspace(to, text, urgent);
+        }, async ({ to, text }) => {
+          const { ids, woken, limited, errors, notWoken } = tellWorkspace(to, text);
           return ok([ids.length ? `sent to ${ids.join(', ')}` : 'no other workspace matched, nothing sent',
             woken.length && `recipient woken: ${woken.join(', ')}`,
-            quiet.length && `queued only, not woken (urgent was false): ${quiet.join(', ')}`,
-            limited.length && `queued only, not woken: urgent wake limit reached (at most ${URGENT_WAKE_MAX} wakes of the same workspace per ${URGENT_WAKE_WINDOW_MS / 60_000} min, and ${URGENT_PAIR_CHAIN_MAX} urgent wakes between the same two workspaces until the user writes to one of them; a guard against urgent ping-pong): ${limited.join(', ')}. It reads the message at its next turn`,
+            limited.length && `queued only, not woken: wake limit reached (at most ${URGENT_WAKE_MAX} wakes of the same workspace per ${URGENT_WAKE_WINDOW_MS / 60_000} min, and ${URGENT_PAIR_CHAIN_MAX} wakes between the same two workspaces until the user writes to one of them; a guard against ping-pong): ${limited.join(', ')}. It reads the message at its next turn`,
             notWoken.length && `queued only, not woken (not idle: busy, stopped or failed): ${notWoken.join(', ')}`,
             errors.length && `queued only, waking failed: ${errors.join('; ')}`].filter(Boolean).join('\n'));
         }),

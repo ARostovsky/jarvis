@@ -54,10 +54,9 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 **Messages between workspaces.**
 
 - Jarvis in one workspace can message Jarvis in another (`tell_workspace`), for example a heads-up about a shared branch.
-- Messages are urgent by default and wake an idle target. A reply to an urgent message is urgent too.
-- With `urgent: false` an idle target is not woken: its tab shows a count of unread messages, and they arrive with its next turn.
-- A wake happens only if the target is idle. A stopped one stays stopped; the reply says which targets were not woken.
-- To stop endless ping-pong: one Jarvis wakes the same one at most 4 times in 5 minutes, and two Jarvises wake each other at most 6 times in total until you write to one of them. Further urgent messages are only queued and read at the recipient's next turn.
+- Every message wakes an idle target. One that is working reads the message at the end of its current turn; a stopped one stays stopped, and the reply says which targets were not woken.
+- While a message waits (a working target), the target's tab shows a count of unread messages, and it clears when the message is delivered.
+- To stop endless ping-pong: one Jarvis wakes the same one at most 4 times in 5 minutes, and two Jarvises wake each other at most 6 times in total until you write to one of them. Further messages are only queued and read at the recipient's next turn.
 
 **New workspaces from chat.**
 

@@ -228,8 +228,12 @@ test('graph-tab-badges-warn.png and graph-tab-badges-full.png: every tab badge, 
   const senderName = uniq('shotsend');
   const sender = await createWs(page, senderName);
   made.push(sender);
-  // urgent false: the mail only queues, so the sleeping arbiter never wakes to consume the badge
-  await say(page, sender, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [name], text: 'The shared branch is mine', urgent: false })}`);
+  // every message wakes, so the window cap (4 wakes per 5 min, src/agents/agents.ts) must be full first: the shot mail is then queued only and no wake consumes the badge
+  for (let i = 0; i < 4; i++) {
+    await say(page, sender, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [name], text: `filler ${i}` })}`);
+    await arbiterIdle(ws);
+  }
+  await say(page, sender, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [name], text: 'The shared branch is mine' })}`);
   await mailStays(page, name);
   await settled(page);
   await shot(page, 'graph-tab-badges-warn', page.locator('#tabs'));
@@ -239,7 +243,7 @@ test('graph-tab-badges-warn.png and graph-tab-badges-full.png: every tab badge, 
   await arbiterIdle(ws);
   await expect(tab(page, name).locator('.tcost')).toHaveText('120%', { timeout: 10_000 });
   await expect(tab(page, name).locator('.tcost')).toHaveClass(/full/);
-  await say(page, sender, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [name], text: 'The shared branch is still mine', urgent: false })}`);
+  await say(page, sender, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [name], text: 'The shared branch is still mine' })}`);
   await mailStays(page, name);
   await settled(page);
   await shot(page, 'graph-tab-badges-full', page.locator('#tabs'));

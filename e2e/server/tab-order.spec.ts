@@ -1,4 +1,4 @@
-import { test, expect, createWs, open, tab, uniq, say } from '../helpers.ts';
+import { test, expect, createWs, open, tab, uniq, say, post } from '../helpers.ts';
 
 test('dragging a tab reorders it and the order survives a reload', async ({ page }) => {
   const [a, b] = [uniq('ordA'), uniq('ordB')];
@@ -59,7 +59,9 @@ test('a real mouse drag shows the drop bar on the hovered tab and reorders', asy
 
 test('a badge appearing on a tab mid-drag does not cancel the drag; the bar catches up on drop', async ({ page }) => {
   const [a, b, s] = [uniq('racA'), uniq('racB'), uniq('racS')];
-  const [, , sid] = [await createWs(page, a), await createWs(page, b), await createWs(page, s)];
+  const [ia, , sid] = [await createWs(page, a), await createWs(page, b), await createWs(page, s)];
+  // every message wakes now, so a stopped arbiter keeps the mail queued and the badge on the tab
+  expect((await post(page, '/api/stop', { ws: ia, id: 'arbiter' })).ok()).toBe(true);
   await open(page, a);
   await tab(page, b).scrollIntoViewIfNeeded(); // with many tabs the bar scrolls, and b sits beyond its right edge: a drag cannot start there
   const [src, dst] = [(await tab(page, b).boundingBox())!, (await tab(page, a).boundingBox())!];
@@ -69,7 +71,7 @@ test('a badge appearing on a tab mid-drag does not cancel the drag; the bar catc
   await page.mouse.move(dst.x + 4, dst.y + dst.height / 2, { steps: 10 });
   await expect(tab(page, a)).toHaveClass(/drop-before/);
   // an unread intercom message changes tab a's badge, so the next poll would rebuild the bar
-  expect((await say(page, sid, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [a], text: 'hi', urgent: false })}`)).ok()).toBe(true);
+  expect((await say(page, sid, `tool mcp__jarvis__tell_workspace ${JSON.stringify({ to: [a], text: 'hi' })}`)).ok()).toBe(true);
   await page.waitForTimeout(3500);
   await expect(tab(page, a)).toHaveClass(/drop-before/); // gone if the bar was rebuilt (the badge text would also break tab())
   await page.mouse.up();
