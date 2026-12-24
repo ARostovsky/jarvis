@@ -128,14 +128,14 @@ test('an untouched folder moves to a new template silently, keeping the user man
   assert.equal(status(i), 'changed');
 });
 
-test('the bundled template loads and its output parses: 4 always-on tiles, null GPU tiles without nvidia-smi, no warnings', async () => {
+test('the bundled template loads and its output parses: 5 always-on tiles, null GPU tiles without nvidia-smi, no warnings', async () => {
   const { manifest } = loadMetricCollector(TEMPLATE);
   assert.deepEqual([manifest.name, manifest.command], [SEED_NAME, ['python3', 'host_metrics.py']]);
   process.env.XDG_CACHE_HOME = join(realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-seed-run-'))), 'cache');
   const ran = await runMetricCollector(TEMPLATE, manifest);
   if (!ran.ok) assert.fail(ran.error);
   assert.deepEqual(ran.warnings, []); // every field is one the parser knows
-  assert.deepEqual(ran.metrics.filter((m) => m.always).map((m) => m.id), ['verdict', 'load1', 'ram_used_pct', 'disk_free_pct']);
+  assert.deepEqual(ran.metrics.filter((m) => m.always).map((m) => m.id), ['verdict', 'load1', 'ram_used_pct', 'disk_free_pct', 'swap_used_pct']);
   const by = Object.fromEntries(ran.metrics.map((m) => [m.id, m]));
   assert.ok(['ok', 'hold', 'bad'].includes(String(by.verdict.value)));
   assert.equal(by.verdict.state, { ok: 'ok', hold: 'warn', bad: 'bad' }[String(by.verdict.value)]);
@@ -144,5 +144,5 @@ test('the bundled template loads and its output parses: 4 always-on tiles, null 
   assert.ok(by.gpu_name.value === null || typeof by.gpu_name.value === 'string'); // nvidia-smi strictly optional: null, never an error state
   assert.ok(by.vram_used_pct.value === null || typeof by.vram_used_pct.value === 'number');
   // the thresholds are the manifest's own contract, so a user tune needs no code edit
-  assert.deepEqual(Object.keys(tplManifest.thresholds), ['load_pct', 'ram_used_pct', 'disk_free_pct', 'vram_used_pct']);
+  assert.deepEqual(Object.keys(tplManifest.thresholds), ['load_pct', 'ram_used_pct', 'disk_free_pct', 'swap_used_pct', 'swap_out', 'vram_used_pct']);
 });

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Host metrics: 1-min load, RAM, root disk and, when present, the GPU, with a verdict.
+"""Host metrics: 1-min load, RAM, root disk, swap and, when present, the GPU, with a verdict.
 
 Reads its thresholds from manifest.json next to this file, so a user tunes them
 without touching this pinned program. Python 3 standard library only, read-only
-apart from one small state file for the enter/exit hysteresis (kept in the cache
-folder, never in this folder).
+apart from one small state file for the enter/exit hysteresis and the swap-out
+delta baseline (kept in the cache folder, never in this folder).
 """
 import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 FOLDER = os.path.dirname(os.path.abspath(__file__))
@@ -124,6 +125,51 @@ def read_disk():
         return None, None
 
 
+def read_swap():
+    """(used_pct, used_gb, pswpout_total) or (None, None, None): /proc/meminfo and
+    /proc/vmstat when present; a machine without /proc means null values, never
+    an error state. pswpout is the cumulative pages swapped out since boot, the
+    raw counter behind vmstat's so column."""
+    used_pct = used_gb = pswpout = None
+    try:
+        info = {}
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                key, rest = line.split(":", 1)
+                info[key] = float(rest.split()[0]) * 1024
+        total, free = info.get("SwapTotal"), info.get("SwapFree")
+        if total and free is not None:
+            used_pct = round((total - free) / total * 100, 1)
+            used_gb = round((total - free) / 1e9, 1)
+    except Exception:
+        pass
+    try:
+        with open("/proc/vmstat", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("pswpout "):
+                    pswpout = float(line.split()[1])
+    except Exception:
+        pass
+    return used_pct, used_gb, pswpout
+
+
+def swap_out_mbs(pswpout, prev):
+    """MB/s swapped out since the previous poll, or None without two samples: the
+    rate needs the counter of the last run from the state file. The counter never
+    falls but a reboot resets it, so a negative delta reads as 0."""
+    prev_out, prev_at = prev.get("pswpout"), prev.get("pswp_at")
+    if pswpout is None or not isinstance(prev_out, (int, float)) or not isinstance(prev_at, (int, float)):
+        return None
+    dt = time.time() - prev_at
+    if dt <= 0:
+        return None
+    try:
+        page = os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError, AttributeError):
+        return None
+    return round(max(0.0, (pswpout - prev_out) * page) / dt / 1e6, 1)
+
+
 def read_gpu():
     """(name, vram_used_pct, util_pct) or (None, None, None): nvidia-smi is strictly
     optional, a missing card or tool is a null value, never an error state."""
@@ -152,15 +198,19 @@ def main():
     load_pct = round(load1 / cores * 100, 1) if load1 is not None else None
     ram_pct, ram_gb, ram_free = read_ram()
     disk_pct, disk_gb = read_disk()
+    swap_pct, swap_gb, pswpout = read_swap()
+    swap_out = swap_out_mbs(pswpout, prev)
     gpu, vram_pct, gpu_util = read_gpu()
 
     levels = {
         "load_pct": band(load_pct, th.get("load_pct"), prev.get("load_pct")),
         "ram_used_pct": band(ram_pct, th.get("ram_used_pct"), prev.get("ram_used_pct")),
         "disk_free_pct": band(disk_pct, th.get("disk_free_pct"), prev.get("disk_free_pct")),
+        "swap_used_pct": band(swap_pct, th.get("swap_used_pct"), prev.get("swap_used_pct")),
+        "swap_out": band(swap_out, th.get("swap_out"), prev.get("swap_out")),
         "vram_used_pct": band(vram_pct, th.get("vram_used_pct"), prev.get("vram_used_pct")),
     }
-    write_state(levels)
+    write_state({**levels, "pswpout": pswpout, "pswp_at": time.time()})
 
     state_of = ("ok", "warn", "bad")
     worst = max(levels.values())
@@ -168,7 +218,8 @@ def main():
     trips = []
     if worst:
         names = {"load_pct": f"load {load1} of {cores} cores", "ram_used_pct": f"RAM {ram_pct}%",
-                 "disk_free_pct": f"root disk {disk_pct}% free", "vram_used_pct": f"VRAM {vram_pct}%"}
+                 "disk_free_pct": f"root disk {disk_pct}% free", "swap_used_pct": f"swap {swap_pct}%",
+                 "swap_out": f"swap-out {swap_out} MB/s", "vram_used_pct": f"VRAM {vram_pct}%"}
         trips = [names[k] for k, v in levels.items() if v]
     reason = ", ".join(trips) if trips else "all good"
 
@@ -180,6 +231,7 @@ def main():
         {"id": "load1", "label": "Load 1 min", "value": load1, **state("load_pct"), "always": True},
         {"id": "ram_used_pct", "label": "RAM used", "unit": "%", "value": ram_pct, **state("ram_used_pct"), "always": True},
         {"id": "disk_free_pct", "label": "Disk free", "unit": "%", "value": disk_pct, **state("disk_free_pct"), "always": True},
+        {"id": "swap_used_pct", "label": "Swap used", "unit": "%", "value": swap_pct, **state("swap_used_pct"), "always": True},
         {"id": "reason", "label": "Reason", "value": reason, "text": True, "default": False},
         {"id": "core_load", "label": "Core load", "unit": "%", "value": load_pct, **state("load_pct"), "default": False},
         {"id": "cores", "label": "Cores", "value": cores, "default": False},
@@ -188,6 +240,8 @@ def main():
         {"id": "ram_used_gb", "label": "RAM used", "unit": "GB", "value": ram_gb, "default": False},
         {"id": "ram_free_gb", "label": "RAM free", "unit": "GB", "value": ram_free, "default": False},
         {"id": "disk_free_gb", "label": "Disk free", "unit": "GB", "value": disk_gb, "default": False},
+        {"id": "swap_used_gb", "label": "Swap used", "unit": "GB", "value": swap_gb, "default": False},
+        {"id": "swap_out", "label": "Swap out", "unit": "MB/s", "value": swap_out, **state("swap_out"), "default": False},
         {"id": "gpu_name", "label": "GPU", "value": gpu, "default": False},
         {"id": "vram_used_pct", "label": "VRAM used", "unit": "%", "value": vram_pct, **state("vram_used_pct"), "default": False},
         {"id": "gpu_util", "label": "GPU util", "unit": "%", "value": gpu_util, "default": False},

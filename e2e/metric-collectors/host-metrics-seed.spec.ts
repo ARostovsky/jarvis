@@ -1,4 +1,4 @@
-// The bundled host-metrics collector over real server starts: seeded and approved on a fresh data dir, four
+// The bundled host-metrics collector over real server starts: seeded and approved on a fresh data dir, five
 // always-on tiles, the Metrics panel on by default; a manifest edit keeps the approval, a script edit loses it;
 // a deleted folder stays deleted, a disabled collector stays disabled; an untouched folder upgrades silently,
 // a user-modified one is never touched. Each case starts its own server on MAIN_PORT + 2300 with a throwaway
@@ -51,7 +51,7 @@ const panelOf = async (wsId: string) => (await (await fetch(`${URL}/api/panels?w
 const ws = async () => (await (await send('/api/workspaces', { name: uniq('hm') }, 'POST')).json()).id as string;
 const seeds = (data: string) => JSON.parse(readFileSync(join(data, 'jarvis', 'metric-collector-seeds.json'), 'utf8'));
 
-test('a fresh data dir seeds host-metrics: approved, four always-on tiles, the Metrics panel on by default, null GPU tiles are no error', async () => {
+test('a fresh data dir seeds host-metrics: approved, five always-on tiles, the Metrics panel on by default, null GPU tiles are no error', async () => {
   const { data, folder } = await boot();
   const r = await row();
   expect(r, JSON.stringify(await list())).toBeTruthy();
@@ -63,7 +63,7 @@ test('a fresh data dir seeds host-metrics: approved, four always-on tiles, the M
   await expect.poll(() => live(w), { timeout: 20_000 }).toMatchObject({ state: 'ok' });
   const card = (await panelOf(w)).data.sources.find((s: any) => s.name === NAME);
   expect(card.state).toBe('ok');
-  expect(card.metrics.filter((m: any) => m.always).map((m: any) => m.id)).toEqual(['verdict', 'load1', 'ram_used_pct', 'disk_free_pct']);
+  expect(card.metrics.filter((m: any) => m.always).map((m: any) => m.id)).toEqual(['verdict', 'load1', 'ram_used_pct', 'disk_free_pct', 'swap_used_pct']);
   // nvidia-smi is optional: a missing card or tool is a null value, never a failed state
   const by = Object.fromEntries(card.metrics.map((m: any) => [m.id, m]));
   for (const id of ['gpu_name', 'vram_used_pct', 'gpu_util']) expect(by[id].value === null || typeof by[id].value === 'number' || typeof by[id].value === 'string').toBe(true);

@@ -737,7 +737,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - `hist` is `downsample()`: the newest 30 points raw, older ones averaged into 30 buckets.
 - The badge is `✕N` (failed) or `⚠` (stale); parser warnings go to `panel_status.detail`.
 - With the feature on and nothing shown, the panel is still published with an empty `sources` list (the no-collectors stub basis); `enabled: false` means no panel.
-- At server start `seedBundledCollectors()` seeds the bundled `host-metrics` collector (`templates/metric-collector/host-metrics`: load, RAM, root disk, an optional GPU, verdict and reason) into the sources folder and approves it.
+- At server start `seedBundledCollectors()` seeds the bundled `host-metrics` collector (`templates/metric-collector/host-metrics`: load, RAM, root disk, swap, an optional GPU, verdict and reason) into the sources folder and approves it.
 - The shipped hash sits in `$DATA/metric-collector-seeds.json`, so a folder the user deleted stays deleted.
 - An unreadable marker is quarantined as `.bad` and read as unknown, never as fresh; the approval record is written only when seeding or upgrading, never repaired at start.
 - A folder still at the shipped hash upgrades silently (the on-disk `manifest.json` is kept) and a folder the user changed is never touched.
@@ -766,7 +766,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - A failed collector has no card (it lives on the header chip, a button that opens the collector selected in the collectors dialog); a stale one keeps its card with the tooltip "Showing last values".
 - The section header counts failed, critical, stale and warning parts (the failed chip opens the collector; below a 520px `#panels` container they collapse into one "N issues" chip).
 - An "N hidden" link and the Panel metrics button open the Panel metrics tab, and Graphs, Settings and the gear leave a folded header.
-- Cards lay out as tiles from a 640px container (min tile 180px, the wide breakpoint every panel shares); every tile sits on one fixed height tier, a text tile clamps to two lines (the full text in the tile title and the More popover), and the More button rides the head's empty value slot with its full frame.
+- Cards lay out as tiles from a 640px container (min tile 180px, the wide breakpoint every panel shares); every tile sits on one fixed height tier, a text tile clamps to two lines (the full text in the tile title and the More popover), and the More button rides the head's empty value slot with its full frame. A graphs-off tile is the one exception: it narrows to its head row (a text tile keeps its clamped lines).
 - A drag reorders cards by their top-rule grip and tiles by drag or Alt+Arrow (`metrics-drag.js`); the drop lines paint 6px outside the boxes, in the list margins, and a point there resolves to the edge of the card it belongs to (`listMargins`), so the line's own spot takes the drop; a tile never crosses cards, and its mark clears over the gap instead of lingering as a dead strip.
 - A hovered sparkline shows the nearest point's value and time (`pointTime` falls back to the poll period when a sample carries no time) and a clamped text tile opens its full text in a popover.
 - `jarvis metric-collector-check <folder>` runs the loader and one poll without a server.

@@ -143,13 +143,13 @@ The **Code** tab and the review pane of a not-approved or changed collector shar
 - Under a 520px panel the counts collapse into one **N issues** chip whose tooltip lists the parts. The **N hidden** link and the **Panel metrics** button open the **Panel metrics** tab; a folded section keeps only the header row.
 - A failed collector has no card: its values are not trusted to be current, it lives on the header chip. A stale one keeps its card with its last values, the time coloured and the tooltip "Showing last values".
 - A metric above its threshold tints its whole row or tile (amber or red) and its tooltip names the level (Warning or Critical); a null value shows the words "no data".
-- The panel lays the cards out as tiles from 640px up (each tile at least 180px, every tile one fixed height whatever its content); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button in the tile head that shows the full text.
+- The panel lays the cards out as tiles from 640px up (each tile at least 180px, every tile one fixed height whatever its content; with **graphs** off the tiles narrow to their head row); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button in the tile head that shows the full text.
 
 The program runs with your rights, outside any sandbox. Approve only what you read.
 
 ## The bundled host-metrics collector
 
-Every install ships `templates/metric-collector/host-metrics` (python3 standard library only): the 1-min load, RAM, the root disk and, when `nvidia-smi` is present, the GPU, with a verdict tile (`ok`/`hold`/`bad`), a reason and hysteresis thresholds in `manifest.json`. Four tiles are always on (verdict, load, RAM used, disk free), the rest are `default: false`. A missing `nvidia-smi` or a machine without `/proc` means null values, never a failed poll.
+Every install ships `templates/metric-collector/host-metrics` (python3 standard library only): the 1-min load, RAM, the root disk, swap (used percent, and the swap-out rate over the previous poll from the `pswpout` counter) and, when `nvidia-smi` is present, the GPU, with a verdict tile (`ok`/`hold`/`bad`), a reason and hysteresis thresholds in `manifest.json`. Five tiles are always on (verdict, load, RAM used, disk free, swap used), the rest are `default: false`. A missing `nvidia-smi` or a machine without `/proc` means null values, never a failed poll.
 
 At server start (after the collector config is read) Jarvis seeds it into `paths.sourcesDir`:
 
