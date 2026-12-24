@@ -51,14 +51,53 @@ export function dragItem({ kind, box, grab = null, key, scope, group, label, sho
     ev.preventDefault(); ev.stopPropagation();
     box.classList.add(after(ev) ? 'mo-after' : 'mo-before');
   };
-  box.ondrop = (ev) => {
-    if (!near(pdrag) || pdrag.key === key) return;
-    ev.preventDefault(); ev.stopPropagation();
+  const land = (atEdge) => { // the drop math of this box, shared with the list-level margin drop below
     const ids = pdrag.group !== undefined && pdrag.group !== group // headers on, another group: the group hops, the dragged id lands at the boundary
-      ? regroup(full ? full() : shown(), pdrag.ids ?? shown(), shown(), pdrag.key, after(ev))
-      : put(reorder(shown(), full ? [] : saved(), pdrag.key, key, after(ev)));
+      ? regroup(full ? full() : shown(), pdrag.ids ?? shown(), shown(), pdrag.key, atEdge)
+      : put(reorder(shown(), full ? [] : saved(), pdrag.key, key, atEdge));
     setPdrag(null);
     if (ids) save(ids); else ctx.rerender();
   };
+  box.ondrop = (ev) => {
+    if (!near(pdrag) || pdrag.key === key) return;
+    ev.preventDefault(); ev.stopPropagation();
+    land(after(ev));
+  };
+  box._mo = { kind, key, land }; // the list-level margin drop resolves to a card and lands through it
   return handle;
+}
+
+// The margins of the metrics list: the 16px strips between cards and the padding around them, where
+// the drop lines paint 6px outside every card box (they mark the gap the item lands in). No dragover
+// of a card reaches there, so before this a strip stayed painted over a spot whose drop was refused:
+// a drag that parked the pointer on its own strip did nothing, the same drop one row lower worked.
+// Now the point resolves to the edge of the card it sits in: the strip's own spot accepts the drop,
+// exactly one zone marks a position, and a tile drag (which never crosses cards) clears its mark
+// over the gap instead of leaving a dead strip there.
+export function listMargins(list, ctx) {
+  const clear = () => list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after'));
+  const at = (y) => { // the card whose edge the point belongs to, and whether that edge is its bottom
+    let t = null, below = false;
+    for (const c of list.children) {
+      if (!c.classList.contains('ms')) continue;
+      const r = c.getBoundingClientRect();
+      if (y >= r.top) { t = c; below = y > r.bottom; }
+    }
+    return [t ?? (list.firstElementChild?.classList.contains('ms') ? list.firstElementChild : null), below];
+  };
+  list.ondragover = (ev) => {
+    if (ev.target !== list || !pdrag?.mo || pdrag.panelId !== ctx.panelId) return;
+    const [c, below] = at(ev.clientY);
+    if (!c || pdrag.kind !== 's') { clear(); return; } // a tile never lands between cards: no strip over the gap
+    clear();
+    if (c._mo.key !== pdrag.key) ev.preventDefault(); // the dragged card's own margin is no target, like its box
+    c.classList.add(below ? 'mo-after' : 'mo-before');
+  };
+  list.ondrop = (ev) => {
+    if (ev.target !== list || !pdrag?.mo || pdrag.panelId !== ctx.panelId || pdrag.kind !== 's') return;
+    const [c, below] = at(ev.clientY);
+    if (!c || c._mo.key === pdrag.key) return;
+    ev.preventDefault(); ev.stopPropagation();
+    c._mo.land(below);
+  };
 }

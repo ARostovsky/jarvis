@@ -7,7 +7,7 @@ import { formats } from '../formats.ts';
 import { type ScriptHandle, type ScriptRun } from './pipeline-script.ts';
 import { hashOf, versionWarn, listSpecs, MAX_SPEC_BYTES, readPlain, resolveSpec, type SpecInfo } from './pipeline-catalog.ts';
 import { integrationBranch, type Collected } from './pipeline-git.ts';
-import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, MAX_ITEMS, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
+import { addItem, advance, arbiterOf, unqueue, queueRerun, slotFree, sigOf, allowedMoves, checkId, everyS, capHit, apply, autoscaleStep, dispatchPlan, externalVerdict, intake, isSerial, itemKey, itemOf, itemSchema, itemSlug, maxPool, metricEntryName, queued, queueItem, queueOf, panelViews, parkLimit, pick, refClash, refill, renderStatus, reuseOf, seedLine, servedBy, stalled, unbooked, VERDICTS, maxItems, type Item, type ItemState, type MetricVerdict, type PipelineEvent, type PipelineState, type Spec, type Verdict } from './pipeline.ts';
 import { getPipelinesConfig } from './pipelines-config.ts';
 import { logLine } from '../server/perf.ts';
 import { globalEnabledOf } from './pipeline-settings.ts';
@@ -338,7 +338,7 @@ export function createPipelines(d: PipelineDeps) {
         if (!r.success) throw new Error(`${file} line ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`);
         return [r.data];
       });
-      if (items.length > MAX_ITEMS) throw new Error(`list file has ${items.length} items, at most ${MAX_ITEMS}`);
+      if (items.length > maxItems()) throw new Error(`list file has ${items.length} items, at most ${maxItems()} (limits.maxItems of pipelines.json)`);
       const dup = items.find((it, i) => items.findIndex((o) => o.id === it.id) !== i);
       if (dup) throw new Error(`${file}: duplicate id "${dup.id}"`);
       spec.source = { kind: 'list', items };

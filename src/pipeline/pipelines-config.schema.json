@@ -11,12 +11,13 @@
     "enabled": { "title": "pipelines on", "type": "boolean", "x-required-group": "must-have", "description": "Turns the whole pipeline feature on or off. Off: no pipeline tools for the arbiter, no pipeline panels.", "x-allowed": "true or false" },
     "limits": { "title": "limits", "type": "object", "additionalProperties": false, "required": ["maxPool"], "x-required-group": "must-have", "description": "Hard bounds for every pipeline.", "x-allowed": "an object with maxPool and optional bounds",
       "properties": {
-        "maxPool": { "title": "largest pool", "type": "integer", "minimum": 1, "maximum": 500, "x-required-group": "must-have", "description": "Upper bound for the pool of any pipeline spec, stepper value and autoscale value.", "x-allowed": "a whole number from 1 to 500" },
+        "maxPool": { "title": "largest pool", "type": "integer", "minimum": 1, "maximum": 100000, "x-required-group": "must-have", "description": "Upper bound for the pool of any pipeline spec, stepper value and autoscale value. The maximum is a typo guard: a pool above it is a mistake, not a workload.", "x-allowed": "a whole number from 1 to 100000" },
+        "maxItems": { "title": "largest item list", "type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "Upper bound for the items of a list source, inline or in its file. The maximum is a typo guard; the default 500 stays in sync with MAX_ITEMS in pipeline.ts.", "x-allowed": "a whole number from 1 to 100000" },
         "gitTimeoutMs": { "title": "git timeout", "type": "integer", "minimum": 1000, "maximum": 600000, "default": 120000, "description": "How long one git command on the project repo may take.", "x-allowed": "a number of milliseconds from 1000 to 600000" }
       } },
     "defaults": { "title": "defaults", "type": "object", "additionalProperties": false, "description": "Values used when a spec leaves a setting out.", "x-allowed": "an object with pool and scriptTimeoutS",
       "properties": {
-        "pool": { "title": "default pool", "type": "integer", "minimum": 1, "maximum": 500, "default": 1, "description": "Pool of a pipeline when its spec has no pool. The effective value (stepper, autoscale) stays the single source of truth for a running pipeline.", "x-allowed": "a whole number from 1 to limits.maxPool" },
+        "pool": { "title": "default pool", "type": "integer", "minimum": 1, "maximum": 100000, "default": 1, "description": "Pool of a pipeline when its spec has no pool, at most limits.maxPool. The effective value (stepper, autoscale) stays the single source of truth for a running pipeline.", "x-allowed": "a whole number from 1 to limits.maxPool" },
         "scriptTimeoutS": { "title": "script step timeout", "type": "integer", "minimum": 1, "maximum": 86400, "default": 600, "description": "Seconds a script step command may work when its step sets no timeout_s. After it the command is killed and its item fails.", "x-allowed": "a whole number of seconds from 1 to 86400" }
       } }
   }

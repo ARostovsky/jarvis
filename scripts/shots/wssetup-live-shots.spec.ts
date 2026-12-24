@@ -80,7 +80,7 @@ test('the Panel metrics tab of Workspace setup', async ({ page }) => {
   await expect(host.locator('.mt-crow').first()).toBeVisible({ timeout: 30_000 }); // the tab builds its panes from two fetches
   await expect(host.locator('.md-cap')).toHaveText('Collectors, in panel order');
   const first = await host.locator('.mt-crow .mt-cname').first().textContent(); // a collector of the live panel, in panel order
-  expect(sources.map((s) => s.name)).toContain(first);
+  expect(sources.map((s) => s.label ?? s.name), 'the row names the display label of its collector').toContain(first);
   await expect(host.locator('.mt-cols').filter({ hasText: 'Shown' }).first()).toBeVisible();
   await expect(host.locator('.mt-mbox input').first()).toBeVisible(); // a Shown checkbox; never touched
   await bk.shoot(page, 'wssetup-metrics', setup);

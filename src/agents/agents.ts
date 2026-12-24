@@ -28,7 +28,7 @@ import { timed, logLine, logSlow } from '../server/perf.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames, QUIET } from '../pipeline/pipeline-wiring.ts';
 import { poolToolArgs } from '../pipeline/pipeline-overrides.ts';
-import { maxPool } from '../pipeline/pipeline.ts';
+import { maxItems, maxPool } from '../pipeline/pipeline.ts';
 import { runScriptCommand } from '../pipeline/pipeline-script.ts';
 import { SPEC_NAME } from '../pipeline/pipeline-catalog.ts';
 import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-settings.ts';
@@ -1727,7 +1727,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Arbiter only. The server checks every move against the spec; the arbiter supplies the verdict and the values it read from a report.
   const pipelineTools = () => [
-    tool('pipeline_start', 'Start a pipeline from a spec: a name from pipeline_list (the file <data>/workspaces/<id>/pipelines/<name>.yaml of this workspace\'s data folder), or the absolute path of a .yaml file. The spec is copied at start: a later edit of the file is applied by the server on its own within seconds (logged as pipeline_reloaded; an invalid or refused change keeps the old snapshot, shown by pipeline_status). Resume a paused pipeline with {pid, resume: true}. The server starts the first items and their step agents. Returns one progress line.', {
+    tool('pipeline_start', `Start a pipeline from a spec: a name from pipeline_list (the file <data>/workspaces/<id>/pipelines/<name>.yaml of this workspace's data folder), or the absolute path of a .yaml file. The spec is copied at start: a later edit of the file is applied by the server on its own within seconds (logged as pipeline_reloaded; an invalid or refused change keeps the old snapshot, shown by pipeline_status). Resume a paused pipeline with {pid, resume: true}. A list source holds at most ${maxItems()} items, inline or in its file (limits.maxItems of pipelines.json, default 500; limits.maxPool bounds the pool). The server starts the first items and their step agents. Returns one progress line.`, {
       spec: z.string().optional().describe('spec name (a-z 0-9 -), or absolute path of a .yaml file'),
       pid: z.string().optional().describe('pipeline id, for resume'),
       resume: z.boolean().optional(),

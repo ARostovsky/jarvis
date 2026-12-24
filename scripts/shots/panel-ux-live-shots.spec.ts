@@ -245,9 +245,8 @@ test('a divider drag caps at the dock, sticks over a data refresh and holds the 
   expect(await log.evaluate((e) => e.scrollTop)).toBe(s0); // the chat did not move
   await bk.shoot(page, 'dock-growth-capped');
   // a data refresh redraws the zone, the dragged height sticks, the chat still does not move
-  const val = M.locator('.mt .vl').first();
-  const v0 = await val.textContent();
-  await expect.poll(() => val.textContent(), { timeout: 20_000 }).not.toBe(v0); // a real refresh re-rendered the zone
+  const v0s = await M.locator('.mt .vl').evaluateAll((els) => els.map((e) => e.textContent));
+  await expect.poll(() => M.locator('.mt .vl').evaluateAll((els) => els.map((e) => e.textContent)), { timeout: 20_000 }).not.toEqual(v0s); // a real refresh re-rendered some value of the zone (a static first card alone must not hold the poll)
   await expect.poll(() => M.locator('.pn-body').evaluate((e) => e.clientHeight)).toBe(set); // no snap-back
   expect(await log.evaluate((e) => e.scrollTop)).toBe(s0);
   await bk.shoot(page, 'dock-refresh-sticks');

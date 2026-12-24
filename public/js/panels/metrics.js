@@ -1,6 +1,6 @@
 import { arr, h } from '../util/dom.js';
 import { pnBtn } from './jobrows.js';
-import { dragItem } from './metrics-drag.js';
+import { dragItem, listMargins } from './metrics-drag.js';
 import { graphsOn, groupsOn, hiddenSrc, metricsUiSig, orderLoad, orderSave, overOf, setGraphs, setGroupsOn, setSrcHidden } from './metrics-ui.js';
 import { agoText, applyOrder, fmtNum, groupsOf, metricIds, pointTime, shownSources, spark, visibleOf, withOrder } from './metrics-model.js';
 import { fmtMoment } from '../util/time.js';
@@ -19,18 +19,29 @@ const wsOf = () => ({ id: WS, name: wsNames.get(WS) ?? WS });
 let gid = 0;
 // Line and area under it (the area fades out downwards); the end point is an HTML dot because the viewBox is stretched.
 function sparkBox(m) {
-  const box = h('span', 'sp'), d = spark(m.hist, m.range);
-  if (!d) { box.append(h('span', 'nodata', 'no history')); return box; }
+  const box = h('span', 'sp');
+  let d = spark(m.hist, m.range);
+  if (!d) { box.append(h('span', 'nodata', 'no history')); box._draw = () => false; return box; } // no history yet: the first points rebuild the row, once per metric
   const id = `msg${gid++}`, g = sv('linearGradient', { id, x1: 0, x2: 0, y1: 0, y2: 1 }), s = sv('svg', { viewBox: '0 0 100 26', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   g.append(sv('stop', { offset: '0', 'stop-color': 'currentColor', 'stop-opacity': '.32' }), sv('stop', { offset: '1', 'stop-color': 'currentColor', 'stop-opacity': '0' }));
   const defs = sv('defs');
   defs.append(g);
-  s.append(defs, sv('path', { d: d.area, fill: `url(#${id})` }), sv('path', { d: d.line, class: 'ln' }));
+  const area = sv('path', { d: d.area, fill: `url(#${id})` }), ln = sv('path', { d: d.line, class: 'ln' });
+  s.append(defs, area, ln);
   const dot = h('i', 'dot'); dot.style.top = `${d.y / 26 * 100}%`;
   box.append(s, dot);
   // The tooltip of the plot: the nearest point's value and time, plus a thin guide line at its x.
-  const pts = (Array.isArray(m.hist) ? m.hist : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  let pts = (Array.isArray(m.hist) ? m.hist : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
   let tip = null, guide = null;
+  box._draw = (mm) => { // the poll update: the plot redraws in place, the tip handler below reads the live d
+    const nd = spark(mm.hist, mm.range);
+    if (!nd) return false; // the history emptied: the row rebuilds
+    d = nd;
+    area.setAttribute('d', d.area); ln.setAttribute('d', d.line);
+    dot.style.top = `${d.y / 26 * 100}%`;
+    pts = (Array.isArray(mm.hist) ? mm.hist : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    return true;
+  };
   box.addEventListener('pointermove', (ev) => {
     const r = box.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 100;
     let bi = 0;
@@ -38,6 +49,7 @@ function sparkBox(m) {
     const p = pts[bi], at = pointTime(pts, bi, m.pollS);
     if (!tip) {
       tip = h('span', 'sp-tip'); guide = h('i', 'sp-guide'); box.append(guide); document.body.append(tip); // the tip is fixed on the body like .pn-tip: it must escape the panel body's scroll clip
+      tip._box = box; // the render sweep finds the tips of rebuilt plots by it
       // the fixed tip does not scroll with the plot: a wheel on the panel body drops it, the next pointer move opens it again at the right spot
       box.closest('.pn-body')?.addEventListener('scroll', () => { tip?.remove(); guide?.remove(); tip = guide = null; }, { passive: true });
     }
@@ -52,24 +64,58 @@ function sparkBox(m) {
 // The level word for the title and the screen reader: the colour is the only visible signal besides the tint.
 const LEVEL = { ok: 'ok', warn: 'Warning', bad: 'Critical' };
 // st: the card state; a card that is not fresh shows no level on its numbers.
+const stateWord = (m) => ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
+// The title and the screen-reader label of a row: the value, its level word, then the script's hint.
+function titleRow(r, m) {
+  const v = m.value, shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
+  const level = r.className.includes('lv-') ? LEVEL[stateWord(m)] : '';
+  if (level) { r.setAttribute('role', 'group'); r.setAttribute('aria-label', `${m.label ?? m.id}${shown ? `: ${shown}` : ''}, ${level}${typeof m.hint === 'string' && m.hint ? `, ${m.hint}` : ''}`); }
+  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${level ? `, ${level}` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
+}
 function row(m, st = 'ok') {
-  const r = h('div', 'mt'), v = m.value, state = ['ok', 'warn', 'bad'].includes(m.state) ? m.state : '';
+  const r = h('div', 'mt'), v = m.value, state = stateWord(m);
   r.append(h('span', 'lb', String(m.label ?? m.id)));
-  if (typeof v === 'string' && m.text) r.append(h('span', 'txt', v));
-  else if (typeof v === 'string') r.append(h('span', 'sp'), h('span', 'vl', h('span', state ? `chip ${state === 'bad' ? 'crit' : state}` : 'chip', v))); // the shared chip family: the collector's 'bad' is the chip family's crit, a stateless text value carries no state class
-  else if (typeof v === 'number' && Number.isFinite(v)) {
+  if (typeof v === 'string' && m.text) {
+    const txt = h('span', 'txt', v);
+    r.append(txt);
+    r._upd = (mm) => { // the poll update: the text, the title and a stale More button move in place
+      txt.textContent = String(mm.value);
+      titleRow(r, mm);
+      const more = r.querySelector(':scope > .more');
+      if (more && txt.scrollHeight <= txt.clientHeight + 1) more.remove(); // the text no longer clamps: the after pass would keep the old button forever
+      return true;
+    };
+  } else if (typeof v === 'string') {
+    const chip = h('span', state ? `chip ${state === 'bad' ? 'crit' : state}` : 'chip', v);
+    r.append(h('span', 'sp'), h('span', 'vl', chip)); // the shared chip family: the collector's 'bad' is the chip family's crit, a stateless text value carries no state class
+    r._upd = (mm) => {
+      const ns = stateWord(mm);
+      chip.className = ns ? `chip ${ns === 'bad' ? 'crit' : ns}` : 'chip';
+      chip.textContent = String(mm.value);
+      titleRow(r, mm);
+      return true;
+    };
+  } else if (typeof v === 'number' && Number.isFinite(v)) {
     if (state && st === 'ok') r.classList.add(`lv-${state}`);
-    r.append(sparkBox(m));
-    r.append(h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit))));
+    const sp = sparkBox(m), vl = h('span', `vl${state === 'warn' || state === 'bad' ? ` ${state}` : ''}`, fmtNum(v), m.unit && h('small', '', String(m.unit)));
+    r.append(sp, vl);
+    r._upd = (mm) => {
+      const ns = stateWord(mm);
+      r.classList.remove('lv-warn', 'lv-bad');
+      if (ns && st === 'ok') r.classList.add(`lv-${ns}`);
+      vl.className = `vl${ns === 'warn' || ns === 'bad' ? ` ${ns}` : ''}`;
+      vl.childNodes[0].textContent = fmtNum(mm.value); // the unit small stays
+      if (!sp._draw(mm)) return false; // the plot's data presence flipped: the row rebuilds
+      titleRow(r, mm);
+      return true;
+    };
   } else {
     const nd = h('span', 'vl nil', 'no data');
     nd.title = 'No value in the last poll';
     r.append(h('span', 'sp'), nd);
+    r._upd = (mm) => { titleRow(r, mm); return true; }; // a value that arrives is a type flip: the row rebuilds
   }
-  const shown = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? `${fmtNum(v)}${m.unit ? ` ${m.unit}` : ''}` : '';
-  const level = r.className.includes('lv-') ? LEVEL[state] : '';
-  if (level) { r.setAttribute('role', 'group'); r.setAttribute('aria-label', `${m.label ?? m.id}${shown ? `: ${shown}` : ''}, ${level}${typeof m.hint === 'string' && m.hint ? `, ${m.hint}` : ''}`); }
-  r.title = `${m.label ?? m.id}${shown ? `: ${shown}` : ''}${level ? `, ${level}` : ''}${typeof m.hint === 'string' && m.hint ? `\n${m.hint}` : ''}`; // the tile cuts a long label or value: the title has both, then the script's hint
+  titleRow(r, m);
   return r;
 }
 // The collectors the panel shows as cards: the ones this workspace hides are gone, and so is a failed one (its values are not trusted to be current).
@@ -79,8 +125,9 @@ function card(s, graphs, over, groups, ctx, names) {
   c.dataset.src = s.name;
   const ago = live && st !== 'ok' ? h('span', 'ago', `, ${agoText(s.at)}`) : null;
   if (ago) ago.dataset.at = String(s.at);
+  const tm = live ? h('span', 'tm', fmtMoment(s.at), ago) : null;
   // Variant B: the collector identity is an overlay tag on the block's top rule (display label + last-poll time), zero layout space. The raw name and the script stay in the tooltip.
-  const tag = h('span', 'ms-tag', s.label ?? s.name, live && h('span', 'tm', fmtMoment(s.at), ago));
+  const tag = h('span', 'ms-tag', s.label ?? s.name, tm);
   const tips = [];
   if (s.label && s.label !== s.name) tips.push([s.name, s.script].filter(Boolean).join(' · ')); // the label replaces the name: the raw name stays in the tooltip
   else if (s.script) tips.push(String(s.script)); // the script file is only a tooltip
@@ -90,9 +137,11 @@ function card(s, graphs, over, groups, ctx, names) {
   c.append(dragItem({ kind: 's', box: c, key: s.name, scope: undefined, group: undefined, full: undefined, cls: 'mo mo-s', label: s.label ?? s.name, shown: () => names, saved: () => orderLoad().s, save: (ids) => { orderSave(withOrder(orderLoad(), 's', '', ids)); ctx.rerender(); }, ctx }));
   const flat = vis.map((m) => m.id), saved = () => metricIds(orderLoad(), s.name);
   const full = () => [...flat, ...saved().filter((k) => !flat.includes(k))]; // headers on: the whole order; a cross-group drop hops the whole group to the target boundary, an Alt+Arrow nudge stays inside its group
+  const rows = c._rows = new Map(); // metric id -> row element: the poll update walks them in the drawn order
   const tile = (m) => {
     const r = row(m, st), g = groups ? m.group || '' : undefined;
     r.prepend(dragItem({ kind: 'm', box: r, grab: r, key: m.id, scope: s.name, group: g, label: String(m.label ?? m.id), shown: () => (groups ? vis.filter((x) => (x.group || '') === g).map((x) => x.id) : flat), saved, full: groups ? full : undefined, save: (ids) => { orderSave(withOrder(orderLoad(), 'm', s.name, ids)); ctx.rerender(); }, ctx }));
+    rows.set(m.id, r);
     return r;
   };
   if (groups) {
@@ -101,6 +150,17 @@ function card(s, graphs, over, groups, ctx, names) {
       for (const m of ms) c.append(tile(m));
     }
   } else for (const m of vis) c.append(tile(m)); // no headers: the metrics in the saved order, else the script's own
+  // The poll update: the tag time, the values, the states and the plots move in place. The shape (the
+  // metric set and order, the groups, the label, the state, the names the drag closures capture) is the
+  // render's signature: it rebuilds the card when it changes, this runs on every other poll.
+  c._upd = (s2, over2) => {
+    const vis2 = applyOrder(visibleOf(s2, over2), metricIds(orderLoad(), s2.name), (m) => m.id);
+    if (vis2.length !== rows.size || vis2.some((m) => !rows.has(m.id))) return false; // the shape sig missed something: rebuild
+    if (tm) tm.childNodes[0].textContent = fmtMoment(s2.at); // the tm children: the time text, then the ago span
+    if (ago) { ago.textContent = `, ${agoText(s2.at)}`; ago.dataset.at = String(s2.at); }
+    for (const m2 of vis2) if (!rows.get(m2.id)?._upd(m2)) return false;
+    return true;
+  };
   return c;
 }
 setInterval(() => { document.querySelectorAll('#panels .ms .ago[data-at]').forEach((e) => { e.textContent = `, ${agoText(Number(e.dataset.at))}`; }); }, 30000); // "14 min ago" moves without a new poll
@@ -241,11 +301,34 @@ export const metrics = {
     return out;
   },
   deps: () => metricsUiSig(), // the workspace config (overrides, hidden sources, order, groups, graphs) is part of the redraw signature
+  keepRows: true, // render reuses the cards across redraws (the jobs list pattern): a poll tick must not destroy a hovered row or an open sparkline tip
   render(el, data, status, act, ctx) {
-    document.querySelectorAll('.sp-tip').forEach((e) => e.remove()); // a redraw replaces the plots: a fixed tip of the old hover must not linger on the body (the .pn-tip pattern)
-    const graphs = graphsOn(), all = applyOrder(cardSources(data), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn(), list = h('div', `ms-list${graphs ? '' : ' no-spark'}`);
+    // a rebuilt plot's fixed tip must not linger on the body; a reused card keeps its hover and its open tip
+    for (const e of document.querySelectorAll('.sp-tip')) { const t = /** @type {HTMLElement & { _box?: Element }} */ (e); if (!t._box?.isConnected) t.remove(); }
+    const graphs = graphsOn(), all = applyOrder(cardSources(data), orderLoad().s, (x) => x.name), names = all.map((x) => x.name), over = overOf(), groups = groupsOn();
+    const list = el.querySelector(':scope > .ms-list') ?? h('div', 'ms-list');
+    list.className = `ms-list${graphs ? '' : ' no-spark'}`; // the graphs toggle is a class of the list: no row depends on it
     list.ondragleave = (ev) => { if (!list.contains(ev.relatedTarget)) list.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after')); }; // the pointer left the panel: no stale drop mark
-    for (const s of all) list.append(card(s, graphs, over, groups, ctx, names));
+    listMargins(list, ctx); // the margins between cards take the drop of the strip that paints in them (metrics-drag.js)
+    // The cards live across renders: a poll redraw reuses every collector whose shape did not change
+    // and moves its values, states and plots in place, so a block the pointer rests on keeps its
+    // element, its :hover and its open tip. The cache on the list holds the last card per collector
+    // with the shape it was drawn from - the metric set and order, the groups, the label, the state,
+    // the source names the drag closures capture - everything but the per-poll values, the plot
+    // histories and the poll time, which the card's own update path moves in place.
+    const cache = list._ms ?? (list._ms = new Map());
+    const shown = all.map((s) => {
+      const vis = applyOrder(visibleOf(s, over), metricIds(orderLoad(), s.name), (m) => m.id);
+      const sig = JSON.stringify([s.label ?? null, s.script ?? null, s.state, s.err ?? null, s.failAt ?? null, Number.isFinite(s.at), names, groups, vis.map((m) => [m.id, m.group || '', !!m.text, typeof m.value, m.unit ?? null, m.range ?? null, m.hint ?? null, m.label ?? null, m.pollS ?? null])]);
+      let c = cache.get(s.name);
+      if (!c || c.sig !== sig) cache.set(s.name, c = { node: card(s, graphs, over, groups, ctx, names), sig });
+      else if (!c.node._upd(s, over)) cache.set(s.name, c = { node: card(s, graphs, over, groups, ctx, names), sig }); // a plot's data presence flipped (the first history points): redraw the whole card
+      return c.node;
+    });
+    let at = list.firstChild; // place the cards in order, touching only what moved: a source drag moves nodes, it never rebuilds the section
+    for (const n of shown) { if (n === at) at = at.nextSibling; else list.insertBefore(n, at); }
+    while (at) { const n = at.nextSibling; at.remove(); at = n; } // the children this render does not show (the stub of the empty state, a hidden card)
+    for (const k of cache.keys()) if (!all.some((s) => s.name === k)) cache.delete(k); // a collector the workspace lost
     if (!sources(data).length) { // Q5: the stub of a collector-free workspace (the feature off means no panel at all)
       const b = h('button', 'btn sm quiet', 'Open collectors dialog');
       b.type = 'button';
@@ -254,7 +337,8 @@ export const metrics = {
       const total = typeof data?.total === 'number' ? data.total : 0;
       list.append(h('div', 'ms-empty', h('p', '', total ? 'No collector is enabled in this workspace.' : 'No collectors yet.'), b));
     }
-    el.append(list);
+    for (const c of [...el.children]) if (c !== list) c.remove(); // a keepRows kind clears everything but its own list
+    if (list.parentElement !== el) el.append(list);
   },
   after(p) { // a text tile cut by the two-line clamp gets a MORE button with the full text in a popover
     if (mpop.btn) { // the open settings popover follows the panel across a redraw (the cpop pattern): a folded section has no gear any more, and a workspace switch closes it, its toggles and source boxes belong to the workspace it opened on

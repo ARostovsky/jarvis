@@ -461,6 +461,48 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await expect.poll(order).toEqual({ s: [], m: {} });
 });
 
+// The card drop lines paint 6px outside the card boxes, in the list margins where no card's own
+// dragover reaches: those margins resolve to the edge of the card they belong to, so the strip's own
+// spot takes the drop (before this it stayed painted over a refused drop: the pointer on the line
+// did nothing, the same drop one row lower worked, a dead zone next to a live one). A tile cannot
+// cross cards, so over the gap its mark clears instead of lingering as a dead strip.
+test('a drop parked on the card strip\'s own spot in the margin lands there; a tile leaves no strip over the gap', async ({ page }) => {
+  const a = fakeMetricCollector(), b = fakeMetricCollector();
+  a.set(METRICS); b.set([{ id: 'x', label: 'Alpha', value: 1 }]);
+  await page.setViewportSize({ width: 1400, height: 1800 });
+  const { ws, wsName } = await metricsWorkspace(page, a);
+  await b.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name, b.name] })).ok()).toBe(true);
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ w: 440, x: 16, t: 56, b: 16 })), `jarvis.panel.${ws}`);
+  await page.reload();
+  await open(page, wsName);
+  const cards = () => page.locator('#panels section.pn[data-panel="metrics"] .ms').evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset.src));
+  await expect.poll(async () => (await cards()).length).toBe(2);
+  for (const n of [a.name, b.name]) await expect(metricCard(page, n).locator('.sp svg').first()).toHaveCount(1, { timeout: 20_000 }); // history first: the layout must not move under the pointer
+  const [first, second] = (await cards()) as [string, string];
+  // the lower card dragged up, the pointer parked on the bare margin above the first card, right of the
+  // tag and the grip: exactly where its mo-before line paints, outside every drop-target box
+  const ub = (await metricCard(page, first).boundingBox())!;
+  const spot = { x: ub.x + ub.width - 6, y: ub.y - 6 };
+  await metricCard(page, second).locator('.mo-s').hover();
+  await page.mouse.down();
+  await expect.poll(async () => { await page.mouse.move(spot.x + Math.floor(Math.random() * 4), spot.y, { steps: 2 }); return metricCard(page, first).getAttribute('class'); }).toMatch(/mo-before/);
+  expect(await page.locator('#panels .mo-before, #panels .mo-after').count()).toBe(1); // exactly one zone marks the position
+  await page.mouse.up();
+  await expect.poll(cards).toEqual([second, first]); // the strip's own spot took the drop
+  await expect.poll(() => metricsUiOf(ws).order.s).toEqual([second, first]);
+  // a tile over the margin between the cards: no strip over the gap, and the drop does nothing
+  const [up, down] = (await cards()) as [string, string];
+  const tile = metricCard(page, down).locator('.mt').last();
+  const fb = (await metricCard(page, up).boundingBox())!;
+  await tile.hover();
+  await page.mouse.down();
+  await page.mouse.move(fb.x + fb.width - 6, fb.y + fb.height + 5, { steps: 6 });
+  await expect.poll(() => page.locator('#panels .mo-before, #panels .mo-after').count()).toBe(0);
+  await page.mouse.up();
+  expect(await cards()).toEqual([up, down]);
+});
+
 test('with group headers on a tile moves inside its group, a drop into another group hops the whole group over it, and Alt+arrow stays inside the group', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);

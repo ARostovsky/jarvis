@@ -25,7 +25,7 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | `pipeline` | required | Name, `[a-z0-9-]`, 1 to 40 chars. |
 | `version` | required | Spec format version, `2`. Jarvis is at `2`; a spec of an older version (or none) is refused with the changes that name this file, a newer one is refused. See [FORMAT-CHANGES.md](FORMAT-CHANGES.md). |
 | `description` | none | At most 200 chars. `pipeline_list` and the dialog show it. |
-| `source` | required | One of three kinds, chosen by `source.kind`: `list` (inline `items`, at most 500, or an absolute `file` of JSONL lines, at most 8 MB; items are tracked by id, a reload starts every id not started before exactly once), `agent` (`source.agent` with `name` and `role`; `source.prompt` with `{{seen}}` and `{{goal}}`) or `counter` (`source.title` with `{{n}}`; needs a numeric goal). |
+| `source` | required | One of three kinds, chosen by `source.kind`: `list` (inline `items`, at most `limits.maxItems` of [Settings](#settings), default 500, or an absolute `file` of JSONL lines, at most 8 MB; items are tracked by id, a reload starts every id not started before exactly once), `agent` (`source.agent` with `name` and `role`; `source.prompt` with `{{seen}}` and `{{goal}}`) or `counter` (`source.title` with `{{n}}`; needs a numeric goal). |
 | `goal.done` | required | A number of at least 1, or `all` (the source ends and no item is in progress). |
 | `pool` | config `defaults.pool` | Items in flight, 1 to `limits.maxPool` of [Settings](#settings). The panel stepper overrides it for a running pipeline. |
 | `branch`, `base` | `hatari/{{item.slug}}`, `main` | Work branch of each item (must start with `hatari/` and contain `{{item.slug}}`); `base` is the branch work starts from and the collect step excludes. |
@@ -256,6 +256,7 @@ Pipelines are configured by `$DATA/pipelines.json` (global, like `runners.json`)
 | `version` | required | The config format version. |
 | `enabled` | required | `false` turns pipelines off: no pipeline tools, no prompt text for the arbiter, no pipeline panels. |
 | `limits.maxPool` | required | Largest pool of a pipeline (spec `pool`, stepper, autoscale `max`). |
+| `limits.maxItems` | `500` | Largest item list of a `list` source, inline or in its file. |
 | `limits.gitTimeoutMs` | `120000` | Timeout of each git call of the collect and branch steps. |
 | `defaults.pool` | `1` | Pool of a spec without a `pool` field. |
 | `defaults.scriptTimeoutS` | `600` | Seconds a script step command may work when its step sets no `timeout_s`. After it the command is killed and its item fails. |
