@@ -44,6 +44,7 @@ import { budgetStep, priced, turnCost, type Pricing, type UsageCounts } from './
 import { squadCeiling, ceilingWarning, ceilingRefusal } from './agents-ceiling.ts';
 import { initWorkspaceSquads, squadSetter } from './agents-squads.ts';
 import { spawnAgentTool, spawnRoleParts } from './agents-spawn.ts';
+import { sleepHooks, sleepRefusal } from './sleep-guard.ts';
 import { resolveRoleSpec } from '../pipeline/pipeline.ts';
 import { metricCollectorsPrompt, metricCollectorsOn, metricCollectorToolNames, approvedNote as collectorApprovedNote } from '../metric-collectors/metric-collectors-wiring.ts';
 import { activeIn as collectorActiveIn, createMetricCollectors, createMetricCollectorsHub, worstState, type MetricCollectorsHub } from '../metric-collectors/metric-collectors.ts';
@@ -613,11 +614,21 @@ export function createWorkspace(meta: WorkspaceMeta) {
         includePartialMessages: true,
         abortController: abort,
         resume: a.sessionId,
+        // The anti-sleep guard rides the PreToolUse hook: the SDK fires it before the permission pipeline in every
+        // mode and for sub-agents, while in 'auto' canUseTool sees only the calls its classifier cannot decide, and
+        // a blind sleep is classifiable-safe, so without the hook it would run.
+        hooks: { PreToolUse: sleepHooks() },
         canUseTool: (toolName, input) =>
           new Promise((done) => {
             // The settings deny rules are the belt; this guard is the suspenders, and it also catches memory dirs created after session start.
             if (mem && (toolName === 'Write' || toolName === 'Edit' || toolName === 'NotebookEdit') && foreignMemoryWrite(String((input as { file_path?: unknown; notebook_path?: unknown }).file_path ?? (input as { notebook_path?: unknown }).notebook_path ?? ''), mem.autoMemoryDirectory, DATA)) {
               done({ behavior: 'deny', message: 'That memory folder is not yours: it is writable only through memory_promote.' });
+              return;
+            }
+            // The anti-sleep guard again, as the second layer behind the PreToolUse hook: a mode or binary that skips the hook still meets it here.
+            const denySleep = sleepRefusal(toolName, input);
+            if (denySleep) {
+              done({ behavior: 'deny', message: denySleep });
               return;
             }
             const reqId = `${a.id}#${++seq}`;

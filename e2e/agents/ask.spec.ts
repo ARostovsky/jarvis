@@ -32,6 +32,24 @@ test('a permission prompt: allowed in the UI, the session gets the input back', 
   await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
 });
 
+// The anti-sleep guard rides the PreToolUse hook, ahead of the permission pipeline: a blind foreground sleep over
+// 30 seconds is denied outright, no ask pane - on the canUseTool path (perm) and on the auto-mode path alike,
+// where the SDK would run the call without asking (bash) and only the hook sees it.
+test('a blind foreground sleep over 30s: the guard denies it without an ask', async ({ page }) => {
+  const name = uniq('sleepguard');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, 'perm Bash {"command":"sleep 60"}');
+  await expect(reply(page, 'deny That command sleeps')).toContainText('end the turn instead of sleeping or polling');
+  await expect(panes(page)).toHaveCount(0); // the guard decides before the ask is emitted
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+  // auto mode deems the same sleep safe and would run it without canUseTool: the hook still denies it.
+  await say(page, id, 'bash sleep 60');
+  await expect(reply(page, 'deny That command sleeps').last()).toContainText('run_in_background: true');
+  await expect(panes(page)).toHaveCount(0);
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+});
+
 test('a permission prompt: denied in the UI, the session gets the denial', async ({ page }) => {
   const name = uniq('deny');
   const id = await createWs(page, name);
