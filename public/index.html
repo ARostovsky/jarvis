@@ -67,7 +67,10 @@
 </svg>
 
 <div id="asks"></div>
+<div id="pillRow">
 <button type="button" id="askPill" aria-label="Questions" hidden><span>Questions</span><b id="askPillN"></b><i aria-hidden="true"></i></button>
+<button type="button" id="docsPill" aria-label="Docs" hidden><span>Docs</span><b id="docsPillN"></b><i aria-hidden="true"></i></button>
+</div>
 <div id="note" role="status"></div>
 <div id="toast" role="alert"><span id="toastText"></span><button id="toastClose" class="xg" aria-label="Dismiss error"><svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg></button></div>
 <dialog id="newws" class="dlg">
@@ -131,8 +134,11 @@
 </dialog>
 
 <dialog id="mdview" class="dlg wide">
-  <div class="dlg-head"><h3 id="mdTitle" class="dlg-title"></h3><button type="button" id="mdCollapse" class="md-fold" aria-label="Collapse" title="Collapse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div class="dlg-body dlg-scroll" id="mdBody"></div>
+  <div class="dlg-head"><h3 class="dlg-title">Docs</h3><small id="mdSub" class="dlg-sub"></small><button type="button" id="mdCollapse" class="md-fold" aria-label="Collapse to the pill" title="Collapse to the pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body" id="mdBody">
+  <nav id="mdRail" role="tablist" aria-orientation="vertical" aria-label="Open documents"></nav>
+  <div id="mdPanes"></div>
+  </div>
   <div id="mdGrip" class="md-grip" title="Drag to resize"></div>
 </dialog>
 

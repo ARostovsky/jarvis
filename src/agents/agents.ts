@@ -60,9 +60,10 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, logistsRoster, BOARD_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
+import { REPORT_EXTS, reportAt, sharedDirs, type ReportEntry } from './reports.ts';
 import { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse, syncJournals, notesMessages, oneLine, journalIds } from './agents-notes.ts';
 import { WORKTREES, hasBranchA, branchOf, mainBranchA, cleanupWorktree, cleanupWorktreeA, wtGitA, wtChangesA, wtIgnoredA, commitWorkA, workCommitA, makeWorkdirA, itemDir, itemWorkdirA, freeItemWorkdirA, DirtyWorktree, type ItemWorkdir } from './agents-worktree.ts';
 
@@ -223,7 +224,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The SDK needs some cwd; the arbiter doesn't work on code, so it gets its own empty home.
   const ARBITER_HOME = join(dir, 'arbiter');
 
-  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, ask, answered, result, session, panel, panel_removed, panel_status.
+  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, report_send, report_seen, ask, answered, result, session, panel, panel_removed, panel_status.
   const bus = new EventEmitter();
   // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
   // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
@@ -279,6 +280,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
   type Mail = { n: number; fromId: string; fromName: string; text: string };
   const mail: Mail[] = [];
   let mailSeen = 0; // last mail number delivered
+  // The workspace's reading queue (see src/agents/reports.ts): report files sent to the user with send_report
+  // and not opened yet (relative path -> the send entry). Insertion order is send order; a resend of a queued
+  // file replaces its entry in place (Map.set keeps the position) with the fresh mtime and title.
+  const reportQueue = new Map<string, ReportEntry>();
   let fromOutside = false; // the arbiter's latest incoming message came from another workspace; until the user writes it may not create workspaces
   let created = 0; // workspaces created since the user last wrote
   const wakeLog = new Map<string, number[]>(); // target id -> times this workspace woke it, for the URGENT_WAKE_MAX guard
@@ -348,8 +353,23 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const summary = () => {
     const all = [...agents.values()];
     const costUsd = removedUsd + all.reduce((sum, a) => sum + a.costUsd, 0);
-    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
+    // the queued report files sent and not opened yet whose file still exists: `reports` keeps the
+    // tab-dot count, `reportFiles` carries the list itself (the docs dialog's unread group is the same
+    // set). A sent path that no longer exists (deleted or renamed) leaves both the count and the list;
+    // the queue itself is never pruned here, so the event log keeps the truth and a file recreated at
+    // the same path reappears.
+    const reportFiles = [...reportQueue.values()].filter((r) => existsSync(r.path));
+    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
   };
+
+  // Takes one served file out of the reading queue, so its report stops counting on the tab badge; a no-op
+  // for any other path (the serving route calls it for every served file): a bare shared file was never sent
+  // and lights nothing. A changed file is sent again to re-light it.
+  function markReportSeen(path: string): void {
+    const r = reportAt(sharedDirs(meta, join(DATA, 'workspaces')), path);
+    if (!r || !reportQueue.delete(r.file)) return;
+    emit('report_seen', { file: r.file, mtime: r.mtime });
+  }
 
   // Rebuild agents from the event log so a server restart keeps the graph, logs and SDK session ids.
   const restartCut = new Set<string>(); // agents that were running when the server went down: no report will come from them
@@ -460,6 +480,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'board_seen') boardSeen.set(e.agentId, e.n);
       else if (e.type === 'intercom') mail.push(e);
       else if (e.type === 'intercom_seen') mailSeen = e.n;
+      else if (e.type === 'report_send') reportQueue.set(e.file, { file: e.file, mtime: e.mtime, path: e.path, ...(e.title && { title: e.title }) });
+      else if (e.type === 'report_seen') reportQueue.delete(e.file);
       else if (e.type === 'squad') { if (e.squadId) meta.squadId = e.squadId; else delete meta.squadId; } // the log is the source of truth of the assignment
       else if (e.type === 'routed' && e.to === ARBITER) { // rebuild what sendToAgent tracks, so a restart cannot lift the create_workspace guard
         if (e.text === '/compact') continue; // compactAgent logs it without going through sendToAgent
@@ -1784,6 +1806,22 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }),
   ];
 
+  // send_report: every agent can hand the user a report to read, the common list like the board tools (see
+  // jarvisTools). The queue it fills (reportQueue) is what the tab dot counts and the docs dialog lists.
+  const reportTools = () => [
+    tool('send_report', 'Send a report file to the user to read: its absolute path and an optional short title. The file must exist inside a shared folder of this workspace and be a report kind (.md, .png, .jpg, .jpeg, .webp, .gif, .svg, .pdf), else the call is refused and the queue stays unchanged. The file lands in the user\'s DOCS inbox and lights the docs dot; the user opening it takes it out. Send a changed file again to make the user reread it.', {
+      path: z.string().describe('absolute path of the report file in a shared folder of this workspace'),
+      title: z.string().trim().optional().describe('short title of the docs inbox row, default the file name'),
+    }, async ({ path, title }) => {
+      const r = reportAt(sharedDirs(meta, join(DATA, 'workspaces')), path);
+      if (!r) throw new Error(`"${path}" is not a readable report file (${[...REPORT_EXTS].join(' ')}) inside a shared folder of this workspace`);
+      const entry = { file: r.file, mtime: r.mtime, path, ...(title && { title }) };
+      reportQueue.set(r.file, entry); // a resend replaces its own entry, in place
+      emit('report_send', entry);
+      return ok(`sent to the user's DOCS inbox: ${title ?? r.file}`);
+    }),
+  ];
+
   // host_load and cmd_estimate: every agent gets them, like the board tools (see jarvisTools). host_load is one read
   // of the hub's cached poll of the "host-metrics" collector, runs and polls nothing; without a good sample it only
   // says the status, and agents work unpaced (HOST_LOAD_RULES in src/agents/agents-prompts.ts). cmd_estimate reads the
@@ -1922,7 +1960,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     };
     return createSdkMcpServer({
       name: 'jarvis',
-      tools: [...boardTools(owner), ...hostLoadTools(), ...(owner === ARBITER ? [
+      tools: [...boardTools(owner), ...reportTools(), ...hostLoadTools(), ...(owner === ARBITER ? [
         tool('board_remove', 'Remove notes from the shared board: their numbers as board_read shows them, or ["all"] for the whole board. A removed note is gone for every recipient, so use it to clear notes of finished work. Unknown numbers are reported and the rest are still removed.', {
           ids: z.array(z.union([z.number().int(), z.literal('all')])).describe('note numbers, e.g. [3, 7], or ["all"] for the whole board'),
         }, async ({ ids }) => {
@@ -2047,7 +2085,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead. The harness
       // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
       disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],
@@ -2333,6 +2371,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     snapshot,
     agentLog,
     summary,
+    markReportSeen,
     panels,
     jobs,
     pipeJobs, // the pipeline's own poller (watch refs and check ids): the routes below fall back to it for a row the jobs panel does not hold
@@ -2391,6 +2430,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
 // ---- workspace registry: the list of tabs, persisted in workspaces.json ----
 
 export const workspaces = new Map<string, Workspace>();
+// Takes a served file out of the report queue of whichever workspace's shared folder holds it: the tab
+// badge of that workspace drops the file. Called by the /api/local-file routes, for every file they serve or open.
+export function markReportSeen(path: string): void {
+  for (const w of workspaces.values()) w.markReportSeen(path);
+}
 // Journal attribution in agents-notes.ts reads the live ids through this hook, so the leaf needs no import of this module.
 journalIds.live = () => [...workspaces.keys()];
 

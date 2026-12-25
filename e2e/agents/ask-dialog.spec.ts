@@ -384,28 +384,60 @@ test('reload mid-ask: the pending ask docks quietly, the count is kept', async (
   await expect(reply(page, 'allow')).toHaveText('allow {"command":"ls"}');
 });
 
-test('a workspace switch resets the dialog, the snapshot of the old workspace rebuilds its ask', async ({ page }) => {
+test('the ask page state is per workspace: a switch swaps it, each workspace keeps its own pill, dot and active tab', async ({ page }) => {
   const aName = uniq('adlgswa'), a = await createWs(page, aName);
   const bName = uniq('adlgswb'), b = await createWs(page, bName);
   await open(page, aName);
-  await say(page, a, 'perm Bash {"command":"ls"}');
+  // A: the spawned agent's ask is the first live one (the session must be free to spawn, so it goes before A's own perm), a second docks unseen, the pill opens it; tab 1 stays the active one
+  await spawnAsker(page, a);
   await expect(panes(page)).toHaveCount(1);
   await expect(dlg(page)).toBeVisible();
-  await page.keyboard.press('Escape'); // the open dialog covers the tab strip: collapse to the pill first
+  await page.keyboard.press('Escape'); // dock: A saw this ask
+  await say(page, a, 'perm Bash {"command":"ls"}');
+  await expect(panes(page)).toHaveCount(2);
+  await expect(page.locator('#askPillN')).toHaveText('2');
+  await expect(pill(page)).toHaveClass(/unopened/); // the docked second ask was never opened
+  await pill(page).click();
+  await expect(railTab(page, 2)).toHaveClass(/on/); // the pill selects the first unopened tab
+  await railTab(page, 1).click(); // A leaves tab 1 as its own active one
+  await page.keyboard.press('Escape');
+  await expect(pill(page)).not.toHaveClass(/unopened/); // both seen: no dot in A
+  // B: its own first live ask opens the dialog there, its own epoch
   await tab(page, bName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  await expect(panes(page)).toHaveCount(0); // the sentinel reset cleared the old workspace's panes
+  await expect(panes(page)).toHaveCount(0); // A's panes left with A
   await expect(pill(page)).toBeHidden();
-  expect(await page.evaluate(() => (window as any).askInfo().count)).toBe(0);
-  await say(page, b, 'perm Bash {"command":"pwd"}'); // the new epoch's first live ask opens again
+  await say(page, b, 'perm Bash {"command":"pwd"}');
   await expect(dlg(page)).toBeVisible();
   await expect(paneOf(page)).toContainText(/wants Bash/);
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape'); // dock: B saw its own ask
+  // back to A: its own count and seen tabs come back, its ask replays docked on its own active tab
   await tab(page, aName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  await expect(panes(page)).toHaveCount(1); // the replay rebuilds the pending ask of the old workspace
   await expect(dlg(page)).not.toBeVisible(); // a replayed ask never auto-opens
+  await expect(page.locator('#askPillN')).toHaveText('2');
+  await expect(pill(page)).not.toHaveClass(/unopened/); // A's seen state survived the switches
+  await pill(page).click();
+  await expect(railTab(page, 1)).toHaveClass(/on/); // A's own active tab
+  await page.keyboard.press('Escape');
+  // back to B: one ask, seen, docked as it was
+  await tab(page, bName).click();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(dlg(page)).not.toBeVisible();
   await expect(page.locator('#askPillN')).toHaveText('1');
+  await expect(pill(page)).not.toHaveClass(/unopened/);
+  // the dialog state is per workspace too: B leaves it open, A is docked so the switch closes it, back on B it opens again
+  await pill(page).click();
+  await expect(dlg(page)).toBeVisible();
+  await tab(page, aName).click();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(dlg(page)).not.toBeVisible(); // A docked: the dialog closed on the switch
+  await expect(page.locator('#askPillN')).toHaveText('2');
+  await tab(page, bName).click();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await expect(dlg(page)).toBeVisible(); // B left it open: its replay reopens it
+  await expect(paneOf(page)).toContainText(/wants Bash/);
+  await expect(railTab(page, 1)).toHaveClass(/on/);
 });
 
 test('the answer lock: a double click on ANSWER sends exactly one /api/answer', async ({ page }) => {

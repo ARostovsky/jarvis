@@ -308,12 +308,27 @@ function dirtyBar(dlg) {
 
 // show() is no close watcher: Escape never reaches a non-modal dialog. One stack of the open ones,
 // oldest first, and one listener: an Escape closes only the top-most, and never while a modal dialog
-// owns the key (the modal closes itself and the stack keeps its order for the next press).
+// owns the key (the modal closes itself and the stack keeps its order for the next press). Only when
+// no dialog owns the key does the event reach the idle hooks (a docked feature that wants Escape
+// back, the docs dialog): the first hook that returns true takes the key, an unhandled one falls
+// through to the page's own Escape fallbacks.
 const nonModals = [];
+const idleEsc = [];
+export const onIdleEscape = (fn) => { idleEsc.push(fn); return () => { const i = idleEsc.indexOf(fn); if (i >= 0) idleEsc.splice(i, 1); }; };
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape' || !nonModals.length || document.querySelector('dialog:modal')) return;
-  ev.stopImmediatePropagation(); // the top-most non-modal takes the Escape: the chat panel behind it must not also close
-  nonModals.at(-1)?.close();
+  if (ev.key !== 'Escape') return;
+  // The splice of a closed dialog runs on its close event, which the spec queues as a task: a dock
+  // and a quick reopen can leave a closed entry at the top, and closing it again is a silent no-op
+  // that eats the Escape. Drop every closed entry before the stack is read.
+  for (let i = nonModals.length - 1; i >= 0; i--) if (!nonModals[i].open) nonModals.splice(i, 1);
+  if (document.querySelector('dialog:modal')) return;
+  if (nonModals.length) {
+    ev.stopImmediatePropagation(); // the top-most non-modal takes the Escape: the chat panel behind it must not also close
+    nonModals.at(-1)?.close();
+    return;
+  }
+  for (const fn of [...idleEsc]) if (fn(ev) === true) { ev.stopImmediatePropagation(); ev.preventDefault(); return; }
+  // unhandled: no stopPropagation, so the page's own fallbacks (the chat panel close) still run
 });
 
 // Opens the dialog and remembers the opener for the focus return (P6). Default opener: what has the
@@ -344,9 +359,13 @@ export function openDlg(dlg, { opener, nonModal = false } = /** @type {{ opener?
       if (ae instanceof HTMLElement && ae !== dlg) ae.focus();
       if (!dlg.dataset.escWired) { // once per dialog: drop it from the Escape stack when it closes
         dlg.dataset.escWired = '1';
-        dlg.addEventListener('close', () => { const i = nonModals.indexOf(dlg); if (i >= 0) nonModals.splice(i, 1); });
+        // A reopen can land before the close event's task runs: the entry then belongs to the new
+        // session and must stay, so the splice only takes a dialog that is still closed.
+        dlg.addEventListener('close', () => { if (dlg.open) return; const i = nonModals.indexOf(dlg); if (i >= 0) nonModals.splice(i, 1); });
       }
-      if (!nonModals.includes(dlg)) nonModals.push(dlg);
+      const at = nonModals.indexOf(dlg); // the reopened dialog moves to the top, its stale seat with it
+      if (at >= 0) nonModals.splice(at, 1);
+      nonModals.push(dlg);
     } else dlg.showModal();
   }
 }

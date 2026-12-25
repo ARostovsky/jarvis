@@ -58,6 +58,10 @@
   background: var(--amber);
   animation: var(--blink);
 }
+/* the reports dot shares the ask pill's amber; steady, not blinking: nothing waits on the user */
+#tabs .dot.report {
+  background: var(--amber);
+}
 #tabs .hasc .tn {
   max-width: 24ch;
   overflow: hidden;

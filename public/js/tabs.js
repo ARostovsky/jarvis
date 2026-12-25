@@ -34,7 +34,7 @@ const dropAfter = (ev, b) => ev.clientX > b.getBoundingClientRect().left + b.off
 export let archivedCount = 0;
 export async function refreshTabs() {
   let list, archived;
-  try { const b = await (await fetch('/api/workspaces')).json(); ({ workspaces: list, archived } = b); setServerInfo(b); } catch { return; }
+  try { const b = await (await fetch('/api/workspaces')).json(); ({ workspaces: list, archived } = b); setServerInfo(b); window.dispatchEvent(new CustomEvent('workspaces-poll', { detail: b })); } catch { return; } // the poll's one payload for every module that needs it (mdview's unread group), before any early return below
   $('mic').hidden = !voice;
   if (Date.now() - runnerSrcAt > 30000) loadRunnerSources(); // the server hashes every runner source folder per call: not on each 2 s poll
   if (Date.now() - metricCollectorsAt() > 30000) loadMetricCollectors(); // the same hashing cost for collector folders
@@ -80,6 +80,8 @@ export async function refreshTabs() {
     if (pct >= 80) b.append(Object.assign(document.createElement('span'), { className: `tcost ${pct >= 100 ? 'full' : 'warn'}`, textContent: `${pct}%` }));
     if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you`, ariaLabel: 'agent waiting' }));
     else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running`, ariaLabel: 'agent running' }));
+    // report files sent to the user (send_report) and not opened yet: the amber dot of the ask pill, steady (the wait dot blinks)
+    if (w.reports) b.append(Object.assign(document.createElement('span'), { className: 'dot report', title: `${w.reports} sent report file${w.reports === 1 ? '' : 's'} to read`, ariaLabel: 'unread reports' }));
     if (w.intercom) b.append(Object.assign(document.createElement('span'), { className: 'mail', textContent: w.intercom, title: `${w.intercom} unread message(s) from other workspaces` }));
     // the badge glyphs say their meaning in words to assistive tech: the title text with the glyph replaced
     const badgeAria = (panelId, text) => `${panelId === 'jobs' ? 'Jobs' : panelId}: ${text.replace(/◐\s*(\d+)/, '$1 need you').replace(/▶\s*(\d+)/, '$1 running').replace(/✕\s*(\d+)/, '$1 failed')}`;
