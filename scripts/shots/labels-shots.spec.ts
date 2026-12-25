@@ -140,7 +140,8 @@ test('labels-hero-1: the empty hero, the app title and its lead line', async ({ 
   await audit(page, 'labels-hero-1', null, [
     { sel: '#empty h2', size: '24px', weight: '700', color: '--cyan', ls: 0.3 },
     { sel: '#empty p', size: '16px', color: '--muted' },
-    { sel: '#gear', tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
+    // the head SETTINGS button rides the #tabs button height (32px, status.css), not the 24px panel tier
+    { sel: '#gear', tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 32, pad: '0px 8px' },
   ]);
   await shot(page, 'labels-hero-1', hero);
 });
@@ -182,7 +183,7 @@ test('scene: one workspace with the checklist, jobs, metrics and a project', asy
 
 // The panels stack: the three panel heads side by side, every title on the one 17px/600 tier, the
 // count chips on the title line, the last-check meta in mono and the toolbar labels (Clear done,
-// the refresh glyph, Graphs, Panel metrics, the settings gear) on the shared 24px uppercase button tier.
+// the refresh glyph, Panel metrics, the settings gear) on the shared 24px uppercase button tier.
 test('labels-panels-head-2: the panel titles, meta line and toolbar labels of the stack', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -192,13 +193,13 @@ test('labels-panels-head-2: the panel titles, meta line and toolbar labels of th
   const panels = page.locator('#panels');
   await expect(panels.locator('.pn')).toHaveCount(3);
   await expect(panels.getByRole('button', { name: 'Clear done' })).toBeVisible();
-  await expect(panels.getByRole('button', { name: 'Graphs' })).toBeVisible();
   await expect(panels.getByRole('button', { name: 'Panel metrics' })).toBeVisible();
+  await expect(panels.getByRole('button', { name: 'Metrics panel settings' })).toBeVisible();
   await audit(page, 'labels-panels-head-2', panels, [
     { sel: '.pn-tog', min: 3, tier: 'panel-title', size: '17px', weight: '600', color: '--text', pad: '2px 8px 2px 12px', gap: '8px' },
     { sel: '.pn-title', min: 3, lh: '24px' },
     { sel: '.pn-meta', mono: true, size: '12px', color: '--muted' },
-    { sel: '.pn-btn:not(.ms-gear)', min: 4, tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
+    { sel: '.pn-btn:not(.ms-gear)', min: 3, tier: 'toolbar-label', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24, pad: '0px 8px' },
     // the settings gear of the Metrics head: the square icon slot of the tier, same text look without the label, its dropped side padding pinned below with the glyph
     { sel: '.pn-btn.ms-gear', min: 1, tier: 'icon-slot', size: '11.5px', weight: '600', color: '--cyan', upper: true, ls: 0.08, h: 24 },
   ]);

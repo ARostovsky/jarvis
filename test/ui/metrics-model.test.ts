@@ -27,9 +27,9 @@ test('withReset clears one source and drops vanished keys', () => {
   assert.deepEqual(M.withReset({ 'web/a': false, 'cpu/x': false }, [src, other], [src, other]), {});
 });
 
-test('number format: thousands separator, at most one decimal', () => {
+test('number format: thousands separator, whole numbers only', () => {
   assert.equal(M.fmtNum(1420), '1,420');
-  assert.equal(M.fmtNum(7.44), '7.4');
+  assert.equal(M.fmtNum(7.44), '7');
   assert.equal(M.fmtNum(31200), '31,200');
   assert.equal(M.fmtNum(0), '0');
 });

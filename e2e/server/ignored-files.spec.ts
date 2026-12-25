@@ -65,7 +65,7 @@ test('files git ignores move with the archive, come back on restore, and are nam
   await askDelete(page, 'keeper');
   await expect(page.locator('#choiceTitle')).toHaveText('UNCOMMITTED CHANGES');
   await expect(page.locator('#choiceText')).toHaveText(`${agent.id} has uncommitted changes:\n?? todo.txt\n\n${agent.id} has files ignored by git, they cannot be committed and are deleted with the workdir:\n.env`);
-  await expect(buttons(page)).toHaveText(['COMMIT & DELETE', 'DISCARD & DELETE', 'CANCEL']);
+  await expect(buttons(page)).toHaveText(['CANCEL', 'DISCARD & DELETE', 'COMMIT & DELETE']); // CANCEL leads, the confirm is rightmost
   await buttons(page).filter({ hasText: 'CANCEL' }).click();
   rmSync(join(agent.cwd, 'todo.txt'));
 
@@ -73,7 +73,7 @@ test('files git ignores move with the archive, come back on restore, and are nam
   await askDelete(page, 'keeper');
   await expect(page.locator('#choiceTitle')).toHaveText('FILES IGNORED BY GIT');
   await expect(page.locator('#choiceText')).toHaveText(`${agent.id} has files ignored by git, they cannot be committed and are deleted with the workdir:\n.env`);
-  await expect(buttons(page)).toHaveText(['DISCARD & DELETE', 'CANCEL']);
+  await expect(buttons(page)).toHaveText(['CANCEL', 'DISCARD & DELETE']); // CANCEL leads, the only choice takes the confirm seat
   await buttons(page).filter({ hasText: 'DISCARD & DELETE' }).click();
   await expect(page.locator('#nodes .node', { hasText: 'keeper' })).toHaveCount(0);
   expect(existsSync(agent.cwd)).toBe(false);
@@ -96,7 +96,7 @@ test('an agent whose branch is gone offers only discard for its parked ignored f
   await askDelete(page, 'leaver');
   await expect(page.locator('#choiceTitle')).toHaveText('FILES IGNORED BY GIT');
   await expect(page.locator('#choiceText')).toHaveText(`${agent.id} has files ignored by git parked by an archive that could not be put back, they are deleted with the agent:\n.env`);
-  await expect(buttons(page)).toHaveText(['DISCARD & DELETE', 'CANCEL']);
+  await expect(buttons(page)).toHaveText(['CANCEL', 'DISCARD & DELETE']); // CANCEL leads, the only choice takes the confirm seat
   await buttons(page).filter({ hasText: 'DISCARD & DELETE' }).click();
   await expect(page.locator('#nodes .node', { hasText: 'leaver' })).toHaveCount(0);
   expect(existsSync(parked)).toBe(false);
@@ -112,7 +112,7 @@ test('deleting an agent with a plain workdir names its files and offers only dis
   await askDelete(page, 'scribe');
   await expect(page.locator('#choiceTitle')).toHaveText('FILES OUTSIDE GIT');
   await expect(page.locator('#choiceText')).toHaveText(`${agent.id}'s workdir is not in git, its files are deleted with it:\nnotes.txt`);
-  await expect(buttons(page)).toHaveText(['DISCARD & DELETE', 'CANCEL']);
+  await expect(buttons(page)).toHaveText(['CANCEL', 'DISCARD & DELETE']); // CANCEL leads, the only choice takes the confirm seat
   await buttons(page).filter({ hasText: 'CANCEL' }).click();
   expect(readFileSync(join(agent.cwd, 'notes.txt'), 'utf8')).toBe('mine');
 

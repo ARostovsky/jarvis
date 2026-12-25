@@ -315,6 +315,8 @@ test('a staged promote: Approve waits for the staged text, Reject removes the pa
   const approve = pane.getByRole('button', { name: 'Approve' });
   await expect(approve).toBeDisabled(); // the staged text must be on screen first
   await expect(approve).toBeEnabled(); // the file loaded, the decision is open
+  const [rw, tw] = [await pane.getByPlaceholder('Reason (optional)').boundingBox(), await pane.locator('.mp-text').boundingBox()];
+  expect(Math.abs(rw!.width - tw!.width)).toBeLessThanOrEqual(1); // the Reason input spans the pane like the staged-text box above it
   await pane.getByRole('button', { name: 'Reject' }).click();
   await expect(pane).toHaveCount(0); // the decided event removes the pane
   await expect(pill(page)).toBeHidden(); // the pill went with it, no tint left behind

@@ -193,9 +193,10 @@
 }
 #squadList .sq-add {
   display: block;
-  width: 100%;
+  width: auto; /* content-sized like the connections dialog's ADD MODEL (.cd-add), not a full-width bar */
   margin: 12px 0;
-  padding: 8px 0;
+  padding: 8px 18px;
+  padding-right: calc(18px - .08em); /* the trailing letter-space: keep the caps centred */
   text-align: center;
   font: 600 13px var(--font-ui);
   letter-spacing: .08em;

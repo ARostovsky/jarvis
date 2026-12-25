@@ -187,9 +187,10 @@
 }
 #gear {
   position: fixed;
-  top: 8px;
+  top: 12px; /* the top of a #tabs button: #tabs top 8px + its 4px padding */
   right: 16px;
   z-index: 3;
+  height: 32px; /* a #tabs button's measured height (Rajdhani 14px, line-height normal, 6px padding, 2px rule): the head button reads as one of the tabs */
 }
 #conn {
   font-size: 12px;

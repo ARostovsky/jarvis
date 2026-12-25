@@ -110,8 +110,8 @@ test.describe('server restart', () => {
     await page.locator('#wsSetup').getByRole('button', { name: 'Save' }).click();
     await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
     await page.keyboard.press('Escape'); // clean since the save: it closes at once
-    await metricsBlock(page).getByRole('button', { name: 'Graphs' }).click();
-    await expect(metricsBlock(page).getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
+    await metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' }).click();
+    await page.locator('.ms-cfg').getByRole('checkbox', { name: 'Show graphs' }).uncheck();
     await expect.poll(() => uiOf().over).toEqual({ [`${src.name}/queued`]: false });
     await expect.poll(() => uiOf().graphs).toBe(false);
     expect((await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('jarvis.metrics') || k === 'jarvis.projectPanels')))).toEqual([]); // the layout left the browser
@@ -127,7 +127,7 @@ test.describe('server restart', () => {
     await expect(tab(p2, wsName)).toHaveClass('active');
     await p2.waitForFunction('es.readyState === 1 && !replaying');
     await expect(metricCard(p2, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0); // the displayed fields survived
-    await expect(metricsBlock(p2).getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false'); // the layout did too
+    await expect(metricsBlock(p2).locator('.ms-list')).toHaveClass(/no-spark/); // the layout did too
     await fresh.close();
     await metricsCleanup(page); // while the server still runs: the afterEach hook finds nothing left to clean
     await stop();

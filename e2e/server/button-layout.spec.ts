@@ -158,7 +158,7 @@ test('SEND idles with an empty box and is bright with a draft', async ({ page })
   await expect.poll(look).toEqual(idle);
 });
 
-test('choice dialog: buttons wear the .btn family, danger is the red outline, the pair is equal width', async ({ page }) => {
+test('choice dialog: the footer bar of the .btn family, danger keeps the red outline, the confirm is rightmost', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(async () => {
     const src = '/js/util/choose.js'; // a variable, so tsc does not try to resolve the served URL
@@ -173,29 +173,36 @@ test('choice dialog: buttons wear the .btn family, danger is the red outline, th
   const cancel = page.locator('#choiceButtons button', { hasText: /^CANCEL$/ });
   await expect(page.locator('#choice')).toBeVisible();
   await expect(page.locator('#choice')).toHaveClass(/warn/); // a danger choice keeps the amber frame on the dialog
-  await expect(go).toHaveClass('btn');
+  await expect(page.locator('#choice .dlg-foot #choiceButtons')).toBeVisible(); // the bar lives in the standard footer, like every other dialog
+  expect(await page.locator('#choiceButtons').evaluate((e) => [...e.children].map((b) => b.textContent))).toEqual(['CANCEL', 'DELETE', 'GO']); // CANCEL leads, the caller's rest keeps its order, the confirm is rightmost
+  await expect(go).toHaveClass('btn pri'); // the last plain choice takes the confirm seat and the pri fill
   await expect(del).toHaveClass('btn warn');
   await expect(cancel).toHaveClass('btn'); // CANCEL stays the plain framed default
   const h = (b: import('@playwright/test').Locator) => b.evaluate((e) => e.getBoundingClientRect().height);
-  expect(await h(go)).toBe(34); // --btn-h: the dialog tier of the family
-  expect(await h(del)).toBe(34);
-  expect(await h(cancel)).toBe(34);
+  expect(await h(go)).toBe(38); // --btn-h-lg: the footer tier of the family
+  expect(await h(del)).toBe(38);
+  expect(await h(cancel)).toBe(38);
+  const [gb, fb] = [await go.boundingBox(), await page.locator('#choice .dlg-foot').boundingBox()];
+  expect(Math.abs(gb!.x + gb!.width - (fb!.x + fb!.width - 20))).toBeLessThanOrEqual(1); // the group hugs the footer's right edge (its 20px inset)
   const warn = await del.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, bc: s.borderTopColor, c: s.color }; });
   expect(warn.bg).toBe('rgba(0, 0, 0, 0)'); // outline only, no fill
   expect(warn.bc).toBe('rgb(242, 120, 120)'); // --red: the solid reject border
   expect(warn.c).toBe('rgb(255, 157, 157)'); // --fail-text
-  // .btn.sm keeps the 26px inline tier; .btn-pair gives two or more buttons equal widths
+  // .btn.sm keeps the 26px inline tier; .btn-pair keeps each button's own tier and content width
   const pair = await page.evaluate(() => {
     const row = document.createElement('div');
     row.className = 'btn-pair';
     row.append(Object.assign(document.createElement('button'), { className: 'btn sm', textContent: 'A' }), Object.assign(document.createElement('button'), { className: 'btn', textContent: 'BBBB' }));
-    document.getElementById('choiceButtons')!.append(row);
+    document.body.append(row);
     const [a, b] = [...row.children].map((x) => x.getBoundingClientRect());
-    return { sm: a.height, md: b.height, wa: a.width, wb: b.width };
+    const rowRight = row.getBoundingClientRect().right;
+    row.remove();
+    return { sm: a.height, md: b.height, wa: a.width, wb: b.width, right: b.right, rowRight };
   });
   expect(pair.sm).toBe(26); // --btn-h-sm
   expect(pair.md).toBe(34);
-  expect(Math.abs(pair.wa - pair.wb)).toBeLessThanOrEqual(1);
+  expect(pair.wa).toBeLessThan(pair.wb); // content-sized, no stretch
+  expect(Math.abs(pair.right - pair.rowRight)).toBeLessThanOrEqual(1); // the row hugs its right edge
   await cancel.click();
   await expect(page.locator('#choice')).not.toBeVisible();
 });
@@ -214,8 +221,10 @@ test('the ask dialog pair and the promote pane wear the .btn family', async ({ p
   const h = (b: import('@playwright/test').Locator) => b.evaluate((e) => e.getBoundingClientRect().height);
   expect(await h(allow)).toBe(34); // --btn-h, the dialog tier of the family
   expect(await h(deny)).toBe(34);
-  const [aw, dw] = [await allow.boundingBox(), await deny.boundingBox()];
-  expect(Math.abs(aw!.width - dw!.width)).toBeLessThanOrEqual(1); // .btn-pair: the pair shares one width
+  const [aw, dw, pw] = [await allow.boundingBox(), await deny.boundingBox(), await page.locator('#askPanes .ask-pane:not([hidden]) .btn-pair').boundingBox()];
+  expect(dw!.x + dw!.width).toBeLessThanOrEqual(aw!.x); // DENY sits left of the ALLOW confirm
+  expect(Math.abs(aw!.x + aw!.width - (pw!.x + pw!.width))).toBeLessThanOrEqual(1); // .btn-pair: the pair hugs the pane's right edge
+  expect(aw!.width + dw!.width).toBeLessThan(pw!.width); // content-sized, no stretch
   const warn = await deny.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, bc: s.borderTopColor, c: s.color }; });
   expect(warn.bg).toBe('rgba(0, 0, 0, 0)'); // outline only, no fill
   expect(warn.bc).toBe('rgb(242, 120, 120)'); // --red: the solid reject border

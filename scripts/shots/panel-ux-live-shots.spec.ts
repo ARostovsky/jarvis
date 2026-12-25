@@ -46,7 +46,7 @@ test('the expanded Metrics head without the hidden count', async ({ page }) => {
   if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // however the live data left it
   await expect(sec).not.toHaveClass(/collapsed/);
   await assertNoHiddenCount(sec);
-  await expect(sec.getByRole('button', { name: 'Graphs' })).toBeVisible();
+  await expect(sec.getByRole('button', { name: 'Metrics panel settings' })).toBeVisible();
   await expect(sec.getByRole('button', { name: 'Panel metrics' })).toBeVisible(); // the panel-layout tab is still one click away (Q11/S5 naming)
   await bk.shoot(page, 'panels-metrics-header', sec.locator('.pn-h'));
 });

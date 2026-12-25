@@ -4,9 +4,10 @@
 // control tier, and a scrolled-down body that holds its place across the poll redraws. Read-only
 // like the sibling panel-ux-live-shots.spec.ts, with the same allowance that
 // spec records: clicking a section head to unfold it, which is pure UI state (a localStorage pref of
-// the browser the spec drives), never a server change. One further allowance the graphs case below
-// records: clicking the GRAPHS head button, which writes the workspace's metrics-ui.json graphs flag
-// through the panel's own setter - the case restores the flag it found before it ends. Run against a
+// the browser the spec drives), never a server change. One further allowance the graphs cases below
+// record: clicking the Show graphs checkbox of the gear's settings popover, which writes the
+// workspace's metrics-ui.json graphs flag through the panel's own setter - each case restores the
+// flag it found before it ends. Run against a
 // throwaway instance seeded with a Metrics panel. Not part of `npm run e2e`.
 // Usage: SHOTS_BASE_URL=http://localhost:7811 SHOTS_DIR=<folder> npx playwright test -c scripts/shots/live-shots.config.ts scripts/shots/metrics-panel-live-shots.spec.ts
 // Every capture is preceded by DOM assertions of the state it names; states the live data does not
@@ -174,12 +175,13 @@ test('an upward card drag paints its drop strip on the card above', async ({ pag
   }
 });
 
-// ---- the GRAPHS toggle narrows the tiles: the reported live bug was that the press only hid the plots
+// ---- the graphs switch narrows the tiles: the reported live bug was that the press only hid the plots
 // and left every tile tall and empty, because the fixed tile tier priced the graphs-off tiles too. Off,
-// every non-text tile narrows to its head row and no sparkline track stays; on, the plots draw again on
-// the fixed tier. The click writes the workspace's metrics-ui graphs flag (the one sanctioned write of
-// this spec); the case ends with the flag back the way it found it.
-test('the GRAPHS toggle narrows the tiles to their head row and the plots draw again on the fixed tier', async ({ page }) => {
+// every tile lands on the fixed 40px graphs-off tier and no sparkline track stays; on, the plots draw
+// again on the 91px tier. The checkbox of the gear's settings popover writes the workspace's
+// metrics-ui graphs flag (the one sanctioned write of this spec); the case ends with the flag back the
+// way it found it.
+test('the graphs switch narrows the tiles to their fixed 40px tier and the plots draw again on the fixed tier', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const w = (await wssOf(page)).workspaces.find((x) => hasPanel(x, 'metrics'));
@@ -193,34 +195,99 @@ test('the GRAPHS toggle narrows the tiles to their head row and the plots draw a
   if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // pure UI state of this browser
   const card = sec.locator('.ms').first();
   test.skip(!(await card.count()) || (await card.evaluate((e) => getComputedStyle(e).display)) !== 'grid', 'no card lays out as the tile grid: the tier state is not held by the live data');
-  const graphs = sec.getByRole('button', { name: 'Graphs' });
-  const wasOn = (await graphs.getAttribute('aria-pressed')) === 'true';
+  const gear = sec.getByRole('button', { name: 'Metrics panel settings' }), cfg = page.locator('.ms-cfg');
+  const graphsBox = () => cfg.getByRole('checkbox', { name: 'Show graphs' });
+  const setGraphs = async (on: boolean) => { await gear.click(); await (on ? graphsBox().check() : graphsBox().uncheck()); await page.keyboard.press('Escape'); };
+  await gear.click();
+  const wasOn = await graphsBox().isChecked();
+  if (!wasOn) { await graphsBox().check(); await page.keyboard.press('Escape'); } // start from graphs on: the fixed tier with the plots
+  else await page.keyboard.press('Escape');
   const tier = () => sec.locator('.ms .mt').evaluateAll((els) => ({
     hs: els.map((e) => Math.round(e.getBoundingClientRect().height)),
-    plain: els.filter((e) => !e.querySelector('.txt')).map((e) => Math.round(e.getBoundingClientRect().height)), // a text tile keeps its clamped lines off the tier
     plots: els.map((e) => { const s = e.querySelector('.sp'); return s ? [getComputedStyle(s).display, Math.round(s.getBoundingClientRect().height)] : null; }).filter((x): x is [string, number] => !!x),
   }));
-  if (!wasOn) await graphs.click(); // start from graphs on: the fixed tier with the plots
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true');
   const on = await tier();
   expect(on.hs.length, 'the live data shows metric tiles').toBeGreaterThan(0);
   expect(on.hs.every((h) => Math.abs(h - 91) <= 1), `the fixed tier, every tile: ${on.hs}`).toBe(true);
   expect(on.plots.some(([d, h]) => d !== 'none' && h >= 30), 'at least one plot draws in its slot').toBe(true);
   await bk.shoot(page, 'metrics-graphs-tier', sec);
-  await graphs.click(); // the press the report names: the tiles narrow, the plots do not just vanish
+  await setGraphs(false); // the press the report names: the tiles narrow, the plots do not just vanish
   await expect(sec.locator('.ms-list')).toHaveClass(/no-spark/);
   await expect.poll(async () => {
     const t = await tier();
-    return t.hs.length > 0 && t.plots.length > 0 && t.plots.every(([d]) => d === 'none') && t.plain.every((h) => h < 60);
-  }, { message: 'every plain tile narrowed to its head row, no sparkline track left' }).toBe(true);
+    return t.hs.length > 0 && t.hs.every((h) => Math.abs(h - 40) <= 1) && (!t.plots.length || t.plots.every(([d]) => d === 'none'));
+  }, { message: 'every tile on the 40px graphs-off tier, no sparkline track left' }).toBe(true);
   await bk.shoot(page, 'metrics-graphs-narrowed', sec);
-  await graphs.click(); // back on, then the flag the way this case found it
+  await setGraphs(true); // back on, then the flag the way this case found it
   await expect.poll(async () => {
     const t = await tier();
     return t.hs.every((h) => Math.abs(h - 91) <= 1) && t.plots.some(([d, h]) => d !== 'none' && h >= 30);
   }, { message: 'the fixed tier back, the plots drawing again' }).toBe(true);
-  if (!wasOn) await graphs.click(); // the live data held graphs off: leave it off
-  await expect(graphs).toHaveAttribute('aria-pressed', wasOn ? 'true' : 'false');
+  if (!wasOn) await setGraphs(false); // the live data held graphs off: leave it off
+});
+
+// ---- the graphs-off fixed tier: with the sparklines off, every tile variant (number, chip, text,
+// no data alike) sits on one 40px row, a text tile's single line in the head row's value slot. The
+// same sanctioned write as the graphs case above (the gear's Show graphs checkbox); the case ends
+// with the flag back the way it found it.
+test('the graphs-off fixed tier: every tile variant at one height', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const w = (await wssOf(page)).workspaces.find((x) => hasPanel(x, 'metrics'));
+  test.skip(!w, 'no workspace shows a Metrics panel: the graphs-off tier state is not held by the live data');
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ w: 1000 })), `jarvis.panel.${w.id}`);
+  await openLive(page, w.id);
+  const sec = metricsBlock(page);
+  await expect(sec).toBeVisible({ timeout: 30_000 });
+  if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // pure UI state of this browser
+  test.skip(!(await sec.locator('.ms .mt').count()), 'no collector card is shown: the tier state is not held by the live data');
+  const gear = sec.getByRole('button', { name: 'Metrics panel settings' }), cfg = page.locator('.ms-cfg');
+  await gear.click();
+  const box = cfg.getByRole('checkbox', { name: 'Show graphs' });
+  const wasOn = await box.isChecked();
+  if (wasOn) await box.uncheck(); // off: the tier the report names
+  await page.keyboard.press('Escape');
+  await expect(sec.locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect.poll(async () => {
+    const hs = await sec.locator('.ms .mt').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    return hs.length > 0 && Math.max(...hs) - Math.min(...hs) <= 1 && hs.every((h) => Math.abs(h - 40) <= 1);
+  }, { message: 'every tile variant on the one 40px graphs-off tier' }).toBe(true);
+  const txts = sec.locator('.ms .mt .txt');
+  if (await txts.count()) await expect(txts.first()).toHaveCSS('white-space', 'nowrap'); // one line in the value slot, the full text in the tile title
+  await bk.shoot(page, 'metrics-graphs-off-tier', sec);
+  if (wasOn) { await gear.click(); await cfg.getByRole('checkbox', { name: 'Show graphs' }).check(); await page.keyboard.press('Escape'); } // the flag back the way this case found it
+});
+
+// ---- the settings popover alignment: every checkbox on one left edge (the toggles and the source
+// boxes alike), and the hint under a toggle starting at its label text's left edge, never left of
+// it. Pure UI state: the popover open writes nothing.
+test('the settings popover: the checkboxes on one edge, the hint under the label text', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const w = (await wssOf(page)).workspaces.find((x) => hasPanel(x, 'metrics'));
+  test.skip(!w, 'no workspace shows a Metrics panel: the popover state is not held by the live data');
+  await openLive(page, w.id);
+  const sec = metricsBlock(page);
+  await expect(sec).toBeVisible({ timeout: 30_000 });
+  if (await sec.evaluate((e) => e.classList.contains('collapsed'))) await sec.locator('.pn-tog').click(); // pure UI state of this browser
+  await sec.getByRole('button', { name: 'Metrics panel settings' }).click();
+  const cfg = page.locator('.ms-cfg');
+  await expect(cfg).toBeVisible();
+  // one read: the poll redraw rebuilds the popover only on a shape change, but a straddle would flake the edges
+  const m = await cfg.evaluate((el) => {
+    const rows = [...el.querySelectorAll(':scope > label')];
+    return {
+      xs: rows.map((l) => Math.round(l.querySelector('input')!.getBoundingClientRect().x)),
+      spans: rows.map((l) => Math.round(l.querySelector('span')!.getBoundingClientRect().x)),
+      hintX: Math.round(el.querySelector('.hint')!.getBoundingClientRect().x),
+    };
+  });
+  expect(m.xs.length, 'the popover shows toggles or source boxes').toBeGreaterThan(0);
+  expect(Math.max(...m.xs) - Math.min(...m.xs), `every checkbox on one left edge: ${m.xs}`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.hintX - m.spans[0]), `the hint starts at the label text's edge: ${m.hintX} against ${m.spans[0]}`).toBeLessThanOrEqual(1);
+  await bk.shoot(page, 'metrics-settings-popover', cfg);
+  await page.keyboard.press('Escape'); // the popover closes: no state written
+  await expect(cfg).toBeHidden();
 });
 
 // The self-check: every png written exists and is non-trivially sized; the mapping lands in manifest-live.json.

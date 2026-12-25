@@ -12,7 +12,7 @@
 /* the body column has no padding of its own (the list carries the 14 px), so the note and the search
    take the side air themselves: without these they touch the dialog frame while the list sits 14 px in */
 #archived .dlg-body > p {
-  margin: 0 14px 10px;
+  margin: 10px 14px 10px; /* the top gap must match the 10px the note leaves above the search field */
 }
 #archSearch {
   width: auto; /* stretch of the column flex: full width minus the side margins */
@@ -97,6 +97,11 @@
 }
 #archivedList .ari .sbtn {
   padding: 6px 12px;
+}
+/* the row's 12px gap is the text-column rhythm; the button pair sits closer, on the 6px rhythm of
+   paired dialog buttons (RESTORE also carries the base dialog button's 6px margin-right) */
+#archivedList .ari .sbtn + .sbtn {
+  margin-left: -12px;
 }
 #archivedList .are {
   padding: 16px 4px;

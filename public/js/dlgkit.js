@@ -232,7 +232,7 @@ const nextBtn = (model) => {
 function renderFoot(dlg) {
   const g = guards.get(dlg);
   dlg.querySelector(':scope > .dlg-dim')?.remove(); // the guard's overlay goes with the guard bar
-  if (!g) return; // no guard: the dialog keeps the footer it built itself; footOf must not run here, it would append an empty strip to the footer-less dialogs (archived, choice) on every close
+  if (!g) return; // no guard: the dialog keeps the footer it built itself; footOf must not run here, it would append an empty strip to the footer-less archived dialog on every close
   const f = footOf(dlg);
   f.classList.remove('guard');
   const countText = (n) => (n === 1 ? '1 unsaved change' : `${n} unsaved changes`);

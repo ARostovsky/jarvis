@@ -163,7 +163,7 @@ export function showAsk(e) {
   yes.type = no.type = 'button';
   yes.onclick = () => sendAnswer(e.reqId, { reqId: e.reqId, allow: true }, yes, [yes, no]);
   no.onclick = () => sendAnswer(e.reqId, { reqId: e.reqId, allow: false }, no, [yes, no]);
-  pane.append(title, pre, h('div', 'btn-pair', yes, no));
+  pane.append(title, pre, h('div', 'btn-pair', no, yes)); // DENY left, the ALLOW confirm rightmost
   addPane(e.reqId, pane, { kind: 'perm', req: e.reqId, dataset: { req: e.reqId } });
 }
 
@@ -203,7 +203,7 @@ function showQuestions(e) {
       sendAnswer(e.reqId, { reqId: e.reqId, allow: true, answers: Object.fromEntries(rs.map((r) => [r.q, r.answer])), annotations: Object.fromEntries(rs.filter((r) => Object.keys(r.note).length).map((r) => [r.q, r.note])) }, send, all(), check);
     };
     skip.onclick = () => sendAnswer(e.reqId, { reqId: e.reqId, allow: false }, skip, all(), check);
-    pane.append(h('div', 'btn-pair', send, skip));
+    pane.append(h('div', 'btn-pair', skip, send)); // SKIP left, the ANSWER confirm rightmost
   };
   e.input.questions.forEach((q, qi) => {
     const pane = h('div', 'ask-pane');

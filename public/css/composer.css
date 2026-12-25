@@ -274,12 +274,12 @@ a.btn {
   color: var(--cyan);
   border-color: var(--cyan);
 }
-/* equal-width button row: two or more .btn (or any buttons) inside share one width and baseline;
-   baseline, not stretch, so a mixed tier keeps each height (a .btn.sm stays 26px next to a 34px .btn) */
+/* decision pair (the ask dialog's ALLOW/DENY, ANSWER/SKIP, Approve/Reject): the row hugs the right
+   edge, every button keeps its content width; baseline, not stretch, so a mixed tier keeps each
+   height (a .btn.sm stays 26px next to a 34px .btn) */
 .btn-pair {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  display: flex;
+  justify-content: flex-end;
   align-items: baseline;
   gap: var(--gap);
 }
@@ -590,7 +590,7 @@ button#askPill { /* the button type on the selector: the uppercase rule may sit 
 .ask-pane .btn-pair {
   margin-top: 10px;
 }
-/* the pair's own grid sizes the buttons: the dialog frame's per-button margin must not skew them */
+/* the pair's own flex row gaps the buttons: the dialog frame's per-button margin must not skew them */
 .ask-pane .btn-pair button {
   margin: 0;
 }

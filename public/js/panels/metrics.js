@@ -216,11 +216,12 @@ function mpopFill() {
   const toggle = (k, on, set, label, hint) => {
     const box = h('input'); box.type = 'checkbox'; box.checked = on; box.dataset.k = k;
     box.onchange = () => { set(box.checked); ctx.rerender(); };
-    return h('div', '', h('label', '', box, h('span', '', label)), h('p', 'hint', hint));
+    // a bare label row like the source boxes below: one shared structure, one shared left edge, the hint a sibling under it
+    return [h('label', '', box, h('span', '', label)), h('p', 'hint', hint)];
   };
   const rows = [
-    toggle('groups', groups, setGroupsOn, 'Group headers', 'Heading lines inside each metric card; while on, a dragged tile stays inside its group'),
-    toggle('graphs', graphs, setGraphs, 'Show graphs', 'Sparkline plots on every metric tile; the GRAPHS head button writes the same setting'),
+    ...toggle('groups', groups, setGroupsOn, 'Group headers', 'Heading lines inside each metric card; while on, a dragged tile stays inside its group'),
+    ...toggle('graphs', graphs, setGraphs, 'Show graphs', 'Sparkline plots on every metric tile; the setting is this workspace\'s own'),
   ];
   if (names.length) {
     rows.push(h('h3', '', 'Sources'));
@@ -290,9 +291,6 @@ export const metrics = {
   buttons(data, status, act, ctx) {
     const w = wsOf(), out = [];
     if (!ctx.collapsed) { // a folded section is its header row: no controls in it
-      const on = graphsOn(), b = pnBtn('Graphs', () => { setGraphs(!on); ctx.rerender(); });
-      b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Hide the graphs' : 'Show the graphs';
-      out.push(b);
       const st = pnBtn('Panel metrics', () => openWsSetup(w, 'metrics')); // Q11/S5: it opens the panel-layout tab, not the collectors dialog
       st.title = 'Metrics settings';
       out.push(st);

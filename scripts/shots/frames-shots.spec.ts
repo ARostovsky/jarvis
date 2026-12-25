@@ -40,7 +40,7 @@ type Head = 'flex' | 'block';
 const FRAMES: Record<string, { head: Head; padX: number; foot: boolean; footPadX?: number; w: [number, number] | 'wide'; overflowVisible?: boolean }> = {
   newws: { head: 'flex', padX: 14, foot: true, footPadX: 14, w: [560, 94], overflowVisible: true }, // the head, fields and foot share the body's 14px edge (F7); overflow visible so the folder dropdown escapes the box
   pinDlg: { head: 'flex', padX: 20, foot: true, footPadX: 20, w: [560, 94] },
-  choice: { head: 'flex', padX: 20, foot: false, w: [560, 94] },
+  choice: { head: 'flex', padX: 20, foot: true, footPadX: 20, w: [560, 94] }, // the confirm bar moved into the standard footer (Q1-A)
   archived: { head: 'flex', padX: 20, foot: false, w: [560, 94] },
   squadPick: { head: 'block', padX: 20, foot: true, footPadX: 20, w: [560, 94] },
   squads: { head: 'block', padX: 14, foot: true, footPadX: 14, w: [800, 94] },
@@ -336,7 +336,7 @@ test('frames-connections-head.png / -foot.png / -frame.png and frames-choice-hea
   await dlg.locator('.cd-row', { hasText: 'Frames gateway' }).click(); // the footer holds its buttons only while a connection is selected
   await expect(dlg.getByRole('button', { name: 'TEST CONNECTION' })).toBeVisible();
   await pass(page, 'connections', 'connections', true);
-  // the choice overlay: the amber warn frame of a danger ask, no footer
+  // the choice overlay: the amber warn frame of a danger ask, its confirm bar in the standard footer
   await dlg.getByRole('button', { name: 'DELETE CONNECTION' }).click();
   const choice = dlgOf(page, 'choice');
   await expect(choice).toBeVisible();
