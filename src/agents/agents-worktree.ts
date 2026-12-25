@@ -267,7 +267,13 @@ export async function makeWorkdirA(id: string, repo?: string, from?: string, own
   const dir = join(WORKTREES, name);
   // shortcut: repo is trusted, but spawn_agent lets an agent name any path, its own worktree included, whose .git it controls; restrict repo to the project and its parents' repos if agents start doing that.
   if (repo && existsSync(join(repo, '.git'))) {
-    await gitA(repo, 'worktree', 'add', '-b', `jarvis/${name}`, dir, ...(from ? [from] : []));
+    // A deleted worktree leaves its dead registration behind (a cleaned-up logist): -f re-registers the missing
+    // path, the override git itself names for it. A branch that survived the folder is checked out again, its
+    // committed work kept; only a missing one is made, as a fresh spawn's always is (a fresh id never has one).
+    const readd = !existsSync(dir) && (await worktreeBranchA(repo, dir)) !== undefined ? ['-f'] : [];
+    const branch = `jarvis/${name}`;
+    if (await hasBranchA(repo, branch)) await gitA(repo, 'worktree', 'add', ...readd, dir, branch);
+    else await gitA(repo, 'worktree', 'add', ...readd, '-b', branch, dir, ...(from ? [from] : []));
     await seedDirsA(resolve(repo), dir);
     return { cwd: dir, repo: owner ?? resolve(repo), base: (await gitA(dir, 'rev-parse', 'HEAD')).trim() };
   }

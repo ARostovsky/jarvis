@@ -7,8 +7,8 @@ import { mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node
 import { extname, join, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative, DATA_DIR } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
-import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection, updateLoginSettings } from '../agents/connections.ts';
-import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, loginModelReferrers } from '../agents/squads.ts';
+import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
+import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, squadModelChanges } from '../agents/squads.ts';
 import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -22,7 +22,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -107,8 +107,9 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/connections/create': (b) => createConnection(b),
   '/api/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
   // The Anthropic login settings record (key ''): its own route, so a login save never collides with a stored-connection save.
-  // A model a squad still names under no connection cannot be removed: the squads store says who names it.
-  '/api/connections/login/update': (b) => updateLoginSettings(b, { referrersOf: loginModelReferrers }),
+  // A model a squad still names under no connection cannot be removed; a swap the body carries (a row renamed
+  // in place) rewrites those references to the new id and re-lifts the sessions on the old one (agents.ts).
+  '/api/connections/login/update': (b) => updateLoginSettingsWithSwaps(b),
   '/api/connections/delete': (b) => removeConnection(String(b.id)),
   '/api/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
   '/api/connections/test': (b) => testConnection(b),
@@ -117,7 +118,17 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   // shape, a full unsaved connection input the dialog checks (an id probes the stored entry).
   '/api/connections/probe': (b) => b.ws !== undefined ? probeSquad(ws(b.ws).meta.squadId) : testConnection({ ...b, ...(b.model ? { models: [{ id: String(b.model), capabilities: {} }] } : {}) }),
   '/api/squads/create': (b) => createSquad(b),
-  '/api/squads/update': (b) => { const squad = updateSquad(String(b.id), b); pruneLogists(); return squad; }, // a logist dropped from the squad releases its registry entry at once
+  // A logist dropped from the squad releases its registry entry at once; a role, logist or arbiter whose
+  // model id changed re-lifts the sessions still running the old one (reliftCore in agents.ts).
+  '/api/squads/update': async (b) => {
+    const id = String(b.id);
+    const before = listSquads().squads.find((q) => q.id === id);
+    const squad = updateSquad(id, b);
+    pruneLogists();
+    const changes = squadModelChanges(before, squad);
+    if (changes) await reliftSquadEdit(id, changes);
+    return squad;
+  },
   // The delete is refused while a live workspace names the squad; the guard's message names them.
   '/api/squads/delete': (b) => { deleteSquad(String(b.id), [...workspaces.values()].filter((w) => w.meta.squadId === String(b.id)).map((w) => w.meta.name)); pruneLogists(); },
   '/api/squads/default': (b) => setDefaultSquad(String(b.id)),

@@ -81,3 +81,40 @@ test('a login entry without websearch withholds the WebSearch tool of its sessio
   await expect.poll(() => texts(ws, spawned(ws, 'webby').id)).toContain('disallowedTools=');
   expect(texts(ws, spawned(ws, 'webby').id)).not.toContain('"WebSearch"');
 });
+
+// The login model swap (the Connections dialog, done here through its route): the catalog keeps the new id,
+// every no-connection reference in the squads file is rewritten to it, the sessions running the old id
+// re-lift (stop, fresh session, rewritten entry), and the arbiter is told in its next message.
+test('a login model swap rewrites the squad references and re-lifts the running sessions on the old id', async ({ page }) => {
+  writeCatalog([entry('haiku'), entry('sonnet'), entry('opus')]);
+  const ws = await newWs(page, uniq('lcswap'));
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'swapme', task: 'say up', role: 'searcher' })}`, 'result');
+  await expect.poll(() => spawned(ws, 'swapme')).toBeTruthy();
+  const id = spawned(ws, 'swapme').id;
+  await expect.poll(() => texts(ws, id)).toContain('up');
+  const arbSessions = () => events(ws).filter((e) => e.type === 'session' && e.agentId === 'arbiter' && e.sessionId).length;
+  const arbBefore = arbSessions(); // the spawn say started the arbiter's session; the swap does not touch sonnet, its implicit model
+  const r = await post(page, '/api/connections/login/update', { models: [entry('sonnet'), entry('opus'), entry('haiku2')], swaps: [{ from: 'haiku', to: 'haiku2' }] });
+  expect(r.status()).toBe(200);
+  // the squads file: the searcher role and the gitops logist now name the new id
+  const store = await (await page.request.get('/api/squads')).json();
+  expect(store.squads[0].roles.find((x: any) => x.id === 'searcher').model).toBe('haiku2');
+  expect(store.squads[0].logists.find((x: any) => x.id === 'gitops').model).toBe('haiku2');
+  // the running session re-lifted: stopped, resume id dropped, entry model rewritten
+  await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === id).at(-1)?.status).toBe('stopped');
+  expect(events(ws).some((e) => e.type === 'session' && e.agentId === id && e.sessionId === undefined)).toBe(true);
+  expect(events(ws).some((e) => e.type === 'config' && e.agentId === id && e.model === 'haiku2')).toBe(true);
+  expect(events(ws).some((e) => e.type === 'removed')).toBe(false);
+  // the note rides the arbiter's very next message, so this echo comes before anything else talks to it
+  await say(page, ws, 'echo');
+  await expect.poll(() => texts(ws, 'arbiter')).toContain(`[model change] ${id} (the login model haiku is now haiku2)`);
+  expect(arbSessions()).toBe(arbBefore); // the arbiter kept its session: sonnet stayed in the catalog
+  // the next send starts a fresh session on the new model
+  await post(page, '/api/send', { ws, id, text: 'option model\noption resume' });
+  await expect.poll(() => texts(ws, id)).toContain('model="haiku2"');
+  expect(texts(ws, id)).toContain('resume=undefined');
+  // a new spawn of the role resolves the new id too
+  await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'swapped', task: 'option model', role: 'searcher' })}`, 'result');
+  await expect.poll(() => spawned(ws, 'swapped')).toBeTruthy();
+  await expect.poll(() => texts(ws, spawned(ws, 'swapped').id)).toContain('model="haiku2"');
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, squadsFile, type Role } from '../../src/agents/squads.ts';
+import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, swapLoginModels, squadModelChanges, squadsFile, type Role, type Squad, type SquadModelChanges } from '../../src/agents/squads.ts';
 import { updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig } from '../../src/agents/squads-config.ts';
 
@@ -123,6 +123,38 @@ test('a login model remove is refused while a squad names it, and the last id ca
     writeFile(JSON.stringify({ version: 1, squads: [{ id: 'a', name: 'Main', arbiter: { connection: 'gw', model: 'qwen' }, roles: [{ ...ROLE, connection: 'gw', model: 'qwen' }] }] }));
     updateLoginSettings({ models: [OPUS] }, { referrersOf: loginModelReferrers }); // sonnet free to go
     assert.throws(() => updateLoginSettings({ models: [] }, { referrersOf: loginModelReferrers }), /Cannot remove the last model of the login catalog\. Every role that runs under no connection needs one\./);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// The login model swap (the Connections dialog): the catalog write keeps the new id, swapLoginModels rewrites
+// every no-connection reference in one validated write (a gateway-bound entry never moves), and the diff of a
+// squads edit names exactly what a re-lift must restart.
+test('a login model swap rewrites the no-connection references; the squads diff names the re-lift targets', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({ version: 1, squads: [
+      { id: 'a', name: 'Main', arbiter: { model: 'sonnet' }, roles: [ROLE, { id: 'gw', description: 'gateway bound', model: 'sonnet', connection: 'gw' }], logists: [{ id: 'git-ops', description: 'git', model: 'sonnet' }, { id: 'gwops', description: 'git', model: 'sonnet', connection: 'gw' }] },
+      { id: 'b', name: 'Other', roles: [{ ...ROLE, id: 'reviewer' }] },
+    ] }));
+    const cap = () => ({ capabilities: { vision: true, websearch: true } });
+    const HAIKU = { id: 'haiku', ...cap() }, SONNET = { id: 'sonnet', ...cap() }, OPUS = { id: 'opus', ...cap() }, QWEN = { id: 'qwen', ...cap() };
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'k', harness: 'claude-code', models: [SONNET] }], login: { models: [HAIKU, SONNET, OPUS] } }));
+    // the swap save: the guard exempts the swapped id, the catalog write lands first so the rewrite validates
+    updateLoginSettings({ models: [HAIKU, QWEN, OPUS] }, { referrersOf: loginModelReferrers, swaps: [{ from: 'sonnet', to: 'qwen' }] });
+    swapLoginModels([{ from: 'sonnet', to: 'qwen' }]);
+    const s = readStore();
+    assert.equal(s.squads[0].arbiter!.model, 'qwen');
+    assert.deepEqual(s.squads[0].roles.map((r) => [r.id, r.model]), [['coder', 'qwen'], ['gw', 'sonnet']]); // the gateway-bound role stays
+    assert.deepEqual(s.squads[0].logists!.map((g) => [g.id, g.model]), [['git-ops', 'qwen'], ['gwops', 'sonnet']]);
+    assert.equal(s.squads[1].roles[0].model, 'qwen'); // the other squad's no-connection name moved too
+    assert.deepEqual(loginModelReferrers('qwen'), ['Main: arbiter, role coder, logist git-ops', 'Other: role reviewer']);
+    // the pure diff: a role, logist or arbiter whose model id changed; the arbiter through its ARBITER_MODEL fallback
+    const base = (over: Partial<Squad>): Squad => ({ id: 'a', name: 'Main', roles: [{ ...ROLE, model: 'qwen' }], logists: [{ id: 'git-ops', description: 'git', model: 'qwen' }], ...over });
+    const diff = squadModelChanges(base({ arbiter: { model: 'qwen' } }), base({ arbiter: { model: 'qwen' }, roles: [{ ...ROLE, model: 'opus' }], logists: [{ id: 'git-ops', description: 'git', model: 'haiku' }] }));
+    assert.deepEqual(diff, { roles: [{ id: 'coder', from: 'qwen', to: 'opus' }], logists: [{ id: 'git-ops', from: 'qwen', to: 'haiku' }] }); // the arbiter did not move: no key
+    assert.equal(squadModelChanges(base({}), base({})), undefined); // nothing moved at all
+    assert.deepEqual(squadModelChanges(base({}), base({ arbiter: { model: 'opus' } })), { roles: [], logists: [], arbiter: { from: 'sonnet', to: 'opus' } }); // absent block: the implicit default moved
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

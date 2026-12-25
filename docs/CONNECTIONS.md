@@ -70,6 +70,7 @@ Catalog rules:
 
 - The catalog is what an arbiter, role or logist under no connection may name.
 - A model a squad names cannot be removed; the refusal lists the squads. The last id can never be removed either.
+- Renaming a model id in place is the swap: the save warns first (the squads, roles and logists naming the old id, and that their running sessions stop cleanly and start fresh ones on the new model), then rewrites every no-connection reference in the squads file to the new id and re-lifts the sessions on the old one. A bare remove of a named model stays refused.
 - An absent or empty record enforces nothing.
 - While the record is empty, a boot seed adopts haiku, sonnet and opus plus every model string the squads file names under no connection, all capabilities true.
 - The arbiter's reset bounds read the entries like a connection's model entry; without a value the session-reported window and the 50 / 75 percent defaults apply.
@@ -122,6 +123,8 @@ Resolution: the workspace's own id, else the file's `defaultSquadId`, else the f
 Changing a workspace's squad stops all its sessions and starts fresh ones (the note names the squad); the conversations do not survive, files and worktrees do.
 
 Editing the squads file while the server runs (Squads dialog or on disk) needs no restart for the file itself: every spawn reads it live. The arbiter and the leads of each workspace whose squad changed are told on their next message with a `[squad]` note naming the file to reread, because the role list and logist roster a live session remembers went stale with the edit. A workspace on an untouched squad gets no note.
+
+A model id changed on a role, a logist or the arbiter block re-lifts the sessions still running the old id: they stop the way a stop_agent stops (worktree and entry stay, a working turn is interrupted), the next send or spawn starts a fresh session on the new model, and the arbiter is told which agents were re-lifted and why. Nothing is lost beyond the session context: worktrees, task memory folders and the squad config survive. A model picked explicitly per agent (the sidebar picker) is never touched by a squad edit.
 
 Squad fields:
 

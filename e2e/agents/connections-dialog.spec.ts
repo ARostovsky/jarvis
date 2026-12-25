@@ -740,3 +740,43 @@ test('the login save persists full entries; the referrer guard refuses a REMOVE 
   } finally { await post(page, '/api/squads/delete', { id: squad.id }); }
 });
 
+// The login model swap of the same pane: a model id edited in place while a squad names it warns
+// first in the shared #choice overlay (the affected squads, roles and logists, and what happens to the
+// running sessions), CANCEL keeps everything, and SAVE AND RESTART rewrites the squad's references to the
+// new id and keeps it in the catalog. The squad names its own model, so the shared server's example squad
+// stays out of the affected list and untouched.
+test('the login save warns before a model swap: the affected squads, then SAVE AND RESTART rewrites them', async ({ page }) => {
+  writeConnections([], { login: { effortMap: {}, models: [...LOGIN.models, { id: 'swapper', capabilities: { vision: true, websearch: true } }] } });
+  const squadName = uniq('lgswap');
+  const squad = (await (await post(page, '/api/squads/create', { name: squadName, roles: [{ id: 'searcher', description: 'Mechanical lookups.', model: 'swapper' }] })).json()) as any;
+  try {
+    await openDlg(page);
+    await dlg(page).locator('.cd-row.login').click();
+    const pane = dlg(page).locator('#connDetail');
+    await expect(pane.locator('.cf-model')).toHaveCount(4); // the record's order: haiku, sonnet, opus, swapper
+    await pane.locator('.cf-model').nth(3).getByLabel('Model id').fill('swapper-2');
+    await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+    // the confirm: the affected list and the running-session sentence in the shared overlay
+    await expect(page.locator('#choice')).toBeVisible();
+    await expect(page.locator('#choiceTitle')).toHaveText('SWITCH MODEL');
+    await expect(page.locator('#choiceText')).toContainText('1 squad uses model "swapper" of the Anthropic login:');
+    await expect(page.locator('#choiceText')).toContainText(`- ${squadName}: role searcher`);
+    await expect(page.locator('#choiceText')).toContainText('Renamed to "swapper-2".');
+    await expect(page.locator('#choiceQuestion')).toContainText('starts a fresh session on the new model');
+    // CANCEL keeps the catalog and the squad as they were
+    await page.locator('#choice').getByRole('button', { name: 'CANCEL' }).click();
+    await expect(page.locator('#choice')).not.toBeVisible();
+    let api = await (await page.request.get('/api/connections')).json();
+    expect(api.login.models.map((m: any) => m.id)).toEqual(['haiku', 'sonnet', 'opus', 'swapper']);
+    // the pane is still dirty with the edit: SAVE again, confirm this time
+    await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(page.locator('#choice')).toBeVisible();
+    await page.locator('#choice').getByRole('button', { name: 'SAVE AND RESTART' }).click();
+    await expect(dlg(page).locator('.cf-result')).toHaveText('Saved');
+    api = await (await page.request.get('/api/connections')).json();
+    expect(api.login.models.map((m: any) => m.id)).toEqual(['haiku', 'sonnet', 'opus', 'swapper-2']);
+    const store = await (await page.request.get('/api/squads')).json();
+    expect(store.squads.find((q: any) => q.id === squad.id).roles[0].model).toBe('swapper-2');
+  } finally { await post(page, '/api/squads/delete', { id: squad.id }); }
+});
+

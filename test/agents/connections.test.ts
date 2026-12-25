@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync }
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, updateLoginSettings, loginEffortMap, loginModelEntry, loginCatalog, writeLoginCatalog, HARNESS } from '../../src/agents/connections.ts';
+import { connectionsFile, createConnection, updateConnection, deleteConnection, setDefaultConnection, listConnections, normalizeBaseUrl, resolveConnection, connectionEnv, withConnection, connectionKey, testConnection, readStore, claudePathOverride, updateLoginSettings, loginSwapsOf, loginEffortMap, loginModelEntry, loginCatalog, writeLoginCatalog, HARNESS } from '../../src/agents/connections.ts';
 import { effortFor } from '../../src/agents/agents-roles.ts';
 import { resetBounds } from '../../src/agents/reset.ts';
 
@@ -290,6 +290,35 @@ test('login settings: round trip, effort map and reset bounds applied, and an al
     updateLoginSettings({ effortMap: {}, models: [] });
     assert.equal(loginEffortMap(), undefined);
     assert.equal(readStore().login, undefined); // an all-empty save removes the record
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// The swap list of a login save: only a from-model that leaves the catalog for a to-model that stays is
+// effective; the rest of the body's swaps list is dropped, so it cannot smuggle a dangling reference past
+// the REMOVE guard, and only an effective swap is exempt from it.
+test('a login swap: the effective list is filtered, and the REMOVE guard exempts a swapped id', () => {
+  const d = home();
+  try {
+    const cap = () => ({ capabilities: { vision: true, websearch: true } });
+    updateLoginSettings({ models: [{ id: 'haiku', ...cap() }, { id: 'sonnet', ...cap() }, { id: 'opus', ...cap() }] });
+    const next = [{ id: 'haiku', ...cap() }, { id: 'sonnet-6', ...cap() }, { id: 'opus', ...cap() }];
+    assert.deepEqual(loginSwapsOf({ models: next, swaps: [
+      { from: 'sonnet', to: 'sonnet-6' }, // effective
+      { from: 'sonnet', to: 'other' }, // a duplicate from: the first wins
+      { from: 'haiku', to: 'opus' }, // haiku stays: not a swap
+      { from: 'alien', to: 'sonnet-6' }, // unknown id
+      { from: 'sonnet', to: 'sonnet' }, // to equals from
+      { from: 'opus', to: 'gone' }, // to does not stay
+      'junk',
+    ] }), [{ from: 'sonnet', to: 'sonnet-6' }]);
+    assert.deepEqual(loginSwapsOf({ models: next }), []); // no swaps key: nothing, a plain save
+    // two models leave together: both swaps are effective in one save
+    assert.deepEqual(loginSwapsOf({ models: [{ id: 'haiku', ...cap() }, { id: 'sonnet-6', ...cap() }], swaps: [{ from: 'sonnet', to: 'sonnet-6' }, { from: 'opus', to: 'haiku' }] }), [{ from: 'sonnet', to: 'sonnet-6' }, { from: 'opus', to: 'haiku' }]);
+    // the guard: a swapped id is exempt even while a squad names it, an unlisted one is still refused
+    const refs = (id: string) => (id === 'sonnet' ? ['Main: role coder'] : id === 'opus' ? ['Main: role reviewer'] : []);
+    updateLoginSettings({ models: next }, { referrersOf: refs, swaps: [{ from: 'sonnet', to: 'sonnet-6' }] });
+    assert.deepEqual(loginCatalog().map((m) => m.id), ['haiku', 'sonnet-6', 'opus']);
+    assert.throws(() => updateLoginSettings({ models: [{ id: 'haiku', ...cap() }, { id: 'sonnet-6', ...cap() }] }, { referrersOf: refs, swaps: [{ from: 'sonnet', to: 'sonnet-6' }] }), /1 squad uses model "opus"/); // opus also leaves and is not swapped
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
