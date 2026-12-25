@@ -32,7 +32,7 @@ test('the real panel data renders: numbers, chips, text, null, hidden by default
   await expect(card.locator('.grp span, .mt .lb')).toHaveText(['Load', 'Running', 'Queued', 'Verdict', 'Reason', 'Missing', 'Cache', 'Cache used', 'Cache free']);
   const row = (label: string) => card.locator('.mt', { hasText: label });
   await expect(row('Running').locator('.vl')).toHaveText('41');
-  await expect(row('Cache used').locator('.vl')).toHaveText('1,234.6%');
+  await expect(row('Cache used').locator('.vl')).toHaveText('1,235%');
   await expect(row('Verdict').locator('.chip')).toHaveText('hold');
   await expect(row('Verdict').locator('.chip')).toHaveClass(/warn/);
   await expect(row('Reason').locator('.txt')).toHaveText('queue is growing');
@@ -112,22 +112,23 @@ test('a failed collector has no card and shows as a chip that opens it in the co
   await expect(card).toHaveClass(/st-ok/, { timeout: 15_000 });
 });
 
-test('the Graphs button hides every sparkline, is kept per workspace across a reload and brings them back', async ({ page }) => {
+test('Show graphs hides every sparkline, is kept per workspace across a reload and brings them back', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set(METRICS);
   const { wsName } = await metricsWorkspace(page, src);
-  const blk = metricsBlock(page), btn = blk.getByRole('button', { name: 'Graphs' });
+  const blk = metricsBlock(page), gear = blk.getByRole('button', { name: 'Metrics panel settings' }), cfg = page.locator('.ms-cfg');
   await expect(blk.locator('.sp svg').first()).toBeVisible({ timeout: 15_000 });
-  await expect(btn).toHaveAttribute('aria-pressed', 'true');
-  await btn.click();
-  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  await gear.click();
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).uncheck();
   await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
   await expect(blk.locator('.sp svg:visible')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.reload();
   await page.waitForFunction('es.readyState === 1 && !replaying');
   await expect(page.locator('#tabs button.active .tn')).toHaveText(wsName);
-  await expect(metricsBlock(page).getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
-  await metricsBlock(page).getByRole('button', { name: 'Graphs' }).click();
+  await expect(metricsBlock(page).locator('.ms-list')).toHaveClass(/no-spark/); // the per-workspace layout survived the reload
+  await metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' }).click();
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).check();
   await expect(metricsBlock(page).locator('.sp svg').first()).toBeVisible();
 });
 
@@ -308,7 +309,7 @@ test('a wide panel lays the metrics out as a grid of tiles, a narrow one as one 
   await expect(card).toHaveClass(/st-ok/);
   await expect(card.locator('.mt', { hasText: 'Queued' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 });
   const cols = () => card.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
-  await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,234.6 %\nShare of the cache in use.'); // the hint follows on a new line; a tile may cut its label or value: the title has both
+  await expect(card.locator('.mt', { hasText: 'Cache used' })).toHaveAttribute('title', 'Cache used: 1,235 %\nShare of the cache in use.'); // the hint follows on a new line; a tile may cut its label or value: the title has both
   expect(await cols()).toBeGreaterThan(4); // a 180px tile minimum packs more than the old five columns
   const tileW = () => card.locator('.mt').first().evaluate((e) => e.getBoundingClientRect().width);
   expect(await tileW()).toBeGreaterThanOrEqual(180);

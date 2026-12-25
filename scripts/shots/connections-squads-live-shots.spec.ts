@@ -24,7 +24,7 @@ import { needShotsDir, getJson, openLive, makeShots } from './live-shots-lib.ts'
 // under test is served from THIS checkout instead, through the test browser alone (the pipe-panel
 // spec's routeFix): the server itself is only read (GETs), never written, restarted or reconfigured.
 const fixed = (rel: string) => fileURLToPath(new URL(`../../public/css/${rel}`, import.meta.url));
-test.beforeEach(({ page }) => { page.route('**/css/connections.css', (r) => r.fulfill({ path: fixed('connections.css') })); });
+test.beforeEach(({ page }) => { page.route('**/css/connections.css', (r) => r.fulfill({ path: fixed('connections.css') })); page.route('**/css/squads.css', (r) => r.fulfill({ path: fixed('squads.css') })); });
 
 const bk = makeShots('connections-squads');
 needShotsDir();
@@ -199,6 +199,11 @@ test('the Squads list dialog', async ({ page }) => {
     await expect(row.locator('.sp-sub')).toContainText(`ceiling $${s.costCeilingUsd ?? 0}, ${(s.roles ?? []).length} roles, ${(s.logists ?? []).length} logists`);
   }
   await expect(sqDlg(page).locator('.sq-add')).toHaveText('ADD SQUAD'); // never clicked: the empty form is a fixture state
+  // content-sized like the connections dialog's ADD MODEL, left-aligned with the rows, not a full-width bar (user report)
+  const addBox = await sqDlg(page).locator('.sq-add').boundingBox();
+  const rowBox = await sqDlg(page).locator('.sq-row').first().boundingBox();
+  expect(Math.round(addBox!.x)).toBe(Math.round(rowBox!.x));
+  expect(addBox!.width).toBeLessThan(rowBox!.width);
   await expect(sqDlg(page).locator('.sq-note')).toContainText('The default squad is preselected');
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'squads-list', sqDlg(page));

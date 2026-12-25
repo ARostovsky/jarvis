@@ -53,16 +53,14 @@ test('the wide header: a failed collector is a "1 failed" chip with the error in
   await expect(blk.locator('.pn-sum-w .chip')).toHaveText(['1 collector']); // nothing wrong: the neutral total
 });
 
-test('Graphs is a pressed toggle, folds away with the section; the Panel metrics button opens the panel-layout tab, no hidden count anywhere', async ({ page }) => {
+test('the graphs switch lives in the gear popover, not the head; the Panel metrics button opens the panel-layout tab, no hidden count anywhere', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'hid', label: 'Hidden one', value: 2, default: false }]);
   await page.setViewportSize({ width: 1200, height: 900 });
   await metricsWorkspace(page, src);
   const blk = metricsBlock(page);
   await expect(blk.locator('.ms .mt')).toHaveCount(1, { timeout: 15_000 }); // the default:false metric starts hidden
-  const graphs = blk.getByRole('button', { name: 'Graphs' });
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true');
-  expect(await graphs.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(79, 216, 255, 0.18)');
+  await expect(blk.getByRole('button', { name: 'Graphs' })).toHaveCount(0); // the leftover head button is gone: the gear's Show graphs is the only switch
   const settings = blk.getByRole('button', { name: 'Panel metrics' }); // Q11/S5: the button names the tab it opens
   await expect(settings).toHaveAttribute('title', 'Metrics settings');
   await settings.click();
@@ -70,22 +68,19 @@ test('Graphs is a pressed toggle, folds away with the section; the Panel metrics
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#wsSetup .dtab[data-tab="metrics"]')).toHaveText('Panel metrics'); // Q11: the tab configures the panel, not the collectors
   await page.keyboard.press('Escape');
-  // a folded section is its header row: no Graphs, no Panel metrics, no gear and no hidden count in it, and the hover fill sits on the whole header
+  // a folded section is its header row: no Panel metrics, no gear and no hidden count in it, and the hover fill sits on the whole header
   await blk.locator('.pn-tog').click();
-  await expect(graphs).toHaveCount(0);
   await expect(settings).toHaveCount(0);
   await expect(blk.getByRole('button', { name: 'Metrics panel settings' })).toHaveCount(0);
   await expect(blk.locator('.ms-hide')).toHaveCount(0); // the hidden count appears nowhere
   await expect(blk.locator('.pn-h')).not.toContainText('hidden');
   await blk.locator('.pn-tog').click();
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true');
   await expect(blk.locator('.pn-h')).not.toContainText('hidden'); // expanded either: no "N hidden" line
 });
 
-// The graphs toggle is a tier change, not a vanish: off, the tiles drop the sparkline and narrow to
-// their head row; on, the plots draw again on the fixed 91px tier. The tier of 0888a4de priced the
-// no-spark tiles too, so the press only hid the plots and left tall empty tiles (the reported live bug).
-test('the GRAPHS toggle narrows the tiles to their head row and back, the plots visible on the fixed tier', async ({ page }) => {
+// The graphs switch is a tier change, not a vanish: off, the tiles drop the sparkline and land on
+// the fixed 40px graphs-off tier; on, the plots draw again on the fixed 91px tier.
+test('Show graphs narrows the tiles to the 40px tier and back, the plots visible on the fixed tier', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([{ id: 'up', label: 'Up', value: 1 }, { id: 'two', label: 'Two', value: 2 }]);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -94,7 +89,7 @@ test('the GRAPHS toggle narrows the tiles to their head row and back, the plots 
   await expect(card.locator('.mt', { hasText: 'Up' }).locator('.sp svg')).toHaveCount(1, { timeout: 15_000 }); // two polls in: the history exists, the plot is final
   await panelW(page, 1000);
   await expect.poll(async () => (await blk.boundingBox())!.width).toBeGreaterThan(900); // the wide tile grid
-  const graphs = blk.getByRole('button', { name: 'Graphs' });
+  const gear = blk.getByRole('button', { name: 'Metrics panel settings' }), cfg = page.locator('.ms-cfg');
   // the whole tier in one read: the panel re-renders on every poll round, and two separate reads can straddle a rebuild
   const tier = () => card.locator('.mt').evaluateAll((els) => ({
     hs: els.map((e) => Math.round(e.getBoundingClientRect().height)),
@@ -104,19 +99,21 @@ test('the GRAPHS toggle narrows the tiles to their head row and back, the plots 
   expect(on.hs).toHaveLength(2);
   expect(on.hs.every((h) => Math.abs(h - 91) <= 1)).toBe(true); // the fixed tier, both tiles
   for (const [d, h] of on.sp) { expect(d).not.toBe('none'); expect(h).toBeGreaterThanOrEqual(30); } // the plot draws in its slot
-  await graphs.click();
+  await gear.click();
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).uncheck();
   await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
   await expect.poll(async () => {
     const t = await tier();
-    return t.hs.length === 2 && t.hs.every((h) => h < 60) && t.sp.every(([d]) => d === 'none');
-  }, { message: 'the tiles narrowed to their head row, the sparkline gone' }).toBe(true);
+    return t.hs.length === 2 && t.hs.every((h) => Math.abs(h - 40) <= 1) && t.sp.every(([d]) => d === 'none');
+  }, { message: 'the tiles narrowed to the 40px graphs-off tier, the sparkline gone' }).toBe(true);
   await expect.poll(() => metricsUiOf(ws).graphs).toBe(false);
-  await graphs.click();
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).check();
   await expect.poll(async () => {
     const t = await tier();
     return t.hs.every((h) => Math.abs(h - 91) <= 1) && t.sp.every(([, h]) => h >= 30);
   }, { message: 'the fixed tier back, the plots drawing again' }).toBe(true);
   await expect.poll(() => metricsUiOf(ws).graphs).toBe(true);
+  await page.keyboard.press('Escape');
 });
 
 test('the head gear opens the settings popover: Group headers and Show graphs with their hints, one box per source; the View menu keeps only the panel checkboxes', async ({ page }) => {
@@ -135,12 +132,15 @@ test('the head gear opens the settings popover: Group headers and Show graphs wi
   await expect(cfg).toBeVisible();
   await expect(cfg.getByRole('checkbox', { name: 'Group headers' })).not.toBeChecked(); // off by default
   await expect(cfg).toContainText('a dragged tile stays inside its group'); // the one-line hint under the toggle
-  await expect(cfg.getByRole('checkbox', { name: 'Show graphs' })).toBeChecked(); // on by default, the same setting as the head button
+  await expect(cfg.getByRole('checkbox', { name: 'Show graphs' })).toBeChecked(); // on by default, the per-workspace graphs setting
   await expect(cfg.locator('label[data-src]', { hasText: a.name })).toHaveCount(1); // one box per source, the section that moved out of the View menu
   await expect(cfg.locator('label[data-src]', { hasText: b.name })).toHaveCount(1);
   // the source boxes sit flush with the toggles above: no indent carries over from the old View-menu subgroup list
   const srcX = (await cfg.locator('label[data-src]', { hasText: a.name }).locator('input').boundingBox())!.x;
   expect(srcX).toBe((await cfg.getByRole('checkbox', { name: 'Group headers' }).boundingBox())!.x);
+  // the hint under a toggle starts at the label text's left edge, not left of it
+  const hintX = (await cfg.locator('.hint').first().boundingBox())!.x;
+  expect(Math.round(hintX)).toBe(Math.round((await cfg.getByText('Group headers', { exact: true }).boundingBox())!.x));
   // the gear glyph sits in its button: base.css fixes every bare svg to the viewport as the graph canvas, so the pin must hold
   const gearSvg = await gear.locator('svg').evaluate((s) => { const b = s.getBoundingClientRect(), r = s.closest('button')!.getBoundingClientRect(); return { w: b.width, in: b.x >= r.x && b.y >= r.y && b.right <= r.right && b.bottom <= r.bottom, off: b.x + b.width / 2 - (r.x + r.width / 2) }; });
   expect(gearSvg.w).toBe(14); // body.panel-open svg (graph.css) would flatten it to 0 without the .pn-btn specificity
@@ -151,10 +151,9 @@ test('the head gear opens the settings popover: Group headers and Show graphs wi
   await expect(metricCard(page, a.name).locator('.grp span')).toHaveText(['Load']);
   await expect.poll(() => metricsUiOf(ws).groups).toBe(true);
   await expect(cfg).toBeVisible();
-  // Show graphs writes the same per-workspace setting as the head button: the sparklines hide, the pressed state follows
+  // Show graphs writes the per-workspace setting: the sparklines hide at once
   await cfg.getByRole('checkbox', { name: 'Show graphs' }).uncheck();
   await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
-  await expect(blk.getByRole('button', { name: 'Graphs' })).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => metricsUiOf(ws).graphs).toBe(false);
   await expect(cfg).toBeVisible();
   // a source box hides that collector's card in this workspace only
@@ -253,10 +252,8 @@ test('the narrow header: the count chips collapse into one "N issues" chip, the 
   await expect(one).toHaveClass(/crit/); // a failed part is present, so the worst colour wins
   await expect(one).toHaveAttribute('title', '1 failed, 2 warning, 1 ok'); // the parts in the title
   await expect(blk.locator('.ms-hide')).toHaveCount(0); // the hidden metric of the failed collector shows no count
-  const graphs = blk.getByRole('button', { name: 'Graphs' });
-  await expect(graphs).toBeVisible();
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true');
   await expect(blk.getByRole('button', { name: 'Panel metrics' })).toBeVisible();
+  await expect(blk.getByRole('button', { name: 'Metrics panel settings' })).toBeVisible();
   const head = blk.locator('.pn-h');
   expect((await head.boundingBox())!.height).toBeLessThanOrEqual(40); // everything in one header row
   await expectNoHOverflow(head);
@@ -348,6 +345,21 @@ test('a text tile takes one grid column like the others, wraps and clamps in two
     focused = await more.evaluate((e) => document.activeElement === e);
   }
   expect(focused).toBe(true);
+  // the graphs-off twin of the tier: the same variants on the fixed 40px row, the text single-line in the head row's value slot
+  await metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' }).click();
+  const cfg = page.locator('.ms-cfg');
+  await cfg.getByRole('checkbox', { name: 'Show graphs' }).uncheck();
+  await expect(metricsBlock(page).locator('.ms-list')).toHaveClass(/no-spark/);
+  await expect.poll(async () => {
+    const hs = await card.locator('.mt').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    return hs.length === 5 && hs.every((h) => Math.abs(h - 40) <= 1);
+  }, { message: 'the 40px graphs-off tier, every variant' }).toBe(true);
+  await expect(txt).toHaveCSS('text-overflow', 'ellipsis'); // one line, the cut marked
+  await expect(txt).toHaveCSS('white-space', 'nowrap');
+  const spill = await txt.evaluate((t) => { const tile = t.closest('.mt')!.getBoundingClientRect(), b = t.getBoundingClientRect(); return Math.max(0, b.right - tile.right - 1, tile.left - b.left - 1); });
+  expect(spill, 'the single-line text stays inside the tile frame').toBe(0);
+  await expect(card.locator('.mt .more')).toHaveCount(0); // the value slot the single-line text owns: the button never shows, the full text stays in the title
+  await page.keyboard.press('Escape');
   // a short text tile clamps nothing: no button
   src.set([{ id: 'reason', label: 'Reason', text: true, value: 'all good' }, { id: 'n', label: 'Plain number', value: 3 }]);
   await expect(card.locator('.mt .more')).toHaveCount(0, { timeout: 15_000 });

@@ -121,7 +121,7 @@ function metricsTab(host, { ws, onDirty = null }) {
   clear.onclick = () => { q = ''; search.value = ''; clear.hidden = true; draw(); search.focus(); };
   const graphs = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!work.graphs });
   graphs.addEventListener('change', () => { work.graphs = graphs.checked; changed(); });
-  const graphsRow = h('label', 'mt-graphs', graphs, h('span', '', 'Graphs on by default'), h('span', 'mt-note', '(the Graphs button in the panel still toggles it)'));
+  const graphsRow = h('label', 'mt-graphs', graphs, h('span', '', 'Graphs on by default'), h('span', 'mt-note', '(the settings popover of the panel head still toggles it)'));
   const btn = (label, run, title) => { const b = h('button', 'btn quiet', label); b.type = 'button'; if (title) b.title = title; b.onclick = run; return b; };
   const allItems = () => sources.flatMap((s) => s.metrics.map((m) => [s, m]));
   const acts = h('div', 'mt-acts',

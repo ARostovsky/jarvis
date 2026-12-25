@@ -442,7 +442,7 @@ test('squad edit dialog prefilled from the canonical template', async ({ page })
   await expect(editDlg(page).getByLabel('Arbiter effort')).toHaveValue(''); // the template sets no arbiter effort
   await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
   await expect(editDlg(page).locator('.se-sum')).toHaveCount(5);
-  await expect(editDlg(page).locator('.se-sum').first()).toContainText('searcher');
+  await expect(editDlg(page).locator('.se-sum .se-id')).toHaveText(['coder', 'planner', 'reviewer', 'searcher', 'vision']); // the rows sort by id, the template order was searcher first
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // the two template logists as collapsed rows
   await editDlg(page).getByRole('tab', { name: 'General' }).click();

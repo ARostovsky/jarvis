@@ -373,11 +373,11 @@ test('popovers-choice-10: the delete confirm on the shared dialog frame', async 
   await expect(choice.locator('#choiceTitle')).toHaveText('DELETE CONNECTION');
   await expect(choice.locator('#choiceQuestion')).toContainText('Delete "Shots gateway"?');
   const buttons = choice.locator('#choiceButtons button');
-  await expect(buttons).toHaveText(['DELETE', 'CANCEL']);
-  await expect(buttons.first()).toHaveClass(/warn/); // the danger choice wears the red outline tier, not a .danger class (button-layout spec)
+  await expect(buttons).toHaveText(['CANCEL', 'DELETE']); // CANCEL leads, the lone danger choice takes the confirm seat
+  await expect(buttons.last()).toHaveClass(/warn/); // the danger choice wears the red outline tier, not a .danger class (button-layout spec)
   expect(await audit(choice, { item: '#choiceButtons button' })).toEqual([]);
   await shot(page, 'popovers-choice-10', choice);
-  await buttons.last().click(); // CANCEL closes without deleting
+  await buttons.first().click(); // CANCEL closes without deleting
   await expect(choice).not.toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dlg).not.toBeVisible();

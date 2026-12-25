@@ -63,13 +63,12 @@ export function layout() {
     const vis = fold ? [] : pool.slice(0, GRAY_CAP * grayN(a.agent.id)); // the newest GRAY_CAP per revealed page while the pool is open
     return { subs, fold, rec, gry: fGry, pool, vis, rest: pool.length - vis.length };
   };
-  // The gray block of a fan: its revealed moons packed GAP apart plus, while an arc-end badge sits in
-  // its last slot (the parked +N of a closed pool, the remainder of an open one with more to reveal),
-  // that badge's slice.
+  // The gray block of a fan: its revealed moons packed GAP apart plus, while the arc-end remainder of
+  // an open pool with more to reveal sits in its last slot, that badge's slice.
   const grayBlock = (f, rTop) => {
     const hAng = HANDLE / (rTop + 2 * RING_GAP);
-    const slot = !f.fold && f.pool.length && (!f.vis.length || f.rest > 0) ? hAng : 0;
-    return { gb: (f.vis.length * GAP) / (rTop + 2 * RING_GAP) + slot, hAng, slot };
+    const slot = !f.fold && f.vis.length && f.rest > 0 ? hAng : 0;
+    return { gb: (f.vis.length * GAP) / (rTop + 2 * RING_GAP) + slot, slot };
   };
   // Angle each top agent needs: its own slot, or its two packed fan rows side by side, the fresh
   // block and the gray block with its badge slot.
@@ -131,15 +130,15 @@ export function layout() {
       a.badge.children[2].setAttribute('y1', -36);
       a.badge.children[2].setAttribute('y2', -36);
     }
-    // The fan's gray controls, by zero rule. The rim badge (a.gray): the parked '+N' in the gray
-    // block's last slot next to the fan while the pool is closed, and the '−' that closes the pool
-    // fully while it is open - parked on the lead's own rim, the cyan badge's corner mirrored below
-    // it, like the core's handle on the arbiter's rim. The arc-end remainder (a.more): '+N' with
-    // what the open pool still hides, next to the last revealed moon, one click three more out; gone
-    // when nothing remains. With nothing expandable (the pool hidden by hand) neither renders.
+    // The fan's gray controls, by zero rule. The rim badge (a.gray): the parked '+N' while the pool
+    // is closed and the '−' that closes it fully while it is open, both on the lead's own rim, the
+    // cyan badge's corner mirrored below it, like the core's handle on the arbiter's rim. The arc-end
+    // remainder (a.more): '+N' with what the open pool still hides, next to the last revealed moon,
+    // one click three more out; gone when nothing remains. With nothing expandable (the pool hidden
+    // by hand) neither renders.
     a.gray.classList.toggle('folded', f.fold || !f.pool.length);
     a.more.classList.toggle('folded', f.fold || !f.vis.length || !f.rest);
-    const { gb, hAng, slot } = grayBlock(f, rTop);
+    const { gb, slot } = grayBlock(f, rTop);
     const spread = gb - slot; // the packed arc the revealed moons share
     if (!f.fold && f.pool.length) {
       a.gray.children[0].setAttribute('r', badgeR(f.vis.length ? 0 : f.pool.length));
@@ -155,13 +154,11 @@ export function layout() {
         a.gray.children[2].setAttribute('x2', 45);
         a.gray.children[2].setAttribute('y1', 36);
         a.gray.children[2].setAttribute('y2', 36);
-      } else { // parked next to the fan with the whole count: one click reveals the newest GRAY_CAP
-        const hp = at(lead + gb / 2 - hAng / 2, rTop + 2 * RING_GAP); // the arc's last slot, next to the last gray moon
-        handles.push(hp);
-        a.gray.children[0].setAttribute('cx', hp.x - a.p.x);
-        a.gray.children[0].setAttribute('cy', hp.y - a.p.y);
-        a.gray.children[1].setAttribute('x', hp.x - a.p.x);
-        a.gray.children[1].setAttribute('y', hp.y - a.p.y + 6);
+      } else { // parked on the lead's own rim with the whole count, the open minus's own corner: one click reveals the newest GRAY_CAP
+        a.gray.children[0].setAttribute('cx', 36);
+        a.gray.children[0].setAttribute('cy', 36);
+        a.gray.children[1].setAttribute('x', 36);
+        a.gray.children[1].setAttribute('y', 42);
         a.gray.children[1].textContent = `+${f.pool.length}`;
         a.gray.children[1].classList.remove('folded');
         a.gray.children[2].classList.add('folded');

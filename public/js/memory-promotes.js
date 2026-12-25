@@ -49,7 +49,7 @@ export function showMemoryProposal(e) {
     h('small', '', `From workspace ${wsNames.get(e.from) ?? e.from}`),
     h('div', 'warn', 'Moves into the global memory tier, shared by every workspace, only when you approve it.'),
     e.hash && h('small', 'hash', `Content hash ${String(e.hash).slice(0, 12)}`),
-    view, reason, h('div', 'btn-pair', approve, reject)].filter(Boolean));
+    view, reason, h('div', 'btn-pair', reject, approve)].filter(Boolean)); // Reject left, the Approve confirm rightmost
   askAddTab(propKey(e), pane, { dataset: { memoryPromote: e.name, hash: e.hash ?? '' } });
 }
 export const removeMemoryProposal = (e) => askRemoveTab(propKey(e));

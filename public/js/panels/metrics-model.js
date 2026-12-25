@@ -89,8 +89,8 @@ export const withOrder = (o, kind, src, ids) => (kind === 's' ? { ...o, s: ids }
 export const withoutOrder = (o, src) => { if (src === undefined) return { s: [], m: {} }; const { [src]: _, ...m } = o.m; return { ...o, m }; };
 
 // ---- numbers ----
-// Thousands separator, at most one decimal.
-const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+// Thousands separator, whole numbers only (the display layer rounds; a script's own values stay untouched).
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 export const fmtNum = (v) => nf.format(v);
 
 // ---- sparkline ----

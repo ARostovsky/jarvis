@@ -148,10 +148,12 @@
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
-/* the end point is an HTML dot: it stays round under the stretched viewBox */
+/* the end point is an HTML dot: it stays round under the stretched viewBox. It sits fully inside the
+   plot box: an overhanging half would ride the scrollable overflow and trip the overflow audits the
+   moment the first dot renders (a poll-timing flake), so the centre marks the end point from inside */
 .ms .sp .dot {
   position: absolute;
-  right: -3px;
+  right: 0;
   width: 6px;
   height: 6px;
   margin-top: -3px;
@@ -217,7 +219,7 @@
 }
 .ms .chip {
   display: inline-block;
-  padding: 1px var(--chip-in);
+  padding: 2px var(--chip-in) 0; /* a word with no descenders reads centered: the ink sits a pixel lower, the box height is unchanged */
   border: 1px solid var(--cyan-dim);
   font: 600 12px/16px var(--font-mono);
   letter-spacing: .04em;
@@ -468,11 +470,22 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: 'lb vl';
     grid-template-rows: none; /* the sparkline track leaves the tile too: no empty minmax(30px, 1fr) row would stay */
-    height: auto; /* graphs off narrows the tile off the fixed tier: the head is the whole tile, a text tile keeps its clamped lines */
+    height: 40px; /* the graphs-off tier: 8px padding + the 22px head row + the 2px frame, every variant as tall as every other */
   }
   .no-spark .ms .txt {
-    grid-area: auto;
-    grid-column: 1 / -1;
+    grid-area: vl; /* the head row's value slot, single-line: the full text stays in the tile title */
+    text-align: right; /* stretched into its area (not justify-self: end, which sizes the box to the unclipped text), so overflow hidden clips at the tile frame */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    -webkit-line-clamp: unset;
+  }
+  .no-spark .ms .mt:has(> .txt) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); /* an auto value track would size to the unclipped text and spill it across the tile's neighbours */
+  }
+  .no-spark .ms .mt .more {
+    display: none; /* the value slot the single-line text now owns; the tile title keeps the full text */
   }
 }
 /* the MORE popover of a cut text tile */
@@ -545,7 +558,7 @@
   accent-color: var(--cyan);
 }
 .ms-cfg .hint {
-  margin: -2px 0 2px 24px;
+  margin: -2px 0 2px 28px; /* one edge with the label text: the checkbox's 4px margin + 13px box + 8px gap */
   font-size: var(--fs-min);
   line-height: 1.45;
   color: var(--muted);

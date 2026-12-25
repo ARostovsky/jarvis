@@ -163,21 +163,26 @@ test('panels-extra-sparkline-tooltip: the hovered sparkline shows the tooltip an
   await expect(tip).toHaveCount(0); // the pointer left: the tooltip goes
 });
 
-test('panels-extra-graphs-on: the Graphs button pressed, the sparklines show', async ({ page }) => {
+test('panels-extra-graphs-on: the gear graphs switch on, the sparklines show', async ({ page }) => {
   const src = fakeMetricCollector();
   src.set([{ id: 'q', label: 'Queued jobs', value: 5 }, { id: 'h', label: 'Hit rate', value: 72, unit: '%' }]);
   await metricsWorkspace(page, src);
   const blk = metricsBlock(page);
-  const graphs = blk.getByRole('button', { name: 'Graphs' });
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true'); // graphs are on by default
-  const toggle = async () => {
-    for (let i = 0; i < 5 && (await graphs.getAttribute('aria-pressed')) === 'true'; i++) { await graphs.click().catch(() => {}); await page.waitForTimeout(200); }
-    await expect(graphs).toHaveAttribute('aria-pressed', 'false');
+  const gear = blk.getByRole('button', { name: 'Metrics panel settings' }), cfg = page.locator('.ms-cfg');
+  const graphsOn = async (on: boolean) => { // the redraw can detach the checkbox mid-press: retry until the state lands
+    for (let i = 0; i < 5; i++) {
+      await gear.click().catch(() => {});
+      const box = cfg.getByRole('checkbox', { name: 'Show graphs' });
+      if ((await box.isChecked()) === on) break;
+      await (on ? box.check() : box.uncheck()).catch(() => {});
+      await page.waitForTimeout(200);
+    }
+    await page.keyboard.press('Escape');
   };
-  await toggle(); // off: the sparklines go, the axis footer is gone in every state
+  await graphsOn(false); // off: the sparklines go, the axis footer is gone in every state
+  await expect(blk.locator('.ms-list')).toHaveClass(/no-spark/);
   await expect(blk.locator('.ft')).toHaveCount(0);
-  for (let i = 0; i < 5 && (await graphs.getAttribute('aria-pressed')) === 'false'; i++) { await graphs.click().catch(() => {}); await page.waitForTimeout(200); }
-  await expect(graphs).toHaveAttribute('aria-pressed', 'true'); // pressed again: the state the shot shows
+  await graphsOn(true); // on again: the state the shot shows
   await expect(blk.locator('.ft')).toHaveCount(0);
   await expect(blk.locator('.sp svg')).toHaveCount(2, { timeout: 15_000 });
   await shot(page, 'panels-extra-graphs-on.png', blk);

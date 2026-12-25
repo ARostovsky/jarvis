@@ -27,9 +27,6 @@ dialog button {
   padding: 8px var(--pad);
   margin-right: 6px;
 }
-dialog form[method="dialog"]:not(.dlg-body) {
-  margin-top: 14px;
-}
 .dlg-note {
   font-size: 13px;
   opacity: .8;

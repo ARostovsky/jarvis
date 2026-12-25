@@ -171,6 +171,7 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(rolesHead.locator('.se-lcount')).toHaveText('5 roles');
   await expect(rolesHead.getByRole('button', { name: 'ADD ROLE' })).toBeVisible();
   await expect(editDlg(page).locator('.se-sum')).toHaveCount(5);
+  await expect(editDlg(page).locator('.se-sum .se-id')).toHaveText(['coder', 'planner', 'reviewer', 'searcher', 'vision']); // the rows sort by id, the draft keeps insertion order
   await expect(editDlg(page).locator('.se-sum', { hasText: 'searcher' })).toContainText('Anthropic login, haiku, effort low, base searcher');
   const coderRow = editDlg(page).locator('.se-item', { hasText: 'coder' });
   await expect(coderRow.getByRole('button', { name: 'EDIT' })).toBeVisible();
@@ -191,6 +192,7 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(editDlg(page).getByRole('button', { name: 'ADD LOGIST' })).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'ADD FROM TEMPLATE' })).toBeVisible();
   await expect(editDlg(page).locator('.se-item')).toHaveCount(2); // one collapsed row per logist
+  await expect(editDlg(page).locator('.se-item .se-id')).toHaveText(['browser', 'git-ops']); // the rows sort by id, not the template order
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
   const gitopsRow = editDlg(page).locator('.se-item', { hasText: 'git-ops' });
   await expect(gitopsRow.locator('.se-id')).toHaveText('git-ops'); // the mono id leads the top line
@@ -205,7 +207,7 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   // the row text stays clickable, and a second open collapses the first
   const browserRow = editDlg(page).locator('.se-item', { hasText: 'browser' });
   await browserRow.locator('.se-sum').click();
-  const browser = editDlg(page).locator('.se-form'); // the template order: git-ops, then browser
+  const browser = editDlg(page).locator('.se-form'); // the sorted order puts browser first
   await expect(browser.getByLabel('Logist id')).toHaveValue('browser');
   await expect(browser.getByLabel('Logist model')).toHaveValue('sonnet');
   await expect(browser.getByLabel('Scope')).toHaveValue('server');

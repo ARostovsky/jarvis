@@ -9,6 +9,8 @@
   margin: 4px 0;
 }
 .ask-pane.memory-promote input {
+  width: 100%; /* the Reason input spans the pane like the staged-text box above it */
+  box-sizing: border-box;
   margin: 6px 0;
 }
 .mp-text {

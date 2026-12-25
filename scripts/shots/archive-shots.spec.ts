@@ -164,6 +164,13 @@ test('archive-group-empty-project.png: the no-project-folder group', async ({ pa
   await head.click();
   await expect(rows(page).filter({ visible: true })).toHaveCount(1);
   await expect(rows(page).locator('.arn')).toHaveText(nm);
+  // the RESTORE/DELETE pair sits on the 6px dialog-button rhythm, closer than the row's 12px text-column gap (user report)
+  const gaps = await dlg(page).evaluate(() => {
+    const r = [...document.querySelector<HTMLElement>('#archivedList .ari')!.children].map((el) => el.getBoundingClientRect());
+    return { pair: Math.round(r[3].left - r[2].right), text: Math.round(r[1].left - r[0].right) };
+  });
+  expect(gaps.pair).toBe(6);
+  expect(gaps.text).toBe(12);
   await shot(page, 'archive-group-empty-project', dlg(page));
   await page.keyboard.press('Escape');
 });
@@ -240,7 +247,7 @@ test('archive-delete-info.png: the DELETE info breakdown of an archived workspac
   await expect(text).toContainText('No parked ignored files to delete.');
   await expect(text).toContainText('No agent branches.');
   await expect(choice).toHaveClass(/warn/); // DELETE FOREVER is a danger choice: the amber frame
-  await expect(page.locator('#choiceButtons').getByRole('button')).toHaveText(['DELETE FOREVER', 'CANCEL']);
+  await expect(page.locator('#choiceButtons').getByRole('button')).toHaveText(['CANCEL', 'DELETE FOREVER']); // CANCEL leads, the lone danger choice takes the confirm seat
   await shot(page, 'archive-delete-info', choice);
   await page.locator('#choiceButtons').getByRole('button', { name: 'CANCEL' }).click();
   await expect(choice).toBeHidden();
@@ -296,7 +303,7 @@ test('archive-choice-danger.png: the danger frame of #choice on a dirty agent de
   await expect(choice).toHaveClass(/warn/); // DISCARD & DELETE is a danger choice: the amber frame
   await expect(page.locator('#choiceTitle')).toHaveText('FILES OUTSIDE GIT');
   await expect(page.locator('#choiceText')).toHaveText(`${agent.id}'s workdir is not in git, its files are deleted with it:\nnotes.txt`);
-  await expect(page.locator('#choiceButtons').getByRole('button')).toHaveText(['DISCARD & DELETE', 'CANCEL']);
+  await expect(page.locator('#choiceButtons').getByRole('button')).toHaveText(['CANCEL', 'DISCARD & DELETE']); // CANCEL leads, the lone danger choice takes the confirm seat
   await shot(page, 'archive-choice-danger', choice);
   await page.locator('#choiceButtons').getByRole('button', { name: 'CANCEL' }).click();
   await expect(choice).toBeHidden();

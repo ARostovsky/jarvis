@@ -134,8 +134,9 @@ const AUDIT_FN = (el: Element) => {
     const foot = !!b.closest('.dlg-foot');
     const label = ((b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 20)) || '(icon)';
     if (b.classList.contains('pn-btn')) {
-      // the two pipeline dialogs size the whole family to --pl-row-h (= --btn-h); the panels keep the 24px tier
-      const want = b.closest('#pipelinesDlg, #escalateDlg') ? btnH : ctlMin;
+      // the two pipeline dialogs size the whole family to --pl-row-h (= --btn-h); the head SETTINGS
+      // button rides the #tabs button height (32px, status.css); the panels keep the 24px tier
+      const want = b.closest('#pipelinesDlg, #escalateDlg') ? btnH : b.id === 'gear' ? 32 : ctlMin;
       const h = b.getBoundingClientRect().height;
       if (Math.abs(h - want) > 0.6) out.push({ rule: 'pn-btn tier height', path: pathOf(b), detail: `${label}: ${h}px, want ${want}px` });
       if (b.getAttribute('aria-pressed') === 'true' && !near(parse(s.backgroundColor), cy[0], cy[1], cy[2], .18)) out.push({ rule: 'pressed fills with the cyan .18 step', path: pathOf(b), detail: `${label}: ${s.backgroundColor}` });
@@ -261,7 +262,7 @@ test('buttons-empty-page-1.png: the empty page buttons before any workspace exis
   await expect(page.locator('#emptyArchive')).toBeHidden(); // no archived workspaces on the fresh server
   await shot(page, 'buttons-empty-page-1.png', page.locator('#empty > div'));
   await audit(page, 'buttons-empty-page-1.png', '#empty');
-  await shot(page, 'buttons-settings-2.png', page.locator('#gear')); // the SETTINGS head button: a .pn-btn of the chrome toolbar tier
+  await shot(page, 'buttons-settings-2.png', page.locator('#gear')); // the SETTINGS head button: a .pn-btn sized to the #tabs button height
   await audit(page, 'buttons-settings-2.png', '#gear');
 });
 

@@ -201,7 +201,8 @@ test('an agent hidden before hide times were stored stays hidden on replay and c
 // Q5=C: no second badge on a folded node; an unfolded fan splits its moons into a bright inner arc of
 // fresh ones and a gray outer arc of the three NEWEST long-stopped ones (10 minutes since the last
 // status change, the same clock as the auto-hide). The pool's two gray controls, by zero rule: the
-// rim badge, parked '+N' next to the fan while closed and the '−' on the lead's own rim while open;
+// rim badge, the parked '+N' on the lead's own rim while closed and the '−' in the same rim spot
+// while open;
 // the arc-end remainder '+N' with what the open pool still hides, one click three more out, gone when
 // nothing remains.
 test('a lead fan pages its long-stopped moons newest-first behind the gray controls', async ({ page }) => {
@@ -258,7 +259,10 @@ test('a lead fan pages its long-stopped moons newest-first behind the gray contr
   await expect(page.locator('#grayArcs')).toHaveAttribute('d', / A /); // fully revealed: the trail ends at the last moon
   await lead.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the rim minus closes the pool fully, whatever the depth
   for (const o of olds) await expect(o).toHaveClass(/folded/);
-  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+4'); // parked next to the fan with the whole count
+  const parked = lead.locator('.badge.gray:not(.more)');
+  await expect(parked).toHaveText('+4'); // parked on the lead's own rim with the whole count
+  expect(await parked.evaluate((g) => (g.children[0] as SVGCircleElement).getAttribute('cx'))).toBe('36'); // anchored to the node like the arbiter's own handle, never out at the arc
+  expect(await parked.evaluate((g) => (g.children[0] as SVGCircleElement).getAttribute('cy'))).toBe('36');
   await expect(lead.locator('.badge.gray.more')).toBeHidden();
   await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // closed pool: the trail is gone with the arc
   await lead.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the parked +N reveals the newest three again

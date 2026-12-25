@@ -525,8 +525,9 @@ test('empties-archived-search-22: the no-hit search of the Archived dialog', asy
   await page.getByRole('menuitem', { name: 'Archived workspaces…' }).click();
   const dlg = page.locator('#archived');
   await expect(dlg).toBeVisible();
-  // the note and the search carry the side air themselves: the body column has no padding (the list does)
-  expect(await dlg.locator('.dlg-body > p').evaluate((el) => getComputedStyle(el).margin)).toBe('0px 14px 10px');
+  // the note and the search carry the side air themselves: the body column has no padding (the list does);
+  // the note's top margin matches the 10px it leaves above the search (user report: less above than below)
+  expect(await dlg.locator('.dlg-body > p').evaluate((el) => getComputedStyle(el).margin)).toBe('10px 14px 10px');
   expect(await dlg.locator('#archSearch').evaluate((el) => getComputedStyle(el).margin)).toBe('0px 14px 10px');
   const body = await dlg.locator('.dlg-body').boundingBox();
   const search = await dlg.locator('#archSearch').boundingBox();

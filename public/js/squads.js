@@ -210,13 +210,13 @@ let seDirty = false; // its SAVE follows the connstyle rule too: ghost+disabled 
 const seDirtySet = (v) => { seDirty = v; saveSync($('squadEditSave'), v); };
 let seName = 'New squad'; // the subtitle: the name of the squad being edited
 
-const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name }))];
+const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name })).sort((x, y) => x.label.localeCompare(y.label))];
 const modelOptions = (connId) => {
   const c = connById(connId);
   // the options show the display label; the value stays the id the squad stores (an <option> title does not
   // render in Chromium, so the id is reached in the Connections dialog, not in the select); the login
   // branch lists the login record's model catalog (no connection: what a role may name)
-  return arr(c?.models).map((m) => ({ value: m.id, label: modelLabelOf(c, m.id) }));
+  return arr(c?.models).map((m) => ({ value: m.id, label: modelLabelOf(c, m.id) })).sort((x, y) => x.label.localeCompare(y.label));
 };
 const select = (value, options, { label = '', allowEmpty = true, emptyText = 'none' } = {}) => {
   const sel = document.createElement('select');
@@ -542,7 +542,8 @@ function drawRoles(panel) {
     renderSquadEdit();
   };
   panel.append(h('div', 'se-lhead', h('h4', '', 'Roles'), h('small', 'se-lcount', `${n} role${n === 1 ? '' : 's'}`), add));
-  for (const r of seDraft.roles) {
+  // sorted by id for display only; the draft keeps insertion order, so the save writes what was stored
+  for (const r of [...seDraft.roles].sort((a, b) => a.id.localeCompare(b.id))) {
     const open = seRoleOpen === r.id;
     const row = h('div', `se-item${open ? ' open' : ''}`);
     if (!open) {
@@ -582,7 +583,7 @@ function roleForm(r) {
   const label = inText(r.label ?? '', { label: 'Role label' });
   label.placeholder = 'any name, any language';
   label.oninput = () => { r.label = label.value; seDirtySet(true); };
-  const base = select(r.base ?? '', ['searcher', 'coder', 'vision', 'planner', 'reviewer'], { label: 'Base' });
+  const base = select(r.base ?? '', ['searcher', 'coder', 'vision', 'planner', 'reviewer'].sort(), { label: 'Base' });
   const promptDefault = () => roleDefault(r);
   const prompt = promptSection(() => r.prompt || roleDefault(r), (text) => { r.prompt = text === promptDefault() ? '' : text; }, 4000, promptDefault);
   base.onchange = () => { const unset = !r.prompt; r.base = base.value; seDirtySet(true); if (unset) prompt.set(promptDefault()); };
@@ -693,7 +694,8 @@ function drawLogists(panel) {
     addTpl.setAttribute('aria-expanded', 'true'); // lit while open, like the Tools dropdown
   };
   panel.append(h('div', 'se-lhead', h('h4', '', 'Logists'), h('small', 'se-lcount', `${n} logist${n === 1 ? '' : 's'}`), h('small', 'se-lnote', 'Server catalog lives in the Tools tab'), addTpl, add));
-  for (const l of seDraft.logists) {
+  // sorted by id for display only; the draft keeps insertion order, so the save writes what was stored
+  for (const l of [...seDraft.logists].sort((a, b) => a.id.localeCompare(b.id))) {
     const open = seLogistOpen === l.id;
     const row = h('div', `se-item${open ? ' open' : ''}`);
     if (!open) {
@@ -781,7 +783,7 @@ function logistForm(l) {
   scope.onchange = () => { l.scope = scope.value; seDirtySet(true); };
   const mode = select(l.mode ?? 'default', [
     { value: 'default', label: 'Default' }, { value: 'fresh', label: 'Fresh' }, { value: 'alwaysOn', label: 'Always on' },
-  ], { label: 'Mode', allowEmpty: false });
+  ].sort((x, y) => x.label.localeCompare(y.label)), { label: 'Mode', allowEmpty: false });
   mode.onchange = () => { l.mode = mode.value; seDirtySet(true); };
   // Tools dropdown (F5, a grid cell beside Scope and Mode): a button with the checked count, the popover
   // one checkbox per catalog server. A toggle only repaints the summary, no redraw of the form.

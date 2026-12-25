@@ -145,12 +145,12 @@ The **Code** tab and the review pane of a not-approved or changed collector shar
 
 - The panel is on by default for a new workspace; the switch lives per workspace in `metrics-ui.json`.
 - The gear button on the panel head opens the settings popover: **Group headers** (off by default; while on, a dragged tile stays inside its group), **Show graphs** (the same setting as the **Graphs** head button) and one box per source (hidden sources of this workspace).
-- Which metrics the panel shows is a per-workspace choice in the **Panel metrics** tab of Workspace setup: one checkbox per metric (**Always shown** metrics have no checkbox), the order of the cards and their tiles by drag, graphs on by default. The tab saves the whole layout (`metrics-ui.json`) with its **Save**; the panel's own Graphs button still toggles the graphs at once.
+- Which metrics the panel shows is a per-workspace choice in the **Panel metrics** tab of Workspace setup: one checkbox per metric (**Always shown** metrics have no checkbox), the order of the cards and their tiles by drag, graphs on by default. The tab saves the whole layout (`metrics-ui.json`) with its **Save**; the panel's own settings popover (the head gear) still toggles the graphs at once.
 - The header counts what is wrong: **N failed** (a failed collector; a link opens it selected in the **Metric collectors** dialog), **N critical** and **N warning** (metrics above their threshold), **N stale**; with nothing wrong it shows the neutral **N collectors**.
 - Under a 520px panel the counts collapse into one **N issues** chip whose tooltip lists the parts. The **N hidden** link and the **Panel metrics** button open the **Panel metrics** tab; a folded section keeps only the header row.
 - A failed collector has no card: its values are not trusted to be current, it lives on the header chip. A stale one keeps its card with its last values, the time coloured and the tooltip "Showing last values".
 - A metric above its threshold tints its whole row or tile (amber or red) and its tooltip names the level (Warning or Critical); a null value shows the words "no data".
-- The panel lays the cards out as tiles from 640px up (each tile at least 180px, every tile one fixed height whatever its content; with **graphs** off the tiles narrow to their head row); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button in the tile head that shows the full text.
+- The panel lays the cards out as tiles from 640px up (each tile at least 180px, every tile one fixed height whatever its content; with **graphs** off the tiles narrow to one fixed 40px head row); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button in the tile head that shows the full text.
 
 The program runs with your rights, outside any sandbox. Approve only what you read.
 
