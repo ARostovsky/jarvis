@@ -23,6 +23,7 @@ test('every agent prompt carries the background-run rule', () => {
     'Poll its output with BashOutput',
     'finish or TaskStop your own background commands',
     'A parked session is stopped after the idle TTL (90 minutes by default) and that stop kills its background commands',
+    'Never wait by sleeping: the harness re-invokes this session when a background command or sub-agent finishes; end the turn instead of sleeping or polling',
   ]) assert.ok(src.includes(s), s);
   assert.ok(ARBITER_PROMPT.includes('run_in_background: true'), 'the arbiter prompt carries it');
   assert.equal(src.split('${BACKGROUND_RUN_RULES}').length - 1, 2, 'rides in ARBITER_PROMPT and BOARD_PROMPT only');
@@ -138,6 +139,7 @@ test('arbiter prompt: lead-first delegation, small briefs, no separate review-sp
   const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8');
   const lead = src.match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
   assert.ok(lead.includes('When a sub-agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", restart it with a short summary of its state and the remaining work, instead of letting it continue.'), 'the lead restarts its overflowed sub-agents');
+  assert.ok(lead.includes('When you wait for sub-agents, end the turn: the harness re-invokes this session when one finishes; do not sleep-poll.'), 'the lead ends the turn instead of sleep-polling');
 });
 
 test('LEAD_PROMPT: a spawn result that opens with a NOTE is never proceeded on silently', () => {

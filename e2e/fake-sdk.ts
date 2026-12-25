@@ -36,6 +36,10 @@
 //   option <name>           says "<name>=<the query option as JSON>", e.g. option resume
 //   perm <name> <json>      asks options.canUseTool for a tool call, as the real SDK does for a call it cannot decide (AskUserQuestion always),
 //                           then says "allow <updated input as JSON>" or "deny <message>"; runs nothing
+// Every scripted tool call (write, bash, bg, bashoutput, tool, perm) first runs the Options PreToolUse hooks, as the
+// real SDK does before the permission pipeline in every mode: write, bash, bg, bashoutput and tool model what auto
+// mode allows without asking canUseTool; a hook deny ends the call (an error tool_result with the reason, a
+// "deny <reason>" say, nothing runs).
 // The message /compact (what the server sends for COMPACT) compacts instead: a compact_boundary, then an empty success result.
 // Context: each other turn adds 30k tokens. getContextUsage 'full' counts what the session holds now; 'summary' reports the last
 // response's usage, which after a compact is still the pre-compact size, as in the real SDK.
@@ -122,6 +126,19 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
     }
     const out = await (await clients.get(server)!).callTool({ name: toolName, arguments: args });
     return { text: (out.content as { text?: string }[]).map((c) => c.text ?? '').join('\n'), is_error: !!out.isError };
+  }
+
+  // The real SDK fires the Options PreToolUse hooks before the permission pipeline in every mode (auto included,
+  // sub-agents included); a deny ends the call before anything runs, a hook that says nothing lets it go on.
+  async function hookDenial(name: string, input: unknown, id: string): Promise<string | undefined> {
+    for (const m of options.hooks?.PreToolUse ?? []) {
+      if (m.matcher !== undefined && !new RegExp(m.matcher).test(name)) continue;
+      for (const hook of m.hooks) {
+        const out = await hook({ session_id, transcript_path: '', cwd, hook_event_name: 'PreToolUse', tool_name: name, tool_input: input, tool_use_id: id }, id, { signal: options.abortController?.signal ?? new AbortController().signal });
+        const decision = (out as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }).hookSpecificOutput;
+        if (decision?.permissionDecision === 'deny') return decision.permissionDecisionReason;
+      }
+    }
   }
 
   // The real SDK reads sends as they come and reports how many still wait: read the inbox eagerly to count them.
@@ -241,6 +258,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         const [, path, content = ''] = /^(\S+)\s?(.*)$/.exec(rest) ?? [];
         const file_path = resolve(cwd, path);
         yield assistant([{ type: 'tool_use', id, name: 'Write', input: { file_path, content } }]);
+        const denied = await hookDenial('Write', { file_path, content }, id);
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         mkdirSync(dirname(file_path), { recursive: true });
         writeFileSync(file_path, content);
         if (toolDelay) await sleep(toolDelay);
@@ -248,17 +267,23 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
       } else if (cmd === 'bash') {
         // The server snapshots notes when it sees the tool_use, so the command runs only after that message is consumed.
         yield assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: rest, description: 'fake' } }]);
+        const denied = await hookDenial('Bash', { command: rest, description: 'fake' }, id);
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         // Async: the fake runs inside the server, and a blocking command would freeze it.
         const r = await promisify(exec)(rest, { cwd }).then((o) => ({ text: o.stdout, is_error: false }), (e: Error) => ({ text: e.message, is_error: true }));
         if (toolDelay) await sleep(toolDelay);
         yield result(id, r.text, r.is_error);
       } else if (cmd === 'bg') {
         const taskId = `bg-${++bgCount}`;
-        bgOutput.set(taskId, `output of background task ${taskId}: ${rest}`);
         yield assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: rest, description: 'fake', run_in_background: true } }]);
+        const denied = await hookDenial('Bash', { command: rest, description: 'fake', run_in_background: true }, id);
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
+        bgOutput.set(taskId, `output of background task ${taskId}: ${rest}`);
         yield result(id, JSON.stringify({ backgroundTaskId: taskId })); // the real SDK returns at once with the task id
       } else if (cmd === 'bashoutput') {
         yield assistant([{ type: 'tool_use', id, name: 'BashOutput', input: { task_id: rest } }]);
+        const denied = await hookDenial('BashOutput', { task_id: rest }, id);
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         last = bgOutput.get(rest) ?? `no background task ${rest}`;
         if (toolDelay) await sleep(toolDelay);
         yield result(id, last);
@@ -269,6 +294,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         const [, name, json = '{}'] = /^(\S+)\s?(.*)$/.exec(rest) ?? [];
         const input = JSON.parse(json);
         yield assistant([{ type: 'tool_use', id, name, input }]);
+        const denied = await hookDenial(name, input, id);
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         const r = await mcp(name, input).catch((e: Error) => ({ text: e.message, is_error: true }));
         last = r.text;
         if (toolDelay) await sleep(toolDelay);
@@ -279,6 +306,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         const [, name, json = '{}'] = /^(\S+)\s?(.*)$/.exec(rest) ?? [];
         const input = JSON.parse(json);
         yield assistant([{ type: 'tool_use', id, name, input }]);
+        const denied = await hookDenial(name, input, id); // the hooks fire before the permission pipeline in every mode
+        if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         if (!options.canUseTool) throw new Error('fake sdk: perm needs options.canUseTool');
         const signal = options.abortController?.signal ?? new AbortController().signal;
         const r = await Promise.race([options.canUseTool(name, input, { signal, toolUseID: id, requestId: randomUUID() }), aborted]);
