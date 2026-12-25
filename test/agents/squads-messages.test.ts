@@ -38,9 +38,9 @@ test('messages: the cross-field rules of section 6, in the same plain form', () 
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, logists: [{ id: 'browser', description: 'browser', model: 'eye', tools: ['pw'] }] }] }),
     ['squads.json: squads item 1.logists item 1.tools item 1 (tools) names "pw" which is not in the MCP server catalog. Allowed: up to 20 catalog names.']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, roles: [ROLE, { ...ROLE, description: 'second' }] }] }),
-    ['squads.json: squads item 1.roles item 2.id (id) is already used by role item 1 of this squad. Allowed: an id no other role or logist of this squad uses.']);
+    ['squads.json: squads item 1.roles item 2.id (id) is "coder", already used by role item 1 of this squad. Allowed: an id no other role or logist of this squad uses.']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, logists: [{ id: 'coder', description: 'clash', model: 'eye' }] }] }),
-    ['squads.json: squads item 1.logists item 1.id (id) is already used by role item 1 of this squad. Allowed: an id no other role or logist of this squad uses.']);
+    ['squads.json: squads item 1.logists item 1.id (id) is "coder", already used by role item 1 of this squad. Allowed: an id no other role or logist of this squad uses.']);
   assert.deepEqual(msgs({ squads: [SQUAD, SQUAD] }),
     ['squads.json: squads item 2.id (id) repeats the id of an earlier squad. Allowed: an id no other squad uses.']);
   assert.deepEqual(msgs({ defaultSquadId: 'gone' }),

@@ -94,6 +94,16 @@ test('the new /api routes answer with their method', async () => {
   expect((await postRaw(`/api/workspaces/squad`, { ws }, 'PATCH')).status).toBe(204);
   expect((await postRaw(`/api/workspaces/squad`, { ws, squadId: made.id }, 'PATCH')).status).toBe(204);
   expect((await postRaw(`/api/workspaces/squad`, { ws, squadId: 'nope' }, 'PATCH')).status).toBe(400);
+  // PATCH /api/workspaces/members: the per-workspace overrides of the squad members' disabled flags.
+  // Shape-checked only (an id need not name a current member): a bad id or word is a 400, an absent
+  // map clears, and the workspace summary carries what was saved.
+  expect((await postRaw(`/api/workspaces/members`, { ws, members: { coder: 'on', 'git-ops': 'off' } }, 'PATCH')).status).toBe(204);
+  expect((await (await get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).memberOverrides).toEqual({ coder: 'on', 'git-ops': 'off' });
+  expect((await postRaw(`/api/workspaces/members`, { ws, members: { coder: 'maybe' } }, 'PATCH')).status).toBe(400);
+  expect((await postRaw(`/api/workspaces/members`, { ws, members: { 'Bad!id': 'on' } }, 'PATCH')).status).toBe(400);
+  expect((await postRaw(`/api/workspaces/members`, { ws, members: ['on'] }, 'PATCH')).status).toBe(400);
+  expect((await postRaw(`/api/workspaces/members`, { ws }, 'PATCH')).status).toBe(204); // an absent map clears
+  expect((await (await get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws).memberOverrides).toBeUndefined();
 
   // The probe answers with the per-model results of the input it got (nothing listens on port 1: refused, but the route answered).
   const probe = await (await post('/api/connections/probe', { name: 'dead', baseUrl: 'http://127.0.0.1:1', apiKey: 'k', model: 'm' })).json();

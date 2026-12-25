@@ -39,10 +39,12 @@ export type Agent = {
   connection?: string; // connectionKey the session id belongs to; '' or unset = Anthropic login
   context?: { tokens: number; max: number; window: number; cap: number; soft: number }; // context window use after the last turn: max what the session reported, window the model entry's contextWindow (else max), cap the reset's hard bound, soft its soft bound (header colors)
   memoryTask?: string; // the task memory slug this agent was spawned with; sub-agents inherit it; persists through the spawned event
+  squadSeen?: string; // in memory only: JSON of the workspace's squad at this agent's last message; a squads.json edit is told on the next one
 };
 
 // One tab in the UI: its own arbiter, agents, board and event log.
-export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; runnerSources?: string[]; metricCollectors?: string[]; connectionId?: string; squadId?: string }; // runnerSources / metricCollectors: the ones enabled here, unset = all approved; squadId: unset = the default squad
+// memberOverrides: the per-workspace word over the disabled flag of one squad member (a role or logist), 'on' or 'off' by member id; an absent id follows the squad's flag.
+export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; runnerSources?: string[]; metricCollectors?: string[]; connectionId?: string; squadId?: string; memberOverrides?: Record<string, 'on' | 'off'> }; // runnerSources / metricCollectors: the ones enabled here, unset = all approved; squadId: unset = the default squad
 // The user's reply to AskUserQuestion, merged into its input.
 export type AskReply = { answers?: Record<string, string>; annotations?: Record<string, { preview?: string; notes?: string }> };
 

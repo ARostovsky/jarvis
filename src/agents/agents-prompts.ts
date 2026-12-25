@@ -3,8 +3,8 @@ import { isServed, fallbackRoots } from '../server/local-file.ts';
 import { resolveFlag } from '../server/env-flag.ts';
 import { REPO_ROOT } from '../runners/runners-wiring.ts';
 import { memoryOn } from './agents-memory.ts';
+import { memberEnabled, type MemberOverride, type Squad } from './squads.ts';
 import type { Agent } from './agents-types.ts';
-import type { Squad } from './squads.ts';
 
 const REPORT_CAP = 1000;
 export const LIST_TEXT = 200; // list_agents: chars of an agent's last message
@@ -44,9 +44,10 @@ export const BACKGROUND_RUN_RULES = `A command that will run longer than about t
 // with JARVIS_MEMORY=0 no memory line remains anywhere; the off switch strips the tools, the settings and this.
 // The arbiter's logist roster: a context reset must not erase which long-lived sessions the squad runs.
 // One line per logist: the send_to_agent address (the plain id), the description, the mode and the tools;
-// the prompt bodies stay out, they ride in the squad file and the logist's own session.
-export function logistsRoster(squad?: Squad): string {
-  const rows = (squad?.logists ?? []).map((g) => `- ${g.id} - ${g.description} (mode ${g.mode ?? 'default'}${g.tools?.length ? `, tools: ${g.tools.join(', ')}` : ''})`);
+// the prompt bodies stay out, they ride in the squad file and the logist's own session. A logist disabled
+// for this workspace (the squad flag or its override) is omitted: its sends are refused anyway.
+export function logistsRoster(squad?: Squad, overrides?: Record<string, MemberOverride>): string {
+  const rows = (squad?.logists ?? []).filter((g) => memberEnabled(g, overrides)).map((g) => `- ${g.id} - ${g.description} (mode ${g.mode ?? 'default'}${g.tools?.length ? `, tools: ${g.tools.join(', ')}` : ''})`);
   return rows.length ? `\n\n# Logists of your squad\nLong-lived sessions; address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent:\n${rows.join('\n')}` : '';
 }
 

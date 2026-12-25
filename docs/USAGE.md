@@ -136,7 +136,7 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 
 - Right-click a workspace tab for its menu: **Rename**, **Workspace setup…**, **Notes folder…**, **Squad…**, **Stop all agents** and, below a line, **Archive workspace**. The menu opens below the tab, never over it.
 - The Settings menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
-- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
+- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs), **Members** (a Follow / On / Off choice per role and logist of the squad: the workspace's own word over the squad's Disabled switch, see [CONNECTIONS.md](CONNECTIONS.md#members)) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
 - Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open. A tab with unsaved changes carries a warn dot on its label.
 - Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
 - The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.

@@ -212,9 +212,10 @@ test('scroll-archived-5: the archived list scrolls twenty rows with no visible b
   await shot(page, 'scroll-archived-5', page.locator('#archived'));
 });
 
-// scroll-names-6: the squad-edit result card after a refused save. The name list is the one box with
-// its own visible bar: scrollbar-width/color auto re-arm the webkit pseudos (8px, the mockup thumb
-// #2f8fb3 on the --raised track), brighter than the global thin tier so the fold reads.
+// scroll-names-6: the squad-edit delete-refusal card (a save refusal now lands as the short footer
+// line inside the button bar). The name list is the one box with its own visible bar:
+// scrollbar-width/color auto re-arm the webkit pseudos (8px, the mockup thumb #2f8fb3 on the --raised
+// track), brighter than the global thin tier so the fold reads.
 test('scroll-names-6: the squad-edit name list pins its own visible 8px bar', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 800 });
@@ -228,11 +229,11 @@ test('scroll-names-6: the squad-edit name list pins its own visible 8px bar', as
   const dlg = page.locator('#squadEdit');
   await expect(dlg).toBeVisible();
   const names = Array.from({ length: 30 }, (_, i) => `- name-taken-${String(i).padStart(2, '0')}`).join('\n');
-  await page.route('**/api/squads/update', async (route) => {
-    await route.fulfill({ status: 400, contentType: 'text/plain', body: `These names are taken:\n${names}\nPick different ones.` });
+  await page.route('**/api/squads/delete', async (route) => {
+    await route.fulfill({ status: 400, contentType: 'text/plain', body: `These workspaces hold this squad:\n${names}\nSwitch them first.` });
   });
-  await dlg.getByLabel('Squad name').fill('Default squad'); // a real edit first: SAVE is ghost+disabled on a clean form (connstyle)
-  await page.locator('#squadEditSave').click();
+  await dlg.getByRole('button', { name: 'DELETE SQUAD' }).click();
+  await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click();
   const ul = dlg.locator('.se-result .se-names');
   await expect(ul).toBeVisible();
   await expect(ul.locator('li')).toHaveCount(30);
@@ -241,7 +242,7 @@ test('scroll-names-6: the squad-edit name list pins its own visible 8px bar', as
   if (t.w !== 'auto' || t.c !== 'auto') off('scroll-names-6', 'the box falls back to auto so the webkit rules apply', '.se-names', `scrollbar-width ${t.w}, scrollbar-color ${t.c}`);
   if (t.bar !== 8) off('scroll-names-6', 'the webkit rule pins an 8px bar', '.se-names', `bar width ${t.bar}`);
   await shot(page, 'scroll-names-6', dlg.locator('.se-result'));
-  await page.unroute('**/api/squads/update');
+  await page.unroute('**/api/squads/delete');
 });
 
 // scroll-runs-7: the Runners dialog, Logs tab. The run history list is overflow-y scroll, so its bar

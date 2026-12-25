@@ -159,7 +159,7 @@
   margin-left: auto;
 }
 /* the small right-aligned buttons must sit flush: the dialog.css "dialog button" margin-right of
-   6px would push the roles-tab EDIT, ADD ROLE/LOGIST/SERVER, REMOVE ROLE and DONE 6px off the edge
+   6px would push the roles-tab EDIT, ADD ROLE/LOGIST/SERVER, REMOVE ROLE and CLOSE 6px off the edge
    they share with the form column and the card padding (F4/F5) */
 #squadEdit .btn.sm,
 #squads .btn.sm {
@@ -264,6 +264,24 @@
 #squadEdit .se-result > * + * {
   margin-top: 4px;
 }
+/* the refused-save line inside the bottom button bar (the metrics-collector footer-note tier): the
+   fail color on the .dlg-saveline look, two lines at most, the full text in the title */
+#squadEdit .se-err {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  color: var(--fail-text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#squadEdit .se-err[hidden] {
+  display: none; /* the clamp's display rule must not beat the hidden flag */
+}
 /* the shared Connections Settings rows (se-row/se-l/se-f and the field boxes) live unscoped in
    dlgkit.css now; the rules below stay squad-specific */
 #squadEdit .se-rf input,
@@ -366,6 +384,28 @@
   border-color: var(--cyan);
   background: var(--cyan-a07);
 }
+/* a disabled role or logist greys its collapsed row (Q5 A, the house grey row of .md-row.dis: the
+   dis-name ink and the queued job row's gray edge): the card stays clickable, EDIT reopens the form */
+#squadEdit .se-item.dis {
+  border-color: var(--gray);
+}
+#squadEdit .se-item.dis .se-id,
+#squadEdit .se-item.dis .se-lab {
+  color: var(--dis-name);
+}
+/* the Disabled tag of a greyed collapsed row: the sq-newdef caps tilt, the muted grey of a turned-off thing */
+#squadEdit .se-dis {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px 1px; /* the same caps tilt as .sp-tag */
+  font: 600 11px var(--font-ui);
+  line-height: 1; /* after the font shorthand, which would reset it */
+  letter-spacing: .08em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
 #squadEdit .se-sum {
   flex: 1;
   min-width: 0;
@@ -395,7 +435,7 @@
 #squadEdit .se-form {
   padding: 0;
 }
-/* the open role form (F4): "id editing" with REMOVE ROLE and DONE top right, the compact grid */
+/* the open role form (F4): "id editing" with REMOVE ROLE and CLOSE top right, the compact grid */
 #squadEdit .se-rhead {
   display: flex;
   align-items: center;
@@ -683,7 +723,8 @@
   color: var(--text);
 }
 /* the "Effective efforts" summary at the bottom of General (Q26 C): cyan left rule, faint tint,
-   one read-only row per arbiter, role and logist, pass-throughs and no-map connections included */
+   one read-only row per arbiter, role and logist, pass-throughs and no-map connections included;
+   the arbiter, roles and logists rows sit in their own labeled sections so the ids never interleave */
 #squadEdit .se-effsum {
   margin: 14px 0 8px;
   padding: 10px 14px;
@@ -700,6 +741,15 @@
   margin: 3px 0 8px;
   font-size: 12px;
   color: var(--muted);
+}
+/* a section label of the summary: the se-dim word pattern (12px muted), spaced off the rows */
+#squadEdit .se-effsum-g {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#squadEdit .se-effsum-g:first-of-type {
+  margin-top: 0;
 }
 #squadEdit .se-effsum-r {
   font: 12.5px var(--font-mono);
@@ -796,4 +846,15 @@
   color: var(--red);
   border-color: var(--red);
   background-color: color-mix(in srgb, var(--red) 12%, var(--raised));
+}
+/* the compact Disabled switch of an open card's head row (Q5 A): the house .sw knob (dlgkit.css)
+   after its dim word, inside the actions span so the card keeps its height; the hint rides the title */
+#squadEdit .se-disctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: default;
+}
+#squadEdit .se-disctl button.sw {
+  margin: 0;
 }

@@ -205,7 +205,9 @@ let seCatalog = null; // the mcpServers catalog draft: [{ name, command, args }]
 let seTab = 'general';
 let seRoleOpen = null; // the role id whose form is expanded (one at a time)
 let seLogistOpen = null; // the logist id whose form is expanded (one at a time)
+let seRenderedTab = null; // the tab of the panel on screen; a same-tab re-render keeps its scroll
 let seResult = null; // the live result line element of the edit dialog
+let seErr = null; // the refused-save line inside the bottom button bar
 let seDirty = false; // its SAVE follows the connstyle rule too: ghost+disabled until the first edit
 const seDirtySet = (v) => { seDirty = v; saveSync($('squadEditSave'), v); };
 let seName = 'New squad'; // the subtitle: the name of the squad being edited
@@ -271,6 +273,29 @@ const promptSection = (get, save, max, def) => {
 };
 // rowOf and sec come from dlgkit now: the Connections Settings section pattern is shared (Q24 B).
 const hint = (t) => h('p', 'se-hint', t);
+// The dim hint beside the "editing" word of an open role or logist card (Q4 A): edits persist only
+// through the dialog's SAVE, the card button just folds the card back.
+const seSaveHint = () => h('span', 'se-dim se-savehint', 'Edits save with SAVE');
+// The compact Disabled switch of an open role or logist card (Q5 A): the house .sw knob after its
+// dim word inside the head row, so the card keeps its height (the added-card reveal of F4 must still
+// fit the panel). It writes the member's flag into the draft, the save persists it; the full
+// explanation rides the title tooltip, the state shows again on the grey collapsed row.
+const disabledCtl = (m, title) => {
+  const knob = h('button', 'sw', h('i', 'sw-knob'));
+  knob.type = 'button';
+  knob.setAttribute('role', 'switch');
+  knob.setAttribute('aria-checked', String(!!m.disabled));
+  knob.setAttribute('aria-label', 'Disabled');
+  const ctl = h('span', 'se-disctl', h('span', 'se-dim', 'Disabled'), knob);
+  ctl.title = title;
+  knob.onclick = () => {
+    const next = knob.getAttribute('aria-checked') !== 'true';
+    knob.setAttribute('aria-checked', String(next));
+    if (next) m.disabled = true; else delete m.disabled;
+    seDirtySet(true);
+  };
+  return ctl;
+};
 // A labeled field cell of the role and logist form grids (F4/F5)
 const field = (name, ...fields) => h('div', 'se-rf', h('span', 'se-rl', name), ...fields);
 // A Limits row (F3): the field and its chips stay on one line, the hint belongs to its own row and
@@ -337,6 +362,7 @@ export function openSquadEdit(squad) {
   seTab = 'general';
   seRoleOpen = null;
   seLogistOpen = null;
+  seRenderedTab = null; // a fresh open never inherits the scroll of the last session's panel
   seDirtySet(false);
   $('squadEditSub').textContent = seName;
   renderSquadEdit();
@@ -347,7 +373,17 @@ function renderSquadEdit() {
   seResult = $('squadEditResult');
   seResult.textContent = '';
   seResult.className = 'se-result';
+  seErr = $('squadEditErr');
+  seErr.textContent = '';
+  seErr.title = '';
+  seErr.hidden = true;
   const body = $('squadEditBody');
+  // The panel element is new every time, so its scroll lives only here: a re-render of the same tab
+  // (a Connection change in a form, a preset chip) restores it and the user stays at the row they acted
+  // on; a tab switch or a fresh open starts at the top.
+  const prev = body.querySelector('.se-panel');
+  const scrollTop = prev && seRenderedTab === seTab ? prev.scrollTop : 0;
+  seRenderedTab = seTab;
   const tabRow = tabsRow([{ id: 'general', label: 'General' }, { id: 'roles', label: 'Roles' }, { id: 'logists', label: 'Logists' }, { id: 'tools', label: 'Tools' }], seTab, (id) => { seTab = id; renderSquadEdit(); });
   body.replaceChildren(tabRow);
   const panel = h('div', 'se-panel dlg-scroll');
@@ -355,8 +391,18 @@ function renderSquadEdit() {
   else if (seTab === 'roles') body.append(drawRoles(panel));
   else if (seTab === 'tools') body.append(drawTools(panel));
   else body.append(drawLogists(panel));
+  panel.scrollTop = scrollTop; // after the append: a detached panel has no layout to scroll
   body.querySelector('.dtab.on')?.focus?.();
 }
+
+// After a re-render that opened a newly added form (ADD ROLE, ADD LOGIST, a template pick): the card
+// gets the focus, and block: 'nearest' scrolls it into view only when it does not fit the panel.
+const seFocusNewForm = () => {
+  const f = $('squadEditBody').querySelector('.se-form');
+  if (!f) return;
+  f.scrollIntoView({ block: 'nearest' });
+  f.querySelector('input')?.focus();
+};
 
 const seBody = () => {
   const n = (v) => { const x = Number(v); return String(v).trim() !== '' && Number.isFinite(x) ? x : undefined; };
@@ -366,6 +412,7 @@ const seBody = () => {
       id: r.id.trim(), description: r.description, model: r.model,
       ...(r.label?.trim() ? { label: r.label } : {}), ...(r.connection ? { connection: r.connection } : {}),
       ...(r.effort ? { effort: r.effort } : {}), ...(r.base ? { base: r.base } : {}), ...(r.prompt?.trim() ? { prompt: r.prompt } : {}),
+      ...(r.disabled ? { disabled: true } : {}),
     })),
     ...(n(seDraft.ceiling) !== undefined ? { costCeilingUsd: n(seDraft.ceiling) } : {}),
     ...(n(seDraft.maxTurns) !== undefined || n(seDraft.maxBudget) !== undefined ? { limits: { ...(n(seDraft.maxTurns) !== undefined ? { maxTurns: n(seDraft.maxTurns) } : {}), ...(n(seDraft.maxBudget) !== undefined ? { maxBudgetUsd: n(seDraft.maxBudget) } : {}) } } : {}),
@@ -374,6 +421,7 @@ const seBody = () => {
       ...(l.label?.trim() ? { label: l.label } : {}), ...(l.connection ? { connection: l.connection } : {}),
       ...(l.effort ? { effort: l.effort } : {}), ...(l.scope ? { scope: l.scope } : {}),
       mode: l.mode ?? 'default', ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
+      ...(l.disabled ? { disabled: true } : {}),
     })),
     // The catalog is store-level and shared; it rides in the same body, and the create/update route
     // persists it onto the store (a body without the key leaves the catalog alone).
@@ -401,17 +449,20 @@ const seNodes = (text) => {
   return kids;
 };
 const seSay = (text, cls = 'bad') => { if (seResult) { seResult.className = `se-result ${cls}`; seResult.replaceChildren(...seNodes(text)); } };
-async function seCall(path, data) {
+// A refused save lands as one short line inside the bottom button bar (the metrics-collector footer-note
+// pattern), the full text in its title; a refused delete keeps the tall guard card above the bar (F10).
+const seErrSay = (text) => { if (seErr) { seErr.textContent = text; seErr.title = text; seErr.hidden = false; } };
+async function seCall(path, data, say = seSay) {
   const r = await postJson(path, data).catch((e) => e);
-  if (r instanceof Error) return seSay(`${path.slice(1)} failed: ${r.message}`), null;
+  if (r instanceof Error) return say(`${path.slice(1)} failed: ${r.message}`), null;
   const text = await r.text();
-  if (!r.ok) { seSay(text || `failed (${r.status})`); return null; }
+  if (!r.ok) { say(text || `failed (${r.status})`); return null; }
   return text ? JSON.parse(text) : {};
 }
 
 $('squadEditSave').onclick = () => busyClick($('squadEditSave'), async () => {
   const b = seBody();
-  const s = await seCall(seId ? '/api/squads/update' : '/api/squads/create', seId ? { id: seId, ...b } : b);
+  const s = await seCall(seId ? '/api/squads/update' : '/api/squads/create', seId ? { id: seId, ...b } : b, seErrSay);
   if (!s) return;
   seDirtySet(false);
   seId = s.id;
@@ -485,9 +536,12 @@ function drawGeneral(panel) {
   arbConn.onchange = () => { seDraft.arbConn = arbConn.value; seDraft.arbModel = ''; seDirtySet(true); renderSquadEdit(); };
   arbModel.onchange = () => { seDraft.arbModel = arbModel.value; seDirtySet(true); };
   // The "Effective efforts" summary (Q26 C): one read-only row per arbiter, role and logist of the
-  // draft, pass-throughs and no-map connections included. The whole block repaints on a re-render;
-  // the arbiter row also follows the Effort select without one.
+  // draft, pass-throughs and no-map connections included, in three labeled sections (arbiter, roles,
+  // logists) so roles and logists never interleave; each non-arbiter section lists its ids sorted,
+  // like the Roles and Logists tabs. The whole block repaints on a re-render; the arbiter row also
+  // follows the Effort select without one.
   const effSum = h('div', 'se-effsum', h('h4', '', 'Effective efforts'), h('p', 'se-effsum-c', 'What each effort word sends to its connection.'));
+  const effGroup = (label) => effSum.append(h('div', 'se-effsum-g', label));
   const effRow = (who, connId, word) => {
     const conn = connById(connId);
     const row = h('div', 'se-effsum-r');
@@ -500,9 +554,12 @@ function drawGeneral(panel) {
     effSum.append(row);
     return paint;
   };
+  effGroup('arbiter');
   const arbEffRow = effRow('arbiter', seDraft.arbConn, () => seDraft.arbEffort);
-  for (const r of seDraft.roles) effRow(r.id, r.connection ?? '', () => r.effort);
-  for (const l of seDraft.logists) effRow(l.id, l.connection ?? '', () => l.effort);
+  if (seDraft.roles.length) effGroup('roles');
+  for (const r of [...seDraft.roles].sort((a, b) => a.id.localeCompare(b.id))) effRow(r.id, r.connection ?? '', () => r.effort);
+  if (seDraft.logists.length) effGroup('logists');
+  for (const l of [...seDraft.logists].sort((a, b) => a.id.localeCompare(b.id))) effRow(l.id, l.connection ?? '', () => l.effort);
   arbEffort.sel.onchange = () => { seDraft.arbEffort = arbEffort.sel.value; seDirtySet(true); arbEffort.paint(); arbEffRow(); };
   const turns = inText(seDraft.maxTurns, { label: 'Max turns', numeric: true });
   turns.placeholder = '1000';
@@ -540,12 +597,13 @@ function drawRoles(panel) {
     seDraft.roles.push(r);
     seRoleOpen = r.id;
     renderSquadEdit();
+    seFocusNewForm();
   };
   panel.append(h('div', 'se-lhead', h('h4', '', 'Roles'), h('small', 'se-lcount', `${n} role${n === 1 ? '' : 's'}`), add));
   // sorted by id for display only; the draft keeps insertion order, so the save writes what was stored
   for (const r of [...seDraft.roles].sort((a, b) => a.id.localeCompare(b.id))) {
     const open = seRoleOpen === r.id;
-    const row = h('div', `se-item${open ? ' open' : ''}`);
+    const row = h('div', `se-item${open ? ' open' : ''}${!open && r.disabled ? ' dis' : ''}`);
     if (!open) {
       const editRole = () => { seRoleOpen = r.id; renderSquadEdit(); };
       const rConn = connById(r.connection ?? '');
@@ -559,7 +617,7 @@ function drawRoles(panel) {
         r.base ? `, base ${r.base}` : '');
       if (rLab !== r.model) rDim.title = r.model;
       const sum = h('div', 'se-sum',
-        h('div', 'se-top', h('span', 'se-id', r.id), ...(r.label ? [h('span', 'se-lab', r.label)] : []), h('span', 'se-dim', r.description)),
+        h('div', 'se-top', h('span', 'se-id', r.id), ...(r.label ? [h('span', 'se-lab', r.label)] : []), ...(r.disabled ? [h('span', 'se-dis', 'Disabled')] : []), h('span', 'se-dim', r.description)),
         rDim);
       sum.onclick = editRole; // the text block stays clickable as a convenience; EDIT is the visible way in
       const edit = h('button', 'btn sm', 'EDIT');
@@ -573,7 +631,7 @@ function drawRoles(panel) {
   }
   return panel;
 }
-// The open role form (F4): "id editing" with REMOVE ROLE and DONE at the top right, the compact grid
+// The open role form (F4): "id editing" with the SAVE hint and REMOVE ROLE and CLOSE at the top right, the compact grid
 // Id / Label / Base, Connection / Model / Effort, then Description full width below.
 function roleForm(r) {
   const box = h('div', 'se-form');
@@ -598,11 +656,12 @@ function roleForm(r) {
   const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
   remove.type = 'button';
   remove.onclick = () => { seDirtySet(true); seDraft.roles = seDraft.roles.filter((x) => x !== r); seRoleOpen = null; renderSquadEdit(); };
-  const done = h('button', 'btn sm pri', 'DONE');
-  done.type = 'button';
-  done.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
+  const close = h('button', 'btn sm pri', 'CLOSE');
+  close.type = 'button';
+  close.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
   box.append(
-    h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)),
+    h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), seSaveHint(),
+      h('span', 'se-racts', disabledCtl(r, 'Turns the role off for the squad: spawn_agent refuses it and the spawn list omits it. The Members tab of Workspace setup can force it on per workspace.'), remove, close)),
     h('div', 'se-rgrid',
       field('Id', id), field('Label', label), field('Base', base),
       field('Connection', conn), field('Model', model), field('Effort', effort.wrap)),
@@ -660,6 +719,7 @@ function drawLogists(panel) {
     seDraft.logists.push(l);
     seLogistOpen = l.id;
     renderSquadEdit();
+    seFocusNewForm();
   };
   // The built-in templates of the API payload (no hardcoded UI copy): picking one prefills a new
   // logist form with the entry's own fields, editable through the normal save flow.
@@ -687,6 +747,7 @@ function drawLogists(panel) {
           seDraft.logists.push(l);
           seLogistOpen = l.id;
           renderSquadEdit();
+          seFocusNewForm();
         };
         p.append(b);
       }
@@ -697,7 +758,7 @@ function drawLogists(panel) {
   // sorted by id for display only; the draft keeps insertion order, so the save writes what was stored
   for (const l of [...seDraft.logists].sort((a, b) => a.id.localeCompare(b.id))) {
     const open = seLogistOpen === l.id;
-    const row = h('div', `se-item${open ? ' open' : ''}`);
+    const row = h('div', `se-item${open ? ' open' : ''}${!open && l.disabled ? ' dis' : ''}`);
     if (!open) {
       const editLogist = () => { seLogistOpen = l.id; renderSquadEdit(); };
       const lConn = connById(l.connection ?? '');
@@ -711,7 +772,7 @@ function drawLogists(panel) {
         `, ${tools} tool${tools === 1 ? '' : 's'}`);
       if (lLab !== l.model) lDim.title = l.model;
       const sum = h('div', 'se-sum',
-        h('div', 'se-top', h('span', 'se-id', l.id), ...(l.label ? [h('span', 'se-lab', l.label)] : []), h('span', 'se-dim', l.description)),
+        h('div', 'se-top', h('span', 'se-id', l.id), ...(l.label ? [h('span', 'se-lab', l.label)] : []), ...(l.disabled ? [h('span', 'se-dis', 'Disabled')] : []), h('span', 'se-dim', l.description)),
         lDim);
       sum.onclick = editLogist; // the text block stays clickable as a convenience; EDIT is the visible way in
       const edit = h('button', 'btn sm', 'EDIT');
@@ -755,7 +816,7 @@ function drawTools(panel) {
   panel.append(addSrv);
   return panel;
 }
-// The open logist form (F5): "id editing" with REMOVE LOGIST and DONE at the top right, the compact
+// The open logist form (F5): "id editing" with the SAVE hint and DUPLICATE AS ROLE, REMOVE LOGIST and CLOSE at the top right, the compact
 // three-column grid Id / Label / Connection, Model / Effort / Scope, Mode / Tools, then the
 // description full width and the prompt section under it.
 function logistForm(l) {
@@ -774,11 +835,35 @@ function logistForm(l) {
   const remove = h('button', 'btn sm danger', 'REMOVE LOGIST');
   remove.type = 'button';
   remove.onclick = () => { seDirtySet(true); seDraft.logists = seDraft.logists.filter((x) => x !== l); seLogistOpen = null; renderSquadEdit(); };
-  const done = h('button', 'btn sm pri', 'DONE');
-  done.type = 'button';
-  done.onclick = () => { seLogistOpen = null; renderSquadEdit(); };
+  // DUPLICATE AS ROLE (Q6 B): copies the fields a role shares with this logist into a new role of the
+  // same draft, silently dropping scope, mode and tools (a role has none of them), and jumps to the new
+  // role's open form on the Roles tab. No confirm: the draft edit is undoable until the save. A logist
+  // prompt over the 4000 a role accepts (the logist cap is 8000) is refused up front with the footer
+  // line: the copy would build a role card the save then refuses.
+  const dup = h('button', 'btn sm', 'DUPLICATE AS ROLE');
+  dup.type = 'button';
+  dup.onclick = () => {
+    if (l.prompt && l.prompt.length > 4000) return seErrSay(`the logist prompt is ${l.prompt.length} characters, a role accepts at most 4000: shorten it before the duplicate`);
+    const taken = (nid) => seDraft.roles.some((x) => x.id === nid) || seDraft.logists.some((x) => x.id === nid);
+    let nid = `${(l.id || 'logist').trim()}-role`, n = 1;
+    while (taken(nid)) nid = `${(l.id || 'logist').trim()}-role-${++n}`;
+    seDirtySet(true);
+    seDraft.roles.push({
+      id: nid, label: l.label, description: l.description, model: l.model,
+      ...(l.connection ? { connection: l.connection } : {}), ...(l.effort ? { effort: l.effort } : {}),
+      ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
+    });
+    seRoleOpen = nid;
+    seTab = 'roles';
+    renderSquadEdit();
+    seFocusNewForm();
+  };
+  const close = h('button', 'btn sm pri', 'CLOSE');
+  close.type = 'button';
+  close.onclick = () => { seLogistOpen = null; renderSquadEdit(); };
   box.append(
-    h('div', 'se-rhead', h('span', 'se-id', l.id), h('span', 'se-dim', 'editing'), h('span', 'se-racts', remove, done)));
+    h('div', 'se-rhead', h('span', 'se-id', l.id), h('span', 'se-dim', 'editing'), seSaveHint(),
+      h('span', 'se-racts', disabledCtl(l, 'Turns the logist off for the squad: send_to_agent and stop_agent refuse it, and a live session runs until it stops on its own. The Members tab of Workspace setup can force it on per workspace.'), dup, remove, close)));
   const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
   scope.onchange = () => { l.scope = scope.value; seDirtySet(true); };
   const mode = select(l.mode ?? 'default', [

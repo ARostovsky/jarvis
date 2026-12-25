@@ -318,6 +318,41 @@ test.describe('role-based spawn', () => {
     expect(events2(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'wa').length).toBe(was); // the refused step spawned no agent
   });
 
+  // The disabled-role refusals spawn_agent takes (the squad flag, the Members override) hold for a pipeline
+  // step spawn too: the failed spawn pauses the pipeline through the failed-start path, and a Members On
+  // override resumes it, so the pause needs no squad edit.
+  test('a pipeline step role disabled in the squad or set Off in the Members tab pauses the pipeline; a Members On resumes it', async ({ page }) => {
+    const r = await post(page, '/api/workspaces', { name: uniq('pipedis') });
+    const ws = (await r.json()).id;
+    const dis = testSquad({ roles: [
+      { id: 'searcher', description: 'mechanical lookups', model: 'haiku', effort: 'low', base: 'searcher' },
+      { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder', disabled: true },
+      { id: 'reviewer', description: 'reviews code', model: 'opus', effort: 'high', base: 'reviewer' },
+    ] });
+    const spec = (name: string, agent: string) => { const f = join(tmp('pipesquad'), `${name}.yaml`); writeFileSync(f, `pipeline: ${name}\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\nstart: a\nsteps:\n  a:\n    agent: {name: ${agent}, role: coder}\n    workdir: none\n    prompt: |\n      say step done\n    on: {verified: done, failed: escalate}\n`); return f; };
+    const paused = (pid: string) => events2(ws).some((e) => e.type === 'pipeline_stopped' && e.reason === 'paused' && e.pid === pid && String(e.note ?? '').includes('Paused after a failed start: could not start item i1: role "coder" is disabled for this workspace'));
+    const members = (map: object) => page.request.patch('/api/workspaces/members', { headers: { origin: URL }, data: { ws, members: map } });
+    // the squad disables the coder role: the step spawn refuses it as spawn_agent does, and the pipeline pauses
+    writeSquadsFile(data, { squads: [dis] });
+    await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: spec('squaddis', 'wa') })}`);
+    await expect.poll(() => paused('squaddis'), { timeout: 10_000 }).toBe(true);
+    expect(spawned(ws, 'wa')).toBeUndefined(); // the refused step spawned no agent
+    // the Members tab On wins over the squad flag: the resume takes the item and the step agent starts
+    expect((await members({ coder: 'on' })).status()).toBe(204);
+    expect((await post(page, '/api/pipelines/squaddis/resume', { ws })).status()).toBe(200);
+    await expect.poll(() => spawned(ws, 'wa')).toBeTruthy();
+    expect(spawned(ws, 'wa')).toMatchObject({ role: 'coder', model: 'sonnet' });
+    // the Members tab Off alone (the squad flag back to enabled, the override cleared) pauses the same way
+    writeSquadsFile(data);
+    expect((await members({})).status()).toBe(204);
+    expect((await members({ coder: 'off' })).status()).toBe(204);
+    await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: spec('memberoff', 'wb') })}`);
+    await expect.poll(() => paused('memberoff'), { timeout: 10_000 }).toBe(true);
+    expect(spawned(ws, 'wb')).toBeUndefined(); // the Off word alone refused the role the squad still enables
+    const refusals = events2(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter' && typeof e.text === 'string' && e.text.includes('could not start item i1: role "coder" is disabled for this workspace'));
+    expect(refusals).toHaveLength(2); // the arbiter was told of both pauses
+  });
+
   test('a pipeline step role without its own effort runs at medium', async ({ page }) => {
     const r = await post(page, '/api/workspaces', { name: uniq('pipenoef') });
     const ws = (await r.json()).id;

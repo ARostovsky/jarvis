@@ -183,7 +183,7 @@ test('connections dialog inline delete confirm and the unsaved-changes ask in th
 
 // f4.png (F4): the Roles tab of the squad edit dialog, the canonical roles as summary rows (the
 // template ships six, the five of the mockup plus advisor), one (reviewer) expanded in place into the
-// role form with REMOVE ROLE and DONE.
+// role form with REMOVE ROLE and CLOSE.
 test('squad edit dialog Roles tab with one role expanded', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 1200 });
@@ -200,7 +200,7 @@ test('squad edit dialog Roles tab with one role expanded', async ({ page }) => {
   await expect(editDlg(page).getByLabel('Role id')).toHaveValue('reviewer');
   await expect(editDlg(page).getByLabel('Role description')).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'REMOVE ROLE' })).toBeVisible();
-  await expect(editDlg(page).getByRole('button', { name: 'DONE' })).toBeVisible();
+  await expect(editDlg(page).getByRole('button', { name: 'CLOSE', exact: true })).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'ADD ROLE' })).toBeVisible();
   await editDlg(page).screenshot({ path: join(dir!, 'f4.png') });
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();

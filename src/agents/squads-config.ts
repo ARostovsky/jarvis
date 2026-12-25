@@ -75,7 +75,7 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[], logi
           add(['squads', si, 'logists', i, 'tools', ti], `names ${show(t.trim())} which is not in the MCP server catalog`);
       });
       const prev = seen.find((x) => x.id === m.id);
-      if (prev) add(['squads', si, kind, i, 'id'], `is already used by ${prev.kind} item ${prev.index + 1} of this squad`, 'an id no other role or logist of this squad uses');
+      if (prev) add(['squads', si, kind, i, 'id'], `is ${show(m.id)}, already used by ${prev.kind} item ${prev.index + 1} of this squad`, 'an id no other role or logist of this squad uses');
       else seen.push({ kind: kind === 'roles' ? 'role' : 'logist', index: i, id: m.id });
     }
   });

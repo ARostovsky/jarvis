@@ -21,6 +21,7 @@ writeFileSync(squadsFile(), JSON.stringify({
     { id: 's-glm', name: 'GLM', roles: [role], logists: [
       { id: 'counsel', description: 'Independent second opinion.', model: 'opus', mode: 'fresh' },
       { id: 'browser', description: 'Holds the shared browser.', model: 'sonnet', tools: ['playwright'] },
+      { id: 'muted', description: 'Turned off in the squad.', model: 'sonnet', disabled: true },
     ] },
     { id: 's-other', name: 'Other', roles: [role], logists: [{ id: 'ghost', description: 'Other squad logist.', model: 'sonnet', mode: 'alwaysOn' }] },
     { id: 's-empty', name: 'Empty', roles: [role] },
@@ -51,5 +52,13 @@ test('arbiter prompt: a squad without logists injects no roster block', () => {
   assert.ok(!p.includes('# Logists of your squad'), 'no dead weight for an empty squad');
   assert.equal(logistsRoster(squad('s-empty')), '');
   assert.equal(logistsRoster(undefined), '');
-  assert.equal(logistsRoster(squad('s-glm')).split('\n').length, 6, 'two leading newlines, a header line, an intro line and one line per logist');
+  assert.equal(logistsRoster(squad('s-glm')).split('\n').length, 6, 'two leading newlines, a header line, an intro line and one per live logist');
+});
+
+test('a disabled logist stays out of the roster unless the workspace overrides it on', () => {
+  const p = createWorkspace({ id: 'w-r4', name: 'r4' }).arbiterPrompt();
+  assert.ok(!p.includes('- muted'), 'the disabled logist is not addressed');
+  assert.ok(p.includes('- counsel -'), 'the enabled ones stay');
+  assert.ok(logistsRoster(squad('s-glm'), { muted: 'on' }).includes('- muted - Turned off'), 'an on override restores the line');
+  assert.ok(!logistsRoster(squad('s-glm'), { counsel: 'off' }).includes('- counsel'), 'an off override drops an enabled one');
 });

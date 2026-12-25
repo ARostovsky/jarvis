@@ -11,11 +11,18 @@ import { loginCatalog, readStore as readConnectionsStore, type Efforts } from '.
 import { migrateSquads, squadsProblems } from './squads-config.ts';
 
 export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
-export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string };
+export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean };
 // How the session lives (task 6): default reuses the live session until the idle TTL stops it, fresh starts a
 // new session on every message (the counsel template), alwaysOn never stops for idling.
 export type LogistMode = 'default' | 'fresh' | 'alwaysOn';
-export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string };
+export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string; disabled?: boolean };
+// A workspace may override the disabled flag of one squad member (a role or logist) for itself alone:
+// 'on' forces the member enabled, 'off' forces it disabled, no entry follows the squad's flag.
+export type MemberOverride = 'on' | 'off';
+// The enabled state of a squad member for one workspace: the workspace's override wins over the squad's
+// disabled flag, no override follows the flag (absent = enabled). Checked live at every refusal point.
+export const memberEnabled = (m: { id: string; disabled?: boolean }, overrides?: Record<string, MemberOverride>): boolean =>
+  overrides?.[m.id] === 'on' ? true : overrides?.[m.id] === 'off' ? false : !m.disabled;
 export type SquadArbiter = { connection?: string; model: string; effort?: Efforts };
 export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 // The squad reset block is timing ONLY: the soft and hard bounds live on the connection model entry (plan 3.3).
@@ -42,14 +49,14 @@ const roleOf = (r: any): Role => ({
   id: r.id, description: str(r.description), model: str(r.model),
   ...(str(r.label) ? { label: str(r.label) } : {}), ...(str(r.connection) ? { connection: str(r.connection) } : {}),
   ...(one(r.effort, EFFORTS) ? { effort: one(r.effort, EFFORTS) } : {}), ...(one(r.base, BASES) ? { base: one(r.base, BASES) } : {}),
-  ...(str(r.prompt) ? { prompt: str(r.prompt) } : {}),
+  ...(str(r.prompt) ? { prompt: str(r.prompt) } : {}), ...(r.disabled === true ? { disabled: true } : {}),
 });
 const logistOf = (g: any): Logist => ({
   id: g.id, description: str(g.description), model: str(g.model),
   ...(str(g.label) ? { label: str(g.label) } : {}), ...(str(g.connection) ? { connection: str(g.connection) } : {}),
   ...(one(g.effort, EFFORTS) ? { effort: one(g.effort, EFFORTS) } : {}), ...(one(g.scope, ['workspace', 'server'] as const) ? { scope: one(g.scope, ['workspace', 'server'] as const) } : {}),
   ...(one(g.mode, LOGIST_MODES) ? { mode: one(g.mode, LOGIST_MODES) } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
-  ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}),
+  ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}), ...(g.disabled === true ? { disabled: true } : {}),
 });
 const arbiterOf = (a: any): SquadArbiter | undefined =>
   isObj(a) ? { model: str(a.model), ...(str(a.connection) ? { connection: str(a.connection) } : {}), ...(one(a.effort, EFFORTS) ? { effort: one(a.effort, EFFORTS) } : {}) } : undefined;
