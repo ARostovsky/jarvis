@@ -396,12 +396,22 @@ a.btn {
 }
 
 /* ---- the ask dialog and its dock pill (the #asks corner): the numbered bookmark rail, the panes, the
-   non-modal frame. The ask cards are gone; the runner-source and metric-collector cards keep the flow. ---- */
-button#askPill { /* the button type on the selector: the uppercase rule may sit on buttons only */
+   non-modal frame. The ask cards are gone; the runner-source and metric-collector cards keep the flow.
+   The docs dialog (#mdview, mdview.js) shares the rail and the pane-column frame: the #askBody, #askRail
+   selectors below also carry #mdBody and #mdRail. ---- */
+/* the corner pill row: Questions first at the left edge, Docs to its right; a hidden pill collapses
+   out of the row and the other one takes the edge */
+#pillRow {
   position: fixed;
   left: 16px;
   bottom: 60px; /* the eyeballed slot above the corner stack: the status line (bottom 16, 16px tall) and the graph hint (bottom 36, 14px tall, its top at 50) both sit under the pill with 10px of air, the outline clear of the hint line */
   z-index: 4; /* above #asks (z 3): with the pill holding the corner, the shifted #asks stacks above its slot */
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+button#askPill,
+button#docsPill { /* the button type on the selector: the uppercase rule may sit on buttons only */
   display: flex;
   align-items: center;
   gap: 8px;
@@ -416,10 +426,12 @@ button#askPill { /* the button type on the selector: the uppercase rule may sit 
   text-transform: uppercase;
   cursor: pointer;
 }
-#askPill[hidden] {
-  display: none; /* the id rule beats the UA's [hidden], so the pill needs its own */
+#askPill[hidden],
+#docsPill[hidden] {
+  display: none; /* the id rule beats the UA's [hidden], so each pill needs its own */
 }
-#askPill b {
+#askPill b,
+#docsPill b {
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
@@ -429,17 +441,22 @@ button#askPill { /* the button type on the selector: the uppercase rule may sit 
   color: var(--cyan);
   font: 600 11px var(--font-ui);
 }
-#askPill i {
+#askPill i,
+#docsPill i {
   display: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--amber);
 }
-/* the dot marks an unopened item; a pending promote lights the whole pill amber */
+/* the dot marks an unopened item (the docs pill: an unread report file); a pending promote lights the whole pill amber */
 #askPill.unopened i,
-#askPill.promote i {
+#askPill.promote i,
+#docsPill.unopened i {
   display: block;
+}
+#docsPill b[hidden] {
+  display: none; /* the id rule above beats the UA's [hidden], so the count needs its own */
 }
 #askPill.promote {
   border-color: var(--amber);
@@ -514,12 +531,15 @@ button#askPill { /* the button type on the selector: the uppercase rule may sit 
 #askDlg .dlg-x {
   margin-left: 0; /* the dock button's auto margin already pushed the pair right, the cross must not add its own */
 }
-#askBody {
+#askBody,
+#mdBody {
   flex-direction: row;
 }
 /* the book-edge rail: numbered bookmarks on the left edge, the active one outdented with the amber
-   accent; the 12px inner edge keeps even the outdented tab 4px off the dialog's left side */
-#askRail {
+   accent; the 12px inner edge keeps even the outdented tab 4px off the dialog's left side. The docs
+   dialog wears the same rail (its tabs also carry the .ask-tab class, mdview.js) */
+#askRail,
+#mdRail {
   flex: none;
   width: 46px;
   display: flex;

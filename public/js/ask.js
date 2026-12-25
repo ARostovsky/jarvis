@@ -1,22 +1,30 @@
 import { busyClick, post } from './api.js';
 import { openDlg } from './dlgkit.js';
 import { renderMd, resolveRel } from './markdown.js';
-import { replaying } from './state.js';
+import { replaying, WS } from './state.js';
 import { $, h } from './util/dom.js';
 
 // ---- the ask dialog: every pending permission prompt, AskUserQuestion and global memory promote in one
 // non-modal window: a 46 px bookmark rail on the left edge, exactly one pane visible at a time, and a dock
 // pill at the bottom-left corner (the old #asks corner) counting what waits. The runner-source and
 // metric-collector approval cards keep the old #asks flow; the pill counts only ask tabs and promotes.
-// Closing the dialog (X, Escape) collapses it back to the pill, nothing is lost. ----
+// Closing the dialog (X, Escape) collapses it back to the pill, nothing is lost. The page state (the seen
+// tabs, the active one, open or docked) is per workspace: a switch swaps it, a reconnect keeps it. ----
 
 const dlg = $('askDlg'), rail = $('askRail'), panesBox = $('askPanes'), pill = $('askPill'), pillN = $('askPillN');
 
 const items = new Map(); // key -> { tab, pane, kind, req } in arrival order; kind: 'perm' | 'q' | 'promote'
-const opened = new Set(); // keys whose tab was the active one while the dialog was open
+let opened = new Set(); // keys whose tab was the active one while the dialog was open; the current workspace's own set
 const qRecs = new Map(); // reqId -> { reads: [() => ({ q, answer, note })], answers: [button], skips: [button] }: one ANSWER posts every question of that reqId
 const busy = new Set(); // reqIds whose answer POST is in flight: one answer per reqId
 let active = null;
+// The page state is per workspace (wsId -> { opened, active, open }): a switch swaps to the target
+// workspace's own, a reconnect on the same workspace keeps everything (seen questions stay seen),
+// and only the items themselves come from the stream. restoreKey/restoreOpen carry the target's
+// active tab and dialog state through the snapshot replay that refills its items.
+const pageByWs = new Map();
+const pageOf = (id) => { let p = pageByWs.get(id); if (!p) { p = { opened: new Set(), active: null, open: false }; pageByWs.set(id, p); } return p; };
+let lastWs = WS, restoreKey = null, restoreOpen = false;
 
 // One answer per reqId: the clicked button runs the busyClick pending (the spinner in its frozen seat,
 // the shared pattern of api.js), every other answer control of that reqId locks until the POST
@@ -65,26 +73,40 @@ function syncPill() {
 
 // stream.js empties #asks on every connect and reconnect (a workspace switch, a link that came back); the
 // invisible sentinel goes with it, and the snapshot replay that follows rebuilds the pending items of the
-// new workspace. That removal is the one reset signal for the dialog.
+// new workspace. Its removal is the one trigger, and the workspace id tells the two cases apart: a switch
+// swaps the page state to the target workspace's own (its items re-arrive via the replay), a reconnect on
+// the same workspace keeps everything. The sentinel sits in #asks from the start, so the trigger fires on
+// every connect.
 const sentinel = h('i');
 sentinel.hidden = true;
-let sentinelSeen = false;
+$('asks').append(sentinel);
+let sentinelSeen = true;
 new MutationObserver(() => {
   const has = sentinel.isConnected;
-  if (sentinelSeen && !has) reset();
+  if (sentinelSeen && !has) swap();
   sentinelSeen = has;
+  if (!has) $('asks').append(sentinel); // re-arm at once: the next connect must trigger again
 }).observe($('asks'), { childList: true });
 
-function reset() {
+function swap() {
+  liveArrived = false; // a new epoch began (a workspace switch, a reconnect): its first live ask opens again
+  if (WS === lastWs) return; // a reconnect on the same workspace: the items and the page state stay
+  const leaving = pageOf(lastWs);
+  leaving.opened = opened;
+  leaving.active = active;
+  leaving.open = dlg.open;
+  const p = pageOf(WS);
+  opened = p.opened;
+  active = p.active;
+  restoreKey = p.active;
+  restoreOpen = p.open;
+  lastWs = WS;
   items.clear();
   qRecs.clear();
   busy.clear();
-  opened.clear();
-  liveArrived = false; // a new epoch began (a workspace switch, a reconnect): its first live ask opens again
-  active = null;
   rail.replaceChildren();
   panesBox.replaceChildren();
-  if (dlg.open) dlg.close();
+  if (dlg.open) dlg.close(); // its own replay reopens it (restoreOpen) when the target workspace left it open
   syncPill();
 }
 
@@ -95,7 +117,6 @@ function reset() {
 function addPane(key, pane, opts = {}) {
   const { kind, req, dataset = {} } = opts;
   if (items.has(key)) return;
-  if (!sentinel.isConnected) $('asks').append(sentinel);
   const tab = h('button', 'ask-tab');
   tab.type = 'button';
   tab.setAttribute('role', 'tab');
@@ -109,7 +130,12 @@ function addPane(key, pane, opts = {}) {
   panesBox.append(pane);
   pane.hidden = true;
   renumber();
-  if (active == null || !items.has(active)) select(key, false);
+  // the swapped-in workspace's own active tab must show even when its key is the preset active one
+  if (restoreKey === key || active == null || !items.has(active)) select(key, false);
+  // a later arrival may be the swapped-in workspace's own active tab: it takes the seat back
+  if (restoreKey != null && items.has(restoreKey)) { if (active !== restoreKey) select(restoreKey, false); restoreKey = null; }
+  // the swapped-in workspace left its dialog open: the first replayed item reopens it, without stealing the focus
+  if (restoreOpen) { restoreOpen = false; if (!dlg.open) openDlg(dlg, { nonModal: true }); }
   syncPill();
   // Q12-C: only the first live ask-type event of a page session opens the dialog by itself, non-modal and
   // without stealing the focus; replayed items (page load, reconnect, workspace switch) dock quietly.
