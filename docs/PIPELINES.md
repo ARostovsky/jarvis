@@ -33,8 +33,8 @@ A spec is one YAML file. The parser rejects unknown keys. Validation errors read
 | `budget_usd` | none | See [Escalation, caps and budget](#escalation-caps-and-budget). |
 | `arbiter` | `true` | Default for every step. See [Steps without the arbiter](#steps-without-the-arbiter). |
 | `escalate.to` | `arbiter` | Who answers escalations. See [Escalation, caps and budget](#escalation-caps-and-budget). |
-| `escalate.rules` | none | Routes one escalation by its `SIGNATURE`: the first rule whose pattern matches decides who answers it. See [Escalation, caps and budget](#escalation-caps-and-budget). |
-| `escalate.same_failure`, `escalate.open_escalations` | 3, 2 | The same failure signature on `same_failure` items pauses the pipeline; no new item starts while `open_escalations` items wait. |
+| `escalate.rules` | none | Routes one escalation by its `SIGNATURE`: the first rule whose pattern matches decides who answers it, or reruns the item into a step (`to: step:<name>`, an auto-heal). See [Escalation, caps and budget](#escalation-caps-and-budget). |
+| `escalate.same_failure`, `escalate.open_escalations` | 3, 2 | The same failure signature on `same_failure` items pauses the pipeline (the same number caps auto-heals of one item); no new item starts while `open_escalations` items wait. |
 | `start` | required | Name of the first step. It must be an agent or script step. |
 | `steps` | required | Map of step name to step, at most 30. The fields of one step are listed below the table. |
 | `checks`, `pool_autoscale` | none | See [Watch steps and checks](#watch-steps-and-checks) and [Pool and autoscale](#pool-and-autoscale). |
@@ -155,7 +155,7 @@ Who answers is the spec's `escalate.to`:
 - `user`: you answer in the Pipelines dialog or the escalation dialog. The arbiter gets no escalation line for the item (budget, cap and pause notices still reach it).
 - `both`: both see it; the first answer wins, the late answer is refused with a plain message.
 
-Escalation causes differ: infra-class failures (image missing, egress, DNS, 5xx after retries) the arbiter can usually resolve itself with a retry, while money-related ones (rate limit, quota, auth or key expiry) only you can decide. `escalate.rules` routes one escalation by the `SIGNATURE` of the failed step report:
+Escalation causes differ: infra-class failures (image missing, egress, DNS, 5xx after retries, OOM eviction) the arbiter can usually resolve itself with a retry, while money-related ones (rate limit, quota, auth or key expiry) only you can decide. `escalate.rules` routes one escalation by the `SIGNATURE` of the failed step report:
 
 ```yaml
 escalate:
@@ -164,12 +164,15 @@ escalate:
     - {signature: rate-limit, to: user}
     - {signature: "auth-*", to: user}
     - {signature: "image-missing", to: arbiter}
+    - {signature: "oom-*", to: step:build}
 ```
 
 - The rules are checked top down. The first one whose `signature` matches the report's `SIGNATURE` decides who answers that escalation.
-- A match is whole-signature, case-insensitive, with `*` and `?` as wildcards. `to` has the same three meanings as `escalate.to`.
+- A match is whole-signature, case-insensitive, with `*` and `?` as wildcards. `to` has the same three meanings as `escalate.to`, or names a step (`to: step:<name>`, an agent or script step of the spec): an auto-heal.
 - An escalation without a signature, or whose signature matches no rule, falls back to `escalate.to`. A spec without the whole `escalate` block routes every escalation to the arbiter.
 - The route is decided once, when the item escalates, and is kept with the item: a reload that changes the rules does not reroute an escalation that is already open.
+
+An auto-heal answers the step's own escalation server-side: the failed item is rerun into the named step (a resolve in disguise: attempts reset, the item keeps its pool slot and its place in a serial line) and no one is asked. The panel and the status table show how many auto-heals the item has taken. It never becomes an open escalation, so the `open_escalations` cap does not touch it, and the rerun obeys the same caps as any step entry (a cap in the way escalates and pauses instead). A collect failure (`holdDone`) and a cap escalation are never healed. The `same_failure` number is also the heal limit: when one item has been auto-healed that many times for one signature, its next failure of that class escalates like any other and pauses the pipeline with `Paused after N auto-heals of item <id> failed the same way`; only a hand resume lifts that pause, and a hand resolve of the item clears its heal counts.
 
 The answers are the same everywhere: `retry` (the same step), `skip`, `step:<name>`, `resolve done` (with a note) and `rerun`.
 
@@ -178,8 +181,8 @@ The answers are the same everywhere: `retry` (the same step), `skip`, `step:<nam
 
 | Rule | Default | Effect |
 |---|---|---|
-| `escalate.same_failure` | 3 | The same `SIGNATURE` on this many items pauses the pipeline. |
-| `escalate.open_escalations` | 2 | No new item starts while this many items are escalated. |
+| `escalate.same_failure` | 3 | The same `SIGNATURE` on this many items pauses the pipeline. The same number also caps consecutive auto-heals of one item (`escalate.rules` with `to: step:<name>`): past it the item escalates and the pipeline pauses. |
+| `escalate.open_escalations` | 2 | No new item starts while this many items are escalated. An auto-healed item is never escalated, so it never counts here. |
 | `max_attempts` and `on_exhausted` | 2, `escalate` | Bound each fix loop. |
 | `budget_usd` | none | At 80% a notice. At 100% the pipeline pauses. |
 | Live agent cap | `pool` x 10 | A move that needs more step agents escalates and pauses. |
@@ -298,6 +301,7 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 - The queue and the finished items live in the dialog, not the panel; the panel zone draws only the in-flight rows.
 - A paused pipeline dims the progress bars of its in-progress items.
 - An escalated item keeps its step name in the Step column and shows its reason on the second line of the Title cell. A `Decide` button in its row opens the escalation dialog when its own route is `user` or `both` (`escalate.rules` may route single items differently from `escalate.to`).
+- An auto-healed item shows a `healed N` chip beside the attempt: how many times an `escalate.rules` step rule has rerun it.
 
 ![A pipeline panel of an autoscaled pool: the cyan AUTO tag beside the stepper](screenshots/pipeline-autoscale-panel.png)
 
