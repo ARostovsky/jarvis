@@ -35,6 +35,17 @@ export async function loadConnections() {
 // Which squads name this connection in their arbiter, roles or logists.
 const usedBy = (id) => squadList().filter((s) => s.arbiter?.connection === id || arr(s.roles).some((r) => r.connection === id) || arr(s.logists).some((l) => l.connection === id)).map((s) => s.name);
 
+// The squads whose no-connection arbiter, roles or logists name this model of the Anthropic login: the
+// client twin of the server's loginModelReferrers, the affected list of the login swap confirm.
+const loginModelUsers = (id) => squadList().flatMap((s) => {
+  const names = [
+    ...(s.arbiter && !s.arbiter.connection && s.arbiter.model === id ? ['arbiter'] : []),
+    ...arr(s.roles).filter((r) => !r.connection && r.model === id).map((r) => `role ${r.id}`),
+    ...arr(s.logists).filter((l) => !l.connection && l.model === id).map((l) => `logist ${l.id}`),
+  ];
+  return names.length ? [`${s.name}: ${names.join(', ')}`] : [];
+});
+
 let cfEditing = null; // connection id being edited, '' = a new one, null = no form open
 let draft = null; // the form state: { name, baseUrl, apiKey, harness, models: [...], effortMap }
 let dirty = false;
@@ -57,9 +68,10 @@ const call = async (path, data) => {
 // One model entry into the editable row shape both panes use. `login` reads the capabilities with
 // the login's own defaults (an entry without a capabilities block counts as vision and web on; the
 // server materializes the block on read, so the default only matters for a record that predates it),
-// a stored entry reads them as written.
+// a stored entry reads them as written. `orig` is the id the row loaded with: an edited id is a swap
+// the login save may have to warn about and carry (never sent in a stored-connection body).
 const draftRow = (m, login) => ({
-  id: m.id ?? '', label: m.label ?? '',
+  id: m.id ?? '', orig: m.id ?? '', label: m.label ?? '',
   vision: login ? m.capabilities?.vision ?? true : !!m.capabilities?.vision,
   web: login ? m.capabilities?.websearch ?? true : !!m.capabilities?.websearch,
   ctx: m.contextWindow != null ? String(m.contextWindow) : '',
@@ -528,7 +540,9 @@ function closeConnForm() { cfEditing = null; draft = null; dirty = false; result
 // the endpoint block stays read-only facts with a TEST CONNECTION that can never run here, drawn
 // disabled with its one-line hint; the models table is the stored form's own; Settings keeps the
 // effort map. SAVE posts the full model entries to /api/connections/login/update, the record keyed
-// by the empty string, and a server refusal (the referrer guard, the last id) lands in the result line.
+// by the empty string, and a server refusal (the referrer guard, the last id) lands in the result
+// line. A model id edited in place is a swap: squads still naming the old id get the #choice confirm
+// first, then the body carries the swap and the server rewrites and re-lifts.
 function renderLoginPane() {
   const host = $('connDetail');
   connFoot.hidden = false;
@@ -560,7 +574,16 @@ function renderLoginPane() {
   connFoot.querySelector('.dlg-left').replaceChildren();
   connFoot.querySelector('.dlg-right').replaceChildren(cancel, save);
   save.onclick = () => busyClick(save, async () => {
-    if (!await call('/api/connections/login/update', loginBodyOf())) return;
+    // A row whose id was edited renames the model in place. Squads still naming the old id are warned
+    // first, the same #choice confirm the delete flows use: the server rewrites their references to the
+    // new id and re-lifts the sessions running it.
+    const swaps = draft.models.filter((m) => m.orig && m.orig !== m.id.trim() && m.id.trim()).map((m) => ({ from: m.orig, to: m.id.trim() }));
+    const affected = swaps.map((s) => ({ ...s, refs: loginModelUsers(s.from) })).filter((s) => s.refs.length);
+    if (affected.length && await choose('SWITCH MODEL',
+      affected.map((s) => `${s.refs.length === 1 ? '1 squad uses' : `${s.refs.length} squads use`} model "${s.from}" of the Anthropic login:\n${s.refs.map((r) => `- ${r}`).join('\n')}\nRenamed to "${s.to}".`).join('\n\n'),
+      'Saving rewrites those references and stops the sessions running the old id cleanly: each starts a fresh session on the new model, without its earlier conversation. Worktrees, task memory folders and the squad config survive.',
+      [{ value: 'ok', label: 'SAVE AND RESTART', danger: true }]) !== 'ok') return;
+    if (!await call('/api/connections/login/update', { ...loginBodyOf(), swaps })) return;
     dirty = false;
     syncSave();
     await loadConnections(); // re-reads the record and rebuilds this pane from what the server kept

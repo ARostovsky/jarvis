@@ -35,8 +35,8 @@ import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-s
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
-import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, type Connection, type Efforts } from './connections.ts';
-import { guardConnectionDelete, listSquads, memberEnabled, parseStore, readStore, resolveSquad, squadsFile, type Logist, type MemberOverride } from './squads.ts';
+import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, loginSwapsOf, updateLoginSettings, type Connection, type Efforts } from './connections.ts';
+import { guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
 import { effortFor, rolePromptOf, resolveSpawn } from './agents-roles.ts';
@@ -1345,9 +1345,27 @@ export function createWorkspace(meta: WorkspaceMeta) {
         model: g.model, effort: g.effort, connectionId: g.connection ?? '', logist: true, ...(g.prompt ? { stepPrompt: g.prompt } : {}) };
       agents.set(a.id, a);
       emit('spawned', { agent: a });
-    } else if (a.sessionId) {
-      a.sessionId = undefined; // respawn: a fresh SDK session, no resume
-      emit('session', { agentId: a.id, sessionId: undefined, connection: a.connection ?? '' });
+    } else {
+      if (a.sessionId) {
+        a.sessionId = undefined; // respawn: a fresh SDK session, no resume
+        emit('session', { agentId: a.id, sessionId: undefined, connection: a.connection ?? '' });
+      }
+      // A hand edit of the squads file never re-lifts a stopped logist (only the update route does), so the
+      // respawn syncs the reused entry with the current def; the config event makes the log replay carry it.
+      // A live session the send decision reuses (spawnLogist not called) keeps its model by design.
+      if (a.model !== g.model || a.effort !== g.effort) {
+        a.model = g.model; a.effort = g.effort; a.runtimeModel = undefined;
+        emit('config', { agentId: a.id, model: a.model, effort: a.effort });
+      }
+      a.stepPrompt = g.prompt; // the def's prompt, like the fresh spawn
+      // The entry outlives its worktree (a cleanup agent deleted idle logists' trees and branches): a fresh
+      // workdir from the same path a fresh spawn takes heals the dead cwd, so a send works again instead of
+      // dying in needWorkdir. Other agents' work is never touched.
+      if (!existsSync(a.cwd)) {
+        if (ctx.scope === 'server') mkdirSync(a.cwd, { recursive: true }); // its plain folder, its state is the MCP server
+        else Object.assign(a, await makeWorkdirA(ctx.logistId, meta.project, undefined, undefined, ctx.workspaceId));
+        logLine(`logist ${a.id}: its workdir was gone, a fresh one was made at ${a.cwd}`);
+      }
     }
     return { id: a.id, ...(ctx.scope === 'server' ? {} : { worktree: a.cwd }) };
   }
@@ -1442,6 +1460,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
         // Its worktree was freed on stop, with nothing in it that main lacks: a new one from main, so a stopped agent still resumes.
         await gitA(a.repo, 'worktree', 'add', '-b', `jarvis/${basename(a.cwd)}`, a.cwd, (await mainBranchA(a.repo))!);
       } catch {} // the error below names the missing workdir
+    } else if (a.logist && !existsSync(a.cwd)) {
+      // A live logist's worktree can be deleted under it (the reuse path of a send never runs spawnLogist): the
+      // same heal a respawn does, from the fresh-spawn path, so the send proceeds over the healed entry.
+      if (!a.repo) mkdirSync(a.cwd, { recursive: true }); // server scope: its plain folder
+      else Object.assign(a, await makeWorkdirA(a.id, meta.project, undefined, undefined, meta.id));
+      logLine(`logist ${a.id}: its workdir was gone, a fresh one was made at ${a.cwd}`);
     }
     if (!existsSync(a.cwd)) throw new Error(`${a.id} has no workdir (its branch or folder is gone); delete it`);
   }
@@ -1607,6 +1631,76 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
   const stopAll = async () => { for (const a of [...agents.values()].filter((x) => working(x) || sessions.has(x.id))) await stopAgent(a.id); };
+
+  // A model change underneath live sessions (a squads file edit, a login model swap) re-lifts them: the
+  // session stops the way a stop_agent does (a working turn is interrupted with its cost, the worktree and
+  // the entry stay), the saved session id is dropped so the next send starts a fresh session, and the
+  // entry's model is rewritten so that session runs the new one. Nothing is lost beyond the conversation:
+  // worktrees, task memory folders and the squad config survive. The arbiter is told in its next message
+  // (journalNote), never by a message of its own: that would wake an idle arbiter and spend a turn.
+  async function reliftCore(list: { id: string; model?: string; why: string }[]): Promise<{ id: string; why: string }[]> {
+    const lifted: { id: string; why: string }[] = [];
+    for (const t of list) {
+      const a = agents.get(t.id);
+      if (!a || (t.model === undefined && a.id !== ARBITER)) continue; // the arbiter re-resolves an unset model itself
+      try {
+        const g = a.logist ? squadOf()?.logists?.find((x) => x.id === a.id) : undefined;
+        if (g && logists.byAgent(a.id, meta.id)?.live) {
+          // The registry entry flips through the same requestStop the stop_agent tool uses; its stop hook
+          // ends the session as the next task of this chain, so the entry rewrite below may price the dying
+          // turn on the new model. shortcut: one dying turn may misprice, move the rewrite behind the stop
+          // if logist turn pricing ever has to be exact.
+          const d = logists.requestStop(squadOf()!.id, g, meta.id);
+          if (d.kind === 'none' && (sessions.has(a.id) || working(a))) await stopAgentCore(a.id); // a scope edit: the def no longer matches the entry's key, it stops the plain way and its next send releases the stale entry, as after any scope edit
+        } else if (sessions.has(a.id) || working(a)) await stopAgentCore(a.id);
+        if (a.sessionId) { a.sessionId = undefined; emit('session', { agentId: a.id, sessionId: undefined, connection: a.connection ?? '' }); }
+        if (t.model !== undefined && a.model !== t.model) { a.model = t.model; a.runtimeModel = undefined; emit('config', { agentId: a.id, model: t.model, effort: a.effort }); }
+        lifted.push({ id: a.id, why: t.why });
+      } catch (e) { console.warn(`model re-lift of ${t.id} in workspace ${meta.id} failed: ${(e as Error).message}`); }
+    }
+    if (lifted.length) {
+      journalNote = [journalNote, `[model change] ${lifted.map((x) => `${x.id} (${x.why})`).join(', ')}: each was stopped and starts a fresh session on its next message, without its earlier conversation. Worktrees, task memory folders and the squad config survive.`].filter(Boolean).join('\n\n');
+      console.log(`model re-lift of workspace ${meta.id}: ${lifted.map((x) => x.id).join(', ')}`);
+    }
+    return lifted;
+  }
+  // The chained facade, like stopAgent: the squads and login routes call it from outside the chain.
+  const relift = (list: { id: string; model?: string; why: string }[]) => chained(() => reliftCore(list));
+
+  // The sessions of this workspace that run one of the swapped login models, matched before the squads file
+  // rewrite so an arbiter without its own model still resolves the old id. A target without `model` is the
+  // arbiter: it re-resolves from the squad at the next session start.
+  function loginSwapTargets(s: { from: string; to: string }): { id: string; model?: string; why: string }[] {
+    const out: { id: string; model?: string; why: string }[] = [];
+    for (const a of agents.values()) {
+      if (connectionOf(a)) continue; // a stored connection serves it: the login swap does not reach it
+      const now = a.model ?? (a.id === ARBITER ? (squadOf()?.arbiter?.model ?? ARBITER_MODEL) : undefined);
+      if (now !== s.from) continue;
+      out.push({ id: a.id, ...(a.model !== undefined ? { model: s.to } : {}), why: `the login model ${s.from} is now ${s.to}` });
+    }
+    return out;
+  }
+
+  // The sessions a squads file edit moved onto another model: agents of a role whose model id changed, a
+  // logist of a changed logist, and the arbiter when the block's model changed and it carries no model of
+  // its own (an explicit /config pick stays untouched). Only agents running the old id re-lift: an agent
+  // spawned with a model override keeps its own.
+  function squadEditTargets(c: SquadModelChanges): { id: string; model?: string; why: string }[] {
+    const roles = new Map(c.roles.map((r) => [r.id, r] as const));
+    const gs = new Map(c.logists.map((g) => [g.id, g] as const));
+    const out: { id: string; model?: string; why: string }[] = [];
+    for (const a of agents.values()) {
+      if (a.logist) {
+        const g = gs.get(a.id);
+        if (g && a.model === g.from) out.push({ id: a.id, model: g.to, why: `the logist ${g.id} now runs ${g.to}, was ${g.from}` });
+        continue;
+      }
+      const r = a.role ? roles.get(a.role) : undefined;
+      if (r && a.model === r.from) out.push({ id: a.id, model: r.to, why: `the role ${r.id} now runs ${r.to}, was ${r.from}` });
+    }
+    if (c.arbiter && agents.get(ARBITER)?.model === undefined) out.push({ id: ARBITER, why: `the squad's arbiter model now runs ${c.arbiter.to}, was ${c.arbiter.from}` });
+    return out;
+  }
 
   // Soft restart (POST /api/restart in server.ts): let the running turns end within the grace, then cut what is left
   // the way stopAgent does, interrupt and not abort, so every cut turn still logs a result with its cost. The agent
@@ -2270,6 +2364,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     stopAll,
     cutTurns,
     restartSessions,
+    relift, // a model change underneath live sessions: stop, fresh session, rewritten entry (see reliftCore)
+    loginSwapTargets, // pure matchers for the two writers: read the workspace agents, change nothing
+    squadEditTargets,
     configure,
     postNote,
     removeNotes,
@@ -2498,6 +2595,26 @@ export async function changingConnections<T>(change: () => T): Promise<T> {
   const r = change();
   await Promise.all([...workspaces.values()].filter((w) => before.get(w.meta.id) !== resolvedKey(w)).map((w) => w.restartSessions(restartNote(w))));
   return r;
+}
+
+// The login model swap (the Connections dialog): the catalog write, with the REMOVE guard exempting the
+// swapped ids, the squads file rewrite of every reference, then the re-lift of the sessions on the old ids.
+// The targets are matched before the rewrite, while an arbiter without its own model still resolves the old
+// id; a throwing write leaves nothing re-lifted. The response shape is the login record's, as before.
+export async function updateLoginSettingsWithSwaps(body: { effortMap?: unknown; models?: unknown; swaps?: unknown }) {
+  const swaps = loginSwapsOf(body);
+  const plan = [...workspaces.values()].map((w) => ({ w, list: swaps.flatMap((s) => w.loginSwapTargets(s)) })).filter((p) => p.list.length);
+  const login = updateLoginSettings(body, { referrersOf: loginModelReferrers, swaps });
+  if (swaps.length) swapLoginModels(swaps);
+  await Promise.all(plan.map((p) => p.w.relift(p.list)));
+  return login;
+}
+
+// A squads file edit re-lifts the sessions it moved onto another model (a role, a logist, the arbiter
+// block): every workspace that resolves the edited squad stops them (reliftCore). Never throws, the stops
+// are follow-through of a store that is already written; a failing stop is logged and skipped.
+export async function reliftSquadEdit(squadId: string, changes: SquadModelChanges) {
+  await Promise.all([...workspaces.values()].filter((w) => resolveSquad(w.meta.squadId)?.id === squadId).map((w) => w.relift(w.squadEditTargets(changes))));
 }
 
 // undefined = the global default. Sessions restart without their earlier conversation (see restartSessions) when the resolved connection changes.

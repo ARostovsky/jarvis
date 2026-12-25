@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loginCatalog, readStore as readConnectionsStore, type Efforts } from './connections.ts';
 import { migrateSquads, squadsProblems } from './squads-config.ts';
+import { ARBITER_MODEL } from './agents-types.ts';
 
 export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
 export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean };
@@ -225,4 +226,34 @@ export function loginModelReferrers(modelId: string): string[] {
     ];
     return names.length ? [`${q.name}: ${names.join(', ')}`] : [];
   });
+}
+
+// A login model swap, run after the catalog write (the new ids validate against it): every no-connection
+// arbiter, role and logist naming a swapped id is rewritten to the new one, in a single validated write.
+export function swapLoginModels(swaps: { from: string; to: string }[]) {
+  if (!swaps.length) return;
+  const s = readStore();
+  const toOf = new Map(swaps.map((x) => [x.from, x.to]));
+  for (const q of s.squads) {
+    if (q.arbiter && !q.arbiter.connection && toOf.has(q.arbiter.model)) q.arbiter.model = toOf.get(q.arbiter.model)!;
+    for (const r of q.roles) if (!r.connection && toOf.has(r.model)) r.model = toOf.get(r.model)!;
+    for (const g of q.logists ?? []) if (!g.connection && toOf.has(g.model)) g.model = toOf.get(g.model)!;
+  }
+  writeStore(checked(s));
+}
+
+// The model changes of a squads file edit: what a re-lift must restart. A role or logist whose model id
+// changed (matched by id, so a renamed role re-lifts nothing), and the arbiter block when its effective
+// model, its own or ARBITER_MODEL, changed. Effort, prompt or description edits re-lift nothing.
+export type ModelChange = { id: string; from: string; to: string };
+export type SquadModelChanges = { roles: ModelChange[]; logists: ModelChange[]; arbiter?: { from: string; to: string } };
+
+export function squadModelChanges(before: Squad | undefined, after: Squad): SquadModelChanges | undefined {
+  if (!before) return undefined;
+  const old = <T extends { id: string; model: string }>(list: T[] | undefined, id: string) => list?.find((x) => x.id === id);
+  const roles = after.roles.flatMap((r) => { const b = old(before.roles, r.id); return b && b.model !== r.model ? [{ id: r.id, from: b.model, to: r.model }] : []; });
+  const logists = (after.logists ?? []).flatMap((g) => { const b = old(before.logists, g.id); return b && b.model !== g.model ? [{ id: g.id, from: b.model, to: g.model }] : []; });
+  const eff = (s: Squad) => s.arbiter?.model ?? ARBITER_MODEL;
+  const arbiter = eff(before) !== eff(after) ? { from: eff(before), to: eff(after) } : undefined;
+  return roles.length || logists.length || arbiter ? { roles, logists, ...(arbiter ? { arbiter } : {}) } : undefined;
 }

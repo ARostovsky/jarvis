@@ -194,13 +194,15 @@ export function writeLoginCatalog(models: ModelEntry[]): void {
 // Saves the login record. Validated by the same schema check as every write, so a soft percent not below the
 // hard one is refused with its plain message; the connections array is untouched. An all-empty record is removed,
 // except the two REMOVE guards: a model a squad still names under no connection stays (the caller wires
-// `referrersOf`, the squads store owns that knowledge), and the last id never leaves the catalog, because every
+// `referrersOf`, the squads store owns that knowledge; a model the caller lists in `swaps` is exempt, its
+// references are rewritten to the new id, not dangled), and the last id never leaves the catalog, because every
 // role that runs under no connection needs one.
-export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }, guards: { referrersOf?: (id: string) => string[] } = {}): LoginSettings | undefined {
+export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }, guards: { referrersOf?: (id: string) => string[]; swaps?: { from: string; to: string }[] } = {}): LoginSettings | undefined {
   const s = readStore();
   const em = effortMapOf(i.effortMap);
   const models = modelsOf(i.models, true); // the id alone is a catalog entry: the valueless filter is gone
   for (const gone of (s.login?.models ?? []).filter((m) => !models.some((x) => x.id === m.id))) {
+    if (guards.swaps?.some((x) => x.from === gone.id)) continue; // the swap rewrites the references: they do not dangle
     const refs = guards.referrersOf?.(gone.id) ?? [];
     if (refs.length) throw new Error(`${refs.length === 1 ? '1 squad uses' : `${refs.length} squads use`} model "${gone.id}" of the Anthropic login:\n${refs.map((r) => `- ${r}`).join('\n')}\nPoint them to another model first.`);
   }
@@ -209,6 +211,23 @@ export function updateLoginSettings(i: { effortMap?: unknown; models?: unknown }
   if (login.effortMap || login.models) s.login = login; else delete s.login;
   writeStore(checked(s));
   return login.effortMap || login.models ? login : undefined; // a cleared record answers with nothing (204)
+}
+
+// The effective swaps of a login save: a from-model that leaves the catalog, rewritten to a to-model that stays.
+// Only these are exempt from the REMOVE guard and rewritten in the squads file; anything else the body's swaps
+// list names (a kept model, an unknown id, a to that does not stay) is dropped, so the list cannot smuggle a
+// dangling reference past the guard.
+export function loginSwapsOf(body: { models?: unknown; swaps?: unknown }): { from: string; to: string }[] {
+  const models = modelsOf(body.models, true);
+  const oldIds = new Set((readStore().login?.models ?? []).map((m) => m.id));
+  const newIds = new Set(models.map((m) => m.id));
+  const out: { from: string; to: string }[] = [];
+  for (const x of Array.isArray(body.swaps) ? body.swaps : []) {
+    if (!x || typeof x !== 'object') continue;
+    const from = str((x as { from?: unknown }).from), to = str((x as { to?: unknown }).to);
+    if (from && to && from !== to && oldIds.has(from) && !newIds.has(from) && newIds.has(to) && !out.some((y) => y.from === from)) out.push({ from, to });
+  }
+  return out;
 }
 
 // The default connection is gone: the squad of a workspace picks its connection. The route dies with the server wiring.
