@@ -399,29 +399,28 @@ test('squad edit effort map popover above and below, and the effective efforts s
   await expect(editDlg(page)).not.toBeVisible();
 });
 
-// squads-save-error-card: a refused save paints the plain-message result line as a guard card: the red
-// edge, the bullet list of the faults, the fix sentence after it (mockup F10). The route answers 409.
-test('squad edit save error card of a refused update', async ({ page }) => {
+// squads-save-error-line: a refused save paints its plain message inside the bottom button bar (the
+// metrics-collector footer-note tier), the fail color between DELETE SQUAD and CANCEL/SAVE, while the
+// tall delete-guard card above the bar stays empty. The route answers 409.
+test('squad edit save error line of a refused update', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await ensureNight(page);
   await page.setViewportSize({ width: 1280, height: 1000 });
   await openSquadsUi(page);
   await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
   await expect(editDlg(page)).toBeVisible();
-  const REFUSED = 'Cannot save squad Night shift. Two fields clash with the store:\n- the name Night shift is taken by the file squad\n- the ceiling $50 is over the plan cap\nRename it or lower the ceiling.';
+  const REFUSED = 'squads.json: squads item 1.roles item 6.id (id) is "coder", already used by role item 2 of this squad. Allowed: an id no other role or logist of this squad uses.';
   await page.route('**/api/squads/update', (r) => r.fulfill({ status: 409, contentType: 'text/plain', body: REFUSED }));
   await editDlg(page).getByLabel('Squad name').fill('Night shift'); // a real edit first: SAVE is ghost+disabled on a clean form (connstyle)
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
-  const line = page.locator('#squadEditResult');
-  await expect(line).toHaveClass(/bad/); // the tinted guard card
-  await expect(line).toContainText('Cannot save squad Night shift. Two fields clash with the store:');
-  const names = line.locator('.se-names li');
-  await expect(names).toHaveCount(2);
-  await expect(names.nth(0)).toHaveText('the name Night shift is taken by the file squad');
-  await expect(names.nth(1)).toHaveText('the ceiling $50 is over the plan cap');
-  await expect(line).toContainText('Rename it or lower the ceiling.');
+  const line = editDlg(page).locator('#squadEditErr');
+  await expect(line).toBeVisible();
+  await expect(line).toHaveText(REFUSED);
+  await expect(line).toHaveAttribute('title', REFUSED); // the clamp can cut the view, the title holds it whole
+  expect(await line.evaluate((el) => el.closest('.dlg-foot') !== null)).toBe(true); // inside the button bar block
+  await expect(editDlg(page).locator('#squadEditResult')).toBeEmpty(); // the guard card carries only a delete refusal
   await page.mouse.move(1, 1);
-  await shot(page, 'squads-save-error-card', editDlg(page));
+  await shot(page, 'squads-save-error-line', editDlg(page));
   await page.unroute('**/api/squads/update');
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // the edit above leaves the form dirty: the ask opens
   await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
@@ -518,7 +517,7 @@ test('squad edit dialog at 900x700: the capped frame scrolls the panel', async (
 // The self-check: every state png exists and is non-trivially sized; the mapping lands in manifest-squads.json.
 const SHOTS = [
   'squads-list', 'squad-edit', 'squad-logists',
-  'squads-effort-popover', 'squads-effort-popover-above', 'squads-save-error-card', 'squads-add-prefill',
+  'squads-effort-popover', 'squads-effort-popover-above', 'squads-save-error-line', 'squads-add-prefill',
   'squads-role-long-id', 'squads-catalog-long-args', 'squads-edit-900', 'squads-effective-efforts',
 ];
 const took = new Set<string>(); // what this run's tests actually shot: a grep run checks only these

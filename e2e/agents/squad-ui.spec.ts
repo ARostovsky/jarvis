@@ -1,7 +1,7 @@
 import { spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
-import { test, expect, tmp, uniq, createWs, open, post, writeConnections, type Page } from '../helpers.ts';
+import { test, expect, tmp, uniq, createWs, open, openSetup, patch, post, writeConnections, events, type Page } from '../helpers.ts';
 import { expectNoHOverflow } from '../ux-support.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 
@@ -178,13 +178,14 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await coderRow.getByRole('button', { name: 'EDIT' }).click();
   await expect(editDlg(page).getByLabel('Role description')).toBeVisible();
   await expect(editDlg(page).locator('.se-rhead', { hasText: 'editing' })).toBeVisible(); // "id editing" with the actions top right
+  await expect(editDlg(page).locator('.se-rhead', { hasText: 'editing' })).toContainText('Edits save with SAVE'); // the hint beside the editing word (Q4 A)
   await expect(editDlg(page).getByRole('button', { name: 'REMOVE ROLE' })).toBeVisible();
-  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0); // collapsed back, no second form open
   await editDlg(page).locator('.se-sum', { hasText: 'searcher' }).click(); // the row text stays clickable
   await expect(editDlg(page).getByLabel('Role description')).toBeVisible();
   await editDlg(page).getByLabel('Role description').fill('UI searcher description');
-  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   // Logists: collapsed summary rows like the Roles tab, one click opens the form in place; the catalog
   // is gone from this tab, the header note names the Tools tab
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
@@ -213,7 +214,7 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(browser.getByLabel('Scope')).toHaveValue('server');
   await expect(browser.getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Mode select sits between Scope and Tools
   await expect(browser.locator('.se-toolbtn')).toHaveText('1 tool'); // the closed Tools dropdown counts the checked
-  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0); // collapsed back
   await expect(editDlg(page).locator('.se-cat')).toHaveCount(0); // the catalog moved to the Tools tab
   await expect(editDlg(page).locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
@@ -248,13 +249,18 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).not.toBeVisible();
   expect(Object.keys((await store(page)).mcpServers ?? {})).toEqual(['playwright']);
-  // a plain error from the message builder lands in the result line, the dialog stays open
+  // a plain error from the message builder lands inside the bottom button bar (the metrics-collector
+  // footer-note pattern), the dialog stays open and the delete-guard card stays empty
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
   await editDlg(page).getByLabel('Squad name').fill('');
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).toBeVisible();
-  await expect(page.locator('#squadEditResult')).not.toBeEmpty();
-  await expect(page.locator('#squadEditResult')).toHaveClass(/bad/);
+  const errLine = editDlg(page).locator('#squadEditErr');
+  await expect(errLine).toBeVisible();
+  await expect(errLine).toHaveText('name is empty');
+  expect(await errLine.evaluate((el) => el.closest('.dlg-foot') !== null)).toBe(true); // inside the button bar block
+  await expect(errLine).toHaveAttribute('title', 'name is empty'); // the full text in the title
+  await expect(page.locator('#squadEditResult')).toBeEmpty(); // the tall card carries only a delete refusal
   await editDlg(page).getByLabel('Squad name').fill(uiName);
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
   await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click(); // the edits ask before they go
@@ -400,7 +406,7 @@ test('the role and logist System prompt section: prefill, reset, counter, input 
   await reset.click();
   await expect(ta).toHaveValue(hint); // Reset restores the base default and marks the form dirty
   await ta.fill('House rules.');
-  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).not.toBeVisible();
   const savedSquad = async () => (await store(page)).squads.find((s: any) => s.id === uiId);
@@ -412,7 +418,7 @@ test('the role and logist System prompt section: prefill, reset, counter, input 
   await expect(sec.getByLabel('System prompt')).toHaveValue('House rules.');
   await sec.getByRole('button', { name: 'Reset to default' }).click();
   await expect(sec.getByLabel('System prompt')).toHaveValue(hint);
-  await editDlg(page).getByRole('button', { name: 'DONE' }).click();
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).not.toBeVisible();
   expect((await savedSquad()).roles.find((r: any) => r.id === 'coder').prompt).toBeUndefined();
@@ -432,6 +438,276 @@ test('the role and logist System prompt section: prefill, reset, counter, input 
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).not.toBeVisible();
   expect((await savedSquad()).logists.find((l: any) => l.id === 'git-ops').prompt).toBe('Logist house rules.');
+});
+
+// The duplicate-id refusal: the message names the exact conflicting id value and lands inside the
+// bottom button bar (the metrics-collector footer-note pattern), not in the delete-guard card.
+test('a duplicate role id is refused naming the exact conflicting id in the footer error line', async ({ page }) => {
+  await seedLogin(page);
+  await makeSquad(page);
+  await openSquadsUi(page);
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await editDlg(page).getByRole('button', { name: 'ADD ROLE' }).click();
+  await editDlg(page).locator('.se-form').getByLabel('Role id').fill('coder'); // the template already carries a coder
+  await editDlg(page).locator('.se-form').getByLabel('Role description').fill('A duplicate of the coder.'); // a valid card: the duplicate id is the only fault
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).toBeVisible(); // refused: the dialog stays open
+  const errLine = editDlg(page).locator('#squadEditErr');
+  await expect(errLine).toBeVisible();
+  await expect(errLine).toContainText('is "coder", already used by role item 2 of this squad');
+  expect(await errLine.evaluate((el) => el.closest('.dlg-foot') !== null)).toBe(true); // inside the button bar block
+  await expect(page.locator('#squadEditResult')).toBeEmpty(); // the guard card carries only delete refusals
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// The Disabled switch of a role and logist card (Q5 A): the collapsed row of a disabled member greys
+// with a Disabled tag, the switch roundtrips through the save, and reopening keeps both states.
+test('the Disabled switch of a role and logist card: the grey collapsed row with its tag, and the save roundtrip', async ({ page }) => {
+  await seedLogin(page);
+  await makeSquad(page);
+  await openSquadsUi(page);
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  // Roles: the switch sits under the grid, off on the template role
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  const coderRow = editDlg(page).locator('.se-item', { hasText: 'coder' });
+  await coderRow.getByRole('button', { name: 'EDIT' }).click();
+  const sw = editDlg(page).locator('.se-form .se-disctl');
+  await expect(sw).toContainText('Disabled');
+  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
+  await sw.locator('button.sw').click();
+  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'true');
+  await expect(editDlg(page).getByRole('button', { name: 'SAVE', exact: true })).toBeEnabled(); // the flip dirties the form
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
+  await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
+  await expect(coderRow).toHaveClass(/dis/); // the collapsed row greys
+  await expect(coderRow.locator('.se-dis')).toHaveText('Disabled');
+  await expect(coderRow.getByRole('button', { name: 'EDIT' })).toBeEnabled(); // the card stays editable
+  // Logists: the same switch; the disabled logist greys its row too
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  const gitopsRow = editDlg(page).locator('.se-item', { hasText: 'git-ops' });
+  await gitopsRow.getByRole('button', { name: 'EDIT' }).click();
+  const lsw = editDlg(page).locator('.se-form .se-disctl');
+  await expect(lsw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
+  await lsw.locator('button.sw').click();
+  await expect(lsw.locator('button.sw')).toHaveAttribute('aria-checked', 'true');
+  await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
+  await expect(gitopsRow).toHaveClass(/dis/);
+  await expect(gitopsRow.locator('.se-dis')).toHaveText('Disabled');
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  const saved = (await store(page)).squads.find((s: any) => s.id === uiId);
+  expect(saved.roles.find((r: any) => r.id === 'coder').disabled).toBe(true);
+  expect(saved.logists.find((l: any) => l.id === 'git-ops').disabled).toBe(true);
+  expect(saved.roles.find((r: any) => r.id === 'searcher').disabled).toBeUndefined(); // untouched roles stay unset
+  // reopen: the rows still grey and the switches still on
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+  await expect(coderRow).toHaveClass(/dis/);
+  await coderRow.getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page).locator('.se-form .se-disctl button.sw')).toHaveAttribute('aria-checked', 'true');
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // reopened clean: no ask
+  await expect(editDlg(page)).not.toBeVisible();
+});
+
+// DUPLICATE AS ROLE (Q6 B): the logist card button copies the shared fields into a new role of the same
+// draft, drops scope, mode and tools silently, jumps to the new role's open form on the Roles tab, and
+// suggests a unique id (<id>-role, then -2, -3...) in the roles-and-logists address space. The logist stays.
+test('DUPLICATE AS ROLE copies the shared fields into a new role of the same draft and opens it on the Roles tab', async ({ page }) => {
+  await seedLogin(page);
+  await makeSquad(page);
+  await openSquadsUi(page);
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'git-ops' }).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByLabel('Logist description').fill('Git operations for this workspace.');
+  await editDlg(page).getByLabel('Logist label').fill('Git keeper');
+  await editDlg(page).getByRole('button', { name: 'DUPLICATE AS ROLE' }).click();
+  // the Roles tab opens with the new role's form, no confirm on the way
+  await expect(editDlg(page).getByRole('tab', { name: 'Roles' })).toHaveClass(/on/);
+  const form = editDlg(page).locator('.se-form');
+  await expect(form).toHaveCount(1);
+  await expect(form.getByLabel('Role id')).toHaveValue('git-ops-role'); // the suggested unique id
+  await expect(form.getByLabel('Label')).toHaveValue('Git keeper'); // the shared fields copied
+  await expect(form.getByLabel('Role description')).toHaveValue('Git operations for this workspace.');
+  await expect(form.getByLabel('Role model')).toHaveValue('sonnet');
+  await expect(form.getByLabel('Effort')).toHaveValue('low');
+  for (const gone of ['Scope', 'Mode', 'Tools']) await expect(form.getByLabel(gone, { exact: true })).toHaveCount(0); // dropped without a word
+  // the logist stays on its tab, its form still open from the first duplicate
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  const again = editDlg(page).locator('.se-form');
+  await expect(again.getByLabel('Logist id')).toHaveValue('git-ops');
+  await again.getByRole('button', { name: 'DUPLICATE AS ROLE' }).click(); // a second duplicate suggests the next free id
+  await expect(editDlg(page).locator('.se-form').getByLabel('Role id')).toHaveValue('git-ops-role-2');
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  const saved = (await store(page)).squads.find((s: any) => s.id === uiId);
+  const one = saved.roles.find((r: any) => r.id === 'git-ops-role');
+  expect(one).toMatchObject({ label: 'Git keeper', description: 'Git operations for this workspace.', model: 'sonnet', effort: 'low' });
+  expect(one.scope).toBeUndefined(); // the logist-only fields never crossed over
+  expect(saved.roles.find((r: any) => r.id === 'git-ops-role-2').description).toBe('Git operations for this workspace.');
+  expect(saved.logists.map((l: any) => l.id)).toEqual(expect.arrayContaining(['git-ops', 'browser'])); // the logist stays
+  expect(saved.logists.find((l: any) => l.id === 'git-ops').scope).toBe('workspace');
+});
+
+// DUPLICATE AS ROLE refuses up front when the logist prompt is over the role cap: the role schema holds
+// 4000, the logist 8000, so the copy would build a role card the save refuses. The footer error line names
+// it, nothing enters the draft and the save still goes through.
+test('DUPLICATE AS ROLE refuses a logist prompt over the 4000 a role accepts, with the footer error line', async ({ page }) => {
+  await seedLogin(page);
+  uiId = ((await (await post(page, '/api/squads/create', {
+    name: uiName, costCeilingUsd: 50,
+    roles: [{ id: 'coder', description: 'Writes code.', model: 'sonnet', effort: 'medium' }],
+    logists: [{ id: 'git-ops', description: 'Git operations.', model: 'sonnet', effort: 'low', prompt: 'x'.repeat(4050) }],
+  })).json()) as any).id;
+  await openSquadsUi(page);
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'git-ops' }).getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page).locator('.se-form .se-count')).toHaveText('4050 / 8000'); // the logist holds what a role cannot
+  await editDlg(page).getByRole('button', { name: 'DUPLICATE AS ROLE' }).click();
+  const errLine = editDlg(page).locator('#squadEditErr');
+  await expect(errLine).toBeVisible();
+  await expect(errLine).toContainText('the logist prompt is 4050 characters, a role accepts at most 4000');
+  expect(await errLine.evaluate((el) => el.closest('.dlg-foot') !== null)).toBe(true); // inside the button bar block
+  await expect(editDlg(page).getByRole('tab', { name: 'Roles' })).not.toHaveClass(/on/); // no jump: the logist form stays open
+  await expect(editDlg(page).locator('.se-form').getByLabel('Logist id')).toHaveValue('git-ops');
+  await editDlg(page).locator('.se-form').getByLabel('Logist description').fill('Git operations.'); // an edit of the logist itself, so SAVE applies the draft
+  await editDlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+  await expect(editDlg(page)).not.toBeVisible(); // the draft never held the oversized role: the save goes through
+  const saved = (await store(page)).squads.find((s: any) => s.id === uiId);
+  expect(saved.roles).toHaveLength(1); // the refused role never entered the draft
+  expect(saved.logists.find((l: any) => l.id === 'git-ops').prompt).toHaveLength(4050); // the logist is untouched
+});
+
+// The Members tab of Workspace setup (Q5 B) and the resolution chain it feeds: Follow keeps the squad's
+// own disabled flag, On and Off force the member for this workspace alone, and the server applies the
+// same chain live (memberEnabled) at every refusal point: spawn_agent, send_to_agent and stop_agent.
+test('the Members tab: Follow keeps the squad flag, On and Off win over it at spawn, send and stop', async ({ page }) => {
+  await seedLogin(page);
+  uiId = ((await (await post(page, '/api/squads/create', {
+    name: uiName, costCeilingUsd: 50,
+    roles: [
+      { id: 'searcher', description: 'Lookups and quick checks.', model: 'haiku', effort: 'low' },
+      { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', disabled: true },
+    ],
+    logists: [
+      { id: 'git-ops', description: 'Git operations.', model: 'sonnet', effort: 'low', disabled: true },
+      { id: 'browser', description: 'Drives a browser.', model: 'sonnet', effort: 'low' },
+    ],
+  })).json()) as any).id;
+  const wsName = uniq('uimembers');
+  const ws = await createWs(page, wsName, { squadId: uiId });
+  try {
+    await open(page, wsName);
+    await openSetup(page, ws, 'members');
+    const dlg = page.locator('#wsSetup');
+    await expect(dlg.getByRole('tab', { name: 'Members' })).toHaveClass(/on/);
+    await expect(dlg.locator('.ms-row')).toHaveCount(4); // two roles, two logists
+    await expect(dlg.locator('.ms-head', { hasText: 'Roles' }).locator('.ms-count')).toHaveText('2 roles');
+    await expect(dlg.locator('.ms-head', { hasText: 'Logists' }).locator('.ms-count')).toHaveText('2 logists');
+    // the squad-disabled members grey with Follow pressed; the enabled ones read normal
+    const coderRow = dlg.locator('.ms-row', { hasText: 'coder' });
+    const gitopsRow = dlg.locator('.ms-row', { hasText: 'git-ops' });
+    const searchRow = dlg.locator('.ms-row', { hasText: 'searcher' });
+    const browserRow = dlg.locator('.ms-row', { hasText: 'browser' });
+    await expect(coderRow).toHaveClass(/off/);
+    await expect(gitopsRow).toHaveClass(/off/);
+    await expect(searchRow).not.toHaveClass(/off/);
+    await expect(browserRow).not.toHaveClass(/off/);
+    for (const r of [coderRow, gitopsRow, searchRow, browserRow]) await expect(r.locator('.seg-b.on')).toHaveText('Follow');
+    await expect(coderRow.locator('.ms-sub')).toContainText('disabled in the squad');
+    // On and Off flip the rows, the footer counts the changes, Save writes the override map
+    await coderRow.getByRole('radio', { name: 'On' }).click();
+    await expect(coderRow).not.toHaveClass(/off/);
+    await gitopsRow.getByRole('radio', { name: 'On' }).click();
+    await browserRow.getByRole('radio', { name: 'Off' }).click();
+    await expect(browserRow).toHaveClass(/off/);
+    await searchRow.getByRole('radio', { name: 'Off' }).click();
+    await expect(searchRow).toHaveClass(/off/);
+    await expect(dlg.locator('.dlg-count')).toHaveText('Members: 4 unsaved changes');
+    await dlg.getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#note')).toHaveText('Saved');
+    await expect(dlg.locator('.dlg-count')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dlg).not.toBeVisible();
+    // the server applies the same chain live (memberEnabled: the override over the squad flag)
+    const arbiterTexts = () => events(ws).filter((e: any) => e.type === 'text' && e.agentId === 'arbiter').map((e: any) => e.text).join('\n');
+    // the trailing 'result' line makes the fake arbiter say the tool call's result text, refusal text included
+    const spawn = (role: string) => post(page, '/api/say', { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: `pick-${role}`, task: 'say done', role })}\nresult` });
+    const send = (id: string, message: string) => post(page, '/api/say', { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id, message })}\nresult` });
+    const stopTool = (id: string) => post(page, '/api/say', { ws, text: `tool mcp__jarvis__stop_agent ${JSON.stringify({ id })}\nresult` });
+    const spawnedRole = (role: string) => events(ws).some((e: any) => e.type === 'spawned' && e.agent.role === role);
+    await spawn('coder'); // squad-disabled, workspace On: the override wins
+    await expect.poll(() => spawnedRole('coder')).toBe(true);
+    await spawn('searcher'); // squad-enabled, workspace Off: refused
+    await expect.poll(arbiterTexts, { timeout: 15_000 }).toContain('role "searcher" is disabled for this workspace');
+    expect(spawnedRole('searcher')).toBe(false);
+    // logists: the disabled git-ops answers under its On override, the Off browser refuses both ways
+    await send('git-ops', 'say hello from gitops');
+    await expect.poll(() => events(ws).filter((e: any) => e.type === 'text' && e.agentId === 'git-ops').map((e: any) => e.text).join('\n')).toContain('hello from gitops');
+    await send('browser', 'say nope');
+    await expect.poll(arbiterTexts, { timeout: 15_000 }).toContain('logist "browser" is disabled for this workspace');
+    await stopTool('browser');
+    await expect.poll(arbiterTexts, { timeout: 15_000 }).toContain('logist "browser" is disabled for this workspace');
+    expect(events(ws).some((e: any) => e.type === 'spawned' && e.agent.id === 'browser')).toBe(false);
+    // a live logist entry survives its own Off: the git-ops session is untouched, only new sends refuse
+    await patch(page, '/api/workspaces/members', { ws, members: { 'git-ops': 'off', coder: 'on' } });
+    await send('git-ops', 'say again');
+    await expect.poll(arbiterTexts, { timeout: 15_000 }).toContain('logist "git-ops" is disabled for this workspace');
+    const lastGit = () => events(ws).filter((e: any) => e.type === 'status' && e.agentId === 'git-ops').at(-1)?.status;
+    await expect.poll(lastGit).toBe('idle'); // the registry entry stayed: nothing stopped the live session
+    // an empty members map clears every override: the squad flags apply again
+    await patch(page, '/api/workspaces/members', { ws, members: {} });
+    await spawn('coder');
+    await expect.poll(arbiterTexts, { timeout: 15_000 }).toContain('role "coder" is disabled for this workspace');
+  } finally { await post(page, '/api/workspaces/archive', { ws }); }
+});
+
+// The long-list behaviors of the Roles and Logists tabs: ADD ROLE on a list that overflows the panel
+// opens the new card focused and scrolled into view, and a Connection change inside the open card
+// keeps the panel at the card instead of jumping back to the top.
+test('a long roles list: the added card is focused and revealed, a connection change keeps the scroll', async ({ page }) => {
+  await seedLogin(page); // the role form's model select under the login lists the catalog
+  writeConnections([{ id: 'ui-gw', name: 'UI gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-ui-gw-0123456789', harness: 'claude-code', models: [{ id: 'qwen-flash', capabilities: { vision: false } }] }]);
+  try {
+    const roles = Array.from({ length: 18 }, (_, i) => ({ id: `a-role-${String(i).padStart(2, '0')}`, description: `Long list role ${i}.`, model: 'haiku', effort: 'low' }));
+    uiId = ((await (await post(page, '/api/squads/create', { name: uiName, roles })).json()) as any).id;
+    expect(uiId).toBeTruthy();
+    await openSquadsUi(page);
+    await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+    await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+    const panel = editDlg(page).locator('.se-panel');
+    expect(await panel.evaluate((p: HTMLElement) => p.scrollHeight > p.clientHeight)).toBe(true); // the list overflows the panel
+    // ADD ROLE: the new card appends after every a-role, below the fold, and must be focused and revealed
+    await editDlg(page).getByRole('button', { name: 'ADD ROLE' }).click();
+    const form = editDlg(page).locator('.se-form');
+    await expect(form).toHaveCount(1);
+    await expect(form.getByLabel('Role id')).toBeFocused();
+    const inView = () => form.evaluate((el) => {
+      const p = el.closest('.se-panel')!;
+      const f = el.getBoundingClientRect(), b = p.getBoundingClientRect();
+      return f.top >= b.top - 1 && f.bottom <= b.bottom + 1;
+    });
+    await expect.poll(inView).toBe(true); // scrolled into view: the card reads whole inside the panel
+    const scrolled = await panel.evaluate((p: HTMLElement) => p.scrollTop);
+    expect(scrolled).toBeGreaterThan(0); // the reveal actually scrolled the long list
+    // a Connection change inside the open card re-renders the tab: the scroll stays at the card
+    await form.getByLabel('Role connection').selectOption('ui-gw');
+    await expect(form.getByLabel('Role model')).toHaveValue('qwen-flash'); // the model select follows the connection
+    expect(await panel.evaluate((p: HTMLElement) => p.scrollTop)).toBe(scrolled); // no jump to the top
+    await expect.poll(inView).toBe(true); // the card still reads whole
+    // the Logists tab: ADD LOGIST opens the new card focused as well (a short list needs no scroll)
+    await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+    await editDlg(page).getByRole('button', { name: 'ADD LOGIST' }).click();
+    const lform = editDlg(page).locator('.se-form');
+    await expect(lform.getByLabel('Logist id')).toBeFocused();
+    await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+    await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+    await expect(editDlg(page)).not.toBeVisible();
+  } finally { writeConnections([]); }
 });
 
 test('a squad delete refused by a live workspace names the workspaces in the result line', async ({ page }) => {
@@ -630,15 +906,18 @@ test('the effort map: effect line, select suffix, popover with link, role meta s
     await page.keyboard.press('Escape');
     await expect(page.locator('#connections')).not.toBeVisible();
     await expect(g).toBeVisible();
-    // C: the Effective efforts summary lists arbiter, roles and logists, pass-throughs and the
-    // no-map connection included
+    // C: the Effective efforts summary splits into arbiter, roles and logists sections, each role and
+    // logist section in id order (a mixed single list would read git-ops between coder and loner),
+    // pass-throughs and the no-map connection included
+    const groups = g.locator('.se-effsum-g');
+    await expect(groups).toHaveText(['arbiter', 'roles', 'logists']);
     const rows = g.locator('.se-effsum-r');
     await expect(rows).toHaveCount(5);
     await expect(rows.nth(0)).toHaveText("arbiter: medium sends 'high' to UI gateway");
     await expect(rows.nth(1)).toHaveText("coder: medium sends 'high' to UI gateway");
-    await expect(rows.nth(2)).toHaveText("searcher: low sends 'low' to Plain gateway (no map: sent as-is)");
-    await expect(rows.nth(3)).toHaveText("loner: medium sends 'high' to Anthropic login"); // the login record's map, not a pass-through claim
-    await expect(rows.nth(4)).toHaveText("git-ops: low sends 'low' to UI gateway"); // a pass-through on a mapped connection: no note
+    await expect(rows.nth(2)).toHaveText("loner: medium sends 'high' to Anthropic login"); // the login record's map, not a pass-through claim
+    await expect(rows.nth(3)).toHaveText("searcher: low sends 'low' to Plain gateway (no map: sent as-is)"); // role section id-sorted, ahead of the draft order's place
+    await expect(rows.nth(4)).toHaveText("git-ops: low sends 'low' to UI gateway"); // the logist stays in its own section, never between roles; a pass-through on a mapped connection: no note
     // A: the role meta line gains the sent word only where the map changes it
     await g.getByRole('tab', { name: 'Roles' }).click();
     const coder = g.locator('.se-sum', { hasText: 'coder' });

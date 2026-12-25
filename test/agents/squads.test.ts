@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, squadsFile, type Role } from '../../src/agents/squads.ts';
+import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, squadsFile, type Role } from '../../src/agents/squads.ts';
 import { updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig } from '../../src/agents/squads-config.ts';
 
@@ -135,7 +135,7 @@ test('CRUD round trip: create makes an id, update replaces and clears, a refused
     const before = readFileSync(squadsFile(), 'utf8');
     assert.throws(() => createSquad({ name: '' }), /name is empty/);
     assert.throws(() => createSquad(squad({ roles: [] })), /roles is empty/);
-    assert.throws(() => createSquad(squad({ roles: [ROLE, { ...ROLE, description: 'second' }] })), /is already used by role item 1/);
+    assert.throws(() => createSquad(squad({ roles: [ROLE, { ...ROLE, description: 'second' }] })), /is "coder", already used by role item 1/);
     assert.throws(() => createSquad(squad({ roles: [{ ...ROLE, id: 'UPPER' }] })), /is "UPPER"/);
     assert.throws(() => updateSquad(sq.id, squad({ roles: [{ ...ROLE, connection: 'gone' }] })), /names "gone" which is not in connections.json/);
     assert.throws(() => updateSquad('nope', squad()), /no squad nope/);
@@ -186,4 +186,29 @@ test('a hand edit with junk fields never crashes a read: junk is dropped, defaul
     assert.deepEqual([g.scope, g.tools], [undefined, ['pw']]);
     assert.deepEqual([s.defaultSquadId, s.plugins], [undefined, ['a']]);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('the disabled flag of a role and logist roundtrips through create and update; false and junk drop away', () => {
+  const d = home();
+  try {
+    const sq = createSquad(squad({ logists: [{ id: 'g', description: 'git', model: 'sonnet', disabled: true }] }));
+    assert.equal(sq.roles[0].disabled, undefined); // absent on a plain role
+    assert.equal(sq.logists![0].disabled, true);
+    const u = updateSquad(sq.id, squad({ roles: [{ ...ROLE, disabled: true }], logists: [{ id: 'g', description: 'git', model: 'sonnet', disabled: false }] }));
+    assert.equal(u.roles[0].disabled, true); // the whole-body update replaces the flag
+    assert.equal(u.logists![0].disabled, undefined); // false is the default: stored as unset
+    writeFile(JSON.stringify({ version: 1, squads: [{ id: 'a', name: 'A', roles: [{ ...ROLE, disabled: 'yes' }], logists: [{ id: 'g', description: 'git', model: 'sonnet', disabled: 1 }] }] }));
+    assert.equal(readStore().squads[0].roles[0].disabled, undefined); // only boolean true survives a read
+    assert.equal(readStore().squads[0].logists![0].disabled, undefined);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('memberEnabled: the workspace override wins over the squad flag, no override follows it', () => {
+  const m = { id: 'coder', disabled: true };
+  assert.equal(memberEnabled(m), false); // the squad flag alone
+  assert.equal(memberEnabled({ id: 'seek' }), true); // no flag: enabled
+  assert.equal(memberEnabled(m, {}), false); // an empty override map changes nothing
+  assert.equal(memberEnabled(m, { coder: 'on' }), true); // on beats the flag
+  assert.equal(memberEnabled({ id: 'seek' }, { seek: 'off' }), false); // off beats an absent flag
+  assert.equal(memberEnabled(m, { other: 'off' }), false); // an override of another member is ignored
 });

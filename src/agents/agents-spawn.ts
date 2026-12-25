@@ -3,34 +3,37 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { type Efforts } from './connections.ts';
-import type { Role, Squad } from './squads.ts';
+import type { MemberOverride, Role, Squad } from './squads.ts';
 import { roleLines, roleModelEntry, rolePromptOf, resolveSpawn } from './agents-roles.ts';
 import { EFFORTS, type Agent } from './agents-types.ts';
 import type { ItemWorkdir } from './agents-worktree.ts';
 
 export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string };
 
-// spawnAgent's role resolution: the role of the squad (unknown id refused), and the step prompt from the
-// role: its own prompt when set, else the hint of its base (spec.stepPrompt wins).
-export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec): { role: Role | undefined; stepPrompt: string | undefined } {
-  const role = spec.role === undefined ? undefined : squad?.roles.find((r) => r.id === spec.role);
-  if (spec.role !== undefined && !role) throw new Error(`unknown role "${spec.role}"`);
-  const rolePromptText = rolePromptOf(role);
-  const stepPrompt = spec.stepPrompt ?? (rolePromptText || undefined);
-  return { role, stepPrompt };
+// spawnAgent's role resolution: the role of the squad through resolveSpawn, so an unknown id and a role
+// disabled for the workspace (the squad flag or the Members override) are refused exactly like spawn_agent
+// refuses them; the step prompt comes from the role: its own prompt when set, else the hint of its base
+// (spec.stepPrompt wins).
+export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec, overrides?: Record<string, MemberOverride>): { role: Role | undefined; stepPrompt: string | undefined } {
+  const choice = resolveSpawn(squad, spec.role, undefined, overrides);
+  if (!choice.ok) throw new Error(choice.error);
+  const stepPrompt = spec.stepPrompt ?? (rolePromptOf(choice.role) || undefined);
+  return { role: choice.role, stepPrompt };
 }
 
 export type SpawnToolCtx = {
   squadOf: () => Squad | undefined;
+  overridesOf: () => Record<string, MemberOverride> | undefined; // the workspace's per-member overrides, re-read at each spawn
   owner: string;
   spawnAgent: (name: string, task: string, repo?: string, parentId?: string, spec?: SpawnSpec, workdir?: ItemWorkdir) => Promise<Agent>;
   ok: (v: unknown) => { content: { type: 'text'; text: string }[] };
 };
 
-export const spawnAgentTool = ({ squadOf, owner, spawnAgent, ok }: SpawnToolCtx) => {
-  // The role list lives only here, per 3.11: the prompts carry the rules and point at it.
+export const spawnAgentTool = ({ squadOf, overridesOf, owner, spawnAgent, ok }: SpawnToolCtx) => {
+  // The role list lives only here, per 3.11: the prompts carry the rules and point at it. A role disabled
+  // for this workspace is left out of the list (resolveSpawn still refuses it by id).
   const squad = squadOf(), ids = (squad?.roles ?? []).map((r) => r.id);
-  const lines = roleLines(squad);
+  const lines = roleLines(squad, overridesOf());
   const sees = (squad?.roles ?? []).some((r) => r.base === 'vision' || roleModelEntry(r)?.capabilities.vision);
   return tool('spawn_agent', `Start a new coding agent session. It runs in its own git worktree when repo is a git repo. You are notified automatically when it finishes a turn. Pick the role whose description fits the task.${lines.length ? `\nRoles of your squad:\n${lines.join('\n')}` : ''}${lines.length && !sees ? '\nNo role of your squad sees images.' : ''}`, {
     name: z.string().describe('short name for this agent, e.g. "tests" or "backend"'),
@@ -41,7 +44,7 @@ export const spawnAgentTool = ({ squadOf, owner, spawnAgent, ok }: SpawnToolCtx)
     effort: z.enum(EFFORTS).optional().describe('reasoning effort, an override of the role\'s own'),
     memoryTask: z.string().min(1).optional().describe('task memory slug (lowercase letters, digits and dashes, at most 40 chars): agents spawned with the same slug share one task memory folder; sub-agents inherit it'),
   }, async ({ name, task, repo, role, effort, lead, memoryTask }) => {
-    const choice = resolveSpawn(squadOf(), role, effort);
+    const choice = resolveSpawn(squadOf(), role, effort, overridesOf());
     if (!choice.ok) throw new Error(choice.error);
     const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead, memoryTask });
     const body = { id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) };

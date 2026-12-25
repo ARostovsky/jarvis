@@ -194,7 +194,7 @@ export const jobsBlock = (page: Page) => page.locator('#panels section.pn[data-p
 export const jobRow = (page: Page, source: string, id: string) => jobsBlock(page).locator(`li.jr[data-key="${source}:${id}"]`);
 export const watchRunners = (page: Page, ws: string, source: string, ids: string[], labels: object = {}) => callTool(page, ws, 'watch_runners', { source, ids, labels });
 
-// Opens the Workspace setup dialog of a workspace by id, on one of its tabs (runners | collectors | metrics | ceiling).
+// Opens the Workspace setup dialog of a workspace by id, on one of its tabs (runners | collectors | members | metrics).
 export const openSetup = (page: Page, ws: string, tab = 'runners') => page.evaluate(async ([id, t]) => {
   const w = (await (await fetch('/api/workspaces')).json()).workspaces.find((x: any) => x.id === id);
   (window as any).openWsSetup(w, t);

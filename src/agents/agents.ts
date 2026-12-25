@@ -36,10 +36,10 @@ import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, type Connection, type Efforts } from './connections.ts';
-import { guardConnectionDelete, listSquads, parseStore, readStore, resolveSquad, type Logist } from './squads.ts';
+import { guardConnectionDelete, listSquads, memberEnabled, parseStore, readStore, resolveSquad, squadsFile, type Logist, type MemberOverride } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
-import { effortFor, rolePromptOf } from './agents-roles.ts';
+import { effortFor, rolePromptOf, resolveSpawn } from './agents-roles.ts';
 import { budgetStep, priced, turnCost, type Pricing, type UsageCounts } from './agents-cost.ts';
 import { squadCeiling, ceilingWarning, ceilingRefusal } from './agents-ceiling.ts';
 import { initWorkspaceSquads, squadSetter } from './agents-squads.ts';
@@ -374,11 +374,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
     emit,
     chain: chained,
     changed: () => publishPipelines(),
-    // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch. The step names a squad role, resolved here into connection, model and effort (resolveRoleSpec); an unknown role fails the spawn and pauses the pipeline. shortcut: with no squads file at all (a server booted before the squad wiring creates one) a role step runs on the workspace default model, as a step without a role.
+    // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch. The step names a squad role, resolved here into connection, model and effort (resolveRoleSpec); a role unknown or disabled for the workspace (the squad flag or the Members override) fails the spawn through resolveSpawn, exactly as spawn_agent refuses it, and pauses the pipeline. shortcut: with no squads file at all (a server booted before the squad wiring creates one) a role step runs on the workspace default model, as a step without a role.
     spawn: async (s) => {
       ceilingCheck(); // before itemWorkdirA() makes a worktree and branch that a refused spawn would leave behind
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
       const squad = squadOf();
+      const choice = squad ? resolveSpawn(squad, s.role, undefined, meta.memberOverrides) : undefined; // the live refusal spawn_agent takes too: a Members save needs no restart; no squads file keeps the role-step shortcut below
+      if (choice && !choice.ok) throw new Error(choice.error);
       const effort = EFFORTS.includes(s.effort as Efforts) ? (s.effort as Efforts) : undefined;
       const r = squad ? resolveRoleSpec({ name: s.name, role: s.role, effort }, (role) => { const hit = squad.roles.find((x) => x.id === role); return hit ? { connection: hit.connection, model: hit.model, effort: hit.effort ?? 'medium' } : undefined; }) : { ok: true as const, spec: { name: s.name } };
       if (!r.ok) throw new Error(r.error);
@@ -1133,6 +1135,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
       journalNote = undefined;
       if (layoutPending) try { mkdirSync(dir, { recursive: true }); writeFileSync(toldFile, ''); layoutPending = false; } catch (e) { console.warn(`notes: cannot write ${toldFile}: ${(e as Error).message}`); }
     }
+    // The squad flag: a session reads its squad once, at session start (the role list of the spawn tool, the arbiter's
+    // logist roster), while spawns resolve roles from the file live. So a squads.json edit made outside (dialog or
+    // disk) is told to the arbiter and the leads, whose role lists went stale, on their next message, with the path
+    // to reread; the first message only sets the baseline (the session started under that squad).
+    if (a.id === ARBITER || a.lead) {
+      const squad = JSON.stringify(squadOf() ?? null); // null, not undefined: stringify of undefined is not a string, and a broken file must not reset the baseline silently
+      if (a.squadSeen !== undefined && a.squadSeen !== squad)
+        text = `[squad] The squad of this workspace changed since your last message: the roles, logists, models or prompts of ${squadsFile()} are different now. Reread that file before your next spawn or send: the role list and logist roster you remember are stale.\n\n${text}`;
+      a.squadSeen = squad;
+    }
     const msgs = a.id === ARBITER ? mail.filter((m) => m.n > mailSeen) : [];
     if (msgs.length) {
       // shortcut: marked seen before the SDK has read the text, as the board is, so a crash in between loses it; ack after the turn starts if that bites.
@@ -1266,7 +1278,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const memoryTask = parentId === ARBITER ? spec.memoryTask : parent.memoryTask;
     if (depth(parent) >= MAX_DEPTH) throw new Error(`max depth ${MAX_DEPTH} reached`);
     ceilingCheck();
-    const { role, stepPrompt } = spawnRoleParts(squadOf(), spec); // the role rules live in agents-spawn.ts
+    const { role, stepPrompt } = spawnRoleParts(squadOf(), spec, meta.memberOverrides); // the role rules live in agents-spawn.ts
     // Time suffix keeps ids, worktree dirs and jarvis/<id> branches unique across server restarts.
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-4)}${++seq}`;
     const model = spec.model ?? role?.model ?? squadOf()?.arbiter?.model ?? ARBITER_MODEL;
@@ -1877,13 +1889,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
           message: z.string(),
         }, async ({ message }) => (notesMessage(message), ok('noted'))),
       ] : []), ...(team ? [
-        spawnAgentTool({ squadOf, owner, spawnAgent, ok }),
+        spawnAgentTool({ squadOf, overridesOf: () => meta.memberOverrides, owner, spawnAgent, ok }),
         tool('send_to_agent', 'Send a follow-up message or context to an existing agent. A stopped agent is resumed with its previous conversation. A logist id of your squad addresses that long-lived session: it is started or reused, and a stopped one respawns with a fresh session; a logist of mode fresh starts a new session on every message.', {
           id: z.string(),
           message: z.string(),
         }, async ({ id, message }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
-          if (g) return ok(await sendLogist(g, message, owner));
+          if (g) {
+            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: ask the user to enable it in Squads or the Members tab of Workspace setup`);
+            return ok(await sendLogist(g, message, owner));
+          }
           const to = mine(id);
           if (pipelines.parked(to)) throw new Error(`agent ${to} waits in a pipeline pool and belongs to the server: it takes no messages`);
           await sendToAgent(to, message, owner);
@@ -1898,7 +1913,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
         }, async ({ id, offset, max }) => ok(readSlice(id, agents.get(mine(id))?.lastText ?? 'no such agent', offset, max))),
         tool('stop_agent', 'Stop an agent session. Its worktree and branch are removed when merged or empty and clean, else kept. A logist id stops that long-lived session (any workspace of the squad may stop a shared one); its entry and worktree stay for the next send.', { id: z.string() }, async ({ id }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
-          if (g) return ok(await stopLogist(g));
+          if (g) {
+            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: it runs until it stops on its own; ask the user to enable it in Squads or the Members tab of Workspace setup`);
+            return ok(await stopLogist(g));
+          }
           await stopAgent(mine(id));
           return ok('stopped');
         }),
@@ -1928,7 +1946,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf()) : '');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf(), meta.memberOverrides) : '');
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
@@ -2917,6 +2935,24 @@ export function setWorkspaceMetricCollectors(id: string, list?: unknown) {
   if (names.length) w.meta.metricCollectors = names; else delete w.meta.metricCollectors;
   saveRegistry();
   void w.collectors.resync(); // a metric collector may now be allowed or not here
+}
+// PATCH /api/workspaces/members: the per-workspace overrides of the squad members (roles and logists),
+// 'on' or 'off' by member id. Checked live at every refusal point (memberEnabled), so no restart follows;
+// an empty or absent object clears every override (each member follows its squad's flag again).
+const MEMBER_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/; // the role and logist id pattern of squads.schema.json
+export function setWorkspaceMembers(id: string, members?: unknown) {
+  const w = wsOrFail(id);
+  const out: Record<string, MemberOverride> = {};
+  if (members != null) {
+    if (typeof members !== 'object' || Array.isArray(members)) throw new Error('members: an object of member id to "on" or "off"');
+    for (const [k, v] of Object.entries(members as Record<string, unknown>)) {
+      if (!MEMBER_ID_RE.test(k)) throw new Error(`bad member id "${k}"`);
+      if (v !== 'on' && v !== 'off') throw new Error(`members "${k}" is "${String(v)}", allowed: "on" or "off"`);
+      out[k] = v;
+    }
+  }
+  if (Object.keys(out).length) w.meta.memberOverrides = out; else delete w.meta.memberOverrides;
+  saveRegistry();
 }
 // GET /api/metric-collectors/ui: the Metrics panel layout of one workspace (metrics-ui.json in its data folder). A first open seeds it from the newest layout of another workspace of the same project.
 export function getMetricsUi(id: string): MetricsUi {

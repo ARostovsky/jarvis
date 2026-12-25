@@ -242,7 +242,7 @@ test('the squad edit dialog', async ({ page }) => {
   await expect(g.locator('.se-item .se-id').first()).toBeVisible();
   await bk.shoot(page, 'squads-edit-roles', g);
   // the Logists tab: the collapsed summary rows of the real logists (id, description, meta line), the
-  // user-reported rendering bug fixed; the EDIT click and DONE are view switches, no field is touched
+  // user-reported rendering bug fixed; the EDIT click and CLOSE are view switches, no field is touched
   test.skip(!(s!.logists ?? []).length, 'no squad with a logist: the real data holds no squad-edit-logists state');
   await g.getByRole('tab', { name: 'Logists' }).click();
   await expect(g.locator('.se-lcount')).toHaveText(`${(s!.logists ?? []).length} logists`);
@@ -253,13 +253,13 @@ test('the squad edit dialog', async ({ page }) => {
   await expect(g.locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'squads-edit-logists', g);
-  // the row expands in place into the form, one at a time, and DONE collapses it back
+  // the row expands in place into the form, one at a time, and CLOSE collapses it back
   await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
   await expect(g.locator('.se-item.open')).toHaveCount(1);
   await expect(g.locator('.se-form .se-rhead', { hasText: 'editing' })).toBeVisible();
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'squads-edit-logists-open', g);
-  await g.locator('.se-form').getByRole('button', { name: 'DONE' }).click();
+  await g.locator('.se-form').getByRole('button', { name: 'CLOSE' }).click();
   await expect(g.locator('.se-item.open')).toHaveCount(0); // collapsed back, still clean
   await page.keyboard.press('Escape'); // clean: no field was touched
   await expect(editDlg(page)).not.toBeVisible();
@@ -293,7 +293,7 @@ test('the squad edit dialog width and the role card field heights', async ({ pag
   expect(bad, 'role card fields away from their designed height').toEqual([]);
   await page.mouse.move(1, 1);
   await bk.shoot(page, 'squads-edit-role-card', g);
-  await g.locator('.se-form').getByRole('button', { name: 'DONE' }).click();
+  await g.locator('.se-form').getByRole('button', { name: 'CLOSE' }).click();
   await expect(g.locator('.se-item.open')).toHaveCount(0); // collapsed back, still clean
   await page.keyboard.press('Escape'); // clean: no field was touched
   await expect(g).not.toBeVisible();

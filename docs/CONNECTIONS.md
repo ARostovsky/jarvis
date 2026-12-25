@@ -103,7 +103,7 @@ The squad edit dialog shows the effect of the map everywhere:
 - A muted line under the select states the whole sentence ("medium sends 'high' to <connection>").
 - A hover or focus popover shows the whole map, with a link that opens the Connections dialog.
 - Role summary rows gain a "sends 'X'" suffix only where the map changes the word.
-- A read-only "Effective efforts" block at the bottom of the General tab lists every arbiter, role and logist mapping, pass-throughs and no-map connections included.
+- A read-only "Effective efforts" block at the bottom of the General tab lists every arbiter, role and logist mapping, pass-throughs and no-map connections included, in arbiter, roles and logists sections so the ids never interleave; each role and logist section lists its ids in id order.
 
 The Jarvis vocabulary itself is only low, medium and high everywhere (spawn roles, squad file, pipeline steps, UI pickers); a provider's `max` is reachable through the map.
 
@@ -120,6 +120,8 @@ A **squad** says how the arbiter and its agents of a workspace run: the role poo
 Resolution: the workspace's own id, else the file's `defaultSquadId`, else the first squad. An unknown id (hand edit, restored archive) counts as no choice.
 
 Changing a workspace's squad stops all its sessions and starts fresh ones (the note names the squad); the conversations do not survive, files and worktrees do.
+
+Editing the squads file while the server runs (Squads dialog or on disk) needs no restart for the file itself: every spawn reads it live. The arbiter and the leads of each workspace whose squad changed are told on their next message with a `[squad]` note naming the file to reread, because the role list and logist roster a live session remembers went stale with the edit. A workspace on an untouched squad gets no note.
 
 Squad fields:
 
@@ -145,13 +147,14 @@ Guards:
 
 - A squad delete is refused while a live workspace uses it (the message lists the workspace names) and for the last squad ("Cannot delete the last squad. Every workspace needs one.").
 - A connection delete is refused while any squad role or logist names it (the message lists the squads with their roles and logists).
+- A refused squad save shows its message inside the button bar at the bottom of the edit dialog, and a duplicate id message names the exact conflicting id.
 - Deleting the default squad clears the mark; the first squad is the default then.
 
 ## Roles
 
 ![The Roles tab: five roles, the custom one on the gateway expanded, its Id/Label/Base grid and effort-map line](screenshots/squad-roles.png)
 
-A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?}`.
+A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?, disabled?}`.
 
 - `id` is the address: what `spawn_agent` names and what pipeline steps name. `label` is the user-facing name, any language (for example Разведчик).
 - `description` tells the arbiter what the role is for; it is shown in the spawn tool.
@@ -159,6 +162,9 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `effort`: low, medium or high, sent through the connection's effort map.
 - `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
+- `disabled`: turns the role off for the squad. The spawn role list omits it and `spawn_agent` refuses it; a live agent already spawned under it is untouched. The edit card carries the switch, the collapsed row greys with a Disabled tag, and a workspace can force the role on or off for itself alone (see [Members](#members)).
+
+The logist card's **DUPLICATE AS ROLE** button copies the fields a role shares with the logist (id, label, description, connection, model, effort, prompt) into a new role of the same draft and opens it on the Roles tab, silently dropping scope, mode and tools; the suggested id `<logist id>-role` grows a number suffix while it is taken, and the logist stays.
 
 ![The System prompt section of a role form: the base-hint default and its character counter](screenshots/squad-role-prompt.png)
 
@@ -170,7 +176,7 @@ A regular agent (any role) that sits idle or in error for `agentIdleTtlMinutes` 
 
 ![The Logists tab: collapsed summary rows with id, description and meta line](screenshots/squad-logists.png)
 
-A **logist** is a long-lived named support agent the arbiter messages by id instead of spawning per task: `{id, label?, description, connection?, model, effort?, scope, mode?, tools?, prompt?}`. The example squad ships `git-ops` (git housekeeping), `counsel` (an independent second opinion on hard decisions) and `browser` (the shared Playwright browser); `git-ops` and `counsel` are the built-in templates (`src/agents/logist-templates.ts`) the Squads dialog offers in its "Add from template" picker.
+A **logist** is a long-lived named support agent the arbiter messages by id instead of spawning per task: `{id, label?, description, connection?, model, effort?, scope, mode?, tools?, prompt?, disabled?}`. The example squad ships `git-ops` (git housekeeping), `counsel` (an independent second opinion on hard decisions) and `browser` (the shared Playwright browser); `git-ops` and `counsel` are the built-in templates (`src/agents/logist-templates.ts`) the Squads dialog offers in its "Add from template" picker.
 
 - **Stable address**: the logist id itself. `send_to_agent('git-ops')` resolves to the current session; `list_agents` shows logists with their label. The arbiter never spawns a logist, records its id in status.md or restarts it on limits.
 - **Lazy spawn**: nothing at boot. The first `send_to_agent` to the id spawns a normal agent under the hood (own worktree when the workspace project is a git repo; squad logist `prompt` as system prompt; its own model, effort and connection; never a lead). A second send reuses the live session.
@@ -181,6 +187,16 @@ A **logist** is a long-lived named support agent the arbiter messages by id inst
 - **Respawn**: a fresh SDK session, no resume, no seed; the logist prompt is static and self-contained. What survives a respawn: the worktree and branch, and the event log lines. A respawn reuses the stopped entry and its existing worktree (no new entry, no new worktree per cycle).
 - **Removal**: deleting the logist from the squads file (Squads dialog or by hand) releases its registry entry at the next write or within the 30 s sweep: a live session is stopped, and the leftover agent node can then be deleted. While an entry exists, deleting the agent is refused with a pointer at `stop_agent`.
 - **Tools**: the squad file holds an `mcpServers` catalog `{name: {command, args}}` (the example file holds the Playwright browser server). A logist lists catalog names in `tools`; its session gets exactly those MCP servers and the matching `mcp__<name>` allowed tools. Regular agents and the arbiter get no extra MCP servers by default: a squad that wants browser access for everyone defines the browser logist.
+- **Disabled** (`disabled`): turns the logist off for the squad. `send_to_agent` and `stop_agent` refuse it, the arbiter's roster omits it, and its registry entry with a live session stays until the session stops on its own (disabling never stops anything). The edit card carries the switch, the collapsed row greys with a Disabled tag, and a workspace can force the logist on or off for itself alone (see [Members](#members)).
+
+## Members
+
+The **Members** tab of **Workspace setup** (right-click a workspace tab) overrides the disabled flags of the squad's roles and logists for that one workspace: each member carries a Follow / On / Off choice.
+
+- **Follow** (the default) keeps the squad's own Disabled switch, whatever it says.
+- **On** and **Off** force the member for this workspace only: On runs a squad-disabled member here, Off turns a squad-enabled one off here.
+- The chain applies live at every refusal point (`memberEnabled`): the workspace choice wins over the squad flag, no restart follows a save. A row resolved off greys like the squad dialog's disabled card.
+- The map saves through `PATCH /api/workspaces/members` and lives on the workspace registry; an empty map clears every override. Ids of members the squad no longer defines are inert until the squad names them again.
 
   ![The open logist form with its Tools dropdown and the template picker](screenshots/squad-logist-tools-open.png)
 

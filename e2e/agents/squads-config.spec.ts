@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, tmp } from '../helpers.ts';
@@ -89,4 +89,62 @@ test('a warning-only fault boots, the missing squads.json is created from the ex
   const api = await (await fetch(`${URL}/api/connections`)).json();
   expect(api.login.models.map((m: any) => m.id).sort()).toEqual(['haiku', 'opus', 'sonnet']);
   expect(api.login.models.every((m: any) => m.capabilities.vision && m.capabilities.websearch)).toBe(true);
+});
+
+// The squad flag: the squads a session started under are read at session start only, so a squads.json edit made
+// while the server runs (dialog or disk) is told to the arbiter of every affected workspace and to live leads on
+// their next message. Same server shape as the boot tests: own port, own homes, fake SDK.
+const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const eventsOf = (data: string, ws: string): any[] =>
+  (existsSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl')) ? readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)) : []);
+const textsOf = (data: string, ws: string, agentId: string) => eventsOf(data, ws).filter((e) => e.type === 'text' && e.agentId === agentId).map((e) => e.text as string).join('\n');
+const lastStatus = (data: string, ws: string, agentId: string) => eventsOf(data, ws).filter((e) => e.type === 'status' && e.agentId === agentId).at(-1)?.status;
+const newWorkspace = async (name: string, squadId?: string) => (await post('/api/workspaces', squadId ? { name, squadId } : { name })).json();
+// The default squad with one role description changed: what a Squads dialog save or a disk edit leaves behind.
+const editedSquad = () => testSquad({ roles: [
+  { id: 'searcher', description: 'mechanical lookups, now edited', model: 'haiku', effort: 'low', base: 'searcher' },
+  { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder' },
+  { id: 'reviewer', description: 'reviews code', model: 'opus', effort: 'high', base: 'reviewer' },
+] });
+
+test('a squads.json edit flags the arbiter of every affected workspace on its next message, and only those', async () => {
+  const { data, config } = homes();
+  writeSquadsFile(data, { squads: [testSquad(), testSquad({ id: 'other', name: 'Other' })] });
+  boot(data, config);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  const wa = (await newWorkspace('flag-a')).id, wb = (await newWorkspace('flag-b', 'other')).id;
+  await post('/api/say', { ws: wa, text: 'say one' }); // the first message sets the baseline: no flag
+  await expect.poll(() => textsOf(data, wa, 'arbiter')).toContain('one');
+  await post('/api/say', { ws: wb, text: 'say one' });
+  await expect.poll(() => textsOf(data, wb, 'arbiter')).toContain('one');
+  writeSquadsFile(data, { squads: [editedSquad(), testSquad({ id: 'other', name: 'Other' })] }); // only the default squad changed
+  await post('/api/say', { ws: wa, text: 'echo' });
+  await expect.poll(() => textsOf(data, wa, 'arbiter')).toContain('[squad]');
+  expect(textsOf(data, wa, 'arbiter')).toContain('squads.json'); // the flag names the file to reread
+  await post('/api/say', { ws: wb, text: 'echo' }); // the other squad did not change: no flag
+  await expect.poll(() => textsOf(data, wb, 'arbiter')).toContain('echo');
+  expect(textsOf(data, wb, 'arbiter')).not.toContain('[squad]');
+  await post('/api/say', { ws: wa, text: 'echo two' }); // nothing changed since: no second flag
+  await expect.poll(() => textsOf(data, wa, 'arbiter')).toContain('echo two');
+  expect(textsOf(data, wa, 'arbiter').split('[squad]').length).toBe(2); // the one flag from the edit, no more
+});
+
+test('a live lead gets the same squad flag, also while its turn runs', async () => {
+  const { data, config } = homes();
+  writeSquadsFile(data);
+  boot(data, config);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  const ws = (await newWorkspace('flag-lead')).id;
+  await post('/api/say', { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'the-lead', task: 'hold the line', lead: true })}` });
+  const lead = () => eventsOf(data, ws).find((e) => e.type === 'spawned' && e.agent.name === 'the-lead')?.agent.id as string;
+  await expect.poll(() => lead()).toBeTruthy();
+  await post('/api/say', { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: lead(), message: 'say base' })}` });
+  await expect.poll(() => textsOf(data, ws, lead())).toContain('base'); // the spawn and this send set the baseline
+  await post('/api/say', { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: lead(), message: 'sleep 2500' })}` });
+  await expect.poll(() => lastStatus(data, ws, lead())).toBe('running');
+  writeSquadsFile(data, { squads: [editedSquad()] }); // the edit lands while the lead's turn runs
+  await post('/api/say', { ws, text: `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: lead(), message: 'echo' })}` }); // queued behind the running turn
+  await expect.poll(() => textsOf(data, ws, lead()), { timeout: 15_000 }).toContain('[squad]');
+  expect(textsOf(data, ws, lead())).toContain('squads.json');
+  expect(textsOf(data, ws, lead()).split('[squad]').length).toBe(2); // the echo text holds the flag once, no second one
 });
