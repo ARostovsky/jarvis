@@ -197,7 +197,10 @@ export function itemCells(d, i, o = {}) {
   const st = cell('pst', status), pt = Object.assign(cell(i.ticket ? 'pt' : 'pt ptl', i.title), { title: i.title }), l1 = h('div', 'l1', tk, pt), l2 = h('div', 'l2', st); // the title renders raw, verbatim: the full text also always the hover
   st.style.minWidth = 'var(--ckmin-status, 0px)'; // the content-sized Step column keeps its header label readable, like a check column
   if (i.reason) { pt.append(' · ', Object.assign(h('span', 'pwhy', i.reason), { title: i.reason })); pt.title = `${i.title ?? ''} · ${i.reason}`; } // the reason of an escalated item rides the Title cell's one line after the title, like a failed run's error: the cell's ellipsis clips, the full text in the title
-  if (i.attempt > 1) l2.append(Object.assign(cell('prt', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
+  const chips = [];
+  if (i.attempt > 1) chips.push(Object.assign(h('span', '', `retry ${i.attempt}/${i.max}`), { title: `Attempt ${i.attempt} of ${i.max}` }));
+  if (i.healed) chips.push(Object.assign(h('span', '', `healed ${i.healed}`), { title: `Auto-healed ${i.healed} time${i.healed === 1 ? '' : 's'}: an escalate.rules step rule reran the item instead of escalating it` }));
+  if (chips.length) l2.append(cell('prt', chips[0], ...(chips.length > 1 ? [' ', chips[1]] : []))); // one retry cell: both chips share its grid column
   if (run) {
     st.title = `${i.run.source}: run ${i.run.ref}${run.step ? ` · ${run.step}` : ''}`;
     l2.append(progCell(run.progress, JOB_STATES.has(run.state) ? run.state : js) ?? '');

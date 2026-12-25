@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, type PipelineDeps, type StepSpawn } from '../../src/pipeline/pipeline-wiring.ts';
+import { createPipelines, pipelineToolNames, PIPELINE_TOOLS, QUIET, type PipelineDeps, type StepSpawn } from '../../src/pipeline/pipeline-wiring.ts';
 import type { ScriptRun } from '../../src/pipeline/pipeline-script.ts';
 import { hashOf } from '../../src/pipeline/pipeline-catalog.ts';
 import { parse, refClash, type PipelineEvent } from '../../src/pipeline/pipeline.ts';
@@ -335,6 +335,43 @@ test('chat: an escalation is one line about that item, no table', async () => {
   assert.equal(notices.length, 2);
   assert.match(notices[1], /^ESCALATE: i2 a /);
   assert.equal(lineCount(notices[1]), 1);
+});
+
+// An escalate.rules entry with to: step:<name>: the server reruns a matching failed item itself (a resolve in disguise), and the same_failure number caps heals of one item.
+test('auto-heal: a matched signature reruns the step with a fresh agent and says nothing to anyone; the cap and the heal limit behave', async () => {
+  const healed = SPEC.replace('goal: {done: all}', 'goal: {done: all}\nescalate:\n  to: arbiter\n  open_escalations: 1\n  rules:\n    - {signature: "oom-*", to: step:a}');
+  const { p, stopped, notices, arbiterNotes, log } = setup();
+  await p.start({ spec: write(healed) });
+  // a matched signature heals: the item reruns its step with a fresh agent, no ESCALATE, no chat line, no arbiter wake
+  const out1 = await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.match(out1, /^ok: i1 a -> a, agent ag-3\nauto-healed: signature "oom-eviction" matched an escalate.rules step target, the item reruns a \(auto-heal 1\)/);
+  assert.doesNotMatch(out1, /ESCALATE/);
+  assert.ok(out1.trim().endsWith(QUIET)); // the arbiter's turn ends silently: no second turn to answer anything
+  assert.deepEqual(notices, []);
+  assert.deepEqual(arbiterNotes, []);
+  assert.equal(stopped.at(-1), 'ag-1'); // the agent that failed was stopped
+  const ev = log.find((e) => e.type === 'pipeline_moved' && (e as { heal?: boolean }).heal) as { item: string; to: string; resolve: boolean; agent?: string };
+  assert.deepEqual({ item: ev.item, to: ev.to, resolve: ev.resolve, agent: ev.agent }, { item: 'i1', to: 'a', resolve: true, agent: 'ag-3' });
+  assert.match(p.status('demo'), /1\/2 \| running, healed 1 \|/);
+  // an unmatched signature escalates exactly as today, and its open escalation sits at the open_escalations cap
+  const out2 = await p.advance({ pipeline: 'demo', item: 'i2', verdict: 'failed', signature: 'netrc-missing' });
+  assert.match(out2, /^ok: i2 a -> escalate\nESCALATE: i2 a step a verdict failed: no transition/);
+  assert.equal(notices.length, 1); // the one chat line of the escalation, nothing for the heal
+  assert.equal(p.views().find((v) => v.data.pid === 'demo')!.data.escalated, 1); // i2 alone: no heal ever counted as an open escalation
+  // the cap does not block the next heals of i1
+  const out3 = await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.match(out3, /\(auto-heal 2\)/);
+  const out4 = await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.match(out4, /\(auto-heal 3\)/);
+  // the fourth failure of the same class is not healed: the item escalates and the pipeline pauses for a human
+  const out5 = await p.advance({ pipeline: 'demo', item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.match(out5, /ESCALATE: i1 a step a verdict failed: no transition\nESCALATE: Paused after 3 auto-heals of item i1 failed the same way: oom-eviction; no new items until you resume/);
+  assert.match(p.status('demo'), /\[Paused after 3 auto-heals of item i1 failed the same way: oom-eviction\]/);
+  const data = p.views().find((v) => v.data.pid === 'demo')!.data;
+  assert.equal(data.escalated, 2); // the unmatched escalation of i2 and the tripped i1: no heal ever counted here
+  const i1 = data.items.find((i) => i.id === 'i1')!;
+  assert.equal(i1.state, 'escalated'); // it stays for a human
+  assert.equal(i1.healed, 3); // the panel shows how many times it was healed
 });
 
 test('chat: the end of a pipeline is one line with counts and the escalated items with their reasons', async () => {

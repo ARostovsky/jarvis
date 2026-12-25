@@ -348,7 +348,7 @@
           "title": "signature rules (NEW)",
           "type": "array",
           "maxItems": 20,
-          "description": "Routes one escalation by the SIGNATURE of the failed step report: the rules are checked in order and the first whose signature matches decides who answers that escalation. Without a match, or without a signature, `to` applies.",
+          "description": "Routes one escalation by the SIGNATURE of the failed step report: the rules are checked in order and the first whose signature matches decides who answers that escalation, or reruns the item into a step (to: step:<name>) without asking anyone. Without a match, or without a signature, `to` applies.",
           "x-allowed": "a list of up to 20 objects with signature and to",
           "items": { "$ref": "#/$defs/escalateRule" }
         },
@@ -357,7 +357,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 3,
-          "description": "The same failure signature on this many items pauses the source.",
+          "description": "The same failure signature on this many items pauses the source. The same number also caps auto-heals (rules with to: step:<name>): when one item has been healed this many times for one signature, its next such failure escalates and pauses the pipeline instead.",
           "x-allowed": "a whole number from 1 up"
         },
         "open_escalations": {
@@ -666,11 +666,13 @@
           "x-allowed": "1 to 80 characters of a-z A-Z 0-9 _ . : - and the wildcards * and ?"
         },
         "to": {
-          "title": "who answers",
-          "type": "string",
-          "enum": ["arbiter", "user", "both"],
-          "description": "Who answers an escalation with a matching signature.",
-          "x-allowed": "arbiter, user or both"
+          "title": "who answers or what reruns",
+          "anyOf": [
+            { "enum": ["arbiter", "user", "both"], "description": "Who answers an escalation with a matching signature." },
+            { "type": "string", "pattern": "^step:[a-z0-9][a-z0-9_-]{0,39}$", "description": "An agent or script step: the server reruns the item there instead of escalating (an auto-heal)." }
+          ],
+          "description": "Who answers an escalation with a matching signature, or the step (step:<name>, an agent or script step of this spec) the server reruns the item into by itself: an auto-heal needs no one, never counts as an open escalation, and after same_failure such heals of one item the item escalates and the pipeline pauses.",
+          "x-allowed": "arbiter, user, both or step:<step name>"
         }
       }
     }

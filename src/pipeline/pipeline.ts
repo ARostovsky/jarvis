@@ -14,6 +14,8 @@ export const MAX_ITEMS = 500;
 export const MAX_PREV_REFS = 10, MAX_STEPS = 30, MAX_PROMPT = 8000, MAX_HISTORY = 20, MAX_ROWS = 25, FINISHED_ROWS = 5, MAX_ESCALATE_RULES = 20;
 const TERMINALS = ['done', 'skip', 'escalate'] as const;
 const DEFAULT_MAX_ATTEMPTS = 2;
+// The `to: step:<name>` form of an escalate.rules entry: the shape of a step name; parse() checks the step exists and is not a watch step.
+const STEP_RULE_TO = /^step:[a-z0-9][a-z0-9_-]{0,39}$/;
 
 // ---- Schema ----
 const name = z.string().regex(/^[a-z0-9-]{1,40}$/, 'must match [a-z0-9-], 1 to 40 chars');
@@ -105,12 +107,12 @@ const specSchema = z.strictObject({
   reports_dir: absPath.optional(),
   budget_usd: z.number().min(0).optional(),
   arbiter: z.boolean().default(true), // default for every step: false means the server routes a clean verified report (or the final status of a watch step) itself, without waking the arbiter
-  // `escalate.rules`: routes one escalation by the SIGNATURE of the failed step report, so infra-class failures can go to the arbiter (which retries them) and money-related ones (rate limit, quota, key expiry) to the user. Checked top down, first match wins; no match or no signature falls back to `escalate.to`.
+  // `escalate.rules`: routes one escalation by the SIGNATURE of the failed step report, so infra-class failures can go to the arbiter (which retries them) and money-related ones (rate limit, quota, key expiry) to the user. Checked top down, first match wins; no match or no signature falls back to `escalate.to`. A rule with `to: step:<name>` (an agent or script step) auto-heals instead: the server reruns the failed item into that step, no one answers anything.
   escalate: z.strictObject({
     to: z.enum(['arbiter', 'user', 'both']).default('arbiter'),
     rules: z.array(z.strictObject({
       signature: z.string().regex(/^[A-Za-z0-9_:.?*-]{1,80}$/, 'must be 1 to 80 chars of a-z A-Z 0-9 _ . : - and the wildcards * and ?'),
-      to: z.enum(['arbiter', 'user', 'both']),
+      to: z.string().max(46).refine((v) => v === 'arbiter' || v === 'user' || v === 'both' || STEP_RULE_TO.test(v), { message: 'must be arbiter, user, both or step:<step name>' }),
     })).max(MAX_ESCALATE_RULES).optional(),
     same_failure: z.number().int().min(1).default(3),
     open_escalations: z.number().int().min(1).default(2),
@@ -243,6 +245,11 @@ export function parse(text: string, file?: string): Spec {
     for (const [i, it] of s.source.items.entries()) { if (seen.has(it.id)) bad(['source', 'items', i, 'id'], `duplicate id "${it.id}"`); seen.add(it.id); }
   }
   if (names.includes(s.start) && s.steps[s.start].kind === 'watch') bad(['start'], `the start step "${s.start}" is a watch step: a new item has no external id to wait on yet, so start with an agent or script step`);
+  for (const [i, r] of (s.escalate.rules ?? []).entries()) if (r.to.startsWith('step:')) {
+    const t = r.to.slice(5);
+    if (!names.includes(t)) bad(['escalate', 'rules', i, 'to'], `unknown step "${t}"; steps: ${names.join(', ')}`);
+    else if (s.steps[t].kind === 'watch') bad(['escalate', 'rules', i, 'to'], `step "${t}" is a watch step: it waits on an external id only a report can give, so an auto-heal cannot rerun an item into it`);
+  }
   const known = (t: string) => (TERMINALS as readonly string[]).includes(t) || names.includes(t);
   for (const [n, st] of Object.entries(s.steps)) {
     if (st.kind === 'agent') {
@@ -293,7 +300,7 @@ export type PipelineEvent =
   | { type: 'pipeline_started'; pid: string; name: string; spec: Spec; specVersion?: number; /* the spec format version the file had at start; a log without it reads spec.version, or 1 */ specHash?: string; file?: string; at: number }
   | { type: 'pipeline_reloaded'; pid: string; spec: Spec; specVersion?: number; specHash?: string; reason?: 'auto'; at: number } // the spec file was read again: the new spec replaces the snapshot; reason: 'auto' says the server applied a changed file on its own
   | { type: 'pipeline_item_added'; pid: string; item: Item; branch: string; agent?: string; at: number }
-  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; retry?: boolean; rerun?: true; parked?: true; exit?: number; at: number } // rerun: a resolve that starts a skipped or done item again: its ref moves to prevRefs. parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge). exit: the raw exit code of a script step's command (additive; no exit field when it has none: a timeout or a failed spawn)
+  | { type: 'pipeline_moved'; pid: string; item: string; from: string; to: string; verdict: Verdict | 'resolve' | 'retry'; attempt: number; agent?: string; ref?: string; report?: string; signature?: string; costUsd?: number; note?: string; resolve?: boolean; heal?: true; retry?: boolean; rerun?: true; parked?: true; exit?: number; at: number } // rerun: a resolve that starts a skipped or done item again: its ref moves to prevRefs. heal: an auto-heal (an escalate.rules entry with to: step:<name>): the server reran the failed item into `to` itself, so it was never escalated and no one answers; the move reads like a resolve (attempts reset) and it.heals counts it. parked: the agent that ended step `from` waits in that step's pool for the next item (costUsd is its spend since its last charge). exit: the raw exit code of a script step's command (additive; no exit field when it has none: a timeout or a failed spawn)
   | { type: 'pipeline_rerun_queued'; pid: string; item: string; resolve: 'retry' | `step:${string}`; ref?: string; refReuse?: true; at: number } // a skipped item waits for a free pool slot to be rerun: it goes before the queue and the source
   | { type: 'pipeline_rerun_dropped'; pid: string; item: string; note: string; at: number } // a waiting rerun could not start and was given up: the item stays skipped
   | { type: 'pipeline_item_queued'; pid: string; item: Item; pos?: number; at: number } // the arbiter added an item by hand: it waits in `queue` until refill() has room for it
@@ -310,6 +317,7 @@ export type ItemState = {
   item: Item; branch: string; seq: number; entered: number; /* its place in a step's queue: the value of PipelineState.entries when it entered the step */ step: string; state: 'in_flight' | 'done' | 'skipped' | 'escalated';
   attempts: Record<string, number>; agent?: string; ref?: string; lastReport?: string; reason?: string; escTo?: Spec['escalate']['to']; /* an escalated item: who answers it (an escalate.rules match may differ from the pipeline's escalate.to) */
   prevRefs?: string[]; /* the refs of earlier runs, oldest first, last MAX_PREV_REFS */ rerunCount?: number; // reruns of a skipped or done item so far
+  heals?: Record<string, number>; /* signature -> consecutive auto-heals of this item (an escalate.rules step rule): at escalate.same_failure the next failure of that class escalates and pauses the pipeline; a hand resolve clears the counts */
   history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
 };
 export type PipelineState = {
@@ -394,13 +402,21 @@ const retrying = (st: PipelineState, i: ItemState) => i.state === 'in_flight' &&
 // A signature that names no failure (empty, `none`, `none:none`, `n/a`) is no signature: it must never count as a repeat. Normalised at the one place that reads it.
 export const sigOf = (s: string | undefined) => { const t = s?.trim(); return t && !t.split(/[:\s]+/).every((w) => !w || /^(none|null|nil|n\/a|na|-)$/i.test(w)) ? t : undefined; };
 
-// Who answers an escalation with this signature: the first escalate.rules entry whose pattern matches (whole signature, case-insensitive, * and ? wildcards), else the pipeline's `to`. A signature that names no failure (sigOf) matches no rule; a spec without rules behaves as before.
+// Who answers an escalation with this signature: the first escalate.rules entry whose pattern matches (whole signature, case-insensitive, * and ? wildcards), else the pipeline's `to`. A signature that names no failure (sigOf) matches no rule; a spec without rules behaves as before. A step rule (to: step:<name>) heals instead of routing: an escalation it leaves open (the heal limit tripped, a cap in the way) falls back to the pipeline's `to`.
 const sigGlob = (p: string) => new RegExp(`^${p.split('*').map((s) => s.replace(/\./g, '\\.').replace(/\?/g, '.')).join('.*')}$`, 'i');
+const isRoute = (t: string): t is Spec['escalate']['to'] => t === 'arbiter' || t === 'user' || t === 'both';
 export const escalateToOf = (s: Spec, signature: string | undefined): Spec['escalate']['to'] => {
   const sig = sigOf(signature);
   if (!sig) return s.escalate.to;
-  for (const r of s.escalate.rules ?? []) if (sigGlob(r.signature).test(sig)) return r.to;
+  for (const r of s.escalate.rules ?? []) if (sigGlob(r.signature).test(sig)) return isRoute(r.to) ? r.to : s.escalate.to;
   return s.escalate.to;
+};
+// The step an auto-heal rule (to: step:<name>) reruns a failing item into instead of escalating, or undefined: no rule matches, the first match routes (arbiter, user or both) or names a step the spec does not have. First match wins, like escalateToOf; parse keeps the step real and not a watch step, a reload re-checks it.
+export const healStepOf = (s: Spec, signature: string | undefined): string | undefined => {
+  const sig = sigOf(signature);
+  if (!sig) return undefined;
+  for (const r of s.escalate.rules ?? []) if (sigGlob(r.signature).test(sig)) return r.to.startsWith('step:') && Object.hasOwn(s.steps, r.to.slice(5)) ? r.to.slice(5) : undefined;
+  return undefined;
 };
 
 // Applies one event to a state in place. A started event makes a fresh state.
@@ -451,7 +467,12 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     else if (it.state === 'skipped' && ev.resolve) { c.skipped--; c.inFlight++; it.state = 'in_flight'; st.finished = st.finished.filter((id) => id !== ev.item); } // a rerun of a skipped item
     else if (it.state === 'done' && ev.resolve) { c.done--; c.inFlight++; it.state = 'in_flight'; it.reason = undefined; st.finished = st.finished.filter((id) => id !== ev.item); } // a rerun of a done item
     if (ev.rerun) { if (it.ref !== undefined) it.prevRefs = [...(it.prevRefs ?? []), it.ref].slice(-MAX_PREV_REFS); it.ref = undefined; it.rerunCount = (it.rerunCount ?? 0) + 1; } // the new run reports its own ref
-    if (ev.resolve) it.attempts = {};
+    if (ev.resolve) {
+      it.attempts = {};
+      const hsig = sigOf(ev.signature);
+      if (ev.heal && hsig) { const h = it.heals ?? {}; setOwn(h, hsig, (own(h, hsig) ?? 0) + 1); it.heals = h; } // an auto-heal: the per-signature count decides when the next failure of the same class escalates instead
+      else if (!ev.heal) it.heals = undefined; // a hand resolve: a human takes the item, the auto-heal counts start over
+    }
     it.history = [...it.history, { step: ev.from, verdict: ev.verdict, at: ev.at }].slice(-MAX_HISTORY);
     st.spendUsd += ev.costUsd ?? 0;
     const prev = it.agent;
@@ -460,7 +481,7 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
     if (ev.ref !== undefined) it.ref = ev.ref;
     if (ev.report !== undefined) it.lastReport = ev.report;
     const sig = sigOf(ev.signature);
-    if (sig) { if (!own(st.signatures, sig)) setOwn(st.signatures, sig, []); const ids = st.signatures[sig]; if (!ids.includes(ev.item)) ids.push(ev.item); }
+    if (sig && !ev.heal) { if (!own(st.signatures, sig)) setOwn(st.signatures, sig, []); const ids = st.signatures[sig]; if (!ids.includes(ev.item)) ids.push(ev.item); } // an auto-heal reports a failure the rule already answers: it counts toward the per-item heal limit, never toward same_failure
     if (ev.to === 'done' || ev.to === 'skip') {
       if (ev.to === 'done') st.progressAt = ev.at;
       if (ev.to === 'done' && ev.resolve && ev.note) it.reason = ev.note; // done by hand: the status shows why
@@ -518,7 +539,7 @@ export type Move = {
   holdDone?: string; // set by the caller when the work of an item that would reach done could not be collected: the item escalates with this note instead
 };
 export type AdvanceResult =
-  | { ok: true; events: PipelineEvent[]; to: string; attempt: number; escalations: string[]; notices: string[] }
+  | { ok: true; events: PipelineEvent[]; to: string; attempt: number; escalations: string[]; notices: string[]; healed?: { sig: string; n: number } } // healed: the move was an auto-heal (an escalate.rules step rule): the signature it matched and which heal of the item this is
   | { ok: false; error: string };
 
 // Hard caps against a runaway loop, whatever the spec says: live step agents at most pool x 10, agents started in all at most goal x 8 (done: all: 20 per listed item, 400 for an agent source).
@@ -576,6 +597,7 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
   const spendBefore = st.spendUsd;
   let ev: Extract<PipelineEvent, { type: 'pipeline_moved' }>;
   let pauseNote: string | undefined; // set when a cap ends the moves: the pipeline pauses
+  let heal: string | undefined, trip: string | undefined; // an auto-heal rule reruns the item into `heal` instead of escalating; `trip` says its per-item heal limit was reached, so the item stays escalated and the pipeline pauses
 
   if (m.resolve) {
     if (m.retry) return bad('retry and resolve cannot be combined');
@@ -641,13 +663,30 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
       }
       if (to === 'done' && m.holdDone) (to = 'escalate', note = m.holdDone);
       const selfEscalate = to === 'escalate'; // the step's own routing ends here (not a cap, which redirects later)
+      const ownEsc = selfEscalate && !m.holdDone; // the step's own routing or used-up attempts: the only escalation an auto-heal rule answers (a cap redirect or a collect failure escalates whatever a rule says)
 
       const lineUp = isSerial(st, to) && to !== it.step; // entering another serial step: it queues, its agent comes at dispatch
       if (isAgentStep(st, to) && !lineUp) { const hit = capHit(st, m.reusable?.(to) && to !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (to = 'escalate', note = hit, pauseNote = st.status === 'running' ? `Paused at ${hit}` : undefined); } // an already paused pipeline keeps its own pause note
+      // Auto-heal: an escalate.rules entry with to: step:<name> answers the step's own escalation server-side, no one is asked. The rerun is a resolve in disguise (attempts reset, the signature counts toward the item's per-signature heal limit), so the item never becomes an open escalation and no open_escalations cap touches it. At escalate.same_failure heals of the same item and signature the limit trips: the item escalates like any other and the pipeline pauses, and only a hand resume lifts that.
+      if (ownEsc) {
+        const hs = healStepOf(st.spec, m.signature);
+        if (hs) {
+          const hsig = sigOf(m.signature)!;
+          if ((own(it.heals ?? {}, hsig) ?? 0) >= st.spec.escalate.same_failure) trip = st.status === 'running' ? `Paused after ${st.spec.escalate.same_failure} auto-heals of item ${m.item} failed the same way: ${hsig}` : undefined; // the item escalates either way; an already paused pipeline keeps its own pause note
+          else {
+            const lineUpH = isSerial(st, hs) && hs !== it.step; // the heal target obeys the same caps as a routed step target
+            if (isAgentStep(st, hs) && !lineUpH) { const hit = capHit(st, m.reusable?.(hs) && hs !== it.step ? 0 : 1, it.agent ? 1 : 0); if (hit) (note = hit, pauseNote = st.status === 'running' ? `Paused at ${hit}` : undefined); else heal = hs; }
+            else heal = hs;
+          }
+        }
+      }
       const attempt = isStep(st, to) ? (own(it.attempts, to) ?? 0) + 1 : own(it.attempts, it.step) ?? 1;
       // A script step's own escalation reason names the log file of its output: an agent sent to look has evidence.
-      if (selfEscalate && step.kind === 'script' && m.log) note = note ? `${note}; log: ${m.log}` : `log: ${m.log}`;
-      ev = { ...base, to, verdict, attempt, agent: isStep(st, to) && !lineUp ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd, ...(m.exit !== undefined && { exit: m.exit }),
+      if (selfEscalate && !heal && step.kind === 'script' && m.log) note = note ? `${note}; log: ${m.log}` : `log: ${m.log}`;
+      if (heal) {
+        const lineUpH = isSerial(st, heal) && heal !== it.step;
+        ev = { ...base, to: heal, verdict, attempt: 1, resolve: true, heal: true, agent: isStep(st, heal) && !lineUpH ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd, ...(m.exit !== undefined && { exit: m.exit }) };
+      } else ev = { ...base, to, verdict, attempt, agent: isStep(st, to) && !lineUp ? m.nextAgent : undefined, ref: m.ref, report: m.report, signature: m.signature, costUsd: m.costUsd, ...(m.exit !== undefined && { exit: m.exit }),
         note: to === 'escalate' ? note ?? `step ${it.step} verdict ${verdict}: no transition` : undefined };
     }
   }
@@ -662,16 +701,21 @@ export function advance(st: PipelineState, m: Move, at: number): AdvanceResult {
   const escalations: string[] = [], notices: string[] = [];
   if (ev.to === 'escalate') escalations.push(`ESCALATE: ${m.item} ${it.step} ${ev.note}`);
   if (pauseNote) { events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note: pauseNote, at }) }
+  if (trip) { // the auto-heal limit tripped: one pause with its own note, the same semantics as same_failure (a human resumes)
+    events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note: trip, at });
+    escalations.push(`ESCALATE: ${trip}; no new items until you resume`);
+  }
   const next = apply(structuredClone(st), ev);
   const sig = sigOf(ev.signature), sigIds = sig ? own(next.signatures, sig) : undefined;
-  if (sigIds && sig && sigIds.length === st.spec.escalate.same_failure && !(own(st.signatures, sig) ?? []).includes(m.item)) {
+  if (!trip && sigIds && sig && sigIds.length === st.spec.escalate.same_failure && !(own(st.signatures, sig) ?? []).includes(m.item)) {
     const note = `Paused after ${sigIds.length} items failed the same way: ${sig}`;
     events.push({ type: 'pipeline_stopped', pid: st.pid, reason: 'paused', note, at });
     escalations.push(`ESCALATE: ${note}; no new items until you resume`);
   }
   const b = budgetCheck(st, spendBefore, next.spendUsd, at);
   events.push(...b.events); escalations.push(...b.escalations); notices.push(...b.notices);
-  return { ok: true, events, to: ev.to, attempt: ev.attempt, escalations, notices };
+  const hsig = sigOf(m.signature);
+  return { ok: true, events, to: ev.to, attempt: ev.attempt, escalations, notices, ...(heal && hsig && { healed: { sig: hsig, n: (own(it.heals ?? {}, hsig) ?? 0) + 1 } }) };
 }
 
 // ---- Items and refill ----
@@ -862,7 +906,7 @@ const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.te
 
 export type PanelItem = {
   id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; stepName?: string; attempt?: number; max?: number;
-  link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; run?: { source: string; ref: string; row?: PanelRow }; // run: the external id a watch step waits on, with the live row the pipeline's own polls hold; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo)
+  link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; healed?: number; run?: { source: string; ref: string; row?: PanelRow }; // run: the external id a watch step waits on, with the live row the pipeline's own polls hold; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo); healed: how many auto-heals the item has taken (an escalate.rules step rule), shown beside the attempt
   checks?: { name: string; source: string; ref: string; row?: PanelRow }[]; // the checks active for this item now: the id each asks `source` for, with the live row of the pipeline's own polls
 };
 // The live display fields of one polled row (a watched run or a check), as the pipeline panel joins them into its payload: the pipeline polls its rows itself, so they are in no jobs payload.
@@ -940,6 +984,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
       const checks = !ended && (i.state === 'in_flight' || i.state === 'escalated') ? activeChecks(st, i, rows) : [];
       const wait = !ended && queued(st, i);
       const n = own(i.attempts, i.step) ?? 1, { id, title } = i.item;
+      const healed = Object.values(i.heals ?? {}).reduce((a, b) => a + b, 0); // auto-heals so far, all signatures: the per-signature counts guard, the sum shows
       const live = !ended && i.state === 'in_flight' && watch && i.ref !== undefined && step.status_source ? { source: step.status_source, ref: i.ref, ...(rows && { row: rowOf(rows.run(step.status_source, i.ref)) }) } : undefined;
       return {
         id, title, ...((i.item.ticket || httpLink(i.item.link)) && { ticket: i.item.ticket || id }), // the title shows raw, never rewritten and never read for a ticket; the ticket is the explicit item field, else the link rule: an item with an http(s) link shows its id
@@ -947,6 +992,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
         step: fin ? i.state : watch ? `Waiting on ${step.status_source}` : wait ? `In line for ${i.step}` : i.step,
         ...((watch || wait) && { stepName: i.step }), // the raw step behind the wait/watch wording: the Pipelines dialog's step tabs group by it
         ...(!fin && !wait && n > 1 && { attempt: n, max: stepMax(st, i.step) }), // only a retry carries it
+        ...(healed > 0 && { healed }),
         ...(wait && { queued: true as const }),
         ...(httpLink(i.item.link) && { link: i.item.link }),
         ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
@@ -1024,7 +1070,7 @@ export function renderStatus(st: PipelineState): string {
   const link = (i: ItemState) => (i.state === 'done' && i.reason ? `by hand: ${cell(i.reason)}` : i.lastReport ? `\`${cell(i.lastReport)}\`` : cell(i.item.link ?? ''));
   const row = (i: ItemState) => {
     const max = stepMax(st, i.step), n = own(i.attempts, i.step) ?? 1;
-    const state = (i.state === 'in_flight' ? (queued(st, i) ? 'in line' : n >= 2 ? 'retrying' : 'running') : i.state === 'done' || i.state === 'skipped' ? i.state : 'escalated') + (i.rerunCount ? `, rerun ${i.rerunCount}` : '');
+    const state = (i.state === 'in_flight' ? (queued(st, i) ? 'in line' : n >= 2 ? 'retrying' : 'running') : i.state === 'done' || i.state === 'skipped' ? i.state : 'escalated') + (i.rerunCount ? `, rerun ${i.rerunCount}` : '') + (Object.values(i.heals ?? {}).some((x) => x > 0) ? `, healed ${Object.values(i.heals ?? {}).reduce((a, b) => a + b, 0)}` : ''); // auto-heals of the item, all signatures
     const attempt = i.state === 'done' || i.state === 'skipped' ? String(n) : `${n}/${max}`;
     const prev = i.prevRefs?.length ? `prev: ${cell(i.prevRefs.join(', '))}` : '';
     return `| ${cell(i.item.id)} | ${i.state === 'done' ? 'done' : i.state === 'skipped' ? 'skipped' : cell(i.step)} | ${attempt} | ${state} | ${[link(i), prev].filter(Boolean).join(' ')} |`;

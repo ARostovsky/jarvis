@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, resolveRoleSpec, heldSlots, type Move, type PanelRow, type PanelRows, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
+import { everyS, checkId, blocker, dispatchPlan, queued, queueOf, occupied, panelCounts, maxPool, advance, apply, capHit, parkedCount, parkLimit, pick, reuseOf, specFields, unbooked, externalVerdict, intake, parse, PipelineSpecError, reduce, refill, renderStatus, launchPlan, seedLine, panelViews, addItem, queueItem, unqueue, queueRerun, itemSlug, spawnLimit, stalled, escalateToOf, healStepOf, resolveRoleSpec, heldSlots, type Move, type PanelRow, type PanelRows, type PipelineEvent, type PipelineState, type Spec } from '../../src/pipeline/pipeline.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../../src/pipeline/pipelines-config.ts';
 import { testPipelinesConfig } from '../../e2e/runners-config-file.ts';
 
@@ -116,6 +116,155 @@ test('escalate.rules: the escalation records its own route on the item, kept thr
   assert.equal(p.st.items.i1.reason, 'step a verdict failed: no transition');
   p.move({ item: 'i1', resolve: 'retry' });
   assert.equal(p.st.items.i1.escTo, undefined); // back in flight: no route any more
+});
+
+// ---- escalate.rules auto-heal (to: step:<name>) ----
+
+const HEAL = `source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}]}
+goal: {done: all}
+pool: 2
+escalate:
+  to: arbiter
+  rules:
+    - {signature: "oom-*", to: step:b}`;
+const WATCH_STEPS = `start: a
+steps:
+  a:
+    prompt: do a
+    on: {verified: b, failed: escalate}
+  b:
+    prompt: do b
+    on: {verified: done}
+  w:
+    kind: watch
+    status_source: ci
+    on: {verified: done}
+`;
+
+test('auto-heal rules: parsed, and an unknown, watch or nonsense target is rejected with a readable error', () => {
+  const s = parse(spec(HEAL));
+  assert.deepEqual(s.escalate.rules, [{ signature: 'oom-*', to: 'step:b' }]);
+  assert.ok(specFields().includes('escalate.rules[].to'));
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: oom, to: step:zzz}]}`)), /escalate\.rules\.0\.to: unknown step "zzz"/);
+});
+
+test('auto-heal rules: a watch step target is rejected', () => {
+  const head = `source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: oom, to: step:w}]}`;
+  assert.match(errs(spec(head, WATCH_STEPS)), /escalate\.rules\.0\.to: step "w" is a watch step/);
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: oom, to: step:done}]}`)), /escalate\.rules\.0\.to: unknown step "done"/); // terminals are no steps
+  assert.match(errs(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate: {rules: [{signature: oom, to: nobody}]}`)), /escalate\.rules\.0\.to: must be arbiter, user, both or step:<step name>/);
+});
+
+test('healStepOf: the first matching rule wins, a route rule shadows a step rule, and a step rule routes nothing', () => {
+  const s = parse(spec(HEAL));
+  assert.equal(healStepOf(s, 'oom-eviction'), 'b');
+  assert.equal(healStepOf(s, 'OOM-EVICTION'), 'b'); // case-insensitive like the routing rules
+  assert.equal(healStepOf(s, 'oom-again'), 'b'); // the wildcard lives in the rule pattern, the signature is literal
+  assert.equal(healStepOf(s, 'rate-limit'), undefined); // no match
+  assert.equal(healStepOf(s, undefined), undefined); // no signature heals nothing
+  assert.equal(escalateToOf(s, 'oom-eviction'), 'arbiter'); // a step rule routes no escalation: the fallback is escalate.to
+  const shadowed = parse(spec(`source: {kind: counter}\ngoal: {done: 1}\npool: 1\nescalate:\n  rules:\n    - {signature: a, to: user}\n    - {signature: a*, to: step:b}`));
+  assert.equal(healStepOf(shadowed, 'a'), undefined); // first match wins: the route rule says who answers
+  assert.equal(escalateToOf(shadowed, 'a'), 'user');
+  assert.equal(healStepOf(shadowed, 'abc'), 'b'); // the second rule matches the wider signature
+});
+
+test('auto-heal: a matched signature reruns the item into the step server-side, no escalation anywhere', () => {
+  const p = drive(spec(HEAL));
+  const r = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(r.ok && r.to === 'b', r.ok ? r.to : r.error);
+  assert.deepEqual(r.healed, { sig: 'oom-eviction', n: 1 });
+  assert.deepEqual(r.escalations, []); // no ESCALATE line: no arbiter turn, no chat notice
+  const it = p.st.items.i1;
+  assert.equal(it.state, 'in_flight'); // never an open escalation, so no open_escalations cap counts it
+  assert.equal(it.step, 'b');
+  assert.deepEqual(it.attempts, { b: 1 }); // the heal resets attempts like a resolve
+  assert.deepEqual(it.heals, { 'oom-eviction': 1 });
+  assert.equal(p.st.counts.escalated, 0);
+  assert.equal(p.st.signatures['oom-eviction'], undefined); // a healed failure never counts toward same_failure
+  const ev = p.events.find((e) => e.type === 'pipeline_moved' && e.item === 'i1' && (e as { heal?: boolean }).heal) as Extract<PipelineEvent, { type: 'pipeline_moved' }> | undefined;
+  assert.deepEqual(ev && { to: ev.to, verdict: ev.verdict, resolve: ev.resolve, attempt: ev.attempt, from: ev.from }, { to: 'b', verdict: 'failed', resolve: true, attempt: 1, from: 'a' }); // the log shows the heal
+  assert.deepEqual(reduce(p.events).items.i1.heals, { 'oom-eviction': 1 }); // a replay rebuilds the counts
+  assert.match(renderStatus(p.st), /\| i1 \| b \| 1\/2 \| running, healed 1 \|/); // the status table shows it
+  const panel = panelViews([p.st])[0].data.items.find((i) => i.id === 'i1')!;
+  assert.equal(panel.healed, 1); // the panel payload shows it
+});
+
+test('auto-heal: an unmatched signature escalates exactly as before', () => {
+  const p = drive(spec(HEAL));
+  const r = p.move({ item: 'i1', verdict: 'failed', signature: 'netrc-missing' });
+  assert.ok(r.ok && r.to === 'escalate');
+  assert.equal(r.healed, undefined);
+  assert.equal(p.st.items.i1.state, 'escalated');
+  assert.deepEqual(p.st.signatures['netrc-missing'], ['i1']); // and counts toward same_failure as before
+  p.fill();
+  assert.equal(p.st.items.i3?.state, undefined); // the open escalation holds its slot; nothing new starts beyond the pool
+});
+
+test('auto-heal: the same_failure number caps heals of one item, then it stays escalated and the pipeline pauses until a hand resolve', () => {
+  const p = drive(spec(HEAL));
+  for (let n = 1; n <= 3; n++) {
+    const r = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+    assert.ok(r.ok && r.to === 'b', r.ok ? r.to : r.error);
+    assert.equal(r.healed?.n, n);
+  }
+  assert.equal(p.st.status, 'running'); // three heals, no pause yet
+  const r4 = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(r4.ok && r4.to === 'escalate'); // the fourth failure of the same class is not healed
+  assert.equal(r4.healed, undefined);
+  assert.ok(r4.escalations.includes('ESCALATE: Paused after 3 auto-heals of item i1 failed the same way: oom-eviction; no new items until you resume'));
+  assert.equal(p.st.status, 'paused'); // only a hand resume lifts it: nothing in the server does
+  assert.equal(p.st.pauseNote, 'Paused after 3 auto-heals of item i1 failed the same way: oom-eviction');
+  assert.equal(p.st.items.i1.state, 'escalated'); // it stays for a human
+  assert.deepEqual(p.st.items.i1.heals, { 'oom-eviction': 3 });
+  p.fill();
+  assert.equal(p.st.status, 'paused'); // a refill lifts no pause
+  assert.ok(p.move({ item: 'i1', resolve: 'retry' }).ok); // a hand resolve takes the item back
+  assert.equal(p.st.items.i1.heals, undefined); // and clears the auto-heal counts
+  const r5 = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(r5.ok && r5.to === 'b' && r5.healed?.n === 1, r5.ok ? r5.to : r5.error); // the counts start over
+});
+
+test('auto-heal: an open escalation at the open_escalations cap does not block a heal, and a healed item is no open escalation', () => {
+  const head = `source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 2\nescalate:\n  to: arbiter\n  open_escalations: 1\n  rules:\n    - {signature: "oom-*", to: step:b}`;
+  const p = drive(spec(head));
+  const esc = p.move({ item: 'i1', verdict: 'failed', signature: 'netrc-missing' });
+  assert.ok(esc.ok && esc.to === 'escalate');
+  assert.equal(p.st.counts.escalated, 1); // at the cap: refill starts nothing new
+  p.fill();
+  assert.equal(p.st.items.i3, undefined);
+  const r = p.move({ item: 'i2', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(r.ok && r.to === 'b' && r.healed?.n === 1, r.ok ? r.to : r.error); // the cap does not block the heal
+  assert.equal(p.st.counts.escalated, 1); // and the heal added no open escalation
+  assert.equal(p.st.status, 'running');
+});
+
+test('auto-heal: healed failures never trip the cross-item same_failure pause', () => {
+  const head = `source: {kind: list, items: [{id: i1, title: One}, {id: i2, title: Two}, {id: i3, title: Three}]}\ngoal: {done: all}\npool: 3\nescalate:\n  to: arbiter\n  same_failure: 2\n  rules:\n    - {signature: "oom-*", to: step:b}`;
+  const p = drive(spec(head));
+  for (const id of ['i1', 'i2', 'i3']) {
+    const r = p.move({ item: id, verdict: 'failed', signature: 'oom-eviction' });
+    assert.ok(r.ok && r.to === 'b', `${id}: ${r.ok ? r.to : r.error}`);
+  }
+  assert.equal(p.st.status, 'running'); // three items failed the same way, all healed: no pause
+  assert.equal(p.st.counts.escalated, 0);
+  assert.equal(p.st.signatures['oom-eviction'], undefined); // the signature was never registered
+  const esc = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(esc.ok && esc.to === 'b' && esc.healed?.n === 2); // per-item: the second heal of i1 is fine below the cap of 2
+  const trip = p.move({ item: 'i1', verdict: 'failed', signature: 'oom-eviction' });
+  assert.ok(trip.ok && trip.to === 'escalate'); // the third would exceed it: the item escalates and the pipeline pauses
+  assert.equal(p.st.status, 'paused');
+  assert.equal(p.st.pauseNote, 'Paused after 2 auto-heals of item i1 failed the same way: oom-eviction'); // same_failure: 2 names the heal limit too
+});
+
+test('auto-heal: a collect failure (holdDone) is never healed', () => {
+  const p = drive(spec(HEAL));
+  assert.ok(p.move({ item: 'i1', verdict: 'verified' }).ok); // a -> b
+  const r = p.move({ item: 'i1', verdict: 'verified', signature: 'oom-eviction', holdDone: 'collect failed: conflict' });
+  assert.ok(r.ok && r.to === 'escalate'); // the work is done, the collect failed: no step rerun can help
+  assert.equal(r.healed, undefined);
+  assert.equal(p.st.items.i1.state, 'escalated');
+  assert.equal(p.st.items.i1.reason, 'collect failed: conflict');
 });
 
 test('validation: unknown keys', () => {
