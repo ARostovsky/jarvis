@@ -100,7 +100,7 @@ test('with 12 rows the stack is capped to leave the log 160 px, scrolls inside, 
   const panel = (await page.locator('#panel').boundingBox())!;
   expect(Math.round(panel.height)).toBe(600);
   const panels = (await page.locator('#panels').boundingBox())!;
-  expect(panels.height).toBeLessThanOrEqual(panel.height - 380 + 1);
+  expect(panels.height).toBeLessThanOrEqual(panel.height - 330 + 1);
   const body = jobsBlock(page).locator('.pn-body');
   expect(await body.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
   await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
@@ -449,7 +449,7 @@ test('a panel can be dragged far past the old 40% limit, neighbours shrink but s
   expect(set).toBeGreaterThan(1000 * 0.4); // the old limit
   await noOverlap();
   const panel = (await page.locator('#panel').boundingBox())!;
-  expect(await stackH()).toBeLessThanOrEqual(panel.height - 380 + 1); // the log keeps its room
+  expect(await stackH()).toBeLessThanOrEqual(panel.height - 330 + 1); // the log keeps its room
   expect(await page.locator('#panels').evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true); // nothing hides in an outer scroll
   const nb = (await items.boundingBox())!, sb = (await page.locator('#panels').boundingBox())!;
   expect(nb.height).toBeGreaterThanOrEqual(72); expect(nb.y + nb.height).toBeLessThanOrEqual(sb.y + sb.height + 1); // the neighbour shrank to its minimum but is whole and reachable

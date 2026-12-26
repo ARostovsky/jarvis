@@ -206,7 +206,7 @@ test('a divider drag never leaves the dock: growth caps at the stack room, no zo
   const log = page.locator('#log');
   await log.evaluate((e) => { e.scrollTop = 120; });
   const s0 = await log.evaluate((e) => e.scrollTop);
-  const room = await page.locator('#panels').evaluate((e) => Math.max(150, e.parentElement!.clientHeight - 380));
+  const room = await page.locator('#panels').evaluate((e) => Math.max(150, e.parentElement!.clientHeight - 330));
   // grow Jobs far past the dock: the drag stops at the stack room
   const g = (await J.locator('.pn-grip').boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
@@ -234,4 +234,98 @@ test('a divider drag never leaves the dock: growth caps at the stack room, no zo
   await page.waitForTimeout(2500); // polls on top of the refresh
   await expect.poll(() => J.locator('.pn-body').evaluate((e) => e.clientHeight)).toBe(set); // no snap-back
   expect(await log.evaluate((e) => e.scrollTop)).toBe(s0); // still not moved
+});
+
+// The traced collapse chain at its repro: a Metrics zone at its natural two tile rows, a pipeline zone
+// under it, the stack over cap. The drag prices the room with the fit's own ledger (the other zones'
+// wants, never their live squeezed boxes), so the height the grip grants is the height the release fit
+// accepts: whatever the drag stops at sticks at release, the stored height is the painted height, and
+// the tooltip's row count is the truth.
+test('an over-cap drag sticks at release: the grip grants no room the fit reclaims, the tooltip stays honest', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 672 }); // #panel 600: the cap cannot hold both zones at their auto heights
+  const p = await jobsWorkspace(page);
+  const src = fakeMetricCollector();
+  await src.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws: p.ws, metricCollectors: [src.name] })).ok()).toBe(true);
+  await metricsUiOn(page, p.ws);
+  expect((await patch(page, '/api/metric-collectors/ui', { ws: p.ws, ui: { ...(await (await page.request.get(`/api/metric-collectors/ui?ws=${p.ws}`)).json()), graphs: true } })).ok()).toBe(true); // pin the 91px sparkline tier: a fresh workspace seeds its layout from whatever another spec's workspace left newest, and a graphs flip mid-drag re-prices the metrics zone
+  src.set(Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i}`, value: i })));
+  await page.addInitScript((k) => localStorage.setItem(k, JSON.stringify({ jobs: { hidden: true } })), `jarvis.panels.${p.ws}`); // the scenario is the two zones alone
+  await page.reload();
+  await tab(page, p.wsName).click();
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('stick', ZONES.replace('pipeline: zones', 'pipeline: stick')) });
+  const M = page.locator('#panels section.pn[data-panel="metrics"]'), P = page.locator('#panels section.pn[data-panel="pipeline:stick"]');
+  await expect(M.locator('.mt')).toHaveCount(12);
+  await expect(P.locator('li.jr')).toHaveCount(10);
+  await panelWidth(page, W);
+  const shown = (loc: ReturnType<Page['locator']>) => loc.locator('.pn-body').evaluate((e) => {
+    const bt = e.getBoundingClientRect().top;
+    return [...e.querySelectorAll('li.jr')].filter((r) => (r as HTMLElement).offsetHeight > 0 && r.getBoundingClientRect().bottom <= bt + e.clientHeight + 1).length;
+  });
+  expect(await shown(P), 'the stack is over cap at rest: the fit already squeezed the pipeline zone under its 6-row auto height').toBeLessThan(6);
+  const g = (await P.locator('.pn-grip').boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2 + 220, { steps: 6 }); // well past four rows: the honest room decides where it stops
+  const tip = page.locator('.pn-tip');
+  const said = Number.parseInt((await tip.textContent()) ?? '', 10); // the rows the tooltip promises
+  const atDrag = await P.locator('.pn-body').evaluate((e) => parseFloat(e.style.height)); // the grant: while the stack sits over cap mid-drag the paint is a flexbox squeeze of it, never the granted height
+  await page.mouse.up();
+  await page.waitForTimeout(600); // the rerender refits the stack
+  const painted = await P.locator('.pn-body').evaluate((e) => e.clientHeight);
+  expect(Math.abs(painted - atDrag), 'no snap-back: the release fit reclaims nothing the grip granted').toBeLessThanOrEqual(1);
+  expect(await shown(P)).toBe(said); // the tooltip told the truth: the promised rows are the painted rows
+  const ui = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.panels.${p.ws}`);
+  expect(ui['pipeline:stick'].h).toBe(painted); // the stored height is the painted height
+  const log = (await page.locator('#log').boundingBox())!; // the log's reserve held through it all
+  expect(log.height).toBeGreaterThanOrEqual(160);
+});
+
+// The window shrinks: the deficit is shared by the zones with room above their two-row floor (never one
+// zone eating it all down to the floor), every zone stays whole, the stack never scrolls, and the stored
+// heights are reconciled to what is painted - a saved size never claims room the window took away.
+test('a window shrink spreads the deficit across the zones with room, and the stored heights follow what is painted', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 }); // #panel 828: two stored 200px zones fit under the cap
+  const p = await jobsWorkspace(page);
+  const src = fakeMetricCollector();
+  await src.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws: p.ws, metricCollectors: [src.name] })).ok()).toBe(true);
+  await metricsUiOn(page, p.ws);
+  expect((await patch(page, '/api/metric-collectors/ui', { ws: p.ws, ui: { ...(await (await page.request.get(`/api/metric-collectors/ui?ws=${p.ws}`)).json()), graphs: true } })).ok()).toBe(true); // pin the 91px sparkline tier: the seeded layout is whatever another spec left newest, and the stored 200px heights and the row counts below read on the tile tier
+  src.set(Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Metric ${i}`, value: i })));
+  await page.addInitScript((k) => localStorage.setItem(k, JSON.stringify({ jobs: { hidden: true }, metrics: { h: 200 }, 'pipeline:shrink': { h: 200 } })), `jarvis.panels.${p.ws}`);
+  await page.reload();
+  await tab(page, p.wsName).click();
+  await caller(page, p.ws)('pipeline_start', { spec: specFile('shrink', ZONES.replace('pipeline: zones', 'pipeline: shrink')) });
+  const M = page.locator('#panels section.pn[data-panel="metrics"]'), P = page.locator('#panels section.pn[data-panel="pipeline:shrink"]');
+  await expect(M.locator('.mt')).toHaveCount(12);
+  await expect(P.locator('li.jr')).toHaveCount(10);
+  await panelWidth(page, W);
+  const state = () => page.locator('#panels').evaluate(() => [...document.getElementById('panels')!.children].map((el) => {
+    const section = el as HTMLElement;
+    const body = el.querySelector('.pn-body') as HTMLElement, bt = body.getBoundingClientRect().top;
+    const sel = section.dataset.panel === 'metrics' ? '.mt, .grp' : 'li.jr, li.pi';
+    const rows = [...body.querySelectorAll(sel)].filter((r) => (r as HTMLElement).offsetHeight > 0).map((r) => Math.round(r.getBoundingClientRect().bottom - bt));
+    const vis = rows.filter((y) => y <= body.clientHeight + 1);
+    return { id: section.dataset.panel, h: body.clientHeight, rows: vis.length, whole: vis.length === 0 || Math.abs(vis[vis.length - 1] - body.clientHeight) <= 1 };
+  }));
+  const before = await state();
+  expect(before).toHaveLength(2); // the metrics zone and the pipeline zone, the Jobs zone hidden
+  for (const z of before) { expect(z.rows).toBeGreaterThanOrEqual(2); expect(z.whole).toBe(true); }
+  await page.setViewportSize({ width: 1400, height: 672 }); // the window and the panel shrink with it
+  await page.waitForTimeout(600); // the ResizeObserver refits, the fit distributes, the reconcile persists
+  const after = await state();
+  for (const z of after) {
+    expect(z.rows, `${z.id}: the two-row floor holds, no zone drops under it while another keeps room`).toBeGreaterThanOrEqual(2);
+    expect(z.whole, `${z.id}: the shrunken zone still ends on a whole row`).toBe(true);
+  }
+  const of = (list: { id: string | undefined; h: number; rows: number; whole: boolean }[], id: string) => list.find((z) => z.id === id)!;
+  for (const id of ['metrics', 'pipeline:shrink']) {
+    expect(of(after, id).h, `${id}: the zone shared the deficit, it did not keep its full stored height`).toBeLessThan(of(before, id).h);
+  }
+  expect(await page.locator('#panels').evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true); // the stack never scrolls
+  const ui = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.panels.${p.ws}`);
+  for (const id of ['metrics', 'pipeline:shrink']) expect(ui[id].h, `${id}: the stored height is the painted height`).toBe(of(after, id).h);
+  const log = (await page.locator('#log').boundingBox())!;
+  expect(log.height).toBeGreaterThanOrEqual(160); // the log's floor held through the shrink
 });

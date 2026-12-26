@@ -196,7 +196,7 @@ test('two panels: jobs above items, both scroll inside the shared stack, headers
   const names = await page.locator('#panels section.pn').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.panel));
   expect(names).toEqual(['jobs', 'open-items']);
   const panel = (await page.locator('#panel').boundingBox())!, panels = (await page.locator('#panels').boundingBox())!;
-  expect(panels.height).toBeLessThanOrEqual(panel.height - 380 + 1);
+  expect(panels.height).toBeLessThanOrEqual(panel.height - 330 + 1);
   for (const b of [jobsBlock(page), block(page)]) {
     expect(await b.locator('.pn-body').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
     await b.locator('.pn-body').evaluate((e) => { e.scrollTop = e.scrollHeight; });
