@@ -60,8 +60,8 @@ test('every agent has cmd_estimate next to host_load, pre-approved', async ({ pa
   expect((await say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'helper', task })}`)).ok()).toBe(true);
   const spawned = () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'helper')?.agent;
   await expect.poll(() => spawned()?.id).toBeTruthy();
-  await expect.poll(() => events(ws).find((e) => e.type === 'routed' && e.from === spawned()!.id)?.text, { timeout: 15_000 }).toBeTruthy();
-  const report = events(ws).find((e) => e.type === 'routed' && e.from === spawned()!.id)!.text;
-  expect(report).toContain('mcp__jarvis__cmd_estimate'); // in the allowedTools the worker dumped, next to host_load
-  expect(report).toContain('mcp__jarvis__host_load');
+  await expect.poll(() => events(ws).find((e) => e.type === 'routed' && e.from === spawned()!.id)?.text, { timeout: 15_000 }).toBeTruthy(); // the finish line: the header only, the body behind the unfold
+  const said = events(ws).filter((e) => e.type === 'text' && e.agentId === spawned()!.id).map((e) => e.text as string).join('\n');
+  expect(said).toContain('mcp__jarvis__cmd_estimate'); // in the allowedTools the worker dumped, next to host_load
+  expect(said).toContain('mcp__jarvis__host_load');
 });

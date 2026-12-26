@@ -30,6 +30,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 - Click a circle to open its log: task, messages, tool calls with their wall time, cost per step.
 - A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest. Nothing is deleted.
+- A finished report shows only its header line (agent, verdict, size) with an **unfold full text** link: the click grows the whole report below the line, rendered as markdown with its own scrollbar, and **fold** collapses it back. The same link on a cut outgoing message grows the whole message. No preview text clutters the chat.
 - An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast.
 - Switching workspace opens the Jarvis chat at once with a "loading…" line, until the new log arrives.
 - Give goals in Jarvis's chat. Other agents' inputs are locked; double-click one to write anyway.

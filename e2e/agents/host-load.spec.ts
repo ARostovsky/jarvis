@@ -14,11 +14,11 @@ test('a depth-1 worker has host_load in its jarvis tools and pre-approved in all
   const spawned = () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'helper')?.agent;
   await expect.poll(() => spawned()?.id).toBeTruthy();
   const id = spawned()!.id;
-  await expect.poll(() => events(ws).find((e) => e.type === 'routed' && e.from === id)?.text, { timeout: 15_000 }).toBeTruthy();
-  const report = events(ws).find((e) => e.type === 'routed' && e.from === id)!.text;
-  expect(report).toContain('mcp__jarvis__host_load'); // in the allowedTools the worker dumped
-  expect(report).toContain('"status": "missing"'); // no host-metrics collector exists: the tool still answers
-  expect(report).not.toContain('metric_collector_status'); // the arbiter-only collector tools stay out
+  await expect.poll(() => events(ws).find((e) => e.type === 'routed' && e.from === id)?.text, { timeout: 15_000 }).toBeTruthy(); // the finish line: the header only, the body behind the unfold
+  const said = events(ws).filter((e) => e.type === 'text' && e.agentId === id).map((e) => e.text as string).join('\n');
+  expect(said).toContain('mcp__jarvis__host_load'); // in the allowedTools the worker dumped
+  expect(said).toContain('"status": "missing"'); // no host-metrics collector exists: the tool still answers
+  expect(said).not.toContain('metric_collector_status'); // the arbiter-only collector tools stay out
 });
 
 test('host_load returns the seeded sample and every status path with a null verdict', async ({ page }) => {

@@ -95,6 +95,7 @@ Turns and messages around the gate:
 - A message that arrives during the git work at the end of a turn (changes check, conflict check) runs no gate for the finished turn, and its report is dropped. The next turn reports. A stop there ends the session at once, as during a gate.
 - The gate is dropped, its process group killed and no report sent when the agent is stopped, deleted or archived, gets a new message (the log says `gate cancelled: new turn`) or the session ends. The same happens when the server stops (SIGTERM, SIGINT, SIGHUP or exit); after a restart the agent is treated as a lost turn.
 - The log shows `gate running: <cmd>` while it runs.
+- The marker lines (`gate running`, `gate skipped`, `gate cancelled`) are `text` events with `notice: true`: server words, not the agent's, so the report-text unfold behind a finish line and `read_agent` keep landing on the agent's real report.
 
 Concurrency:
 
