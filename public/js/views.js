@@ -3,8 +3,10 @@ import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, debugLogs, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
 
-// Log filters, per agent. An agent without its own setting inherits from its parent, up to the arbiter. The `user`
-// key renders no row: the user's own messages are never hidden, it only keeps the inherited filter machinery.
+// Log filters, per agent, and the one card toggle. An agent without its own setting inherits from its parent, up
+// to the arbiter. The `user` key renders no row: the user's own messages are never hidden, it only keeps the
+// inherited filter machinery. The `card` key is no log filter: it hides the agent card's three detail rows
+// (the Step system prompt, the Task and the Working folder) and their separator as one block, the card head stays.
 // The menu shows three groups (Agent lines / Chat details / Panels), the rows alphabetical inside each.
 /** @type {[string, string, boolean][]} */
 const VIEW = [
@@ -13,6 +15,7 @@ const VIEW = [
   ['outgoing', 'Messages to agents', true],
   ['tool', 'Tool calls', false],
   ['note', 'Board notes', true],
+  ['card', 'Agent run details', false],
   ['cost', 'Costs', true],
   ['ts', 'Timestamps', false],
   ['pn', 'Pipeline notices', false],
@@ -20,7 +23,7 @@ const VIEW = [
 /** The menu's row groups; the Panels group is built from the live panels and shows on the arbiter only. */
 const GROUPS = [
   ['Agent lines', ['note', 'outgoing', 'pn', 'report', 'tool']],
-  ['Chat details', ['cost', 'ts']],
+  ['Chat details', ['card', 'cost', 'ts']],
 ];
 const VIEW_DEFAULT = 'jarvis.view.default'; // global, all workspaces; below every per-agent setting
 const viewKey = () => `jarvis.view.${WS}`;
@@ -35,7 +38,9 @@ function shown(id, k, all = viewAll()) {
 export function applyView() {
   if (!selected) return;
   const all = viewAll();
-  for (const [k] of VIEW) if (k !== 'user') $('log').classList.toggle(`hide-${k}`, !shown(selected, k, all)); // `user` has no row: the user's own messages are never hidden
+  // the Agent run details toggle carries no `hide-card` line filter: the panel-level class hides the card's detail rows
+  $('panel').classList.toggle('hide-card', !shown(selected, 'card', all));
+  for (const [k] of VIEW) if (k !== 'user' && k !== 'card') $('log').classList.toggle(`hide-${k}`, !shown(selected, k, all)); // `user` has no row: the user's own messages are never hidden
 }
 // This workspace's pipeline count from the workspaces poll: the Pipeline notices row shows only while the workspace has pipelines (the row never toggles what other notice lines say).
 let pipelines = 0;

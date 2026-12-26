@@ -1,5 +1,5 @@
 // Screenshots of every state of the chat area: the log's content kinds (code fences, tables, links,
-// cost and timestamps, streaming, the earlier-lines fold, the report unfold), the task head, the VIEW
+// cost and timestamps, streaming, the earlier-lines fold, the report unfold), the agent card, the VIEW
 // menu, the header's context meter, the composer (guard, draft, autosize) and the ask cards and the error toast.
 // Not part of `npm run e2e`. Usage: SHOTS_DIR=<folder> E2E_PORT=4750 npm run shots:chat
 // Every capture is preceded by DOM assertions of the state it names; the afterAll check fails the run
@@ -35,7 +35,7 @@ const wsOf = async (page: Page, extra: object = {}) => {
   return { name, ws };
 };
 // A second selectable agent written into an archived log, which restore replays: the pattern of the
-// addFakeAgent helper, with the task and cwd the taskhead shot needs.
+// addFakeAgent helper, with the task and cwd the agent-card shot needs.
 const addAgent = async (page: Page, ws: string, agent: { id: string; task?: string; cwd?: string }) => {
   expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const { id, ...rest } = agent;
@@ -209,26 +209,33 @@ test('chat-log-board-intercom.png: a board note and mail from another workspace 
   await shoot(page, 'chat-log-board-intercom');
 });
 
-test('chat-taskhead.png: the open task and cwd details of an agent with both', async ({ page }) => {
+test('chat-agent-card.png: the open Task and Working folder rows of an agent with both, the rest collapsed', async ({ page }) => {
   test.setTimeout(120_000);
   const { name, ws } = await wsOf(page);
-  const task = 'Write the chat area shot spec', cwd = tmp('taskcwd');
+  const task = 'Write the chat area shot spec', cwd = tmp('cardcwd');
   await addAgent(page, ws, { id: 'tasky', task, cwd });
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the card rows are the shot's subject, hidden by the off-by-default Agent run details toggle
   await open(page, name);
   await selectAgent(page, 'tasky');
-  const head = page.locator('#taskhead');
-  await expect(head).toBeVisible();
-  await expect(head.locator('summary')).toHaveText('task + cwd');
-  await head.locator('summary').click(); // the details open: the state the shot pins
-  await expect(head).toHaveAttribute('open');
-  await expect(head.locator('pre')).toContainText(`task: ${task}`);
-  await expect(head.locator('pre')).toContainText(`cwd: ${cwd}`);
-  // The element alone is a few text lines: clip it together with the log start under it.
+  const card = { task: page.locator('#taskrow'), cwd: page.locator('#cwdrow'), sep: page.locator('#cardsep') };
+  await expect(page.locator('#stepprompt')).toBeHidden(); // the seeded agent has no step prompt: no prompt row
+  for (const row of [card.task, card.cwd]) {
+    await expect(row).toBeVisible();
+    await expect(row).not.toHaveAttribute('open', ''); // every card row starts collapsed
+  }
+  await expect(card.sep).toBeVisible(); // the house rule closes the card off the log
+  await card.task.locator('summary').click(); // the Task row opens: the state the shot pins
+  await expect(card.task).toHaveAttribute('open');
+  await expect(card.task.locator('pre')).toHaveText(task); // the task text alone, no cwd line
+  await card.cwd.locator('summary').click(); // the Working folder row opens with the plain path
+  await expect(card.cwd).toHaveAttribute('open');
+  await expect(card.cwd.locator('pre')).toHaveText(cwd);
+  // The card alone is a few text lines: clip it together with the log start under it.
   await page.mouse.move(1, 1); // parked: the summary stays as it was clicked, without its hover
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
-  const bb = (await head.boundingBox())!;
-  await page.screenshot({ path: join(dir!, 'chat-taskhead.png'), clip: { x: Math.max(0, bb.x - 8), y: Math.max(0, bb.y - 8), width: bb.width + 16, height: Math.min(400, bb.height + 240) } });
+  const bb = (await card.cwd.boundingBox())!;
+  await page.screenshot({ path: join(dir!, 'chat-agent-card.png'), clip: { x: Math.max(0, bb.x - 8), y: Math.max(0, bb.y - 56), width: bb.width + 16, height: Math.min(420, bb.height + 300) } });
 });
 
 test('chat-view-menu.png: the arbiter VIEW menu, its grouped rows and the Panels group', async ({ page }) => {
@@ -251,7 +258,7 @@ test('chat-view-menu.png: the arbiter VIEW menu, its grouped rows and the Panels
   // the whole reading order: the groups with their alphabetical rows, the dividers, the panels, the default action
   expect(await menu.evaluate((m) => [...m.children].map((c) => (c.tagName === 'HR' ? '|' : (c.textContent ?? '').trim())))).toEqual([
     'Jarvis (agents inherit this)', 'Agent lines', 'Board notes', 'Messages to agents', 'Pipeline notices', 'Reports from agents', 'Tool calls', '|',
-    'Chat details', 'Costs', 'Timestamps', '|', 'Panels', 'Jobs', 'Metrics', 'chatview', 'USE AS DEFAULT FOR ALL WORKSPACES',
+    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|', 'Panels', 'Jobs', 'Metrics', 'chatview', 'USE AS DEFAULT FOR ALL WORKSPACES',
   ]); // no Inputs row: the user's own messages are never hidden
   await expect(menu.locator('label').filter({ hasText: 'Pipeline notices' }).locator('input')).not.toBeChecked(); // off by default
   await shoot(page, 'chat-view-menu', menu);
@@ -273,9 +280,9 @@ test('chat-view-menu-agent.png: the VIEW menu of a sub-agent marks every setting
   await expect(menu.getByText('subview', { exact: true })).toBeVisible(); // the head names the agent
   expect(await menu.evaluate((m) => [...m.children].map((c) => (c.tagName === 'HR' ? '|' : (c.textContent ?? '').replace('inherited', '').trim())))).toEqual([
     'subview', 'Agent lines', 'Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', '|',
-    'Chat details', 'Costs', 'Timestamps', '|',
+    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|',
   ]); // the same groups, no Pipeline notices row: the workspace has no pipeline
-  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(6); // every row: the agent has no setting of its own
+  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(7); // every row: the agent has no setting of its own
   await expect(menu.getByText('Panels', { exact: true })).toHaveCount(0); // panels are the arbiter's
   await expect(menu.getByRole('button', { name: 'USE AS DEFAULT FOR ALL WORKSPACES' })).toHaveCount(0);
   await shoot(page, 'chat-view-menu-agent', menu);
@@ -460,7 +467,7 @@ test('chat-toast.png: a refused send shows the error toast with its close cross'
 const SHOTS = [
   'chat-log-code-fence', 'chat-log-table', 'chat-log-earlier-lines', 'chat-log-cost-timestamps', 'chat-log-streaming', 'chat-log-links', 'chat-log-board-intercom',
   'chat-report-unfold',
-  'chat-taskhead', 'chat-view-menu', 'chat-view-menu-agent', 'chat-pmeta-full',
+  'chat-agent-card', 'chat-view-menu', 'chat-view-menu-agent', 'chat-pmeta-full',
   'chat-composer-locked', 'chat-composer-unlocked', 'chat-composer-draft', 'chat-composer-autosize',
   'chat-ask-permission', 'chat-ask-question', 'chat-ask-stacked', 'chat-toast',
 ];

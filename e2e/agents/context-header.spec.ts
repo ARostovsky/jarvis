@@ -1,4 +1,6 @@
-import { test, expect, createWs, open, uniq, say, post, events, writeConnections, type Page } from '../helpers.ts';
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect, createWs, open, uniq, say, post, events, writeConnections, DATA, tmp, type Page } from '../helpers.ts';
 
 // The header's context figure (ctx current/cap/window (pct%)): the window is the model entry's contextWindow
 // (the login record here), not what the session reported (wrong for some gateways), the cap is the reset's
@@ -322,4 +324,120 @@ test('the node menu Delete agent asks twice: armed in place, the second click de
   await page.waitForTimeout(400);
   await item.click();
   await expect.poll(() => events(ws).some((e) => e.type === 'removed')).toBe(true);
+});
+
+// The agent card above the log (R-agentcard): three uniform collapsible rows of one control (the 12px
+// summary plus the mono pre), all collapsed by default, expand and collapse by the label click, no fold
+// tail on the open block, the prompt row fed by /api/agent-prompt, the absence rules, the arbiter's two
+// rows. A seeded agent through the archive log (the addFakeAgent pattern) covers the rows a live spawn
+// cannot miss: no task, no cwd.
+const seed = async (page: Page, ws: string, agent: { id: string; task?: string; cwd?: string; stepPrompt?: string }) => {
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
+  const { id, ...rest } = agent;
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), JSON.stringify({ type: 'spawned', at: Date.now(), agent: { id, name: id, task: '', cwd: '', status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter', ...rest } }) + '\n');
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
+};
+const row = (page: Page, id: string) => page.locator(`#${id}`);
+const composedOf = async (page: Page, ws: string, id: string) => (await (await page.request.get(`/api/agent-prompt?ws=${ws}&id=${encodeURIComponent(id)}`)).json()) as { text: string };
+
+test('the agent card: three uniform rows collapsed by default, expand by label click, no fold tail', async ({ page }) => {
+  const name = uniq('card3');
+  const ws = await createWs(page, name);
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the Agent run details toggle is off by default; this spec pins the rows it hides
+  await open(page, name);
+  await say(page, ws, 'tool mcp__jarvis__spawn_agent ' + JSON.stringify({ name: 'cardhelp', role: 'coder', task: 'say hi' }));
+  const node = page.locator('#nodes .node', { hasText: 'cardhelp' });
+  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  const spawned = events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'cardhelp')!.agent;
+  await node.press('Enter');
+  const rows = [['stepprompt', 'Step system prompt'], ['taskrow', 'Task'], ['cwdrow', 'Working folder']] as const;
+  for (const [id, label] of rows) {
+    await expect(row(page, id)).toBeVisible();
+    await expect(row(page, id).locator('summary')).toHaveText(label); // plain-language labels, one look
+    await expect(row(page, id)).not.toHaveAttribute('open', ''); // collapsed by default, every row
+    await expect(row(page, id).locator('pre')).toBeHidden();
+  }
+  await expect(page.locator('#cardsep')).toBeVisible(); // the house rule closes the card off the chat log
+  for (const [id] of rows) {
+    const r = row(page, id);
+    await r.locator('summary').click(); // expand by the label click, the house details pattern
+    await expect(r).toHaveAttribute('open', '');
+    await expect(r.locator('pre')).toBeVisible();
+    expect(await r.evaluate((e) => e.children.length), 'no fold tail: the open block holds its summary and pre only').toBe(2);
+    await r.locator('summary').press('Enter'); // the keyboard collapses it again
+    await expect(r).not.toHaveAttribute('open', '');
+  }
+  // The prompt row opens the FULL composed prompt exactly as the session start sent it: byte-equal to the
+  // route, the agent's stored step prompt its tail.
+  const sp = row(page, 'stepprompt');
+  await sp.locator('summary').click();
+  await expect(sp.locator('pre')).toHaveText((await composedOf(page, ws, spawned.id)).text);
+  expect(((await sp.locator('pre').textContent()) ?? '').endsWith(`\n\n${spawned.stepPrompt}`)).toBe(true);
+  await expect(row(page, 'taskrow').locator('pre')).toHaveText('say hi');
+  await expect(row(page, 'cwdrow').locator('pre')).toHaveText(spawned.cwd); // the plain path, a first-class row
+});
+
+test('the prompt row fetches once per agent and reads the cache on every later expand', async ({ page }) => {
+  const name = uniq('cardcache');
+  const ws = await createWs(page, name);
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the rows hidden by the off-by-default Agent run details toggle
+  await open(page, name);
+  await say(page, ws, 'tool mcp__jarvis__spawn_agent ' + JSON.stringify({ name: 'cachehelp', role: 'coder', task: 'say hi' }));
+  const node = page.locator('#nodes .node', { hasText: 'cachehelp' });
+  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await node.press('Enter');
+  const sp = row(page, 'stepprompt');
+  let asks = 0;
+  page.on('request', (r) => { if (r.url().includes('/api/agent-prompt')) asks++; });
+  const want = (await composedOf(page, ws, events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'cachehelp')!.agent.id)).text;
+  await sp.locator('summary').click(); // the first expand fetches
+  await expect(sp.locator('pre')).toHaveText(want);
+  await sp.locator('summary').click(); // collapse
+  await sp.locator('summary').click(); // a re-expand reads the cache, no refetch
+  await expect(sp.locator('pre')).toHaveText(want);
+  await page.locator('#core').click({ force: true }); // away and back: the entry keeps the cached text
+  await node.press('Enter');
+  await expect(sp.locator('pre')).toBeHidden(); // the switch reseals the row: collapsed by default again
+  await sp.locator('summary').click();
+  await expect(sp.locator('pre')).toHaveText(want);
+  expect(asks, 'exactly one /api/agent-prompt request for the agent').toBe(1);
+});
+
+test('the card absence rules; the arbiter two-row card', async ({ page }) => {
+  const name = uniq('cardabs');
+  const ws = await createWs(page, name);
+  // Both seeds before open (the addFakeAgent pattern): a restore while the page is open replays through
+  // no stream the client holds, so the nodes of agents seeded after open never appear.
+  await seed(page, ws, { id: 'noctx' }); // no step prompt, no task, no cwd
+  await seed(page, ws, { id: 'sponly', stepPrompt: 'You are the step: write it once.' }); // a step prompt alone, no task, no cwd
+  await seed(page, ws, { id: 'cwdfull', cwd: tmp('cardcwd') }); // a cwd alone
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the rows hidden by the off-by-default Agent run details toggle
+  await open(page, name);
+  await page.locator('#nodes .node', { hasText: 'noctx' }).press('Enter');
+  await expect(row(page, 'stepprompt')).toBeHidden(); // no step prompt: no prompt row
+  await expect(row(page, 'taskrow')).toBeHidden(); // no task: no Task row
+  await expect(row(page, 'cwdrow')).toBeHidden(); // no cwd: no Working folder row
+  await expect(page.locator('#cardsep')).toBeHidden(); // the empty card keeps its rule out of the log
+  await page.locator('#nodes .node', { hasText: 'sponly' }).press('Enter');
+  await expect(row(page, 'stepprompt')).toBeVisible(); // the prompt row alone carries the card
+  await expect(row(page, 'stepprompt').locator('summary')).toHaveText('Step system prompt');
+  await expect(row(page, 'taskrow')).toBeHidden();
+  await expect(row(page, 'cwdrow')).toBeHidden();
+  await expect(page.locator('#cardsep')).toBeVisible(); // the step-prompt-only cell of the separator rule, the exact bug of the fix round
+  await page.locator('#nodes .node', { hasText: 'cwdfull' }).press('Enter');
+  await expect(row(page, 'cwdrow')).toBeVisible();
+  await expect(row(page, 'cwdrow').locator('summary')).toHaveText('Working folder');
+  await expect(row(page, 'stepprompt')).toBeHidden();
+  await expect(row(page, 'taskrow')).toBeHidden();
+  await expect(page.locator('#cardsep')).toBeVisible(); // one row shows: the separator is back
+  // The arbiter: the same card, two rows only. "System prompt" (no Step: the arbiter is not a step), the
+  // full jarvis prompt inside; no Task row, its stored task is empty.
+  await page.locator('#core').click({ force: true });
+  await expect(row(page, 'stepprompt')).toBeVisible();
+  await expect(row(page, 'stepprompt').locator('summary')).toHaveText('System prompt');
+  await expect(row(page, 'taskrow')).toBeHidden();
+  await expect(row(page, 'cwdrow').locator('summary')).toHaveText('Working folder');
+  await expect(row(page, 'cwdrow').locator('pre')).toHaveText(await page.evaluate(() => (window as any).agents.get('arbiter').agent.cwd as string));
+  await row(page, 'stepprompt').locator('summary').click();
+  await expect(row(page, 'stepprompt').locator('pre')).toContainText('You are Jarvis');
 });

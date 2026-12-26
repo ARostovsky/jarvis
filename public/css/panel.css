@@ -143,18 +143,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* the agent card above the log: three uniform rows of one control (the 12px summary plus the mono pre),
+   tight vertical rhythm, no air between rows; an expanded row ends at its content border, no fold tail */
 #stepprompt,
-#taskhead {
+#taskrow,
+#cwdrow {
   font-size: 12px;
   color: var(--label);
-  padding: 4px 12px;
+  padding: 2px 12px;
 }
 #stepprompt pre,
-#taskhead pre {
+#taskrow pre,
+#cwdrow pre {
   white-space: pre-wrap;
   margin: 4px 0 0;
   max-height: 160px;
-  overflow: auto;
+  overflow: auto; /* a long task or prompt fills the mono pre with its inner scrollbar */
+}
+/* the rule that closes the card block off the chat log: the menu's hr.sep look (menu.css) */
+#panel hr.sep {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+#panel hr.sep#cardsep {
+  margin: 0 0 4px; /* the card separator rides flush on the card block above it; only its bottom keeps the standard air */
+}
+/* the View toggle "Agent run details" (views.js), off by default: the three detail rows and their separator hide as one block, the card head stays */
+#panel.hide-card :is(#stepprompt, #taskrow, #cwdrow, #cardsep) {
+  display: none;
 }
 #pmeta {
   flex: 1 1 0; /* basis 0: an auto basis as wide as its content would push the item to a second line */

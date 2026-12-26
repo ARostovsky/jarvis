@@ -417,27 +417,31 @@ test('labels-graph-8: the node labels, sub-labels and the core label', async ({ 
 });
 
 // The agent log head: the arbiter's own panel, the 20px title, the context figure of the meta line on
-// the 12px --label tier and the cwd head below it on the same tier.
-test('labels-log-9: the agent log title, meta line and the cwd head', async ({ page }) => {
+// the 12px --label tier and the two card rows below it on the same tier.
+test('labels-log-9: the agent log title, meta line and the card rows', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [WS]); // the card rows are the shot's subject, hidden by the off-by-default Agent run details toggle
   await open(page, WS_NAME);
   await page.locator('#core').click({ force: true }); // the node pulses, so it is never stable
   await expect(page.locator('#panel.open')).toHaveCount(1);
-  await expect(page.locator('#taskhead')).toBeVisible();
-  await expect(page.locator('#taskhead summary')).toHaveText('cwd');
+  await expect(page.locator('#stepprompt summary')).toHaveText('System prompt'); // the arbiter's two-row card
+  await expect(page.locator('#taskrow')).toBeHidden(); // its stored task is empty: no Task row
+  await expect(page.locator('#cwdrow')).toBeVisible();
+  await expect(page.locator('#cwdrow summary')).toHaveText('Working folder');
   await audit(page, 'labels-log-9', page.locator('#panel'), [
     { sel: 'header h2', size: '20px', ls: 0.1 },
     { sel: '#pmeta', tier: 'field-label', size: '12px', weight: '400', color: '--label', ls: 0.1 },
-    { sel: '#taskhead', tier: 'field-label', size: '12px', weight: '400', color: '--label', pad: '4px 12px' },
+    { sel: '#stepprompt', tier: 'field-label', size: '12px', weight: '400', color: '--label', pad: '2px 12px' },
+    { sel: '#cwdrow', tier: 'field-label', size: '12px', weight: '400', color: '--label', pad: '2px 12px' },
   ]);
-  // the panel carries its own squeezed copy of the panels stack between the head and the task head;
+  // the panel carries its own squeezed copy of the panels stack between the head and the card;
   // at the panel's narrow width its chips ellipsize (the documented tight-head rule), which reads as
   // clipped glyphs in a close crop. The stack is shot whole at its own width in labels-panels-head-2,
-  // so the log-head crop hides the copy and keeps the head and the task head tight.
+  // so the log-head crop hides the copy and keeps the head and the card tight.
   await page.evaluate(() => { const p = document.querySelector('#panel #panels'); if (p) (p as HTMLElement).style.display = 'none'; });
   await page.waitForTimeout(120);
-  const [h, t] = [await page.locator('#panel header').boundingBox(), await page.locator('#taskhead').boundingBox()];
+  const [h, t] = [await page.locator('#panel header').boundingBox(), await page.locator('#cardsep').boundingBox()];
   const clip = { x: h!.x, y: h!.y, width: Math.max(h!.width, t!.width), height: t!.y + t!.height - h!.y };
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   await page.waitForTimeout(300);
@@ -545,7 +549,7 @@ const FAMILY: [string, RegExp][] = [
   ['columns.css', /^\.chc?\b/],
   ['status.css', /#via\b|#conn\b|#hint\b|\.hpop\b/],
   ['tabs.css', /#tabs\b|\.tcost\b|\.mail\b|\.tn\b/],
-  ['panel.css', /#panel (header )?h2|#pmeta\b|#taskhead\b|#stepprompt\b|#log th\b|#log \.codeblock button|#log:not\(\.hide-ts\) \[data-ts\]::before/],
+  ['panel.css', /#panel (header )?h2|#pmeta\b|#taskrow\b|#cwdrow\b|#stepprompt\b|#panel hr\.sep\b|#log th\b|#log \.codeblock button|#log:not\(\.hide-ts\) \[data-ts\]::before/],
   ['graph.css', /\.node\b[^{]*?(text|\.sub|\.act)\b|#core text\b|\.badge(\.\w+)? text\b/],
   ['metrics.css', /\.ms-tag\b|\.ms \.grp\b|\.ms \.lb\b/],
   ['pins.css', /#pinDlg (label|\.hint)\b/],

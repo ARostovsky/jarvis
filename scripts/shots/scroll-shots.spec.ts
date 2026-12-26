@@ -302,7 +302,7 @@ test('every static scroll container carries its documented tier', async ({ page 
   if (md.y !== 'scroll' || md.w !== 'auto') off('static tiers', 'the viewer pane column scrolls with its own visible bar', '#mdPanes', `overflow-y ${md.y}, scrollbar-width ${md.w}`);
   const toast = await T('#toast span');
   if (toast.x !== 'auto' || toast.y !== 'auto' || toast.w !== 'thin') off('static tiers', 'a toast scrolls its own text with the global tier', '#toast span', `${toast.x}/${toast.y}/${toast.w}`);
-  for (const sel of ['#choiceText', '#stepprompt pre', '#taskhead pre']) {
+  for (const sel of ['#choiceText', '#stepprompt pre', '#taskrow pre', '#cwdrow pre']) {
     const t = await T(sel);
     if (t.x !== 'auto' || t.y !== 'auto' || t.w !== 'thin') off('static tiers', 'the pre views scroll with the global tier', sel, `${t.x}/${t.y}/${t.w}`);
   }
