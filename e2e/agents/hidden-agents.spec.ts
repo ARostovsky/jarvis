@@ -114,7 +114,7 @@ test('an agent hidden by hand stays hidden after switching workspace and back', 
 
   await tab(page, b).click();
   await tab(page, a).click();
-  await expect(page.locator('#log .report')).toContainText('helper done'); // replay reached the report, after the busy stretch
+  await expect(page.locator('#log .report')).toContainText(`⇐ ${helper}: [agent ${helper} finished`); // replay reached the report line, after the busy stretch (the body waits behind the unfold)
   await expect(node).toHaveClass(/folded/); // replayed busy history must not unhide it
   expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.hidden.${id}`)).toHaveProperty(helper);
 

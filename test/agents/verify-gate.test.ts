@@ -37,7 +37,7 @@ test('a passing gate leaves the green one-line report plus its gate note', async
 
 test('a failing gate downgrades the verdict to partial and shows the output tail', async () => {
   const t = await finished('fail');
-  assert.match(t, /^\[agent \S+ finished, VERDICT: verified, report 22 chars\]\nVERDICT: verified\ndone\n/); // a gate downgrade is not green: the preview arrives too
+  assert.match(t, /^\[agent \S+ finished, VERDICT: verified, report 22 chars\]\n\[server gate FAILED/); // a gate downgrade is not green: the note rides the event, no preview of the body
   assert.match(t, /gate FAILED: exit 2/);
   assert.match(t, /downgraded from verified to partial because the gate failed/);
   assert.match(t, /one\nboom$/);

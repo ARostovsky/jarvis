@@ -58,7 +58,8 @@ async function setup(page: Page, gated?: { bin: string }) {
     return id;
   };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  return { api, ws, log, serverLog: () => readFileSync(serverLog, 'utf8'), commit, spawnAgent, stop, settle: () => sleep((SLOW_S * 3 + 1) * 1000) };
+  const get = (path: string) => page.request.get(`${url}${path}`);
+  return { api, get, ws, log, serverLog: () => readFileSync(serverLog, 'utf8'), commit, spawnAgent, stop, settle: () => sleep((SLOW_S * 3 + 1) * 1000) };
 }
 
 test('an agent stopped or deleted during the async turn end keeps that state and sends no finished report', async ({ page }) => {
@@ -128,9 +129,11 @@ test('a stop in the turn-end git work, then a message within 5 s, leaves the nex
     const log = t.log();
     expect(log.filter((e) => e.type === 'status' && e.agentId === id).map((e) => e.status).at(-1)).toBe('idle');
     expect(log.filter((e) => e.type === 'result' && e.agentId === id).length).toBe(2);
-    expect(log.some((e) => e.type === 'routed' && e.from === id && e.to === 'arbiter' && String(e.text).includes('second'))).toBe(true);
-    // the stopped turn's own report must not run after the restart
-    expect(log.filter((e) => e.type === 'routed' && e.from === id && String(e.text).includes('first')).length).toBe(0);
+    // the finish events carry the header only, so the body reads through the unfold route (the sender's latest text)
+    const fins = log.filter((e) => e.type === 'routed' && e.from === id && e.to === 'arbiter' && e.finish === true);
+    expect(fins).toHaveLength(1); // the stopped turn's own report must not run after the restart
+    expect(String(fins[0].text)).toContain('report 6 chars'); // the one finish names the second turn's reply (say second)
+    expect((await (await t.get(`/api/report-text?ws=${t.ws}&from=${id}&pos=0`)).json()).text).toBe('second');
   } finally {
     await t.stop();
   }
@@ -162,7 +165,8 @@ test('a slow old turn-end finishing under a newer session does not clear its mar
     for (let n = 2; n <= 20; n++) go(n); // release everything that follows
     await expect.poll(results, { timeout: 20_000 }).toBe(3);
     await expect.poll(() => t.log().filter((e) => e.type === 'status' && e.agentId === id).map((e) => e.status).at(-1), { timeout: 20_000 }).toBe('idle');
-    expect(t.log().some((e) => e.type === 'routed' && e.from === id && e.to === 'arbiter' && String(e.text).includes('third'))).toBe(true);
+    expect(t.log().filter((e) => e.type === 'routed' && e.from === id && e.to === 'arbiter' && e.finish === true)).toHaveLength(1); // the two stopped turns never reported
+    expect((await (await t.get(`/api/report-text?ws=${t.ws}&from=${id}&pos=0`)).json()).text).toBe('third'); // the third turn's report reached the arbiter
   } finally {
     await t.stop();
   }

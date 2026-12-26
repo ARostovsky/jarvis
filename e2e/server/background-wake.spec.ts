@@ -39,6 +39,8 @@ test('a parked agent survives the task_notification wake: the follow-up turn, it
   expect(outDone!.ms).toBeLessThan(2000);
 
   // The wake turn's report reaches the arbiter (the helpers fail the test on any page or console error,
-  // so the dropped task_notification frame caused no crash and no unhandled frame error).
-  await expect.poll(() => events(ws).filter((e) => e.type === 'routed' && e.from === id).some((e) => e.text.includes('background output read')), { timeout: 15_000 }).toBe(true);
+  // so the dropped task_notification frame caused no crash and no unhandled frame error). The finish
+  // event carries the header only; the report body reads through the unfold route.
+  await expect.poll(() => events(ws).filter((e) => e.type === 'routed' && e.from === id).some((e) => e.finish === true), { timeout: 15_000 }).toBe(true);
+  expect((await (await page.request.get(`/api/report-text?ws=${ws}&from=${id}&pos=0`)).json()).text).toContain('background output read');
 });
