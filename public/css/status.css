@@ -220,3 +220,7 @@
 #via:hover {
   color: var(--cyan);
 }
+/* the ceiling override of the open workspace, while it is in force (the only mark a set override adds) */
+#via .via-over {
+  color: var(--amber);
+}

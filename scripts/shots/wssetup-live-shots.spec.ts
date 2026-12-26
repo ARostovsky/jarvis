@@ -86,6 +86,29 @@ test('the Panel metrics tab of Workspace setup', async ({ page }) => {
   await bk.shoot(page, 'wssetup-metrics', setup);
 });
 
+// ---- the Members tab: the "Cost ceiling" head with the squad's own number and, under it, the
+// "Override, USD" row above the member rows. Read-only like every test here: the override input is
+// never typed into, saved or cleared ----
+test('the Members tab of Workspace setup', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = await wssOf(page);
+  const ws = wss.find((x) => x.squadId) ?? wss[0]; // a workspace with a squad: the ceiling head names its number
+  test.skip(!ws, 'no workspace: the real data holds no Members tab state');
+  const w = await openLive(page, ws.id);
+  await page.evaluate((x) => (window as any).openWsSetup(x, 'members'), w);
+  const setup = page.locator('#wsSetup');
+  await expect(setup.locator('.dtab').filter({ hasText: 'Members' })).toHaveAttribute('aria-selected', 'true');
+  const host = setup.locator('.ws-host:not(.off)');
+  await expect(host.locator('.ms-head').first()).toContainText('Cost ceiling'); // the head above the member rows
+  await expect(host.locator('.ms-head').first().locator('.ms-count')).toHaveText(/squad says (\$[\d.]+|off)/);
+  const over = host.locator('.ms-row', { hasText: 'Override, USD' });
+  await expect(over).toBeVisible();
+  await expect(over.locator('input')).toBeVisible(); // the override input is read, never edited
+  await expect(over.locator('.ms-sub')).toHaveText('Replaces the squad\'s ceiling until removed. Empty removes the override.');
+  await bk.shoot(page, 'wssetup-members', setup);
+});
+
 // ---- the Cost ceiling tab: captured only when the markup has it. The current wssetup TABS list holds
 // Runners, Metric collectors and Panel metrics only - the ceiling field lives in the squad edit dialog -
 // so on this instance the test skips itself ----

@@ -44,7 +44,8 @@ export type Agent = {
 
 // One tab in the UI: its own arbiter, agents, board and event log.
 // memberOverrides: the per-workspace word over the disabled flag of one squad member (a role or logist), 'on' or 'off' by member id; an absent id follows the squad's flag.
-export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; runnerSources?: string[]; metricCollectors?: string[]; connectionId?: string; squadId?: string; memberOverrides?: Record<string, 'on' | 'off'> }; // runnerSources / metricCollectors: the ones enabled here, unset = all approved; squadId: unset = the default squad
+// ceilingOverrideUsd: the per-workspace word over the squad's cost ceiling, set until removed; while set it is the ceiling the warning and the refusal enforce.
+export type WorkspaceMeta = { id: string; name: string; project?: string; notes?: string; runnerSources?: string[]; metricCollectors?: string[]; connectionId?: string; squadId?: string; memberOverrides?: Record<string, 'on' | 'off'>; ceilingOverrideUsd?: number }; // runnerSources / metricCollectors: the ones enabled here, unset = all approved; squadId: unset = the default squad
 // The user's reply to AskUserQuestion, merged into its input.
 export type AskReply = { answers?: Record<string, string>; annotations?: Record<string, { preview?: string; notes?: string }> };
 
