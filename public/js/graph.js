@@ -61,7 +61,7 @@ export function layout() {
     const fGry = subs.filter(grayOf); // the whole pool, hand-hidden moons included
     const pool = fold ? [] : newestFirst(fGry.filter((c) => !hand[c.agent.id])); // what the handles can expand, newest first
     const vis = fold ? [] : pool.slice(0, GRAY_CAP * grayN(a.agent.id)); // the newest GRAY_CAP per revealed page while the pool is open
-    return { subs, fold, rec, gry: fGry, pool, vis, rest: pool.length - vis.length };
+    return { subs, fold, rec, pool, vis, rest: pool.length - vis.length };
   };
   // The gray block of a fan: its revealed moons packed GAP apart plus, while the arc-end remainder of
   // an open pool with more to reveal sits in its last slot, that badge's slice.
@@ -190,7 +190,7 @@ export function layout() {
       if (!c.pinned) {
         if (!vis) c.p = { ...a.p };
         else if (grayOf(c)) c.p = at(lead - gb / 2 + ((row.indexOf(c) + 0.5) * spread) / row.length, r); // the packed gray arc around the lead
-        else if (f.gry.length) c.p = at(lead - gb / 2 - (row.indexOf(c) + 0.5) * GAP / (rTop + RING_GAP), r); // the fresh block packed before the gray one, so the two rows' links never cross
+        else if (f.vis.length) c.p = at(lead - gb / 2 - (row.indexOf(c) + 0.5) * GAP / (rTop + RING_GAP), r); // the fresh block packed before the gray one, so the two rows' links never cross; a fully hidden pool (closed or hand-hidden, vis empty) reserves nothing, so the fresh row spreads as with no grays at all
         else c.p = at(t0 + ((row.indexOf(c) + 0.5) * span) / row.length, r); // no pool: the fresh row keeps the sector's spread
       }
       place(c);

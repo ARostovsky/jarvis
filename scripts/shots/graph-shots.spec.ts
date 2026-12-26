@@ -613,6 +613,61 @@ test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden i
   await shot(page, 'graph-lead-mixed', page.locator('#view'));
 });
 
+// graph-gray-hidden-layout: the live complaint - a lead whose gray pool is closed (every second-orbit
+// moon hidden behind the parked rim badge) must lay out its working moons exactly as a lead with no
+// gray agents at all: the hidden pool reserves no sector width and shifts nothing. Two workspaces,
+// one lead with the pool closed and one with no grays, the same visible structure; every translate
+// and the viewBox must be equal.
+test('graph-gray-hidden-layout.png: a closed gray pool shifts nothing, the working moons sit where they would with no grays at all', async ({ page }) => {
+  test.setTimeout(180_000);
+  // the world points of the visible nodes by name, plus the viewBox: the authored layout, not pixels
+  const coords = () => page.evaluate(() => {
+    const map: Record<string, string> = {};
+    for (const n of document.querySelectorAll('#nodes .node:not(.folded)')) map[(n.children[2] as SVGTextElement).textContent!] = (n as HTMLElement).style.transform;
+    return { map, view: document.getElementById('view')!.getAttribute('viewBox') };
+  });
+  const spawnKid = (n: string, task: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task })}`;
+  const runs = `${spawnKid('run1', 'sleep 60000')}\n${spawnKid('run2', 'sleep 60000')}`;
+  // the lead of the complaint: two working moons out, four long-stopped ones, the pool closed
+  const grayName = uniq('shotgrayhid');
+  const grayWs = await createWs(page, grayName);
+  made.push(grayWs);
+  await open(page, grayName);
+  await say(page, grayWs, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${spawnKid('old1', 'say old1 done')}\n${spawnKid('old2', 'say old2 done')}\n${spawnKid('old3', 'say old3 done')}\n${spawnKid('old4', 'say old4 done')}\n${runs}\nsleep 60000\nsay fixer done`, lead: true })}`);
+  await expect.poll(spawnedId(grayWs, 'old4')).toBeTruthy();
+  for (const n of ['old1', 'old2', 'old3', 'old4']) {
+    await expect.poll(spawnedId(grayWs, n)).toBeTruthy();
+    await idleAgent(grayWs, spawnedId(grayWs, n)()!);
+  }
+  for (const n of ['old1', 'old2', 'old3', 'old4']) await stopOld(page, spawnedId(grayWs, n)()!);
+  for (const n of ['run1', 'run2']) await expect.poll(spawnedId(grayWs, n)).toBeTruthy();
+  const lead = node(page, 'fixer');
+  await expect(lead).toHaveClass(/running/);
+  await lead.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the rim minus closes the pool: every gray moon hidden
+  for (const n of ['old1', 'old2', 'old3', 'old4']) await expect(node(page, n)).toHaveClass(/folded/);
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+4'); // parked with the whole count
+  for (const n of ['run1', 'run2']) await expect(node(page, n)).not.toHaveClass(/folded/); // the working moons stay out
+  await mapOnly(page);
+  await settled(page);
+  const hidden = await coords();
+  await shot(page, 'graph-gray-hidden-layout', page.locator('#view'));
+  // the twin with no grays at all: the same lead, the same working moons, nothing stopped
+  const plainName = uniq('shotgraynon');
+  const plainWs = await createWs(page, plainName);
+  made.push(plainWs);
+  await open(page, plainName);
+  await say(page, plainWs, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${runs}\nsleep 60000\nsay fixer done`, lead: true })}`);
+  for (const n of ['run1', 'run2']) await expect.poll(spawnedId(plainWs, n)).toBeTruthy();
+  await expect(node(page, 'fixer')).toHaveClass(/running/);
+  for (const n of ['run1', 'run2']) await expect(node(page, n)).not.toHaveClass(/folded/);
+  await mapOnly(page);
+  await settled(page);
+  const plain = await coords();
+  expect(Object.keys(plain.map).sort()).toEqual(Object.keys(hidden.map).sort()); // the same visible structure: the lead and its two working moons
+  expect(plain.map).toEqual(hidden.map); // the closed pool reserved nothing: every translate equal
+  expect(plain.view).toBe(hidden.view); // and the fitted view is the same view
+});
+
 // The core menu with both fold entries: one agent hidden by hand (Show all agents) and one idle
 // agent still shown (Hide idle agents).
 test('graph-core-menu.png: the Jarvis core menu with Hide idle agents and Show all agents', async ({ page }) => {
@@ -770,7 +825,7 @@ const SHOTS = [
   'graph-empty-screen', 'graph-empty-screen-archive',
   'graph-tab-badges-warn', 'graph-tab-badges-full', 'graph-tab-long-name', 'graph-tab-drag', 'graph-conn-lost',
   'graph-node-waiting', 'graph-node-error', 'graph-node-streaming', 'graph-node-stopped',
-  'graph-fold-hidden', 'graph-gray-arc', 'graph-gray-core-closed', 'graph-gray-core-arc', 'graph-hide-idle-after', 'graph-lead-mixed', 'graph-core-menu', 'graph-menu-clamped', 'graph-node-long-name',
+  'graph-fold-hidden', 'graph-gray-arc', 'graph-gray-core-closed', 'graph-gray-core-arc', 'graph-hide-idle-after', 'graph-lead-mixed', 'graph-gray-hidden-layout', 'graph-core-menu', 'graph-menu-clamped', 'graph-node-long-name',
   'graph-pins-empty-arc', 'graph-pins-limit', 'graph-pin-long-label',
   'graph-pin-dialog-edit', 'graph-pin-dialog-error', 'graph-pin-menu',
 ];
