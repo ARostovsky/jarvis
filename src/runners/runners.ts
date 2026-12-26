@@ -28,8 +28,9 @@ export type RunnerSourceStatus = { source: string; at: number; ok: boolean; erro
 // workspace enables it (`ws` is its runnerSources list; empty or undefined = all approved). The approval check is
 // separate: useRunner() refuses a not approved or changed source the same way as before.
 export const activeIn = (name: string, ws?: string[]): boolean => globalEnabledOf(name) && (!ws || ws.includes(name));
-// The effective poll period of a row: the row's own override, then the runner source override, then the manifest.
-export const effectivePollS = (r: { source: string; pollSOverride?: number }, m: { pollS: number }): number => r.pollSOverride ?? pollSOverrideOf(r.source) ?? m.pollS;
+// The effective poll period of a row: the row's own override, then the runner source override, then the manifest
+// (a batch runner source paces its sweep with its batchPollS, not its pollS).
+export const effectivePollS = (r: { source: string; pollSOverride?: number }, m: { pollS: number; batch?: boolean; batchPollS?: number }): number => r.pollSOverride ?? pollSOverrideOf(r.source) ?? (m.batch ? m.batchPollS ?? m.pollS : m.pollS);
 
 // Delay after `failures` failed polls in a row: 1x, 2x, 4x of pollS, at most limits.backoffMaxS (or pollS when that is longer).
 export const backoffMs = (pollS: number, failures: number) => Math.min(pollS * 1000 * [1, 2, 4][Math.min(failures, 2)], Math.max(getRunnersConfig().limits.backoffMaxS * 1000, pollS * 1000));
@@ -334,8 +335,9 @@ export function createJobs(o: JobsOpts) {
         publish();
         return;
       }
-      for (const r of targets) runs.runTick(rctx(r), redactArgv(buildArgv(loaded.folder, m, [r.id]), m.env.pass).join(' ')); // the log line "tick N: <argv>"
-      const fast = await runRunner(loaded.folder, m, [...new Set(targets.map((r) => r.id))], 'fast', via(p), onRowOf(p, m, changes, targets));
+      const freshIds = [...new Set(targets.map((r) => r.id))];
+      for (const r of targets) runs.runTick(rctx(r), redactArgv(buildArgv(loaded.folder, m, m.batch ? freshIds : [r.id]), m.env.pass).join(' ')); // the log line "tick N: <argv>"
+      const fast = await runRunner(loaded.folder, m, freshIds, 'fast', via(p), onRowOf(p, m, changes, targets));
       const first = [...fast.failed.values()][0];
       s.last = { source: p, at: now(), ok: fast.ok, error: first?.error, errorKind: first?.errorKind };
     } catch (e) {
@@ -374,7 +376,7 @@ export function createJobs(o: JobsOpts) {
       const ids = [...new Set(targets.map((r) => r.id))], all = pollIds(p); // slow fields run once per source, so they get every polled id, not only the check rows due now
       if (!ids.length) { s.nextFast = wake(t0); return; }
       const daemon = m.mode === 'daemon';
-      if (!daemon) for (const r of targets) runs.runTick(rctx(r), redactArgv(buildArgv(loaded.folder, m, [r.id]), m.env.pass).join(' ')); // the log line "tick N: <argv>"
+      if (!daemon) for (const r of targets) runs.runTick(rctx(r), redactArgv(buildArgv(loaded.folder, m, m.batch ? ids : [r.id]), m.env.pass).join(' ')); // the log line "tick N: <argv>" (a batch sweep logs the argv of the whole sweep)
       const fast = daemon ? daemonRound(p, loaded, targets) : await runRunner(loaded.folder, m, ids, 'fast', via(p), onRowOf(p, m, changes, targets));
       const t = now();
       s.roundMs = t - t0;

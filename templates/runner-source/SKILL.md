@@ -18,6 +18,7 @@ The rules for `manifest.json` are in `<jarvis repo>/templates/runner-source/sche
 - A failure of the whole run (login, network): top-level `error` plus `errorKind` (auth, network or other), `rows` may be empty. Exit non-zero only on a bug.
 - Slow numbers (cost, totals from logs) can be refreshed less often: the program then accepts `--fields <names>` and prints only `id` and those fields. See the slow fields entry in schema.json.
 - Cancel is optional and the only call that changes a job. Add it only when the task asks for it; see its entry in schema.json and `runner_example.py`.
+- When one call can read many items at once (one API page, one directory listing), the manifest can turn the per-item calls into one program run per poll round that carries every due id and prints one row per id: read the sweep entries in schema.json before using that form, and use it only when the task names many items of one kind.
 
 ## Hard rules
 

@@ -1,5 +1,6 @@
 // Deterministic runner source for the e2e specs: prints the row stored in $FAKE_JOBS_DIR/<id>.json for each id, so a spec changes a job by writing a file.
 // `--fields cost` (the slow run) prints only id and costUsd. An id without a file is a running job.
+// One line per oneshot process in $FAKE_JOBS_DIR/sweeps.log (the ids of its call): a spec counts processes and checks which ids shared one.
 // Daemon mode (JARVIS_RUNNER_STATUS_FILE set, manifest mode daemon): writes the status object atomically at start and on every SIGUSR1, and records each start and signal in $FAKE_JOBS_DIR/<id>.daemon.log (one line each). SIGTERM ends it (default action).
 // Id prefixes: fail- exits 1 with a stderr line, hang- sleeps past the timeout, v2- prints schema 2, extra- adds fields Jarvis does not know.
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -34,6 +35,9 @@ if (statusFile) {
   setInterval(() => {}, 1 << 30); // stay alive until SIGTERM
   await new Promise(() => {});
 }
+
+// One line per oneshot process: the ids of its call (a batch sweep names every due id, a single-id call only its own).
+appendFileSync(join(process.env.FAKE_JOBS_DIR ?? '.', 'sweeps.log'), `${ids.join(' ')}\n`);
 
 // fail-: exits 1 with a stderr line, unless the spec wrote a row file for the id (then the stderr line is still printed
 // but the row answers normally, so the job reaches its failed state). leak-: prints the API_TOKEN env value to stderr,

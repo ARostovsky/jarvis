@@ -31,6 +31,7 @@ export type RunnerManifest = SourceManifest & {
   mode: 'oneshot' | 'daemon'; restartPolicy?: 'kill_on_stop' | 'survive'; // restartPolicy: daemon only
   command: string[]; args: string[]; cwd: string | null;
   pollS: number; timeoutS: number; queueTickS: number; slow: SlowField[];
+  batch: boolean; batchPollS: number; // batch: one program run per sweep covers every due id (oneshot only); batchPollS paces the sweep
   idPattern: string; maxIds: number;
   env: { pass: string[]; set: Record<string, string> };
   needs: string[]; notify: (typeof NOTIFY)[number];
@@ -81,8 +82,15 @@ function crossRules(raw: Record<string, any>, folderName: string | undefined): s
   if (folderName !== undefined && raw.name !== folderName) out.push(msg(['name'], `is "${raw.name}", but the folder is called "${folderName}"`, `the same as the folder name "${folderName}"`));
   if (raw.restart_policy !== undefined && raw.mode !== 'daemon') out.push(msg(['restart_policy'], `is set, but mode is ${JSON.stringify(raw.mode)}`, 'only with mode "daemon"'));
   if (raw.slow_fields != null && raw.mode !== 'oneshot') out.push(msg(['slow_fields'], `is set, but mode is ${JSON.stringify(raw.mode)}`, 'only with mode "oneshot"'));
-  const args: string[] = raw.args ?? ['{id}'];
-  if (args.some((a) => a.includes('{ids}'))) out.push(msg(['args'], 'uses {ids}, which is not supported: a runner serves one item', 'a list of up to 40 non-empty texts that holds {id} exactly once'));
+  const args: string[] = raw.args ?? (raw.batch ? ['{ids}'] : ['{id}']);
+  if (raw.batch) {
+    // One program run per sweep carries every due id: the {ids} entry stands for all of them, a whole entry because it becomes many argv entries.
+    const n = args.filter((a) => a === '{ids}').length;
+    if (!n) out.push(msg(['args'], 'holds no {ids}: a batch runner gets every due item id in place of the {ids} entry', 'a list of up to 40 non-empty texts that holds the whole entry {ids} exactly once'));
+    else if (n > 1) out.push(msg(['args'], `holds {ids} ${n} times`, 'a list of up to 40 non-empty texts that holds the whole entry {ids} exactly once'));
+    if (args.some((a) => a !== '{ids}' && a.includes('{id'))) out.push(msg(['args'], 'holds a {id} or partial {ids} text outside the whole {ids} entry: a batch runner has no single item id', 'the whole entry {ids} exactly once, no other {id} or {ids} text'));
+    if (raw.mode !== 'oneshot') out.push(msg(['batch'], `is true, but mode is ${JSON.stringify(raw.mode)}`, 'true only with mode "oneshot"'));
+  } else if (args.some((a) => a.includes('{ids}'))) out.push(msg(['args'], 'uses {ids}, which is not supported: a runner serves one item', 'a list of up to 40 non-empty texts that holds {id} exactly once'));
   else if (countId(args) !== 1) out.push(msg(['args'], `holds {id} ${countId(args)} times`));
   const cmds: [string[], string[]][] = [[['command'], raw.command]];
   if (raw.cancel) {
@@ -102,9 +110,11 @@ function crossRules(raw: Record<string, any>, folderName: string | undefined): s
   for (const [k, v] of Object.entries<string>(raw.env?.set ?? {})) {
     if (/^(ANTHROPIC_|CLAUDE)/i.test(k) || LOADER_ENV.test(k)) out.push(msg(['env', 'set'], `names ${k}`, 'variable names that are not ANTHROPIC_, CLAUDE, PATH, LD_ or similar loader variables'));
     if (v.includes('\0')) out.push(msg(['env', 'set'], `holds a zero byte in ${k}`));
+    if (raw.batch && v.includes('{id}')) out.push(msg(['env', 'set'], `uses {id} in ${k}, but a batch runner has no single item id`, 'values without {id}, or batch false'));
   }
   if (raw.idPattern !== undefined) { try { new RegExp(raw.idPattern); } catch { out.push(msg(['idPattern'], 'is not a valid regular expression')); } }
   if (typeof raw.description === 'string' && !raw.description.trim()) out.push(msg(['description'], 'is empty'));
+  if (raw.batchPollS !== undefined && !raw.batch) out.push(msg(['batchPollS'], 'is set, but batch is false', 'a number of seconds, only with batch true'));
   return out;
 }
 
@@ -126,11 +136,13 @@ export function validateManifest(raw: unknown, folderName?: string): { manifest:
   if (problems.length) throw new ManifestError(problems);
   const r = raw as Record<string, any>, L = limits(), D = getRunnersConfig().defaults;
   const mode: RunnerManifest['mode'] = r.mode;
+  const pollBase = r.pollS ?? D.pollS; // batchPollS falls back to the same base when the manifest sets none
   const slow: SlowField[] = Object.entries<unknown>(r.slow_fields ?? {}).map(([key, v]) => ({ key, field: SLOW_FIELD_NAMES[key], everyS: slowSeconds(v) }));
   const manifest: RunnerManifest = {
     schema: r.schema, name: r.name, description: r.description.trim(), mode, ...(r.label !== undefined && { label: r.label.trim() }), ...(mode === 'daemon' && { restartPolicy: r.restart_policy ?? 'kill_on_stop' }),
-    command: r.command, args: r.args ?? ['{id}'], cwd: r.cwd ?? null,
-    pollS: clamp(r.pollS ?? D.pollS, L.minPollS, L.maxPollS), timeoutS: clamp(r.timeoutS ?? D.timeoutS, L.minTimeoutS, L.maxTimeoutS), queueTickS: r.queueTickS ?? D.queueTickS,
+    command: r.command, args: r.args ?? (r.batch ? ['{ids}'] : ['{id}']), cwd: r.cwd ?? null,
+    pollS: clamp(pollBase, L.minPollS, L.maxPollS), timeoutS: clamp(r.timeoutS ?? D.timeoutS, L.minTimeoutS, L.maxTimeoutS), queueTickS: r.queueTickS ?? D.queueTickS,
+    batch: r.batch === true, batchPollS: clamp(r.batchPollS ?? pollBase, L.minPollS, L.maxPollS),
     slow, idPattern: r.idPattern ?? DEFAULT_ID_RE.source, maxIds: Math.floor(clamp(r.maxIds ?? D.maxIds, 1, L.maxIdsCap)),
     env: { pass: r.env?.pass ?? [], set: r.env?.set ?? {} }, needs: r.needs ?? [], notify: r.notify ?? 'any',
   };

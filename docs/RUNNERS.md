@@ -7,7 +7,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 ## Terms
 
 - **Runner source**: an approved folder with `manifest.json` and a program. The manifest `name` equals the folder name and is also the key of the source's request queue.
-- **Runner**: one process, or one oneshot schedule, of a runner source for one item id in one workspace. A runner serves exactly one item.
+- **Runner**: one process, or one oneshot schedule, of a runner source for one item id in one workspace. A runner serves exactly one item; the exception is a batch runner source, whose one program run per sweep serves every due item at once.
 - **runnerId**: `sha256(ws NUL source NUL itemId)`, first 16 hex characters. Stable across restarts, unique per workspace, safe as a folder name. It shows in `GET /api/runners`, `watch_runners`, `runners_status`, the `[runners]` message and the log lines. `cancel_runner` and the UI address a runner by it.
 - **label**: the optional manifest `label` is display-only.
   - The Runners dialog rows and headers, the approval card and the Jobs panel show it instead of the `name`.
@@ -20,7 +20,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 ![The Runners dialog: three sources, GitHub PRs selected with its running count, the Jobs tab with the inline Cancel confirm](screenshots/runners-dialog.png)
 
 1. The user approves the folder once, in the UI. Approval pins the exact files by hash.
-2. The arbiter calls `watch_runners {source, ids}`. The server starts one runner per id (at most `maxIds` per workspace) and returns the rows with `id`, `runnerId` and `state`, plus a `stale` reason when the source cannot run.
+2. The arbiter calls `watch_runners {source, ids}`. The server starts one runner per id (at most `maxIds` per workspace; a batch runner source runs one program run per sweep for every due id and parses one row per id out of its output) and returns the rows with `id`, `runnerId` and `state`, plus a `stale` reason when the source cannot run.
 3. The server validates every status object and shows it in the Jobs panel.
 4. The arbiter hears of state changes in one batched `[runners]` message per poll round of a source, never one LLM turn per poll. `notify` in the manifest filters which changes reach it. The message quotes every value and caps at 25 changes and 6000 characters.
 5. Exception: an id a pipeline item waits on at an `arbiter: false` watch step. The server moves the item itself, so its changes wake nobody and are left out of the message. Every other id, one the arbiter watches through `watch_runners` included, is batched as usual.
@@ -31,7 +31,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 
 ## Modes
 
-Set `mode` in the manifest. The program is invoked as `command` plus `args`, with `{id}` (exactly once) replaced by the item id. argv only, no shell. cwd is the runner source folder unless `cwd` says otherwise. `args` may be left out; `{id}` is then the whole argument list.
+Set `mode` in the manifest. The program is invoked as `command` plus `args`, with `{id}` (exactly once) replaced by the item id. argv only, no shell. cwd is the runner source folder unless `cwd` says otherwise. `args` may be left out; `{id}` is then the whole argument list. A batch runner source instead takes the whole entry `{ids}` in place of `{id}`: see [Batch mode](#batch-mode).
 
 - **oneshot.** On each tick of its poll period (`pollS`) the runner asks the source's queue for a turn. On its turn the server starts the program, which prints one JSON object and exits. `timeoutS` kills it.
 - `slow_fields` (oneshot only) names row fields that a slower run refreshes: the same argv plus `--fields <names>`, rows with `id` and only those fields. The interval per field is `"30m"`, `"90s"`, `"1h"`, or null or true for the default 30 minutes, clamped to the slow-field limits of `runners.json`.
@@ -42,6 +42,15 @@ Exit code and output rules:
 - A non-zero exit, a timeout, or output that is not one JSON object fails the run.
 - The error is the last stderr line, capped at 300 characters.
 - Failed runs back off 1x, 2x, 4x the poll period, at most `limits.backoffMaxS` but never less than one poll period.
+
+## Batch mode
+
+`batch: true` in the manifest (oneshot only) turns the per-item calls into one program run per **sweep** that covers every due item at once. Set it when one call can read many items in one go (one API page, one directory listing) and per-id calls only multiply load.
+
+- `args` holds the whole entry `{ids}` exactly once and no `{id}` anywhere (`env.set` included): the sweep replaces that entry with every due item id, one argv entry each. The output is one JSON object with one row per asked id, validated like any output; each row applies to its own item.
+- `batchPollS` paces the sweep in seconds, the poll period of a batch source; left out it is the manifest `pollS`. Both clamp to the same `limits` (`minPollS`..`maxPollS`) and the same precedence applies: the row override, then the source override ("Poll every"), then the manifest value.
+- The sweep counts as one process (`limits.maxProcesses`) and one turn of the source's queue; a failed sweep fails every due id with the same error and backs off like a failed poll.
+- Everything else is unchanged: `watch_runners`, `maxIds`, the runnerId per item, the Jobs panel rows (one per id), `notify`, `[runners]` messages, run logs per item, `cancel` (still one item per call, `{id}` in its args) and the single-id mode of a source without `batch`.
 
 ## Restart policy
 

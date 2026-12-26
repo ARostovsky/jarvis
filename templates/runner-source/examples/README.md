@@ -18,4 +18,6 @@ Each ends with `OK` when manifest, argv, output and (with `slow_fields`) the slo
 
 The contract is in [`../SKILL.md`](../SKILL.md) and [`docs/RUNNERS.md`](../../../docs/RUNNERS.md). To use one as your own runner source, copy the folder, rename it and the manifest `name`, and change the code.
 
+`json-file/` also shows batch mode: its program already reads any number of ids from argv and prints one row per id, so a copy with `"batch": true`, `"batchPollS": 30` and `"args": ["{ids}"]` in the manifest is a batch runner source (one program run per sweep for every due id, see the `batch` entry in [`../schema.json`](../schema.json)).
+
 A `screenshot.png` in a runner source folder is optional. A builder agent cannot make one: rows reach the panel only through the arbiter tool `watch_runners` (see the `screenshot` entry in `../schema.json`). The image file is hashed, so changing it needs re-approval.
