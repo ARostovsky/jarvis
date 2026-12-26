@@ -312,7 +312,8 @@
 #log.hide-outgoing .outgoing,
 #log.hide-tool .tool,
 #log.hide-note .note,
-#log.hide-cost .cost {
+#log.hide-cost .cost,
+#log.hide-pn .pn {
   display: none;
 }
 #viewMenu {
@@ -347,4 +348,10 @@
 #viewMenu .sbtn {
   padding: 4px 10px;
   margin-top: 6px;
+}
+/* the rule between the menu's groups: the PCM menu's hr.sep look (menu.css) */
+#viewMenu hr.sep {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
 }

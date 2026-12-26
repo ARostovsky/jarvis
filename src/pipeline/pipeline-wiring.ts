@@ -71,7 +71,7 @@ export type PipelineDeps = {
   costOf(agentId: string): number | undefined;
   reportsDir(pid: string): string;
   data(): string; // the workspace's data folder (absolute), where the spec catalog lives
-  notice(text: string): void; // a chat line from Jarvis: no arbiter turn
+  notice(text: string, pn?: boolean): void; // a chat line from Jarvis: no arbiter turn; pn marks the autoscale pool lines the Pipeline notices view filter hides
   arbiterNote?(text: string): void; // wakes the arbiter with a system note, the delivery a dirty watch auto-move line gets through onChanges: a dirty outcome of a server-applied script move (an escalation, a pause, a budget line) reaches the arbiter through it, never through the chat notice
   // Pool autoscale reads a metric collector of this workspace, read-only: its verdict ('ok', 'warn' or 'bad') and the id, label and value of every row, so a spec's actionRow can name either key. Undefined: the collector is missing or not allowed here; an object with no verdict but `poll` says the collector exists and its poll is 'stale' or 'failed'. The metric-collectors side never imports pipeline code.
   collectorReading?(name: string): { verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id: string; label: string; value: unknown }[] } | undefined;
@@ -134,13 +134,13 @@ export function createPipelines(d: PipelineDeps) {
   const autoDone = new Set<string>(); // pid, item and agent of every auto-advanced move, rebuilt from the log: a later pipeline_advance for it is answered, not refused
   const commit = (evs: PipelineEvent[]) => { for (const ev of evs) { d.emit(ev.type, ev); fold(ev); } syncChecks(); syncAutoscale(); d.changed?.(); };
 
-  // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table.
-  function announce(st: PipelineState, was: PipelineState['status'], lines: string[]) {
+  // Chat: one short line per event that needs the user (an escalation, a budget notice, the end of a pipeline). Plain moves, and pause, resume, stop and reload by the user, say nothing: the panel shows the state and pipeline_status gives the table. pn: the autoscale pool lines, the only ones the Pipeline notices view filter hides.
+  function announce(st: PipelineState, was: PipelineState['status'], lines: string[], pn = false) {
     if (st.status === 'done' && was !== 'done') {
       const c = st.counts, open = Object.values(st.items).filter((i) => i.state === 'escalated').map((i) => `${i.item.id} (${i.step}): ${i.reason ?? 'escalated'}`);
       lines.push(`pipeline ${st.pid} finished: ${c.done} done, ${c.skipped} skipped, ${c.escalated} escalated${open.length ? `; ${open.join('; ')}` : ''}`);
     }
-    if (lines.length) d.notice(lines.join('\n'));
+    if (lines.length) d.notice(lines.join('\n'), pn);
   }
 
   // The prompt of a step for an item: placeholders filled from state, item text quoted.
@@ -468,10 +468,10 @@ export function createPipelines(d: PipelineDeps) {
     next();
   }
 
-  // Pool autoscale (spec section pool_autoscale): one timer per running pipeline whose section is active, like the drift tick on `after`. Each tick reads the named metric collectors (read-only) and applies one scale decision as the same pipeline_pool event with source: 'auto', so the effective pool stays the single value everywhere. Every entry names an actionRow; a row the collector does not print is a broken spec or script: the tick pauses the pipeline with an ESCALATE line, the same loud pause a cap or a failed start takes (the rows are only knowable at runtime, so no start check can catch it). Every tick that does not grow the pool leaves one compact server.log line (pipeline, decision, pool, reason). Every grow posts one chat line with the move; the first tick of each hold or shrink episode writes its pipeline_pool event with the reason and posts one chat line with it, later ticks of the episode only log, and the episode ends when growth resumes (one log line, never a note). A manual set suspends autoscale (apply marks it) until setPoolAuto() hands control back.
+  // Pool autoscale (spec section pool_autoscale): one timer per running pipeline whose section is active, like the drift tick on `after`. Each tick reads the named metric collectors (read-only) and applies one scale decision as the same pipeline_pool event with source: 'auto', so the effective pool stays the single value everywhere. Every entry names an actionRow; a row the collector does not print is a broken spec or script: the tick pauses the pipeline with an ESCALATE line, the same loud pause a cap or a failed start takes (the rows are only knowable at runtime, so no start check can catch it). Every tick that does not grow the pool leaves one compact server.log line (pipeline, decision, pool, reason). Every grow posts one chat line with the move; the first tick of each hold or shrink episode writes its pipeline_pool event with the reason and posts one chat line with it (a shrink line ends with the pool move, grow-style), a tick whose action differs from the episode's last announced one (hold -> shrink, shrink -> hold) posts its own line and reason event with the new wording, ticks that repeat the announced action only log, and the episode ends when growth resumes (one log line, never a note). A manual set suspends autoscale (apply marks it) until setPoolAuto() hands control back.
   const autoTimers = new Map<string, () => void>(); // pid -> cancel its tick timer
   const autoFail = new Map<string, string>(); // pid -> why the last tick held the pool (a missing collector, a refused growth, a broken or holding row): shown by autoNote(), in memory like driftFail
-  const autoSaid = new Set<string>(); // pid -> the hold or shrink episode already posted its one chat line and its reason event: cleared when a tick grows again and on resume, so a new episode speaks again
+  const autoSaid = new Map<string, 'hold' | 'shrink'>(); // pid -> the action whose wording the episode last posted, so a repeat stays quiet while a change of the action inside the episode speaks once with the new wording; cleared when a tick grows again and on resume, so a new episode speaks again
   async function tickAutoscale(pid: string) {
     const st = states.get(pid);
     if (!st || st.status !== 'running' || st.autoscale !== 'active' || !st.spec.pool_autoscale) return;
@@ -492,7 +492,7 @@ export function createPipelines(d: PipelineDeps) {
         const why = `grow to ${r.pool} refused: ${(e as Error).message}`;
         autoFail.set(pid, why);
         logLine(`autoscale ${pid} hold pool ${st.spec.pool}: ${why}`);
-        if (!autoSaid.has(pid)) { autoSaid.add(pid); commit([{ type: 'pipeline_pool', pid, pool: st.spec.pool, source: 'auto', reason: why, at: now() }]); announce(st, 'running', [`autoscale holds the pool of ${pid}: ${why}`]); }
+        if (autoSaid.get(pid) !== 'hold') { autoSaid.set(pid, 'hold'); commit([{ type: 'pipeline_pool', pid, pool: st.spec.pool, source: 'auto', reason: why, at: now() }]); announce(st, 'running', [`autoscale holds the pool of ${pid}: ${why}`], true); }
         return;
       }
     }
@@ -503,7 +503,7 @@ export function createPipelines(d: PipelineDeps) {
       if (said) logLine(`autoscale ${pid} grow pool ${from} -> ${to}: the holds are over`); // the end of a hold episode: one log line, never a note
       const was = st.status;
       commit([{ type: 'pipeline_pool', pid, pool: to, source: 'auto', at: now() }]);
-      if (was === 'running') announce(st, was, [`autoscale grows the pool of ${pid}: ${from} -> ${to}`, ...(await settle(pid)).filter((l) => l.startsWith('ESCALATE:'))]); // the grow line posts once per scale-up, and a grown pool starts items at once, as setPool does
+      if (was === 'running') announce(st, was, [`autoscale grows the pool of ${pid}: ${from} -> ${to}`, ...(await settle(pid)).filter((l) => l.startsWith('ESCALATE:'))], true); // the grow line posts once per scale-up, and a grown pool starts items at once, as setPool does
       return;
     }
     const shrink = r.pool !== undefined && r.pool < st.spec.pool;
@@ -511,11 +511,13 @@ export function createPipelines(d: PipelineDeps) {
     logLine(`autoscale ${pid} ${shrink ? 'shrink' : 'hold'} pool ${st.spec.pool}${shrink ? ` -> ${r.pool}` : ''}: ${why}`);
     if (r.pool === undefined && !r.reason) { autoFail.delete(pid); autoSaid.delete(pid); return; } // steady at the max with every row saying grow (no pool, no reason), logged but never an episode, and healthy rows end a hold episode even without room to grow; a pool above a lowered max carries r.pool without a reason and goes on to its event
     if (shrink) autoFail.delete(pid); else autoFail.set(pid, why);
-    if (!autoSaid.has(pid)) {
-      autoSaid.add(pid);
+    const said = autoSaid.get(pid);
+    if (said !== (shrink ? 'shrink' : 'hold')) {
+      const move = shrink ? `, ${st.spec.pool} -> ${r.pool}` : ''; // read before the commit applies the event, as the grow line does
+      autoSaid.set(pid, shrink ? 'shrink' : 'hold');
       commit([{ type: 'pipeline_pool', pid, pool: r.pool ?? st.spec.pool, source: 'auto', reason: why, at: now() }]);
-      announce(st, 'running', [`autoscale ${shrink ? 'shrinks' : 'holds'} the pool of ${pid}: ${why}`]);
-    } else if (shrink) commit([{ type: 'pipeline_pool', pid, pool: r.pool!, source: 'auto', reason: why, at: now() }]); // a shrink inside an episode still lowers the pool at once
+      announce(st, 'running', [`autoscale ${shrink ? 'shrinks' : 'holds'} the pool of ${pid}: ${why}${move}`], true); // a shrink line ends with the pool move, grow-style
+    } else if (shrink) commit([{ type: 'pipeline_pool', pid, pool: r.pool!, source: 'auto', reason: why, at: now() }]); // a repeated shrink inside an episode still lowers the pool at once
   }
   // After every logged event (and once after a restore): every pipeline with an active section and a status of running has a timer, no other one does.
   function syncAutoscale() {
@@ -924,6 +926,9 @@ export function createPipelines(d: PipelineDeps) {
         return `${s.name}: valid, ${s.steps} steps, source ${s.source}, goal ${s.goal}, pool ${s.pool}${s.outdated ? `, outdated (spec version ${s.version}, current ${formats().spec.current})` : ''}${here.length ? `, running here: ${here.join(', ')}` : ''}${s.description ? ` | ${s.description}` : ''}`;
       }), ...(more ? [`${more} more files not listed`] : [])].join('\n');
     },
+
+    // The per-workspace pipeline count for the tab summary poll: every pipeline this workspace has, any status, so the Pipeline notices row of the VIEW menu stays while its chat lines are in the log. Cheap on purpose, never the overview.
+    count(): number { return states.size; },
 
     // GET /api/pipelines: the same catalog as list() as data (plus the global enabled flag of each spec), and the running pipelines of this workspace with their escalated items and pool limits. Each pipeline also carries its autoscale defaults (the spec section) and the workspace override entry, so the dialog can diff them without a second fetch; `autoscale` holds the effective min and max.
     overview(): { specs: (SpecInfo & { globalEnabled: boolean })[]; more?: number; pipelines: { pid: string; name: string; paused: boolean; pauseReason?: string; pool: number; poolMax: number; autoscale: { min: number; max: number } | null; defaults?: EffectiveAutoscale; overrides?: PipelineOverride; escalateTo: Spec['escalate']['to']; counts: PipelineState['counts']; escalated: { item: string; step: string; question?: string; to?: Spec['escalate']['to'] }[] }[] } {

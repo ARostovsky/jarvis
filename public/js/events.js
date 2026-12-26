@@ -11,7 +11,7 @@ import { schedulePanels } from './panels/body.js';
 import { cpop, cpopClose } from './panels/columns.js';
 import { jobRows } from './panels/jobrows.js';
 import { select } from './select.js';
-import { agents, ARBITER, runnerSrcList, panelMap, panelStatus, replaying, selected, setReplaying } from './state.js';
+import { agents, ARBITER, runnerSrcList, panelMap, panelStatus, replaying, selected, setDebugLogs, setReplaying } from './state.js';
 import { renderTitle, syncStop } from './title.js';
 import { $, short } from './util/dom.js';
 
@@ -41,6 +41,7 @@ export const handlers = {
   // The state batch (the whole snapshot in one event, no log replay): the agents with their current state, the
   // current panels, the pending proposals and asks. The chat comes from the log fetch at `ready`, not from here.
   state: (e) => {
+    setDebugLogs(!!e.debug);
     for (const a of e.agents) addAgent(a, a.since);
     for (const [id, name] of Object.entries(e.tools ?? {})) { const a = agents.get(id); if (a?.act) a.act.textContent = short(name.replace(/^mcp__\w+?__/, ''), 18); }
     for (const p of e.panels ?? []) handlers[p.type]?.(p); // panel and panel_status events: each through its own handler, a status must not clobber the panel

@@ -17,11 +17,11 @@ process.env.JARVIS_TMPGUARD = '0'; // test servers never sweep the real /tmp
 process.env.JARVIS_SEED_COLLECTORS = '0'; // no spec-spawned server seeds the bundled host-metrics collector; the seed spec turns it on itself
 
 // Every worker owns a server (port BASE + STRIDE * worker index) and a data dir, so specs running in parallel never see each other's state.
-// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, role-based spawn 1006, logists 1007, squad-cost 1008, api-routes and squads-config 1009, arbiter-reset 1100, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-arbiter 1700, turn-end 1400, health 2000, squads 1200, squad-ui 1221, logist-always 1235, soft-restart 1242, debug-logs 2100, idle-ttl 2200, host-metrics seed 2300, login-catalog 2400, empty 2500, conflicts-idle 2600).
+// Some specs also start extra servers at the worker's port + OFFSETS (resume and voice 1000-1005, role-based spawn 1006, logists 1007, squad-cost 1008, api-routes and squads-config 1009, view-groups 1050, arbiter-reset 1100, pipeline 1300, pipeline-controls 1500, format-version 1600, runners-config 1900, runners-daemon 1901, notes-claim-race 1800, pipeline-arbiter 1700, turn-end 1400, health 2000, squads 1200, squad-ui 1221, logist-always 1235, soft-restart 1242, debug-logs 2100, idle-ttl 2200, host-metrics seed 2300, login-catalog 2400, empty 2500, conflicts-idle 2600).
 // No port is used twice: two ports clash only if two offsets differ by STRIDE times the distance between two workers. 17 is the smallest stride where that never happens for up to 12 workers (two offsets differ by 100, so stride 10 clashes from 11 workers on; by 96, so stride 12 clashes from 9 on; the check below proves it instead of trusting this comment).
 const BASE = Number(process.env.E2E_PORT || 7798);
 const STRIDE = 17;
-const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1100, 1200, 1221, 1235, 1242, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 1901, 2000, 2100, 2200, 2300, 2400, 2500, 2600];
+const OFFSETS = [0, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1050, 1100, 1200, 1221, 1235, 1242, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 1901, 2000, 2100, 2200, 2300, 2400, 2500, 2600];
 // A 2 vCPU CI runner gets 2 workers; every other run gets 12 (each worker is a browser plus a server).
 const WORKERS = Number(process.env.E2E_WORKERS || (process.env.CI ? 2 : 12));
 if (!Number.isInteger(WORKERS) || WORKERS < 1 || WORKERS > 12) throw new Error(`bad E2E_WORKERS (1-12): ${process.env.E2E_WORKERS}`);

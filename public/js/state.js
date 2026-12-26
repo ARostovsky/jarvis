@@ -41,3 +41,5 @@ export const kidsOf = (id) => [...agents.values()].filter((a) => (a.agent.parent
 export const parentOf = (id) => (id === ARBITER ? null : agents.get(id)?.agent.parentId ?? ARBITER);
 export const setRunnerSrcList = (v) => (runnerSrcList = v);
 export const setRunnerSrcAt = (v) => (runnerSrcAt = v);
+export let debugLogs = false; // JARVIS_DEBUG_LOGS, from the state batch: on, every view toggle is checked and every panel shows, whatever the saved state says
+export const setDebugLogs = (v) => (debugLogs = v);

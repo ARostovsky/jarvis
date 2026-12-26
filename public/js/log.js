@@ -16,7 +16,7 @@ function log(id, cls, text, cost, at, toolUseId) {
 // The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
 function logLines(e, statusOf) {
   switch (e.type) {
-    case 'text': return [[e.agentId, '', e.text]];
+    case 'text': return [[e.agentId, e.pn ? 'pn' : '', e.text]]; // pn: the autoscale pool lines, the class the Pipeline notices filter hides
     case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${JSON.stringify(e.input)}`, undefined, e.toolUseId]]; // no cut: the full text is the point
     case 'routed': {
       // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
