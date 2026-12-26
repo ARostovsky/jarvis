@@ -334,6 +334,14 @@ const server = createServer(async (req, res) => {
     const from = Math.max(0, Number(url.searchParams.get('pos')) || 0); // the log position the client already holds; missing, 0 or junk answers the whole log
     const tail = Math.max(0, Number(url.searchParams.get('tail')) || 0) || undefined; // the client's first fetch: only the last `tail` line events of the agent
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from, tail));
+  } else if (req.method === 'GET' && url.pathname === '/api/agent-prompt') {
+    // The composed system prompt of one agent, exactly as a session start sends it (the card's prompt row).
+    // Read-only: composed from the current workspace meta, never starts a session, never changes anything.
+    const w = workspaces.get(url.searchParams.get('ws') ?? '');
+    if (!w) return void res.writeHead(404).end();
+    const text = w.agentPrompt(url.searchParams.get('id') ?? '');
+    if (text === undefined) return void res.writeHead(404).end(); // an unknown agent id, like the unknown workspace
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ text }));
   } else if (req.method === 'GET' && url.pathname === '/api/report-text') {
     // The full report text behind a chat finish line's unfold: the sender's latest non-notice text event at or before `pos`.
     const w = workspaces.get(url.searchParams.get('ws') ?? '');

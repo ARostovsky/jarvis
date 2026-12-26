@@ -9,7 +9,9 @@ import { writeServerConfigs } from '../runners-config-file.ts';
 
 // The VIEW menu's grouped composition: three labeled groups with the rows alphabetical inside each, divided by the
 // PCM-style rule; no Inputs row (the user's own messages are never hidden); the Pipeline notices toggle, off by
-// default, absent in a workspace without pipelines, hiding exactly the autoscale pool chat lines; and
+// default, absent in a workspace without pipelines, hiding exactly the autoscale pool chat lines; the Agent run
+// details toggle, off by default, hiding the agent card's three detail rows and their separator as one block
+// while the card head stays; and
 // JARVIS_DEBUG_LOGS on a server of its own forcing every toggle checked and every panel shown over stored-off values.
 
 // The menu's whole reading order: one entry per direct child (an hr reads as the group divider).
@@ -27,10 +29,10 @@ test('the arbiter menu: Agent lines and Chat details and Panels, alphabetical ro
   // the groups with their rows in order, the dividers between them, the panels group, the default action last
   expect(await readMenu(menu)).toEqual([
     'Jarvis (agents inherit this)', 'Agent lines', 'Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', '|',
-    'Chat details', 'Costs', 'Timestamps', '|', 'Panels', 'Open items', 'Metrics', 'USE AS DEFAULT FOR ALL WORKSPACES',
+    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|', 'Panels', 'Open items', 'Metrics', 'USE AS DEFAULT FOR ALL WORKSPACES',
   ]);
   // the rows keep the built-in defaults, the panels start shown
-  expect(await menu.locator('label input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).checked))).toEqual([true, true, false, false, true, false, true, true]);
+  expect(await menu.locator('label input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).checked))).toEqual([true, true, false, false, false, true, false, true, true]);
 });
 
 test('a sub-agent menu: the same groups, every row inherited, RESET TO INHERITED once the agent owns a setting', async ({ page }) => {
@@ -46,12 +48,12 @@ test('a sub-agent menu: the same groups, every row inherited, RESET TO INHERITED
   await expect(menu).toHaveClass(/open/);
   expect(await readMenu(menu)).toEqual([
     'subview', 'Agent lines', 'Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', '|',
-    'Chat details', 'Costs', 'Timestamps', '|',
+    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|',
   ]); // no Panels group (panels are the arbiter's) and no action: the agent owns no setting yet
-  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(6); // every row: nothing of its own
+  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(7); // every row: nothing of its own
   await menu.locator('label').filter({ hasText: 'Tool calls' }).locator('input').check();
   await expect(menu.getByRole('button', { name: 'RESET TO INHERITED' })).toBeVisible(); // the own setting put the action on
-  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(5); // the row the agent owns lost its marker
+  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(6); // the row the agent owns lost its marker
 });
 
 test('Pipeline notices: off by default, the row needs a pipeline in the workspace, and it hides exactly the autoscale pool lines', async ({ page }) => {
@@ -92,6 +94,31 @@ test('Pipeline notices: off by default, the row needs a pipeline in the workspac
   await expect(pnLine).toBeHidden();
 });
 
+// The Agent run details toggle: off by default, it hides the agent card's three detail rows and their separator
+// as one block while the card head stays, and its per-workspace setting persists over a reload.
+test('Agent run details: off by default the card detail rows and their separator hide as one block, the toggle shows them and persists', async ({ page }) => {
+  const name = uniq('vcard');
+  await createWs(page, name);
+  await open(page, name);
+  // the arbiter card holds two rows (System prompt, Working folder); off by default the whole block is gone, the head stays
+  await expect(page.locator('#stepprompt')).toBeHidden();
+  await expect(page.locator('#cwdrow')).toBeHidden();
+  await expect(page.locator('#cardsep')).toBeHidden();
+  await expect(page.locator('#ptitle')).toBeVisible(); // the card head never hides behind the toggle
+  await page.locator('#pview').click();
+  const menu = page.locator('#viewMenu');
+  const card = menu.locator('label').filter({ hasText: 'Agent run details' }).locator('input');
+  await expect(card).not.toBeChecked();
+  await card.check();
+  await expect(page.locator('#stepprompt').locator('summary')).toHaveText('System prompt');
+  await expect(page.locator('#cwdrow').locator('summary')).toHaveText('Working folder');
+  await expect(page.locator('#taskrow')).toBeHidden(); // no stored task: no Task row, whatever the toggle says
+  await expect(page.locator('#cardsep')).toBeVisible();
+  await open(page, name); // a reload replays the page: the per-workspace setting persists
+  await expect(page.locator('#stepprompt')).toBeVisible();
+  await expect(page.locator('#cwdrow')).toBeVisible();
+});
+
 // JARVIS_DEBUG_LOGS=1 on a server of its own: the state batch carries debug, and the UI forces every toggle checked
 // and every panel shown over stored-off values.
 const PORT = MAIN_PORT + 1050;
@@ -113,9 +140,9 @@ test.describe('with JARVIS_DEBUG_LOGS on', () => {
     const notes = tmp('vnotes'), name = uniq('vdbg');
     const ws = (await (await send('/api/workspaces', { name, notes })).json()).id;
     writeFileSync(join(notes, 'workspaces', ws, 'open-items.md'), '- [ ] 01-02-2026 one open item\n');
-    // stored-off values: every log filter off for the arbiter, the Open items panel hidden by hand
+    // stored-off values: every log filter off for the arbiter, the card rows hidden by hand, the Open items panel hidden by hand
     await page.addInitScript(([id]) => {
-      localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { report: false, outgoing: false, tool: false, note: false, cost: false, ts: false } }));
+      localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { report: false, outgoing: false, tool: false, note: false, card: false, cost: false, ts: false } }));
       localStorage.setItem(`jarvis.panels.${id}`, JSON.stringify({ 'open-items': { hidden: true } }));
     }, [ws]);
     await open(page, name);
@@ -128,7 +155,8 @@ test.describe('with JARVIS_DEBUG_LOGS on', () => {
     await page.locator('#pview').click();
     const menu = page.locator('#viewMenu');
     await expect(menu).toHaveClass(/open/);
-    for (const label of ['Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', 'Costs', 'Timestamps']) await expect(menu.locator('label').filter({ hasText: label }).locator('input')).toBeChecked();
+    for (const label of ['Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', 'Agent run details', 'Costs', 'Timestamps']) await expect(menu.locator('label').filter({ hasText: label }).locator('input')).toBeChecked();
+    await expect(page.locator('#cwdrow')).toBeVisible(); // the card's detail rows show too, stored off or not
     await expect(menu.locator('label').filter({ hasText: 'Open items' }).locator('input')).toBeChecked();
     await expect(menu.locator('label').filter({ hasText: 'Pipeline notices' })).toHaveCount(0); // no pipeline in this workspace: the row needs one
   });

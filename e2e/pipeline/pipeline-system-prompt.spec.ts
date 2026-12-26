@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, createWs, events, say, tmp, uniq, open, archivePolling, type Page } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
+import { testSquad, writeSquadsFile } from '../write-squads-file.ts';
 
 // A step system_prompt: appended to the step agent's system prompt, never sent in a message, and a reused agent keeps it.
 const TEXT = 'You review one item. Be terse.';
@@ -44,6 +45,7 @@ test.afterEach(({ page }) => archivePolling(page));
 
 test('a step system_prompt ends the agent system prompt, the messages carry only the prompt, item 2 reuses the agent, the detail shows the text', async ({ page }) => {
   const pid = uniq('sp').slice(0, 10), ws = await createWs(page, pid);
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the card rows are the spec's subject, hidden by the off-by-default Agent run details toggle
   await open(page, pid);
   const call = caller((...l) => say(page, ws, ...l), () => events(ws));
   expect(await call('pipeline_start', { spec: writeSpec(pid) })).toContain(`started ${pid}`);
@@ -67,39 +69,74 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   expect(sent.some((t) => t.includes('go "i2"'))).toBe(true);
   expect(sent.every((t) => !t.includes(TEXT))).toBe(true);
 
+  // GET /api/agent-prompt answers the composed prompt byte-equal to the append the live session sent (the
+  // verbatim proof): the step text is the role agent's tail, and the arbiter serves its own full prompt.
+  // A missing workspace or an unknown agent id is a 404.
+  await say(page, ws, 'option systemPrompt');
+  await expect.poll(() => appends(events(ws), 'arbiter').length).toBe(1);
+  const route = async (id: string) => (await (await page.request.get(`/api/agent-prompt?ws=${ws}&id=${encodeURIComponent(id)}`)).json()).text as string;
+  expect(await route('arbiter')).toBe(appends(events(ws), 'arbiter')[0]);
+  expect(await route(first.id)).toBe(appends(events(ws), first.id).at(-1));
+  expect((await route(first.id)).endsWith(`\n\n${TEXT}`)).toBe(true);
+  expect((await page.request.get(`/api/agent-prompt?ws=nope&id=x`)).status()).toBe(404);
+  expect((await page.request.get(`/api/agent-prompt?ws=${ws}&id=nobody`)).status()).toBe(404);
+
   await node(page, `${pid}a`).press('Enter');
-  await expect(page.locator('#stepprompt')).toBeVisible();
-  await expect(page.locator('#stepprompt')).not.toHaveAttribute('open', '');
-  await page.locator('#stepprompt summary').click();
-  await expect(page.locator('#stepprompt pre')).toHaveText(TEXT);
-  // The task and cwd header sits under the step prompt, collapsed like it: the full task text shows only when expanded.
-  const th = page.locator('#taskhead');
-  await expect(th).toBeVisible();
-  await expect(th.locator('summary')).toHaveText('task + cwd');
-  await expect(th).not.toHaveAttribute('open', '');
-  await expect(th.locator('pre')).toBeHidden();
-  await th.locator('summary').click();
-  await expect(th.locator('pre')).toContainText('task: option systemPrompt\nsay go "i1"');
-  await th.locator('summary').press('Enter'); // the keyboard collapses it, like the step prompt control
-  await expect(th.locator('pre')).toBeHidden();
+  const sp = page.locator('#stepprompt'), task = page.locator('#taskrow'), cwd = page.locator('#cwdrow');
+  await expect(sp).toBeVisible();
+  await expect(sp.locator('summary')).toHaveText('Step system prompt');
+  await expect(sp).not.toHaveAttribute('open', ''); // every card row is collapsed by default
+  await sp.locator('summary').click();
+  await expect(sp.locator('pre')).toHaveText(appends(events(ws), first.id).at(-1)!); // the FULL composed prompt, the step text its tail (the lazy fetch of the row)
+  expect((await sp.locator('pre').textContent())?.endsWith(`\n\n${TEXT}`)).toBe(true);
+  // Task and Working folder are separate uniform rows under the prompt row, collapsed like it.
+  await expect(task).toBeVisible();
+  await expect(task.locator('summary')).toHaveText('Task');
+  await expect(task).not.toHaveAttribute('open', '');
+  await expect(task.locator('pre')).toBeHidden();
+  await task.locator('summary').click();
+  await expect(task.locator('pre')).toHaveText('option systemPrompt\nsay go "i1"'); // the task text alone, no cwd line
+  await task.locator('summary').press('Enter'); // the keyboard collapses it, like the prompt control
+  await expect(task.locator('pre')).toBeHidden();
+  await expect(cwd).toBeVisible();
+  await expect(cwd.locator('summary')).toHaveText('Working folder');
+  await expect(cwd.locator('pre')).toBeHidden();
+  await cwd.locator('summary').click();
+  await expect(cwd.locator('pre')).toHaveText(first.cwd); // the plain path, a first-class row
+  await cwd.locator('summary').press('Enter');
   await node(page, `${pid}b`).press('Enter');
-  await expect(page.locator('#stepprompt')).toBeVisible(); // the role's static prompt shows too
-  await expect(page.locator('#stepprompt pre')).toHaveText(/coder/);
-  // The switch refilled the header with agent b's values: its task is the prompt without the item render.
-  await expect(th.locator('summary')).toHaveText('task + cwd');
-  await th.locator('summary').click();
-  await expect(th.locator('pre')).toHaveText(/^task: option systemPrompt\ncwd: /);
-  await th.locator('summary').press('Enter');
+  await expect(sp).toBeVisible(); // the role's static prompt shows too
+  await expect(sp.locator('summary')).toHaveText('Step system prompt');
+  await sp.locator('summary').click();
+  await expect(sp.locator('pre')).toHaveText(/coder/); // b's own composed prompt, refetched for its entry
+  // The switch refilled the card with agent b's values: its task is the prompt without the item render.
+  await expect(task.locator('summary')).toHaveText('Task');
+  await task.locator('summary').click();
+  await expect(task.locator('pre')).toHaveText('option systemPrompt');
+  await expect(cwd.locator('pre')).toHaveText(b.cwd); // the collapsed cwd row keeps b's path, not a's
+  await task.locator('summary').press('Enter');
 });
 
-// A restart needs a server of its own.
+// A restart needs a server of its own. Its coder role runs on a gateway connection with a context prompt
+// (squads.json contextPrompts), so the composed prompt the route serves holds all three parts of a role
+// session: the board wrapper, the step text and the context prompt. The gateway lives in the server's own
+// config home (the squads-config.spec pattern), so a worker that is not the first one cannot see another
+// worker's connections.json.
+const CTX = 'CONTEXT LINE: tee outputs to files and grep them.';
 const PORT = MAIN_PORT + 1300, URL = `http://127.0.0.1:${PORT}`;
 test.describe('restart', () => {
-  const data = tmp('pipesp-restart');
+  const data = tmp('pipesp-restart'), config = tmp('pipesp-cfg');
   let server: ChildProcess | undefined;
   const start = async () => {
     writeServerConfigs(data); // a fresh data dir would otherwise create both configs from the templates, which point at the real home
-    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+    mkdirSync(join(config, 'jarvis'), { recursive: true });
+    writeFileSync(join(config, 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'gw', name: 'Gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'k', harness: 'claude-code', models: [{ id: 'sonnet', capabilities: { vision: false } }] }] }, null, 2)); // the boot seeds the login catalog
+    writeSquadsFile(data, { contextPrompts: { gw: CTX }, squads: [testSquad({ roles: [
+      { id: 'searcher', description: 'mechanical lookups', model: 'haiku', effort: 'low', base: 'searcher' },
+      { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', connection: 'gw', base: 'coder' },
+      { id: 'reviewer', description: 'reviews code', model: 'opus', effort: 'high', base: 'reviewer' },
+    ] })] });
+    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: config, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
     await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   };
   const stop = async () => { if (!server || server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; };
@@ -121,17 +158,31 @@ test.describe('restart', () => {
     await stop();
     await start();
     expect(named(log(), `${pid}a`)[0].agent.stepPrompt).toBe(TEXT);
+    // GET /api/agent-prompt: the role agent's composed prompt is byte-equal to the append its live session
+    // sent, all three parts in one piece (wrapper + step text + the context prompt of the role's gateway);
+    // the arbiter serves its own full prompt without the context prompt.
+    const route = async (agent: string) => (await (await fetch(`${URL}/api/agent-prompt?ws=${ws}&id=${encodeURIComponent(agent)}`)).json()).text as string;
+    expect(await route(id)).toBe(appends(log(), id)[0]);
+    expect((await route(id)).endsWith(`\n\n${TEXT}\n\n${CTX}`)).toBe(true);
+    await post('/api/say', { ws, text: 'option systemPrompt' });
+    await expect.poll(() => appends(log(), 'arbiter').length).toBe(1);
+    expect(await route('arbiter')).toBe(appends(log(), 'arbiter')[0]);
+    expect(await route('arbiter')).not.toContain(CTX);
     await open(page, pid);
+    // the card rows are the spec's subject, hidden by the off-by-default Agent run details toggle; set here, not
+    // as an init script: the about:blank stop above would run it there, where localStorage is denied
+    await page.evaluate(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]);
     await node(page, `${pid}a`).press('Enter');
     await expect(page.locator('#stepprompt')).toBeVisible();
+    await expect(page.locator('#stepprompt summary')).toHaveText('Step system prompt');
     await page.locator('#stepprompt summary').click();
-    await expect(page.locator('#stepprompt pre')).toHaveText(TEXT);
+    await expect(page.locator('#stepprompt pre')).toHaveText(appends(log(), id)[0]); // the card serves the full composed prompt, the same bytes the route answered
     // Item 1 goes on to b and ends; item 2 reaches the parked agent as a resumed turn.
     await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'verified', agent: id });
     const b = named(log(), `${pid}b`)[0].agent.id;
     await expect.poll(() => log().some((e) => e.type === 'result' && e.agentId === b)).toBe(true);
     await call('pipeline_advance', { pipeline: pid, item: 'i1', verdict: 'verified', agent: b });
     await expect.poll(() => appends(log(), id).length).toBe(2);
-    expect(appends(log(), id)[1].endsWith(`\n\n${TEXT}`)).toBe(true);
+    expect(appends(log(), id)[1].endsWith(`\n\n${TEXT}\n\n${CTX}`)).toBe(true); // the context prompt keeps its place after the step text
   });
 });

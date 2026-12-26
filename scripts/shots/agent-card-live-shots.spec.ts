@@ -1,8 +1,10 @@
-// Live shots of the agent-card fixes of hatari/agent-panel-ux against a RUNNING Jarvis instance
-// (SHOTS_BASE_URL): the chat header's metadata line (model · effort · cost) on ONE line with the full text
-// in the tooltip, and the "Copy hash id" right-click item of the graph node menu. Read-only like the
-// sibling panel-ux-live-shots.spec.ts (the clipboard write of the copy item touches only this browser,
-// never the server). Run against a throwaway instance seeded with an agent, never the real port 7777.
+// Live shots of the agent-card fixes of hatari/agent-panel-ux and hatari/agent-card against a RUNNING
+// Jarvis instance (SHOTS_BASE_URL): the chat header's metadata line (model · effort · cost) on ONE line
+// with the full text in the tooltip, the "Copy hash id" right-click item of the graph node menu, and the
+// agent card above the log (the collapsed rows, the open Step system prompt with the verbatim composed
+// text, the arbiter's two rows). Read-only like the sibling panel-ux-live-shots.spec.ts (the clipboard
+// write of the copy item touches only this browser, never the server). Run against a throwaway instance
+// seeded with an agent, never the real port 7777.
 // Not part of `npm run e2e`.
 // Usage: SHOTS_BASE_URL=http://localhost:7811 SHOTS_DIR=<folder> npx playwright test -c scripts/shots/live-shots.config.ts scripts/shots/agent-card-live-shots.spec.ts
 // Every capture is preceded by DOM assertions of the state it names; states the live data does not
@@ -98,4 +100,62 @@ test('right-click on an agent offers Copy hash id', async ({ page, context }) =>
   await bk.shoot(page, 'agent-copy-hash-id-menu'); // the whole viewport: the menu at the pointer, the id visible
   await item.click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+});
+
+// ---- the agent card above the log: uniform collapsible rows, all collapsed by default, and the Step
+// system prompt row opening the FULL composed prompt exactly as it was sent to the model. A sub-agent
+// with a step prompt when the live data holds one (a pipeline step agent), else skipped with the reason.
+test('the agent card: collapsed rows, the open Step system prompt with the verbatim composed text', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const w = await firstWs(page);
+  test.skip(!w, 'the live data holds no workspace');
+  await openLive(page, w.id);
+  const withStep = await page.evaluate(() => {
+    for (const [id, a] of (window as any).agents.entries()) {
+      if (id !== 'arbiter' && a.agent.stepPrompt) return { id };
+    }
+    return null;
+  });
+  test.skip(!withStep, 'the live data holds no agent with a step prompt');
+  // the card rows are the shot's subject, hidden by the off-by-default Agent run details toggle: the per-workspace
+  // view pref is the same browser-local class of state as the panel-width pref the metrics live shots set
+  await page.evaluate((k: string) => localStorage.setItem(k, JSON.stringify({ arbiter: { card: true } })), `jarvis.view.${w.id}`);
+  await page.evaluate((id: string) => (window as any).select(id), withStep!.id);
+  const rows = [['#stepprompt', 'Step system prompt'], ['#taskrow', 'Task'], ['#cwdrow', 'Working folder']];
+  for (const [sel, label] of rows) {
+    const row = page.locator(sel);
+    await expect(row).toBeVisible();
+    await expect(row.locator('summary')).toHaveText(label);
+    await expect(row).not.toHaveAttribute('open', ''); // every row is collapsed by default
+  }
+  await expect(page.locator('#cardsep')).toBeVisible(); // the house rule closes the card off the log
+  await bk.shoot(page, 'agent-card-collapsed', page.locator('#panel'));
+  const sp = page.locator('#stepprompt');
+  await sp.locator('summary').click(); // the first expand fetches the composed prompt
+  const composed = (await getJson(page, `/api/agent-prompt?ws=${w.id}&id=${encodeURIComponent(withStep!.id)}`)).text as string;
+  await expect(sp.locator('pre')).toHaveText(composed); // what the card shows is what the model received
+  expect(composed.includes((await page.evaluate((id: string) => (window as any).agents.get(id).agent.stepPrompt, withStep!.id)) as string)).toBe(true); // the stored step text rides inside, untruncated
+  await bk.shoot(page, 'agent-card-stepprompt-open', page.locator('#panel'));
+});
+
+// ---- the arbiter's own chat: the same card with two rows only, "System prompt" (no Step) and
+// "Working folder", never a Task row.
+test('the arbiter card: System prompt and Working folder, no Task row', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const w = await firstWs(page);
+  test.skip(!w, 'the live data holds no workspace');
+  await openLive(page, w.id);
+  // the arbiter's card rows show for the shot: the per-workspace view pref flips the off-by-default Agent run details toggle
+  await page.evaluate((k: string) => localStorage.setItem(k, JSON.stringify({ arbiter: { card: true } })), `jarvis.view.${w.id}`);
+  await page.evaluate(() => (window as any).select('arbiter'));
+  await expect(page.locator('#stepprompt')).toBeVisible();
+  await expect(page.locator('#stepprompt summary')).toHaveText('System prompt'); // no Step: the arbiter is not a step
+  await expect(page.locator('#taskrow')).toBeHidden(); // its stored task is empty
+  const cwd = page.locator('#cwdrow');
+  await expect(cwd).toBeVisible();
+  await expect(cwd.locator('summary')).toHaveText('Working folder');
+  await expect(page.locator('#cardsep')).toBeVisible();
+  await bk.shoot(page, 'agent-card-arbiter', page.locator('#panel'));
 });

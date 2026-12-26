@@ -18,11 +18,13 @@ const settled = (loc: Locator) => expect.poll(() => loc.evaluate((e) => e.getAni
 
 async function openArbiter(page: Page, project = projectDir()) {
   const name = uniq('pn'), ws = await createWs(page, name, { project });
+  await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the arbiter's card rows are the settled-selection proof below, hidden by the off-by-default Agent run details toggle
   await open(page, name);
   await arbiter(page);
   await expect(page.locator('#panel.open')).toHaveCount(1);
-  await expect(page.locator('#taskhead')).toBeVisible(); // the real arbiter entry has a cwd; only the openLoading placeholder keeps it hidden
-  await expect(page.locator('#taskhead summary')).toHaveText('cwd'); // the selection is settled: a late select() would swap the composer text
+  await expect(page.locator('#cwdrow')).toBeVisible(); // the real arbiter entry has a cwd; only the openLoading placeholder keeps it hidden
+  await expect(page.locator('#cwdrow summary')).toHaveText('Working folder'); // the selection is settled: a late select() would swap the composer text
+  await expect(page.locator('#taskrow')).toBeHidden(); // the arbiter's stored task is empty: its card has no Task row
   return { name, ws, project };
 }
 

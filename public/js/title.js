@@ -1,4 +1,5 @@
 import { $ } from './util/dom.js';
+import { toast } from './util/toast.js';
 import { agents, ARBITER, kidsOf, selected, settingsModel, wsArbModel, wsCost, WS } from './state.js';
 import { connOfAgent, rawLabel, renderVia } from './squads.js';
 // The open chat's header: title, cost, context and the STOP/COMPACT/RESET buttons.
@@ -62,6 +63,51 @@ export const modelLabel = (ag) => {
 };
 // Cost of an agent plus everything it spawned, recursively.
 const subtreeCost = (id) => (agents.get(id)?.agent.costUsd ?? 0) + kidsOf(id).reduce((s, c) => s + subtreeCost(c.agent.id), 0);
+// The card above the log: uniform collapsible rows of one control (the 12px summary plus the mono pre),
+// every row collapsed by default and rebuilt from the agent's own fields at every select; a row whose fact
+// is missing hides, and the separator hides with the last row. The prompt row opens the FULL composed
+// prompt exactly as the session start sent it (the lazy fetch below), the arbiter's row reads "System
+// prompt" (no Step: the arbiter is not a step) and shows for the arbiter alone without a step prompt.
+const cardRow = (id, label, text) => {
+  const row = $(id);
+  row.hidden = !text;
+  if (text) {
+    row.querySelector('summary').textContent = label;
+    row.querySelector('pre').textContent = text;
+  }
+  return !!text;
+};
+let cardOf = null;
+export function renderCard() {
+  const a = agents.get(selected);
+  if (!a) return;
+  const arb = selected === ARBITER;
+  const sp = $('stepprompt');
+  if (cardOf !== selected) { cardOf = selected; for (const r of [sp, $('taskrow'), $('cwdrow')]) r.open = false; } // a switch reseals every row: collapsed by default is the card's built state, not a memory of the last agent
+  sp.hidden = !(arb || a.agent.stepPrompt);
+  if (!sp.hidden) {
+    sp.querySelector('summary').textContent = arb ? 'System prompt' : 'Step system prompt';
+    sp.querySelector('pre').textContent = a.prompt ?? '';
+  }
+  const task = cardRow('taskrow', 'Task', a.agent.task);
+  const cwd = cardRow('cwdrow', 'Working folder', a.agent.cwd);
+  $('cardsep').hidden = sp.hidden && !task && !cwd;
+}
+// The prompt row's lazy fetch: the first expand of an agent's row fetches the composed prompt once and
+// caches it on the agent entry (a re-expand reads the cache, never the route again); a failed fetch leaves
+// the row open and empty, so the next expand retries.
+$('stepprompt').addEventListener('toggle', () => {
+  const row = $('stepprompt');
+  if (!row.open) return;
+  const id = selected, a = agents.get(id);
+  if (!a || a.prompt !== undefined || a.prompting) return;
+  a.prompting = true;
+  fetch(`/api/agent-prompt?ws=${encodeURIComponent(WS)}&id=${encodeURIComponent(id)}`)
+    .then((r) => { if (!r.ok) throw new Error(`prompt ${r.status}`); return r.json(); })
+    .then((b) => { a.prompt = b.text ?? ''; if (selected === id) row.querySelector('pre').textContent = a.prompt; })
+    .catch(() => { if (selected === id) toast('the system prompt is not reachable'); })
+    .finally(() => { a.prompting = false; });
+});
 export function renderTitle() {
   const a = agents.get(selected);
   if (!a) return;
@@ -69,9 +115,7 @@ export function renderTitle() {
   const cfg = [modelId(a.agent), a.agent.effort ?? 'medium'].filter(Boolean).join(' · ');
   const own = a.agent.costUsd ?? 0, total = subtreeCost(selected);
   $('ptitle').textContent = name;
-  const sp = $('stepprompt'); // a pipeline step agent's static system prompt, shown collapsed
-  sp.hidden = !a.agent.stepPrompt;
-  sp.querySelector('pre').textContent = a.agent.stepPrompt ?? '';
+  renderCard();
   renderVia();
   $('ptitle').title = `${selected === ARBITER ? '' : `${selected}\n`}${cfg}\n$${own.toFixed(3)} own${total > own ? `, $${total.toFixed(3)} with sub-agents` : ''}`;
   const ctx = a.agent.context;

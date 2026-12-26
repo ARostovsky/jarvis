@@ -166,10 +166,6 @@ function fillLog(a, all = false) {
     const go = () => { const cur = agents.get(a.agent.id); if (cur === a) { fillLog(cur, true); $('log').scrollTop = 0; } }; // a reconnect replaces the entry mid-flight: never render the stale one
     a.earlier ? loadFull(a.agent.id).then(go).catch(() => {}) : go(); // a failed full fetch keeps the row: the click can be repeated
   } });
-  const head = $('taskhead'); // the task and cwd, collapsed like the step system prompt above it
-  head.hidden = !(a.agent.task || a.agent.cwd);
-  head.querySelector('summary').textContent = a.agent.task && a.agent.cwd ? 'task + cwd' : a.agent.cwd ? 'cwd' : 'task';
-  head.querySelector('pre').textContent = [a.agent.task && `task: ${a.agent.task}`, a.agent.cwd && `cwd: ${a.agent.cwd}`].filter(Boolean).join('\n');
   $('log').replaceChildren(...[more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at, l.toolUseId, a.durs, l)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
   if (more) more.classList.add('more');
 }

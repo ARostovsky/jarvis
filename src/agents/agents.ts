@@ -2156,16 +2156,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return `\n\n# Pending global memory promotes\n${rows.map((p: any) => `${p.name} (${String(p.hash).slice(0, 12)}) - awaiting the user's approval${p.summary ? ` - ${p.summary}` : ''}`).join('\n')}`;
   };
 
-  function agentOptions(a: Agent): Options {
+  // The composed system prompt exactly as a session start sends it to the model: the agent's own block (the
+  // arbiter's assembled prompt, a lead's, a plain board agent's) plus the step prompt and, for a role or
+  // logist session, the per-connection context prompt (squads.json contextPrompts), the one assembly site:
+  // appended after the step prompt, never for the arbiter, resolved from the effective connection at each
+  // session start (an edit applies to the next session). Kept off the stored stepPrompt on purpose: the
+  // pipeline's rolePromptOf comparison of a parked agent must not see it. agentOptions() and the
+  // /api/agent-prompt route build it here, so what the card shows is what the agent received; pure, with
+  // none of the ensureOwnNotes() side effect a session start carries.
+  function composedPrompt(a: Agent): string {
     const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
     const project = meta.project ? `\nThis workspace is about the project at ${meta.project}; spawn_agent uses it as repo unless you pass another.` : '';
     const wsDir = meta.notes ? workspaceDir(meta as { id: string; notes: string }) : '';
-    if (meta.notes && a.id === ARBITER) ensureOwnNotes();
     const notes = !meta.notes ? '' : a.id === ARBITER
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
     const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf(), meta.memberOverrides) : '');
+    return [prompt, ...(a.stepPrompt ? [a.stepPrompt] : []), ...(a.id !== ARBITER && (a.role || a.logist) ? [contextPromptFor(readStore(), connectionOf(a)?.id)] : [])].filter(Boolean).join('\n\n');
+  }
+
+  function agentOptions(a: Agent): Options {
+    const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
+    if (meta.notes && a.id === ARBITER) ensureOwnNotes();
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
@@ -2178,13 +2191,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // traffic goes through the jarvis buses only.
       disallowedTools: ['Agent', 'Task', ...HARNESS_PEER_TOOLS],
       ...(a.id !== ARBITER ? sdkLimits(squadLimits()) : {}),
-      // The per-connection context prompt (squads.json contextPrompts), the one assembly site: appended for a role
-      // or logist session after its step prompt, never for the arbiter, resolved from the effective connection at
-      // each session start (an edit applies to the next session). Kept off the stored stepPrompt on purpose: the
-      // pipeline's rolePromptOf comparison of a parked agent must not see it.
       systemPrompt: {
         type: 'preset', preset: 'claude_code',
-        append: [prompt, ...(a.stepPrompt ? [a.stepPrompt] : []), ...(a.id !== ARBITER && (a.role || a.logist) ? [contextPromptFor(readStore(), connectionOf(a)?.id)] : [])].filter(Boolean).join('\n\n'),
+        append: composedPrompt(a),
       },
     };
   }
@@ -2466,6 +2475,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     snapshot,
     agentLog,
     reportText,
+    // The composed system prompt of one agent exactly as a session start sends it (GET /api/agent-prompt, the
+    // card's prompt row); undefined for an unknown id, so the route answers 404. Read-only: composes from the
+    // current workspace meta, starts no session, changes nothing.
+    agentPrompt: (id: string): string | undefined => { const a = agents.get(id); return a ? composedPrompt(a) : undefined; },
     recent: (n: number) => history.slice(-Math.max(0, n)).map((en) => en.line), // the `&replay=N` backfill of /api/events (the Telegram bridge)
     summary,
     markReportSeen,

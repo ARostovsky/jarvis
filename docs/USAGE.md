@@ -29,6 +29,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 ### Log and chat
 
 - Click a circle to open its log: task, messages, tool calls with their wall time, cost per step.
+- Above the log sits the agent's card: uniform collapsible rows, all closed until you click a label. **Step system prompt** opens the full prompt exactly as it was sent to the model, the role prompt and the whole wrapper around it, untruncated; **Task** holds the task text, **Working folder** the folder the agent works in. A row whose fact is missing is not shown at all. Jarvis's own card has **System prompt** and **Working folder** only.
 - A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest. Nothing is deleted.
 - A finished report shows only its header line (agent, verdict, size) with an **unfold full text** link: the click grows the whole report below the line, rendered as markdown with its own scrollbar, and **fold** collapses it back. The same link on a cut outgoing message grows the whole message. No preview text clutters the chat.
 - An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast.
