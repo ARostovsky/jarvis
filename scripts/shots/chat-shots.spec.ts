@@ -1,6 +1,6 @@
 // Screenshots of every state of the chat area: the log's content kinds (code fences, tables, links,
-// cost and timestamps, streaming, the earlier-lines fold), the task head, the VIEW menu, the header's
-// context meter, the composer (guard, draft, autosize) and the ask cards and the error toast.
+// cost and timestamps, streaming, the earlier-lines fold, the report unfold), the task head, the VIEW
+// menu, the header's context meter, the composer (guard, draft, autosize) and the ask cards and the error toast.
 // Not part of `npm run e2e`. Usage: SHOTS_DIR=<folder> E2E_PORT=4750 npm run shots:chat
 // Every capture is preceded by DOM assertions of the state it names; the afterAll check fails the run
 // unless every png exists and is non-trivially sized.
@@ -149,6 +149,52 @@ test('chat-log-links.png: a bare URL, a file path and an agent id all render as 
   await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === 'arbiter').at(-1)?.status).toBe('idle');
   await expect(page.locator('#log .tool .dur').last()).toHaveText(/^ · [\d.]+ s$/); // the wall-time label of the tool call, its own muted span
   await shoot(page, 'chat-log-links');
+});
+
+test('chat-report-unfold.png: a folded and an unfolded report line and an unfolded outgoing line', async ({ page }) => {
+  test.setTimeout(120_000);
+  const name = uniq('chat');
+  const ws = await createWs(page, name);
+  madeWs.push(ws);
+  // The chat panel at 600 px (the default is 440) so the three states fit one picture, and the report
+  // lines shown: the Reports from agents VIEW filter is off by default.
+  await page.addInitScript(([id]) => {
+    localStorage.setItem(`jarvis.panel.${id}`, JSON.stringify({ w: 600, x: 16, t: 56, b: 16 }));
+    localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { report: true } }));
+  }, [ws]);
+  await open(page, name);
+  // The task is also the report body: the fake's echo says the whole message as one text block, so the
+  // finish line names a many-line report and the spawn's outgoing line carries the same text, cut at 300.
+  const pad = 'The quick padding line repeats so the tail of the body sits past the old five hundred character preview window of the chat. ';
+  const task = `VERDICT: partial\necho\n## Report\nThe chat preview is gone for good; the unfold serves the whole body.\n- the grown block keeps its inner scrollbar\n- the fold tail collapses it back\n${pad.repeat(7)}Deep in the body sits tailword, past the preview window.\n\n\n`;
+  const spawn = (agent: string) => say(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: agent, task })}`);
+  expect((await spawn('rep1')).ok()).toBe(true);
+  const rep1 = () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'rep1')?.agent.id;
+  await expect.poll(() => rep1()).toBeTruthy();
+  const outgoing = page.locator('#log .outgoing').filter({ hasText: `⇒ ${rep1()}:` });
+  await expect(outgoing).toContainText('…'); // the 300-char display cut of the spawn's task line
+  await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === rep1() && e.finish === true), { timeout: 15_000 }).toBe(true);
+  expect((await spawn('rep2')).ok()).toBe(true);
+  const rep2 = () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'rep2')?.agent.id;
+  await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === rep2() && e.finish === true), { timeout: 15_000 }).toBe(true);
+  const reportLine = (agent: () => string | undefined) => page.locator('#log .report').filter({ hasText: `⇐ ${agent()}:` });
+  await expect(reportLine(rep1)).toHaveCount(1);
+  await expect(reportLine(rep2)).toHaveCount(1);
+  // the folded report line: the header and the affordance are its whole visible content, nothing of the body
+  await expect(reportLine(rep2)).toContainText('unfold full text ▾');
+  await expect(reportLine(rep2)).not.toContainText('tailword');
+  // the unfolded incoming report: the full text grown below the line as a bordered block of rendered markdown
+  await reportLine(rep1).locator('.unf').click();
+  const block = page.locator('#log .unfold.report');
+  await expect(block).toContainText('tailword');
+  await expect(block.locator('h2')).toHaveText('Report');
+  await expect(reportLine(rep1).locator('.unf')).toHaveText('fold ▴'); // the affordance turned into the inline fold link, its place unchanged
+  // the unfolded outgoing line: the same growth from the line's own local text
+  await outgoing.locator('.unf').click();
+  const outBlock = page.locator('#log .unfold.outgoing');
+  await expect(outBlock).toContainText('tailword');
+  await expect(outBlock.locator('h2')).toHaveText('Report');
+  await shoot(page, 'chat-report-unfold');
 });
 
 test('chat-log-board-intercom.png: a board note and mail from another workspace show their line formats', async ({ page }) => {
@@ -413,6 +459,7 @@ test('chat-toast.png: a refused send shows the error toast with its close cross'
 // (merged with the one of the voice spec when both run into the same folder).
 const SHOTS = [
   'chat-log-code-fence', 'chat-log-table', 'chat-log-earlier-lines', 'chat-log-cost-timestamps', 'chat-log-streaming', 'chat-log-links', 'chat-log-board-intercom',
+  'chat-report-unfold',
   'chat-taskhead', 'chat-view-menu', 'chat-view-menu-agent', 'chat-pmeta-full',
   'chat-composer-locked', 'chat-composer-unlocked', 'chat-composer-draft', 'chat-composer-autosize',
   'chat-ask-permission', 'chat-ask-question', 'chat-ask-stacked', 'chat-toast',

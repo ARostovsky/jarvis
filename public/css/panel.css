@@ -301,6 +301,23 @@
   cursor: pointer;
   text-decoration: underline;
 }
+#log .unf {
+  color: var(--cyan);
+  cursor: pointer;
+  text-decoration: underline;
+  margin-left: 8px;
+}
+#log .unfold {
+  color: var(--text); /* the block reads as body text, not with the line's report or amber color */
+  border: var(--rule);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+}
+#log .unfold .ubody {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 0; /* the block's own padding is the only air below the body; the #log div rule's 8px would double it */
+}
 #log:not(.hide-ts) [data-ts]::before {
   content: attr(data-ts);
   font-size: var(--fs-min);

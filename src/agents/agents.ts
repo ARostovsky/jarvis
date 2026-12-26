@@ -706,7 +706,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         clearTimeout(s.settle);
         clearTimeout(s.timer);
         s.timer = undefined; // a message during the interrupt window keeps the session: its turn runs after the interrupted one
-        if (gating.has(a.id)) emit('text', { agentId: a.id, text: 'gate cancelled: new turn' });
+        if (gating.has(a.id)) emit('text', { agentId: a.id, text: 'gate cancelled: new turn', notice: true });
         if (turnEnding.get(a.id) === s) turnEnding.delete(a.id); // a new turn is real again: a stop must interrupt it
         cancelGate(a.id); // a new turn supersedes the report of the gated one
         setStatus(a, 'running');
@@ -977,7 +977,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const gone = !current() || !agents.has(a.id) || a.status !== status0, // current(): a stop and a message meanwhile started a newer session
              pushed = s.pushSeq !== push0;
           if (gone || pushed) gate = undefined;
-          else if (skipped) emit('text', { agentId: a.id, text: 'gate skipped: no changes' });
+          else if (skipped) emit('text', { agentId: a.id, text: 'gate skipped: no changes', notice: true }); // a server marker, not the agent's words: a finish line's unfold must land on the report, and reportText skips notices
           if (sends && !gate && !gone && !pushed) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // after the git work, so the parent keeps waiting for this child until its report goes out. An interrupted turn is neither done nor failed: its status is stopped, or running when a message is queued
           // The delivery layer: the finish message header carries the verdict and the report size; only a
           // non-green report adds a preview, and the full text stays available via read_agent.
@@ -1030,7 +1030,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (gate) { // the agent stays running until the gate ends
             const run = runGate(gate, a.cwd), g = { kill: run.kill };
             gating.set(a.id, g);
-            emit('text', { agentId: a.id, text: `gate running: ${gate}` });
+            emit('text', { agentId: a.id, text: `gate running: ${gate}`, notice: true });
             run.then(async (r) => {
               if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
               gating.delete(a.id);
@@ -1172,7 +1172,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // `logistTo`: the workspaces whose messages this report answers; a shared logist reports to their arbiters,
   // not to the owner's (the agent entry is not in their workspace, so list_agents and read_agent miss it there).
   // An own-workspace send folded into the same turn keeps the parent route below for the owner.
-  // `display`: the chat's cut of a final report (head + notes, no preview); the parent still receives `text`
+  // `display`: the chat's cut of a final report (head + notes, no preview; the client renders the head line alone
+  // and grows the notes into the unfold below the fetched body); the parent still receives `text`
   // whole, and the routed event carries `finish: true` so the log line can offer the unfold.
   function report(a: Agent, text: string, final = false, logistTo?: string[], display?: string) {
     const foreign = [...new Set((logistTo ?? []).filter((w) => w !== meta.id))]; // a folded turn can list a sender twice

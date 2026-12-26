@@ -508,8 +508,11 @@ test('clear_runners keepCurrent leaves only the unfinished rows; agents never ge
   expect(await callTool(page, p.ws, 'clear_runners', { ids: ['k4'] })).toContain('"removed": 1');
 
   expect((await say(page, p.ws, 'tool mcp__jarvis__spawn_agent {"name":"helper","task":"option allowedTools"}')).ok()).toBe(true);
-  await expect.poll(() => events(p.ws).some((e) => e.type === 'routed' && e.to === 'arbiter' && /allowedTools=/.test(e.text))).toBe(true);
-  const tools = events(p.ws).find((e) => e.type === 'routed' && e.to === 'arbiter' && /allowedTools=/.test(e.text)).text as string;
+  const helper = () => events(p.ws).find((e) => e.type === 'spawned' && e.agent.name === 'helper')?.agent.id;
+  await expect.poll(() => helper()).toBeTruthy();
+  await expect.poll(() => events(p.ws).some((e) => e.type === 'routed' && e.from === helper() && e.finish === true)).toBe(true); // the turn ended and reported: the header-only finish line
+  const tools = String(events(p.ws).find((e) => e.type === 'text' && e.agentId === helper() && String(e.text).startsWith('allowedTools='))?.text ?? '');
+  expect(tools).toMatch(/^allowedTools=/); // the worker dumped its allowedTools, the body behind the finish header
   for (const t of ['watch_runners', 'clear_runners', 'runners_status', 'propose_runner_source']) expect(tools).not.toContain(t);
 });
 

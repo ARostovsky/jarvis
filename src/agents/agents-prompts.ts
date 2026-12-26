@@ -99,9 +99,9 @@ export function capReport(green: boolean, text: string) {
 }
 
 // The two shapes of a finish message. The parent agent receives `delivered` (head + preview + notes); the
-// chat's routed event shows `display` (head + notes, no preview), where the unfold affordance fetches the
-// full report text from the server. The header line carries the parsed verdict (the status when none was
-// parsed) and the full report size; a turn without reply text says so instead of naming a size, because the
+// chat's routed event carries `display` (head + notes, no preview), which the client renders as its head line
+// alone, the notes riding into the unfold below the fetched report body. The header line carries the parsed
+// verdict (the status when none was parsed) and the full report size; a turn without reply text says so instead of naming a size, because the
 // stored message read_agent serves is the one of an earlier turn and may be stale. A green report (verified,
 // no gate downgrade) sends no body, any other outcome adds the preview, and the server notes ride after it.
 export function finishParts(id: string, status: string, verdict: Verdict, text: string, notes = ''): { delivered: string; display: string } {

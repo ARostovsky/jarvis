@@ -62,6 +62,27 @@ test('an agent that changed nothing skips the gate and says so', async () => {
   assert.doesNotMatch(t, /gate passed/);
 });
 
+// The gate markers are notices: a finish line's unfold (reportText, the read_agent route) walks back to the
+// sender's latest non-notice text, so it must land on the report, never on the marker; the marker still renders
+// in the agent's log. Both shapes: the skipped gate and the running one.
+test('the gate markers are notices, so the finish line unfolds the real report while the marker still renders', async () => {
+  for (const [name, edit, marker] of [['unfskip', '', 'gate skipped: no changes'], ['unfrun', 'write change.txt x\n', 'gate running: echo all green']] as const) {
+    const w = addWorkspace(name, repos.pass);
+    const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
+    const events = (): any[] => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    w.sendToAgent(ARBITER, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'worker', task: `${edit}say VERDICT: verified\nsay done` })}\nresult`, 'system');
+    await until(() => reports(events).length > 0);
+    const id = events().find((e) => e.type === 'spawned' && e.agent.name === 'worker').agent.id as string;
+    const mark = events().find((e) => e.type === 'text' && e.agentId === id && (e.text as string).startsWith(marker));
+    assert.ok(mark, `no ${marker} marker in the log`);
+    assert.equal(mark.notice, true, 'the marker is a server notice, not what the agent said');
+    assert.ok(JSON.parse(w.agentLog(id)).events.some((e: any) => String(e.text) === marker), 'the agent log still renders the marker');
+    const pos = events().findIndex((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)) + 1; // a line's log position is its 1-based index
+    assert.equal(w.reportText(id, pos), 'done'); // the real report, not the marker
+    assert.equal(w.reportText(id, 0), 'done'); // unbounded too: reportText skips notices on every walk
+  }
+});
+
 test('a broken repo during the check does not lose the report: the gate runs', async () => {
   const w = addWorkspace('broken', repos.broken);
   const log = join(tmp, 'data', 'jarvis', 'workspaces', w.meta.id, 'events.jsonl');
@@ -136,6 +157,7 @@ test('the log shows the gate start and its cancellation by a new message', async
   g.w.sendToAgent(g.id, 'say again');
   await until(() => !alive(g.pid));
   assert.ok(texts().includes('gate cancelled: new turn'));
+  assert.ok(g.events().filter((e) => e.type === 'text' && e.agentId === g.id && String(e.text).startsWith('gate ')).every((e) => e.notice === true), 'both markers are notices');
 });
 
 test('a held lead waits for a child still in its gate and gets one combined turn', async () => {
