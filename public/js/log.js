@@ -8,9 +8,9 @@ import { fmtTs, fmtTook } from './util/time.js';
 function log(id, cls, text, cost, at, toolUseId) {
   const a = agents.get(id);
   if (!a) return;
-  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, toolUseId, pos: curPos }); return; } // the snapshot has no lines of an agent until its log is opened; lines that arrive live meanwhile wait for `loadLog`
+  if (!a.loaded) { if (!replaying) a.log.push({ cls, text, cost, at, toolUseId, pos: curPos }); return; } // the fetch has not answered yet; lines that arrive live meanwhile wait for it
   if (a.pos !== undefined && curPos <= a.pos) return; // the fetched log already holds it (a loaded log answered after this event was sent)
-  a.log.push({ cls, text, cost, at, toolUseId });
+  a.log.push({ cls, text, cost, at, toolUseId, pos: curPos }); // `pos` lets a full fetch merge with lines that arrived live meanwhile
   if (selected === id && !replaying) appendLog(cls, text, cost, at, toolUseId, a.durs); // a replay is shown by `showLog` at `ready`
 }
 // The log lines [agent, cls, text, cost] an event adds. `statusOf(id)` is the agent's status at that point of the log.
@@ -48,20 +48,41 @@ export function toolDone(e) {
     if (dur) dur.textContent = a.durs.get(e.toolUseId); // absent: the line is not on screen (another agent, outside the built tail); a later render reads `durs`
   }
 }
-// The log of an agent other than Jarvis is fetched when it is opened (the snapshot would be the history of every agent). The fetch sends the log position the entry already holds, so it needs only the lines after it (a snapshot rebuild makes a new entry without one: 0, the whole log). Lines that came live meanwhile and are not in the answer follow it.
+// The log of an agent is fetched when it is opened: first a bounded tail (the last LOG_FETCH line events plus what
+// interleaves, `more` saying older ones exist on the server), and only "earlier lines" fetches the whole log, so a
+// switch never transfers a history of months. The fetch sends the log position the entry already holds (a snapshot
+// rebuild makes a new entry without one: 0, the whole log). Lines that came live meanwhile and are not in the answer
+// stay around it: below the answer's window start in front of it, past its end behind it, whatever of the stream and
+// the fetch was first.
+const LOG_FETCH = 600; // line events of the first fetch: covers the built LOG_TAIL with margin, so the same last lines render as from the whole log
+const fetchLog = (id, pos, tail) => fetch(`/api/agent-log?ws=${encodeURIComponent(WS)}&id=${encodeURIComponent(id)}&pos=${pos}${tail ? `&tail=${tail}` : ''}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); });
+const linesOf = (id, events) => {
+  let st;
+  const lines = [];
+  for (const e of events) { if (e.type === 'status') st = e.status; else if (e.type === 'tool_done') toolDone(e); else for (const [to, cls, text, cost, toolUseId] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at, toolUseId }); }
+  return lines;
+};
+const applyLog = (a, id, answer) => {
+  const kept = a.log.filter((l) => l.pos < answer.start || l.pos > answer.pos); // the queued lines the answer does not hold: below its window's start (a burst can push past a 600-line tail) or raced past its end
+  a.log = [...kept.filter((l) => l.pos < answer.start), ...linesOf(id, answer.events), ...kept.filter((l) => l.pos > answer.pos)]; // position order: the queue arrived in order, so each part is sorted already
+  a.pos = answer.pos;
+  return !!answer.more;
+};
 function loadLog(id) {
   const a = agents.get(id), ws = WS;
   if (!a || a.loaded) return Promise.resolve();
-  return (a.loading ??= fetch(`/api/agent-log?ws=${encodeURIComponent(ws)}&id=${encodeURIComponent(id)}&pos=${a.pos ?? 0}`).then((r) => { if (!r.ok) throw new Error(`log ${r.status}`); return r.json(); }).then(({ pos, events }) => {
+  return (a.loading ??= fetchLog(id, a.pos ?? 0, LOG_FETCH).then((answer) => {
     if (WS !== ws) return;
     if (agents.get(id) !== a) return loadLog(id); // the stream reconnected meanwhile: the entry is a new one
-    let st;
-    const lines = [];
-    for (const e of events) { if (e.type === 'status') st = e.status; else if (e.type === 'tool_done') toolDone(e); else for (const [to, cls, text, cost, toolUseId] of logLines(e, () => st)) if (to === id) lines.push({ cls, text, cost, at: e.at, toolUseId }); }
-    a.log = [...lines, ...a.log.filter((l) => l.pos > pos)];
-    a.pos = pos;
+    a.earlier = applyLog(a, id, answer); // true: older events exist on the server, "earlier lines" fetches them
     a.loaded = true;
   }).finally(() => { a.loading = null; }));
+}
+// The whole log of an agent whose first fetch was a tail: fetched once, when "earlier lines" is clicked.
+function loadFull(id) {
+  const a = agents.get(id);
+  if (!a?.earlier) return Promise.resolve();
+  return (a.fulling ??= fetchLog(id, 0).then((answer) => { if (agents.get(id) === a) (applyLog(a, id, answer), (a.earlier = false)); }).finally(() => { a.fulling = null; }));
 }
 function logLine(cls, text, cost, at, toolUseId, durs) {
   const d = document.createElement('div');
@@ -86,7 +107,10 @@ export function showLog(id) {
 const LOG_TAIL = 300;
 function fillLog(a, all = false) {
   const lines = a.loaded ? a.log : [], skip = all ? 0 : Math.max(0, lines.length - LOG_TAIL);
-  const more = skip && Object.assign(logLine('meta', `▲ ${skip} earlier lines`), { onclick: () => { fillLog(a, true); $('log').scrollTop = 0; } });
+  const more = skip && Object.assign(logLine('meta', a.earlier ? '▲ earlier lines' : `▲ ${skip} earlier lines`), { onclick: () => {
+    const go = () => { const cur = agents.get(a.agent.id); if (cur === a) { fillLog(cur, true); $('log').scrollTop = 0; } }; // a reconnect replaces the entry mid-flight: never render the stale one
+    a.earlier ? loadFull(a.agent.id).then(go).catch(() => {}) : go(); // a failed full fetch keeps the row: the click can be repeated
+  } });
   const head = $('taskhead'); // the task and cwd, collapsed like the step system prompt above it
   head.hidden = !(a.agent.task || a.agent.cwd);
   head.querySelector('summary').textContent = a.agent.task && a.agent.cwd ? 'task + cwd' : a.agent.cwd ? 'cwd' : 'task';

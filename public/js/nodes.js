@@ -16,7 +16,7 @@ import { ctxPct, stoppable, syncStop } from './title.js';
 export function addAgent(agent, at = Date.now()) {
   if (agents.has(agent.id)) return Object.assign(agents.get(agent.id).agent, agent);
   if (agent.id === ARBITER) {
-    agents.set(ARBITER, { agent, g: $('core'), log: [], durs: new Map(), loaded: true });
+    agents.set(ARBITER, { agent, g: $('core'), log: [], durs: new Map(), loaded: !replaying }); // the chat log is fetched like any agent's: the snapshot carries state, not lines
     return setStatus(ARBITER, agent.status, at);
   }
   const fold = replaying ? ' folded' : ''; // unplaced until `ready` lays them out

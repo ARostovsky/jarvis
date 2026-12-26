@@ -38,6 +38,15 @@ export const handlers = {
     else if (agents.has(selected)) { renderTitle(); syncStop(); showLog(selected); $('log').scrollTop = $('log').scrollHeight; } // after a reconnect: the entries are new
     else $('pclose').onclick(); // the open agent was removed while the link was down
   },
+  // The state batch (the whole snapshot in one event, no log replay): the agents with their current state, the
+  // current panels, the pending proposals and asks. The chat comes from the log fetch at `ready`, not from here.
+  state: (e) => {
+    for (const a of e.agents) addAgent(a, a.since);
+    for (const [id, name] of Object.entries(e.tools ?? {})) { const a = agents.get(id); if (a?.act) a.act.textContent = short(name.replace(/^mcp__\w+?__/, ''), 18); }
+    for (const p of e.panels ?? []) handlers[p.type]?.(p); // panel and panel_status events: each through its own handler, a status must not clobber the panel
+    for (const p of e.proposals ?? []) handlers[p.type]?.(p);
+    for (const ask of e.asks ?? []) showAsk(ask);
+  },
   delta: (e) => {
     const a = agents.get(e.agentId);
     if (!a) return;
@@ -59,7 +68,7 @@ export const handlers = {
   text: (e) => { endLive(e.agentId); logEvent(e); },
   tool: (e) => {
     endLive(e.agentId);
-    if (!e.slim) logEvent(e); // slim: the snapshot's last tool of an agent whose log is not loaded, just the label
+    logEvent(e);
     const a = agents.get(e.agentId);
     if (a?.act) a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18);
   },
@@ -78,7 +87,7 @@ export const handlers = {
   result: (e) => {
     const a = agents.get(e.agentId);
     if (a) a.agent.costUsd = e.costUsd;
-    if (!e.slim) logEvent(e); // slim: the snapshot's last result of an agent whose log is not loaded, just its cost
+    logEvent(e);
     renderTitle();
   },
   runtime: (e) => {

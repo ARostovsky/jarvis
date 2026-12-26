@@ -77,7 +77,7 @@ test('the snapshot carries the current version of a panel, not every version of 
   expect(sse).toContain('"v":5');
 });
 
-test('the snapshot holds the log of Jarvis only: another agent log is fetched when it is opened, with log events of the rest', async ({ page }) => {
+test('the snapshot is one state batch and no log line: the chat tail is a bounded fetch, another agent log is fetched when it is opened', async ({ page }) => {
   const name = uniq('lazy'), ws = await createWs(page, name);
   expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   const cwd = tmp('agent'), at = Date.now() - 3600_000;
@@ -99,10 +99,12 @@ test('the snapshot holds the log of Jarvis only: another agent log is fetched wh
     rd.cancel();
     return text;
   }, ws);
-  expect(sse).toContain('old arbiter line');
+  expect(sse).toContain('"type":"state"'); // the whole snapshot: one batch, its size the graph, not the history
+  expect(sse).toContain('"agents":'); // the current agents with their state
+  expect(sse).not.toContain('old arbiter line'); // no log line rides in it
   expect(sse).not.toContain('old worker line');
-  expect(sse).toContain('"slim":true');
-  await expect(page.locator('#log')).toContainText('old arbiter line');
+  expect(sse).not.toContain('"slim":true'); // the slim markers are agent fields now
+  await expect(page.locator('#log')).toContainText('old arbiter line'); // the chat tail: the bounded agent-log fetch
   await page.evaluate(() => (0, eval)('select')('w1'));
   await expect(page.locator('#log')).toContainText('old worker line');
   await expect(page.locator('#log')).toContainText(/⇐ .*: do it/);
@@ -228,4 +230,33 @@ test('after a switch the header and the core show the real model, effort and sta
   await expect(page.locator('#log')).not.toContainText('loading…');
   await expect(page.locator('#pmeta')).toContainText('high');
   await expect(page.locator('#core')).toHaveClass(/running/);
+});
+
+// A workspace past the rotation bound (20k events): the server keeps only the fresh tail in RAM, the disk file
+// keeps everything. A switch renders the chat through the bounded tail fetch, and "earlier lines" reads the whole
+// log back from disk, so nothing is lost and boot replay from disk still restores state.
+test('a workspace past the rotation bound switches on its tail, and "earlier lines" fetches the whole disk log', async ({ page }) => {
+  test.setTimeout(90_000);
+  const name = uniq('rot'), ws = await createWs(page, name);
+  expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
+  const n = 20_100; // past HISTORY_MAX_EVENTS (20k): boot replay rotates the RAM tail down to 15k
+  const lines: string[] = [];
+  for (let i = 0; i < n; i++) lines.push(JSON.stringify({ type: 'text', at: 1 + i, agentId: 'arbiter', text: `rot line ${i}` }));
+  appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), lines.join('\n') + '\n');
+  expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
+  await open(page, name);
+  await expect(page.locator('#log')).toContainText(`rot line ${n - 1}`); // the chat tail renders
+  await expect(page.locator('#log div', { hasText: /^rot line \d+$/ })).toHaveCount(300); // only the built tail
+  await expect(page.locator('#log .more')).toHaveText('▲ earlier lines'); // the tail window: the count lives on the server
+  const whole = await page.evaluate(async ([ws, n]) => {
+    const r = await fetch(`/api/agent-log?ws=${ws}&id=arbiter&pos=0`); // the whole log, served from disk past the rotation
+    const { pos, events } = await r.json();
+    return { pos, texts: events.filter((e: any) => e.type === 'text').length, last: events.at(-1).text };
+  }, [ws, n]);
+  expect(whole.texts).toBe(n); // rotation dropped RAM only: the disk still answers every event
+  expect(whole.pos).toBeGreaterThanOrEqual(n);
+  expect(whole.last).toBe(`rot line ${n - 1}`);
+  await page.locator('#log .more').click();
+  await expect(page.locator('#log div', { hasText: /^rot line \d+$/ })).toHaveCount(n); // the full log renders
+  await expect(page.locator('#log .more')).toHaveCount(0);
 });
