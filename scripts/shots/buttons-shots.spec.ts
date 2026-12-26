@@ -363,33 +363,40 @@ test('the composer and the ask dialog', async ({ page }) => {
   const dim = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--op-disabled')));
   await expect(page.locator('#send')).toHaveCSS('opacity', String(dim));
   await page.evaluate(() => { (document.getElementById('dinput') as HTMLInputElement).readOnly = false; });
-  // the permission ask: the first live ask of the page session opens the dialog by itself, ALLOW / DENY in the pane
-  await say(page, scene.ws, 'perm Bash {"command":"rm -rf build"}');
-  await expect(page.locator('#askDlg')).toBeVisible();
+  // the permission asks: the spawned asker's ask is a live one, it opens the dialog by itself; the own
+  // perm that follows arrives while the dialog is open, so it docks behind it unopened, the amber dot
+  await say(page, scene.ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'asker', task: 'perm Write {"file_path":"/tmp/a","content":"b"}' })}`);
   const pane = page.locator('#askPanes .ask-pane:not([hidden])');
-  await expect(pane).toContainText('arbiter wants Bash');
-  await expect(pane.getByRole('button', { name: 'ALLOW' })).toBeVisible();
-  await shot(page, 'buttons-ask-perm-8.png', page.locator('#askDlg'));
-  await audit(page, 'buttons-ask-perm-8.png', '#askPanes');
-  await expect(page.locator('#askPillN')).toHaveText('1');
-  await pane.getByRole('button', { name: 'DENY' }).click();
-  await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
-  // the question ask: every later arrival only docks, the pill carries the amber dot until it is opened
-  const questions = [{ question: 'Which layout?', header: 'Layout', multiSelect: false, options: [{ label: 'Sidebar', description: 'agents listed on the left' }, { label: 'Tabs', description: 'one tab per agent' }] }];
-  await say(page, scene.ws, 'perm AskUserQuestion ' + JSON.stringify({ questions }));
-  await expect(page.locator('#askPillN')).toHaveText('1');
+  await expect(page.locator('#askDlg')).toBeVisible();
+  await expect(pane).toContainText(/wants Write/); // the spawned agent's id carries its suffix
+  await say(page, scene.ws, 'perm Bash {"command":"rm -rf build"}');
+  await expect(page.locator('#askPillN')).toHaveText('2'); // the own perm docked behind the open dialog
   await expect(page.locator('#askPill')).toHaveClass(/unopened/); // docked, never opened yet: the amber dot
-  await expect(page.locator('#askDlg')).not.toBeVisible(); // nothing paints over the pill's corner
+  await page.keyboard.press('Escape'); // collapse: the dock pill holds both asks, the dot stays lit
   expect((await page.evaluate(() => (window as unknown as { askInfo: () => { unopened: number } }).askInfo())).unopened).toBeGreaterThan(0); // the dot's state, straight from the source
   await shot(page, 'buttons-ask-pill-38.png', undefined, { x: 0, y: 660, width: 360, height: 240 }); // the dock pill in the bottom-left corner: a body crop, the corner itself in frame
   await page.locator('#askPill').click();
-  await expect(page.locator('#askDlg')).toBeVisible();
+  await expect(pane).toContainText('arbiter wants Bash'); // the pill opens the dialog on the first unopened tab: the own perm
+  await expect(pane.getByRole('button', { name: 'ALLOW' })).toBeVisible();
+  await expect(page.locator('#askPillN')).toHaveText('2');
+  await shot(page, 'buttons-ask-perm-8.png', page.locator('#askDlg'));
+  await audit(page, 'buttons-ask-perm-8.png', '#askPanes');
+  await pane.getByRole('button', { name: 'DENY' }).click(); // the answer frees the session for the question ask
+  await expect(pane).toContainText(/wants Write/); // the removal selects the asker's pane again
+  // the question ask: it arrives while the dialog is open, so it docks behind it; its own tab opens the pane
+  const questions = [{ question: 'Which layout?', header: 'Layout', multiSelect: false, options: [{ label: 'Sidebar', description: 'agents listed on the left' }, { label: 'Tabs', description: 'one tab per agent' }] }];
+  await say(page, scene.ws, 'perm AskUserQuestion ' + JSON.stringify({ questions }));
+  await expect(page.locator('#askPillN')).toHaveText('2');
+  await page.locator('#askRail .ask-tab').nth(2).click();
   await expect(pane).toContainText('arbiter asks');
   await expect(pane.getByRole('button', { name: 'ANSWER' })).toBeDisabled();
   await shot(page, 'buttons-ask-question-9.png', page.locator('#askDlg'));
   await audit(page, 'buttons-ask-question-9.png', '#askPanes');
   await pane.getByRole('button', { name: 'SKIP' }).click();
+  await expect(pane).toContainText(/wants Write/); // the removal selects the asker's pane again
+  await pane.getByRole('button', { name: 'DENY' }).click(); // clean the corner: nothing waits, the pill hides
   await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
+  await expect(page.locator('#askPill')).toBeHidden();
 });
 
 test('the new workspace dialog and its head cross', async ({ page }) => {

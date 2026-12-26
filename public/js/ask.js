@@ -41,7 +41,6 @@ function sendAnswer(reqId, body, clicked, buttons, onFail) {
     if (!ok) onFail?.(); // the pane's own rule (an ANSWER stays off until every question has an answer)
   });
 }
-let liveArrived = false; // the page session's first live ask-type event opened the dialog; a replayed item never does
 
 const firstUnopened = () => { for (const k of items.keys()) if (!opened.has(k)) return k; return null; };
 const renumber = () => { let i = 1; for (const it of items.values()) it.tab.textContent = String(i++); };
@@ -89,7 +88,6 @@ new MutationObserver(() => {
 }).observe($('asks'), { childList: true });
 
 function swap() {
-  liveArrived = false; // a new epoch began (a workspace switch, a reconnect): its first live ask opens again
   if (WS === lastWs) return; // a reconnect on the same workspace: the items and the page state stay
   const leaving = pageOf(lastWs);
   leaving.opened = opened;
@@ -137,12 +135,11 @@ function addPane(key, pane, opts = {}) {
   // the swapped-in workspace left its dialog open: the first replayed item reopens it, without stealing the focus
   if (restoreOpen) { restoreOpen = false; if (!dlg.open) openDlg(dlg, { nonModal: true }); }
   syncPill();
-  // Q12-C: only the first live ask-type event of a page session opens the dialog by itself, non-modal and
-  // without stealing the focus; replayed items (page load, reconnect, workspace switch) dock quietly.
-  if (!replaying && !liveArrived) {
-    liveArrived = true;
-    if (!dlg.open) { openDlg(dlg, { nonModal: true }); select(firstUnopened() ?? key, false); }
-  }
+  // Every live ask-type arrival opens the dialog by itself, non-modal and without stealing the focus,
+  // on the first unopened tab (the arriving one when the seen ones sit docked); an arrival while the
+  // dialog is open only adds its tab, no stacking and no focus yank. Replayed items (page load,
+  // reconnect, workspace switch) dock quietly.
+  if (!replaying && !dlg.open) { openDlg(dlg, { nonModal: true }); select(firstUnopened() ?? key, false); }
 }
 
 function removeTab(key) {
@@ -280,4 +277,4 @@ function showQuestions(e) {
 
 // The e2e specs read the dialog through this (registered in testhooks.js): the counts, the active tab and
 // the unopened state that the pill's amber dot stands for.
-export const askInfo = () => ({ count: items.size, open: dlg.open, active, unopened: [...items.keys()].filter((k) => !opened.has(k)).length, arrived: liveArrived, replaying });
+export const askInfo = () => ({ count: items.size, open: dlg.open, active, unopened: [...items.keys()].filter((k) => !opened.has(k)).length, replaying });

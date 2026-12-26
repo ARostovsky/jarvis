@@ -1,4 +1,4 @@
-import { $, arr, el, h } from './util/dom.js';
+import { $, arr, el, h, loadJson, saveJson } from './util/dom.js';
 import { onIdleEscape, openDlg } from './dlgkit.js';
 import { renderMd } from './markdown.js';
 import { ui } from './ui.js';
@@ -7,8 +7,9 @@ import { WS } from './state.js';
 // The docs dialog (#mdview): every served .md link opens a tab here instead of the system program
 // (markdown.js openFile), one rail tab and one pane per open file, exactly one pane visible. The
 // chevron, the cross and Escape close the dialog to the #docsPill corner pill without losing
-// anything; the registry and the geometry live in the page only, nothing is persisted (the ask
-// dialog pattern: rendered content never goes into localStorage). The registry is per workspace:
+// anything; the registry lives in the page only (the ask dialog pattern: rendered content never
+// goes into localStorage), the geometry is global: one box shared by every workspace, persisted in
+// localStorage at every drag and resize end. The registry is per workspace:
 // a switch swaps the rail and panes to the other workspace's own files (nothing is cleared), a
 // reconnect on the same workspace keeps everything, and a reload starts empty.
 // Under the open-file tabs the rail holds the unread group: the report files sent to the user
@@ -19,7 +20,8 @@ const dlg = $('mdview'), rail = $('mdRail'), panesBox = $('mdPanes'), sub = $('m
 const byWs = new Map();
 const wsOf = (id) => { let w = byWs.get(id); if (!w) { w = { files: new Map(), unread: [], active: null, open: false }; byWs.set(id, w); } return w; };
 let w = wsOf(WS), lastWs = WS; // w: the open workspace's state; seq: only the last fetch of an entry renders
-let box = null; // the window geometry, one shared page-lifetime value (not per workspace)
+const BOX_KEY = 'jarvis.mdbox'; // the geometry's global home: one setup for every workspace, no per-ws suffix
+let box = null; // the window geometry, one shared value for all workspaces, restored from BOX_KEY at the first open
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 function apply() {
   dlg.style.left = `${box.x}px`;
@@ -37,7 +39,9 @@ function drag(el, on) {
     el.classList.add('dragging');
     const move = (e) => { box = { ...p0, ...on(p0, e.clientX - x0, e.clientY - y0) }; apply(); };
     el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', () => { el.removeEventListener('pointermove', move); el.classList.remove('dragging'); }, { once: true });
+    const up = () => { el.removeEventListener('pointermove', move); el.classList.remove('dragging'); saveJson(BOX_KEY, box); }; // the drag end persists the geometry
+    el.addEventListener('pointerup', up, { once: true });
+    el.addEventListener('pointercancel', up, { once: true }); // a canceled drag frees the listener and still keeps the applied geometry
   });
 }
 drag(dlg.querySelector('.dlg-head'), (p, dx, dy) => ({ x: clamp(p.x + dx, 0, innerWidth - p.w), y: clamp(p.y + dy, 0, innerHeight - p.h) }));
@@ -200,11 +204,22 @@ function defBox() {
   const bh = Math.round(Math.min(860, innerHeight * .92));
   box = { w: bw, h: bh, x: (innerWidth - bw) >> 1, y: (innerHeight - bh) >> 1 };
 }
+// The stored geometry, restored at the first open so the clamp sees the live viewport (a stored box
+// from a bigger screen must not park the dialog off-screen); junk or nothing stored keeps the defaults.
+function ensureBox() {
+  if (box) return;
+  const s = loadJson(BOX_KEY);
+  if ([s.x, s.y, s.w, s.h].every((v) => Number.isFinite(v))) {
+    const bw = clamp(s.w, Math.min(900, innerWidth - 16), Math.min(1600, innerWidth - 16)); // the .dlg.wide clamp of dialog.css, the resize grip's own bounds
+    const bh = clamp(s.h, 200, innerHeight - 16);
+    box = { w: bw, h: bh, x: clamp(s.x, 0, innerWidth - bw), y: clamp(s.y, 0, innerHeight - bh) };
+  } else defBox();
+}
 
 function reopen() {
   openDlg(dlg, { nonModal: true });
   w.open = true;
-  if (!box) defBox(); // unread files alone can show the pill before any open file set the geometry
+  if (!box) ensureBox(); // unread files alone can show the pill before any open file set the geometry
   apply();
   if (w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0;
   syncPill();
@@ -267,7 +282,7 @@ async function openMdViewer(abs, refetch) {
     panesBox.append(pane);
     renumber();
   }
-  if (!box) defBox(); // first open: the .dlg.wide defaults (dialog.css), centered
+  if (!box) ensureBox(); // first open: the stored geometry, clamped into the viewport, or the centered defaults
   const reopenIt = !dlg.open;
   if (reopenIt) { openDlg(dlg, { nonModal: true }); w.open = true; } // no dim, no focus steal: read the file, reply in chat
   apply();

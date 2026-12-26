@@ -234,5 +234,47 @@ test('the md viewer paints the relative images of the opened md', async ({ page 
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
+// ---- the docs viewer geometry (user-reported): the window box must persist globally and come back
+// after a reload - before the fix the geometry was page-lifetime only and every reload recentered the
+// dialog. Read-only for the instance: the drag is a viewer action, the box lives in the browser
+// profile this test itself launched, nothing reaches the server.
+test('the docs viewer restores its moved geometry after a reload', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = (await wssOf(page)).workspaces;
+  let hit: { id: string; n: number } | null = null;
+  for (const w of wss) {
+    await openLive(page, w.id);
+    const links = page.locator('#log a[href^="/api/local-file?path="]');
+    const count = await links.count();
+    for (let i = 0; i < count && !hit; i++)
+      if (decodeURIComponent((await links.nth(i).getAttribute('href')) ?? '').endsWith('.md')) hit = { id: w.id, n: i };
+    if (hit) break;
+  }
+  test.skip(!hit, 'no workspace log carries a served .md link: the viewer state is not held by the live data');
+  await openLive(page, hit!.id);
+  const md = page.locator('#log a[href^="/api/local-file?path="]').nth(hit!.n);
+  const href = (await md.getAttribute('href'))!; // the reload click re-finds the link by its href: a fresh non-md link can shift the index
+  await md.click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  const view = page.locator('#mdview');
+  const hb = (await view.locator('.dlg-head').boundingBox())!;
+  await page.mouse.move(hb.x + 24, hb.y + 24); // on the title text: the head buttons live at the right end
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 144, hb.y + 64, { steps: 4 }); // off the center, a move the reload must remember
+  await page.mouse.up();
+  const moved = (await view.boundingBox())!;
+  expect(moved.x).toBeGreaterThan(0); // the drag really moved the window
+  await page.locator('#mdview .dlg-x').click();
+  await page.reload();
+  await openLive(page, hit!.id); // the reload keeps the workspace; the wait inside rides out the replay
+  await page.locator(`#log a[href="${href.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`).last().click(); // .last: the same href can name the file in more than one log line
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  expect(await view.boundingBox()).toEqual(moved); // the stored box came back, not the centered default
+  await bk.shoot(page, 'dialogs-mdview-geometry', view);
+  await page.locator('#mdview .dlg-x').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+});
+
 // The self-check: every png written exists and is non-trivially sized; the mapping merges into manifest-live.json.
 test.afterAll(() => bk.done());
