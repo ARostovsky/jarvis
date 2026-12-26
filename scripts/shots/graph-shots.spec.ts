@@ -634,7 +634,9 @@ test('graph-core-menu.png: the Jarvis core menu with Hide idle agents and Show a
   await page.locator('#core').dispatchEvent('contextmenu');
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Open log', 'Model…', 'Effort…', 'Hide idle agents', 'Show all agents', 'Stop all agents']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  await expect(menu.locator('button .mn-l')).toHaveText(['Copy hash id', 'Effort', 'Model', 'Hide idle agents', 'Show all agents', 'Stop all agents']);
+  await expect(menu.getByRole('menuitem', { name: 'Open log' })).toHaveCount(0);
+  await expect(menu.locator('hr.sep')).toHaveCount(2); // the settings block, the full visibility block, the red stop
   await shot(page, 'graph-core-menu', menu);
   await page.keyboard.press('Escape');
 });

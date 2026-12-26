@@ -120,18 +120,21 @@ test('popovers-menu-gear-1: the settings menu with its disabled first item and h
   await expect(menu).not.toHaveClass(/open/);
 });
 
-// The workspace tab menu: the anchored right-click menu of a tab, with its separator and danger item.
-test('popovers-menu-tab-2: the tab context menu with a separator and the danger item', async ({ page }) => {
+// The workspace tab menu: the anchored right-click menu of a tab, the final composition - the identity
+// block with the grey hash value on its own row, the single Workspace setup row, the danger pair - with
+// the two separators between the three blocks.
+test('popovers-menu-tab-2: the tab context menu with its value column, blocks and the danger pair', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
   const name = uniq('poptab');
   made.push(await createWs(page, name));
   await open(page, name);
-  await tab(page, name).dispatchEvent('contextmenu');
+  await tab(page, name).click({ button: 'right' }); // a real right-click at the tab's hittable point
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Rename', 'Workspace setup…', 'Notes folder…', 'Squad…', 'Stop all agents', 'Archive workspace']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
-  await expect(menu.locator('hr.sep')).toHaveCount(1);
+  await expect(menu.locator('button .mn-l')).toHaveText(['Copy hash id', 'Rename', 'Workspace setup', 'Stop all agents', 'Archive workspace']);
+  await expect(menu.getByRole('menuitem', { name: 'Copy hash id' }).locator('.mn-v')).toBeVisible(); // the grey value column
+  await expect(menu.locator('hr.sep')).toHaveCount(2);
   await expect(menu.getByRole('menuitem', { name: 'Archive workspace' })).toHaveClass(/danger/);
   expect(await audit(menu, MENU)).toEqual([]);
   await shot(page, 'popovers-menu-tab-2', menu);
@@ -180,10 +183,15 @@ test('popovers-menu-node-3, popovers-view-5, popovers-menu-core-4: the node, vie
   await shot(page, 'popovers-view-5', view);
   await page.mouse.click(5, 5); // the view menu closes on an outside press, not on Escape
   await expect(view).not.toHaveClass(/open/);
-  // the arbiter's own menu on the core disc
-  await page.locator('#core').dispatchEvent('contextmenu');
+  // the arbiter's own menu on the core disc, a real right-click at its centre: the settings block with
+  // the values and chevrons, then the single red stop (a running agent and nothing hidden: the
+  // visibility block offers nothing, so the menu carries no separators)
+  await page.locator('#core').click({ button: 'right', force: true });
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Open log', 'Copy hash id', 'Model…', 'Effort…', 'Stop all agents']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  await expect(menu.locator('button .mn-l')).toHaveText(['Copy hash id', 'Effort', 'Model', 'Stop all agents']);
+  await expect(menu.getByRole('menuitem', { name: 'Open log' })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Effort' }).locator('.mn-v')).toBeVisible(); // the grey value column
+  await expect(menu.getByRole('menuitem', { name: 'Model' }).locator('.mn-c')).toHaveText('›'); // the picker chevron at the right edge
   expect(await audit(menu, MENU)).toEqual([]);
   await shot(page, 'popovers-menu-core-4', menu);
   await page.keyboard.press('Escape');

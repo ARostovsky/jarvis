@@ -6,7 +6,7 @@ import { menu } from './menu.js';
 import { markSelected, select } from './select.js';
 import { agents, ARBITER, connList, nameOf, selected, setSelected, WS } from './state.js';
 import { connName, connOfAgent } from './squads.js';
-import { askTwice, disarmAll } from './title.js';
+import { askTwice, disarmAll, modelLabel } from './title.js';
 import { $, arr, saveJson } from './util/dom.js';
 import { stopAllWs } from './wsops.js';
 import { choose } from './util/choose.js';
@@ -88,15 +88,21 @@ $('coreBadge').onclick = () => toggleJarvis();
 // The core's gray handle expands its own pool alone, three per click; the cyan badge keeps the fold state.
 $('coreGray').onclick = () => toggleGray(ARBITER);
 $('coreGrayMore').onclick = () => revealGray(ARBITER); // the arc-end remainder: the next three of the open pool
-$('core').oncontextmenu = (ev) => menu(ev, [
-  ['Open log', () => select(ARBITER)],
-  ['Copy hash id', () => copyText(WS), false, WS, WS], // the arbiter's own id is the fixed role name shared by every workspace, so the workspace id is the id that identifies it
-  ['Model…', () => pickModel(ARBITER)],
-  ['Effort…', () => pickEffort(ARBITER)],
-  ...(hideableIdle() ? [['Hide idle agents', hideIdle]] : []), // the cyan minus and the menu item are the same full-reach action
-  ...(anyHidden() || handHidden() ? [['Show all agents', showAll]] : []), // offered while any hand entry lives, a gray one included: the action wipes them all
-  ['Stop all agents', () => stopAllWs(WS)],
-]);
+$('core').oncontextmenu = (ev) => {
+  const ag = agents.get(ARBITER)?.agent;
+  const vis = [ // the visibility block: each toggle only while it would do something
+    ...(hideableIdle() ? [['Hide idle agents', hideIdle]] : []), // the cyan minus and the menu item are the same full-reach action
+    ...(anyHidden() || handHidden() ? [['Show all agents', showAll]] : []), // offered while any hand entry lives, a gray one included: the action wipes them all
+  ];
+  return menu(ev, [
+    // the arbiter's own id is the fixed role name shared by every workspace, so the workspace id is the id that identifies it; the pickers show the same current values the panel header does
+    ['Copy hash id', () => copyText(WS), false, WS, '', false, WS],
+    ['Effort', () => pickEffort(ARBITER), false, '', '', false, ag?.effort ?? 'medium', true],
+    ['Model', () => pickModel(ARBITER), false, '', '', false, modelLabel(ag ?? { id: ARBITER }), true],
+    ...(vis.length ? ['-', ...vis, '-'] : []),
+    ['Stop all agents', () => stopAllWs(WS), true, '', '', true],
+  ]);
+};
 $('core').onkeydown = (e) => { if (e.key === 'Enter') select(ARBITER); };
 // The chat header is the selected agent's card: right-click copies its server id, the same item the graph node menus hold.
 // The arbiter has no id of its own (the role name is fixed), so its workspace id is the id that identifies it.

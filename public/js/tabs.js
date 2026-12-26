@@ -1,7 +1,7 @@
 import { wsPost } from './api.js';
 import { openArchived, renderArchived } from './archived.js';
 import { openConnections } from './connections.js';
-import { openSquads, renderVia, squadPicker } from './squads.js';
+import { openSquads, renderVia } from './squads.js';
 import { loadRunnerSources, openRunnerSources, pendingProps, renderRunnerSources } from './runners.js';
 import { loadMetricCollectors, metricCollectorsAt, openMetricCollectors, renderMetricCollectors } from './metric-collectors.js';
 import { openWsSetup, syncWsSetup } from './wssetup.js';
@@ -15,8 +15,9 @@ import { agents, ARBITER, es, runnerSrcAt, runnerSrcList, setEs, setReplaying, s
 import { connect } from './stream.js';
 import { renderTitle } from './title.js';
 import { $, loadJson } from './util/dom.js';
+import { copyText } from './util/toast.js';
 import { setUserView } from './viewport.js';
-import { archiveWs, archiving, notesWs, renameWs, stopAllWs } from './wsops.js';
+import { archiveWs, archiving, renameWs, stopAllWs } from './wsops.js';
 import { dropAgents } from './nodes.js';
 import { applyWsPanel } from './panelgeom.js';
 import { ui } from './ui.js';
@@ -107,15 +108,15 @@ export async function refreshTabs() {
     b.ondblclick = () => renameWs(w);
     b.oncontextmenu = (ev) => {
       // read when the menu opens, not when the tab renders: no re-render happens when an archive starts
-      const arch = archiving.has(w.id), hint = arch ? ARCHIVING_HINT : undefined; // one text, the title and the visible sub line cannot drift apart
+      const arch = archiving.has(w.id), hint = arch ? ARCHIVING_HINT : undefined; // the tooltip of the disabled item only: no visible second line
       return menu(ev, [
+        ['Copy hash id', () => copyText(w.id), false, w.id, '', false, w.id],
         ['Rename', () => renameWs(w)],
-        ['Workspace setup…', () => openWsSetup(w)],
-        ['Notes folder…', () => notesWs(w)],
-        ['Squad…', () => squadPicker(w.id)],
-        ['Stop all agents', () => stopAllWs(w.id)],
-        ['-'],
-        [arch ? 'Archiving…' : 'Archive workspace', arch ? null : () => archiveWs(w), true, hint, hint],
+        '-',
+        ['Workspace setup', () => openWsSetup(w)], // the single row of the workspace's own surfaces: the Notes folder and Squad facts live in that dialog
+        '-',
+        ['Stop all agents', () => stopAllWs(w.id), true, '', '', true],
+        [arch ? 'Archiving…' : 'Archive workspace', arch ? null : () => archiveWs(w), true, hint],
       ], null, b); // anchored to the tab: the menu opens below it, never over it
     };
     return b;

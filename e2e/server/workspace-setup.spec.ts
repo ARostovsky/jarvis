@@ -25,7 +25,7 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   const menu = page.locator('#menu.open');
   const [tb, mb] = await Promise.all([t.boundingBox(), menu.boundingBox()]);
   expect(mb!.y).toBeGreaterThanOrEqual(tb!.y + tb!.height + 3); // below the tab, never over it
-  await menu.getByRole('menuitem', { name: 'Workspace setup…' }).click();
+  await menu.getByRole('menuitem', { name: 'Workspace setup' }).click();
   await expect(dlg(page)).toHaveClass('dlg wide');
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${name}`); // the name exactly as written
   for (const n of ['Runners', 'Metric collectors', 'Panel metrics']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
@@ -218,7 +218,7 @@ test('the dialog is bound to the workspace that opened it, also from a backgroun
   const bg = await createWs(page, n2);
   await open(page, n1);
   await tab(page, n2).click({ button: 'right' });
-  await page.locator('#menu.open').getByRole('menuitem', { name: 'Workspace setup…' }).click();
+  await page.locator('#menu.open').getByRole('menuitem', { name: 'Workspace setup' }).click();
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${n2}`); // the background workspace, not the open one
   await expect(dlg(page).locator(`.md-row[data-name="${r.name}"]`)).toHaveCount(1); // its runner list, not the foreground's
   // the workspace disappears (archived): the dialog closes without asking

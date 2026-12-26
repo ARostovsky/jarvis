@@ -672,7 +672,7 @@ test('the menus, the popovers and the archived rows', async ({ page }) => {
   // the workspace tab menu
   const wsTab = page.locator('#tabs button').filter({ hasText: WS_NAME }).first();
   await wsTab.click({ button: 'right' });
-  await expect(menu.getByRole('menuitem', { name: 'Workspace setup…' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Workspace setup' })).toBeVisible();
   await shot(page, 'buttons-menu-tab-33.png', menu);
   await audit(page, 'buttons-menu-tab-33.png', '#menu.open');
   await page.keyboard.press('Escape');

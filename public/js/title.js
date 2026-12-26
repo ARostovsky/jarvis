@@ -56,7 +56,7 @@ const modelId = (ag) => ag.runtimeModel ?? ag.model ?? (ag.id === ARBITER ? wsAr
 // The display label of what the agent runs. A live session reports suffixed runtime ids (claude-opus-5-5[1m],
 // ARCHITECTURE.md) that have no exact entry: retry without the [..] marker, then with the configured id,
 // before falling back to the raw id (the default everywhere).
-const modelLabel = (ag) => {
+export const modelLabel = (ag) => {
   const conn = connOfAgent(ag.id, ag), id = modelId(ag);
   return rawLabel(conn, id) || rawLabel(conn, id.replace(/\[[^\]]*\]$/, '')) || (ag.runtimeModel ? rawLabel(conn, ag.model) : '') || id;
 };

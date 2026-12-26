@@ -111,7 +111,7 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 - **Connections…** (the Settings menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
 - Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists), the cost ceiling and the session limits. **Squads…** (Settings menu) lists the squads, marks the default and edits them; the New workspace form picks the squad with the default preselected.
-- The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the same choice as the tab menu entry **Squad…**.
+- The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the squad picker (the rows in name order, the current squad marked CURRENT).
 - Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
 - Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
 
@@ -130,13 +130,13 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 ### Notes folder
 
-A workspace can point at a persistent markdown folder, shareable between workspaces. Set it in the **+** dialog or the tab's right-click menu (`Notes folder…`). Jarvis keeps it up to date and commits it to git after each turn. Layout, open items, commits, archiving and everything else: [NOTES.md](NOTES.md).
+A workspace can point at a persistent markdown folder, shareable between workspaces. Set it in the **+** dialog when creating the workspace. Jarvis keeps it up to date and commits it to git after each turn. Layout, open items, commits, archiving and everything else: [NOTES.md](NOTES.md).
 
 ### Workspace setup
 
-- Right-click a workspace tab for its menu: **Rename**, **Workspace setup…**, **Notes folder…**, **Squad…**, **Stop all agents** and, below a line, **Archive workspace**. The menu opens below the tab, never over it.
+- Right-click a workspace tab for its menu: **Copy hash id** (the workspace id grey on the right), **Rename**, **Workspace setup**, and below the lines the red pair **Stop all agents** (it asks twice) and **Archive workspace**. The menu opens below the tab, never over it.
 - The Settings menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
-- **Workspace setup…** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs), **Members** (a Follow / On / Off choice per role and logist of the squad: the workspace's own word over the squad's Disabled switch, see [CONNECTIONS.md](CONNECTIONS.md#members)) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
+- **Workspace setup** opens one dialog with a tab per concern of that workspace: **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs), **Members** (a Follow / On / Off choice per role and logist of the squad: the workspace's own word over the squad's Enabled switch, see [CONNECTIONS.md](CONNECTIONS.md#members)) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
 - Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open. A tab with unsaved changes carries a warn dot on its label.
 - Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
 - The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.

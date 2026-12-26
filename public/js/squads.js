@@ -70,7 +70,7 @@ export function squadPicker(wsId) {
 function fillSquadPick(wsId, sel) {
   const cur = wsSquad.get(wsId) ?? null;
   if (!squadList().some((s) => s.id === sel)) sel = cur;
-  const rows = squadList().map((s) => {
+  const rows = [...squadList()].sort((a, b) => a.name.localeCompare(b.name)).map((s) => { // alphabetical: the CURRENT chip rides its own row wherever it lands
     const row = h('label', `sp-row${s.id === sel ? ' sel' : ''}`);
     const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'squad', checked: s.id === sel });
     radio.onchange = () => { pickSel = s.id; fillSquadPick(pickWs, pickSel); };
@@ -276,22 +276,23 @@ const hint = (t) => h('p', 'se-hint', t);
 // The dim hint beside the "editing" word of an open role or logist card (Q4 A): edits persist only
 // through the dialog's SAVE, the card button just folds the card back.
 const seSaveHint = () => h('span', 'se-dim se-savehint', 'Edits save with SAVE');
-// The compact Disabled switch of an open role or logist card (Q5 A): the house .sw knob after its
+// The compact Enabled switch of an open role or logist card (Q5 B): the house .sw knob after its
 // dim word inside the head row, so the card keeps its height (the added-card reveal of F4 must still
-// fit the panel). It writes the member's flag into the draft, the save persists it; the full
-// explanation rides the title tooltip, the state shows again on the grey collapsed row.
+// fit the panel). Checked means the member works; the click still writes the member's own disabled
+// flag into the draft and the save persists it; the full explanation rides the title tooltip, the
+// state shows again on the grey collapsed row's Disabled chip.
 const disabledCtl = (m, title) => {
   const knob = h('button', 'sw', h('i', 'sw-knob'));
   knob.type = 'button';
   knob.setAttribute('role', 'switch');
-  knob.setAttribute('aria-checked', String(!!m.disabled));
-  knob.setAttribute('aria-label', 'Disabled');
-  const ctl = h('span', 'se-disctl', h('span', 'se-dim', 'Disabled'), knob);
+  knob.setAttribute('aria-checked', String(!m.disabled));
+  knob.setAttribute('aria-label', 'Enabled');
+  const ctl = h('span', 'se-disctl', h('span', 'se-dim', 'Enabled'), knob);
   ctl.title = title;
   knob.onclick = () => {
     const next = knob.getAttribute('aria-checked') !== 'true';
     knob.setAttribute('aria-checked', String(next));
-    if (next) m.disabled = true; else delete m.disabled;
+    if (next) delete m.disabled; else m.disabled = true;
     seDirtySet(true);
   };
   return ctl;

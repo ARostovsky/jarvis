@@ -92,7 +92,7 @@ test('right-click on an agent offers Copy hash id', async ({ page, context }) =>
   const id = (await item.getAttribute('title')) ?? '';
   expect(id, 'the menu previews the id before the click').not.toBe('');
   expect(known, `the menu names the clicked surface's agent, not a stranger (${id})`).toContain(id);
-  await expect(item).toContainText(id); // and the id shows as the item's own second line
+  await expect(item).toContainText(id); // and the id shows inside the item: the node's hint line, the core's grey value
   const m = (await page.locator('#menu').boundingBox())!;
   expect(Math.hypot(m.x - cx, m.y - cy), 'the menu opens at the right-clicked surface').toBeLessThan(200);
   await bk.shoot(page, 'agent-copy-hash-id-menu'); // the whole viewport: the menu at the pointer, the id visible

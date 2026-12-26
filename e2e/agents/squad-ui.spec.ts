@@ -463,22 +463,23 @@ test('a duplicate role id is refused naming the exact conflicting id in the foot
   await expect(editDlg(page)).not.toBeVisible();
 });
 
-// The Disabled switch of a role and logist card (Q5 A): the collapsed row of a disabled member greys
-// with a Disabled tag, the switch roundtrips through the save, and reopening keeps both states.
-test('the Disabled switch of a role and logist card: the grey collapsed row with its tag, and the save roundtrip', async ({ page }) => {
+// The Enabled switch of a role and logist card (Q5 B): the open card's switch reads Enabled and is
+// checked while the member works, the draft still writes the member's disabled flag, and the collapsed
+// row of a disabled member greys with its Disabled chip through the save roundtrip.
+test('the Enabled switch of a role and logist card: checked while the member works, the save roundtrip, the grey collapsed row keeps its chip', async ({ page }) => {
   await seedLogin(page);
   await makeSquad(page);
   await openSquadsUi(page);
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
-  // Roles: the switch sits under the grid, off on the template role
+  // Roles: the switch sits under the grid, on for the template role
   await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
   const coderRow = editDlg(page).locator('.se-item', { hasText: 'coder' });
   await coderRow.getByRole('button', { name: 'EDIT' }).click();
   const sw = editDlg(page).locator('.se-form .se-disctl');
-  await expect(sw).toContainText('Disabled');
-  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
+  await expect(sw).toContainText('Enabled');
+  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'true'); // checked = the member works
   await sw.locator('button.sw').click();
-  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'true');
+  await expect(sw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
   await expect(editDlg(page).getByRole('button', { name: 'SAVE', exact: true })).toBeEnabled(); // the flip dirties the form
   await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0);
@@ -490,24 +491,24 @@ test('the Disabled switch of a role and logist card: the grey collapsed row with
   const gitopsRow = editDlg(page).locator('.se-item', { hasText: 'git-ops' });
   await gitopsRow.getByRole('button', { name: 'EDIT' }).click();
   const lsw = editDlg(page).locator('.se-form .se-disctl');
-  await expect(lsw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
-  await lsw.locator('button.sw').click();
   await expect(lsw.locator('button.sw')).toHaveAttribute('aria-checked', 'true');
+  await lsw.locator('button.sw').click();
+  await expect(lsw.locator('button.sw')).toHaveAttribute('aria-checked', 'false');
   await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await expect(gitopsRow).toHaveClass(/dis/);
   await expect(gitopsRow.locator('.se-dis')).toHaveText('Disabled');
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
   await expect(editDlg(page)).not.toBeVisible();
   const saved = (await store(page)).squads.find((s: any) => s.id === uiId);
-  expect(saved.roles.find((r: any) => r.id === 'coder').disabled).toBe(true);
+  expect(saved.roles.find((r: any) => r.id === 'coder').disabled).toBe(true); // the draft writes the disabled flag, not an enabled one
   expect(saved.logists.find((l: any) => l.id === 'git-ops').disabled).toBe(true);
   expect(saved.roles.find((r: any) => r.id === 'searcher').disabled).toBeUndefined(); // untouched roles stay unset
-  // reopen: the rows still grey and the switches still on
+  // reopen: the rows still grey and the switches still off
   await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
   await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
   await expect(coderRow).toHaveClass(/dis/);
   await coderRow.getByRole('button', { name: 'EDIT' }).click();
-  await expect(editDlg(page).locator('.se-form .se-disctl button.sw')).toHaveAttribute('aria-checked', 'true');
+  await expect(editDlg(page).locator('.se-form .se-disctl button.sw')).toHaveAttribute('aria-checked', 'false');
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // reopened clean: no ask
   await expect(editDlg(page)).not.toBeVisible();
 });
@@ -733,7 +734,9 @@ test('a squad delete refused by a live workspace names the workspaces in the res
   } finally { await post(page, '/api/workspaces/archive', { ws }); }
 });
 
-test('#via opens the squad picker: CHANGE AND RESTART with the amber warning, APPLY disabled for the current squad', async ({ page }) => {
+test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with the amber warning, APPLY disabled for the current squad', async ({ page }) => {
+  const early = uniq('Aardvark squad');
+  const earlyId = ((await (await post(page, '/api/squads/create', { name: early, ...TEMPLATE })).json()) as any).id;
   await makeSquad(page);
   const wsName = uniq('uivia');
   const ws = await createWs(page, wsName);
@@ -745,11 +748,16 @@ test('#via opens the squad picker: CHANGE AND RESTART with the amber warning, AP
     await expect(pick).toBeVisible();
     await expect(pick.locator('#squadPickSub')).toHaveText(`Workspace ${wsName}. Now: Default squad.`); // the subtitle under the title (F9)
     await expect(pick.locator('#squadPickQ')).toHaveText('Which squad should its agents use?');
+    // alphabetical by name: the A-named squad precedes both, whatever the creation order was
+    // (the shared server can hold other specs' squads between them, so the order of these three is all we pin)
+    const names = await pick.locator('.sp-name').evaluateAll((els) => els.map((e) => e.textContent));
+    expect(names.indexOf(early)).toBeLessThan(names.indexOf('Default squad'));
+    expect(names.indexOf('Default squad')).toBeLessThan(names.indexOf(uiName));
     const mine = pick.locator('.sp-row', { hasText: 'Default squad' });
     const other = pick.locator('.sp-row', { hasText: uiName });
     await expect(mine.locator('input[type="radio"]')).toBeChecked();
     await expect(mine).toHaveClass(/sel/); // the selected row carries the cyan border highlight
-    await expect(mine.locator('.sp-tag')).toHaveText('CURRENT'); // the tag of the squad in use now
+    await expect(mine.locator('.sp-tag')).toHaveText('CURRENT'); // the tag rides the row of the squad in use now, wherever the sort put it
     await expect(other.locator('.sp-tag')).toHaveCount(0);
     await expect(mine.locator('.sp-sub')).toContainText(', Anthropic login'); // the row summary names the connection
     await expect(pick.locator('.warnbar')).toBeHidden(); // the current squad: no warning (mockup F9)
@@ -769,7 +777,10 @@ test('#via opens the squad picker: CHANGE AND RESTART with the amber warning, AP
     expect(w.squadId).toBe(uiId);
     expect(w.squadLabel).toBe(uiName);
     await expect(page.locator('#via')).toHaveText(`via ${uiName} (Anthropic login)`);
-  } finally { await post(page, '/api/workspaces/archive', { ws }); }
+  } finally {
+    await post(page, '/api/squads/delete', { id: earlyId });
+    await post(page, '/api/workspaces/archive', { ws });
+  }
 });
 
 // #health on a server of its own (offset 1221): the '' outcome key is global per server, so the gray
@@ -977,7 +988,7 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await expect(page.locator('#via')).toHaveText(`via ${uiName} (UI gateway)`);
       await page.locator('#squadPick').getByRole('button', { name: 'CANCEL' }).click();
       await page.locator('#core').click({ button: 'right', force: true }); // the node pulses, so it is never stable
-      await page.locator('#menu.open').getByRole('menuitem', { name: 'Model…' }).click();
+      await page.locator('#menu.open').getByRole('menuitem', { name: 'Model' }).click();
       const choice = page.locator('#choice');
       await expect(choice.locator('#choiceQuestion')).toHaveText('Model for Jarvis on UI gateway. A running session switches right away.');
       await expect(choice.getByRole('button', { name: 'qwen2.5-72b' })).toBeVisible(); // own case, not uppercased
@@ -992,13 +1003,13 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await expect(node).toBeVisible();
       // the node pulses and sits under the core disc, so a real right-click cannot hit it: open its menu from the node itself
       await node.evaluate((el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 30, clientY: r.y + 5 })); });
-      await page.locator('#menu.open').getByRole('menuitem', { name: 'Model…' }).click();
+      await page.locator('#menu.open').getByRole('menuitem', { name: 'Model' }).click();
       await expect(choice.locator('#choiceQuestion')).toHaveText('Model for pickme on UI gateway. A running session switches right away.');
       await expect(choice.getByRole('button', { name: 'qwen2.5-72b' })).toBeVisible();
       await expect(choice.getByRole('button', { name: 'qwen-flash' })).toBeVisible();
       await choice.getByRole('button', { name: 'qwen2.5-72b' }).click(); // picks and closes; a live session switches right away
       await page.locator('#core').click({ button: 'right', force: true }); // the node pulses, so it is never stable
-      await page.locator('#menu.open').getByRole('menuitem', { name: 'Effort…' }).click();
+      await page.locator('#menu.open').getByRole('menuitem', { name: 'Effort' }).click();
       for (const w of ['LOW', 'MEDIUM', 'HIGH']) await expect(choice.getByRole('button', { name: w })).toBeVisible();
       for (const gone of ['XHIGH', 'MAX']) await expect(choice.getByRole('button', { name: gone })).toHaveCount(0);
       await expect(choice.locator('#choiceQuestion')).toHaveText('Reasoning effort for Jarvis. Higher is slower and pricier.');
@@ -1011,7 +1022,7 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       try {
         await open(page, loginName);
         await page.locator('#core').click({ button: 'right', force: true });
-        await page.locator('#menu.open').getByRole('menuitem', { name: 'Model…' }).click();
+        await page.locator('#menu.open').getByRole('menuitem', { name: 'Model' }).click();
         await expect(choice.locator('#choiceQuestion')).toHaveText('Model for Jarvis on Anthropic login. A running session switches right away.');
         for (const m of ['haiku', 'sonnet', 'opus']) await expect(choice.getByRole('button', { name: m })).toBeVisible();
         await choice.getByRole('button', { name: 'sonnet' }).click();
