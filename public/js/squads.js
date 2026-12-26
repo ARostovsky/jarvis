@@ -42,11 +42,21 @@ export const modelLabelOf = (conn, id) => rawLabel(conn, id) || id || '';
 // until a record exists and whatever the user put first after that).
 const firstLoginModel = () => arr(connList.login?.models)[0]?.id ?? 'haiku';
 
+// The ceiling override of the open workspace (ceilingOverrideUsd of its summary), kept current by the
+// workspaces poll: while set, the via line names it in amber; no other tab surface marks it.
+let viaOver = null; // the ceiling override of the open workspace, number while set
+addEventListener('workspaces-poll', (ev) => {
+  const cur = /** @type {CustomEvent} */ (ev).detail?.workspaces?.find((w) => w.id === WS);
+  viaOver = cur?.ceilingOverrideUsd ?? null;
+});
 export function renderVia() {
   $('via').hidden = !WS;
   if (!WS) return void ($('via').textContent = '');
   const s = squadOf(WS);
-  $('via').textContent = `via ${s?.name ?? 'no squad'} (${connName(arbiterConn(s))})`;
+  const base = `via ${s?.name ?? 'no squad'} (${connName(arbiterConn(s))})`;
+  if (viaOver == null) return void ($('via').textContent = base);
+  $('via').textContent = `${base} `;
+  $('via').append(h('span', 'via-over', `ceiling $${viaOver} (override)`));
 }
 $('via').onclick = () => WS && squadPicker(WS);
 $('via').onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('via').click(); } };

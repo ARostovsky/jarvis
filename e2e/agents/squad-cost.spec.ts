@@ -1,7 +1,9 @@
 // The squad cost ceiling over HTTP (plan 6.2, T8): a priced model accrues from the SDK token counts, the
 // workspace cost grows, at 80% of the squad's costCeilingUsd the arbiter is warned once, at 100% a new spawn
 // is refused naming the squad while running agents go on, and every workspace of the squad gets its own full
-// ceiling. Runs on a server of its own with its own config home (a priced connection) and data dir (the squad).
+// ceiling. A workspace's own override (ceilingUsd of PATCH /api/workspaces/members) replaces the squad's
+// number while it is set, and its removal falls back to it. Runs on a server of its own with its own
+// config home (a priced connection) and data dir (the squad).
 import { spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -36,6 +38,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; } });
 
 const post = (page: any, path: string, body: object) => page.request.post(path, { headers: { origin: URL }, data: body });
+const patch = (page: any, path: string, body: object) => page.request.patch(path, { headers: { origin: URL }, data: body });
 const newWs = async (page: any, name: string) => (await post(page, '/api/workspaces', { name })).json().then((r: any) => r.id) as Promise<string>;
 const events = (ws: string): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
 const texts = (ws: string, agentId: string) => events(ws).filter((e) => e.type === 'text' && e.agentId === agentId).map((e) => e.text as string).join('\n');
@@ -71,4 +74,33 @@ test('every workspace of the squad gets its own full ceiling: a fresh workspace 
   await expect.poll(() => texts(ws, spawned(ws, 'fresh')?.id ?? '')).toContain('fresh done');
   expect(resultCost(ws, spawned(ws, 'fresh').id)).toBe(1);
   expect(warnings(ws)).toHaveLength(0);
+});
+
+// The per-workspace ceiling override (ceilingUsd of PATCH /api/workspaces/members): while set it is
+// the number both thresholds enforce and the messages name it; absent (or empty) it falls back to the
+// squad's costCeilingUsd.
+test('a ceiling override moves the warning and refusal thresholds to its number; removing it restores the squad number', async ({ page }) => {
+  const ws = await newWs(page, uniq('squadover'));
+  const put = (ceilingUsd?: unknown) => patch(page, '/api/workspaces/members', { ws, members: {}, ...(ceilingUsd === undefined ? {} : { ceilingUsd }) });
+  expect((await put(-1)).ok()).toBe(false); // a non-positive number never lands
+  await put(4); // the override: 80% is $3.2, 100% is $4 (the squad itself says $10)
+  await spawnP(page, ws, 'over80', 'usage 3200000\nsay over eighty done'); // $3.2, 80% of the $4 override
+  await expect.poll(() => texts(ws, spawned(ws, 'over80')?.id ?? '')).toContain('over eighty done');
+  expect(resultCost(ws, spawned(ws, 'over80').id)).toBe(3.2);
+  await expect.poll(() => warnings(ws).length).toBe(1);
+  expect(warnings(ws)[0].text).toContain('80% of the $4 cost ceiling override of this workspace');
+  expect(warnings(ws)[0].text).toContain('change the Override, USD row of the Members tab in Workspace setup');
+  await spawnP(page, ws, 'over100', 'usage 800000\nsay over hundred done'); // $0.8 more: the workspace total is $4, the whole override
+  await expect.poll(() => texts(ws, spawned(ws, 'over100')?.id ?? '')).toContain('over hundred done');
+  expect(warnings(ws)).toHaveLength(1); // no second warning
+  await post(page, '/api/say', { ws, text: 'tool mcp__jarvis__spawn_agent {"name":"overblocked","task":"say no","role":"p"}\nresult' });
+  await expect.poll(() => texts(ws, 'arbiter')).toContain('cost ceiling override of this workspace reached: $4.00 spent, override $4.');
+  expect(spawned(ws, 'overblocked')).toBeUndefined(); // nothing was spawned
+  // removing the override (an absent ceilingUsd) restores the squad's $10: $4 spent is under it again
+  await put();
+  await spawnP(page, ws, 'after', 'usage 6000000\nsay after done'); // $6 more: the workspace total is $10, the whole squad ceiling
+  await expect.poll(() => texts(ws, spawned(ws, 'after')?.id ?? '')).toContain('after done');
+  await post(page, '/api/say', { ws, text: 'tool mcp__jarvis__spawn_agent {"name":"squadblocked","task":"say no","role":"p"}\nresult' });
+  await expect.poll(() => texts(ws, 'arbiter')).toContain('squad "Default" cost ceiling reached: $10.00 spent, ceiling $10.');
+  expect(spawned(ws, 'squadblocked')).toBeUndefined();
 });

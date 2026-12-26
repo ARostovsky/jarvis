@@ -400,9 +400,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
-  // The ceiling of this workspace is its squad's costCeilingUsd: every workspace of the squad gets its own full
-  // ceiling (plan 6.2). No squad or 0 means off; a squad file edit applies at the next check (the store re-reads).
-  const ceilingNow = () => squadCeiling(squadOf());
+  // The ceiling of this workspace: its own override (ceilingOverrideUsd, the Members tab of Workspace setup) when
+  // set, else its squad's costCeilingUsd, so every workspace of the squad gets its own full ceiling (plan 6.2).
+  // No squad or 0 means off; a squad file edit applies at the next check (the store re-reads).
+  const ceilingNow = () => meta.ceilingOverrideUsd ?? squadCeiling(squadOf());
   const summary = () => {
     const all = [...agents.values()];
     const costUsd = removedUsd + all.reduce((sum, a) => sum + a.costUsd, 0);
@@ -927,7 +928,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             const ceiling = ceilingNow(), total = summary().costUsd, soft = ceiling * 0.8;
             if (ceilingWarned === undefined) ceilingWarned = total - spent >= soft; // first result since the start: a restart does not warn again
             if (!ceilingWarned && total >= soft) {
-              const warn = ceilingWarning(squadOf()!, total, ceiling);
+              const warn = ceilingWarning(squadOf()!, total, ceiling, meta.ceilingOverrideUsd != null);
               const arb = agents.get(ARBITER);
               if (arb && arb.status !== 'stopped') { ceilingWarned = true; emit('routed', { from: a.id, to: ARBITER, text: warn }); deliver(arb, warn); }
             }
@@ -1370,7 +1371,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Refuses a new agent at the ceiling. Called first in spawnAgent and in the pipeline spawn closure, before the item worktree is made.
   function ceilingCheck() {
     const total = summary().costUsd, ceiling = ceilingNow();
-    if (ceiling > 0 && total >= ceiling) throw new Error(ceilingRefusal(squadOf()!, total, ceiling));
+    if (ceiling > 0 && total >= ceiling) throw new Error(ceilingRefusal(squadOf()!, total, ceiling, meta.ceilingOverrideUsd != null));
   }
   // What a spawn uses. `role` names a squad role of this workspace (its model, effort and connection apply, and its
   // prompt, the full text with the base hint as the fallback, becomes the step prompt); model/effort/connectionId override it, and stepPrompt wins over
@@ -3193,10 +3194,12 @@ export function setWorkspaceMetricCollectors(id: string, list?: unknown) {
   void w.collectors.resync(); // a metric collector may now be allowed or not here
 }
 // PATCH /api/workspaces/members: the per-workspace overrides of the squad members (roles and logists),
-// 'on' or 'off' by member id. Checked live at every refusal point (memberEnabled), so no restart follows;
-// an empty or absent object clears every override (each member follows its squad's flag again).
+// 'on' or 'off' by member id, and the workspace's own cost ceiling (ceilingUsd: a positive number,
+// absent or empty removes it). Checked live at every refusal point (memberEnabled, ceilingNow), so no
+// restart follows; an empty or absent object clears every member override (each member follows its
+// squad's flag again).
 const MEMBER_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/; // the role and logist id pattern of squads.schema.json
-export function setWorkspaceMembers(id: string, members?: unknown) {
+export function setWorkspaceMembers(id: string, members?: unknown, ceilingUsd?: unknown) {
   const w = wsOrFail(id);
   const out: Record<string, MemberOverride> = {};
   if (members != null) {
@@ -3206,6 +3209,12 @@ export function setWorkspaceMembers(id: string, members?: unknown) {
       if (v !== 'on' && v !== 'off') throw new Error(`members "${k}" is "${String(v)}", allowed: "on" or "off"`);
       out[k] = v;
     }
+  }
+  if (ceilingUsd == null || ceilingUsd === '') delete w.meta.ceilingOverrideUsd;
+  else {
+    const n = Number(ceilingUsd);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`ceilingUsd "${String(ceilingUsd)}", allowed: a positive number or empty`);
+    w.meta.ceilingOverrideUsd = n;
   }
   if (Object.keys(out).length) w.meta.memberOverrides = out; else delete w.meta.memberOverrides;
   saveRegistry();

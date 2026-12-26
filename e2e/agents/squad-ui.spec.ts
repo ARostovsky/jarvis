@@ -606,7 +606,7 @@ test('the Members tab: Follow keeps the squad flag, On and Off win over it at sp
     await openSetup(page, ws, 'members');
     const dlg = page.locator('#wsSetup');
     await expect(dlg.getByRole('tab', { name: 'Members' })).toHaveClass(/on/);
-    await expect(dlg.locator('.ms-row')).toHaveCount(4); // two roles, two logists
+    await expect(dlg.locator('.ms-row .seg')).toHaveCount(4); // two roles, two logists; the ceiling override row above them carries no seg
     await expect(dlg.locator('.ms-head', { hasText: 'Roles' }).locator('.ms-count')).toHaveText('2 roles');
     await expect(dlg.locator('.ms-head', { hasText: 'Logists' }).locator('.ms-count')).toHaveText('2 logists');
     // the squad-disabled members grey with Follow pressed; the enabled ones read normal
@@ -781,6 +781,25 @@ test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with 
     await post(page, '/api/squads/delete', { id: earlyId });
     await post(page, '/api/workspaces/archive', { ws });
   }
+});
+
+// The ceiling override on the via line: while set, the label of the open workspace appends the number
+// in amber (the only surface besides the Members tab that shows it); removed, the line is as before.
+test('the via line names a set ceiling override in amber, and nothing once it is removed', async ({ page }) => {
+  const wsName = uniq('uiviaover');
+  const ws = await createWs(page, wsName);
+  try {
+    await open(page, wsName);
+    await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
+    await patch(page, '/api/workspaces/members', { ws, members: {}, ceilingUsd: 25 });
+    await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login) ceiling $25 (override)');
+    const over = page.locator('#via .via-over');
+    await expect(over).toHaveText('ceiling $25 (override)');
+    await expect(over).toHaveCSS('color', 'rgb(240, 180, 90)'); // the amber token, the only mark a set override adds
+    await patch(page, '/api/workspaces/members', { ws, members: {}, ceilingUsd: '' }); // empty removes it
+    await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
+    await expect(page.locator('#via .via-over')).toHaveCount(0);
+  } finally { await post(page, '/api/workspaces/archive', { ws }); }
 });
 
 // #health on a server of its own (offset 1221): the '' outcome key is global per server, so the gray

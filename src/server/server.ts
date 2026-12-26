@@ -183,8 +183,9 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/pipelines/settings': (b) => setPipelineSpecSettings(b),
   // undefined squadId = the squads file's default; agents.ts restarts the sessions under the new squad.
   '/api/workspaces/squad': (b) => setWorkspaceSquad(String(b.ws), b.squadId ? String(b.squadId) : undefined),
-  // The per-workspace overrides of the squad members' disabled flags; an empty object clears them.
-  '/api/workspaces/members': (b) => setWorkspaceMembers(String(b.ws), b.members),
+  // The per-workspace overrides of the squad members' disabled flags (an empty object clears them) and of the
+  // squad's cost ceiling (ceilingUsd: a positive number, absent or empty removes it).
+  '/api/workspaces/members': (b) => setWorkspaceMembers(String(b.ws), b.members, b.ceilingUsd),
 };
 
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.

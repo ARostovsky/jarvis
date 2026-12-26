@@ -8,11 +8,13 @@ import { applyMetricsUi, flushMetricsUi } from './panels/metrics-ui.js';
 import { dragItem } from './panels/metrics-drag.js';
 import { applyOrder, isOn, mkey, metricIds, shownSources, visibleOf, withOn, withOrder, withReset, withoutOrder } from './panels/metrics-model.js';
 import { $, arr, h } from './util/dom.js';
+import { toast } from './util/toast.js';
 import { fmtMoment } from './util/time.js';
 
 // Workspace setup: one dialog, four tabs (Runners, Metric collectors, Members, Panel metrics), each with its own
 // Cancel and Save (C8). The Runners and Metric collectors tabs reuse the master-detail views of their
-// dialogs; the Members tab holds the per-workspace overrides of the squad members' disabled flags; the
+// dialogs; the Members tab holds the per-workspace overrides of the squad, the cost ceiling and the
+// members' disabled flags; the
 // Panel metrics tab replaces the old filter popover (which metrics show, the order of the cards
 // and their tiles, graphs by default); the Cost ceiling tab is gone, the ceiling lives on the squad. The
 // dialog stays bound to the workspace that opened it: syncWsSetup() re-reads its summary on every refreshTabs (M4).
@@ -257,26 +259,34 @@ function metricsTab(host, { ws, onDirty = null }) {
   return model;
 }
 
-// ---- the Members tab (Q5 B): the per-workspace overrides of the squad members' disabled flags ----
-// One row per role and logist of the workspace's squad with a Follow / On / Off segmented control: Follow
-// keeps the squad's own Disabled switch, On and Off force the member for this workspace alone (the server
-// resolves the same chain live at every refusal point, so a save needs no restart). A row resolved off
-// greys like the squad dialog's; the map saves through PATCH /api/workspaces/members.
+// ---- the Members tab (Q5 B): the per-workspace overrides of the squad: the cost ceiling and the members' disabled flags ----
+// The "Cost ceiling" head carries the squad's own number; the "Override, USD" row under it holds the
+// workspace's own ceiling, set until removed (empty removes it). Below them, one row per role and logist
+// of the workspace's squad with a Follow / On / Off segmented control: Follow keeps the squad's own
+// Disabled switch, On and Off force the member for this workspace alone (the server resolves the same
+// chains live at every refusal point, so a save needs no restart). A row resolved off greys like the
+// squad dialog's; both save through one PATCH /api/workspaces/members.
 function membersTab(host, { ws, onDirty = null }) {
   let base = { ...(ws.memberOverrides ?? {}) };
   let work = { ...base };
+  let baseOver = ws.ceilingOverrideUsd ?? null; // null = no override, the squad's number applies
+  let workOver = baseOver;
   const body = h('div', 'ms-body');
   host.append(h('div', 'ms-top', h('p', 'ms-note',
     'Follow keeps the squad\'s own Disabled switch. On and Off force the member for this workspace only, whatever the squad says.')), body);
   const changed = () => { draw(); onDirty?.(); };
+  const overChanged = () => workOver !== baseOver;
   const keys = () => [...new Set([...Object.keys(base), ...Object.keys(work)])];
   const model = {
-    count: () => keys().filter((k) => work[k] !== base[k]).length,
-    discard: () => { work = { ...base }; draw(); },
-    next: () => { body.querySelector('.ms-row.chg')?.scrollIntoView({ block: 'center' }); body.querySelector('.ms-row.chg .seg-b')?.focus(); },
+    count: () => keys().filter((k) => work[k] !== base[k]).length + (overChanged() ? 1 : 0),
+    valid: () => workOver == null || (Number.isFinite(workOver) && workOver > 0),
+    discard: () => { work = { ...base }; workOver = baseOver; draw(); },
+    next: () => { body.querySelector('.ms-row.chg')?.scrollIntoView({ block: 'center' }); body.querySelector('.ms-row.chg .seg-b, .ms-row.chg input')?.focus(); },
     save: async () => {
-      if (!(await post('/api/workspaces/members', { ws: ws.id, members: work }, 'PATCH'))) return false;
+      if (!(await post('/api/workspaces/members', { ws: ws.id, members: work, ceilingUsd: workOver ?? '' }, 'PATCH'))) return false;
+      if (overChanged()) toast(workOver != null ? `Cost ceiling override set: $${workOver}` : 'Cost ceiling override removed');
       base = { ...work };
+      baseOver = workOver;
       return true;
     },
   };
@@ -309,14 +319,36 @@ function membersTab(host, { ws, onDirty = null }) {
       h('div', 'ms-sub', m.disabled ? `${String(m.description ?? '').trim().replace(/\.+$/, '')}, disabled in the squad` : (m.description ?? ''))), seg(m));
     return r;
   };
+  // The "Override, USD" row: the number input of the workspace's own ceiling. Typing does not redraw the
+  // body (a redraw would rebuild the input mid-typing); it only marks the row and reports the dirty state.
+  const overRow = () => {
+    const r = h('div', `ms-row${workOver !== baseOver ? ' chg' : ''}`);
+    const inp = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: 'any', className: 'se-w130', value: workOver != null ? String(workOver) : '' });
+    inp.setAttribute('aria-label', 'Override, USD');
+    inp.oninput = () => {
+      const v = inp.value.trim();
+      workOver = v === '' ? null : Number(v);
+      r.classList.toggle('chg', overChanged());
+      onDirty?.();
+    };
+    r.append(h('div', 'ms-txt',
+      h('div', 'ms-mtop', h('span', 'ms-id', 'Override, USD')),
+      h('div', 'ms-sub', 'Replaces the squad\'s ceiling until removed. Empty removes the override.')),
+      h('div', 'se-f', inp));
+    return r;
+  };
   function draw() {
     const squad = squadOf(ws.id);
     const kids = [];
     if (!squad) kids.push(h('p', 'ms-none', 'This workspace has no squad.'));
-    else for (const [kind, label, list] of [['roles', 'Roles', arr(squad.roles)], ['logists', 'Logists', arr(squad.logists)]]) {
-      if (!list.length && kind === 'logists') continue; // roles are never empty; no dead head without logists
-      kids.push(h('div', 'ms-head', label, h('small', 'ms-count', `${list.length} ${list.length === 1 ? kind.slice(0, -1) : kind}`)));
-      for (const m of list) kids.push(row(m));
+    else {
+      kids.push(h('div', 'ms-head', 'Cost ceiling', h('small', 'ms-count', `squad says ${squad.costCeilingUsd ? `$${squad.costCeilingUsd}` : 'off'}`)));
+      kids.push(overRow());
+      for (const [kind, label, list] of [['roles', 'Roles', arr(squad.roles)], ['logists', 'Logists', arr(squad.logists)]]) {
+        if (!list.length && kind === 'logists') continue; // roles are never empty; no dead head without logists
+        kids.push(h('div', 'ms-head', label, h('small', 'ms-count', `${list.length} ${list.length === 1 ? kind.slice(0, -1) : kind}`)));
+        for (const m of list) kids.push(row(m));
+      }
     }
     body.replaceChildren(...kids);
   }

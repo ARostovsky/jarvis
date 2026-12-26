@@ -210,6 +210,61 @@ test('the Panel metrics tab drag: one drop mark at a time, and the drop keeps th
   expect(await rt.evaluate((el) => el.scrollTop)).toBe(scroll); // the rebuilt pane keeps its scroll: no snap to the top
 });
 
+test('the Members tab carries the cost ceiling: the head names the squad number, the Override, USD row rides the dirty machinery, empty removes it', async ({ page }) => {
+  const sid = ((await (await post(page, '/api/squads/create', { name: uniq('ceilsquad'), costCeilingUsd: 50, roles: [{ id: 'coder', description: 'Writes and edits code.', model: 'haiku', effort: 'low' }] })).json()) as any).id;
+  expect(sid).toBeTruthy();
+  const name = uniq('ceilws');
+  const ws = await createWs(page, name, { squadId: sid });
+  const info = async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+  try {
+    await open(page, name);
+    await openSetup(page, ws, 'members');
+    const head = dlg(page).locator('.ms-head', { hasText: 'Cost ceiling' });
+    await expect(head).toContainText('Cost ceiling');
+    await expect(head.locator('.ms-count')).toHaveText('squad says $50');
+    const inp = dlg(page).getByLabel('Override, USD');
+    await expect(inp).toHaveValue('');
+    await expect(dlg(page).locator('.ms-row', { hasText: 'Override, USD' }).locator('.ms-sub')).toHaveText('Replaces the squad\'s ceiling until removed. Empty removes the override.');
+    // typing marks the row and the footer; an invalid number keeps Save off
+    await inp.fill('25');
+    await expect(dlg(page).locator('.ms-row', { hasText: 'Override, USD' })).toHaveClass(/chg/);
+    await expect(dlg(page).locator('.dlg-count')).toHaveText('Members: 1 unsaved change');
+    await inp.fill('-3');
+    await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await inp.fill('25');
+    await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeEnabled();
+    // Cancel reverts the row and the count; nothing was written
+    await dlg(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(inp).toHaveValue('');
+    await expect(dlg(page).locator('.dlg-count')).toHaveCount(0);
+    expect((await info()).ceiling).toBe(50); // the squad's number still resolves
+    // Save writes the override: the row is clean, the toast says it, the summary flows the resolved ceiling
+    await inp.fill('25');
+    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#toastText')).toHaveText('Cost ceiling override set: $25');
+    expect((await info()).ceiling).toBe(25);
+    expect((await info()).ceilingOverrideUsd).toBe(25);
+    // a reopen shows the stored number, and a members-only save carries it along untouched
+    await page.keyboard.press('Escape'); // clean since the save: closes at once
+    await expect(dlg(page)).not.toBeVisible();
+    await openSetup(page, ws, 'members');
+    await expect(dlg(page).getByLabel('Override, USD')).toHaveValue('25');
+    await dlg(page).locator('.ms-row', { hasText: 'coder' }).getByRole('radio', { name: 'Off' }).click();
+    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#note')).toHaveText('Saved');
+    expect((await info()).ceilingOverrideUsd).toBe(25);
+    // empty saves as removal: the toast says it, the squad number is back
+    await dlg(page).getByLabel('Override, USD').fill('');
+    await expect(dlg(page).locator('.dlg-count')).toHaveText('Members: 1 unsaved change');
+    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#toastText')).toHaveText('Cost ceiling override removed');
+    expect((await info()).ceiling).toBe(50);
+    expect((await info()).ceilingOverrideUsd).toBeUndefined();
+    await page.keyboard.press('Escape');
+    await expect(dlg(page)).not.toBeVisible();
+  } finally { await post(page, '/api/workspaces/archive', { ws }); }
+});
+
 test('the dialog is bound to the workspace that opened it, also from a background tab, and closes when it disappears', async ({ page }) => {
   const r = fakeRunnerSource();
   await r.approve(page);
