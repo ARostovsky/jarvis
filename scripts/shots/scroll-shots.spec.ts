@@ -334,7 +334,8 @@ test('the rule sweep: every scrollbar rule sits in its documented tier', async (
     'squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-track background var(--raised)',
     'squads.css #squadEdit .se-result .se-names::-webkit-scrollbar-thumb background #2f8fb3', // the mockup thumb (F10 .sl), brighter than --cyan-dim
     'composer.css #askPanes scrollbar-width none', // the ask pane column: the dialog frame stays the only chrome
-    'composer.css #mdRail scrollbar-width none', // the ask and docs rails (one shared rule, composer.css): many tabs scroll, the rail shows no bar
+    'composer.css #askRail scrollbar-width none', // the ask rail: many tabs scroll, the rail shows no bar
+    'mdview.css #mdStrip scrollbar-width none', // the docs strip: many tabs scroll, the strip shows no bar
     'mdview.css #mdPanes scrollbar-width auto',
     'mdview.css #mdPanes scrollbar-color auto',
     'mdview.css #mdPanes::-webkit-scrollbar width 8px',

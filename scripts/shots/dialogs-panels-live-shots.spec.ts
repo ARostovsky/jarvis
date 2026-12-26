@@ -276,5 +276,43 @@ test('the docs viewer restores its moved geometry after a reload', async ({ page
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
+// ---- the md viewer strip (W5): open documents and unread reports are the tabs of ONE
+// workspace-style strip. Read-only like the md viewer tests above: the tabs come from the .md links
+// the live logs carry, opened by their plain click. A queued report would dequeue on its click (a
+// real user action), so an unread tab is only asserted and shot when the live queue already names
+// one - the poll renders it as a dotted tab without any click.
+test('the md viewer strip with several tabs', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = (await wssOf(page)).workspaces;
+  let hit: { id: string; links: string[] } | null = null;
+  for (const w of wss) {
+    await openLive(page, w.id);
+    const links = page.locator('#log a[href^="/api/local-file?path="]');
+    const count = await links.count();
+    const md: string[] = [];
+    for (let i = 0; i < count && md.length < 2; i++)
+      if (decodeURIComponent((await links.nth(i).getAttribute('href')) ?? '').endsWith('.md')) md.push((await links.nth(i).getAttribute('href'))!);
+    if (md.length === 2) { hit = { id: w.id, links: md }; break; }
+  }
+  test.skip(!hit, 'no workspace log carries two served .md links: the strip state is not held by the live data');
+  await openLive(page, hit!.id);
+  await page.locator(`#log a[href="${hit!.links[0]}"]`).last().click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock before the second link
+  await page.locator(`#log a[href="${hit!.links[1]}"]`).last().click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  const tabs = page.locator('#mdStrip .md-tab');
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.filter({ has: page.locator('.md-x') })).toHaveCount(2); // two open-file tabs with their crosses
+  await expect(tabs.last()).toHaveClass(/active/); // the newcomer is the active one
+  await expect(page.locator('#mdSub')).toHaveText('2 open');
+  const unread = await page.locator('#mdStrip .md-dot:not([hidden])').count();
+  if (unread) await expect(page.locator('#mdSub')).toContainText('unread'); // a queued report of the live data rides the same strip as a dotted tab
+  await bk.shoot(page, 'dialogs-mdview-strip', page.locator('#mdview'));
+  await page.locator('#mdview .dlg-x').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+});
+
 // The self-check: every png written exists and is non-trivially sized; the mapping merges into manifest-live.json.
 test.afterAll(() => bk.done());

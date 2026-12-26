@@ -4,21 +4,24 @@ import { join } from 'node:path';
 import { OPEN_LOG } from '../../playwright.config.ts';
 import { createWs, DATA, events, open, say, tab, tmp, uniq, callTool } from '../helpers.ts';
 
-// The docs dialog (Q3-B): a served .md link in a chat message opens a tab of the non-modal #mdview
-// dialog instead of the system program; every other file keeps the plain flow. One rail tab and one
-// pane per open file, the pane column is the one scroll region, the chevron, the cross and Escape
-// dock everything to the #docsPill corner pill, the registry is per workspace (a switch swaps, a
-// switch back restores), and an idle Escape reopens the docked docs. Under the open-file tabs the
-// rail holds the unread group: the report files sent to the user with send_report and not opened
-// yet (the tab dot's own set), one row per file; a click serves the file, it becomes a normal open
-// pane, and the docs pill keeps an amber dot while any row waits.
+// The docs dialog (R-mdview): a served .md link in a chat message opens a tab of the non-modal
+// #mdview dialog instead of the system program; every other file keeps the plain flow. ONE
+// horizontal strip of workspace-style tabs (the shared #tabs button rule, tabs.css): open documents
+// and unread report files are the same tabs, an unread one carries the amber dot, a click on it
+// serves the file (the serve dequeues it server-side), opens its pane and clears the dot. The pane
+// column is the one scroll region, the chevron, the cross, the footer Close and Escape dock
+// everything to the #docsPill corner pill, the registry is per workspace (a switch swaps, a switch
+// back restores), and an idle Escape reopens the docked docs. A re-sent report (same path, newer
+// mtime) re-fetches and re-renders the open pane in place, keeping its scroll.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-const WIDE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAAAyCAIAAABET8urAAAAWElEQVR4nO3PAQ3AIADAMEAI2pGDrLv4k71VsM197viT9XXA2wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6x4XCwHqzxxZjQAAAABJRU5ErkJggg==', 'base64'); // 80x50: a known natural size the stretch assert reads
+const WIDE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAAAyCAIAAABET8urAAAAWElEQVR4nO3PAQ3AIADAMEAI2pGDrLv4k71VsM197viT9XXM2wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6x4XCwHqzxxZjQAAAABJRU5ErkJggg==', 'base64'); // 80x50: a known natural size the stretch assert reads
 const openLog = () => (existsSync(OPEN_LOG) ? readFileSync(OPEN_LOG, 'utf8') : '');
 const chatLink = (page: Page, path: string) => page.locator(`#log a[href="/api/local-file?path=${encodeURIComponent(path)}"]`).last();
 const paneOf = (page: Page) => page.locator('#mdPanes .md-pane:not([hidden])');
-const railTabs = (page: Page) => page.locator('#mdRail .ask-tab');
-const unreadRow = (page: Page, base: string) => page.locator('#mdRail .md-ur').filter({ hasText: base });
+const stripTabs = (page: Page) => page.locator('#mdStrip .md-tab');
+const openTabs = (page: Page) => page.locator('#mdStrip .md-tab:has(.md-x)'); // the cross rides open-file tabs only: an unread tab has nothing to close, its file is still queued
+const tabOf = (page: Page, path: string) => page.locator(`#mdStrip .md-tab[data-p="${path}"]`);
+const stripOrder = (page: Page) => page.evaluate(() => [...document.querySelector('#mdStrip')!.children].map((t) => (t as HTMLElement).dataset.p));
 const sharedOf = (id: string) => join(DATA, 'workspaces', id, 'shared');
 const seenFiles = (id: string) => events(id).filter((e) => e.type === 'report_seen').map((e) => e.file);
 // A workspace that saw one message naming the files, so the log carries their links.
@@ -29,7 +32,7 @@ async function wsSeeing(page: Page, ...paths: string[]) {
   await say(page, id, `say see ${paths.join(' and ')}`);
   return id;
 }
-// The base name a rail tab carries in title and aria-label.
+// The base name a strip tab carries in title and aria-label.
 const baseName = (path: string) => path.split('/').pop() ?? path;
 
 test('a served .md link opens the docs dialog with the rendered file and its images, not the system program', async ({ page }) => {
@@ -56,12 +59,14 @@ ${Array.from({ length: 40 }, (_, i) => `- filler ${i}`).join('\n')}
   await expect(page.locator('#mdview .dlg-title')).toHaveText('Docs');
   await expect(page.locator('#mdSub')).toHaveText('1 open');
   await expect(page.locator('#docsPill')).toBeHidden(); // the pill stands in for the closed dialog only
-  // the rail: one numbered tab for the one file, its name in title and aria-label, the pane renders
-  const tabs = railTabs(page);
+  // the strip: one tab for the one file, its name in title and aria-label, the pane renders
+  const tabs = stripTabs(page);
   await expect(tabs).toHaveCount(1);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.first()).toHaveAttribute('title', baseName(md));
   await expect(tabs.first()).toHaveAttribute('aria-label', baseName(md));
+  await expect(tabs.first().locator('.tn')).toHaveText(baseName(md));
+  await expect(tabs.first().locator('.md-dot')).toBeHidden(); // nothing unread about it
   await expect(paneOf(page).locator('h1')).toHaveText('Viewer spec');
   await expect(paneOf(page).locator('ul li')).toHaveCount(42);
   // the absolute-path and the relative image both resolve: the relative src rewrites against the md file own directory at load time
@@ -93,10 +98,70 @@ ${Array.from({ length: 40 }, (_, i) => `- filler ${i}`).join('\n')}
   expect(Math.abs((cross.x - 14) - (seat.x + seat.width)), 'the fold seat sits immediately left of the cross, one head gap').toBeLessThanOrEqual(1);
   const head = (await page.locator('#mdview .dlg-head').boundingBox())!;
   expect(Math.abs((head.x + head.width - 14) - (cross.x + cross.width)), 'the cross is the head bar rightmost button, the 14px head padding from its edge').toBeLessThanOrEqual(1);
+  // the footer Close: the fourth closer, the word-labeled house button
+  await expect(page.locator('#mdview .dlg-foot')).toBeVisible();
+  await expect(page.locator('#mdClose')).toHaveText('Close');
   await page.locator('#mdview .dlg-x').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeVisible(); // docked, not lost
   await expect(page.locator('#docsPillN')).toHaveText('1');
+});
+
+test('every strip tab copies the real workspace tab rule, with the cross and the air of the deliberate deviations', async ({ page }) => {
+  const dir = tmp('mdvs');
+  const long = join(dir, `${'a-very-long-document-name-over-two-dozen-characters'}-${uniq('n')}.md`);
+  const other = join(dir, `${uniq('b')}.md`);
+  writeFileSync(long, '# Long named\n');
+  writeFileSync(other, '# Short\n');
+  await wsSeeing(page, long, other);
+  const other2 = uniq('wsx');
+  await createWs(page, other2); // a second, never-opened workspace: the strip gets a real inactive workspace tab to compare against
+  await expect(page.locator('#tabs button').filter({ has: page.locator('.tn', { hasText: other2 }) })).toBeVisible(); // the 2 s poll must list it before the compare reads it
+  await chatLink(page, long).click();
+  await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock before the next link
+  await chatLink(page, other).click();
+  await expect(paneOf(page).locator('h1')).toHaveText('Short');
+  await page.waitForTimeout(300); // ride out the active tab's color transition before the style compare
+  // the shared look: every property of the #tabs button rule reads the same on a strip tab
+  const cmp = await page.evaluate(() => {
+    const md = document.querySelector('#mdStrip .md-tab.active')!, inactive = [...document.querySelectorAll('#mdStrip .md-tab')].find((t) => !t.classList.contains('active'))!;
+    const wsA = document.querySelector('#tabs button.active')!, wsI = [...document.querySelectorAll('#tabs button')].find((t) => t.querySelector('.tn') && !t.classList.contains('active'))!;
+    const keys = ['borderBottomWidth', 'borderBottomColor', 'backgroundImage', 'clipPath', 'color', 'fontSize', 'letterSpacing', 'paddingTop', 'paddingBottom', 'paddingLeft', 'whiteSpace', 'display', 'gap', 'alignItems', 'fontFamily', 'fontWeight', 'transitionProperty'];
+    const s = (e: Element) => getComputedStyle(e) as unknown as Record<string, string>;
+    return {
+      same: keys.flatMap((k) => [[k, s(md)[k], s(wsA)[k]], [k, s(inactive)[k], s(wsI)[k]]]),
+      padRight: s(md).paddingRight,
+      h: md.getBoundingClientRect().height,
+    };
+  });
+  for (const [k, a, b] of cmp.same) expect(a, `${k} matches the workspace tab`).toBe(b);
+  expect(cmp.padRight, 'the one deliberate deviation: the 21px right padding holds the cross air').toBe('21px');
+  expect(Math.round(cmp.h), 'about the 32px workspace tab height').toBeGreaterThanOrEqual(28);
+  expect(Math.round(cmp.h)).toBeLessThanOrEqual(34);
+  // the name caps at 24ch with an ellipsis, and the cross keeps at least 7px of clear air past it
+  const air = await tabOf(page, long).evaluate((t) => {
+    const tn = t.querySelector('.tn')!, x = t.querySelector('.md-x')!;
+    const r = t.getBoundingClientRect(), n = tn.getBoundingClientRect(), c = x.getBoundingClientRect();
+    return { over: tn.scrollWidth > tn.clientWidth, air: c.left - n.right, xRight: r.right - c.right, xW: c.width, mid: Math.abs((c.top + c.bottom) / 2 - (r.top + r.bottom) / 2) };
+  });
+  expect(air.over, 'the long name ellipsizes at its 24ch cap').toBe(true);
+  expect(air.air, 'at least 7px of clear air between the name and the cross, long names included').toBeGreaterThanOrEqual(6.5);
+  expect(air.xRight, 'the cross glyph sits 6px off the tab right edge').toBeLessThanOrEqual(6.5);
+  expect(air.xW).toBe(8);
+  expect(air.mid, 'the cross is vertically centered').toBeLessThanOrEqual(1);
+  // the cross draws on the active tab and on hover only: the inactive tab hides it until hovered
+  const inactive = tabOf(page, long);
+  await expect(inactive.locator('.md-x')).toHaveCSS('opacity', '0');
+  await inactive.hover();
+  await expect(inactive.locator('.md-x')).toHaveCSS('opacity', '1');
+  // the hover tier is the shared one too
+  await page.waitForTimeout(300); // settle the hover transition on both elements
+  const hover = await inactive.evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.borderBottomColor, s.backgroundImage]; });
+  const wsTab = page.locator('#tabs button:not(.active)').filter({ has: page.locator('.tn') }).first();
+  await wsTab.hover();
+  await page.waitForTimeout(300);
+  const wsHover = await wsTab.evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.borderBottomColor, s.backgroundImage]; });
+  expect(hover).toEqual(wsHover);
 });
 
 test('a second file opens its own tab; switching keeps every pane and its scroll, a repeat open never refetches', async ({ page }) => {
@@ -111,19 +176,19 @@ test('a second file opens its own tab; switching keeps every pane and its scroll
   await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock before the next link
   await chatLink(page, two).click();
   await expect(page.locator('#mdSub')).toHaveText('2 open');
-  await expect(railTabs(page)).toHaveCount(2);
+  await expect(stripTabs(page)).toHaveCount(2);
   await expect(page.locator('#mdPanes .md-pane')).toHaveCount(2); // two panes, one dialog
   await expect(page.locator('dialog[open]')).toHaveCount(1);
   await expect(paneOf(page).locator('h1')).toHaveText('Second window'); // the newcomer is the active one
   // switch: each tab shows its own pane
-  await railTabs(page).nth(0).click();
+  await tabOf(page, one).click();
   await expect(paneOf(page).locator('h1')).toHaveText('First window');
   await expect(page.locator('#mdPanes .md-pane[hidden]')).toHaveCount(1); // exactly one visible pane
   // per-pane scroll: scroll the first pane, switch away and back, the position survives
-  await page.locator('#mdPanes').evaluate((e, y) => { e.scrollTop = y; }, 240);
-  await railTabs(page).nth(1).click();
+  await page.locator('#mdPanes').evaluate((e) => { e.scrollTop = 240; });
+  await tabOf(page, two).click();
   await expect(paneOf(page).locator('h1')).toHaveText('Second window');
-  await railTabs(page).nth(0).click();
+  await tabOf(page, one).click();
   await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(240);
   // the same file's link again: a reselect of the open file, never a refetch and never a duplicate tab
   await page.locator('#mdCollapse').click(); // the centered dialog covers the chat, dock it first
@@ -131,9 +196,48 @@ test('a second file opens its own tab; switching keeps every pane and its scroll
   await chatLink(page, one).click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
   await expect(page.locator('#mdSub')).toHaveText('2 open');
-  await expect(railTabs(page)).toHaveCount(2);
+  await expect(stripTabs(page)).toHaveCount(2);
   await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(240); // its pane and scroll came back
   expect(fetches).toBe(1);
+});
+
+test('the strip reorders by drag and scrolls its overflow by wheel through the 28px mask, the panel holds its fixed height', async ({ page }) => {
+  const dir = tmp('mdvd');
+  const paths = Array.from({ length: 5 }, (_, i) => join(dir, `${`doc-${i}-${'n'.repeat(26)}`}-${uniq('f')}.md`)); // 24ch-capped names: five of them overflow the narrow box
+  for (const [i, p] of paths.entries()) writeFileSync(p, i === 0 ? `# Doc zero\n\n${Array.from({ length: 50 }, (_, j) => `- filler ${j}`).join('\n')}\n` : `# Doc ${i}\n`);
+  await wsSeeing(page, ...paths);
+  await page.evaluate(() => localStorage.setItem('jarvis.mdbox', JSON.stringify({ x: 40, y: 40, w: 900, h: 620 }))); // a narrow box set before the first open: the strip must overflow
+  for (const p of paths) {
+    await chatLink(page, p).click();
+    if (p !== paths[paths.length - 1]) await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock between links
+  }
+  await expect(paneOf(page).locator('h1')).toHaveText('Doc 4');
+  await expect(stripTabs(page)).toHaveCount(5);
+  expect(await stripOrder(page)).toEqual(paths); // the arrival order
+  // drag reorder: the second tab drops before the first one (both in view: a mid-drag scroll of the
+  // overflowing strip would move a different tab under the held pointer)
+  await tabOf(page, paths[1]).dragTo(tabOf(page, paths[0]), { targetPosition: { x: 2, y: 5 } });
+  await expect.poll(() => stripOrder(page)).toEqual([paths[1], paths[0], ...paths.slice(2)]);
+  // the mask: the 28px right-edge fade of the workspace strip
+  const mask = await page.locator('#mdStrip').evaluate((e) => [getComputedStyle(e).maskImage, getComputedStyle(e).webkitMaskImage, getComputedStyle(e).scrollbarWidth]);
+  expect(mask[0]).toContain('calc(100% - 28px)');
+  expect(mask[1]).toContain('calc(100% - 28px)');
+  expect(mask[2]).toBe('none'); // the strip scrolls with no bar
+  // wheel scroll: vertical wheel over the strip scrolls it sideways
+  const strip = page.locator('#mdStrip');
+  const over = (await strip.boundingBox())!;
+  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+  expect(await strip.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true); // it really overflows
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => strip.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+  // the fixed-height content panel: the reading surface never jumps on a switch, and it scrolls inside
+  const h = await page.locator('#mdPanes').evaluate((e) => e.clientHeight);
+  await tabOf(page, paths[0]).click(); // the long document
+  await expect(paneOf(page).locator('h1')).toHaveText('Doc zero');
+  expect(await page.locator('#mdPanes').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true); // scrolls inside
+  await tabOf(page, paths[2]).click(); // the short one
+  await expect(paneOf(page).locator('h1')).toHaveText('Doc 2');
+  expect(await page.locator('#mdPanes').evaluate((e) => e.clientHeight)).toBe(h); // same panel height, no jump
 });
 
 test('the chevron docks to the pill, the row keeps the Questions slot, and the reopen keeps pane, scroll and geometry', async ({ page }) => {
@@ -194,6 +298,29 @@ test('the chevron docks to the pill, the row keeps the Questions slot, and the r
   await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
+test('the four closers dock the same: the footer Close, the chevron, the head cross and Escape', async ({ page }) => {
+  const dir = tmp('mdvc'), md = join(dir, `${uniq('v')}.md`);
+  writeFileSync(md, `# Closers\n\n${Array.from({ length: 40 }, (_, i) => `- filler ${i}`).join('\n')}\n`); // long enough to hold a scroll position
+  await wsSeeing(page, md);
+  await chatLink(page, md).click();
+  await expect(paneOf(page).locator('h1')).toHaveText('Closers');
+  await page.locator('#mdPanes').evaluate((e) => { e.scrollTop = 60; });
+  for (const closer of ['#mdClose', '#mdCollapse', '#mdview .dlg-x']) {
+    await page.locator('#mdview[open]').waitFor();
+    await page.locator(closer).click();
+    await expect(page.locator('#mdview[open]')).toHaveCount(0); // docked, not lost
+    await expect(page.locator('#docsPill')).toBeVisible();
+    await expect(page.locator('#docsPillN')).toHaveText('1');
+    await page.locator('#docsPill').click(); // the reopen keeps the pane
+    await expect(paneOf(page).locator('h1')).toHaveText('Closers');
+  }
+  await page.keyboard.press('Escape'); // the non-modal stack close: the fourth closer
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+  await expect(page.locator('#docsPillN')).toHaveText('1');
+  await page.locator('#docsPill').click();
+  await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(60); // the scroll came back through every close
+});
+
 test('the window geometry is global: it persists to localStorage, survives a reload, serves every workspace and clamps into the viewport', async ({ page }) => {
   const dir = tmp('mdvg'), one = join(dir, `${uniq('a')}.md`), two = join(dir, `${uniq('b')}.md`);
   writeFileSync(one, '# One\n');
@@ -213,7 +340,7 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   await page.mouse.down();
   await page.mouse.move(hb.x + 44, hb.y + 4, { steps: 4 });
   await page.mouse.up();
-  const g = (await page.locator('#mdGrip').boundingBox())!;
+  const g = (await view.locator('#mdGrip').boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(g.x + g.width / 2 + 40, g.y + g.height / 2 + 20, { steps: 4 });
@@ -271,25 +398,24 @@ test('the per-file remove: a tab closes its own file, the last one closes the di
   await chatLink(page, two).click();
   await expect(page.locator('#mdSub')).toHaveText('2 open');
   // remove the non-active tab: the active pane stays
-  await railTabs(page).nth(0).locator('.md-x').click();
+  await tabOf(page, one).locator('.md-x').click();
   await expect(page.locator('#mdSub')).toHaveText('1 open');
-  await expect(railTabs(page)).toHaveCount(1);
-  await expect(railTabs(page).first()).toHaveText('1'); // renumbered to the arrival order
+  await expect(stripTabs(page)).toHaveCount(1);
   await expect(paneOf(page).locator('h1')).toHaveText('Second window'); // the active one never moved
   // remove the active tab of two: the remaining one becomes the visible pane
   await page.locator('#mdCollapse').click(); // the centered dialog covers the chat, dock it first
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
-  await chatLink(page, one).click(); // bring the first file back as tab 2
+  await chatLink(page, one).click(); // bring the first file back as the second tab
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await expect(railTabs(page)).toHaveCount(2);
-  await railTabs(page).nth(1).locator('.md-x').click(); // its pane is the active one
+  await expect(stripTabs(page)).toHaveCount(2);
+  await tabOf(page, one).locator('.md-x').click(); // its pane is the active one
   await expect(paneOf(page).locator('h1')).toHaveText('Second window'); // the survivor takes the seat
   await expect(page.locator('#mdPanes .md-pane')).toHaveCount(1);
   // the last remove closes the dialog and the pill goes with it
-  await railTabs(page).first().locator('.md-x').click();
+  await stripTabs(page).first().locator('.md-x').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeHidden();
-  await expect(page.locator('#mdRail .ask-tab')).toHaveCount(0);
+  await expect(stripTabs(page)).toHaveCount(0);
 });
 
 test('an idle Escape reopens the docked docs; with ask and docs both open it closes the topmost only', async ({ page }) => {
@@ -363,7 +489,7 @@ test('the registry is per workspace: a switch swaps to the other workspace own f
   await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock before the next link
   await chatLink(page, two).click();
   await expect(paneOf(page).locator('h1')).toHaveText('Two');
-  await railTabs(page).nth(0).click();
+  await tabOf(page, one).click();
   await page.locator('#mdPanes').evaluate((e, y) => { e.scrollTop = y; }, 240);
   await page.locator('#mdCollapse').click();
   await expect(page.locator('#docsPillN')).toHaveText('2');
@@ -384,7 +510,7 @@ test('the registry is per workspace: a switch swaps to the other workspace own f
   await expect(page.locator('#mdview[open]')).toHaveCount(0); // A docked its dialog
   await expect(page.locator('#docsPillN')).toHaveText('2');
   await page.locator('#docsPill').click();
-  await expect(railTabs(page)).toHaveCount(2);
+  await expect(stripTabs(page)).toHaveCount(2);
   await expect(paneOf(page).locator('h1')).toHaveText('One'); // its own active pane
   await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(240); // its own scroll
   // B is independent: its one tab and its own file
@@ -393,7 +519,7 @@ test('the registry is per workspace: a switch swaps to the other workspace own f
   await page.waitForFunction('es.readyState === 1 && !replaying');
   await expect(page.locator('#docsPillN')).toHaveText('1');
   await page.locator('#docsPill').click();
-  await expect(railTabs(page)).toHaveCount(1);
+  await expect(stripTabs(page)).toHaveCount(1);
   await expect(paneOf(page).locator('h1')).toHaveText('Other');
   // the dialog state is per workspace too: leaving B open, A is docked so the dialog closes; back on B it opens again
   await tab(page, aName).click();
@@ -407,12 +533,12 @@ test('the registry is per workspace: a switch swaps to the other workspace own f
   await expect(page.locator('#docsPill')).toBeHidden();
 });
 
-// ---- the unread group ----
+// ---- the unread tabs ----
 
 // Writes the file and sends it with send_report: the send is what queues it, the write alone lights nothing.
 const sendReport = (page: Page, ws: string, path: string, title?: string) => callTool(page, ws, 'send_report', title ? { path, title } : { path });
 
-test('a sent report file keeps the docs pill lit with the amber dot and opens from the rail', async ({ page }) => {
+test('a sent report file keeps the docs pill lit with the amber dot and opens from its strip tab', async ({ page }) => {
   const name = uniq('mvu');
   const id = await createWs(page, name);
   await open(page, name);
@@ -429,22 +555,27 @@ test('a sent report file keeps the docs pill lit with the amber dot and opens fr
   await expect(page.locator('#docsPill')).toHaveAttribute('aria-label', 'Docs, 1 sent report file to read');
   await expect(page.locator('#docsPillN')).toBeHidden();
   await expect(tab(page, name).locator('.dot.report')).toHaveCount(1); // the tab dot is the same set
-  // the unread group under the (empty) open-file tabs lists it by the send's title, the file name one hover away
-  await expect(page.locator('#mdRail .md-uh')).toHaveText('Unread');
-  const row = page.locator('#mdRail .md-ur').filter({ hasText: 'The unread report' });
-  await expect(row).toHaveText('The unread report');
-  await expect(row).toHaveAttribute('title', baseName(report));
-  await expect(row).toHaveAttribute('aria-label', 'The unread report');
-  // the pill click opens the dialog on the unread group alone: no file is open, the geometry is unset
+  // the pill click opens the dialog on the unread tab alone: no file is open, the geometry is unset
   await page.locator('#docsPill').click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  // the row click serves the file: the pane opens, the group loses the row at once
-  await row.click();
+  // the queued report is a tab of the same strip, labeled by the send's title, the dot lit, no close cross
+  const t = tabOf(page, report);
+  await expect(t).toBeVisible();
+  await expect(t).toHaveAttribute('aria-selected', 'false');
+  await expect(t.locator('.tn')).toHaveText('The unread report');
+  await expect(t.locator('.md-dot')).toBeVisible();
+  await expect(t.locator('.md-x')).toHaveCount(0); // nothing to close: the file is still queued
+  await expect(t).toHaveAttribute('title', baseName(report));
+  await expect(page.locator('#mdSub')).toHaveText('1 unread');
+  // the tab click serves the file: the pane opens, the dot clears, the same tab becomes the open-file tab
+  await t.click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
   await expect(paneOf(page).locator('h1')).toHaveText('Unread report');
-  await expect(railTabs(page)).toHaveCount(1);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(0);
-  await expect(page.locator('#mdRail .md-unread')).toBeHidden();
+  await expect(t).toHaveAttribute('aria-selected', 'true');
+  await expect(t.locator('.md-dot')).toBeHidden(); // the dot cleared with the serve
+  await expect(t.locator('.md-x')).toHaveCount(1); // the cross of an open-file tab arrived
+  await expect(t.locator('.tn')).toHaveText('The unread report'); // the label the send gave it stays
+  await expect(openTabs(page)).toHaveCount(1);
   await expect(page.locator('#mdSub')).toHaveText('1 open');
   await expect(page.locator('#docsPill')).toBeHidden(); // the dialog is open: the pill stands down
   // the serve dequeued it: the event is logged and the tab dot cleared
@@ -457,12 +588,12 @@ test('a sent report file keeps the docs pill lit with the amber dot and opens fr
   await expect(page.locator('#docsPill')).not.toHaveClass(/unopened/);
   // the last remove hides the pill again: no open file, no unread file
   await page.locator('#docsPill').click();
-  await railTabs(page).first().locator('.md-x').click();
+  await stripTabs(page).first().locator('.md-x').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeHidden();
 });
 
-test('a resend keeps its queue place, a served and resent file requeues last, and the click still serves and refetches', async ({ page }) => {
+test('a resend keeps its queue place, a served and resent file lights its own open tab, and the poll re-renders it', async ({ page }) => {
   const name = uniq('mvc');
   const id = await createWs(page, name);
   await open(page, name);
@@ -474,34 +605,61 @@ test('a resend keeps its queue place, a served and resent file requeues last, an
   writeFileSync(other, '# Other\n');
   await sendReport(page, id, md);
   await sendReport(page, id, other);
-  const rowOrder = () => page.locator('#mdRail').evaluate((r) => [...r.querySelectorAll('.md-ur')].map((n) => n.textContent));
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(2);
-  expect(await rowOrder()).toEqual([baseName(md), baseName(other)]); // the queue order is the send order
-  // a resend of a still-queued file replaces its entry in place: the row order never moves
+  await expect(stripTabs(page)).toHaveCount(2);
+  expect(await stripOrder(page)).toEqual([md, other]); // the queue order is the send order, one strip
+  // a resend of a still-queued file replaces its entry in place: the order never moves
   await sendReport(page, id, md);
-  expect(await rowOrder()).toEqual([baseName(md), baseName(other)]);
-  const row = unreadRow(page, baseName(md));
-  await page.locator('#docsPill').click(); // the dialog opens on the unread group
+  expect(await stripOrder(page)).toEqual([md, other]);
+  const t = tabOf(page, md);
+  await page.locator('#docsPill').click(); // the dialog opens on the unread tabs
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await row.click(); // opened and served
+  await t.click(); // opened and served
   await expect(paneOf(page).locator('h1')).toHaveText('First');
-  await expect(row).toHaveCount(0);
-  await expect(unreadRow(page, baseName(other))).toHaveCount(1); // the never-served file stayed queued
-  // the file changes and is sent again while it sits open in the dialog: unread again, its tab stays, and the requeued row goes last, after the never-served one
+  await expect(t.locator('.md-dot')).toBeHidden();
+  await expect(tabOf(page, other).locator('.md-dot')).toBeVisible(); // the never-served file stayed queued
+  // the file changes and is sent again while it sits open in the dialog: its own tab carries the dot,
+  // the poll re-fetches and re-renders the pane in place, and the fetch itself dequeues it again
   writeFileSync(md, '# Second\n');
   await sendReport(page, id, md);
-  await expect(row).toHaveCount(1);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(2);
-  expect(await rowOrder()).toEqual([baseName(other), baseName(md)]); // the requeue is a new send: the send order again
-  await expect(page.locator('#docsPill')).toBeHidden(); // the dialog is still open, the pill stays down
-  // the click on the row of an already-open file still fetches (the serve dequeues it again) and shows the new content
-  await row.click();
-  await expect(paneOf(page).locator('h1')).toHaveText('Second');
-  await expect(row).toHaveCount(0);
+  await expect(t.locator('.md-dot')).toBeVisible(); // the re-sent open file lights its own tab
+  await expect.poll(() => paneOf(page).locator('h1').textContent()).toBe('Second'); // re-rendered without a click
+  await expect(t.locator('.md-dot')).toBeHidden(); // the serve cleared the dot again
   expect(seenFiles(id)).toEqual([baseName(md), baseName(md)]); // both serves logged, the other file never served
+  await expect(page.locator('#docsPill')).toBeHidden(); // the dialog is still open, the pill stays down
+  // the never-served file still opens from its tab
+  await tabOf(page, other).click();
+  await expect(paneOf(page).locator('h1')).toHaveText('Other');
+  expect(seenFiles(id)).toEqual([baseName(md), baseName(md), baseName(other)]);
 });
 
-test('a reload rebuilds the unread group from the server and starts the open registry empty', async ({ page }) => {
+test('a re-sent open file re-renders in place with its scroll kept, without any close or reopen', async ({ page }) => {
+  const name = uniq('mvst');
+  const id = await createWs(page, name);
+  await open(page, name);
+  const shared = sharedOf(id);
+  mkdirSync(shared, { recursive: true });
+  const md = join(shared, `${uniq('s')}.md`);
+  const write = (text: string) => writeFileSync(md, `${text}\n\n${Array.from({ length: 60 }, (_, i) => `- filler ${i}`).join('\n')}\n`);
+  write('# Stale original');
+  await sendReport(page, id, md);
+  await page.locator('#docsPill').click();
+  await tabOf(page, md).click(); // served and opened
+  await expect(paneOf(page).locator('h1')).toHaveText('Stale original');
+  await page.locator('#mdPanes').evaluate((e) => { e.scrollTop = 200; });
+  // the file changes and is sent again: the open pane must re-fetch and re-render in place
+  write('# Stale, refreshed');
+  await sendReport(page, id, md);
+  await expect.poll(() => paneOf(page).locator('h1').textContent()).toBe('Stale, refreshed'); // the new text, no close, no reopen
+  expect(await page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(200); // the pane's scroll survived the re-render
+  expect(seenFiles(id)).toEqual([baseName(md), baseName(md)]); // the re-fetch was a real serve
+  await expect(stripTabs(page)).toHaveCount(1); // no duplicate tab for the same path
+  // dock: the pill carries the open count and no unread dot
+  await page.locator('#mdCollapse').click();
+  await expect(page.locator('#docsPillN')).toHaveText('1');
+  await expect(page.locator('#docsPill')).not.toHaveClass(/unopened/);
+});
+
+test('a reload rebuilds the unread tabs from the server and starts the open registry empty', async ({ page }) => {
   const name = uniq('mvr');
   const id = await createWs(page, name);
   await open(page, name);
@@ -510,9 +668,9 @@ test('a reload rebuilds the unread group from the server and starts the open reg
   const one = join(shared, `${uniq('o')}.md`);
   writeFileSync(one, '# One\n');
   await sendReport(page, id, one);
-  await page.locator('#docsPill').click(); // the dialog opens on the unread group
+  await page.locator('#docsPill').click(); // the dialog opens on the unread tabs
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await unreadRow(page, baseName(one)).click(); // opened and served, docked
+  await tabOf(page, one).click(); // opened and served, docked
   await expect(page.locator('#mdview[open]')).toBeVisible();
   await page.locator('#mdCollapse').click();
   await expect(page.locator('#docsPillN')).toHaveText('1');
@@ -523,15 +681,14 @@ test('a reload rebuilds the unread group from the server and starts the open reg
   await expect(tab(page, name)).toHaveClass('active');
   await page.waitForFunction('es.readyState === 1 && !replaying');
   // the open registry starts empty: the docked file is gone, the pill carries no count
-  await expect(railTabs(page)).toHaveCount(0);
+  await expect(stripTabs(page).filter({ has: page.locator('.md-x') })).toHaveCount(0);
   await expect(page.locator('#docsPillN')).toBeHidden();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
-  // the unread group is rebuilt from the event log: only the never-opened file is queued
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(1);
-  await expect(unreadRow(page, baseName(two))).toHaveCount(1);
-  await expect(unreadRow(page, baseName(one))).toHaveCount(0);
+  // the unread tabs are rebuilt from the event log: only the never-opened file is queued
+  await expect(tabOf(page, two)).toHaveCount(1);
+  await expect(tabOf(page, one)).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeVisible();
-  await expect(page.locator('#docsPill')).toHaveClass(/unopened/); // the dot came back with the group
+  await expect(page.locator('#docsPill')).toHaveClass(/unopened/); // the dot came back with the tab
 });
 
 test('an unread image report opens a plain img pane, its own serve the view', async ({ page }) => {
@@ -543,23 +700,23 @@ test('an unread image report opens a plain img pane, its own serve the view', as
   const png = join(shared, `${uniq('s')}.png`);
   writeFileSync(png, PNG);
   await sendReport(page, id, png);
-  await expect(unreadRow(page, baseName(png))).toHaveCount(1);
-  await page.locator('#docsPill').click(); // the dialog opens on the unread group
+  await expect(tabOf(page, png)).toHaveCount(1);
+  await page.locator('#docsPill').click(); // the dialog opens on the unread tabs
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await unreadRow(page, baseName(png)).click();
+  await tabOf(page, png).click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
   // a simple img pane: no markdown rendering, the local-file URL itself is the src
   const img = paneOf(page).locator(`img[src="/api/local-file?path=${encodeURIComponent(png)}"]`);
   await expect(img).toHaveCount(1);
   await expect(img).toHaveAttribute('alt', baseName(png));
   await expect.poll(() => img.evaluate((n) => (n as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  // the img's own GET dequeued it: the group emptied, the dot went with it
+  // the img's own GET dequeued it: the dot went with it
   expect(seenFiles(id)).toEqual([baseName(png)]);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(0);
+  await expect(tabOf(page, png).locator('.md-dot')).toBeHidden();
   await expect(page.locator('#docsPillN')).toHaveText('1'); // the image is a normal open pane, the count shows
 });
 
-test('the unread group is per workspace: a switch swaps the rows and the pill state', async ({ page }) => {
+test('the unread tabs are per workspace: a switch swaps them and the pill state', async ({ page }) => {
   const aName = uniq('mvua'), bName = uniq('mvub');
   const a = await createWs(page, aName);
   const b = await createWs(page, bName);
@@ -572,33 +729,33 @@ test('the unread group is per workspace: a switch swaps the rows and the pill st
   await sendReport(page, a, one);
   await sendReport(page, b, two);
   await sendReport(page, b, three);
-  await expect(unreadRow(page, baseName(one))).toHaveCount(1); // the open workspace's own file
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(1);
+  await expect(tabOf(page, one)).toHaveCount(1); // the open workspace's own file
+  await expect(stripTabs(page)).toHaveCount(1);
   await expect(page.locator('#docsPill')).toHaveAttribute('title', '1 sent report file to read');
   // switch: the other workspace's own sent files, its own pill state
   await tab(page, bName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  await expect(unreadRow(page, baseName(two))).toHaveCount(1);
-  await expect(unreadRow(page, baseName(three))).toHaveCount(1);
-  await expect(unreadRow(page, baseName(one))).toHaveCount(0); // a's file is not in b's group
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(2);
+  await expect(tabOf(page, two)).toHaveCount(1);
+  await expect(tabOf(page, three)).toHaveCount(1);
+  await expect(tabOf(page, one)).toHaveCount(0); // a's file is not in b's strip
+  await expect(stripTabs(page)).toHaveCount(2);
   await expect(page.locator('#docsPill')).toHaveAttribute('title', '2 sent report files to read');
-  // back: a's group and its count come back exactly
+  // back: a's tab and its count come back exactly
   await tab(page, aName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(1);
-  await expect(unreadRow(page, baseName(one))).toHaveCount(1);
+  await expect(stripTabs(page)).toHaveCount(1);
+  await expect(tabOf(page, one)).toHaveCount(1);
   await expect(page.locator('#docsPill')).toHaveAttribute('title', '1 sent report file to read');
-  // a click serves only the open workspace's own file: the other workspace's rows and queue are untouched
-  await page.locator('#docsPill').click(); // the dialog opens on the unread group
+  // a click serves only the open workspace's own file: the other workspace's tabs and queue are untouched
+  await page.locator('#docsPill').click(); // the dialog opens on the unread tabs
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await unreadRow(page, baseName(one)).click();
+  await tabOf(page, one).click();
   await expect(paneOf(page).locator('h1')).toHaveText('F');
   expect(seenFiles(a)).toEqual([baseName(one)]);
   expect(seenFiles(b)).toEqual([]);
 });
 
-test('closing the dialog on the unread group alone re-shows the pill with the amber dot and no count', async ({ page }) => {
+test('closing the dialog on the unread tabs alone re-shows the pill with the amber dot and no count', async ({ page }) => {
   const name = uniq('mvuo');
   const id = await createWs(page, name);
   await open(page, name);
@@ -609,13 +766,13 @@ test('closing the dialog on the unread group alone re-shows the pill with the am
   await sendReport(page, id, report);
   await expect(page.locator('#docsPill')).toBeVisible();
   await expect(page.locator('#docsPillN')).toBeHidden();
-  // the pill opens the dialog on the unread group alone: no open file, no rail tab, the rows are the rail's content
+  // the pill opens the dialog on the unread tab alone: no open file, no cross anywhere
   await page.locator('#docsPill').click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await expect(railTabs(page)).toHaveCount(0);
-  await expect(unreadRow(page, baseName(report))).toHaveCount(1);
+  await expect(openTabs(page)).toHaveCount(0);
+  await expect(tabOf(page, report)).toHaveCount(1);
   await expect(page.locator('#docsPill')).toBeHidden(); // the dialog stands in for the pill while it is open
-  // close before any row click: the pill comes back on the unread state alone, the dot lit, no count
+  // close before any tab click: the pill comes back on the unread state alone, the dot lit, no count
   await page.locator('#mdCollapse').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeVisible();
@@ -624,7 +781,7 @@ test('closing the dialog on the unread group alone re-shows the pill with the am
   await expect(page.locator('#docsPill')).toHaveAttribute('title', '1 sent report file to read');
 });
 
-test('a report file the serve refuses keeps its unread row and the dot lit', async ({ page }) => {
+test('a report file the serve refuses keeps its dot lit on the open tab', async ({ page }) => {
   const name = uniq('mvbig');
   const id = await createWs(page, name);
   await open(page, name);
@@ -633,24 +790,23 @@ test('a report file the serve refuses keeps its unread row and the dot lit', asy
   const big = join(shared, `${uniq('big')}.md`);
   writeFileSync(big, Buffer.alloc(21 * 1024 * 1024, 0x61)); // over the serving route's 20 MB cap: still queued, served 404
   await sendReport(page, id, big);
-  const row = unreadRow(page, baseName(big));
-  await expect(row).toHaveCount(1);
+  const t = tabOf(page, big);
+  await expect(t).toHaveCount(1);
   await expect(tab(page, name).locator('.dot.report')).toHaveCount(1);
   await page.locator('#docsPill').click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await row.click();
+  await t.click();
   await expect(paneOf(page)).toHaveText('file not available'); // the pane holds the miss line: the serve was refused
-  await expect(row).toHaveCount(0); // the optimistic removal held while the serve was in flight
   expect(seenFiles(id)).toEqual([]); // nothing was dequeued
-  // no report_seen came, so the next poll lists the file again: the refused serve rolls the row back
-  await expect(row).toHaveCount(1);
+  // no report_seen came, so the next poll lights the dot on the tab that is open now
+  await expect(t.locator('.md-dot')).toBeVisible();
   await expect(tab(page, name).locator('.dot.report')).toHaveCount(1); // the tab dot never left
   await page.locator('#mdCollapse').click();
   await expect(page.locator('#docsPill')).toBeVisible();
   await expect(page.locator('#docsPill')).toHaveClass(/unopened/); // the pill dot is back too
 });
 
-test('a file opened while the unread group shows joins the tabs above it', async ({ page }) => {
+test('a queued report opened by its chat link folds its unread tab into the open tab, a second unread keeps its seat', async ({ page }) => {
   const name = uniq('mvord');
   const id = await createWs(page, name);
   await open(page, name);
@@ -661,14 +817,22 @@ test('a file opened while the unread group shows joins the tabs above it', async
   writeFileSync(md, '# Ordering\n');
   writeFileSync(join(shared, 'late-report.md'), '# Late report\n');
   await sendReport(page, id, join(shared, 'late-report.md'));
-  await expect(unreadRow(page, 'late-report.md')).toHaveCount(1); // the group is in the rail first
-  await say(page, id, `say see ${md}`);
-  await chatLink(page, md).click(); // a fresh open, not a swap rebuild: the tab must not land under the group
+  await expect(tabOf(page, join(shared, 'late-report.md'))).toHaveCount(1); // the strip holds the unread tab first
+  await say(page, id, `say see ${join(shared, 'late-report.md')} and ${md}`);
+  // the queued file's own chat link opens it: the unread tab folds into the open tab, one tab for the path
+  await chatLink(page, join(shared, 'late-report.md')).click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await expect(railTabs(page)).toHaveCount(1);
-  const order = await page.locator('#mdRail').evaluate((r) => [...r.children].map((n) => n.className));
-  expect(order[order.length - 1]).toBe('md-unread'); // the tabs above, the unread group under, the swap order
-  await expect(unreadRow(page, 'late-report.md')).toHaveCount(1);
+  const late = tabOf(page, join(shared, 'late-report.md'));
+  await expect(late).toHaveCount(1);
+  await expect(late.locator('.md-dot')).toBeHidden(); // the open serve dequeued it
+  await expect(paneOf(page).locator('h1')).toHaveText('Late report');
+  expect(seenFiles(id)).toEqual(['late-report.md']);
+  // a fresh open of another file appends its tab; the strip keeps both
+  await page.locator('#mdCollapse').click();
+  await chatLink(page, md).click();
+  await expect(tabOf(page, md)).toHaveCount(1);
+  await expect(stripTabs(page)).toHaveCount(2);
+  expect(await stripOrder(page)).toEqual([join(shared, 'late-report.md'), md]); // the arrival order, one strip
 });
 
 test('send_report refuses a file outside the shared folders, a missing one and a non-report kind: the queue stays unchanged', async ({ page }) => {
@@ -687,9 +851,9 @@ test('send_report refuses a file outside the shared folders, a missing one and a
   writeFileSync(log, 'noise'); // in the shared folder, but not a report kind
   const r3 = await sendReport(page, id, log);
   expect(r3).toContain('is not a readable report file');
-  // nothing was queued: no event, no row, no dot
+  // nothing was queued: no event, no tab, no dot
   expect(events(id).filter((e) => e.type === 'report_send')).toEqual([]);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(0);
+  await expect(stripTabs(page)).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeHidden();
   await expect(tab(page, name).locator('.dot.report')).toHaveCount(0);
 });

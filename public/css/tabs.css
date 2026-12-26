@@ -12,7 +12,11 @@
 #tabs::-webkit-scrollbar {
   display: none;
 }
-#tabs button {
+/* the workspace tab look, shared with the docs strip (mdview.css): the #mdStrip .md-tab seats ride
+   the same rules, so the two strips cannot drift apart; the docs deviation (the 21px right padding
+   for its absolutely placed cross) lives in mdview.css */
+#tabs button,
+#mdStrip .md-tab {
   flex: none;
   white-space: nowrap;
   border: 0;
@@ -28,21 +32,25 @@
   letter-spacing: .08em;
   transition: color .15s, background .15s, border-color .15s;
 }
-#tabs button:hover {
+#tabs button:hover,
+#mdStrip .md-tab:hover {
   color: var(--text);
   border-bottom-color: var(--line-strong);
   background: var(--cyan-a10);
 }
-#tabs button.active {
+#tabs button.active,
+#mdStrip .md-tab.active {
   color: var(--text);
   border-bottom-color: var(--cyan);
   background: linear-gradient(180deg, rgba(79, 216, 255, .04), var(--cyan-a22));
 }
-#tabs button.drop-before {
+#tabs button.drop-before,
+#mdStrip .md-tab.drop-before {
   box-shadow: inset 3px 0 0 var(--cyan);
 }
 /* inset: clip-path would cut an outer shadow */
-#tabs button.drop-after {
+#tabs button.drop-after,
+#mdStrip .md-tab.drop-after {
   box-shadow: inset -3px 0 0 var(--cyan);
 }
 #tabs .dot {

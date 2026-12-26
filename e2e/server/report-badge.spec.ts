@@ -39,7 +39,7 @@ test('a sent report in another workspace lights its tab, viewing it clears it, a
   await expect(dotB).toHaveCount(0);
 });
 
-test('the dot lights on the active tab too, and the docs dialog open registry never holds the seen state', async ({ page, request }) => {
+test('the dot lights on the active tab too, and the open pane re-renders a re-sent report by itself', async ({ page }) => {
   const name = uniq('Gamma');
   const id = await createWs(page, name);
   await open(page, name); // the UI is on this workspace: the dot must light its own active tab as well
@@ -59,15 +59,16 @@ test('the dot lights on the active tab too, and the docs dialog open registry ne
   await expect(page.locator('#mdPanes .md-pane:not([hidden]) h1')).toHaveText('Report'); // rendered: the serve happened
   await expect(dot).toHaveCount(0); // the serve cleared the dot, the file being open in the dialog adds nothing
 
-  // the file changes and is sent again while it sits open in the dialog: the dot comes back, the open pane holds no seen state
+  // the file changes and is sent again while it sits open in the dialog: the dot comes back, and the
+  // open pane's own re-fetch is the serve that clears it again (no close, no reopen)
   writeFileSync(report, '# Report, changed\n');
   await callTool(page, id, 'send_report', { path: report });
   await expect(dot).toHaveCount(1);
-  expect((await request.get(`/api/local-file?path=${encodeURIComponent(report)}`)).status()).toBe(200); // a serve clears it again
+  await expect(page.locator('#mdPanes .md-pane:not([hidden]) h1')).toHaveText('Report, changed'); // the pane re-rendered in place
   await expect(dot).toHaveCount(0);
 });
 
-test('a sent file deleted from the shared folder leaves the dot and the unread row', async ({ page }) => {
+test('a sent file deleted from the shared folder leaves the dot and the unread tab', async ({ page }) => {
   const name = uniq('Delta');
   const id = await createWs(page, name);
   await open(page, name);
@@ -78,9 +79,9 @@ test('a sent file deleted from the shared folder leaves the dot and the unread r
   await callTool(page, id, 'send_report', { path: report });
   const dot = tab(page, name).locator('.dot.report');
   await expect(dot).toHaveCount(1);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(1); // the queued row shows
+  await expect(page.locator(`#mdStrip .md-tab[data-p="${report}"]`)).toHaveCount(1); // the queued report is a strip tab
   rmSync(report); // the sent file is gone: a serve would 404, so summary() prunes it from the count and the list
   await expect(dot).toHaveCount(0);
-  await expect(page.locator('#mdRail .md-ur')).toHaveCount(0);
+  await expect(page.locator(`#mdStrip .md-tab[data-p="${report}"]`)).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeHidden(); // no open file, no readable queued file
 });

@@ -396,9 +396,7 @@ a.btn {
 }
 
 /* ---- the ask dialog and its dock pill (the #asks corner): the numbered bookmark rail, the panes, the
-   non-modal frame. The ask cards are gone; the runner-source and metric-collector cards keep the flow.
-   The docs dialog (#mdview, mdview.js) shares the rail and the pane-column frame: the #askBody, #askRail
-   selectors below also carry #mdBody and #mdRail. ---- */
+   non-modal frame. The ask cards are gone; the runner-source and metric-collector cards keep the flow. ---- */
 /* the corner pill row: Questions first at the left edge, Docs to its right; a hidden pill collapses
    out of the row and the other one takes the edge */
 #pillRow {
@@ -531,15 +529,12 @@ button#docsPill { /* the button type on the selector: the uppercase rule may sit
 #askDlg .dlg-x {
   margin-left: 0; /* the dock button's auto margin already pushed the pair right, the cross must not add its own */
 }
-#askBody,
-#mdBody {
+#askBody {
   flex-direction: row;
 }
 /* the book-edge rail: numbered bookmarks on the left edge, the active one outdented with the amber
-   accent; the 12px inner edge keeps even the outdented tab 4px off the dialog's left side. The docs
-   dialog wears the same rail (its tabs also carry the .ask-tab class, mdview.js) */
-#askRail,
-#mdRail {
+   accent; the 12px inner edge keeps even the outdented tab 4px off the dialog's left side */
+#askRail {
   flex: none;
   width: 46px;
   display: flex;
