@@ -19,6 +19,8 @@
           "command": { "title": "command", "type": "string", "minLength": 1, "maxLength": 200, "x-required-group": "must-have", "description": "The program to run for this server.", "x-allowed": "one line of text, 1 to 200 characters" },
           "args": { "title": "arguments", "type": "array", "maxItems": 30, "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "description": "Its fixed arguments.", "x-allowed": "up to 30 non-empty texts" }
         } } },
+    "contextPrompts": { "title": "per-connection context prompts", "type": "object", "maxProperties": 50, "default": {}, "description": "One context text per connection id. The server appends it to the system prompt of every role or logist session running on that connection; the arbiter never gets it. Read at session start, so an edit applies to the next session.", "x-allowed": "up to 50 connection ids from connections.json, each with one prompt text",
+      "additionalProperties": { "title": "context prompt", "type": "string", "minLength": 1, "maxLength": 4000, "description": "The text appended to the system prompt of every role or logist session on that connection.", "x-allowed": "up to 4000 characters of prompt text" } },
     "squads": { "title": "squads", "type": "array", "minItems": 1, "maxItems": 50, "x-required-group": "must-have", "description": "The squads. The first is the default when defaultSquadId names none.", "x-allowed": "a list of 1 to 50 squad objects",
       "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "roles"], "x-required-group": "must-have",
         "properties": {
@@ -66,6 +68,7 @@
                 "mode": { "title": "mode", "type": "string", "enum": ["default", "fresh", "alwaysOn"], "default": "default", "description": "How the session lives. default: the live session is reused for every message and stopped by the idle TTL. fresh: every message starts a new session, nothing is reused (the built-in counsel template). alwaysOn: once started, never stopped for idling.", "x-allowed": "\"default\", \"fresh\" or \"alwaysOn\"" },
                 "tools": { "title": "tools", "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 40 }, "description": "MCP server names from the catalog this logist alone carries (for example playwright).", "x-allowed": "up to 20 catalog names" },
                 "prompt": { "title": "system prompt", "type": "string", "maxLength": 8000, "description": "Its rules, verbatim in this file (today's git-ops text is the example).", "x-allowed": "up to 8000 characters of text" },
+                "rules": { "title": "arbiter rules", "type": "string", "maxLength": 400, "description": "Arbiter-facing usage law, printed after the row in the arbiter's logist roster (never sent to the logist's own session). Left out: the row carries no Rules tail and only the roster's shared wording applies.", "x-allowed": "up to 400 characters of text" },
                 "disabled": { "title": "disabled", "type": "boolean", "default": false, "description": "Turns the logist off for the squad: send_to_agent and stop_agent refuse it. Its registry entry and a live session stay until the session stops on its own. A workspace may force it back on per workspace (the Members tab of Workspace setup).", "x-allowed": "true or false" }
               } } }
         } } }

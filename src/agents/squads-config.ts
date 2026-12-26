@@ -34,6 +34,10 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[], logi
   const conn = (id: unknown) => connections.find((c) => c.id === id);
   const catalog = isObj(raw) && isObj(raw.mcpServers) ? Object.keys(raw.mcpServers) : [];
 
+  // A contextPrompts key names the connection its text is appended to: the connection must exist, like a role's own.
+  if (isObj(raw) && isObj(raw.contextPrompts)) for (const id of Object.keys(raw.contextPrompts))
+    if (!conn(id)) add(['contextPrompts', id], `names ${show(id)} which is not in connections.json`, 'the id of a connection in connections.json');
+
   // A role, logist or arbiter that names a connection: the connection must exist and serve the model it names.
   // Without a connection the model must be in the login's catalog, which the boot seed keeps non-empty.
   const checkModel = (path: (string | number)[], owner: Record<string, any>) => {

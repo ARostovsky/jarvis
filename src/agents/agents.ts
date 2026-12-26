@@ -36,7 +36,7 @@ import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, loginSwapsOf, updateLoginSettings, type Connection, type Efforts } from './connections.ts';
-import { guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
+import { contextPromptFor, guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
 import { effortFor, rolePromptOf, resolveSpawn } from './agents-roles.ts';
@@ -2101,7 +2101,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
       disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],
       ...(a.id !== ARBITER ? sdkLimits(squadLimits()) : {}),
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: a.stepPrompt ? `${prompt}\n\n${a.stepPrompt}` : prompt },
+      // The per-connection context prompt (squads.json contextPrompts), the one assembly site: appended for a role
+      // or logist session after its step prompt, never for the arbiter, resolved from the effective connection at
+      // each session start (an edit applies to the next session). Kept off the stored stepPrompt on purpose: the
+      // pipeline's rolePromptOf comparison of a parked agent must not see it.
+      systemPrompt: {
+        type: 'preset', preset: 'claude_code',
+        append: [prompt, ...(a.stepPrompt ? [a.stepPrompt] : []), ...(a.id !== ARBITER && (a.role || a.logist) ? [contextPromptFor(readStore(), connectionOf(a)?.id)] : [])].filter(Boolean).join('\n\n'),
+      },
     };
   }
 

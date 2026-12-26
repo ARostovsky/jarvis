@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, swapLoginModels, squadModelChanges, squadsFile, type Role, type Squad, type SquadModelChanges } from '../../src/agents/squads.ts';
+import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, swapLoginModels, squadModelChanges, squadsFile, contextPromptFor, type Role, type Squad, type SquadModelChanges } from '../../src/agents/squads.ts';
 import { updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig } from '../../src/agents/squads-config.ts';
 
@@ -243,4 +243,25 @@ test('memberEnabled: the workspace override wins over the squad flag, no overrid
   assert.equal(memberEnabled(m, { coder: 'on' }), true); // on beats the flag
   assert.equal(memberEnabled({ id: 'seek' }, { seek: 'off' }), false); // off beats an absent flag
   assert.equal(memberEnabled(m, { other: 'off' }), false); // an override of another member is ignored
+});
+
+// The per-connection context prompts (store-level, shared by every squad): the tolerant read, the lookup the
+// server's one assembly site uses (agents.ts agentOptions), and the survival of an API write round trip.
+test('contextPrompts: the tolerant read keeps one text per connection id, the lookup resolves by connection, a write keeps the map', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({ version: 1, contextPrompts: { gw: '  Be terse.  ', empty: '', junk: 5 }, squads: [{ id: 'a', name: 'A', roles: [ROLE] }] }));
+    const s = readStore();
+    assert.deepEqual(s.contextPrompts, { gw: 'Be terse.' }); // trimmed; empty and non-string values drop away
+    assert.equal(contextPromptFor(s, 'gw'), 'Be terse.');
+    assert.equal(contextPromptFor(s, 'other'), ''); // a connection with no prompt of its own
+    assert.equal(contextPromptFor(s, undefined), ''); // the Anthropic login has no connection id
+    assert.equal(contextPromptFor({ version: 1, squads: [] }, 'gw'), ''); // a store without the map
+    // an API write validates against connections.json, so the gateway must exist there, and the map survives the round trip
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'gw', name: 'Gateway', baseUrl: 'https://gw.example.com', apiKey: 'k', harness: 'claude-code', models: [{ id: 'm', capabilities: { vision: true, websearch: true } }] }] }));
+    createSquad(squad({ name: 'Second', roles: [{ ...ROLE, connection: 'gw', model: 'm' }] }));
+    assert.equal(readStore().contextPrompts?.gw, 'Be terse.');
+    assert.equal(readStore().squads.length, 2);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });

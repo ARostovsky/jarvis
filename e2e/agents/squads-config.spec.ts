@@ -64,6 +64,15 @@ test('a squads role naming a model the login catalog does not list stops the boo
   expect(s.stderr()).toMatch(/Jarvis does not start\./);
 });
 
+test('a contextPrompts key naming a missing connection stops the boot with the plain message', async () => {
+  const { data, config } = homes();
+  writeSquadsFile(data, { contextPrompts: { nope: 'Be terse.' } });
+  const s = boot(data, config);
+  expect(await s.exit).toBe(1);
+  expect(s.stderr()).toContain('contextPrompts.nope (context prompt) names "nope" which is not in connections.json');
+  expect(s.stderr()).toMatch(/Jarvis does not start\./);
+});
+
 test('an unparseable squads.json stops the boot with the plain message', async () => {
   const { data, config } = homes();
   writeFileSync(join(data, 'jarvis', 'squads.json'), '{oops');
@@ -147,4 +156,28 @@ test('a live lead gets the same squad flag, also while its turn runs', async () 
   await expect.poll(() => textsOf(data, ws, lead()), { timeout: 15_000 }).toContain('[squad]');
   expect(textsOf(data, ws, lead())).toContain('squads.json');
   expect(textsOf(data, ws, lead()).split('[squad]').length).toBe(2); // the echo text holds the flag once, no second one
+});
+
+// The per-connection context prompt (store-level contextPrompts, one text per connection id): the server appends
+// it to the system prompt of every role session on that connection, as its own block after the step prompt; the
+// arbiter never gets it, and the agent's stored stepPrompt stays without it (the pipeline's parked-agent
+// comparison reads that field). Same server shape as the flag tests: own port, own homes, fake SDK.
+test('a contextPrompts text ends the system prompt of a role session on that connection; the arbiter and the stored stepPrompt never see it', async () => {
+  const { data, config } = homes();
+  const CTX = 'CONTEXT LINE: tee outputs to files and grep them.';
+  writeConnections(config, [{ id: 'gw', name: 'Gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'k', harness: 'claude-code', models: [{ id: 'm', capabilities: { vision: false } }] }]);
+  writeSquadsFile(data, { contextPrompts: { gw: CTX }, squads: [testSquad({ roles: [{ id: 'coder', description: 'writes code', model: 'm', connection: 'gw', base: 'coder' }] })] });
+  boot(data, config);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  const ws = (await newWorkspace('ctxprompt')).id;
+  // The arbiter script asks for its own systemPrompt too, so the test sees both sides of the never-the-arbiter rule.
+  await post('/api/say', { ws, text: `option systemPrompt\ntool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'ctx-role', task: 'option systemPrompt\nsay role done', role: 'coder' })}` });
+  const role = () => eventsOf(data, ws).find((e) => e.type === 'spawned' && e.agent.name === 'ctx-role')?.agent;
+  await expect.poll(role).toBeTruthy();
+  const appends = (id: string) => eventsOf(data, ws).filter((e) => e.type === 'text' && e.agentId === id && /^systemPrompt=/.test(e.text)).map((e) => JSON.parse((e.text as string).slice('systemPrompt='.length)).append);
+  await expect.poll(() => appends(role()!.id).length).toBe(1);
+  expect(appends(role()!.id)[0].endsWith(`\n\n${CTX}`)).toBe(true); // its own block at the end, after the role's step prompt
+  expect(role()!.stepPrompt ?? '').not.toContain(CTX); // the stored step prompt is the base hint alone
+  await expect.poll(() => appends('arbiter').length).toBe(1);
+  expect(appends('arbiter')[0]).not.toContain(CTX); // the arbiter runs on the login: it never gets the gateway text
 });
