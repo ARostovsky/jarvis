@@ -159,13 +159,14 @@ async function manageConfirm(d) {
 // the server enforces (the same numbers). every is the tick interval in seconds and carries the
 // preset chips of the Poll-every formation; the other four carry the compact stepper instead of a
 // bare input, one formation for the whole section. on shrink sits last, under on grow. Hold is
-// implicitly 0 and never a field: the section caption says so.
+// implicitly 0 and never a field: the section caption says so. The step rows' hints say what a tick
+// does at the shown step, never a pending move of the pool.
 const MG_FIELDS = (max) => [
   { key: 'every', label: 'every', hint: 'seconds between scale ticks', unit: 's', lo: 60, hi: 86400, presets: [60, 120, 300, 900] },
   { key: 'min', label: 'min', hint: 'pool floor', lo: 1, hi: max, stepped: true },
   { key: 'max', label: 'max', hint: 'pool ceiling', lo: 1, hi: max, stepped: true },
-  { key: 'onGrow', label: 'on grow', hint: 'raise the pool by N', lo: 0, stepped: true },
-  { key: 'onShrink', label: 'on shrink', hint: 'shrink the pool by N', lo: 0, stepped: true },
+  { key: 'onGrow', label: 'on grow', hint: 'rise per grow tick', lo: 0, stepped: true },
+  { key: 'onShrink', label: 'on shrink', hint: 'drop per shrink tick', lo: 0, stepped: true },
 ];
 
 // One field's value check, the same refusal the server takes: a whole number inside its bound
@@ -261,15 +262,16 @@ function mgStepper(d, ov, f, sh, shown, lock) {
 // The autoscale section (the Q19 A formation): one dlgkit se-sec of the Metric collectors Settings
 // pattern - the title and its one-line caption in the left column, the field rows right, the
 // caption carries the hold rule (0 holds the pool: no hold row anywhere). A row whose shown value
-// differs from its effective one keeps the house amber tint, its dim hint names the value it
-// differs from (the spec value of an override, the effective value of a staged edit).
+// differs from its effective one keeps the house amber tint, and its dim hint names both sides so
+// the true state reads: a staged edit says what is staged and what stays in force until Confirm
+// (the input cell already carries the staged value), a stored override names the spec value.
 function manageBlock(d, ov, lock) {
   const defs = ov.defaults;
   const { base, shown } = mgShown(d, ov);
   const rows = MG_FIELDS(d.poolMax).map((f) => {
     const sh = shown[f.key], eff = base[f.key], spec = defs[f.key];
     const [ctl, chips, rule] = f.stepped ? mgStepper(d, ov, f, sh, shown, lock) : mgField(d, ov, f, sh, shown, lock);
-    const hint = sh !== eff ? `effective value ${eff}` : eff !== spec ? `spec value ${spec}` : f.hint;
+    const hint = sh !== eff ? `${sh} staged, ${eff} until Confirm` : eff !== spec ? `spec value ${spec}` : f.hint;
     const row = h('div', `pl-mg-row se-row${sh !== eff || eff !== spec ? ' chg' : ''}`,
       h('span', 'pl-mg-l se-l', f.label),
       h('div', 'se-f', ctl, chips, h('span', 'pl-mg-h', hint)),

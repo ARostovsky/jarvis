@@ -276,9 +276,12 @@ const depWarn = (d) => warnBar(`Changing this collector affects ${d.count} pipel
 const VERDICT = { ok: ['ok', 'healthy'], stale: ['warn', 'stale'], failed: ['crit', 'failed'] };
 const wsRuns = (id, name) => { const l = wsMetricCollectors.get(id); return !l || l.includes(name); };
 const stripWs = (p) => collFor?.id ?? (p.globalEnabled === false ? null : [...wsNames.keys()].find((id) => wsRuns(id, p.name)) ?? null);
-// The first shown numeric metric of the newest good sample: the headline value and the sparkline's metric.
+// The headline value and the sparkline's metric: the metric the collector marked headline, else the first shown
+// numeric one. The mark only wins while its value is a number and the row is shown: a text or hidden headline
+// metric falls back to the plain rule, and a custom panel order never decides it.
 const shownMetric = (m) => m.showMode === 'always' || (m.showMode !== 'off' && m.default !== false && m.collectorDefault !== 'off');
-const headline = (p) => (metricsCache.get(p.name)?.rows ?? []).find((m) => typeof m.value === 'number' && shownMetric(m)) ?? null;
+const numericShown = (m) => typeof m.value === 'number' && shownMetric(m);
+const headline = (p) => { const rows = metricsCache.get(p.name)?.rows ?? []; return rows.find((m) => m.headline && numericShown(m)) ?? rows.find(numericShown) ?? null; };
 const stripNever = () => h('div', 'coll-live', h('span', 'coll-verdict chip n', 'never polled'));
 function collStrip(p) {
   const box = h('div', 'coll-live');

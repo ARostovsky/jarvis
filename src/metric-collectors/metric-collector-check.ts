@@ -7,7 +7,7 @@ import type { Metric } from './metric-collector-output.ts';
 
 const show = (m: Metric) => {
   const v = m.value === null ? 'null' : typeof m.value === 'number' ? `${m.value}${m.unit ? ` ${m.unit}` : ''}` : JSON.stringify(m.value);
-  const flags = [m.state, m.range && `range ${m.range.join('..')}`, m.text && 'text', m.always && 'always', m.default === false && 'off by default'].filter(Boolean);
+  const flags = [m.state, m.range && `range ${m.range.join('..')}`, m.text && 'text', m.always && 'always', m.default === false && 'off by default', m.headline && 'headline'].filter(Boolean);
   return `  ${m.id}: ${m.label} = ${v}${flags.length ? ` (${flags.join(', ')})` : ''}`;
 };
 

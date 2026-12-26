@@ -2,7 +2,7 @@
 // the stepper hover that must span its whole clickable cell (once a 6px stray margin sat between
 // the highlight and the stepper frame), the tab bars that must draw one bottom line (once the
 // bar's border and the tabs' own border stacked into a double line), the staged-draft state of
-// the batch (Confirm/Revert in the footer, the amber badge and the "effective value" hint of a
+// the batch (Confirm/Revert in the footer, the amber badge and the "staged, until Confirm" hint of a
 // staged row) and the pool-above-max fact strip. Like the sibling pipelines-live-shots.spec.ts
 // this spec runs against a RUNNING instance (SHOTS_BASE_URL) and is strictly read-only towards
 // the server: the batch never sends anything until its Confirm is clicked, and this spec never
@@ -106,7 +106,8 @@ test('the MANAGE batch states and the fixed visuals: the stepper hover, the tab 
   if (await plus.isEnabled()) {
     await plus.click();
     await expect(detail(page).locator('.pl-mg-row[data-field="min"]')).toHaveClass(/chg/);
-    await expect(detail(page).locator('.pl-mg-row[data-field="min"] .pl-mg-h')).toHaveText(new RegExp(`^effective value ${p.overrides?.min ?? p.defaults!.min}$`));
+    const effMin = p.overrides?.min ?? p.defaults!.min;
+    await expect(detail(page).locator('.pl-mg-row[data-field="min"] .pl-mg-h')).toHaveText(new RegExp(`^${effMin + 1} staged, ${effMin} until Confirm$`));
     await expect(count).toHaveText('1 field staged');
     await expect(detail(page).getByRole('button', { name: `Apply the staged values of pipeline ${p.pid}` })).toBeVisible();
     await expect(detail(page).getByRole('button', { name: `Discard the staged values of pipeline ${p.pid}` })).toBeVisible();

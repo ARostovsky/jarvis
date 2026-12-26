@@ -10,10 +10,11 @@ export type Metric = {
   id: string; label: string; value: Value;
   group?: string; unit?: string; state?: MetricState; range?: [number, number];
   text?: boolean; default?: boolean; always?: boolean; hint?: string;
+  headline?: boolean; // the dialog strip shows this metric as the headline value; an older Jarvis that does not know the field warns and ignores it
 };
 export type Parsed = { ok: true; metrics: Metric[]; checked?: string; warnings: string[] } | { ok: false; error: string };
 
-const KNOWN = new Set(['id', 'label', 'value', 'group', 'unit', 'state', 'range', 'text', 'default', 'always', 'hint']);
+const KNOWN = new Set(['id', 'label', 'value', 'group', 'unit', 'state', 'range', 'text', 'default', 'always', 'hint', 'headline']);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 const short = (s: string) => (s.length > 30 ? `${s.slice(0, 30)}...` : s);
@@ -58,7 +59,7 @@ export function parseMetrics(stdout: string): Parsed {
       else warn(`metric ${id}: range dropped (two finite numbers, min below max)`);
     }
     if (text) m.text = true;
-    for (const k of ['default', 'always'] as const) {
+    for (const k of ['default', 'always', 'headline'] as const) {
       if (r[k] === undefined) continue;
       if (typeof r[k] !== 'boolean') warn(`metric ${id}: ${k} must be true or false`); else m[k] = r[k] as boolean;
     }
