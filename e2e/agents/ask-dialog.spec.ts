@@ -218,12 +218,12 @@ test('the promote pane shows the spinner-only pending while its decision is in f
 // test that needs two asks at once gives the second to a spawned agent whose task is its perm script.
 const spawnAsker = (page: Page, id: string) => say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'asker', task: 'perm Write {"file_path":"/tmp/a","content":"b"}' })}`);
 
-test('a second live ask only docks: the pill counts it, the collapsed dialog stays closed', async ({ page }) => {
+test('a second live ask opens the dialog again by itself: the pill counts both, no stacking', async ({ page }) => {
   const name = uniq('adlgdock');
   const id = await createWs(page, name);
   await open(page, name);
   await spawnAsker(page, id);
-  await expect(panes(page)).toHaveCount(1); // the spawned agent's ask is the first live one
+  await expect(panes(page)).toHaveCount(1); // the spawned agent's ask is a live one
   await expect(paneOf(page)).toContainText(/wants Write/); // the spawned agent's id carries its suffix
   await expect(dlg(page)).toBeVisible();
   await dlg(page).locator('.dlg-x').click(); // Esc and the cross collapse to the pill
@@ -232,32 +232,31 @@ test('a second live ask only docks: the pill counts it, the collapsed dialog sta
   await expect(page.locator('#askPillN')).toHaveText('1');
   await say(page, id, 'perm Bash {"command":"ls"}');
   await expect(panes(page)).toHaveCount(2);
-  await expect(dlg(page)).not.toBeVisible(); // only the first ask of a page session opens the dialog
-  await expect(page.locator('#askPillN')).toHaveText('2');
-  await pill(page).click(); // the pill brings the same tabs back
-  await expect(dlg(page)).toBeVisible();
-  await expect(page.locator('#askRail .ask-tab')).toHaveCount(2);
+  await expect(dlg(page)).toBeVisible(); // every live ask opens the dialog, not only the first of a page session
+  await expect(railTab(page, 2)).toHaveClass(/on/); // on the first unopened tab: the arriving ask
   await expect(page.locator('#askSub')).toHaveText('2 waiting');
+  await expect(page.locator('dialog[open]')).toHaveCount(1); // one dialog, no stacking
   await page.keyboard.press('Escape'); // Esc collapses again, nothing is lost
   await expect(dlg(page)).not.toBeVisible();
   await expect(page.locator('#askPillN')).toHaveText('2');
-  await pill(page).click();
+  await pill(page).click(); // the pill brings the same tabs back
   await expect(dlg(page)).toBeVisible();
   await expect(panes(page)).toHaveCount(2);
 });
 
-test('the pill dot marks an unopened ask, the pill opens the dialog on the first unopened tab', async ({ page }) => {
+test('the pill dot marks an ask that docked behind the open dialog, the pill opens the dialog on the first unopened tab', async ({ page }) => {
   const name = uniq('adlgdot');
   const id = await createWs(page, name);
   await open(page, name);
   await spawnAsker(page, id);
   await expect(panes(page)).toHaveCount(1);
   await expect(dlg(page)).toBeVisible();
-  await dlg(page).locator('.dlg-x').click();
   await expect(pill(page)).not.toHaveClass(/unopened/); // the auto-opened ask was seen
   await say(page, id, 'perm Bash {"command":"ls"}');
   await expect(panes(page)).toHaveCount(2);
+  await expect(railTab(page, 1)).toHaveClass(/on/); // the open dialog keeps its tab: the newcomer docks behind it
   await expect(pill(page)).toHaveClass(/unopened/); // the docked ask was never opened: the amber dot
+  await page.keyboard.press('Escape'); // collapse with the unseen tab still waiting
   await pill(page).click();
   const tab2 = railTab(page, 2);
   await expect(tab2).toHaveClass(/on/); // the first unopened tab is the active one
@@ -377,7 +376,7 @@ test('reload mid-ask: the pending ask docks quietly, the count is kept', async (
   await expect(dlg(page)).not.toBeVisible(); // the replayed ask never auto-opens
   await expect(pill(page)).toBeVisible();
   await expect(page.locator('#askPillN')).toHaveText('1');
-  expect(await page.evaluate(() => (window as any).askInfo())).toMatchObject({ count: 1, open: false, unopened: 1, arrived: false });
+  expect(await page.evaluate(() => (window as any).askInfo())).toMatchObject({ count: 1, open: false, unopened: 1 });
   await pill(page).click(); // the docked ask is still answerable
   await paneOf(page).getByRole('button', { name: 'ALLOW' }).click();
   await expect(panes(page)).toHaveCount(0);
@@ -388,7 +387,7 @@ test('the ask page state is per workspace: a switch swaps it, each workspace kee
   const aName = uniq('adlgswa'), a = await createWs(page, aName);
   const bName = uniq('adlgswb'), b = await createWs(page, bName);
   await open(page, aName);
-  // A: the spawned agent's ask is the first live one (the session must be free to spawn, so it goes before A's own perm), a second docks unseen, the pill opens it; tab 1 stays the active one
+  // A: the spawned agent's ask opens the dialog (the session must be free to spawn, so it goes before A's own perm), a second live ask opens it again after a dock; tab 1 stays the active one
   await spawnAsker(page, a);
   await expect(panes(page)).toHaveCount(1);
   await expect(dlg(page)).toBeVisible();
@@ -396,13 +395,13 @@ test('the ask page state is per workspace: a switch swaps it, each workspace kee
   await say(page, a, 'perm Bash {"command":"ls"}');
   await expect(panes(page)).toHaveCount(2);
   await expect(page.locator('#askPillN')).toHaveText('2');
-  await expect(pill(page)).toHaveClass(/unopened/); // the docked second ask was never opened
-  await pill(page).click();
-  await expect(railTab(page, 2)).toHaveClass(/on/); // the pill selects the first unopened tab
+  await expect(dlg(page)).toBeVisible(); // the second live ask reopens the dialog on itself
+  await expect(railTab(page, 2)).toHaveClass(/on/); // the first unopened tab: the arriving ask
+  await expect(pill(page)).not.toHaveClass(/unopened/); // the reopened dialog showed the second ask
   await railTab(page, 1).click(); // A leaves tab 1 as its own active one
   await page.keyboard.press('Escape');
   await expect(pill(page)).not.toHaveClass(/unopened/); // both seen: no dot in A
-  // B: its own first live ask opens the dialog there, its own epoch
+  // B: its own live ask opens the dialog there, its own state
   await tab(page, bName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
   await expect(panes(page)).toHaveCount(0); // A's panes left with A

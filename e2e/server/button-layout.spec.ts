@@ -237,7 +237,7 @@ test('the ask dialog pair and the promote pane wear the .btn family', async ({ p
   const src = join(DATA, 'workspaces', ws, 'promote-src.md');
   writeFileSync(src, '# rule\nthe family rule\n');
   await callTool(page, ws, 'memory_promote', { file: src, to: 'global', name: `${uniq('family')}.md`, summary: 'the family test' });
-  // The promote pane docks (the perm ask above already spent this epoch's auto-open): open the dialog on it.
+  // The live promote opens the dialog by itself: the pill click then focuses it on the pane.
   await page.locator('#askPill').click();
   const pane = page.locator('#askPanes .ask-pane.memory-promote');
   const ap = pane.getByRole('button', { name: 'Approve', exact: true });

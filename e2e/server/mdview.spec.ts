@@ -194,6 +194,73 @@ test('the chevron docks to the pill, the row keeps the Questions slot, and the r
   await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
+test('the window geometry is global: it persists to localStorage, survives a reload, serves every workspace and clamps into the viewport', async ({ page }) => {
+  const dir = tmp('mdvg'), one = join(dir, `${uniq('a')}.md`), two = join(dir, `${uniq('b')}.md`);
+  writeFileSync(one, '# One\n');
+  writeFileSync(two, '# Two\n');
+  const aName = uniq('mvga'), a = await createWs(page, aName);
+  const bName = uniq('mvgb'), b = await createWs(page, bName);
+  await open(page, aName);
+  await say(page, a, `say see ${one} and ${two}`);
+  await say(page, b, `say see ${two}`);
+  const view = page.locator('#mdview');
+  await chatLink(page, one).click();
+  await expect(view).toBeVisible();
+  // move by the head, resize by the grip: both drag ends persist the box (deltas small enough that
+  // the head cross stays inside the 1280x720 viewport: the resize clamp moves no x and no y)
+  const hb = (await view.locator('.dlg-head').boundingBox())!;
+  await page.mouse.move(hb.x + 24, hb.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 44, hb.y + 4, { steps: 4 });
+  await page.mouse.up();
+  const g = (await page.locator('#mdGrip').boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2 + 40, g.y + g.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+  const moved = (await view.boundingBox())!;
+  expect(moved.x).toBeGreaterThan(0); // the head drag really moved the window off the center
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('jarvis.mdbox') ?? 'null'));
+  expect(stored).toMatchObject({ x: moved.x, y: moved.y, w: moved.width, h: moved.height }); // the global key, no per-workspace suffix
+  // a reload starts the registry empty, the geometry comes back from localStorage
+  await page.locator('#mdview .dlg-x').click();
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await chatLink(page, one).click();
+  await expect(view).toBeVisible();
+  expect(await view.boundingBox()).toEqual(moved);
+  // one setup for every workspace: the other workspace's first open restores the same box
+  await page.locator('#mdview .dlg-x').click();
+  await tab(page, bName).click();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await chatLink(page, two).click();
+  await expect(view).toBeVisible();
+  expect(await view.boundingBox()).toEqual(moved);
+  // a stored box from a bigger screen cannot park the dialog off-screen: the restore clamps into the viewport
+  await page.locator('#mdview .dlg-x').click();
+  await page.evaluate(() => localStorage.setItem('jarvis.mdbox', JSON.stringify({ x: 5000, y: 4000, w: 3000, h: 2000 })));
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await chatLink(page, two).click();
+  await expect(view).toBeVisible();
+  const vp = (await page.viewportSize())!;
+  const clamped = (await view.boundingBox())!;
+  expect(clamped.x).toBeGreaterThanOrEqual(0);
+  expect(clamped.y).toBeGreaterThanOrEqual(0);
+  expect(clamped.x + clamped.width).toBeLessThanOrEqual(vp.width);
+  expect(clamped.y + clamped.height).toBeLessThanOrEqual(vp.height);
+  // a corrupt value keeps the centered defaults (defBox)
+  await page.locator('#mdview .dlg-x').click();
+  await page.evaluate(() => localStorage.setItem('jarvis.mdbox', 'not json'));
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await chatLink(page, two).click();
+  await expect(view).toBeVisible();
+  const bw = Math.round(Math.min(Math.max(vp.width * .86, Math.min(900, vp.width * .96)), 1600));
+  const bh = Math.round(Math.min(860, vp.height * .92));
+  expect(await view.boundingBox()).toEqual({ x: (vp.width - bw) >> 1, y: (vp.height - bh) >> 1, width: bw, height: bh });
+});
+
 test('the per-file remove: a tab closes its own file, the last one closes the dialog and hides the pill', async ({ page }) => {
   const dir = tmp('mdvr'), one = join(dir, `${uniq('a')}.md`), two = join(dir, `${uniq('b')}.md`);
   writeFileSync(one, '# First window\n');
