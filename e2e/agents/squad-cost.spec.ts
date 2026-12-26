@@ -89,7 +89,7 @@ test('a ceiling override moves the warning and refusal thresholds to its number;
   expect(resultCost(ws, spawned(ws, 'over80').id)).toBe(3.2);
   await expect.poll(() => warnings(ws).length).toBe(1);
   expect(warnings(ws)[0].text).toContain('80% of the $4 cost ceiling override of this workspace');
-  expect(warnings(ws)[0].text).toContain('change the Override, USD row of the Members tab in Workspace setup');
+  expect(warnings(ws)[0].text).toContain('change the Override, USD row of the Squad tab in Workspace setup');
   await spawnP(page, ws, 'over100', 'usage 800000\nsay over hundred done'); // $0.8 more: the workspace total is $4, the whole override
   await expect.poll(() => texts(ws, spawned(ws, 'over100')?.id ?? '')).toContain('over hundred done');
   expect(warnings(ws)).toHaveLength(1); // no second warning

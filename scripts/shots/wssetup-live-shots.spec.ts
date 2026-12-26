@@ -1,6 +1,6 @@
-// Live screenshots of the Workspace setup dialog tabs other than Metric collectors (Runners, Metrics,
-// the footer, a narrow viewport) of a RUNNING Jarvis instance (SHOTS_BASE_URL, e.g.
-// http://localhost:7777), for a human to look at before the dialogs' UX refactor.
+// Live screenshots of the Workspace setup dialog tabs other than Metric collectors (Settings with its
+// CHANGE box, the Squad tab, Runners, Metrics, the footer, a narrow viewport) of a RUNNING Jarvis
+// instance (SHOTS_BASE_URL, e.g. http://localhost:7777), for a human to look at.
 // The sibling metrics-dialog-live-shots.spec.ts covers the Metric collectors dialog and its tab, and
 // connections-squads-live-shots.spec.ts the Connections and Squads dialogs; this
 // one captures only the states the real data already holds, and is strictly read-only: it navigates,
@@ -86,19 +86,62 @@ test('the Panel metrics tab of Workspace setup', async ({ page }) => {
   await bk.shoot(page, 'wssetup-metrics', setup);
 });
 
-// ---- the Members tab: the "Cost ceiling" head with the squad's own number and, under it, the
-// "Override, USD" row above the member rows. Read-only like every test here: the override input is
-// never typed into, saved or cleared ----
-test('the Members tab of Workspace setup', async ({ page }) => {
+// ---- the Settings tab (Workspace before the rename): the workspace's own facts, the Notes folder row.
+// Read-only like every test here: the path is read, never changed ----
+test('the Settings tab of Workspace setup', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = await wssOf(page);
+  const ws = wss.find((x) => x.notes) ?? null; // a workspace whose notes folder is set: the row shows its path
+  test.skip(!ws, 'no workspace with a notes folder: the real data holds no Settings tab state');
+  const w = await openLive(page, ws.id);
+  await page.evaluate((x) => (window as any).openWsSetup(x, 'workspace'), w);
+  const setup = page.locator('#wsSetup');
+  await expect(setup.locator('.dtab').filter({ hasText: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+  const host = setup.locator('.ws-host:not(.off)');
+  const row = host.locator('.ms-row', { hasText: 'Notes folder' });
+  await expect(row.locator('.wk-label')).toHaveText('Notes folder');
+  await expect(row.locator('.wk-path')).toHaveText(ws.notes); // the full path in mono, never edited here
+  await expect(row.locator('.wk-path')).toHaveCSS('font-family', '"JetBrains Mono", monospace');
+  await bk.shoot(page, 'wssetup-workspace', setup);
+});
+
+// ---- the open CHANGE box: opened through the app's own opener with the input prefilled and
+// focused, nothing typed, nothing saved; the page-level shot shows the dark backdrop dimming the
+// dialog under the box ----
+test('the open CHANGE box of the Notes folder row', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = await wssOf(page);
+  const ws = wss.find((x) => x.notes) ?? null;
+  test.skip(!ws, 'no workspace with a notes folder: the real data holds no CHANGE box state');
+  const w = await openLive(page, ws.id);
+  await page.evaluate((x) => (window as any).openWsSetup(x, 'workspace'), w);
+  const setup = page.locator('#wsSetup');
+  await expect(setup.locator('.dtab').filter({ hasText: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate((x) => (window as any).openNotesBox(x), w);
+  const box = page.locator('#notesBox');
+  await expect(box).toBeVisible();
+  await expect(box.locator('.dlg-title')).toHaveText('Notes folder');
+  const inp = box.locator('#notesPath');
+  await expect(inp).toBeFocused();
+  await expect(inp).toHaveValue(ws.notes); // prefilled with the current path, never edited here
+  await bk.shoot(page, 'wssetup-notesbox'); // the page: the box centered over the dimmed dialog
+});
+
+// ---- the Squad tab (Members before the rename): the "Cost ceiling" head with the squad's own number
+// and, under it, the "Override, USD" row above the member rows. Read-only like every test here: the
+// override input is never typed into, saved or cleared ----
+test('the Squad tab of Workspace setup', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1400, height: 1000 });
   const wss = await wssOf(page);
   const ws = wss.find((x) => x.squadId) ?? wss[0]; // a workspace with a squad: the ceiling head names its number
-  test.skip(!ws, 'no workspace: the real data holds no Members tab state');
+  test.skip(!ws, 'no workspace: the real data holds no Squad tab state');
   const w = await openLive(page, ws.id);
   await page.evaluate((x) => (window as any).openWsSetup(x, 'members'), w);
   const setup = page.locator('#wsSetup');
-  await expect(setup.locator('.dtab').filter({ hasText: 'Members' })).toHaveAttribute('aria-selected', 'true');
+  await expect(setup.locator('.dtab').filter({ hasText: 'Squad' })).toHaveAttribute('aria-selected', 'true');
   const host = setup.locator('.ws-host:not(.off)');
   await expect(host.locator('.ms-head').first()).toContainText('Cost ceiling'); // the head above the member rows
   await expect(host.locator('.ms-head').first().locator('.ms-count')).toHaveText(/squad says (\$[\d.]+|off)/);

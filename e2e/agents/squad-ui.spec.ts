@@ -583,10 +583,10 @@ test('DUPLICATE AS ROLE refuses a logist prompt over the 4000 a role accepts, wi
   expect(saved.logists.find((l: any) => l.id === 'git-ops').prompt).toHaveLength(4050); // the logist is untouched
 });
 
-// The Members tab of Workspace setup (Q5 B) and the resolution chain it feeds: Follow keeps the squad's
-// own disabled flag, On and Off force the member for this workspace alone, and the server applies the
-// same chain live (memberEnabled) at every refusal point: spawn_agent, send_to_agent and stop_agent.
-test('the Members tab: Follow keeps the squad flag, On and Off win over it at spawn, send and stop', async ({ page }) => {
+// The Squad tab of Workspace setup (Members before the rename; Q5 B) and the resolution chain it feeds: Follow keeps the
+// squad's own disabled flag, On and Off force the member for this workspace alone, and the server applies
+// the same chain live (memberEnabled) at every refusal point: spawn_agent, send_to_agent and stop_agent.
+test('the Squad tab: Follow keeps the squad flag, On and Off win over it at spawn, send and stop', async ({ page }) => {
   await seedLogin(page);
   uiId = ((await (await post(page, '/api/squads/create', {
     name: uiName, costCeilingUsd: 50,
@@ -605,7 +605,7 @@ test('the Members tab: Follow keeps the squad flag, On and Off win over it at sp
     await open(page, wsName);
     await openSetup(page, ws, 'members');
     const dlg = page.locator('#wsSetup');
-    await expect(dlg.getByRole('tab', { name: 'Members' })).toHaveClass(/on/);
+    await expect(dlg.getByRole('tab', { name: 'Squad' })).toHaveClass(/on/);
     await expect(dlg.locator('.ms-row .seg')).toHaveCount(4); // two roles, two logists; the ceiling override row above them carries no seg
     await expect(dlg.locator('.ms-head', { hasText: 'Roles' }).locator('.ms-count')).toHaveText('2 roles');
     await expect(dlg.locator('.ms-head', { hasText: 'Logists' }).locator('.ms-count')).toHaveText('2 logists');
@@ -628,7 +628,7 @@ test('the Members tab: Follow keeps the squad flag, On and Off win over it at sp
     await expect(browserRow).toHaveClass(/off/);
     await searchRow.getByRole('radio', { name: 'Off' }).click();
     await expect(searchRow).toHaveClass(/off/);
-    await expect(dlg.locator('.dlg-count')).toHaveText('Members: 4 unsaved changes');
+    await expect(dlg.locator('.dlg-count')).toHaveText('Squad: 4 unsaved changes');
     await dlg.getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
     await expect(dlg.locator('.dlg-count')).toHaveCount(0);
@@ -784,7 +784,7 @@ test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with 
 });
 
 // The ceiling override on the via line: while set, the label of the open workspace appends the number
-// in amber (the only surface besides the Members tab that shows it); removed, the line is as before.
+// in amber (the only surface besides the Squad tab that shows it); removed, the line is as before.
 test('the via line names a set ceiling override in amber, and nothing once it is removed', async ({ page }) => {
   const wsName = uniq('uiviaover');
   const ws = await createWs(page, wsName);

@@ -1,5 +1,5 @@
-/* Workspace setup (#wsSetup): the tab row under the head, the tab hosts, the Metrics tab and the Cost ceiling
-   tab. The Runners and Metric collectors tabs reuse the master-detail CSS of runners.css and
+/* Workspace setup (#wsSetup): the tab row under the head, the tab hosts, the Workspace tab and the Metrics tab.
+   The Runners and Metric collectors tabs reuse the master-detail CSS of runners.css and
    metric-collectors.css. */
 
 #wsSetup .ws-tabs {
@@ -27,6 +27,43 @@
 }
 .ws-host.off {
   display: none;
+}
+
+/* ---- the Workspace tab: the workspace's own facts, the Notes folder row ---- */
+.wk-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+}
+.wk-label {
+  font: 600 15px var(--font-ui);
+  color: var(--text);
+}
+.wk-path {
+  margin-top: 1px;
+  font: 400 13.5px var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ---- the CHANGE box (#notesBox): the set-notes flow as a house input dialog over the open dialog ---- */
+#notesBox label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: .15em;
+  color: var(--label);
+}
+#notesBox .hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--label);
+}
+#notesBox input {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 /* ---- the Metrics tab ---- */
@@ -278,7 +315,7 @@
   color: var(--muted);
 }
 
-/* ---- the Members tab (Q5 B): the squad members of this workspace, one Follow / On / Off row each ---- */
+/* ---- the Squad tab (Members before the rename; Q5 B): the squad members of this workspace, one Follow / On / Off row each ---- */
 .ms-top {
   padding: 12px 16px 0;
 }

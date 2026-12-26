@@ -63,7 +63,7 @@ test('gear-menu.png: the Settings gear menu with its entries @docs', async ({ pa
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Archived workspaces…', 'Runners…', 'Metric collectors…', 'Connections…', 'Squads…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible(); // the five entries: memory promotes moved to the Questions dialog
+  for (const item of ['Archived workspaces…', 'Connections…', 'Metric collectors…', 'Runners…', 'Squads…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible(); // the five entries, alphabetical: memory promotes moved to the Questions dialog
   await menu.screenshot({ path: join(dir!, 'gear-menu.png') });
   await page.keyboard.press('Escape');
 });
@@ -207,7 +207,7 @@ test('workspace-setup.png: the Panel metrics tab, two curated collectors, search
   await expect(dlg).toBeVisible();
   const tabs = dlg.locator('.ws-tabs .dtab');
   await expect(tabs).toHaveCount(3);
-  for (const [i, label] of ['Runners', 'Metric collectors', 'Panel metrics'].entries()) await expect(tabs.nth(i)).toHaveText(label);
+  for (const [i, label] of ['Squad', 'Panel metrics', 'Settings'].entries()) await expect(tabs.nth(i)).toHaveText(label);
   await expect(dlg.getByText('Cost ceiling')).toHaveCount(0); // the tab is gone with the workspace ceiling
   const top = dlg.locator('.mt-top');
   await expect(top.locator('.mt-search')).toBeVisible(); // the Find a metric search

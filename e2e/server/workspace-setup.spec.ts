@@ -1,8 +1,12 @@
-// Workspace setup: one dialog, three tabs (Runners, Metric collectors, Panel metrics; the Cost ceiling tab is
-// gone, the ceiling lives on the squad), each with its own Cancel and Save (C8), the warn dot per dirty
-// tab and the one ask on close that lists the dirty tabs. The tab menu opens below the tab (R24) and the
-// dialog stays bound to the workspace that opened it (M4).
-import { test, expect, uniq, createWs, open, tab, patch, post, fakeRunnerSource, fakeMetricCollector, metricsCleanup, metricsUiOf, metricsUiOn, openSetup, metricCard, type Page } from '../helpers.ts';
+// Workspace setup: one dialog, five tabs (Squad, Runners, Metric collectors, Panel metrics, Settings; the
+// Cost ceiling tab is gone, the ceiling lives on the squad), each with its own Cancel and Save (C8), the
+// warn dot per dirty tab and the one ask on close that lists the dirty tabs. The Settings tab (Workspace
+// before the rename, first before the reorder) holds the
+// Notes folder row, changed through the house CHANGE box that replaced the old native prompt. The tab menu
+// opens below the tab (R24) and the dialog stays bound to the workspace that opened it (M4).
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { test, expect, uniq, tmp, createWs, open, tab, patch, post, fakeRunnerSource, fakeMetricCollector, metricsCleanup, metricsUiOf, metricsUiOn, openSetup, metricCard, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -28,7 +32,10 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   await menu.getByRole('menuitem', { name: 'Workspace setup' }).click();
   await expect(dlg(page)).toHaveClass('dlg wide');
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${name}`); // the name exactly as written
-  for (const n of ['Runners', 'Metric collectors', 'Panel metrics']) await expect(tabsBar(page).getByRole('tab', { name: n })).toBeVisible();
+  // the row reads Squad / Runners / Metric collectors / Panel metrics / Settings, in this order
+  expect(await tabsBar(page).locator('.dtab').allInnerTexts()).toEqual(['Squad', 'Runners', 'Metric collectors', 'Panel metrics', 'Settings']);
+  // a plain open lands on the Squad tab, the first of the row
+  await expect(tabsBar(page).getByRole('tab', { name: 'Squad' })).toHaveAttribute('aria-selected', 'true');
   await expect(tabsBar(page).getByRole('tab', { name: 'Cost ceiling' })).toHaveCount(0); // the ceiling is squad-wide now
   await page.keyboard.press('Escape'); // clean: it closes at once
   await expect(dlg(page)).not.toBeVisible();
@@ -210,7 +217,83 @@ test('the Panel metrics tab drag: one drop mark at a time, and the drop keeps th
   expect(await rt.evaluate((el) => el.scrollTop)).toBe(scroll); // the rebuilt pane keeps its scroll: no snap to the top
 });
 
-test('the Members tab carries the cost ceiling: the head names the squad number, the Override, USD row rides the dirty machinery, empty removes it', async ({ page }) => {
+test('the Settings tab (Workspace before the rename, first before the reorder): the Notes folder row, and the CHANGE box sets, clears and cancels the path', async ({ page }) => {
+  const notes = join(tmp('wssetnotes'), 'a-long-notes-folder-name-so-the-path-tail-matters');
+  const name = uniq('wsnotes');
+  const ws = await createWs(page, name, { notes });
+  const meta = async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+  try {
+    await open(page, name);
+    await openSetup(page, ws, 'workspace');
+    await expect(dlg(page).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+    // the row: the label, the full path in mono, the CHANGE button
+    const row = dlg(page).locator('.ms-row', { hasText: 'Notes folder' });
+    await expect(row.locator('.wk-label')).toHaveText('Notes folder');
+    await expect(row.locator('.wk-path')).toHaveText(notes);
+    await expect(row.locator('.wk-path')).toHaveCSS('font-family', '"JetBrains Mono", monospace');
+    // CHANGE opens the box over the open dialog: the input focused, prefilled, the caret at the end and the tail scrolled into view
+    await row.getByRole('button', { name: 'CHANGE' }).click();
+    const box = page.locator('#notesBox');
+    const inp = box.locator('#notesPath');
+    await expect(box).toBeVisible();
+    await expect(dlg(page)).toBeVisible(); // the parent dialog stays under the box
+    await expect(box.locator('.dlg-title')).toHaveText('Notes folder'); // the house head
+    await expect(box.locator('label[for="notesPath"]')).toHaveText('Path'); // the label of the input
+    await expect(box.locator('.hint')).toHaveText('Leave empty to clear the notes folder.');
+    await expect(inp).toBeFocused();
+    await expect(inp).toHaveValue(notes);
+    await expect(inp).toHaveCSS('height', '32px');
+    const tail = await inp.evaluate((el) => { const i = el as HTMLInputElement; return { left: i.scrollLeft, max: i.scrollWidth - i.clientWidth, end: i.selectionEnd }; });
+    expect(tail.end).toBe(notes.length);
+    expect(tail.left).toBe(tail.max); // fully scrolled: the tail of the path shows
+    expect(tail.max).toBeGreaterThan(0); // the path really overflows the box
+    // the house focus look: the cyan border and the cyan ring
+    await expect(inp).toHaveCSS('border-color', 'rgb(79, 216, 255)');
+    const shadow = await inp.evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(shadow).toContain('rgba(79, 216, 255, 0.3)');
+    expect(shadow).toContain('3px');
+    await expect(box.getByRole('button', { name: 'CANCEL', exact: true })).toHaveCSS('height', '38px');
+    await expect(box.getByRole('button', { name: 'SAVE', exact: true })).toHaveClass(/pri/);
+    await expect(box.getByRole('button', { name: 'SAVE', exact: true })).toHaveCSS('height', '38px');
+    // CANCEL discards: the box closes, the row and the setting are untouched, the parent dialog stays open
+    await box.getByRole('button', { name: 'CANCEL', exact: true }).click();
+    await expect(box).not.toBeVisible();
+    await expect(dlg(page)).toBeVisible();
+    await expect(row.locator('.wk-path')).toHaveText(notes);
+    expect((await meta()).notes).toBe(notes);
+    // a refused path (the home folder) toasts and keeps the box open for a retry; Escape discards
+    await row.getByRole('button', { name: 'CHANGE' }).click();
+    await inp.fill(homedir());
+    await box.getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(page.locator('#toast')).toContainText('notes failed');
+    await expect(box).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(box).not.toBeVisible();
+    await expect(dlg(page)).toBeVisible();
+    // a changed path saves: the box closes, the row re-reads the summary, the tab title follows
+    const dir2 = tmp('wssetnotes2');
+    await row.getByRole('button', { name: 'CHANGE' }).click();
+    await inp.fill(dir2);
+    await box.getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(box).not.toBeVisible();
+    await expect(row.locator('.wk-path')).toHaveText(dir2);
+    await expect(tab(page, name)).toHaveAttribute('title', new RegExp(`notes ${dir2}`));
+    expect((await meta()).notes).toBe(dir2);
+    // an empty input clears the setting
+    await row.getByRole('button', { name: 'CHANGE' }).click();
+    await inp.fill('');
+    await box.getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(box).not.toBeVisible();
+    await expect(row.locator('.wk-path')).toHaveText('');
+    await expect.poll(async () => (await meta()).notes).toBeUndefined();
+    // the dialog still holds the Settings tab in front
+    await expect(dlg(page).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await expect(dlg(page)).not.toBeVisible();
+  } finally { await post(page, '/api/workspaces/archive', { ws }); }
+});
+
+test('the Squad tab (Members before the rename) carries the cost ceiling: the head names the squad number, the Override, USD row rides the dirty machinery, empty removes it', async ({ page }) => {
   const sid = ((await (await post(page, '/api/squads/create', { name: uniq('ceilsquad'), costCeilingUsd: 50, roles: [{ id: 'coder', description: 'Writes and edits code.', model: 'haiku', effort: 'low' }] })).json()) as any).id;
   expect(sid).toBeTruthy();
   const name = uniq('ceilws');
@@ -228,7 +311,7 @@ test('the Members tab carries the cost ceiling: the head names the squad number,
     // typing marks the row and the footer; an invalid number keeps Save off
     await inp.fill('25');
     await expect(dlg(page).locator('.ms-row', { hasText: 'Override, USD' })).toHaveClass(/chg/);
-    await expect(dlg(page).locator('.dlg-count')).toHaveText('Members: 1 unsaved change');
+    await expect(dlg(page).locator('.dlg-count')).toHaveText('Squad: 1 unsaved change');
     await inp.fill('-3');
     await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeDisabled();
     await inp.fill('25');
@@ -238,10 +321,10 @@ test('the Members tab carries the cost ceiling: the head names the squad number,
     await expect(inp).toHaveValue('');
     await expect(dlg(page).locator('.dlg-count')).toHaveCount(0);
     expect((await info()).ceiling).toBe(50); // the squad's number still resolves
-    // Save writes the override: the row is clean, the toast says it, the summary flows the resolved ceiling
+    // Save writes the override: the row is clean, the success note says it, the summary flows the resolved ceiling
     await inp.fill('25');
     await dlg(page).getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('#toastText')).toHaveText('Cost ceiling override set: $25');
+    await expect(page.locator('#note')).toHaveText('Cost ceiling override set: $25'); // note(), not the error toast
     expect((await info()).ceiling).toBe(25);
     expect((await info()).ceilingOverrideUsd).toBe(25);
     // a reopen shows the stored number, and a members-only save carries it along untouched
@@ -253,11 +336,11 @@ test('the Members tab carries the cost ceiling: the head names the squad number,
     await dlg(page).getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
     expect((await info()).ceilingOverrideUsd).toBe(25);
-    // empty saves as removal: the toast says it, the squad number is back
+    // empty saves as removal: the success note says it, the squad number is back
     await dlg(page).getByLabel('Override, USD').fill('');
-    await expect(dlg(page).locator('.dlg-count')).toHaveText('Members: 1 unsaved change');
+    await expect(dlg(page).locator('.dlg-count')).toHaveText('Squad: 1 unsaved change');
     await dlg(page).getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('#toastText')).toHaveText('Cost ceiling override removed');
+    await expect(page.locator('#note')).toHaveText('Cost ceiling override removed'); // note(), not the error toast
     expect((await info()).ceiling).toBe(50);
     expect((await info()).ceilingOverrideUsd).toBeUndefined();
     await page.keyboard.press('Escape');

@@ -1,4 +1,5 @@
-import { post } from './api.js';
+import { post, wsPost } from './api.js';
+import { ui } from './ui.js';
 import { runnerSrcList } from './state.js';
 import { guardTabs, openDlg, tabsRow } from './dlgkit.js';
 import { metricCollectorList, collectorsView, renderMetricCollectors, selectCollector, syncCollectorsView } from './metric-collectors.js';
@@ -11,18 +12,22 @@ import { $, arr, h } from './util/dom.js';
 import { toast } from './util/toast.js';
 import { fmtMoment } from './util/time.js';
 
-// Workspace setup: one dialog, four tabs (Runners, Metric collectors, Members, Panel metrics), each with its own
-// Cancel and Save (C8). The Runners and Metric collectors tabs reuse the master-detail views of their
-// dialogs; the Members tab holds the per-workspace overrides of the squad, the cost ceiling and the
+// Workspace setup: one dialog, five tabs (Squad, Runners, Metric collectors, Panel metrics, Settings), each with
+// its own Cancel and Save (C8). The Settings tab (Workspace before the rename, first before the reorder) holds
+// the workspace's own facts (the Notes folder row, changed through the house CHANGE box of the set-notes flow,
+// which replaced the old native prompt of wsops.js); the Runners
+// and Metric collectors tabs reuse the master-detail views of their dialogs; the Squad tab (Members before the
+// rename) holds the per-workspace overrides of the squad, the cost ceiling and the
 // members' disabled flags; the
 // Panel metrics tab replaces the old filter popover (which metrics show, the order of the cards
 // and their tiles, graphs by default); the Cost ceiling tab is gone, the ceiling lives on the squad. The
 // dialog stays bound to the workspace that opened it: syncWsSetup() re-reads its summary on every refreshTabs (M4).
 const TABS = [
+  { id: 'members', label: 'Squad', when: () => true },
   { id: 'runners', label: 'Runners', when: () => runnerSrcList.length > 0 },
   { id: 'collectors', label: 'Metric collectors', when: () => metricCollectorList().length > 0 },
-  { id: 'members', label: 'Members', when: () => true },
   { id: 'metrics', label: 'Panel metrics', when: () => true }, // Q11: the tab configures the panel, not the collectors
+  { id: 'workspace', label: 'Settings', when: () => true },
 ];
 let setupId = null; // the workspace the dialog is bound to (its id, not a snapshot: M4)
 let active = 'metrics';
@@ -48,10 +53,11 @@ const wrap = (m) => ({
   next: () => m.next?.(),
   save: async () => { const ok = await m.save(); redraw(); return ok; },
   saveLine: () => m.saveLine?.() ?? '', // the collectors tab carries the manifest save line too
+  saveNote: () => m.saveNote?.(), // the Squad tab's override notice; undefined keeps the footer's own word
   envNote: () => m.envNote?.() ?? '',
 });
 
-export function openWsSetup(w, tab = 'runners', select) {
+export function openWsSetup(w, tab = 'members', select) { // the Squad tab is the default landing tab, the first of the row
   const dlg = $('wsSetup');
   if (dlg.open && setupId === w.id) { // already open for this workspace: just switch, and a named collector still preselects
     if (tab === 'collectors' && select) { selectCollector(select); renderMetricCollectors(); }
@@ -65,7 +71,8 @@ export function openWsSetup(w, tab = 'runners', select) {
     const host = h('div', `ws-host${t.id === (avail.some((x) => x.id === tab) ? tab : avail[0].id) ? '' : ' off'}`);
     hosts[t.id] = host;
     let model;
-    if (t.id === 'runners') model = runnersView(host, { ws: w, onDirty: redraw, inSetup: true }).model;
+    if (t.id === 'workspace') model = workspaceTab(host, { ws: w });
+    else if (t.id === 'runners') model = runnersView(host, { ws: w, onDirty: redraw, inSetup: true }).model;
     else if (t.id === 'collectors') { if (select) selectCollector(select); model = collectorsView(host, { ws: w, onDirty: redraw, inSetup: true }).model; }
     else if (t.id === 'members') model = membersTab(host, { ws: w, onDirty: redraw });
     else model = metricsTab(host, { ws: w, onDirty: redraw });
@@ -100,7 +107,64 @@ export function syncWsSetup(list) {
   $('wsSetupSub').textContent = `Workspace ${w.name}`;
   syncRunnersView(w);
   syncCollectorsView(w);
+  notesSync?.(w); // the Workspace tab row re-reads the summary it is bound to (M4)
 }
+
+// ---- the Workspace tab: the workspace's own facts; today the Notes folder row ----
+// The tab-menu shortcut is gone, so this tab is the only place where the fact is defined, changed and shown.
+let notesSync = null; // the row redraw of the open dialog's Workspace tab, fed by syncWsSetup
+function workspaceTab(host, { ws }) {
+  const model = { count: () => 0, save: async () => true }; // the row saves through its CHANGE box, never through the tab footer
+  let cur = ws; // the latest summary, kept fresh by syncWsSetup
+  const body = h('div', 'wk-body');
+  const change = Object.assign(h('button', 'btn quiet', 'CHANGE'), { type: 'button' });
+  const draw = (w) => {
+    cur = w;
+    body.replaceChildren(h('div', 'ms-row',
+      h('div', 'ms-txt',
+        h('div', 'ms-mtop', h('span', 'wk-label', 'Notes folder')),
+        h('div', 'wk-path', w.notes ?? '')),
+      change));
+  };
+  change.onclick = () => openNotesBox(cur);
+  notesSync = draw;
+  draw(ws);
+  host.append(body);
+  return model;
+}
+
+// ---- the CHANGE box (#notesBox): the set-notes flow as a house input dialog, replacing the native prompt ----
+// Semantics of the old wsops.js notesWs: the value is trimmed, an empty value clears the setting, the POST
+// goes to /api/workspaces/notes, a failure toasts, and one op runs at a time. The box opens modal over the
+// open dialog (a nested showModal dims the page and the parent), and Escape, the cross and CANCEL discard.
+let notesW = null; // the workspace whose notes the open box edits
+let notesBusy = false; // one at a time, the old flow's in-flight guard
+export function openNotesBox(w) {
+  if (notesBusy) return;
+  notesW = w;
+  const inp = $('notesPath');
+  inp.value = w.notes ?? '';
+  openDlg($('notesBox'));
+  inp.focus();
+  inp.setSelectionRange(inp.value.length, inp.value.length); // the caret at the end...
+  inp.scrollLeft = inp.scrollWidth; // ...and the path tail scrolled into view
+}
+const saveNotes = async () => {
+  if (notesBusy || !notesW) return;
+  const notes = $('notesPath').value.trim();
+  if (notes === (notesW.notes ?? '')) return void $('notesBox').close(); // unchanged: no POST, like the old flow
+  notesBusy = true;
+  try {
+    const r = await wsPost('/api/workspaces/notes', { ws: notesW.id, notes });
+    if (!r.ok) return toast(`notes failed: ${r.text}`); // the box stays open for a retry
+    $('notesBox').close();
+  } finally {
+    notesBusy = false;
+    ui.refreshTabs();
+  }
+};
+$('notesBoxForm').onsubmit = (ev) => { ev.preventDefault(); void saveNotes(); }; // SAVE and Enter both submit the form
+$('notesCancel').onclick = () => $('notesBox').close();
 
 // ---- the Metrics tab (C1): which metrics show, the order of the cards and their tiles, graphs by default ----
 const UI_DEFAULTS = { panel: false, hidden: [], over: {}, order: { s: [], m: {} }, groups: false, graphs: true };
@@ -259,7 +323,7 @@ function metricsTab(host, { ws, onDirty = null }) {
   return model;
 }
 
-// ---- the Members tab (Q5 B): the per-workspace overrides of the squad: the cost ceiling and the members' disabled flags ----
+// ---- the Squad tab (Members before the rename; Q5 B): the per-workspace overrides of the squad: the cost ceiling and the members' disabled flags ----
 // The "Cost ceiling" head carries the squad's own number; the "Override, USD" row under it holds the
 // workspace's own ceiling, set until removed (empty removes it). Below them, one row per role and logist
 // of the workspace's squad with a Follow / On / Off segmented control: Follow keeps the squad's own
@@ -277,6 +341,7 @@ function membersTab(host, { ws, onDirty = null }) {
   const changed = () => { draw(); onDirty?.(); };
   const overChanged = () => workOver !== baseOver;
   const keys = () => [...new Set([...Object.keys(base), ...Object.keys(work)])];
+  let savedNote; // the word of the last successful save, read by the footer after the save lands
   const model = {
     count: () => keys().filter((k) => work[k] !== base[k]).length + (overChanged() ? 1 : 0),
     valid: () => workOver == null || (Number.isFinite(workOver) && workOver > 0),
@@ -284,11 +349,12 @@ function membersTab(host, { ws, onDirty = null }) {
     next: () => { body.querySelector('.ms-row.chg')?.scrollIntoView({ block: 'center' }); body.querySelector('.ms-row.chg .seg-b, .ms-row.chg input')?.focus(); },
     save: async () => {
       if (!(await post('/api/workspaces/members', { ws: ws.id, members: work, ceilingUsd: workOver ?? '' }, 'PATCH'))) return false;
-      if (overChanged()) toast(workOver != null ? `Cost ceiling override set: $${workOver}` : 'Cost ceiling override removed');
+      savedNote = overChanged() ? (workOver != null ? `Cost ceiling override set: $${workOver}` : 'Cost ceiling override removed') : undefined;
       base = { ...work };
       baseOver = workOver;
       return true;
     },
+    saveNote: () => savedNote, // the success notice of the override arms; the footer falls back to its own word
   };
   // The state the server applies (memberEnabled): the override wins over the squad's flag.
   const resolvedOff = (m) => work[m.id] === 'on' ? false : work[m.id] === 'off' ? true : !!m.disabled;

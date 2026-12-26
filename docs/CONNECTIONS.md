@@ -166,7 +166,7 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `effort`: low, medium or high, sent through the connection's effort map.
 - `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
-- `disabled`: turns the role off for the squad. The spawn role list omits it and `spawn_agent` refuses it; a live agent already spawned under it is untouched. The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the role on or off for itself alone (see [Members](#members)).
+- `disabled`: turns the role off for the squad. The spawn role list omits it and `spawn_agent` refuses it; a live agent already spawned under it is untouched. The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the role on or off for itself alone (see [Squad](#squad)).
 
 The logist card's **DUPLICATE AS ROLE** button copies the fields a role shares with the logist (id, label, description, connection, model, effort, prompt) into a new role of the same draft and opens it on the Roles tab, silently dropping scope, mode and tools; the suggested id `<logist id>-role` grows a number suffix while it is taken, and the logist stays.
 
@@ -192,11 +192,11 @@ A **logist** is a long-lived named support agent the arbiter messages by id inst
 - **Respawn**: a fresh SDK session, no resume, no seed; the logist prompt is static and self-contained. What survives a respawn: the worktree and branch, and the event log lines. A respawn reuses the stopped entry and its existing worktree (no new entry, no new worktree per cycle).
 - **Removal**: deleting the logist from the squads file (Squads dialog or by hand) releases its registry entry at the next write or within the 30 s sweep: a live session is stopped, and the leftover agent node can then be deleted. While an entry exists, deleting the agent is refused with a pointer at `stop_agent`.
 - **Tools**: the squad file holds an `mcpServers` catalog `{name: {command, args}}` (the example file holds the Playwright browser server). A logist lists catalog names in `tools`; its session gets exactly those MCP servers and the matching `mcp__<name>` allowed tools. Regular agents and the arbiter get no extra MCP servers by default: a squad that wants browser access for everyone defines the browser logist.
-- **Disabled** (`disabled`): turns the logist off for the squad. `send_to_agent` and `stop_agent` refuse it, the arbiter's roster omits it, and its registry entry with a live session stays until the session stops on its own (disabling never stops anything). The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the logist on or off for itself alone (see [Members](#members)).
+- **Disabled** (`disabled`): turns the logist off for the squad. `send_to_agent` and `stop_agent` refuse it, the arbiter's roster omits it, and its registry entry with a live session stays until the session stops on its own (disabling never stops anything). The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the logist on or off for itself alone (see [Squad](#squad)).
 
-## Members
+## Squad
 
-The **Members** tab of **Workspace setup** (right-click a workspace tab) overrides the disabled flags of the squad's roles and logists for that one workspace: each member carries a Follow / On / Off choice.
+The **Squad** tab of **Workspace setup** (right-click a workspace tab) overrides the disabled flags of the squad's roles and logists for that one workspace: each member carries a Follow / On / Off choice.
 
 - **Follow** (the default) keeps the squad's own flag, whatever the Enabled switch of the edit card says.
 - **On** and **Off** force the member for this workspace only: On runs a squad-disabled member here, Off turns a squad-enabled one off here.

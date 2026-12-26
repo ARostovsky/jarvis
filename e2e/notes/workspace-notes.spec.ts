@@ -8,12 +8,17 @@ test.describe.configure({ mode: 'serial' });
 const name = uniq('notes');
 let id = '';
 
-// The notes flow through the same notesWs the menu used to call (the tab menu's Notes folder shortcut
-// is gone; the Workspace setup dialog becomes its UI home): the native prompt answered with `path`.
+// The notes flow through the app's own CHANGE box (the tab-menu prompt shortcut is gone; the Workspace
+// tab of the Workspace setup dialog is its UI home): the box opens with the current path prefilled,
+// `path` replaces it, SAVE posts. A successful save closes the box (each test waits for that); the
+// refusals below keep it open with the toast.
 async function setNotes(page: import('@playwright/test').Page, path: string) {
-  page.once('dialog', (d) => { expect(d.message()).toContain('Notes folder'); void d.accept(path); });
   const w = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: { id: string }) => x.id === id);
-  await page.evaluate((ws) => (window as any).notesWs(ws), { id, notes: w?.notes });
+  await page.evaluate((ws) => (window as any).openNotesBox(ws), w);
+  const box = page.locator('#notesBox');
+  await expect(box).toBeVisible();
+  await box.locator('#notesPath').fill(path);
+  await box.locator('#notesSave').click();
 }
 const meta = async (page: import('@playwright/test').Page) =>
   (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: { id: string }) => w.id === id);
@@ -23,6 +28,7 @@ test('setting a new empty folder gives it its own .git directory', async ({ page
   const dir = join(tmp('notes'), 'fresh');
   await open(page, name);
   await setNotes(page, dir);
+  await expect(page.locator('#notesBox')).not.toBeVisible(); // the save closed the box
   await expect(tab(page, name)).toHaveAttribute('title', new RegExp(`notes ${dir}`));
   expect((await meta(page)).notes).toBe(dir);
   expect(lstatSync(join(dir, '.git')).isDirectory()).toBe(true);
@@ -33,6 +39,7 @@ test('changing the folder replaces it', async ({ page }) => {
   const dir = tmp('notes2');
   await open(page, name);
   await setNotes(page, dir);
+  await expect(page.locator('#notesBox')).not.toBeVisible(); // the save closed the box
   await expect(tab(page, name)).toHaveAttribute('title', new RegExp(`notes ${dir}`));
   expect((await meta(page)).notes).toBe(dir);
   expect(lstatSync(join(dir, '.git')).isDirectory()).toBe(true);
@@ -68,6 +75,7 @@ test('the API refuses home with 400', async ({ page }) => {
 test('an empty answer clears the folder', async ({ page }) => {
   await open(page, name);
   await setNotes(page, ' ');
+  await expect(page.locator('#notesBox')).not.toBeVisible(); // the save closed the box
   await expect.poll(async () => (await meta(page)).notes).toBeUndefined();
 });
 

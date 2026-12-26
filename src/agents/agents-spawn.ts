@@ -15,7 +15,7 @@ export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; conne
 export const BRIEF_NORM_BYTES = 1024;
 
 // spawnAgent's role resolution: the role of the squad through resolveSpawn, so an unknown id and a role
-// disabled for the workspace (the squad flag or the Members override) are refused exactly like spawn_agent
+// disabled for the workspace (the squad flag or the Squad tab's override) are refused exactly like spawn_agent
 // refuses them; the step prompt comes from the role: its own prompt when set, else the hint of its base
 // (spec.stepPrompt wins).
 export function spawnRoleParts(squad: Squad | undefined, spec: SpawnSpec, overrides?: Record<string, MemberOverride>): { role: Role | undefined; stepPrompt: string | undefined } {
