@@ -99,6 +99,7 @@ const RECENT = join(DATA, 'recent.json');
 const CMD_DURATIONS = join(DATA, 'command-durations.jsonl');
 // Live-only events: replaying them after a restart would show stale typing or dead permission prompts.
 const LOG_TYPES = new Set(['text', 'tool', 'tool_done', 'result', 'compacted', 'routed', 'board', 'intercom']); // events that belong in some agent's log in the UI (tool_done adds no line of its own, it re-labels the line of its tool call, but it must ride the agent-log fetch and the snapshot)
+const LINE_TYPES = new Set([...LOG_TYPES].filter((t) => t !== 'tool_done')); // the log events that add a line each: the tail window of agentLog counts these, tool_done rides inside the window
 const logIds = (e: any): string[] => e.type === 'routed' ? [e.to, e.from] : e.type === 'board' ? [e.from, ...(e.to.includes('all') ? ['*'] : e.to)] : e.type === 'intercom' ? [ARBITER] : [e.agentId];
 const TRANSIENT = new Set(['delta', 'ask', 'answered', 'panel_status']);
 
@@ -227,17 +228,35 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, report_send, report_seen, ask, answered, result, session, panel, panel_removed, panel_status.
   const bus = new EventEmitter();
-  // shortcut: whole event log is kept in memory and replayed to each UI, rotate it once it grows past a few MB
+  // The event log lives on disk in full (boot replays all of it, scripts read it); RAM keeps only the fresh tail,
+  // rotated once it grows past a few MB (`rotate`), so months of history cost neither memory nor a UI switch.
+  // `base` counts the events rotated out of the RAM head: a log position is `base + history.length` and never moves.
   // `ids`: the agents whose log shows the event ('*': all of them), set for the types of LOG_TYPES only.
   type Entry = { line: string; type: string; agent?: string; name?: string; ids?: string[]; n?: number; at?: number; toAll?: boolean };
-  const history: Entry[] = [];
-  const lastOf = new Map<string, Entry>(); // `<type>:<agentId>` -> last result or context entry: the snapshot keeps their numbers, not their lines
-  const record = (line: string, e: any) => {
+  const entryOf = (line: string, e: any): Entry => {
     const en: Entry = { line, type: e.type, agent: e.agentId, name: e.name };
     if (LOG_TYPES.has(e.type)) en.ids = logIds(e);
     if (e.type === 'board') (en.n = e.n, en.at = e.at, en.toAll = e.to.includes('all')); // for the log filter below, so a fetch never parses the line
+    if (e.type === 'status') en.at = e.at; // the state batch seeds each agent's status age from it
+    return en;
+  };
+  const history: Entry[] = [];
+  let base = 0, historyBytes = 0;
+  const HISTORY_MAX_BYTES = 8_000_000, HISTORY_MAX_EVENTS = 20_000;
+  const rotate = () => {
+    if (history.length <= HISTORY_MAX_EVENTS && historyBytes <= HISTORY_MAX_BYTES) return;
+    const maxLen = Math.ceil(HISTORY_MAX_EVENTS * 3 / 4), maxBytes = Math.ceil(HISTORY_MAX_BYTES * 3 / 4); // drop in bulk: a shift per event would be O(n) each
+    let drop = 0, dropped = 0;
+    while (drop < history.length && (history.length - drop > maxLen || historyBytes - dropped > maxBytes)) { dropped += history[drop].line.length + 1; drop++; }
+    if (drop) (history.splice(0, drop), (base += drop), (historyBytes -= dropped));
+  };
+  const lastOf = new Map<string, Entry>(); // `<type>:<agentId>` -> the last tool or status entry: the state batch keeps their names and ages, not their lines; entries stay referenced here past rotation
+  const record = (line: string, e: any) => {
+    const en = entryOf(line, e);
     history.push(en);
-    if (e.type === 'result' || e.type === 'context' || e.type === 'tool') lastOf.set(`${e.type}:${e.agentId}`, en);
+    historyBytes += line.length + 1;
+    rotate();
+    if (e.type === 'tool' || e.type === 'status') lastOf.set(`${e.type}:${e.agentId}`, en);
   };
   let closed = false; // set once archived: late events from dying sessions must not write into the moved folder
 
@@ -250,7 +269,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       record(line, event);
       appendFileSync(LOG, line + '\n');
     }
-    bus.emit('event', { ...event, pos: history.length }); // `pos`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
+    bus.emit('event', { ...event, pos: base + history.length }); // `pos`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
   }
 
   // Panels seam (src/panels/panels.ts): `panelsLast` is filled by restore() from the log.
@@ -323,27 +342,40 @@ export function createWorkspace(meta: WorkspaceMeta) {
     pendingAsks.delete(reqId);
   }
 
-  // What a freshly connected UI needs to rebuild the screen: the persisted log plus live asks. It scales with the graph and Jarvis's own log, not with the history of every agent:
-  // the log lines of the other agents come from `agentLog()` when one is opened; `context` keeps only its last event per agent, `result` and `tool` their last as numbers and name only,
-  // and panel events are left out because `panels.snapshotLines()` carries the current version of each panel.
-  const snapshot = (): string[] => {
-    const out: string[] = [];
-    for (const en of history) {
-      if (en.type === 'panel' || en.type === 'panel_removed') continue;
-      if (boardGone(en)) continue;
-      if (en.ids && !en.ids.includes(ARBITER) && !en.ids.includes('*')) {
-        if (en.type === 'tool' && lastOf.get(`tool:${en.agent}`) === en) out.push(JSON.stringify({ type: 'tool', at: JSON.parse(en.line).at, agentId: en.agent, name: en.name, slim: true })); // only the node's label
-        if (en.type === 'result' && lastOf.get(`result:${en.agent}`) === en) { const { at, costUsd } = JSON.parse(en.line); out.push(JSON.stringify({ type: 'result', at, agentId: en.agent, costUsd, slim: true })); }
-        continue;
-      }
-      if (en.type === 'context' && lastOf.get(`context:${en.agent}`) !== en) continue;
-      out.push(en.line);
-    }
-    return [...out, ...panels.snapshotLines(), ...[...pendingAsks.values()].map((p) => JSON.stringify(p.event))];
+  // What a freshly connected UI needs to rebuild the screen, as ONE batch: the current agents (their whole state), the
+  // current version of every panel with its latest status, the pending asks and proposals, and the last tool label of
+  // each agent. No log replay: the client fetches the open agent's log tail (agentLog), so a switch costs the same on
+  // a workspace with months of history as on a fresh one. The Telegram bridge reads the same stream with `&replay=N`
+  // (server.ts) for its backfill; the slim per-agent markers the old snapshot replayed are the agent fields now.
+  const snapshot = () => JSON.stringify({
+    type: 'state',
+    pos: base + history.length,
+    agents: [...agents.values()].map((a) => { const { squadSeen, lastText, ...rest } = a; return { ...rest, since: lastOf.get(`status:${a.id}`)?.at }; }), // squadSeen and lastText are server-side state, never UI state
+    tools: Object.fromEntries([...agents.keys()].map((id) => [id, lastOf.get(`tool:${id}`)?.name]).filter(([, name]) => name)),
+    panels: panels.snapshotLines().map((l) => JSON.parse(l)),
+    asks: [...pendingAsks.values()].map((p) => p.event),
+    proposals: [...proposals.values()],
+  });
+  // Everything the log of one agent is made of, as one JSON object `{pos, start, events, more}`; `pos` is the position
+  // in the log it is complete up to (`base + history.length`: rotation drops the RAM head only, positions never move)
+  // and `start` the position of its first event, so the client can tell which live lines it queued below a tail window
+  // the answer does not reach. `status` events ride along for the text of a result. `from` is the position the client
+  // already holds (0 or missing: the whole log); the log is append-only, so a slice is enough. `tail` (the client's
+  // first fetch) bounds the answer to the last `tail` line events of the agent plus everything interleaved: the suffix
+  // is long enough that the same last lines render as from the whole log, and `more` says older events exist on the
+  // server. A `from` inside the rotated-out head (the client asked for the whole log) is served from the disk file,
+  // so "earlier lines" keeps working after rotation.
+  const agentLog = (id: string, from = 0, tail?: number) => {
+    const inLog = (en: Entry) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id));
+    // [entry, its log position]: the position of the answer's first event is what the client needs to place it.
+    const list: [Entry, number][] = (tail || from >= base
+      ? history.slice(Math.max(0, from - base)).map((en, i) => [en, base + Math.max(0, from - base) + i + 1] as [Entry, number])
+      : readLog(LOG).map(({ line, e }, i) => [entryOf(line, e), i + 1] as [Entry, number]).slice(from)).filter(([en]) => inLog(en));
+    let start = 0;
+    if (tail) { let seen = 0; start = list.length; while (start > 0 && seen < tail) { start--; if (LINE_TYPES.has(list[start][0].type)) seen++; } }
+    const first = list[start];
+    return `{"pos":${base + history.length},"start":${first ? first[1] : from + 1},"more":${tail ? start > 0 || from < base : false},"events":[${list.slice(start).map(([en]) => en.line).join(',')}]}`;
   };
-  // Everything the log of one agent is made of, as one JSON object `{pos, events}`; `pos` is the position in the log it is complete up to. `status` is there for the text of a result.
-  // `from` is the position the client already holds (0 or missing: the whole log); the history is append-only, so indices are stable and a slice is enough.
-  const agentLog = (id: string, from = 0) => `{"pos":${history.length},"events":[${history.slice(Math.max(0, from)).filter((en) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id))).map((en) => en.line).join(',')}]}`;
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
@@ -2408,6 +2440,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     reattach,
     snapshot,
     agentLog,
+    recent: (n: number) => history.slice(-Math.max(0, n)).map((en) => en.line), // the `&replay=N` backfill of /api/events (the Telegram bridge)
     summary,
     markReportSeen,
     panels,

@@ -446,13 +446,17 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   // The cursor never moves back: an event older than it (a clock that went back) is not forwarded.
   const cursor = (ws: string, at: number) => { const c = state.cursors[ws]; if (c && at < c.at) return; if (c && c.at === at) c.skip++; else state.cursors[ws] = { at, skip: 1 }; };
 
-  // One SSE reader per workspace. The server replays the whole history before `ready`: what is newer than the cursor is forwarded then (a first run only the last `backfill` events), then the live events. The cursor is saved before the text is queued: a crash loses a message, never repeats it.
+  // One SSE reader per workspace. The server sends one state batch and then `ready` (the UI rebuilds the screen from
+  // it, no log replay); `&replay=N` asks for the last N events of the in-RAM tail before `ready`, which is this
+  // bridge's backfill: what is newer than the cursor is forwarded from it (a first run only the last `backfill`
+  // events), then the live events. N bounds an outage's coverage to the rotated window: a downtime older than the
+  // tail leaves a gap no reader can fill. The cursor is saved before the text is queued: a crash loses a message, never repeats it.
   const readers = new Map<string, AbortController>();
   async function follow(ws: string, signal: AbortSignal) { // signal: quit or this workspace's own
     let delay = 1000;
     while (!signal.aborted) {
       try {
-        const u = `${cfg.jarvis}/api/events?ws=${encodeURIComponent(ws)}`;
+        const u = `${cfg.jarvis}/api/events?ws=${encodeURIComponent(ws)}&replay=5000`;
         debugRequest('GET', u);
         const r = await fetch(u, { signal, headers: { origin } });
         void debugResponse(r, u); // not awaited: a stream body ends only when the caller aborts, the excerpt line follows then

@@ -1,5 +1,6 @@
 // The board log filter: a removed note and an "all" note past its 2h window leave no line in any agent's log fetch
-// (`agentLog`) or the snapshot, while a fresh "all" note and a note addressed to a specific agent stay at any age.
+// (`agentLog`), while a fresh "all" note and a note addressed to a specific agent stay at any age. The state batch
+// never carries log lines (the chat tail comes from the log fetch), so no board line can reach a fresh UI through it.
 // The `board_removed` events stay in the log for audit. Fake SDK, no API.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,9 +15,9 @@ const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../.
 
 const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const restart = (id: string) => (workspaces.clear(), loadWorkspaces(), workspaces.get(id)!);
-// The board lines one agent's log fetch serves, and the board lines a freshly connected UI gets in the snapshot.
+// The board lines one agent's log fetch serves, and the state batch carrying no board line at all.
 const fetched = (w: ReturnType<typeof addWorkspace>, id: string) => JSON.parse(w.agentLog(id)).events.filter((e: any) => e.type === 'board').map((e: any) => e.text);
-const snapshotted = (w: ReturnType<typeof addWorkspace>) => w.snapshot().map((l) => JSON.parse(l)).filter((e: any) => e.type === 'board').map((e: any) => e.text);
+const batchHasBoard = (w: ReturnType<typeof addWorkspace>) => w.snapshot().includes('"type":"board"');
 
 test('a removed note leaves no line in any agent log fetch or the snapshot, across partial removals and a restart', () => {
   const w = addWorkspace('bl remove'), id = w.meta.id;
@@ -27,11 +28,11 @@ test('a removed note leaves no line in any agent log fetch or the snapshot, acro
   w.removeNotes([2]);
   assert.deepEqual(fetched(w, ARBITER), ['direct']);
   assert.deepEqual(fetched(w, 'agent-that-never-existed'), []); // "all" lines used to reach every fetch
-  assert.deepEqual(snapshotted(w), ['direct']);
+  assert.equal(batchHasBoard(w), false);
   assert.ok(log(id).filter((e) => e.type === 'board_removed').length === 2, 'the removals stay in the log for audit');
   const w2 = restart(id);
   assert.deepEqual(fetched(w2, ARBITER), ['direct'], 'the rebuilt set drops both removed numbers');
-  assert.deepEqual(snapshotted(w2), ['direct']);
+  assert.equal(batchHasBoard(w2), false);
 });
 
 test('an "all" note past its window leaves no line; a fresh one and an aged direct note stay', () => {
@@ -53,7 +54,7 @@ test('an "all" note past its window leaves no line; a fresh one and an aged dire
   w2.postNote('user', ['all'], 'fresh for all');
   assert.deepEqual(fetched(w2, ARBITER), ['stale direct', 'fresh for all']);
   assert.deepEqual(fetched(w2, 'agent-that-never-existed'), ['fresh for all']);
-  assert.deepEqual(snapshotted(w2), ['stale direct', 'fresh for all']);
+  assert.equal(batchHasBoard(w2), false);
 });
 
 test('a note posted after a removal gets a number above the removed ones, so the filter keeps it', () => {

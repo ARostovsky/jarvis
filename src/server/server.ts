@@ -330,18 +330,21 @@ const server = createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/api/agent-log') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
-    const from = Number(url.searchParams.get('pos')) || 0; // the log position the client already holds; missing or 0 answers the whole log
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from));
+    const from = Math.max(0, Number(url.searchParams.get('pos')) || 0); // the log position the client already holds; missing, 0 or junk answers the whole log
+    const tail = Math.max(0, Number(url.searchParams.get('tail')) || 0) || undefined; // the client's first fetch: only the last `tail` line events of the agent
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from, tail));
   } else if (req.method === 'GET' && url.pathname === '/api/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     const send = (e: object) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-    const t0 = performance.now(), lines = w.snapshot();
-    let bytes = 0;
-    for (const line of lines) { bytes += line.length; res.write(`data: ${line}\n\n`); }
-    logSnapshot(url.searchParams.get('ws')!, lines.length, bytes, performance.now() - t0);
-    send({ type: 'ready' }); // end of replay: UI animates only events after this
+    const t0 = performance.now(), batch = w.snapshot(); // the state batch: the UI rebuilds the screen from it, no log replay
+    const replay = Number(url.searchParams.get('replay')) || 0; // the Telegram bridge: the last N events of the RAM tail, its missed-while-down backfill
+    let replayed = 0;
+    if (replay) for (const line of w.recent(replay)) { replayed++; res.write(`data: ${line}\n\n`); }
+    res.write(`data: ${batch}\n\n`);
+    logSnapshot(url.searchParams.get('ws')!, replayed, batch.length, performance.now() - t0);
+    send({ type: 'ready' }); // end of the batch: UI animates only events after this
     w.bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 30_000); // clients such as the Telegram bridge (fetch) drop a stream that is silent for 300 s
     req.on('close', () => { w.bus.off('event', send); clearInterval(ping); });
