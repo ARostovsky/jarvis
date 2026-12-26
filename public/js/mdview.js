@@ -5,20 +5,20 @@ import { ui } from './ui.js';
 import { WS } from './state.js';
 
 // The docs dialog (#mdview): every served .md link opens a tab here instead of the system program
-// (markdown.js openFile), one rail tab and one pane per open file, exactly one pane visible. The
-// chevron, the cross and Escape close the dialog to the #docsPill corner pill without losing
-// anything; the registry lives in the page only (the ask dialog pattern: rendered content never
-// goes into localStorage), the geometry is global: one box shared by every workspace, persisted in
-// localStorage at every drag and resize end. The registry is per workspace:
-// a switch swaps the rail and panes to the other workspace's own files (nothing is cleared), a
-// reconnect on the same workspace keeps everything, and a reload starts empty.
-// Under the open-file tabs the rail holds the unread group: the report files sent to the user
-// (send_report) and not opened yet (the tab dot's own set, from the 2 s workspaces poll), one row
-// per file; a click serves the file (the serve takes it out of the queue) and it becomes a normal open pane.
-const dlg = $('mdview'), rail = $('mdRail'), panesBox = $('mdPanes'), sub = $('mdSub'), fold = $('mdCollapse'), grip = $('mdGrip'), pill = $('docsPill'), pillN = $('docsPillN');
-// wsId -> { files: Map (abs path -> { tab, num, pane, seq, scroll }, arrival order), unread: [{file, mtime, path, title?}], active: path|null, open: boolean }
+// (markdown.js openFile). ONE horizontal strip of workspace-style tabs (tabs.css owns the shared
+// #tabs button rule): open documents and unread report files are the same tabs, an unread one carries
+// the amber dot, one pane per open file, exactly one pane visible. A click on an unread tab serves
+// the file (the serve is the view, it dequeues it server-side), opens its pane and clears the dot.
+// The chevron, the head cross, the footer Close and Escape close the dialog to the #docsPill corner
+// pill without losing anything; the registry lives in the page only (the ask dialog pattern: rendered
+// content never goes into localStorage), the geometry is global: one box shared by every workspace,
+// persisted in localStorage at every drag and resize end. The registry is per workspace: a switch
+// swaps the strip and panes to the other workspace's own files (nothing is cleared), a reconnect on
+// the same workspace keeps everything, and a reload starts empty.
+const dlg = $('mdview'), strip = $('mdStrip'), panesBox = $('mdPanes'), sub = $('mdSub'), fold = $('mdCollapse'), grip = $('mdGrip'), pill = $('docsPill'), pillN = $('docsPillN');
+// wsId -> { files: Map (abs path -> { tab, dot, pane, seq, scroll, mtime }, arrival order), unread: [{file, mtime, path, title?}], urTabs: Map (abs path -> its not-yet-open tab), active: path|null, open: boolean }
 const byWs = new Map();
-const wsOf = (id) => { let w = byWs.get(id); if (!w) { w = { files: new Map(), unread: [], active: null, open: false }; byWs.set(id, w); } return w; };
+const wsOf = (id) => { let x = byWs.get(id); if (!x) { x = { files: new Map(), unread: [], urTabs: new Map(), active: null, open: false }; byWs.set(id, x); } return x; };
 let w = wsOf(WS), lastWs = WS; // w: the open workspace's state; seq: only the last fetch of an entry renders
 const BOX_KEY = 'jarvis.mdbox'; // the geometry's global home: one setup for every workspace, no per-ws suffix
 let box = null; // the window geometry, one shared value for all workspaces, restored from BOX_KEY at the first open
@@ -49,9 +49,10 @@ drag(grip, (p, dx, dy) => ({ // the .dlg.wide clamp of dialog.css, kept inside t
   w: clamp(p.w + dx, Math.min(900, innerWidth - 16), Math.min(1600, innerWidth - 16)),
   h: clamp(p.h + dy, 200, innerHeight - 16),
 }));
-// The head's dock-to-pill seat: the same close as the cross and Escape, the files stay docked and
-// the pill keeps their count (the ask dock pattern, ask.js).
+// The head's dock-to-pill seat and the footer Close: the same close as the cross and Escape, the
+// files stay docked and the pill keeps their count (the ask dock pattern, ask.js).
 fold.onclick = () => dlg.close();
+$('mdClose').onclick = () => dlg.close();
 
 // Docking keeps the visible pane's scroll, a reopen restores it; the pane DOM survives every close.
 // The scroll is tracked live: the close event fires as a queued task, after the closed dialog's tree
@@ -70,10 +71,87 @@ function syncPill() {
   if (un) pill.title = say;
   else pill.removeAttribute('title');
   pill.setAttribute('aria-label', `Docs${n ? `, ${n} open` : ''}${un ? `, ${say}` : ''}`);
-  sub.textContent = n ? `${n} open` : '';
+  const parts = [];
+  if (n) parts.push(`${n} open`);
+  if (un) parts.push(`${un} unread`);
+  sub.textContent = parts.join(' · ');
 }
 
-const renumber = () => { let i = 1; for (const d of w.files.values()) d.num.textContent = String(i++); };
+// ---- the strip: open documents and unread reports as one row of workspace-style tabs ----
+
+const crossSvg = () => {
+  const svg = el('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
+  el('path', { d: 'M1 1l12 12M13 1L1 13', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'round', fill: 'none' }, svg);
+  return svg;
+};
+let dragKey = null;
+const clearDrop = () => strip.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+const dropAfter = (ev, b) => ev.clientX > b.getBoundingClientRect().left + b.offsetWidth / 2;
+
+// One tab of the strip: the real workspace tab order inside (name, dot, cross). The cross is
+// absolutely placed (no flow seat, no width jump, the tab's 21px right padding holds its air) and
+// drawn on the active tab and on hover only. The dot marks an unread report file. withCross is for
+// open-file tabs only: an unread-only tab has nothing to close, its file is still queued server-side
+// and the next poll would bring the tab right back.
+function makeTab(key, label, tip, withCross) {
+  const tab = h('button', 'md-tab');
+  tab.type = 'button';
+  tab.setAttribute('role', 'tab');
+  tab.setAttribute('aria-selected', 'false');
+  tab.dataset.p = key;
+  tab.title = tip;
+  tab.setAttribute('aria-label', label);
+  const dot = h('span', 'md-dot');
+  dot.hidden = true; // a fresh tab is read: only a poll naming the file unread lights it
+  dot.title = 'unread report';
+  dot.setAttribute('aria-label', 'unread report');
+  const name = h('span', 'tn', label);
+  tab.append(name, dot);
+  if (withCross) {
+    const x = h('span', 'md-x');
+    x.title = `Close ${tip}`;
+    x.append(crossSvg());
+    tab.append(x);
+  }
+  tab.draggable = true;
+  tab.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', key); ev.dataTransfer.effectAllowed = 'move'; dragKey = key; };
+  tab.ondragend = () => { dragKey = null; clearDrop(); };
+  tab.ondragover = (ev) => {
+    if (!dragKey || dragKey === key) return;
+    ev.preventDefault();
+    clearDrop();
+    tab.classList.add(dropAfter(ev, tab) ? 'drop-after' : 'drop-before');
+  };
+  tab.ondrop = (ev) => { ev.preventDefault(); if (!dragKey || dragKey === key) return; clearDrop(); reorder(key, dropAfter(ev, tab)); };
+  return tab;
+}
+
+// A drop computes the new order (the tabs.js pattern: HTML5 dnd moves nothing by itself), applies it
+// to the strip and rewrites the per-kind backing orders from it, the open files' Map and the unread
+// list each keeping their relative order. An unread entry that wears its dot on an open tab (no
+// strip seat of its own) keeps its place.
+function reorder(target, after) {
+  if (!dragKey) return;
+  const order = [...strip.children].map((t) => t.dataset.p).filter((k) => k !== dragKey);
+  const at = order.indexOf(target);
+  if (at < 0) return;
+  order.splice(at + (after ? 1 : 0), 0, dragKey);
+  for (const k of order) strip.append(strip.querySelector(`[data-p="${CSS.escape(k)}"]`));
+  const files = new Map();
+  for (const k of order) { const d = w.files.get(k); if (d) files.set(k, d); }
+  w.files = files;
+  const tabbed = [];
+  for (const k of order) { const r = w.unread.find((x) => x.path === k); if (r) tabbed.push(r); }
+  w.unread = [...w.unread.filter((r) => !tabbed.includes(r)), ...tabbed];
+}
+// A drag that leaves a tab for a gap or an edge is refused there: dragenter and dragleave fire where
+// dragover does not, and the bubble dragover runs after the hovered tab's own handler (tabs.js).
+const refusedDrop = (ev) => { if (!(ev.target instanceof Element) || !ev.target.closest('[draggable]')) clearDrop(); };
+strip.addEventListener('dragenter', refusedDrop);
+strip.addEventListener('dragleave', refusedDrop);
+strip.addEventListener('dragover', (ev) => { if (!ev.defaultPrevented) clearDrop(); });
+// Vertical wheel scrolls the strip sideways (tabs.js).
+strip.addEventListener('wheel', (ev) => { if (!ev.deltaY) return; ev.preventDefault(); strip.scrollLeft += ev.deltaY; }, { passive: false });
 
 // One pane becomes the visible one; switching in restores its saved scroll (the live tracking above
 // keeps every entry current, a reselect of the open pane keeps its live position).
@@ -82,7 +160,7 @@ function select(key, focus) {
   w.active = key;
   for (const [k, d] of w.files) {
     const on = k === key;
-    d.tab.classList.toggle('on', on);
+    d.tab.classList.toggle('active', on);
     d.tab.setAttribute('aria-selected', String(on));
     d.pane.hidden = !on;
   }
@@ -90,60 +168,59 @@ function select(key, focus) {
   if (focus) w.files.get(key)?.tab.focus();
 }
 
-// The per-file remove: the tab's hover-revealed cross (the ask tabs have no remove of their own,
-// their items leave by being answered). Removing the active file selects a remaining one; the last
-// one closes the dialog and the pill with it.
+// The per-file remove: the tab's hover-revealed cross. Removing the active file selects a remaining
+// one; the last tab of an empty strip closes the dialog and the pill with it. A removed file whose
+// report was sent again (still queued, never served) returns at once as an unread tab.
 function removeDoc(key) {
   const d = w.files.get(key);
   if (!d) return;
   w.files.delete(key);
   d.tab.remove();
   d.pane.remove();
-  renumber();
+  const again = w.unread.find((x) => x.path === key);
+  if (again && !w.urTabs.has(key)) strip.append(makeUnreadTab(again));
   if (w.active === key) {
     const next = w.files.keys().next().value ?? null;
     if (next != null) select(next, false);
-    else { w.active = null; if (dlg.open) dlg.close(); } // the last file is gone: no pill, no dialog
+    else { w.active = null; if (dlg.open && !strip.children.length) dlg.close(); }
   }
   syncPill();
 }
 
-// ---- the unread group ----
+// ---- the unread tabs ----
 
-// The rail's second section, under the open-file tabs: the report files sent to the user (send_report)
-// and not opened yet of the open workspace (the tab dot's own set, summary().reportFiles of the 2 s
-// workspaces poll that tabs.js broadcasts), one row per file labeled by the send's title when it has
-// one, else its base name. Every workspace's list is kept, so a switch swaps the group with the rail
-// and the panes; a click serves the file (the serve is the view, it dequeues it server-side) and it
-// becomes a normal open-pane entry.
-const unreadBox = h('div', 'md-unread');
-unreadBox.setAttribute('role', 'group'); // the rail's tablist owns the open-file tabs only: the unread rows are a named group of their own, not tabs
-unreadBox.setAttribute('aria-label', 'Unread report files');
-const unreadHead = h('div', 'md-uh', 'Unread');
+// The report files sent to the user (send_report) and not opened yet of the open workspace (the tab
+// dot's own set, summary().reportFiles of the 2 s workspaces poll that tabs.js broadcasts): one tab
+// per file, labeled by the send's title when it has one, else its base name. Every workspace's list
+// is kept, so a switch swaps the tabs with the strip and the panes; a click serves the file and the
+// tab becomes a normal open-pane tab.
 const servedLocal = new Map(); // abs path -> the mtime its own click served: a poll answer already in flight may still list the file
 let unreadSig = '';
+function makeUnreadTab(r) {
+  const base = r.file.split('/').pop() ?? r.file;
+  const tab = makeTab(r.path, r.title || base, base, false);
+  tab.querySelector('.md-dot').hidden = false;
+  tab.onclick = () => {
+    w.urTabs.delete(r.path);
+    w.unread = w.unread.filter((x) => x.path !== r.path); // the tab leaves the unread set at once, the pill with it; the next poll confirms
+    servedLocal.set(r.path, r.mtime);
+    syncPill();
+    void openMdViewer(r.path, true, tab, r.mtime); // a real serve even for an already-open file: the refetch is what marks it seen again
+  };
+  w.urTabs.set(r.path, tab);
+  return tab;
+}
 function renderUnread() {
+  const paths = new Set(w.unread.map((r) => r.path));
+  for (const [k, d] of w.files) d.dot.hidden = !paths.has(k); // a re-sent open file: its own tab carries the dot
   const sig = `${WS}|${JSON.stringify(w.unread)}`; // the workspace id in the key: a swap re-renders even when the two lists match
   if (sig === unreadSig) return; // unchanged: a rebuild every poll would swallow a click whose mousedown and mouseup straddle it (the tabsSig pattern)
   unreadSig = sig;
-  unreadBox.replaceChildren(unreadHead, ...w.unread.map((r) => {
-    const base = r.file.split('/').pop() ?? r.file;
-    const label = r.title || base; // the sender's short title when it gave one, else the file name
-    const b = h('button', 'md-ur', label);
-    b.type = 'button';
-    b.title = r.file; // the file's own name stays one hover away
-    b.setAttribute('aria-label', label);
-    b.onclick = () => {
-      w.unread = w.unread.filter((x) => x.path !== r.path); // the row leaves at once, the pill with it; the next poll confirms
-      servedLocal.set(r.path, r.mtime);
-      renderUnread();
-      syncPill();
-      void openMdViewer(r.path, true); // a real serve even for an already-open file: the refetch is what marks it seen again
-    };
-    return b;
-  }));
-  unreadBox.hidden = !w.unread.length;
-  rail.classList.toggle('has-unread', !!w.unread.length);
+  for (const [k, t] of w.urTabs) if (!paths.has(k) || w.files.has(k)) { t.remove(); w.urTabs.delete(k); }
+  for (const r of w.unread) {
+    if (w.files.has(r.path) || w.urTabs.has(r.path)) continue; // an open file wears its dot on its own tab
+    strip.append(makeUnreadTab(r));
+  }
 }
 window.addEventListener('workspaces-poll', (ev) => {
   const poll = /** @type {CustomEvent} */ (ev).detail;
@@ -151,11 +228,18 @@ window.addEventListener('workspaces-poll', (ev) => {
   for (const ws of arr(poll?.workspaces)) {
     ids.add(ws.id);
     for (const r of arr(ws.reportFiles)) present.add(r.path);
-    // the file a click served stays out until a poll names a newer mtime (the file changed and was sent again); a resend of an unchanged file inside that window lights the tab dot while this filtered row stays hidden
+    // the file a click served stays out until a poll names a newer mtime (the file changed and was sent again); a resend of an unchanged file inside that window lights the tab dot while this filtered tab stays hidden
     wsOf(ws.id).unread = arr(ws.reportFiles).filter((r) => (servedLocal.get(r.path) ?? 0) < r.mtime);
+    if (ws.id !== WS) continue;
+    for (const r of arr(ws.reportFiles)) {
+      const d = w.files.get(r.path);
+      if (!d || (d.mtime ?? 0) >= r.mtime) continue;
+      d.mtime = r.mtime; // set before the fetch: a slow one must not double-fire on the next tick
+      void fetchInto(r.path, d, r.mtime, true); // the stale re-send fix: the open pane re-fetches and re-renders in place, the fetch itself is the serve
+    }
   }
   for (const p of [...servedLocal.keys()]) if (!present.has(p)) servedLocal.delete(p); // a poll without it confirmed the serve
-  if (!ids.has(WS)) w.unread = []; // the workspace left (archived, deleted): no stale row keeps the pill lit on the empty screen
+  if (!ids.has(WS)) w.unread = []; // the workspace left (archived, deleted): no stale tab keeps the pill lit on the empty screen
   renderUnread();
   syncPill();
 });
@@ -181,10 +265,11 @@ function swap() {
   if (dlg.open && w.active != null) { const d = w.files.get(w.active); if (d) d.scroll = panesBox.scrollTop; } // the leaving pane's live position; docked, the live tracking already holds it (a closed dialog's scrollTop reads 0)
   w.open = dlg.open;
   const wasOpen = dlg.open;
+  w.urTabs.clear(); // the unread tabs are strip state, rebuilt for the workspace that owns them
   w = wsOf(WS);
   lastWs = WS;
   const entries = [...w.files.values()];
-  rail.replaceChildren(...entries.map((d) => d.tab), unreadBox); // the unread group swaps with the tabs
+  strip.replaceChildren(...entries.map((d) => d.tab)); // the unread tabs swap with the open ones
   panesBox.replaceChildren(...entries.map((d) => d.pane));
   renderUnread();
   if (w.files.size && w.open) { // the target had it open with files: its dialog, pane and scroll come back
@@ -198,7 +283,7 @@ function swap() {
 // The pill and the idle Escape reopen the docked dialog on the last active pane with its saved
 // scroll, non-modal and without stealing the focus.
 // The centered .dlg.wide defaults (dialog.css) for the first open, whichever path opens it: a file or
-// the pill on the unread group alone (before any file set the geometry).
+// the pill on the unread tabs alone (before any file set the geometry).
 function defBox() {
   const bw = Math.round(clamp(innerWidth * .86, Math.min(900, innerWidth * .96), 1600));
   const bh = Math.round(Math.min(860, innerHeight * .92));
@@ -244,7 +329,7 @@ const imgPane = (abs, d) => {
   img.loading = 'lazy';
   img.onerror = () => {
     if (!img.isConnected) return; // a refetch replaced this img: its late error must not clobber the new one
-    servedLocal.delete(abs); // the serve failed: no report_seen, the next poll must list the row again
+    servedLocal.delete(abs); // the serve failed: no report_seen, the next poll must list the file again
     const line = document.createElement('p');
     line.className = 'md-miss';
     line.textContent = 'file not available';
@@ -253,49 +338,20 @@ const imgPane = (abs, d) => {
   d.pane.replaceChildren(img);
 };
 
-async function openMdViewer(abs, refetch) {
-  let d = w.files.get(abs);
-  const fresh = !d;
-  if (fresh) {
-    const base = abs.split('/').pop() ?? abs;
-    const tab = h('button', 'ask-tab'); // the house rail-tab look (composer.css), the ask dialog pattern
-    tab.type = 'button';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', 'false');
-    tab.dataset.tab = abs;
-    tab.title = base;
-    tab.setAttribute('aria-label', base);
-    const num = h('span');
-    const x = h('span', 'md-x'); // the house cross of the toast dismiss (panel.css .xg), at tab scale
-    x.title = `Close ${base}`;
-    const svg = el('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
-    el('path', { d: 'M1 1l12 12M13 1L1 13', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'round', fill: 'none' }, svg);
-    x.append(svg);
-    tab.append(num, x);
-    tab.onclick = (ev) => { if (ev.target.closest('.md-x')) return removeDoc(abs); select(abs, true); };
-    const pane = h('div', 'md-pane');
-    pane.setAttribute('role', 'tabpanel');
-    pane.hidden = true;
-    d = { tab, num, pane, seq: 0, scroll: 0 };
-    w.files.set(abs, d);
-    rail.insertBefore(tab, unreadBox); // the unread group sits under the open-file tabs, as the swap rebuild orders them
-    panesBox.append(pane);
-    renumber();
-  }
-  if (!box) ensureBox(); // first open: the stored geometry, clamped into the viewport, or the centered defaults
-  const reopenIt = !dlg.open;
-  if (reopenIt) { openDlg(dlg, { nonModal: true }); w.open = true; } // no dim, no focus steal: read the file, reply in chat
-  apply();
-  if (reopenIt && w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0; // a docked dialog reopens on the saved scroll even when the same file was clicked: the select below overwrites it only for a different file
-  select(abs, false);
-  syncPill();
-  if (!fresh && !refetch) return; // an open file just comes back: no refetch, its pane and scroll survived (an unread click passes refetch: the serve must run again)
+// One fetch-and-render into a pane. mtime: the file mtime this render answers to (the queue entry of
+// a serve), else the wall clock (a plain open reads the current file, so a later send of the same
+// unchanged file never re-fetches it). quiet (the poll's own re-render of an open file) never trades
+// a rendered pane for the miss line: a failed re-fetch keeps the old text and the mtime still moves
+// on, so no failing file loops a fetch every poll.
+async function fetchInto(abs, d, mtime, quiet) {
+  d.mtime = mtime ?? Date.now();
   if (isImage(abs)) return void imgPane(abs, d);
   const my = ++d.seq;
   const r = await fetch(`/api/local-file?path=${encodeURIComponent(abs)}`).catch(() => null);
   if (my !== d.seq) return;
   if (!r?.ok) {
-    servedLocal.delete(abs); // the serve failed: no report_seen, the next poll must list the row again
+    if (quiet) return;
+    servedLocal.delete(abs); // the serve failed: no report_seen, the next poll must list the file again
     const line = document.createElement('p');
     line.className = 'md-miss';
     line.textContent = 'file not available'; // the server answers 404 for denied paths too: no existence leaks
@@ -306,5 +362,49 @@ async function openMdViewer(abs, refetch) {
   d.pane.replaceChildren(...renderMd(text, abs.slice(0, abs.lastIndexOf('/')))); // relative image refs resolve against the md file's own directory
 }
 
-rail.append(unreadBox); // part of the rail from the start: hidden until a poll names an unread file
+async function openMdViewer(abs, refetch, reuse, mtime) {
+  let d = w.files.get(abs);
+  const fresh = !d;
+  if (fresh) {
+    const old = w.urTabs.get(abs); // a queued report opened by its chat link: its unread tab folds into this open tab
+    if (old && old !== reuse) { old.remove(); w.urTabs.delete(abs); }
+    const base = abs.split('/').pop() ?? abs;
+    const tab = reuse ?? makeTab(abs, base, base, true); // the reused unread tab keeps its label and gains the cross
+    if (reuse) {
+      const x = h('span', 'md-x');
+      x.title = `Close ${base}`;
+      x.append(crossSvg());
+      tab.append(x);
+    } else strip.append(tab);
+    const pane = h('div', 'md-pane');
+    pane.setAttribute('role', 'tabpanel');
+    pane.hidden = true;
+    d = { tab, dot: tab.querySelector('.md-dot'), pane, seq: 0, scroll: 0 };
+    d.dot.hidden = true; // the open serve below reads the file: the dot clears with the queue entry
+    w.files.set(abs, d);
+    tab.onclick = (ev) => {
+      if (ev.target.closest('.md-x')) return removeDoc(abs);
+      select(abs, true);
+      const r = w.unread.find((x) => x.path === abs); // a re-sent open file: the click on its dotted tab is the serve
+      if (r) {
+        w.unread = w.unread.filter((x) => x.path !== abs);
+        servedLocal.set(abs, r.mtime);
+        renderUnread();
+        syncPill();
+        void fetchInto(abs, d, r.mtime);
+      }
+    };
+    panesBox.append(pane);
+  }
+  if (!box) ensureBox(); // first open: the stored geometry, clamped into the viewport, or the centered defaults
+  const reopenIt = !dlg.open;
+  if (reopenIt) { openDlg(dlg, { nonModal: true }); w.open = true; } // no dim, no focus steal: read the file, reply in chat
+  apply();
+  if (reopenIt && w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0; // a docked dialog reopens on the saved scroll even when the same file was clicked: the select below overwrites it only for a different file
+  select(abs, false);
+  syncPill();
+  if (!fresh && !refetch) return; // an open file just comes back: no refetch, its pane and scroll survived (an unread click passes refetch: the serve must run again)
+  void fetchInto(abs, d, mtime);
+}
+
 Object.assign(ui, { openMdViewer }); // markdown.js: a plain click on a served .md link

@@ -1,7 +1,8 @@
-/* The docs dialog (#mdview): a tabbed non-modal .dlg over the chat, one rail tab and one pane per
-   open file (the ask dialog frame, composer.css owns the shared rail and body-row rules), movable
-   by its head, resizable by the corner grip, docked to the #docsPill corner pill by the chevron,
-   the cross and Escape. Everything here is scoped to #mdview, nothing global. */
+/* The docs dialog (#mdview): a tabbed non-modal .dlg over the chat, ONE horizontal strip of
+   workspace-style tabs (the shared #tabs button rule lives in tabs.css, these rules only add the
+   docs deviations), one pane per open file, movable by its head, resizable by the corner grip,
+   docked to the #docsPill corner pill by the chevron, the cross, the footer Close and Escape.
+   Everything here is scoped to #mdview, nothing global. */
 
 #mdview {
   position: fixed; /* x/y/w/h come from mdview.js, not the dialog centering */
@@ -55,81 +56,87 @@
   margin-left: 0; /* the fold's auto margin already pushed the pair right, the cross must not add its own */
 }
 
-/* the per-file close cross of a rail tab (the .ask-tab look comes from composer.css): a 12px seat in
-   the tab's top-right corner, revealed on hover the way the resize grip shows its hatch */
-#mdRail .ask-tab {
-  position: relative;
+/* the strip: transparent, no band and no strip-wide rule; the tabs sit bottom-aligned 8px under the
+   head, their left inset 16px shared with the head title and the body text (the #tabs look, status.css:
+   gap 4px, the horizontal scroll without a bar, the 28px right-edge fade) */
+#mdBody {
+  flex-direction: column;
 }
-#mdRail .ask-tab .md-x {
+#mdStrip {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  align-items: flex-end;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 8px 24px 0 16px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+#mdStrip::-webkit-scrollbar {
+  display: none;
+}
+
+/* the docs deviations from the workspace tab (tabs.css owns every shared rule): the 21px right
+   padding keeps at least 7px of clear air between the name/dot cluster and the absolutely placed
+   cross, and the seat for that cross */
+#mdStrip .md-tab {
+  position: relative;
+  padding-right: 21px;
+}
+#mdStrip .md-tab .tn {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the 7px amber dot of an unread report file (the workspace tab's own report dot) */
+#mdStrip .md-tab .md-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+#mdStrip .md-tab .md-dot[hidden] {
+  display: none; /* the class rule above beats the UA's [hidden], so the hidden dot needs its own */
+}
+/* the per-file close cross: an 8px glyph absolutely positioned right 6px, vertically centered, drawn
+   on the active tab and on hover only; no flow seat, no width jump */
+#mdStrip .md-tab .md-x {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: 12px;
-  height: 12px;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
   display: grid;
   place-items: center;
+  line-height: 0;
   color: var(--muted);
   opacity: 0;
   transition: opacity 0.15s;
 }
-#mdRail .ask-tab:hover .md-x,
-#mdRail .ask-tab:focus-visible .md-x {
+#mdStrip .md-tab.active .md-x,
+#mdStrip .md-tab:hover .md-x {
   opacity: 1;
 }
-#mdRail .ask-tab .md-x svg {
+#mdStrip .md-tab .md-x svg {
   position: static; /* base.css makes every bare svg the fixed graph canvas: the cross must stay in its seat */
   width: 8px;
   height: 8px;
   pointer-events: none;
 }
-#mdRail .ask-tab .md-x:hover {
+#mdStrip .md-tab .md-x:hover {
   color: var(--text);
 }
 
-/* the unread group under the open-file tabs (mdview.js): the not-yet-viewed report files of the open
-   workspace, one row per file labeled by its base name, the rail's bookmark shapes at row width. The
-   ask rail's fixed 46px column holds the numbered tabs only, so the rail widens to its rows while the
-   group shows (the pane column gives the room) and falls back to the bookmark width when it empties. */
-#mdRail.has-unread {
-  width: auto;
-  min-width: 46px;
-  max-width: 220px;
-}
-#mdRail .md-unread {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-#mdRail .md-unread[hidden] {
-  display: none; /* the id rule above beats the UA's [hidden], so the empty group needs its own */
-}
-#mdRail .md-uh {
-  padding-left: 2px;
-  font: 600 11px var(--font-ui);
-  color: var(--muted);
-}
-#mdRail .md-ur {
-  width: auto;
-  min-width: 30px;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 2px 0 0 2px; /* the bookmark edge of the rail tabs */
-  background: var(--selected);
-  color: var(--muted);
-  font: 600 11px var(--font-ui);
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* the pane column is the one scroll region; exactly one pane is visible, each pane keeps its scroll */
+/* the pane column is the one scroll region; exactly one pane is visible, each pane keeps its scroll,
+   the fixed-height panel never jumps when a tab switches */
 #mdPanes {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  margin-top: 14px; /* the 14px of air under the strip */
   overflow-y: scroll;
   /* a visible thumb (the squads F10 precedent, squads.css): the dialog bodies hide their bar
      (scrollbar-width: none in dlgkit), but the viewer scrolls whole documents and its scroll must
@@ -137,7 +144,7 @@
      would otherwise make Chromium 121+ ignore every webkit rule below */
   scrollbar-width: auto;
   scrollbar-color: auto;
-  padding: 14px;
+  padding: 14px 14px 14px 16px;
 }
 #mdPanes::-webkit-scrollbar {
   width: 8px;
@@ -153,11 +160,13 @@
   display: none;
 }
 
-/* the resize grip: the panel grip pattern (panel.css), as a bottom-right corner */
+/* the resize grip: the panel grip pattern (panel.css), as a bottom-right corner; above the foot's
+   z 6, the corner it shares with the footer band */
 #mdview .md-grip {
   position: absolute;
   right: 0;
   bottom: 0;
+  z-index: 7;
   width: 14px;
   height: 14px;
   cursor: nwse-resize;
