@@ -47,7 +47,7 @@ export function resolveSpawn(squad: Squad | undefined, roleId: string | undefine
     const lines = roleLines(squad, overrides);
     return { ok: false, error: `unknown role "${roleId}".${lines.length ? ` Roles of your squad:\n${lines.join('\n')}` : ' The squad of this workspace defines no roles.'}` };
   }
-  if (wanted && !memberEnabled(wanted, overrides)) return { ok: false, error: `role "${roleId}" is disabled for this workspace: pick a role from the list, or ask the user to enable it in Squads or the Members tab of Workspace setup` };
+  if (wanted && !memberEnabled(wanted, overrides)) return { ok: false, error: `role "${roleId}" is disabled for this workspace: pick a role from the list, or ask the user to enable it in Squads or the Squad tab of Workspace setup` };
   const eff = effort ?? wanted?.effort;
   return { ok: true, ...(wanted ? { role: wanted } : {}), ...(eff ? { effort: eff } : {}) };
 }

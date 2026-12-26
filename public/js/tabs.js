@@ -150,12 +150,12 @@ function openLoading() {
   select(ARBITER);
 }
 
-// The settings menu behind the gear: the dialogs that are not about one workspace.
+// The settings menu behind the gear: the dialogs that are not about one workspace, alphabetical like the moon menu.
 $('gear').onclick = (ev) => menu(ev, [
   ['Archived workspaces…', archivedCount ? () => openArchived() : null, false, 'No archived workspaces', archivedCount ? undefined : 'No archived workspaces'],
-  ['Runners…', () => openRunnerSources()],
-  ['Metric collectors…', () => openMetricCollectors()],
   ['Connections…', openConnections],
+  ['Metric collectors…', () => openMetricCollectors()],
+  ['Runners…', () => openRunnerSources()],
   ['Squads…', openSquads],
 ], null, ev.currentTarget);
 Object.assign(ui, { refreshTabs, switchTo });

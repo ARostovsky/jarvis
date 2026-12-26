@@ -672,7 +672,7 @@ function roleForm(r) {
   close.onclick = () => { seRoleOpen = null; renderSquadEdit(); };
   box.append(
     h('div', 'se-rhead', h('span', 'se-id', r.id), h('span', 'se-dim', 'editing'), seSaveHint(),
-      h('span', 'se-racts', disabledCtl(r, 'Turns the role off for the squad: spawn_agent refuses it and the spawn list omits it. The Members tab of Workspace setup can force it on per workspace.'), remove, close)),
+      h('span', 'se-racts', disabledCtl(r, 'Turns the role off for the squad: spawn_agent refuses it and the spawn list omits it. The Squad tab of Workspace setup can force it on per workspace.'), remove, close)),
     h('div', 'se-rgrid',
       field('Id', id), field('Label', label), field('Base', base),
       field('Connection', conn), field('Model', model), field('Effort', effort.wrap)),
@@ -875,7 +875,7 @@ function logistForm(l) {
   close.onclick = () => { seLogistOpen = null; renderSquadEdit(); };
   box.append(
     h('div', 'se-rhead', h('span', 'se-id', l.id), h('span', 'se-dim', 'editing'), seSaveHint(),
-      h('span', 'se-racts', disabledCtl(l, 'Turns the logist off for the squad: send_to_agent and stop_agent refuse it, and a live session runs until it stops on its own. The Members tab of Workspace setup can force it on per workspace.'), dup, remove, close)));
+      h('span', 'se-racts', disabledCtl(l, 'Turns the logist off for the squad: send_to_agent and stop_agent refuse it, and a live session runs until it stops on its own. The Squad tab of Workspace setup can force it on per workspace.'), dup, remove, close)));
   const scope = select(l.scope ?? 'workspace', ['workspace', 'server'], { label: 'Scope', allowEmpty: false });
   scope.onchange = () => { l.scope = scope.value; seDirtySet(true); };
   const mode = select(l.mode ?? 'default', [

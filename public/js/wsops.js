@@ -24,15 +24,6 @@ export const renameWs = one('rename', async (w) => {
   ui.refreshTabs();
 });
 
-export const notesWs = one('notes', async (w) => {
-  const notes = prompt('Notes folder (empty clears)', w.notes ?? '');
-  if (notes !== null && notes.trim() !== (w.notes ?? '')) {
-    const r = await wsPost('/api/workspaces/notes', { ws: w.id, notes: notes.trim() });
-    if (!r.ok) toast(`notes failed: ${r.text}`);
-  }
-  ui.refreshTabs();
-});
-
 export const stopAllWs = one('stopall', async (id) => {
   const r = await wsPost('/api/stopall', { ws: id });
   if (!r.ok) toast(`stop failed: ${r.text}`);

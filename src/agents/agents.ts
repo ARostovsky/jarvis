@@ -400,7 +400,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   // For the tab bar: how much is going on in this workspace.
   let ceilingWarned: boolean | undefined; // the 80% warning was given
-  // The ceiling of this workspace: its own override (ceilingOverrideUsd, the Members tab of Workspace setup) when
+  // The ceiling of this workspace: its own override (ceilingOverrideUsd, the Squad tab of Workspace setup) when
   // set, else its squad's costCeilingUsd, so every workspace of the squad gets its own full ceiling (plan 6.2).
   // No squad or 0 means off; a squad file edit applies at the next check (the store re-reads).
   const ceilingNow = () => meta.ceilingOverrideUsd ?? squadCeiling(squadOf());
@@ -448,12 +448,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
     emit,
     chain: chained,
     changed: () => publishPipelines(),
-    // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch. The step names a squad role, resolved here into connection, model and effort (resolveRoleSpec); a role unknown or disabled for the workspace (the squad flag or the Members override) fails the spawn through resolveSpawn, exactly as spawn_agent refuses it, and pauses the pipeline. shortcut: with no squads file at all (a server booted before the squad wiring creates one) a role step runs on the workspace default model, as a step without a role.
+    // A step agent belongs to the arbiter, so its report reaches the arbiter as any agent's does. workdir none: an empty dir, no repo ('' is not "use the project"). workdir item: the item's own worktree on its branch. The step names a squad role, resolved here into connection, model and effort (resolveRoleSpec); a role unknown or disabled for the workspace (the squad flag or the Squad tab's override) fails the spawn through resolveSpawn, exactly as spawn_agent refuses it, and pauses the pipeline. shortcut: with no squads file at all (a server booted before the squad wiring creates one) a role step runs on the workspace default model, as a step without a role.
     spawn: async (s) => {
       ceilingCheck(); // before itemWorkdirA() makes a worktree and branch that a refused spawn would leave behind
       const repo = s.workdir === 'item' ? projectRepo() : undefined;
       const squad = squadOf();
-      const choice = squad ? resolveSpawn(squad, s.role, undefined, meta.memberOverrides) : undefined; // the live refusal spawn_agent takes too: a Members save needs no restart; no squads file keeps the role-step shortcut below
+      const choice = squad ? resolveSpawn(squad, s.role, undefined, meta.memberOverrides) : undefined; // the live refusal spawn_agent takes too: a Squad-tab save needs no restart; no squads file keeps the role-step shortcut below
       if (choice && !choice.ok) throw new Error(choice.error);
       const effort = EFFORTS.includes(s.effort as Efforts) ? (s.effort as Efforts) : undefined;
       const r = squad ? resolveRoleSpec({ name: s.name, role: s.role, effort }, (role) => { const hit = squad.roles.find((x) => x.id === role); return hit ? { connection: hit.connection, model: hit.model, effort: hit.effort ?? 'medium' } : undefined; }) : { ok: true as const, spec: { name: s.name } };
@@ -2112,7 +2112,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         }, async ({ id, message }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
           if (g) {
-            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: ask the user to enable it in Squads or the Members tab of Workspace setup`);
+            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: ask the user to enable it in Squads or the Squad tab of Workspace setup`);
             return ok(await sendLogist(g, message, owner));
           }
           const to = mine(id);
@@ -2133,7 +2133,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         tool('stop_agent', 'Stop an agent session. Its worktree and branch are removed when merged or empty and clean, else kept. A logist id stops that long-lived session (any workspace of the squad may stop a shared one); its entry and worktree stay for the next send.', { id: z.string() }, async ({ id }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
           if (g) {
-            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: it runs until it stops on its own; ask the user to enable it in Squads or the Members tab of Workspace setup`);
+            if (!memberEnabled(g, meta.memberOverrides)) throw new Error(`logist "${id}" is disabled for this workspace: it runs until it stops on its own; ask the user to enable it in Squads or the Squad tab of Workspace setup`);
             return ok(await stopLogist(g));
           }
           await stopAgent(mine(id));

@@ -89,6 +89,15 @@
   <div class="dlg-head"><h3 class="dlg-title">Workspace setup</h3><small id="wsSetupSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body" id="wsSetupBody"></div>
 </dialog>
+<dialog id="notesBox" class="dlg" aria-label="Notes folder">
+  <div class="dlg-head"><h3 class="dlg-title">Notes folder</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <form method="dialog" id="notesBoxForm" class="dlg-body dlg-scroll">
+    <label for="notesPath">Path</label>
+    <input id="notesPath" autocomplete="off" spellcheck="false">
+    <p class="hint">Leave empty to clear the notes folder.</p>
+  </form>
+  <footer class="dlg-foot"><div class="dlg-left"><button type="button" id="notesCancel" class="btn">CANCEL</button></div><div class="dlg-right"><button type="submit" form="notesBoxForm" id="notesSave" class="btn pri">SAVE</button></div></footer>
+</dialog>
 <dialog id="pinDlg" class="dlg">
   <div class="dlg-head"><h3 class="dlg-title" id="pinTitle">New pin</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form method="dialog" id="pinForm" class="dlg-body dlg-scroll">

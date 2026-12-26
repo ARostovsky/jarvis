@@ -249,7 +249,7 @@ function renderFoot(dlg) {
     const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save'); // Q11: the per-tab footer says just Save
     cancel.type = save.type = 'button';
     cancel.onclick = () => { m?.discard?.(); renderFoot(dlg); };
-    save.onclick = () => busyClick(save, async () => { if (await m?.save()) { note('Saved'); renderFoot(dlg); } });
+    save.onclick = () => busyClick(save, async () => { if (await m?.save()) { note(m?.saveNote?.() ?? 'Saved'); renderFoot(dlg); } }); // a model may name its own save word (the Squad tab's override notice, a success note, not the error toast)
     save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
     right.append(cancel, save);
     f.replaceChildren(left, right);
@@ -385,7 +385,8 @@ export function guardDlg(dlg, model) {
 }
 
 // Per-tab saving (Workspace setup, C8). tabs = [{ label, model }]; the returned controller sets the
-// active tab and redraws the footer.
+// active tab and redraws the footer. A tab model may carry saveNote(): the word its own successful
+// save notes, in place of the generic "Saved" (the Squad tab's override notice).
 export function guardTabs(dlg, tabs) {
   const g = { tabs, active: 0 };
   guards.set(dlg, g);

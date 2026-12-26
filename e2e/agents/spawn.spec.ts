@@ -397,10 +397,10 @@ test.describe('role-based spawn', () => {
     expect(events2(ws).filter((e) => e.type === 'spawned' && e.agent.name === 'wa').length).toBe(was); // the refused step spawned no agent
   });
 
-  // The disabled-role refusals spawn_agent takes (the squad flag, the Members override) hold for a pipeline
-  // step spawn too: the failed spawn pauses the pipeline through the failed-start path, and a Members On
+  // The disabled-role refusals spawn_agent takes (the squad flag, the Squad tab's override) hold for a pipeline
+  // step spawn too: the failed spawn pauses the pipeline through the failed-start path, and a Squad-tab On
   // override resumes it, so the pause needs no squad edit.
-  test('a pipeline step role disabled in the squad or set Off in the Members tab pauses the pipeline; a Members On resumes it', async ({ page }) => {
+  test('a pipeline step role disabled in the squad or set Off in the Squad tab pauses the pipeline; a Squad-tab On resumes it', async ({ page }) => {
     const r = await post(page, '/api/workspaces', { name: uniq('pipedis') });
     const ws = (await r.json()).id;
     const dis = testSquad({ roles: [
@@ -416,12 +416,12 @@ test.describe('role-based spawn', () => {
     await say2(page, ws, `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: spec('squaddis', 'wa') })}`);
     await expect.poll(() => paused('squaddis'), { timeout: 10_000 }).toBe(true);
     expect(spawned(ws, 'wa')).toBeUndefined(); // the refused step spawned no agent
-    // the Members tab On wins over the squad flag: the resume takes the item and the step agent starts
+    // the Squad tab's On wins over the squad flag: the resume takes the item and the step agent starts
     expect((await members({ coder: 'on' })).status()).toBe(204);
     expect((await post(page, '/api/pipelines/squaddis/resume', { ws })).status()).toBe(200);
     await expect.poll(() => spawned(ws, 'wa')).toBeTruthy();
     expect(spawned(ws, 'wa')).toMatchObject({ role: 'coder', model: 'sonnet' });
-    // the Members tab Off alone (the squad flag back to enabled, the override cleared) pauses the same way
+    // the Squad tab's Off alone (the squad flag back to enabled, the override cleared) pauses the same way
     writeSquadsFile(data);
     expect((await members({})).status()).toBe(204);
     expect((await members({ coder: 'off' })).status()).toBe(204);
