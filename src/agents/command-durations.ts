@@ -1,27 +1,29 @@
 // Command durations: one machine-wide command-durations.jsonl in the data dir (all workspaces use it), one line per
 // completed Bash tool call of any agent, so cmd_estimate (the tool every agent gets next to host_load) can answer how
-// long a command took here before. Never the raw command line: only the normalized key, so secrets, tokens and long
-// paths cannot leak. Not the event log: this file is pruned by rewriting, which the event log never is.
+// long a command took here before. Never the raw command line: only the normalized key, in which environment-
+// assignment values (the usual home of secrets and tokens) and the leading cd-compound prefix are stripped, but paths
+// and arguments stay. Not the event log: this file is pruned by rewriting, which the event log never is.
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const CMD_KEEP = 50; // the newest entries per key the prune keeps
 export const CMD_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
-export const CMD_KEY_CAP = 80;
 export type CmdDuration = { t: number; key: string; project: string; durS: number; ms: number };
 
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-// The normalized key of a command: env-var assignment tokens drop wherever they sit (only a lone assignment stays:
-// it is the whole command), the first 3 whitespace-split tokens stay verbatim, after them only flag names survive
-// (without `=value`); paths, arguments and quoted strings drop. Capped at CMD_KEY_CAP chars.
-// `npx playwright test foo.spec.ts --workers=4` -> `npx playwright test --workers`.
+// The normalized key of a command, matched exactly by cmd_estimate: environment-assignment tokens (FOO=bar) drop
+// wherever they sit, so an assignment value must never reach the key (a lone assignment stays: it is the whole
+// command), and a leading cd-compound prefix (`cd <dir> &&` or `cd <dir>;`) drops, so `cd /abs/path && npm test`
+// matches `npm test`. Everything else stays verbatim, whitespace runs collapse: commands that differ never pool.
+// `npx playwright test foo.spec.ts --workers=4` -> itself, exactly.
 export function normalizeCommand(cmd: string): string {
-  const all = cmd.trim().split(/\s+/).filter(Boolean);
-  if (all.length === 1) return all[0].slice(0, CMD_KEY_CAP);
-  const toks = all.filter((t) => !ENV_ASSIGN.test(t)); // an assignment VALUE must never reach the key, at any position
-  const flags = toks.slice(3).filter((t) => t.length > 1 && t.startsWith('-') && !t.includes('"') && !t.includes("'")).map((t) => t.split('=')[0]);
-  return [...toks.slice(0, 3), ...flags].join(' ').slice(0, CMD_KEY_CAP);
+  let s = cmd.trim().replace(/\s+/g, ' ');
+  const cd = s.match(/^cd (?:[^\s;&|]+|"[^"]*"|'[^']*')\s*(?:&&|;)\s*(.+)$/); // only a leading prefix, with a rest after it
+  if (cd) s = cd[1];
+  const toks = s.split(' ').filter(Boolean);
+  const kept = toks.filter((t) => !ENV_ASSIGN.test(t));
+  return (kept.length ? kept : toks).join(' ');
 }
 
 export function appendCmdDuration(file: string, e: CmdDuration) {

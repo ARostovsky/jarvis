@@ -1,5 +1,6 @@
 // Command durations: a Bash tool call of an agent lands in the machine-wide command-durations.jsonl with only its
-// normalized key (never the raw command line), cmd_estimate answers the stats of that command and unknown for one
+// normalized key (the exact command with environment-assignment tokens and a leading cd-compound prefix stripped, so
+// an assignment value never lands in the file), cmd_estimate answers the stats of that command and unknown for one
 // never run, and both tools are pre-approved for every agent. The file is shared by every workspace and spec of the
 // server, so each test drives its own unique command key and asserts only its own entries.
 import { test, expect, say, events, createWs, open, uniq, tmp, DATA } from '../helpers.ts';
@@ -19,34 +20,36 @@ const ask = async (page: import('@playwright/test').Page, ws: string, script: st
   return JSON.parse(answer()!);
 };
 
-test('a Bash tool call lands in command-durations.jsonl with its normalized key and no raw command text', async ({ page }) => {
+test('a Bash tool call lands in command-durations.jsonl with its stripped key and no assignment value', async ({ page }) => {
   const name = uniq('cmdd'), project = tmp('proj'), ws = await createWs(page, name, { project });
   await open(page, name);
-  const key = `echo run ${name} --workers`; // the workspace name makes the key unique on the shared server
-  const raw = `echo run ${name} --workers=4 /tmp/no-such-secret-path/x`;
+  const raw = `API_TOKEN=sk-no-such-secret echo run ${name} --workers=4 /tmp/no-such-path/x`;
+  const key = `echo run ${name} --workers=4 /tmp/no-such-path/x`; // the workspace name makes the key unique on the shared server
   expect((await say(page, ws, 'tooldelay 2100', `bash ${raw}`)).ok()).toBe(true);
   await expect.poll(() => mine(key), { timeout: 10_000 }).toHaveLength(1);
   const [e] = mine(key);
   expect(e.durS).toBeGreaterThanOrEqual(2.1); // the fake's tooldelay gives a deterministic wall time
   expect(e.ms).toBeGreaterThanOrEqual(2100);
   expect(e.project).toBe(basename(project)); // no cwd in the tool input: the workspace's project name
-  expect(Object.keys(e).sort()).toEqual(['durS', 'key', 'ms', 'project', 't']); // no extra fields, no raw command
+  expect(Object.keys(e).sort()).toEqual(['durS', 'key', 'ms', 'project', 't']); // no extra fields
   const text = JSON.stringify(e);
-  expect(text).not.toContain('--workers=4'); // flag values drop
-  expect(text).not.toContain('/tmp/no-such-secret-path'); // paths drop: the raw command line is never stored
+  expect(text).not.toContain('API_TOKEN'); // the assignment token and its value drop
+  expect(text).not.toContain('sk-no-such-secret'); // an assignment value never reaches the file
 });
 
 test('cmd_estimate answers the stats of the recorded command and unknown for a never-run one', async ({ page }) => {
   const name = uniq('cmde'), ws = await createWs(page, name);
   await open(page, name);
-  const key = `echo run ${name} --workers`;
+  const key = `echo run ${name} --workers=4 /tmp/no-such-path/x`;
   expect((await say(page, ws, 'tooldelay 2100', `bash echo run ${name} --workers=4 /tmp/no-such-path/x`)).ok()).toBe(true);
   await expect.poll(() => mine(key), { timeout: 10_000 }).toHaveLength(1);
-  const est = await ask(page, ws, 'tool mcp__jarvis__cmd_estimate ' + JSON.stringify({ command: `echo run ${name} --workers=9 /tmp/another-path/y` }));
-  expect(est.count).toBeGreaterThanOrEqual(1); // the same normalized key matches, the differing path does not
+  const est = await ask(page, ws, 'tool mcp__jarvis__cmd_estimate ' + JSON.stringify({ command: `cd /abs/path && echo run ${name} --workers=4 /tmp/no-such-path/x` }));
+  expect(est.count).toBeGreaterThanOrEqual(1); // the leading cd-compound prefix strips, the command then matches exactly
   expect(est.medianS).toBeGreaterThanOrEqual(2.1);
   expect(est.p90S).toBeGreaterThanOrEqual(2.1);
   expect(est.lastS).toBeGreaterThanOrEqual(2.1);
+  const near = await ask(page, ws, 'tool mcp__jarvis__cmd_estimate ' + JSON.stringify({ command: `echo run ${name} --workers=5 /tmp/no-such-path/x` }));
+  expect(near.count).toBe(0); // a differing flag value never pools
   expect(await ask(page, ws, 'tool mcp__jarvis__cmd_estimate ' + JSON.stringify({ command: 'cargo build --release' }))).toEqual({ count: 0, medianS: null, p90S: null, lastS: null }); // never run here
 });
 

@@ -19,9 +19,9 @@ export function reportLines(text: string, key: string): string[] {
   return [...text.matchAll(re)].map((m) => m[1]);
 }
 
-// True when a finished report of a step agent is whole and clean enough for the server to route it itself (a step with arbiter: false): the turn succeeded and was the last queued one, the parsed VERDICT is verified, the capped text sent to the parent is the full text, and no server gate failed. The pipeline checks the rest.
-export function autoEligible(r: { subtype: string; verdict: string; text: string; brief: string; note: string; queued?: number }): boolean {
-  return r.subtype === 'success' && r.verdict === 'verified' && !r.queued && r.brief === r.text && !r.note.includes('[server gate FAILED');
+// True when a finished report of a step agent is clean enough for the server to route it itself (a step with arbiter: false): the turn succeeded and was the last queued one, the parsed VERDICT is verified and no server gate failed. The pipeline checks the rest.
+export function autoEligible(r: { subtype: string; verdict: string; note: string; queued?: number }): boolean {
+  return r.subtype === 'success' && r.verdict === 'verified' && !r.queued && !r.note.includes('[server gate FAILED');
 }
 
 export function gateFor(repo: string | undefined, raw = process.env.JARVIS_VERIFY_GATE): string | undefined {

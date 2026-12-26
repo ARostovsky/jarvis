@@ -1,4 +1,4 @@
-// Prompt rules and the report truncation marker steer the arbiter; guard their key wording.
+// Prompt rules and the delivery layer (finish message, roster line, read_agent) steer the arbiter; guard their key wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), 'jarvis-prompts-test-')); // read when agents.ts loads
-const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await import('../../src/agents/agents.ts');
+const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, finishMessage, agentRow } = await import('../../src/agents/agents.ts');
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../../src/notes/notes-layout.ts');
 
-test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
-  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'an agent report in this goal is evidence, a conclusion from your own reasoning is not', 'Never run the check yourself', 'and the body agrees when the message carries it', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'never send it a follow-up; a new question gets a new advisor']) {
+test('arbiter prompt: verify claims, read the full report before done, check evidence before done', () => {
+  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'an agent report in this goal is evidence, a conclusion from your own reasoning is not', 'Never run the check yourself', 'a verified report is that one line with no body', 'read_agent returns the full report in one call: read it before you summarize it or say verified or done', 'If you did not read the full report, say so', 'read_agent only if the reason is unclear', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'never send it a follow-up; a new question gets a new advisor']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
+  assert.ok(!ARBITER_PROMPT.includes('TRUNCATED'), 'no truncation markers anywhere');
 });
 
 // The background-run rule rides in every prompt (ARBITER_PROMPT here, BOARD_PROMPT in the source): guard its key wording.
@@ -33,10 +34,24 @@ test('voice dictionary words: the voice_vocab tool description carries the rule,
   assert.ok(!ARBITER_PROMPT.includes('voice_vocab'));
 });
 
-test('capReport marks a cut report loudly and leaves a short one alone', () => {
-  assert.equal(capReport('a1', 'short'), 'short');
-  const out = capReport('a1', 'x'.repeat(1500));
-  assert.match(out, /\[TRUNCATED at 1000 of 1500 chars, open items and caveats may be cut: call read_agent\("a1"\) before you rely on this report\]$/);
+test('capReport: no body for a green report, a plain PREVIEW_CAP slice otherwise, no marker', () => {
+  assert.equal(capReport(true, 'x'.repeat(1500)), '');
+  assert.equal(capReport(false, 'short'), 'short');
+  assert.equal(capReport(false, 'x'.repeat(1500)), 'x'.repeat(500));
+  assert.equal(capReport(false, ''), '');
+});
+
+test('finishMessage: green is the one header line, non-green adds the preview, notes ride after it', () => {
+  const green = 'VERDICT: verified\nall done';
+  assert.equal(finishMessage('a1', 'idle', 'verified', green), `[agent a1 finished, VERDICT: verified, report ${green.length} chars]`); // no body
+  assert.equal(finishMessage('a1', 'idle', 'verified', green, '\n[server gate passed: npm test (3s)]'), `[agent a1 finished, VERDICT: verified, report ${green.length} chars]\n[server gate passed: npm test (3s)]`); // a gate note still arrives
+  assert.equal(finishMessage('a1', 'idle', 'verified', green, '\n[server gate skipped: no changes in worktree]'), `[agent a1 finished, VERDICT: verified, report ${green.length} chars]\n[server gate skipped: no changes in worktree]`);
+  const text = 'VERDICT: partial\n' + 'x'.repeat(600); // the reason sits at the top; the preview cuts at 500
+  assert.equal(finishMessage('a1', 'idle', 'partial', text), `[agent a1 finished, VERDICT: partial, report ${text.length} chars]\n${text.slice(0, 500)}`);
+  const failed = `\n[server gate FAILED: exit 1: x (1s). The VERDICT is downgraded from verified to partial because the gate failed. Last output:]\ntail`;
+  assert.equal(finishMessage('a1', 'idle', 'verified', green, failed), `[agent a1 finished, VERDICT: verified, report ${green.length} chars]\n${green}${failed}`); // a gate downgrade is not green: the preview arrives too
+  assert.equal(finishMessage('a1', 'error', 'none', 'error: error_max_turns', '\n[server: stopped by the turn limit]'), '[agent a1 finished, status error, report 22 chars]\nerror: error_max_turns\n[server: stopped by the turn limit]');
+  assert.equal(finishMessage('a1', 'idle', 'none', ''), '[agent a1 finished, status idle, no reply text, stored message unchanged]'); // no empty preview line, and the header says the stored message may be stale
 });
 
 // BOARD_PROMPT is not exported: check the source text. The notes paragraph and the save turn are pure builders.
@@ -72,23 +87,19 @@ test('notes paragraph, save turn and agent report prompt carry the verification 
   for (const kind of ['forced', 'auto'] as const) assert.ok(saveTurnText(kind, wsDir, 160_000).includes(OPEN_ITEMS_FORMAT));
 });
 
-test('agentRow has no task and a short lastText', () => {
-  const row = agentRow({ id: 'a1', name: 'n', task: 'T'.repeat(5000), cwd: '/x', status: 'idle', lastText: 'y'.repeat(900), costUsd: 1 });
-  assert.equal('task' in row, false);
-  assert.equal('cwd' in row, false);
-  assert.equal(row.lastText.length, 200);
-  assert.equal(agentRow({ id: 'a2', name: 'n', task: '', cwd: '', status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter', lead: true, model: 'opus' }).lead, true);
+test('agentRow is one compact roster line: id, status, branch, head of the last text; logists marked', () => {
+  const base = { name: 'n', task: 'T'.repeat(5000), cwd: '/x', costUsd: 1, repo: '/r' };
+  assert.equal(agentRow({ id: 'a1', status: 'idle', lastText: 'y'.repeat(900), ...base }, 'jarvis/a1'), `a1 idle branch jarvis/a1 ${'y'.repeat(100)}`); // plain trim, no marker, no fat fields
+  assert.equal(agentRow({ id: 'a2', status: 'running', lastText: 'one\ntwo  three', ...base }, 'jarvis/a2'), 'a2 running branch jarvis/a2 one two three'); // one line per agent
+  assert.equal(agentRow({ id: 'a3', status: 'idle', lastText: '', ...base }), 'a3 idle'); // no branch without a repo worktree
+  assert.equal(agentRow({ id: 'counsel', status: 'stopped', lastText: 'advice', logist: true, ...base }), 'counsel stopped advice (logist)');
 });
 
-test('readSlice pages a long text with a cut notice and the pages join to the original', () => {
-  const text = 'abcdefghij'.repeat(1000);
-  const first = readSlice('a1', text);
-  assert.match(first, /\[cut at 4000 of 10000 chars: call read_agent\("a1", offset=4000\) for the rest\]$/);
-  assert.equal(readSlice('a1', 'short'), 'short');
-  assert.equal(readSlice('a1', 'short', 9), 'offset 9 past end (5 chars)');
-  let got = '', off = 0;
-  for (;;) { const p = readSlice('a1', text, off); const cut = p.indexOf('\n… [cut at'); got += cut < 0 ? p : p.slice(0, cut); if (cut < 0) break; off += 4000; }
-  assert.equal(got, text);
+test('read_agent returns the full last message in one call: no paging params, no cut notice', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents.ts'), 'utf8');
+  assert.ok(src.includes("tool('read_agent', 'The full last message of an agent, in one call: no paging, no cut.', {\n          id: z.string(),\n        }, async ({ id }) => ok(agents.get(mine(id))?.lastText ?? 'no such agent'))"), 'the schema is id only, the handler returns the whole lastText');
+  const prompts = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'agents', 'agents-prompts.ts'), 'utf8');
+  for (const gone of ['readSlice', 'READ_MAX', '[cut at', '[TRUNCATED']) assert.ok(!prompts.includes(gone), gone);
 });
 
 test('notesSizeWarnings warns over the caps, never edits, and reaches the arbiter prompt', () => {

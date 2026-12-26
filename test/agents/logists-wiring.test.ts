@@ -88,7 +88,7 @@ test('a send to a logist id spawns it once, the second send reuses the session; 
   assert.equal(spawnCount(w.meta.id, 'browser'), 1);
   // list_agents marks the logist row.
   tell(w, 'tool mcp__jarvis__list_agents {}\nresult');
-  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t.includes('"logist": true')), 'list_agents marked the logist');
+  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t.split('\n').some((l: string) => l.startsWith('browser ') && l.includes('(logist)'))), 'list_agents marked the logist');
   // At the session level: the logist's allowedTools carry the declared server, a plain agent's carry none.
   tell(w, 'tool mcp__jarvis__send_to_agent {"id":"browser","message":"option allowedTools"}');
   await wait(() => texts(w.meta.id, 'browser').some((t) => t.includes('allowedTools=[') && t.includes('"mcp__playwright"')), 'the logist session allows its declared server');
@@ -404,7 +404,7 @@ test('a released logist keeps its worktree through the restart stop, and list_ag
   w.cleanup(); // tidy directly, not only through the pump end: a released logist must still keep its worktree
   assert.ok(existsSync(cwd), 'the released logist keeps its worktree through tidy');
   tell(w, 'tool mcp__jarvis__list_agents {}\nresult');
-  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t.includes('"logist": true')), 'list_agents still marks the released logist');
+  await wait(() => texts(w.meta.id, 'arbiter').some((t) => t.split('\n').some((l: string) => l.startsWith('switched ') && l.includes('(logist)'))), 'list_agents still marks the released logist');
 });
 
 test('a logist dropped from the squads file releases its entry: deleteAgent works on the leftover agent', async () => {

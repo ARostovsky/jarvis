@@ -10,6 +10,10 @@ import type { ItemWorkdir } from './agents-worktree.ts';
 
 export type SpawnSpec = { role?: string; model?: string; effort?: Efforts; connectionId?: string; lead?: boolean; stepPrompt?: string; memoryTask?: string };
 
+// The brief size the prompts call the norm ("under about 1 KB"): over it the spawn result warns, the same
+// leading-text-block pattern as the NOTE.
+export const BRIEF_NORM_BYTES = 1024;
+
 // spawnAgent's role resolution: the role of the squad through resolveSpawn, so an unknown id and a role
 // disabled for the workspace (the squad flag or the Members override) are refused exactly like spawn_agent
 // refuses them; the step prompt comes from the role: its own prompt when set, else the hint of its base
@@ -47,9 +51,15 @@ export const spawnAgentTool = ({ squadOf, overridesOf, owner, spawnAgent, ok }: 
     const choice = resolveSpawn(squadOf(), role, effort, overridesOf());
     if (!choice.ok) throw new Error(choice.error);
     const a = await spawnAgent(name, task, repo, owner, { role: choice.role?.id, effort: choice.effort, lead, memoryTask });
-    const body = { id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, ...(choice.note && { note: choice.note }) };
-    // No spawn path sets a note today (every other adjustment is a refusal); if one is ever added, it must
-    // surface here as its own leading text block, impossible to miss.
-    return choice.note ? { content: [{ type: 'text' as const, text: `NOTE: ${choice.note}` }, ...ok(body).content] } : ok(body);
+    const briefBytes = Buffer.byteLength(task, 'utf8');
+    const body = { id: a.id, cwd: a.cwd, role: a.role, model: a.model, effort: a.effort, briefBytes, ...(choice.note && { note: choice.note }) };
+    // Leading text blocks, impossible to miss: a brief over the norm warns (the arbiter prompt's brief
+    // paragraph carries the same rule), a spawn adjustment is a NOTE. No spawn path sets a note today
+    // (every other adjustment is a refusal); if one is ever added, it must surface here.
+    const leadBlocks = [
+      ...(briefBytes > BRIEF_NORM_BYTES ? [{ type: 'text' as const, text: `WARNING: the brief is ${briefBytes} bytes, over the ~1 KB norm: carry pointers (paths, shas, acceptance criteria), not code quotes, diffs or fact sheets.` }] : []),
+      ...(choice.note ? [{ type: 'text' as const, text: `NOTE: ${choice.note}` }] : []),
+    ];
+    return leadBlocks.length ? { content: [...leadBlocks, ...ok(body).content] } : ok(body);
   });
 };
