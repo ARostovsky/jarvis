@@ -62,7 +62,7 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { REPORT_EXTS, reportAt, sharedDirs, type ReportEntry } from './reports.ts';
@@ -376,7 +376,26 @@ export function createWorkspace(meta: WorkspaceMeta) {
     let start = 0;
     if (tail) { let seen = 0; start = list.length; while (start > 0 && seen < tail) { start--; if (LINE_TYPES.has(list[start][0].type)) seen++; } }
     const first = list[start];
-    return `{"pos":${base + history.length},"start":${first ? first[1] : from + 1},"more":${tail ? start > 0 || from < base : false},"events":[${list.slice(start).map(([en]) => en.line).join(',')}]}`;
+    return `{"pos":${base + history.length},"start":${first ? first[1] : from + 1},"more":${tail ? start > 0 || from < base : false},"events":[${list.slice(start).map(([en]) => en.line).join(',')}],"positions":[${list.slice(start).map(([, p]) => p)}]}`; // `positions[i]`: the log position of `events[i]`, the anchor a finish line's unfold fetches from
+  };
+
+  // The full text behind a finish line's unfold: the sender's latest non-notice text event at or before `pos`
+  // (the chat's read_agent: the routed event itself carries only the header). The RAM history first, the log
+  // file below the rotation base, the same two paths agentLog walks; `pos` 0 or junk means unbounded, the
+  // sender's latest text event. A sender with no text event (or only notices) answers an empty text.
+  const reportText = (from: string, pos = 0): string => {
+    const upto = Math.min(pos > 0 ? pos : Infinity, base + history.length);
+    for (let p = upto; p > base; p--) {
+      const en = history[p - base - 1];
+      if (en.type !== 'text' || en.agent !== from) continue;
+      const e = JSON.parse(en.line);
+      if (!e.notice && e.text) return e.text;
+    }
+    if (base > 0) { // an anchor at or below the base is a disk-only answer: the Math.min below clamps the walk start
+      const disk = readLog(LOG);
+      for (let p = Math.min(upto, base); p > 0; p--) { const e = disk[p - 1].e; if (e.type === 'text' && e.agentId === from && !e.notice && e.text) return e.text; }
+    }
+    return '';
   };
 
   // For the tab bar: how much is going on in this workspace.
@@ -1004,7 +1023,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             // arbiter: false: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
             let auto: boolean | { note: string } = false;
             if (sends && autoEligible({ subtype: m.subtype, verdict, note, queued: m.queued_turn_count })) try { auto = await pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
-            if (sends && auto !== true) report(a, finishMessage(a.id, a.status, verdict, text, `${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`), auto === false, logistSenders()); // no [pipeline] line after a move: the agent may already serve another item
+            if (sends && auto !== true) { const fin = finishParts(a.id, a.status, verdict, text, `${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`); report(a, fin.delivered, auto === false, logistSenders(), fin.display); } // no [pipeline] line after a move: the agent may already serve another item
             if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           };
           if (gate) { // the agent stays running until the gate ends
@@ -1104,12 +1123,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
     setStatus(p, 'idle');
     // Pending background work of its own: no finish message now, the completion wake ends a later turn and that
     // turn's end reports (a stop or a session end releases this parent's parent, so nothing waits forever).
-    if (p.parentId && !sessions.get(p.id)?.bgTasks.size) report(p, finishMessage(p.id, 'idle', 'none', p.lastText), true);
+    if (p.parentId && !sessions.get(p.id)?.bgTasks.size) { const fin = finishParts(p.id, 'idle', 'none', p.lastText); report(p, fin.delivered, true, undefined, fin.display); }
   }
 
   // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before. No background-work suppression here, unlike the paths above: a stop kills the session's background commands (the parked-session rule) and a session that throws takes its CLI process with them, so nothing stays pending.
   function reportEnded(a: Agent) {
-    if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, finishMessage(a.id, a.status, 'none', a.lastText), true);
+    if (a.parentId && pipelines.annotation(a.id, a.status)) { const fin = finishParts(a.id, a.status, 'none', a.lastText); report(a, fin.delivered, true, undefined, fin.display); }
   }
 
   // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/agents/conflicts.ts, nothing is changed). Live means working now, or idle/error for less than agentIdleTtlMinutes (laneLive, the sweep's clock): a dead lane nobody will merge must not cost the arbiter a turn. A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
@@ -1152,7 +1171,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // `logistTo`: the workspaces whose messages this report answers; a shared logist reports to their arbiters,
   // not to the owner's (the agent entry is not in their workspace, so list_agents and read_agent miss it there).
   // An own-workspace send folded into the same turn keeps the parent route below for the owner.
-  function report(a: Agent, text: string, final = false, logistTo?: string[]) {
+  // `display`: the chat's cut of a final report (head + notes, no preview); the parent still receives `text`
+  // whole, and the routed event carries `finish: true` so the log line can offer the unfold.
+  function report(a: Agent, text: string, final = false, logistTo?: string[], display?: string) {
     const foreign = [...new Set((logistTo ?? []).filter((w) => w !== meta.id))]; // a folded turn can list a sender twice
     if (a.logist && foreign.length) {
       const name = meta.name.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, '\n  '); // a name with a newline must not fake a header line, as the intercom path
@@ -1169,8 +1190,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     while (to && !existsSync(to.cwd)) to = agents.get(to.parentId!);
     if (!to) return void console.warn(`report of ${a.id} dropped: no ancestor has a workdir`);
     if (to.status === 'stopped') return;
-    if (final && to.id === ARBITER) text += pipelines.annotation(a.id, a.status); // a step agent's report is pipeline work
-    emit('routed', { from: a.id, to: to.id, text });
+    if (final && to.id === ARBITER) { const an = pipelines.annotation(a.id, a.status); display = (display ?? text) + an; text += an; } // a step agent's report is pipeline work
+    emit('routed', final ? { from: a.id, to: to.id, text: display ?? text, finish: true } : { from: a.id, to: to.id, text });
     // A held parent waits for its other children, so their results arrive together in one turn.
     if (held.has(to.id) && children(to.id).some((c) => c.id !== a.id && working(c))) return void pending.set(to.id, [...(pending.get(to.id) ?? []), text]);
     const queued = pending.get(to.id);
@@ -2442,6 +2463,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     reattach,
     snapshot,
     agentLog,
+    reportText,
     recent: (n: number) => history.slice(-Math.max(0, n)).map((en) => en.line), // the `&replay=N` backfill of /api/events (the Telegram bridge)
     summary,
     markReportSeen,

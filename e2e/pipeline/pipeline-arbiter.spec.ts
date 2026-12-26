@@ -72,7 +72,7 @@ test('a failed server gate sends the report to the arbiter and moves nothing', a
   try {
     const t = await run(repos.gate, 'aagate', 'done');
     await expect.poll(() => t.toArbiter().length).toBe(1);
-    expect(t.toArbiter()[0].text).toContain(`[agent ${t.a} finished, VERDICT: verified, report 22 chars]`); // a gate downgrade is not green: the header plus the preview arrive
+    expect(t.toArbiter()[0].text).toContain(`[agent ${t.a} finished, VERDICT: verified, report 22 chars]`); // a gate downgrade is not green: the header and the gate note arrive
     expect(t.toArbiter()[0].text).toContain('[server gate FAILED');
     expect(t.toArbiter()[0].text).toContain(`[pipeline ${t.pid}] "i1" step a`);
     expect(t.log().some((e) => e.type === 'pipeline_advanced')).toBe(false);
@@ -80,13 +80,14 @@ test('a failed server gate sends the report to the arbiter and moves nothing', a
   } finally { rmSync(flag, { force: true }); }
 });
 
-test('a non-verified report goes to the arbiter with a 500-char preview and moves nothing', async () => {
+test('a non-verified report goes to the arbiter with the header only and moves nothing', async () => {
   const t = await run(repos.long, 'aalong', 'x'.repeat(1500), 'partial');
   await expect.poll(() => t.toArbiter().length).toBe(1);
   const text = `VERDICT: partial\n${'x'.repeat(1500)}`;
-  expect(t.toArbiter()[0].text.startsWith(`[agent ${t.a} finished, VERDICT: partial, report ${text.length} chars]\n${text.slice(0, 500)}`)).toBe(true);
-  expect(t.toArbiter()[0].text).not.toContain('x'.repeat(484)); // the preview cuts at 500 chars, with no marker
-  expect(t.toArbiter()[0].text).toContain(`[pipeline ${t.pid}] "i1" step a`);
+  expect(t.toArbiter()[0].text.startsWith(`[agent ${t.a} finished, VERDICT: partial, report ${text.length} chars]`)).toBe(true); // the header, no preview: the body waits behind the unfold route
+  expect(t.toArbiter()[0].finish).toBe(true);
+  expect(t.toArbiter()[0].text).not.toContain('x'.repeat(20)); // no slice of the report body rides the event
+  expect(t.toArbiter()[0].text).toContain(`[pipeline ${t.pid}] "i1" step a`); // the annotation still rides after the header
   expect(t.log().some((e) => e.type === 'pipeline_advanced')).toBe(false);
   expect(t.named(`${t.pid}b`)).toBeUndefined();
 });

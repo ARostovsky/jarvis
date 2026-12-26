@@ -53,7 +53,8 @@ test('a turn with no reply text and no background work routes the finish with th
   // First a real report, so a stored message exists; the next turn answers a tool call only and says nothing.
   const t = await spawnWorker('no-reply', 'say first report');
   await until(() => t.reports().length === 1);
-  assert.equal(t.reports()[0].text, `[agent ${t.id()} finished, status idle, report 12 chars]\nfirst report`);
+  assert.equal(t.reports()[0].text, `[agent ${t.id()} finished, status idle, report 12 chars]`); // the routed event carries the header only; the body waits behind the unfold route
+  assert.equal(t.reports()[0].finish, true);
   t.w.sendToAgent(t.id()!, 'bash true');
   await until(() => t.reports().length === 2);
   assert.equal(t.reports()[1].text, `[agent ${t.id()} finished, status idle, no reply text, stored message unchanged]`);

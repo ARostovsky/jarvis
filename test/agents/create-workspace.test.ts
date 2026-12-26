@@ -103,7 +103,9 @@ test('an agent that is not the arbiter has no create_workspace tool', async () =
   w.tellArbiter(`tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'helper', task })}`);
   await until(() => log(w.meta.id).some((e) => e.type === 'routed' && e.to === ARBITER && /finished/.test(e.text)));
   assert.equal(workspaces.size, count);
-  assert.match(log(w.meta.id).find((e) => e.type === 'routed' && e.to === ARBITER && /finished/.test(e.text)).text, /no such tool|not found|unknown|Tool/i);
+  // the routed event carries the header only; the refusal the preview used to show waits behind the unfold route
+  const ev = log(w.meta.id).find((e) => e.type === 'routed' && e.to === ARBITER && /finished/.test(e.text))!;
+  assert.match(w.reportText(ev.from, 0), /no such tool|not found|unknown|Tool/i);
 });
 
 // The fake sessions keep the process alive: end it once the report is out (a failure keeps its exit code).

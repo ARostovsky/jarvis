@@ -26,11 +26,12 @@ test('spawn_agent starts an agent in a worktree of the project and its report re
   await expect.poll(() => existsSync(join(agent.cwd, 'out.txt'))).toBe(true);
   expect(readFileSync(join(agent.cwd, 'out.txt'), 'utf8')).toBe('from helper');
 
-  // The report is delivered to Jarvis, which runs a turn on it.
-  const report = `[agent ${agent.id} finished, status idle, report 11 chars]\nhelper done`;
+  // The report is delivered to Jarvis, which runs a turn on it. The routed event carries the header only;
+  // the report body waits behind the unfold route (the chat line's affordance).
+  const report = `[agent ${agent.id} finished, status idle, report 11 chars]`;
   await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === agent.id && e.to === 'arbiter' && e.text === report)).toBe(true);
   await expect.poll(() => events(id).filter((e) => e.type === 'result' && e.agentId === 'arbiter').length).toBe(2);
-  await expect(page.locator('#log .report')).toHaveText(`⇐ ${agent.id}: ${report}`); // in the DOM, hidden by the default VIEW
+  await expect(page.locator('#log .report')).toContainText(`⇐ ${agent.id}: ${report}`); // in the DOM, hidden by the default VIEW
   await expect(page.locator('#nodes .node', { hasText: 'helper' })).toHaveClass(/\bidle\b/);
 });
 
@@ -47,7 +48,7 @@ test('a report to a parent without a workdir goes to the nearest ancestor that h
   const lead = spawned('lead'), child = spawned('child');
   await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === lead.id)).toBe(true); // its report waits for the child
   rmSync(lead.cwd, { recursive: true }); // as after a restore whose branch was gone
-  const report = `[agent ${child.id} finished, status idle, report 10 chars]\nchild done`;
+  const report = `[agent ${child.id} finished, status idle, report 10 chars]`;
   await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === child.id && e.to === 'arbiter' && e.text === report), { timeout: 10_000 }).toBe(true);
   expect(events(id).some((e) => e.type === 'routed' && e.from === child.id && e.to === lead.id)).toBe(false);
 });
@@ -221,7 +222,9 @@ test('a held lead that is stopped stays stopped, and resumes with a report of it
   expect(t.lastStatus(t.boss.id)).toBe('stopped'); // no false "finished idle"
   expect(t.toArbiter()).toHaveLength(0);
   await say(page, t.id, `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: t.boss.id, message: 'say resumed' })}`);
-  await expect.poll(() => t.toArbiter().some((e) => e.text.includes('resumed')), { timeout: 30_000 }).toBe(true); // the resume restarts a stopped session: on a loaded host that turn can outlast 10 s
+  // the finish event carries the header only, so the resume proves itself through the turn's own text and the finish flag
+  await expect.poll(() => t.toArbiter().some((e) => e.finish === true), { timeout: 30_000 }).toBe(true); // the resume restarts a stopped session: on a loaded host that turn can outlast 10 s
+  await expect.poll(() => events(t.id).some((e) => e.type === 'text' && e.agentId === t.boss.id && e.text === 'resumed')).toBe(true);
   await expect.poll(() => t.lastStatus(t.boss.id)).toBe('idle'); // the idle event trails the report
 });
 

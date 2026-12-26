@@ -34,7 +34,8 @@ test('an agent that ends with an error reports it to Jarvis', async ({ page }) =
   const node = page.locator('#nodes .node', { hasText: 'breaks' });
   await expect(node).toHaveClass(/\berror\b/);
   const agentId = events(id).find((e) => e.type === 'spawned' && e.agent.name === 'breaks').agent.id;
-  await expect.poll(() => events(id).find((e) => e.type === 'routed' && e.from === agentId)?.text).toBe(`[agent ${agentId} finished, status error, report 22 chars]\nerror: error_max_turns\n[server: stopped by the turn limit, maxTurns 7; the squad's limits]`);
+  // The routed event carries the header and the server note, no preview of the body; the parent still receives the full message.
+  await expect.poll(() => events(id).find((e) => e.type === 'routed' && e.from === agentId)?.text).toBe(`[agent ${agentId} finished, status error, report 22 chars]\n[server: stopped by the turn limit, maxTurns 7; the squad's limits]`);
 });
 
 test('a refused /send keeps the typed text and the draft; one request in flight; success clears', async ({ page }) => {

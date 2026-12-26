@@ -211,8 +211,9 @@ test('a folded turn with the owner\'s own send and a foreign one reports to both
   await wait(() => logists.byAgent('foldb', w1.meta.id)?.live === true, 'the owner logist is live'); // the spawn is async: without this the sender would spawn a session of its own
   tell(w2, 'tool mcp__jarvis__send_to_agent {"id":"foldb","message":"say sender word"}'); // lands while the owner's turn sleeps
   await wait(() => texts(w1.meta.id, 'foldb').includes('sender word'), 'the folded turn ran both sends');
-  const own = () => events(w1.meta.id).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'foldb' && e.text.includes('owner word'));
+  const own = () => events(w1.meta.id).some((e) => e.type === 'routed' && e.to === 'arbiter' && e.from === 'foldb' && e.finish === true);
   await wait(own, 'the owner arbiter got its own report through the parent route');
+  assert.ok(events(w1.meta.id).some((e) => e.type === 'result' && e.agentId === 'foldb' && (e.text as string).includes('owner word')), 'the report answers the owner\'s own send');
   const tagged = (ws: string) => events(ws).filter((e) => e.type === 'routed' && e.to === 'arbiter' && e.text.includes('squad logist foldb'));
   await wait(() => tagged(w2.meta.id).length > 0, 'the sender got the tagged report');
   assert.equal(tagged(w2.meta.id).length, 1, 'one tagged report');

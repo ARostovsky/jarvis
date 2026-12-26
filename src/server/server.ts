@@ -333,6 +333,12 @@ const server = createServer(async (req, res) => {
     const from = Math.max(0, Number(url.searchParams.get('pos')) || 0); // the log position the client already holds; missing, 0 or junk answers the whole log
     const tail = Math.max(0, Number(url.searchParams.get('tail')) || 0) || undefined; // the client's first fetch: only the last `tail` line events of the agent
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from, tail));
+  } else if (req.method === 'GET' && url.pathname === '/api/report-text') {
+    // The full report text behind a chat finish line's unfold: the sender's latest non-notice text event at or before `pos`.
+    const w = workspaces.get(url.searchParams.get('ws') ?? '');
+    if (!w) return void res.writeHead(404).end();
+    const pos = Math.max(0, Number(url.searchParams.get('pos')) || 0); // 0 or junk: unbounded, the sender's latest text event
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ text: w.reportText(url.searchParams.get('from') ?? '', pos) }));
   } else if (req.method === 'GET' && url.pathname === '/api/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
