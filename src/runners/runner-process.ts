@@ -48,16 +48,21 @@ export function buildEnv(m: Pick<RunnerManifest, 'env'>, id?: string, src: NodeJ
 }
 
 // The argv of one call: relative entries that are files in the runner source folder become absolute; {id} is replaced by the item id;
-// a slow run appends `--fields <keys>`.
+// a slow run appends `--fields <keys>`. A batch runner gets the whole entry {ids} replaced by every id of the sweep, one argv entry each.
 export function buildArgv(folder: string, m: RunnerManifest, ids: string[], fields?: string[]): string[] {
   const file = (e: string) => !isAbsolute(e) && !e.startsWith('-') && existsSync(join(folder, e)) && lstatSync(join(folder, e)).isFile() ? join(folder, e) : e;
   // file() sees the template entry only, so an id can never turn into a path of the runner source folder.
-  const argv = [...m.command.map(file), ...m.args.map((a) => file(a).replaceAll('{id}', ids[0] ?? ''))];
+  const arg = (a: string): string[] => { const f = file(a); return m.batch && f === BATCH_IDS ? ids : [f.replaceAll('{id}', ids[0] ?? '')]; };
+  const argv = [...m.command.map(file), ...m.args.flatMap(arg)];
   return fields?.length ? [...argv, '--fields', fields.join(',')] : argv;
 }
 
-// Calls to run: one per id (a runner serves one item).
-export const callsFor = (_m: RunnerManifest, ids: string[]): string[][] => ids.map((i) => [i]);
+// The {ids} argv token of a batch runner. It also keys a batch sweep in the queue (via.runnerOf): braces are not
+// allowed in item ids, so it can never collide with a real runnerId, and the raw output of a sweep reaches no row's log.
+export const BATCH_IDS = '{ids}';
+
+// Calls to run: one per id (a runner serves one item); a batch runner takes every id of the sweep in one call.
+export const callsFor = (m: RunnerManifest, ids: string[]): string[][] => m.batch ? (ids.length ? [ids] : []) : ids.map((i) => [i]);
 
 // ---- one process ----
 // The runner id: stable for one workspace, runner source and item id (the same after a restart); safe as a folder name whatever the item id holds.
@@ -171,7 +176,8 @@ export function parseOutput(stdout: string, asked: string[], mode: 'fast' | 'slo
   return { ok: true, checked: iso(j.checked) ?? new Date().toISOString(), rows, warnings };
 }
 
-// One validated run of a runner source for `ids`: one call per id (a runner serves one item), in the fast or slow mode.
+// One validated run of a runner source for `ids`: one call per id (a runner serves one item), in the fast or slow mode;
+// a batch runner source takes every id in one call, one output parsed into one row per id.
 // With `via` each call waits its turn in the queue of the type and is logged; without it (`jarvis runner-check`) the process starts at once.
 export type RunResult = { ok: boolean; rows: Map<string, any>; failed: Map<string, { error: string; errorKind?: string }>; warnings: string[]; skipped: Set<string> };
 // One call's answer, delivered the moment that call settles: `got` is its validated row (undefined when the source printed none for the id), `error` a failed call, `skipped` a queue entry that was dropped unrun.
@@ -186,25 +192,26 @@ export async function runRunner(folder: string, m: RunnerManifest, ids: string[]
   const cwd = m.cwd === null ? folder : resolve(folder, m.cwd);
   const res: RunResult = { ok: true, rows: new Map(), failed: new Map(), warnings: [], skipped: new Set() };
   await Promise.all(callsFor(m, ids).map(async (chunk) => {
-    const id = chunk[0], argv = buildArgv(folder, m, chunk, fields), runnerId = via?.runnerOf(id) ?? '';
+    // A batch call has no single id: the queue entry keys the sweep (BATCH_IDS), the env gets no id and the output is parsed for every id of the chunk.
+    const id = m.batch ? BATCH_IDS : chunk[0], argv = buildArgv(folder, m, chunk, fields), runnerId = via?.runnerOf(id) ?? '';
     const spawnIt = async (): Promise<Ran> => {
       let f = folder, mm = m;
       if (via?.use) { // the pin is checked now, not when the request was made: the files may have changed while it waited
         try { const l = via.use(); f = l.folder; mm = mode === 'slow' ? { ...l.manifest, slow: m.slow } : l.manifest; } catch (e) { return { ok: false, error: (e as Error).message.slice(0, 300) }; }
       }
-      return runProcess(f === folder && mm === m ? argv : buildArgv(f, mm, chunk, fields), { cwd: mm.cwd === null ? f : resolve(f, mm.cwd), env: buildEnv(mm, id), timeoutMs: mm.timeoutS * 1000, onOutput: via?.onOutput ? (stream, text) => via.onOutput!(runnerId, stream, text) : undefined, onEnd: !via ? undefined : (e) => {
+      return runProcess(f === folder && mm === m ? argv : buildArgv(f, mm, chunk, fields), { cwd: mm.cwd === null ? f : resolve(f, mm.cwd), env: buildEnv(mm, m.batch ? undefined : id), timeoutMs: mm.timeoutS * 1000, onOutput: via?.onOutput ? (stream, text) => via.onOutput!(runnerId, stream, text) : undefined, onEnd: !via ? undefined : (e) => {
         if (e.timedOut) logTimeout({ type: m.name, runnerId, kind: mode, afterMs: e.durationMs });
         logExit({ type: m.name, runnerId, kind: mode, code: e.code, durationMs: e.durationMs, error: e.error });
       } });
     };
     // Not run (the runner already waits, or its row went): no row and no failure, the next poll asks again.
     const got = via ? await via.queue.request({ type: m.name, runnerId, kind: mode, item: id, argv, pass: m.env.pass, tickS: m.queueTickS }, spawnIt) : { ran: true as const, value: await spawnIt() };
-    if (!got.ran) { res.skipped.add(id); onRow?.({ id, skipped: true }); return; }
+    if (!got.ran) { for (const i of chunk) { res.skipped.add(i); onRow?.({ id: i, skipped: true }); } return; }
     const ran = got.value;
     const p: Parsed = ran.ok ? parseOutput(ran.stdout, chunk, mode, m, rowFields) : { ok: false, error: ran.error };
-    if (!p.ok) { res.ok = false; for (const i of chunk) res.failed.set(i, { error: p.error, errorKind: p.errorKind }); onRow?.({ id, error: p.error, errorKind: p.errorKind }); return; }
+    if (!p.ok) { res.ok = false; for (const i of chunk) { res.failed.set(i, { error: p.error, errorKind: p.errorKind }); onRow?.({ id: i, error: p.error, errorKind: p.errorKind }); } return; }
     for (const [i, r] of p.rows) res.rows.set(i, r);
-    onRow?.({ id, got: p.rows.get(id) });
+    for (const i of chunk) onRow?.({ id: i, got: p.rows.get(i) });
     for (const w of p.warnings) if (!res.warnings.includes(w)) res.warnings.push(w);
   }));
   return res;

@@ -1052,6 +1052,81 @@ test('one process per item: args holds the id once, the runner is asked for that
   assert.equal(res.rows.size, 1);
 });
 
+test('batch: one process per sweep covers all due ids, {ids} becomes one argv entry per id, one output parses into one row per id', async () => {
+  const f = fixture({ batch: true, batchPollS: 0.1, args: ['{ids}'] }), j = f.make({ ws: 'w' });
+  f.ctl({ rows: { a: { state: 'running', step: 'train' }, b: { state: 'done' }, c: { state: 'waiting' } }, extra: [{ id: 'stranger', state: 'done' }] });
+  await j.watch('fake', ['a', 'b', 'c']);
+  assert.equal(f.calls().length, 1, 'one process for the whole sweep');
+  assert.deepEqual(f.calls()[0].argv, ['a', 'b', 'c'], '{ids} expands to the id list');
+  assert.deepEqual(f.rows().map((r) => [r.id, r.state]).sort(), [['a', 'running'], ['b', 'done'], ['c', 'waiting']], 'one row per id');
+  assert.deepEqual(f.rows().map((r) => r.runnerId), ['a', 'b', 'c'].map((i) => runnerIdOf('w', 'fake', i)), 'each row keeps its own runnerId');
+  const res = await import('../../src/runners/runner-process.ts').then((m) => m.runRunner(f.dir, j.check('fake').manifest, ['a'], 'fast'));
+  assert.ok(res.warnings.some((w) => /"stranger" was not asked for and was dropped/.test(w)), res.warnings.join('|'));
+  assert.equal(res.rows.size, 1);
+});
+
+test('batch: the sweep is paced by batchPollS, not pollS; the rows report the sweep period', async () => {
+  let t = 1_000_000;
+  const f = fixture({ batch: true, batchPollS: 2, pollS: 5, args: ['{ids}'] }, { now: () => t });
+  const j = f.make();
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b']);
+  assert.equal(f.calls().length, 1);
+  assert.deepEqual(j.runners().map((r) => r.pollS), [2, 2], 'effectivePollS takes batchPollS');
+  t += 1000; await j.tick(t);
+  assert.equal(f.calls().length, 1, 'inside batchPollS no sweep runs');
+  t += 1000; await j.tick(t); // 2 s after the first sweep
+  assert.equal(f.calls().length, 2, 'the next sweep is due at batchPollS, not at pollS');
+  assert.ok(f.calls().every((c) => JSON.stringify(c.argv) === '["a","b"]'), 'every sweep covers all ids');
+});
+
+test('batch: a failed sweep fails every due id with the same error and backs off on batchPollS', async () => {
+  let t = 1_000_000;
+  const f = fixture({ batch: true, batchPollS: 2, args: ['{ids}'] }, { now: () => t });
+  const j = f.make();
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  await j.watch('fake', ['a', 'b']);
+  assert.equal(f.calls().length, 1);
+  f.ctl({ mode: 'badjson' });
+  t += 2000; await j.tick(t); // due: the sweep fails
+  assert.equal(f.calls().length, 2);
+  const st = j.jobs().status;
+  assert.equal(st.length, 1);
+  assert.equal(st[0].ok, false);
+  assert.equal(st[0].error, 'output is not a JSON object');
+  assert.ok(f.rows().every((r) => r.state === 'running'), 'a failed sweep keeps the last rows');
+  t += 2000; await j.tick(t); // due again (the 1x backoff of 2 s): fails again
+  assert.equal(f.calls().length, 3);
+  t += 2000; await j.tick(t); // inside the 2x backoff (4 s)
+  assert.equal(f.calls().length, 3, 'the backoff of a failed sweep counts from batchPollS');
+  t += 2000; await j.tick(t); // 4 s after the second failed sweep
+  assert.equal(f.calls().length, 4);
+});
+
+test('batch: slow fields share one sweep with --fields and merge per id', async () => {
+  const f = fixture({ batch: true, batchPollS: 0.1, args: ['{ids}'], slow_fields: { cost: '2s' } }), j = f.make();
+  f.ctl({ rows: { a: { state: 'running', costUsd: 1 }, b: { state: 'running' } }, slow: { a: { costUsd: 9.5 }, b: { costUsd: 2 } } });
+  await j.watch('fake', ['a', 'b']);
+  assert.deepEqual(f.calls().map((c) => c.argv), [['a', 'b'], ['a', 'b', '--fields', 'cost']], 'one fast sweep and one slow sweep, each with all ids');
+  assert.deepEqual(f.rows().map((r) => [r.id, r.costUsd]).sort(), [['a', 9.5], ['b', 2]], 'the slow values merge per id');
+  assert.equal(f.rows()[0].state, 'running', 'the slow sweep never changes the state');
+});
+
+test('batch: a fresh bind while a round runs gets its own sweep, and the single-id mode still spawns one process per id', async () => {
+  const f = fixture({ batch: true, batchPollS: 30, args: ['{ids}'] });
+  const s = fixture(); // single-id
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' }, c: { state: 'running' } }, sleepMs: 300 });
+  s.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
+  const j = f.make(), k = s.make();
+  const slow = j.watch('fake', ['a']); // the sweep is held by the control file
+  await new Promise((r) => setTimeout(r, 50));
+  await j.watch('fake', ['b', 'c']); // a fresh bind while the round runs: its own sweep, not the round's end
+  await slow;
+  assert.deepEqual(f.calls().map((c) => c.argv).sort(), [['a'], ['b', 'c']], 'the fresh ids swept together in their own process');
+  await k.watch('fake', ['a', 'b']);
+  assert.deepEqual(s.calls().map((c) => c.argv).sort(), [['a'], ['b']], 'the single-id mode is untouched: one process per id');
+});
+
 test('polls go through the type queue: one dispatch per tick, shared by the workspaces, and a removed row takes its entries along', async () => {
   const f = fixture({ queueTickS: 0.3 });
   const q = createRunnerQueue({ tickS: (_t, m) => m ?? 1, maxActive: () => 9 });

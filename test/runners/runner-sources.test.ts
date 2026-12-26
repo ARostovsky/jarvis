@@ -108,6 +108,28 @@ test('manifest validation', () => {
   assert.equal(v({ timeoutS: 1 }).manifest.timeoutS, 5);
 });
 
+test('batch: {ids} exactly once as a whole args entry, oneshot only, plain-word refusals, batchPollS clamps like pollS', () => {
+  const v = (o: object) => validateManifest({ ...manifest(), ...o }, undefined);
+  const b = v({ batch: true, args: ['{ids}'] }).manifest;
+  assert.deepEqual([b.batch, b.args, b.batchPollS], [true, ['{ids}'], 60], 'args left out defaults to the {ids} entry, batchPollS falls back to pollS');
+  assert.equal(v({ batch: true, args: ['{ids}'], batchPollS: 1 }).manifest.batchPollS, 15, 'batchPollS clamps to the real limits like pollS');
+  assert.equal(v({ batch: true, args: ['{ids}'], pollS: 30, batchPollS: 99999 }).manifest.batchPollS, 3600);
+  assert.equal(v({ batch: true, args: ['{ids}'], pollS: 30 }).manifest.batchPollS, 30, 'no batchPollS: the manifest pollS paces the sweep');
+  assert.equal(v({}).manifest.batch, false);
+  assert.deepEqual(v({ batch: true }).manifest.args, ['{ids}'], 'args left out defaults to the {ids} entry');
+  fail(() => v({ batch: true, args: [] }), /args \(arguments\) holds no \{ids\}/);
+  fail(() => v({ batch: true, args: ['{ids}', '{ids}'] }), /holds \{ids\} 2 times/);
+  fail(() => v({ batch: true, args: ['{ids}', '{id}'] }), /outside the whole \{ids\} entry/);
+  fail(() => v({ batch: true, args: ['--many={ids}'] }), /holds no \{ids\}/); // --many={ids} is not the whole entry
+  fail(() => v({ batch: true, mode: 'daemon', args: ['{ids}'] }), /batch \(batch mode\) is true, but mode is "daemon"/);
+  fail(() => v({ batch: true, args: ['{ids}'], env: { set: { PREFIX: 'run-{id}' } } }), /uses \{id\} in PREFIX/);
+  fail(() => v({ batchPollS: 30 }), /batchPollS \(batch sweep tick\) is set, but batch is false/);
+  fail(() => v({ batch: 'yes' }), /batch .* is "yes"/);
+  fail(() => v({ batch: true, args: ['{ids}'], cancel: { args: ['--cancel', '{id}'] }, command: ['node', '{ids}'] }), /command .* holds \{id\} or \{ids\}/);
+  const c = v({ batch: true, args: ['{ids}'], cancel: { args: ['--cancel', '{id}'] } }).manifest; // cancel still serves one item
+  assert.deepEqual(c.cancel?.args, ['--cancel', '{id}']);
+});
+
 test('slow_fields are clamped to 15..60 minutes, default 30m, cost means costUsd', () => {
   try {
     const s = validateManifest(manifest({ slow_fields: { cost: '1m', step: '3h', label: null, detail: true, link: '20m' } })).manifest.slow;
