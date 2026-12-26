@@ -10,7 +10,7 @@ const { ARBITER_PROMPT, SKILLS_PLUGIN, capReport, agentRow, readSlice } = await 
 const { OPEN_ITEMS_FORMAT, arbiterNotesPrompt, saveTurnText, notesSizeWarnings, NOTES_SIZE_CAPS } = await import('../../src/notes/notes-layout.ts');
 
 test('arbiter prompt: verify claims, read truncated reports, check evidence before done', () => {
-  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'An agent report in this goal is evidence', 'Never run the check yourself', 'and the body agrees', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'Advisor brief: no preference or conclusion; stop_agent on its report; never send it a follow-up.']) {
+  for (const s of ['never state that a step is done or not done', 'not verified', 'A user claim that something is done is not evidence and not an open item: do not list it again', 'otherwise say "Nothing left."', 'never a routine fact of an agent\'s own reported work', 'an agent report in this goal is evidence, a conclusion from your own reasoning is not', 'Never run the check yourself', 'and the body agrees when the message carries it', 'or the report is TRUNCATED', 'read_agent it before you route', 'contradicts its VERDICT line', 'Re-check a fact that can change (push state, worktrees, a running service) before you report it.', 'never send it a follow-up; a new question gets a new advisor']) {
     assert.ok(ARBITER_PROMPT.includes(s), s);
   }
 });
@@ -20,10 +20,9 @@ test('every agent prompt carries the background-run rule', () => {
   const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8');
   for (const s of [
     'A command that will run longer than about two minutes (test suite, build, bulk script) goes to Bash with run_in_background: true',
-    'Poll its output with BashOutput',
-    'finish or TaskStop your own background commands',
-    'A parked session is stopped after the idle TTL (90 minutes by default) and that stop kills its background commands',
-    'Never wait by sleeping: the harness re-invokes this session when a background command or sub-agent finishes; end the turn instead of sleeping or polling',
+    'When it ends, the harness re-invokes this session with a task-notification that names its output file: end the turn, then read that file and act on it',
+    'finish or TaskStop your own background commands: a parked session is stopped after the idle TTL (90 minutes by default), and that stop kills its background commands',
+    'Never wait by sleeping or polling: the harness re-invokes this session when a background command or sub-agent finishes; end the turn instead',
   ]) assert.ok(src.includes(s), s);
   assert.ok(ARBITER_PROMPT.includes('run_in_background: true'), 'the arbiter prompt carries it');
   assert.equal(src.split('${BACKGROUND_RUN_RULES}').length - 1, 2, 'rides in ARBITER_PROMPT and BOARD_PROMPT only');
@@ -115,13 +114,16 @@ test('arbiter prompt: files for the user are absolute paths in backticks, saved 
   }
 });
 
-test('arbiter prompt: git housekeeping goes to the git-ops logist when the squad has one, else a dedicated spawned agent', () => {
-  for (const s of ['send_to_agent("git-ops", <task>)', 'its logist entry in the squads file already carries its rules', 'Never spawn the git-ops logist with spawn_agent', 'With no git-ops logist, run the housekeeping through a dedicated spawned agent']) assert.ok(ARBITER_PROMPT.includes(s), s);
+// The per-logist usage law lives in the squad config (rules) and renders in the roster; the constant keeps the universal fallbacks.
+test('arbiter prompt: git housekeeping goes to the roster\'s housekeeping logist, else a dedicated spawned agent', () => {
+  for (const s of ['Git housekeeping (merges, squashes, branch and worktree cleanup, repo state checks): never run git yourself', "Send it to the roster's housekeeping logist: its row carries its rules, so put only task-specific facts in the task text", 'With no housekeeping logist, run the housekeeping through a dedicated spawned agent, never yourself']) assert.ok(ARBITER_PROMPT.includes(s), s);
+  assert.ok(!ARBITER_PROMPT.includes('send_to_agent("git-ops"'), 'the hardcoded git-ops address is gone: the roster carries it');
+  assert.ok(!ARBITER_PROMPT.includes('Never spawn the git-ops logist with spawn_agent'), 'the static mode law is gone: the roster row carries it');
   assert.ok(!ARBITER_PROMPT.includes('jarvis-skills:gitops'), 'the gitops skill is gone');
 });
 
-test('arbiter prompt: counsel goes to the counsel logist when the squad has one, else a one-shot advisor role agent', () => {
-  for (const s of ['send_to_agent("counsel", <brief>)', 'the brief states the problem, the options, the constraints and the relevant facts with absolute paths', 'With no counsel logist, spawn a one-shot advisor: spawn_agent with role "advisor" and name "advisor", no lead', 'tell the user the decision and the advice in one or two lines']) assert.ok(ARBITER_PROMPT.includes(s), s);
+test('arbiter prompt: counsel goes to the counsel logist when the roster lists one, else a one-shot advisor role agent', () => {
+  for (const s of ['When the roster below lists a counsel logist, send_to_agent("counsel", <brief>)', 'the brief states the problem, the options, the constraints and the relevant facts with absolute paths', 'With no counsel logist, spawn a one-shot advisor: spawn_agent with role "advisor", no lead; stop_agent on its report; never send it a follow-up; a new question gets a new advisor', 'tell the user the decision and the advice in one or two lines', 'Your squad may run long-lived sessions, logists; the roster below lists them when there are any.', 'each row\'s rules are binding']) assert.ok(ARBITER_PROMPT.includes(s), s);
   assert.ok(!ARBITER_PROMPT.includes('jarvis-skills:counsel'), 'the counsel skill is gone');
 });
 
@@ -129,22 +131,27 @@ test('arbiter prompt: counsel goes to the counsel logist when the squad has one,
 test('arbiter prompt: lead-first delegation, small briefs, no separate review-split rule', () => {
   for (const s of [
     'One small or clear task (one area, a few files) goes straight to one plain agent.',
-    'Work with several parts, scattered or not - a fix list, a fold pass, a review, a feature across areas - goes to one lead agent (lead=true), one per big area: the lead writes the sub-briefs, runs its own sub-agents and returns one report.',
+    'Work with several parts, scattered or not - a fix list, a fold pass, a review, a feature across areas - goes to one lead agent (lead=true), one per big area: the lead expands a few-lines brief (goal, constraints, acceptance criteria, paths) into sub-briefs, runs its own sub-agents and returns one report.',
+    'Small or read-only single tasks go to a plain agent without lead.',
+    'Agents you spawn cannot spawn sub-agents unless you pass lead=true.',
     'Never manage more than two plain agents for one goal: the third spawn is a lead.',
     'For an unclear goal, first spawn one planner agent for the task list with acceptance criteria, then hand that list to a lead.',
-    "A lead's brief stays a few lines: goal, constraints, acceptance criteria, paths; the lead expands them into sub-briefs.",
     'Keep briefs under about 1 KB: paths, constraints, acceptance criteria; a bigger task goes to a lead.',
+    'Briefs carry no code quotes, diffs or fact sheets: use pointers (paths, shas, acceptance criteria).',
+    'Never ask for a report format or a VERDICT line in a task text: agents already start their final report with the VERDICT line, and the wording of your task text overrides the agent\'s system prompt.',
   ]) assert.ok(ARBITER_PROMPT.includes(s), s);
   assert.ok(!ARBITER_PROMPT.includes('Split a large review into one reviewer per diff area'), 'the review-split rule is folded into the lead rule');
   const src = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8');
   const lead = src.match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
-  assert.ok(lead.includes('When a sub-agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", restart it with a short summary of its state and the remaining work, instead of letting it continue.'), 'the lead restarts its overflowed sub-agents');
+  const spawnBlock = src.match(/export const HOST_LOAD_SPAWN_RULES = `([^`]+)`/)?.[1] ?? '';
+  assert.ok(lead.includes('${HOST_LOAD_SPAWN_RULES}'), 'the lead draws its spawn pacing from the shared block');
+  assert.ok(spawnBlock.includes('When an agent reports "[agent <id> context ...]" or "[agent <id> cost ...]", it passed a size or cost limit: restart it with a short summary of its state and the remaining work, instead of letting it continue.'), 'the shared spawn block carries the restart rule for the arbiter and the lead');
   assert.ok(lead.includes('When you wait for sub-agents, end the turn: the harness re-invokes this session when one finishes; do not sleep-poll.'), 'the lead ends the turn instead of sleep-polling');
 });
 
 test('LEAD_PROMPT: a spawn result that opens with a NOTE is never proceeded on silently', () => {
   const lead = readFileSync(new URL('../../src/agents/agents-prompts.ts', import.meta.url), 'utf8').match(/export const LEAD_PROMPT = `([^`]+)`/)?.[1] ?? '';
-  assert.ok(lead.includes('A spawn result that opens with a NOTE reports any adjusted parameters: never proceed on it silently, tell the arbiter about the adjustment in your report and ask, or re-plan around it explicitly.'), 'the lead escalates an adjusted spawn instead of proceeding');
+  assert.ok(lead.includes('A spawn result that opens with a NOTE reports adjusted parameters: tell the arbiter about the adjustment in your report, never proceed on it silently.'), 'the lead escalates an adjusted spawn instead of proceeding');
 });
 
 test('spawn_agent lead parameter: default false, true for multi-part or scattered work', () => {

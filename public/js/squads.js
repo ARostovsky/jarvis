@@ -421,7 +421,7 @@ const seBody = () => {
       ...(l.label?.trim() ? { label: l.label } : {}), ...(l.connection ? { connection: l.connection } : {}),
       ...(l.effort ? { effort: l.effort } : {}), ...(l.scope ? { scope: l.scope } : {}),
       mode: l.mode ?? 'default', ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
-      ...(l.disabled ? { disabled: true } : {}),
+      ...(l.rules?.trim() ? { rules: l.rules } : {}), ...(l.disabled ? { disabled: true } : {}),
     })),
     // The catalog is store-level and shared; it rides in the same body, and the create/update route
     // persists it onto the store (a body without the key leaves the catalog alone).
@@ -743,6 +743,7 @@ function drawLogists(panel) {
             ...(t.connection ? { connection: t.connection } : {}), model: t.model ?? modelOptions(t.connection ?? '')[0]?.value ?? '',
             effort: t.effort ?? 'medium', scope: t.scope ?? 'workspace', mode: t.mode ?? 'default',
             ...(arr(t.tools).length ? { tools: arr(t.tools) } : {}), prompt: t.prompt,
+            ...(t.rules?.trim() ? { rules: t.rules } : {}),
           };
           seDraft.logists.push(l);
           seLogistOpen = l.id;

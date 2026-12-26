@@ -1,10 +1,13 @@
 // The arbiter prompt carries a roster of the active squad's logists, so a context reset does not erase
-// which long-lived sessions exist. One line per logist, the squad's prompt bodies stay out.
+// which long-lived sessions exist. One line per logist with its arbiter-facing rules; the squad's prompt
+// bodies stay out.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+import type { Squad } from '../../src/agents/squads.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-logist-roster-'));
 process.env.XDG_DATA_HOME = join(tmp, 'data'); // read when agents.ts loads
@@ -19,7 +22,7 @@ writeFileSync(squadsFile(), JSON.stringify({
   defaultSquadId: 's-glm',
   squads: [
     { id: 's-glm', name: 'GLM', roles: [role], logists: [
-      { id: 'counsel', description: 'Independent second opinion.', model: 'opus', mode: 'fresh' },
+      { id: 'counsel', description: 'Independent second opinion.', model: 'opus', mode: 'fresh', rules: 'one independent question per message: problem, options, constraints, facts; expect a fresh one-turn answer, no follow-ups.' },
       { id: 'browser', description: 'Holds the shared browser.', model: 'sonnet', tools: ['playwright'] },
       { id: 'muted', description: 'Turned off in the squad.', model: 'sonnet', disabled: true },
     ] },
@@ -33,9 +36,10 @@ const squad = (id: string) => parseStore().store.squads.find((q) => q.id === id)
 test('arbiter prompt: the active squad\'s logists appear as one line each, addressed by plain id', () => {
   const p = createWorkspace({ id: 'w-r1', name: 'r' }).arbiterPrompt();
   assert.ok(p.includes('# Logists of your squad'), 'the roster block is there');
-  assert.ok(p.includes('address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent'), p.slice(-600));
-  assert.ok(p.includes('- counsel - Independent second opinion. (mode fresh)'), p.slice(-600));
+  assert.ok(p.includes('address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent. Each row\'s rules are binding:'), p.slice(-600));
+  assert.ok(p.includes('- counsel - Independent second opinion. (mode fresh) Rules: one independent question per message: problem, options, constraints, facts; expect a fresh one-turn answer, no follow-ups.'), p.slice(-600));
   assert.ok(p.includes('- browser - Holds the shared browser. (mode default, tools: playwright)'), p.slice(-600));
+  assert.ok(!p.includes('- browser - Holds the shared browser. (mode default, tools: playwright) Rules:'), 'a row without rules renders exactly as before');
   assert.ok(!p.includes('ghost'), 'the other squad\'s logist stays out');
   assert.equal(p.split('- counsel - ').length - 1, 1, 'the counsel line appears once');
 });
@@ -61,4 +65,20 @@ test('a disabled logist stays out of the roster unless the workspace overrides i
   assert.ok(p.includes('- counsel -'), 'the enabled ones stay');
   assert.ok(logistsRoster(squad('s-glm'), { muted: 'on' }).includes('- muted - Turned off'), 'an on override restores the line');
   assert.ok(!logistsRoster(squad('s-glm'), { counsel: 'off' }).includes('- counsel'), 'an off override drops an enabled one');
+});
+
+// The redesign's reference rendering (the glm squad of the after-text): every row carries its own rules, the header binds them.
+test('a roster of rules-carrying logists renders the glm reference block', () => {
+  const glm: Squad = {
+    id: 'glm', name: 'glm', roles: [role], logists: [
+      { id: 'git-ops', description: 'Git housekeeping: merges, rebases, branch and worktree cleanups.', model: 'sonnet', mode: 'alwaysOn', rules: 'send it all housekeeping; never restart it yourself; it never idles out.' },
+      { id: 'browser', description: 'Holds the shared playwright browser for every workspace.', model: 'sonnet', tools: ['playwright'], rules: 'send it browser and screenshot-driving work; it owns the shared browser session.' },
+      { id: 'web-lookup', description: 'Quick web lookups: single facts, companies, people, prices. Haiku-class, short answers with source link.', model: 'haiku', rules: 'send it single-fact questions; expect a short answer with a source link.' },
+    ],
+  };
+  assert.equal(logistsRoster(glm), `\n\n# Logists of your squad
+Long-lived sessions; address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent. Each row's rules are binding:
+- git-ops - Git housekeeping: merges, rebases, branch and worktree cleanups. (mode alwaysOn) Rules: send it all housekeeping; never restart it yourself; it never idles out.
+- browser - Holds the shared playwright browser for every workspace. (mode default, tools: playwright) Rules: send it browser and screenshot-driving work; it owns the shared browser session.
+- web-lookup - Quick web lookups: single facts, companies, people, prices. Haiku-class, short answers with source link. (mode default) Rules: send it single-fact questions; expect a short answer with a source link.`);
 });

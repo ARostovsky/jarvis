@@ -30,7 +30,7 @@ test('the served arbiter prompt carries the lead-first rule and no longer the re
     await expect.poll(() => saidPrompt(data, ws), { timeout: 15_000 }).toBeTruthy();
     const prompt = JSON.parse(saidPrompt(data, ws)!.slice('systemPrompt='.length)).append as string;
     // The lead-first rule: multi-part work goes to a lead, briefs stay small.
-    expect(prompt).toContain('goes to one lead agent (lead=true), one per big area: the lead writes the sub-briefs, runs its own sub-agents and returns one report');
+    expect(prompt).toContain('goes to one lead agent (lead=true), one per big area: the lead expands a few-lines brief (goal, constraints, acceptance criteria, paths) into sub-briefs, runs its own sub-agents and returns one report');
     expect(prompt).toContain('Never manage more than two plain agents for one goal: the third spawn is a lead.');
     expect(prompt).toContain('Keep briefs under about 1 KB: paths, constraints, acceptance criteria; a bigger task goes to a lead.');
     // The old review-split sentence is gone; the lead rule's "a review" example covers it.

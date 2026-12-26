@@ -16,7 +16,9 @@ export type Role = { id: string; label?: string; description: string; connection
 // How the session lives (task 6): default reuses the live session until the idle TTL stops it, fresh starts a
 // new session on every message (the counsel template), alwaysOn never stops for idling.
 export type LogistMode = 'default' | 'fresh' | 'alwaysOn';
-export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string; disabled?: boolean };
+// rules is the arbiter-facing law of the entry (what to send it, lifecycle limits): rendered into the arbiter's
+// roster only, it never reaches the logist's own session (prompt is that session's system prompt).
+export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string; rules?: string; disabled?: boolean };
 // A workspace may override the disabled flag of one squad member (a role or logist) for itself alone:
 // 'on' forces the member enabled, 'off' forces it disabled, no entry follows the squad's flag.
 export type MemberOverride = 'on' | 'off';
@@ -30,7 +32,9 @@ export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 export type SquadReset = { saveTimeoutMs?: number };
 export type Squad = { id: string; name: string; costCeilingUsd?: number; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
 export type McpServer = { command: string; args?: string[] };
-export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; agentIdleTtlMinutes?: number; mcpServers?: Record<string, McpServer>; squads: Squad[] };
+// contextPrompts is store-level (shared by every squad): one context text per connection id, appended server-side
+// to the system prompt of every role or logist session on that connection (never the arbiter's).
+export type SquadsStore = { version: 1; defaultSquadId?: string; plugins?: string[]; logistIdleTtlMinutes?: number; maxLiveLogists?: number; agentIdleTtlMinutes?: number; mcpServers?: Record<string, McpServer>; contextPrompts?: Record<string, string>; squads: Squad[] };
 // The catalog is store-level (shared by every squad), but it travels in the squad create/update body:
 // the Tools tab of the edit dialog is the only writer, and the save button sends one body.
 export type SquadInput = Partial<Omit<Squad, 'id'>> & { mcpServers?: Record<string, McpServer> };
@@ -57,7 +61,7 @@ const logistOf = (g: any): Logist => ({
   ...(str(g.label) ? { label: str(g.label) } : {}), ...(str(g.connection) ? { connection: str(g.connection) } : {}),
   ...(one(g.effort, EFFORTS) ? { effort: one(g.effort, EFFORTS) } : {}), ...(one(g.scope, ['workspace', 'server'] as const) ? { scope: one(g.scope, ['workspace', 'server'] as const) } : {}),
   ...(one(g.mode, LOGIST_MODES) ? { mode: one(g.mode, LOGIST_MODES) } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
-  ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}), ...(g.disabled === true ? { disabled: true } : {}),
+  ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}), ...(str(g.rules) ? { rules: str(g.rules) } : {}), ...(g.disabled === true ? { disabled: true } : {}),
 });
 const arbiterOf = (a: any): SquadArbiter | undefined =>
   isObj(a) ? { model: str(a.model), ...(str(a.connection) ? { connection: str(a.connection) } : {}), ...(one(a.effort, EFFORTS) ? { effort: one(a.effort, EFFORTS) } : {}) } : undefined;
@@ -67,6 +71,11 @@ const resetOf = (v: unknown): SquadReset | undefined => (isObj(v) && num(v.saveT
 const mcpOf = (v: unknown): Record<string, McpServer> => {
   const out: Record<string, McpServer> = {};
   if (isObj(v)) for (const [k, e] of Object.entries(v)) if (isObj(e) && str(e.command)) out[k] = { command: str(e.command), ...(Array.isArray(e.args) ? { args: e.args.filter((x: unknown): x is string => typeof x === 'string') } : {}) };
+  return out;
+};
+const promptsOf = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (isObj(v)) for (const [k, e] of Object.entries(v)) if (typeof e === 'string' && e.trim()) out[k] = e.trim();
   return out;
 };
 const squadOf = (q: any): Squad => {
@@ -86,6 +95,7 @@ export function parseStore(): { ok: boolean; store: SquadsStore } {
   try {
     const j = migrateSquads(JSON.parse(readFileSync(squadsFile(), 'utf8')));
     const mcp = mcpOf(j.mcpServers);
+    const prompts = promptsOf(j.contextPrompts);
     return {
       ok: true,
       store: {
@@ -96,6 +106,7 @@ export function parseStore(): { ok: boolean; store: SquadsStore } {
         ...(Number.isInteger(j.maxLiveLogists) ? { maxLiveLogists: j.maxLiveLogists } : {}),
         ...(num(j.agentIdleTtlMinutes) !== undefined ? { agentIdleTtlMinutes: num(j.agentIdleTtlMinutes) } : {}),
         ...(Object.keys(mcp).length ? { mcpServers: mcp } : {}),
+        ...(Object.keys(prompts).length ? { contextPrompts: prompts } : {}),
         squads: (Array.isArray(j.squads) ? j.squads : []).filter((q: any) => q && typeof q.id === 'string').map(squadOf),
       },
     };
@@ -105,6 +116,10 @@ export function parseStore(): { ok: boolean; store: SquadsStore } {
 export function readStore(): SquadsStore {
   return parseStore().store;
 }
+
+// The context text of one connection (contextPrompts): the server appends it to the system prompt of every role
+// or logist session running on that connection, never the arbiter's. No connection or none for it: ''.
+export const contextPromptFor = (s: SquadsStore, connectionId?: string): string => (connectionId && s.contextPrompts?.[connectionId]) || '';
 
 // Temp file + rename, so a reader never sees half a file. Plain data: no secret mode, unlike connections.json.
 function writeStore(s: SquadsStore) {
