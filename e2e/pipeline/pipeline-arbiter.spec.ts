@@ -7,7 +7,7 @@ import { test, expect, createWs, events, open, post as uiPost, tmp, uniq, archiv
 import { caller, agentOf, line, specFile, block } from './panel-support.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
-// arbiter: false: a clean verified report of step a moves the item to step b without a turn of the arbiter; a failed gate or a truncated report goes to the arbiter. Own server: the gate comes from JARVIS_VERIFY_GATE, per project repo.
+// arbiter: false: a clean verified report of step a moves the item to step b without a turn of the arbiter; a failed gate or a non-verified report goes to the arbiter. Own server: the gate comes from JARVIS_VERIFY_GATE, per project repo.
 const PORT = MAIN_PORT + 1700, URL = `http://127.0.0.1:${PORT}`;
 const data = tmp('pipe-aa'), flag = join(tmp('pipe-aa-flag'), 'fail');
 const repo = (name: string) => {
@@ -27,7 +27,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { if (server.exitCode !== null) return; const exit = once(server, 'exit'); server.kill(); await exit; });
 
 const post = (path: string, body: object) => fetch(`${URL}${path}`, { method: 'POST', headers: { origin: URL, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-async function run(project: string, name: string, pad: string) {
+async function run(project: string, name: string, pad: string, verdict = 'verified') {
   const pid = uniq(name).slice(0, 12), ws = (await (await post('/api/workspaces', { name: pid, project })).json()).id as string;
   const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
   const spec = join(tmp('pipe-aa-spec'), 'aa.yaml');
@@ -43,7 +43,7 @@ steps:
     agent: {name: ${pid}a, role: coder}
     prompt: |
       bash printf x > ${pid}.txt && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -qm work
-      say VERDICT: verified
+      say VERDICT: ${verdict}
       say ${pad}
     on: {verified: b}
   b:
@@ -72,6 +72,7 @@ test('a failed server gate sends the report to the arbiter and moves nothing', a
   try {
     const t = await run(repos.gate, 'aagate', 'done');
     await expect.poll(() => t.toArbiter().length).toBe(1);
+    expect(t.toArbiter()[0].text).toContain(`[agent ${t.a} finished, VERDICT: verified, report 22 chars]`); // a gate downgrade is not green: the header plus the preview arrive
     expect(t.toArbiter()[0].text).toContain('[server gate FAILED');
     expect(t.toArbiter()[0].text).toContain(`[pipeline ${t.pid}] "i1" step a`);
     expect(t.log().some((e) => e.type === 'pipeline_advanced')).toBe(false);
@@ -79,10 +80,13 @@ test('a failed server gate sends the report to the arbiter and moves nothing', a
   } finally { rmSync(flag, { force: true }); }
 });
 
-test('a truncated report goes to the arbiter and moves nothing', async () => {
-  const t = await run(repos.long, 'aalong', 'x'.repeat(1500));
+test('a non-verified report goes to the arbiter with a 500-char preview and moves nothing', async () => {
+  const t = await run(repos.long, 'aalong', 'x'.repeat(1500), 'partial');
   await expect.poll(() => t.toArbiter().length).toBe(1);
-  expect(t.toArbiter()[0].text).toContain('[TRUNCATED at');
+  const text = `VERDICT: partial\n${'x'.repeat(1500)}`;
+  expect(t.toArbiter()[0].text.startsWith(`[agent ${t.a} finished, VERDICT: partial, report ${text.length} chars]\n${text.slice(0, 500)}`)).toBe(true);
+  expect(t.toArbiter()[0].text).not.toContain('x'.repeat(484)); // the preview cuts at 500 chars, with no marker
+  expect(t.toArbiter()[0].text).toContain(`[pipeline ${t.pid}] "i1" step a`);
   expect(t.log().some((e) => e.type === 'pipeline_advanced')).toBe(false);
   expect(t.named(`${t.pid}b`)).toBeUndefined();
 });

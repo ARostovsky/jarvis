@@ -232,8 +232,8 @@ test('bursts merge, agent-finished notices are dropped, long text is split and s
   await until(() => s.j.connects() === 1 && !!topicOf(s.t, 'One'));
   s.j.text('w1', 'first');
   s.j.text('w1', 'second');
-  s.j.emit('w1', { type: 'routed', from: 'a1', to: 'arbiter', text: '[agent a1 finished, status idle]\nlong report body' });
-  s.j.text('w1', '[agent a1 finished, status idle]');
+  s.j.emit('w1', { type: 'routed', from: 'a1', to: 'arbiter', text: '[agent a1 finished, status idle, report 16 chars]\nlong report body' });
+  s.j.text('w1', '[agent a1 finished, VERDICT: verified, report 22 chars]');
   s.j.emit('w1', { type: 'routed', from: 'a1', to: 'arbiter', text: '[agent a1 cost $5.00, over $4]\nnot forwarded' });
   await until(() => s.t.msgs(101).length === 1);
   assert.equal(s.t.msgs(101)[0], 'first\n\nsecond');

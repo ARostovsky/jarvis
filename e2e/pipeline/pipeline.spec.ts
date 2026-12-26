@@ -144,7 +144,7 @@ test('a step agent the user stops reports to the arbiter with the failed hint, a
   const id = named(events(ws), 'wa')[0].agent.id as string;
   await expect.poll(() => events(ws).filter((e) => e.type === 'status' && e.agentId === id).at(-1)?.status).toBe('running');
   await say(page, ws, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id })}`);
-  const report = () => toArbiter(ws)().find((t) => t.startsWith(`[agent ${id} finished, status stopped]`));
+  const report = () => toArbiter(ws)().find((t) => t.startsWith(`[agent ${id} finished, status stopped,`));
   await expect.poll(report).toBeTruthy();
   expect(report()).toContain('[pipeline stopit] "i1" step a attempt 1/2');
   expect(report()).toContain('use verdict failed');
@@ -333,7 +333,7 @@ test.describe('restart', () => {
     const ws = (await (await post('/api/workspaces', { name: uniq('pipethrow') })).json()).id;
     const log = (): any[] => readFileSync(join(data, 'jarvis', 'workspaces', ws, 'events.jsonl'), 'utf8').split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
     await post('/api/say', { ws, text: `tool mcp__jarvis__pipeline_start ${JSON.stringify({ spec: oneItem('throws', 'apithrow server_error') })}` });
-    const report = () => log().filter((e) => e.type === 'routed' && e.to === 'arbiter').map((e) => e.text as string).find((t) => /^\[agent \S+ finished, status error\]/.test(t));
+    const report = () => log().filter((e) => e.type === 'routed' && e.to === 'arbiter').map((e) => e.text as string).find((t) => /^\[agent \S+ finished, status error, report \d+ chars\]/.test(t));
     await expect.poll(report).toBeTruthy();
     expect(report()).toContain('[pipeline throws] "i1" step a attempt 1/2');
     expect(report()).toContain('use verdict failed');

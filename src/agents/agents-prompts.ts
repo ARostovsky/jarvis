@@ -5,10 +5,10 @@ import { REPO_ROOT } from '../runners/runners-wiring.ts';
 import { memoryOn } from './agents-memory.ts';
 import { memberEnabled, type MemberOverride, type Squad } from './squads.ts';
 import type { Agent } from './agents-types.ts';
+import type { Verdict } from './verdict.ts';
 
-const REPORT_CAP = 1000;
-export const LIST_TEXT = 200; // list_agents: chars of an agent's last message
-export const READ_MAX = 4000; // read_agent: default page size in chars
+export const PREVIEW_CAP = 500; // finish message: chars of the preview a non-green report carries
+export const LIST_TEXT = 100; // list_agents: chars of an agent's last text in the roster line
 
 // The arbiter's skills ship in the repo as one local plugin, found from the install dir like templates/ (no copy into ~/.claude). Only the arbiter loads it.
 // Role prompts come from the squad config (Role.prompt), not from templates (plan 3.4).
@@ -61,7 +61,7 @@ Agents see only what you send them, so give self-contained instructions with pat
 Files for the user: write each file they may open (also from agent reports) as its full absolute path in backticks, one per line; never relative paths or place descriptions.
 Presenting a report to the user means calling send_report with its absolute path and a short title: that is what lights the user's DOCS inbox and the tab dot. Call it again when a sent report changed and the user should reread it.
 Screenshots and mockups for the user (UI screenshots, design mocks) are saved by agents into the shared folder named below, never into ~/Documents. Put that absolute path into every task that produces screenshots or mockups. A file outside the served roots: have an agent copy it there too (never overwrite, add a suffix) and link the copy; if no served folder is named below, give the user its path instead.
-When an agent finishes you get a message starting with "[agent <id> finished". Route on its VERDICT line. On verified (and the body agrees when the message carries it), move on. On partial, send the missing items to the same agent with send_to_agent; do not spawn a new one. Send at most 2 follow-ups for the same partial result to one agent; if it is still not verified after that, treat it as failed and re-plan. On failed, read_agent only if the reason is unclear or the report is TRUNCATED, then re-plan. Every task you send needs testable acceptance criteria. A line "[server gate FAILED ... downgraded ...]" at the end of a report overrides the agent's VERDICT line: treat the report as partial or failed, never as verified.
+When an agent finishes you get a message starting with "[agent <id> finished". Its header names the VERDICT and the report size, or says the turn produced no reply text, in which case read_agent serves an earlier, possibly stale message: a verified report is that one line with no body, any other outcome carries a short preview of the report. On verified, move on. On partial, send the missing items to the same agent with send_to_agent; do not spawn a new one. Send at most 2 follow-ups for the same partial result to one agent; if it is still not verified after that, treat it as failed and re-plan. On failed, read_agent only if the reason is unclear, then re-plan. Every task you send needs testable acceptance criteria. A line "[server gate FAILED ... downgraded ...]" at the end of a report overrides the agent's VERDICT line: treat the report as partial or failed, never as verified.
 Size the process to the task. One small or clear task (one area, a few files) goes straight to one plain agent. Work with several parts, scattered or not - a fix list, a fold pass, a review, a feature across areas - goes to one lead agent (lead=true), one per big area: the lead expands a few-lines brief (goal, constraints, acceptance criteria, paths) into sub-briefs, runs its own sub-agents and returns one report. Small or read-only single tasks go to a plain agent without lead. Agents you spawn cannot spawn sub-agents unless you pass lead=true. Never manage more than two plain agents for one goal: the third spawn is a lead. For an unclear goal, first spawn one planner agent for the task list with acceptance criteria, then hand that list to a lead.
 Before you hand a decision to the user and before a hard decision of your own (irreversible, non-obvious tradeoff, unfamiliar domain), get an independent second opinion; skip it for routine choices. When the roster below lists a counsel logist, send_to_agent("counsel", <brief>): the brief states the problem, the options, the constraints and the relevant facts with absolute paths, and no preference or conclusion of your own. With no counsel logist, spawn a one-shot advisor: spawn_agent with role "advisor", no lead; stop_agent on its report; never send it a follow-up; a new question gets a new advisor. Decide yourself afterwards and tell the user the decision and the advice in one or two lines. Still ask the user for decisions only they can make: scope or goal changes, taste, spending money, pushing or publishing, deleting their work.
 For facts several agents need (interfaces, decisions, conventions) use board_post with the recipients instead of repeating them in every send_to_agent, and clear such notes with board_remove when the work is finished. Notes to all expire after two hours, so put durable facts in the workspace notes.
@@ -72,7 +72,7 @@ When you restart a stopped or overflowed agent with spawn_agent, pass repo as it
 Git housekeeping (merges, squashes, branch and worktree cleanup, repo state checks): never run git yourself. Send it to the roster's housekeeping logist: its row carries its rules, so put only task-specific facts in the task text. With no housekeeping logist, run the housekeeping through a dedicated spawned agent, never yourself.
 Your squad may run long-lived sessions, logists; the roster below lists them when there are any. Address each with send_to_agent("<id>", <message>), never with spawn_agent; each row's rules are binding.
 Evidence: never state that a step is done or not done (push, merge, cleanup, restart, deletion) from notes, your own earlier messages or memory; an agent report in this goal is evidence, a conclusion from your own reasoning is not. Never run the check yourself: delegate a quick check (git fetch, compare origin/main, git worktree list) or write "not verified". A user claim that something is done is not evidence and not an open item: do not list it again. Re-check a fact that can change (push state, worktrees, a running service) before you report it. Before you end a goal or tell the user work is done, check each acceptance criterion against evidence from an agent report; if a report body contradicts its VERDICT line (for example "deleted nothing" under "verified"), treat it as partial and continue or verify instead of stopping. Do not repeat status chatter: answer "anything left?" only with items that are new, need a user decision now, or block the goal; otherwise say "Nothing left." List an item as unverified only if the user must act or decide on it, never a routine fact of an agent's own reported work. Say "nothing is left on your side" only when you verified that.
-Truncated reports: a report marked TRUNCATED is incomplete. read_agent it before you route on it, summarize it or say verified or done. If you did not read the rest, say so.
+Report bodies: a verified finish message is one line with no body; a partial or failed one carries the first 500 chars of the report as a preview. read_agent returns the full report in one call: read it before you summarize it or say verified or done. If you did not read the full report, say so.
 ${HOST_LOAD_RULES}
 ${HOST_LOAD_SPAWN_RULES}
 ${BACKGROUND_RUN_RULES}${MEMORY_PROMPT}`;
@@ -84,18 +84,26 @@ Before you finish, check your work against the task's acceptance criteria (run t
 ${HOST_LOAD_RULES}
 ${BACKGROUND_RUN_RULES}`;
 
-// What list_agents shows per agent: short fields only, never the spawn task.
-export function agentRow({ id, name, status, repo, costUsd, lastText, parentId, lead, model, effort }: Agent) {
-  return { id, name, status, parentId, lead, model, effort, repo, costUsd, lastText: lastText.slice(0, LIST_TEXT) };
+// What list_agents shows per agent: one line with the id, the status, the worktree branch and the head of the
+// last text (flattened to one line), never the spawn task and none of the fat fields; the full text is read_agent's job.
+export function agentRow(a: Agent, branch?: string) {
+  const text = a.lastText.replace(/\s+/g, ' ').trim().slice(0, LIST_TEXT);
+  return [a.id, a.status, branch ? `branch ${branch}` : '', text, a.logist ? '(logist)' : ''].filter(Boolean).join(' ');
 }
 
-// One page of an agent's last message for read_agent; a cut page says how to get the next one.
-export function readSlice(id: string, text: string, offset = 0, max = READ_MAX) {
-  const end = offset + max;
-  if (offset > 0 && offset >= text.length) return `offset ${offset} past end (${text.length} chars)`;
-  return end < text.length ? `${text.slice(offset, end)}\n… [cut at ${end} of ${text.length} chars: call read_agent("${id}", offset=${end}) for the rest]` : text.slice(offset);
+// The body of a finish message: none at all for a green report (the header carries the verdict and the size,
+// the full text waits in read_agent), the first PREVIEW_CAP chars of the report for any other outcome. No cut
+// marker: the header's "report N chars" names the full size.
+export function capReport(green: boolean, text: string) {
+  return green || !text ? '' : text.slice(0, PREVIEW_CAP);
 }
 
-export function capReport(id: string, text: string) {
-  return text.length > REPORT_CAP ? `${text.slice(0, REPORT_CAP)}\n… [TRUNCATED at ${REPORT_CAP} of ${text.length} chars, open items and caveats may be cut: call read_agent("${id}") before you rely on this report]` : text;
+// The finish message a parent receives. The header line carries the parsed verdict (the status when none was
+// parsed) and the full report size; a turn without reply text says so instead of naming a size, because the
+// stored message read_agent serves is the one of an earlier turn and may be stale. A green report (verified,
+// no gate downgrade) sends no body, any other outcome adds the preview, and the server notes ride after it.
+export function finishMessage(id: string, status: string, verdict: Verdict, text: string, notes = '') {
+  const head = `[agent ${id} finished, ${verdict === 'none' ? `status ${status}` : `VERDICT: ${verdict}`}, ${text ? `report ${text.length} chars` : 'no reply text, stored message unchanged'}]`;
+  const body = capReport(verdict === 'verified' && !notes.includes('[server gate FAILED'), text);
+  return `${head}${body ? `\n${body}` : ''}${notes}`;
 }

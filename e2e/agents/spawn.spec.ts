@@ -27,7 +27,7 @@ test('spawn_agent starts an agent in a worktree of the project and its report re
   expect(readFileSync(join(agent.cwd, 'out.txt'), 'utf8')).toBe('from helper');
 
   // The report is delivered to Jarvis, which runs a turn on it.
-  const report = `[agent ${agent.id} finished, status idle]\nhelper done`;
+  const report = `[agent ${agent.id} finished, status idle, report 11 chars]\nhelper done`;
   await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === agent.id && e.to === 'arbiter' && e.text === report)).toBe(true);
   await expect.poll(() => events(id).filter((e) => e.type === 'result' && e.agentId === 'arbiter').length).toBe(2);
   await expect(page.locator('#log .report')).toHaveText(`⇐ ${agent.id}: ${report}`); // in the DOM, hidden by the default VIEW
@@ -47,7 +47,7 @@ test('a report to a parent without a workdir goes to the nearest ancestor that h
   const lead = spawned('lead'), child = spawned('child');
   await expect.poll(() => events(id).some((e) => e.type === 'result' && e.agentId === lead.id)).toBe(true); // its report waits for the child
   rmSync(lead.cwd, { recursive: true }); // as after a restore whose branch was gone
-  const report = `[agent ${child.id} finished, status idle]\nchild done`;
+  const report = `[agent ${child.id} finished, status idle, report 10 chars]\nchild done`;
   await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === child.id && e.to === 'arbiter' && e.text === report), { timeout: 10_000 }).toBe(true);
   expect(events(id).some((e) => e.type === 'routed' && e.from === child.id && e.to === lead.id)).toBe(false);
 });
@@ -106,8 +106,8 @@ test('an agent has no spawn tool and no sub-agent text unless the arbiter passes
   };
   await expect.poll(() => /systemPrompt=/.test(texts('plain')) && /systemPrompt=/.test(texts('boss')) && /settings=/.test(texts('plain')) && /settings=/.test(texts('boss'))).toBe(true);
   expect(texts('plain')).not.toContain('spawn_agent');
-  expect(texts('plain')).not.toContain('sub-agent');
-  expect(texts('plain')).toContain('disallowedTools=["SendMessage","ListAgents"]'); // the harness peer tools stay out for every agent
+  expect(texts('plain')).not.toContain('sub-agents'); // the delegation wording; "a background command or sub-agent finishes" in BACKGROUND_RUN_RULES is not delegation text
+  expect(texts('plain')).toContain('disallowedTools=["Agent","Task","SendMessage","ListAgents"]'); // the built-in subagents and the harness peer tools stay out for every agent
   expect(texts('plain')).toContain('"crossSessionInbound":"refuse"'); // the session settings refuse inbound harness cross-session messages
   expect(texts('plain')).toContain(`title="jarvis ${id}/`); // the registry title names the workspace and the agent
   expect(texts('plain')).toContain(' plain"');
@@ -132,9 +132,12 @@ test('a lead stays running and does not report while its sub-agent works; it rep
   // Its turn ended, but the child still works: no report, status running.
   expect(events(id).some((e) => e.type === 'routed' && e.from === boss.id && e.to === 'arbiter')).toBe(false);
   expect(events(id).some((e) => e.type === 'status' && e.agentId === boss.id && e.status === 'idle')).toBe(false);
-  expect(await listed(page, id, boss.id)).toBe('running');
+  const row = await listed(page, id, boss.id);
+  expect(row).toContain(' running ');
+  expect(row).toContain(`branch jarvis/${boss.id} `);
+  expect(row).toContain('lead waiting');
   await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === kid.id && e.to === boss.id), { timeout: 10_000 }).toBe(true);
-  await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === boss.id && e.to === 'arbiter' && e.text.startsWith(`[agent ${boss.id} finished, status idle]`)), { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === boss.id && e.to === 'arbiter' && e.text.startsWith(`[agent ${boss.id} finished, status idle, no reply text, stored message unchanged]`)), { timeout: 10_000 }).toBe(true);
   expect(leadResults()).toBe(2);
   expect(events(id).filter((e) => e.type === 'routed' && e.from === boss.id && e.to === 'arbiter')).toHaveLength(1);
 });
@@ -172,6 +175,33 @@ test('a held lead is released when its sub-agent fails', async ({ page }) => {
   expect(t.leadResults()).toBe(2);
 });
 
+test('a released lead with live background work reports nothing; its wake turn delivers the finish message', async ({ page }) => {
+  const repo = tmp('repo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf-8', stdio: 'pipe' }).trim();
+  g('init', '-q');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const id = await createWs(page, uniq('bglead'), { project: repo });
+  // The lead starts a tracked background task, spawns its only sub-agent and parks held; bgwake completes the
+  // task (and runs its wake turn, say VERDICT: verified) 5 s later, well after the release below.
+  const leadTask = `bg npm test\nbgwake 5000 say VERDICT: verified\ntool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'kid', task: 'sleep 30000' })}\nsay lead waiting`;
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'boss', task: leadTask, lead: true })}`);
+  const spawned = (name: string) => events(id).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent;
+  await expect.poll(() => spawned('kid')).toBeTruthy();
+  const boss = spawned('boss'), kid = spawned('kid');
+  const toArbiter = () => events(id).filter((e) => e.type === 'routed' && e.from === boss.id && e.to === 'arbiter');
+  await expect.poll(() => events(id).filter((e) => e.type === 'result' && e.agentId === boss.id).length).toBe(1); // held: deferred, as before
+  expect(toArbiter()).toHaveLength(0);
+  // The only sub-agent is stopped: the lead is released, but its own background task is live, so the release
+  // sends no finish message (the idle status and the would-be report are emitted together).
+  await say(page, id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: kid.id })}`);
+  await expect.poll(() => events(id).filter((e) => e.type === 'status' && e.agentId === boss.id).at(-1)?.status).toBe('idle');
+  expect(toArbiter()).toHaveLength(0);
+  // The task completes, the wake turn ends with nothing pending: the one finish message is the real one.
+  await expect.poll(() => toArbiter().length, { timeout: 15_000 }).toBe(1);
+  expect(toArbiter()[0].text).toContain('VERDICT: verified');
+  expect(toArbiter().some((e) => (e.text as string).includes('lead waiting'))).toBe(false); // the release reported nothing
+});
+
 test('two sub-agents finishing close together wake the lead once and it reports once', async ({ page }) => {
   const t = await bossWith(page, [{ name: 'k1', task: 'sleep 1500\nsay one done' }, { name: 'k2', task: 'sleep 1700\nsay two done' }]);
   await expect.poll(() => t.toArbiter().length, { timeout: 10_000 }).toBe(1);
@@ -200,13 +230,13 @@ test('the arbiter is never held: it is idle while its agent works', async ({ pag
   expect(t.lastStatus('arbiter')).toBe('idle');
 });
 
-// What list_agents (the tool the arbiter sees) reports as an agent's status.
-async function listed(page: any, ws: string, id: string) {
+// What list_agents (the tool the arbiter sees) reports per agent: one line, `<id> <status> [branch <b>] <head of lastText>`.
+async function listed(page: any, ws: string, id: string, include?: 'all') {
   const texts = () => events(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
   const before = texts().length;
-  await say(page, ws, 'tool mcp__jarvis__list_agents {}', 'result');
+  await say(page, ws, `tool mcp__jarvis__list_agents ${JSON.stringify(include ? { include } : {})}`, 'result');
   await expect.poll(() => texts().length).toBeGreaterThan(before);
-  return (JSON.parse(texts().at(-1)!) as { id: string; status: string }[]).find((a) => a.id === id)?.status;
+  return texts().at(-1)!.split('\n').find((l) => l.startsWith(`${id} `));
 }
 
 test('a message to a held lead carries the queued child result, and no result is lost', async ({ page }) => {
@@ -215,13 +245,59 @@ test('a message to a held lead carries the queued child result, and no result is
   expect(t.lastStatus(t.boss.id)).toBe('running'); // k2 still works: k1's result is queued, not delivered
   expect(t.leadResults()).toBe(1);
   await say(page, t.id, `tool mcp__jarvis__send_to_agent ${JSON.stringify({ id: t.boss.id, message: 'echo' })}`);
-  await expect.poll(() => events(t.id).some((e) => e.type === 'text' && e.agentId === t.boss.id && e.text.includes(`[agent ${t.kid('k1').id} finished, status idle]`))).toBe(true);
+  await expect.poll(() => events(t.id).some((e) => e.type === 'text' && e.agentId === t.boss.id && e.text.includes(`[agent ${t.kid('k1').id} finished, status idle, report 8 chars]`))).toBe(true);
   await expect.poll(t.leadResults).toBe(2);
   // k2 ends during no turn of the lead: it is released and nothing queued is left to leak into a later wake.
   await say(page, t.id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: t.kid('k2').id })}`);
   await expect.poll(() => t.toArbiter().length).toBe(1);
   expect(t.lastStatus(t.boss.id)).toBe('idle');
   expect(t.leadResults()).toBe(2);
+});
+
+// The delivery layer of the roster tools: one compact line per agent, the full text in one read_agent call.
+test('list_agents is a compact roster and read_agent returns the full last message in one call', async ({ page }) => {
+  const repo = tmp('repo');
+  const g = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  g('init', '-q');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const id = await createWs(page, uniq('roster'), { project: repo });
+  const said = 'z'.repeat(5000);
+  expect((await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'helper', task: `say ${said}` })}`)).ok()).toBe(true);
+  const helper = () => events(id).find((e) => e.type === 'spawned' && e.agent.name === 'helper')?.agent;
+  await expect.poll(helper).toBeTruthy();
+  await expect.poll(() => events(id).some((e) => e.type === 'routed' && e.from === helper().id && e.to === 'arbiter')).toBe(true); // its turn is over
+  const texts = () => events(id).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
+  const last = async (script: string) => {
+    const before = texts().length;
+    expect((await say(page, id, script, 'result')).ok()).toBe(true);
+    await expect.poll(() => texts().length).toBeGreaterThan(before);
+    return texts().at(-1)!;
+  };
+  expect(await last(`tool mcp__jarvis__read_agent ${JSON.stringify({ id: helper().id })}`)).toBe(said); // the whole message, no paging, no cut notice
+  expect(await last(`tool mcp__jarvis__read_agent ${JSON.stringify({ id: 'nope' })}`)).toBe('no such agent');
+  expect(await listed(page, id, helper().id)).toBe(`${helper().id} idle branch jarvis/${helper().id} ${'z'.repeat(100)}`);
+  await say(page, id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: helper().id })}`);
+  await expect.poll(() => events(id).some((e) => e.type === 'status' && e.agentId === helper().id && e.status === 'stopped')).toBe(true);
+  expect(await listed(page, id, helper().id)).toBeUndefined(); // stopped agents are hidden
+  expect(await listed(page, id, helper().id, 'all')).toContain(`${helper().id} stopped `); // include "all" shows them
+});
+
+test('a spawn result carries the brief byte count, and a brief over the ~1 KB norm warns', async ({ page }) => {
+  const id = await createWs(page, uniq('brief'));
+  const texts = () => events(id).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string);
+  const spawn = async (name: string, task: string) => {
+    const before = texts().length;
+    expect((await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name, task })}`, 'result')).ok()).toBe(true);
+    await expect.poll(() => texts().length).toBeGreaterThan(before);
+    return texts().at(-1)!;
+  };
+  const big = `say big done\n${'x'.repeat(1200)}`;
+  const warned = await spawn('big', big);
+  expect(warned).toContain(`WARNING: the brief is ${Buffer.byteLength(big)} bytes, over the ~1 KB norm: carry pointers (paths, shas, acceptance criteria), not code quotes, diffs or fact sheets.`);
+  expect(warned).toContain(`"briefBytes": ${Buffer.byteLength(big)}`);
+  const small = await spawn('small', 'say small done');
+  expect(small).not.toContain('WARNING'); // under the norm: no warning block
+  expect(small).toContain(`"briefBytes": ${Buffer.byteLength('say small done')}`);
 });
 
 // Role-based spawn (plan 3.4/6): the shared server has no squads file, so these tests run on a server of their

@@ -9,9 +9,10 @@
 //   write <path> <content>  Write tool: really writes the file (path relative to the session cwd)
 //   bash <command>          Bash tool: really runs the command in the session cwd
 //   bg <command>            Bash tool with run_in_background: true: an immediate tool_result names the task id (bg-1...); the command does not run
+//                            and a system background_tasks_changed level frame (the live-task set the server tracks) lists it
 //   bashoutput <id>         BashOutput tool: returns the scripted output of that task id
-//   bgwake <ms> <script>     after this turn's result a system task_notification (completed, the last bg task) is emitted and <ms> later the wake
-//                            turn it causes runs, in the same shape as later
+//   bgwake <ms> <script>     <ms> after this turn's result the bg task completes: a system task_notification (the last bg task) is emitted, a
+//                            background_tasks_changed level frame drops it from the live-task set, and the wake turn it causes runs, in the same shape as later
 //   tool <name> <json>      calls an in-process MCP tool through an MCP client, e.g. tool mcp__jarvis__notes_message {"message":"x"}
 //   echo                    says the whole message as received, board notes and intercom prefix included; a message containing
 //                           "[context reset]" (the server's seed for a reset arbiter) is echoed without this line
@@ -87,6 +88,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   let interrupted = false, inTurn = false, wake = () => {};
   let bgCount = 0; // bg: the task ids bg-1, bg-2... of this session
   const bgOutput = new Map<string, string>(); // bg: the output BashOutput returns per task id
+  const bgLive = new Set<string>(); // bg: the live background tasks, as the real SDK's background_tasks_changed level frames report them
+  const bgLevel = (): SDKMessage => ({ ...base, uuid: randomUUID(), type: 'system', subtype: 'background_tasks_changed', tasks: [...bgLive].map((task_id) => ({ task_id, task_type: 'bash', description: 'fake' })) });
   let bgWake: { ms: number; script: string; taskId: string } | null = null; // bgwake: the wake one ended background task causes after this turn
   let woken = Promise.resolve();
   let n = 0;
@@ -279,6 +282,8 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         const denied = await hookDenial('Bash', { command: rest, description: 'fake', run_in_background: true }, id);
         if (denied !== undefined) { yield result(id, denied, true); yield* say(`deny ${denied}`); continue; }
         bgOutput.set(taskId, `output of background task ${taskId}: ${rest}`);
+        bgLive.add(taskId);
+        yield bgLevel(); // the real SDK reports the live-task set before the turn goes on
         yield result(id, JSON.stringify({ backgroundTaskId: taskId })); // the real SDK returns at once with the task id
       } else if (cmd === 'bashoutput') {
         yield assistant([{ type: 'tool_use', id, name: 'BashOutput', input: { task_id: rest } }]);
@@ -343,14 +348,15 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         }
         yield* turn(typeof c === 'string' ? c : c.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
         const w = bgWake; bgWake = null;
-        if (w) { // the real SDK notifies first, then the wake turn it causes follows
+        if (w) { // the real SDK notifies when the task completes (<ms> after the turn's result), then the wake turn it causes follows
+          await Promise.race([new Promise((r) => setTimeout(r, w.ms)), aborted]);
           yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'task_notification', task_id: w.taskId, status: 'completed', output_file: '', summary: 'background command completed' };
-          setTimeout(() => {
-            const uuid = randomUUID();
-            laterIds.add(uuid);
-            waiting.push({ ...base, uuid, type: 'user', message: { role: 'user', content: w.script.replace(/\\n/g, '\n') } });
-            arrived();
-          }, w.ms);
+          bgLive.delete(w.taskId);
+          yield bgLevel(); // a finishing task leaves the live-task set after its notification
+          const uuid = randomUUID();
+          laterIds.add(uuid);
+          waiting.push({ ...base, uuid, type: 'user', message: { role: 'user', content: w.script.replace(/\\n/g, '\n') } });
+          arrived();
         }
       } finally { inTurn = false; }
     }

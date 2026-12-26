@@ -54,8 +54,8 @@ Parsing rules:
 Reporting:
 
 - The `result` event logs it as `verdict`.
-- With a parsed verdict the report to the parent ends with `[server: parsed VERDICT <v>]`.
-- With `none` no verdict line is added.
+- The finish message to the parent is one header line, `[agent <id> finished, VERDICT: <v>, report N chars]`, where N is the full character count of the agent's last message; with `none` the VERDICT clause is replaced by `status <s>`, and a turn without reply text replaces the size clause with `no reply text, stored message unchanged` (the stored message `read_agent` serves is from an earlier turn and may be stale).
+- A green report (parsed `verified`, no gate downgrade) sends no body at all. Any other outcome adds the first 500 chars of the report as a preview, then the server notes; no cut marker anywhere, the parent reads the full text with `read_agent` in one call.
 
 ## Gate
 
@@ -86,12 +86,12 @@ No changes, no gate:
 - No change means: `git status --porcelain` is empty (no uncommitted or untracked file), and HEAD and its branch tip are still on the commit the agent was created from (`base` in the `spawned` event). A reset to another commit counts as a change.
 - Files that git ignores (`.env`, generated config) are not changes. Files hidden with `git update-index --skip-worktree` or `--assume-unchanged` are not changes either. Dirty submodules are left out of the status.
 - Read-only agents (planners, reviewers, advisors) are the usual case.
-- The report then ends with `[server: parsed VERDICT verified]` and `[server gate skipped: no changes in worktree]`, the log says `gate skipped: no changes`, and the verdict stays as it is.
+- The report then is the green one-line header followed by `[server gate skipped: no changes in worktree]` as its own line, the log says `gate skipped: no changes`, and the verdict stays as it is.
 - An agent without a git worktree, one without a recorded `base` (old logs, a pipeline item worktree) and a failed check all run the gate.
 
 Turns and messages around the gate:
 
-- A verified report with another turn already queued before the result runs no gate: the parent gets `[server: parsed VERDICT verified]` without a gate line, and the report of the next turn is gated.
+- A verified report with another turn already queued before the result runs no gate: the parent gets the green one-line header with no gate note, and the report of the next turn is gated.
 - A message that arrives during the git work at the end of a turn (changes check, conflict check) runs no gate for the finished turn, and its report is dropped. The next turn reports. A stop there ends the session at once, as during a gate.
 - The gate is dropped, its process group killed and no report sent when the agent is stopped, deleted or archived, gets a new message (the log says `gate cancelled: new turn`) or the session ends. The same happens when the server stops (SIGTERM, SIGINT, SIGHUP or exit); after a restart the agent is treated as a lost turn.
 - The log shows `gate running: <cmd>` while it runs.

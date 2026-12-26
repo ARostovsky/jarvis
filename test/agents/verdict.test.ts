@@ -163,11 +163,11 @@ test('hasChanges: a dirty submodule is no change (--ignore-submodules=dirty)', a
   assert.equal(await hasChanges(dir, base, [], 'main'), false);
 });
 
-test('autoEligible: only a whole, verified, ungated report of a finished turn', () => {
-  const ok = { subtype: 'success', verdict: 'verified', text: 'VERDICT: verified', brief: 'VERDICT: verified', note: '\n[server gate passed: npm test (3s)]', queued: 0 };
+test('autoEligible: only a clean verified report of a finished turn', () => {
+  const ok = { subtype: 'success', verdict: 'verified', note: '\n[server gate passed: npm test (3s)]', queued: 0 };
   assert.equal(autoEligible(ok), true);
   assert.equal(autoEligible({ ...ok, queued: undefined }), true);
-  for (const bad of [{ brief: 'VERDICT: verif\n… [TRUNCATED at 1000 of 2000 chars]' }, { note: '\n[server gate FAILED: exit 1: false (1s)]' }, { verdict: 'partial' }, { verdict: 'failed' }, { verdict: 'none' }, { subtype: 'error_max_turns' }, { queued: 1 }]) assert.equal(autoEligible({ ...ok, ...bad }), false, JSON.stringify(bad));
+  for (const bad of [{ note: '\n[server gate FAILED: exit 1: false (1s)]' }, { verdict: 'partial' }, { verdict: 'failed' }, { verdict: 'none' }, { subtype: 'error_max_turns' }, { queued: 1 }]) assert.equal(autoEligible({ ...ok, ...bad }), false, JSON.stringify(bad));
 });
 
 test('reportLines reads KEY lines with the marker tolerance of parseVerdict', () => {

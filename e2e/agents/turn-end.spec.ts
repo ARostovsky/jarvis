@@ -109,7 +109,7 @@ test('a message during the turn-end git work cancels the finished report and the
     await expect.poll(() => t.log().filter((e) => e.type === 'result' && e.agentId === id).length, { timeout: 15_000 }).toBe(2);
     await t.settle();
     const reports = t.log().filter((e) => e.type === 'routed' && e.from === id && e.to === 'arbiter').map((e) => String(e.text));
-    expect(reports.filter((r) => r.includes('VERDICT verified'))).toHaveLength(0); // the verified report of the first turn is dropped, not sent without its gate
+    expect(reports.filter((r) => r.includes('VERDICT: verified'))).toHaveLength(0); // the verified report of the first turn is dropped, not sent without its gate
     expect(t.log().some((e) => e.type === 'text' && e.agentId === id && String(e.text).startsWith('gate running'))).toBe(false);
     expect(t.log().filter((e) => e.type === 'status' && e.agentId === id).map((e) => e.status).at(-1)).toBe('idle');
   } finally {

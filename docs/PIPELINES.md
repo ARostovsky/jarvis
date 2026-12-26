@@ -118,7 +118,7 @@ A **check** shows live values of a runner source next to each item, as columns o
 
 A step with `arbiter: false` (its own flag, or the pipeline's) never waits for a `pipeline_advance` call: on a clean `verified` report the server makes the move itself, so the arbiter spends no turn on the mechanical case. This is what makes per-trial pipelines cheap: launch, wait and collect of a clean item cost zero arbiter turns. It happens only when all of this holds, else the arbiter gets the report:
 
-- the report starts with `VERDICT: verified`, is not `TRUNCATED` and has no `[server gate FAILED ...]` line;
+- the report starts with `VERDICT: verified` and has no `[server gate FAILED ...]` line;
 - the report has no `SIGNATURE:` line that names a failure (empty, `none` and `n/a` are fine);
 - `on.verified` names another target than the step itself, and the dry run of the move would not escalate, pause or hit a cap (any target works: a step, `done`, `skip` or a watch step with a `REF` line);
 - the pipeline is running.

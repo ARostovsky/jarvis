@@ -61,7 +61,7 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
-import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, readSlice, capReport, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS, LIST_TEXT, READ_MAX } from './agents-prompts.ts';
+import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { REPORT_EXTS, reportAt, sharedDirs, type ReportEntry } from './reports.ts';
@@ -72,7 +72,7 @@ import { WORKTREES, hasBranchA, branchOf, mainBranchA, cleanupWorktree, cleanupW
 export type { Status, Agent, WorkspaceMeta, AskReply } from './agents-types.ts';
 export { ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS_MODEL } from './agents-types.ts';
 export { squadCeiling, ceilingWarning, ceilingRefusal } from './agents-ceiling.ts';
-export { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, agentRow, readSlice, capReport } from './agents-prompts.ts';
+export { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, agentRow, capReport, finishMessage } from './agents-prompts.ts';
 export { prepareNotes, commitNotesAsync, notesWritten, notesBash, notesToolUse } from './agents-notes.ts';
 export { workCommitA, DirtyWorktree, itemDir, itemWorkdirA } from './agents-worktree.ts';
 export { askQuick, askQuick as askHaiku, probeSquad } from './agents-probe.ts'; // askHaiku: the old name server.ts still imports, T9 renames the caller
@@ -263,7 +263,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // When each agent last became idle or error (ms, in memory only): the idle-since clock the idle-TTL sweep reads.
   const idleSince = new Map<string, number>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
-  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }> };
+  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }>; bgTasks: Set<string> }; // bgTasks: the session's live SDK background tasks, per the background_tasks_changed level signal
   const sessions = new Map<string, Session>();
   // Ends a session now and frees its slot, so a message sent after this starts a new one.
   // A tool call of a dying session never gets its result, so it is marked interrupted here (ms: null), never in progress forever.
@@ -302,7 +302,6 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const cancelGate = (id: string) => { const g = gating.get(id); if (g) (gating.delete(id), g.kill()); };
   const held = new Set<string>(); // parents whose turn ended while sub-agents still work: kept running, report to their parent deferred
   const pending = new Map<string, string[]>(); // child results waiting for the last sibling, delivered to the held parent in one message
-  const cap = (a: Agent, text: string) => capReport(a.id, text);
   const depth = (a: Agent): number => (a.parentId ? 1 + depth(agents.get(a.parentId)!) : 0);
   const children = (id: string) => [...agents.values()].filter((c) => c.parentId === id);
 
@@ -678,6 +677,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       born: resetBorn,
       toolAt: new Map(),
       bashCmd: new Map(),
+      bgTasks: new Set(),
     };
     resetBorn = false;
     sessions.set(a.id, s);
@@ -765,6 +765,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
           s.handled = [];
           ctx = m.compact_metadata.post_tokens ?? 0;
           emit('compacted', { agentId: a.id, trigger: m.compact_metadata.trigger, pre: m.compact_metadata.pre_tokens, post: m.compact_metadata.post_tokens });
+        } else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
+          // The SDK's level signal of the session's live background tasks (REPLACE semantics, per its type docs).
+          // Ambient entries (live-update watchers that never complete) stay out: counting them would mute the
+          // finish message below for the life of the session. CLIs that predate the signal send nothing, and an
+          // empty set is the old behavior: every turn end reports.
+          s.bgTasks = new Set(m.tasks.filter((t) => !t.ambient).map((t) => t.task_id));
         } else if (m.type === 'assistant') {
           if (m.error && m.parent_tool_use_id === null) apiError = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
           const u = m.message.usage;
@@ -919,8 +925,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           if (gone || pushed) gate = undefined;
           else if (skipped) emit('text', { agentId: a.id, text: 'gate skipped: no changes' });
           if (sends && !gate && !gone && !pushed) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // after the git work, so the parent keeps waiting for this child until its report goes out. An interrupted turn is neither done nor failed: its status is stopped, or running when a message is queued
-          // Cap what lands in the parent's context; the full text stays available via read_agent.
-          const brief = cap(a, text);
+          // The delivery layer: the finish message header carries the verdict and the report size; only a
+          // non-green report adds a preview, and the full text stays available via read_agent.
           const lim = squadLimits(); // maxTurns with its plan 3.4 default; the SDK budget is the squad limit +50% backstop (sdkLimits)
           const limit = m.subtype === 'error_max_turns' ? `\n[server: stopped by the turn limit, maxTurns ${lim?.maxTurns}; the squad's limits]` : m.subtype === 'error_max_budget_usd' ? `\n[server: stopped by the budget limit, maxBudgetUsd $${lim?.maxBudgetUsd === undefined ? '?' : Math.round(lim.maxBudgetUsd * 1.5)} = the squad's $${lim?.maxBudgetUsd} + 50%; counted over the whole session so every later turn stops at once; restart the agent to reset it]` : '';
           // The graceful stop of decision 16 at this turn boundary: the arbiter keeps no limits, an interrupted turn
@@ -953,10 +959,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
           };
           if (interrupted && a.logist) logistSenders(false); // the interrupted turn answers no one: consume its sender entry now, or the next turn's report would reach that sender; no flush, the turns queued behind it still own theirs
           const finish = async (note: string) => {
+            // Unfinished tracked background work with no reply text: the work is parked in the background, its
+            // completion re-invokes this session, and that later turn's end is the real finish, with the
+            // then-current verdict and report. No report, no auto-move and no parent release now: the parent
+            // keeps waiting for this child, and a stop or a session end releases it anyway (stopAgentCore and
+            // pump's finally both call releaseParent); the stop also kills the background commands, so nothing
+            // can wait forever. A turn that produced a real reply reports whatever tasks it holds: a logist that
+            // permanently runs a background process (a browser) would otherwise never reach its parent.
+            if (s.bgTasks.size && !text) return;
             // arbiter: false: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
             let auto: boolean | { note: string } = false;
-            if (sends && autoEligible({ subtype: m.subtype, verdict, text, brief, note, queued: m.queued_turn_count })) try { auto = await pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
-            if (sends && auto !== true) report(a, `[agent ${a.id} finished, status ${a.status}]\n${brief}${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`, auto === false, logistSenders()); // no [pipeline] line after a move: the agent may already serve another item
+            if (sends && autoEligible({ subtype: m.subtype, verdict, note, queued: m.queued_turn_count })) try { auto = await pipelines.autoAdvance(a.id, { text }); } catch (e) { logLine(`auto move of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`); }
+            if (sends && auto !== true) report(a, finishMessage(a.id, a.status, verdict, text, `${note}${auto ? `\n[server: the item moved on its own (arbiter: false); it caused:]\n${auto.note}` : ''}`), auto === false, logistSenders()); // no [pipeline] line after a move: the agent may already serve another item
             if (!waitsForChildren) releaseParent(a); // no report was sent (interrupted, compacted): a held parent must not wait for this child
           };
           if (gate) { // the agent stays running until the gate ends
@@ -967,9 +981,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
               if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
               gating.delete(a.id);
               setStatus(a, 'idle');
-              await finish(`\n[server: parsed VERDICT verified]${gateNote(gate, r)}`);
+              await finish(gateNote(gate, r)); // the parsed verdict rides in the header; only the gate note follows
             }).catch((e) => logLine(`gate report of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)); // a throw here must not become an unhandled rejection
-          } else if (!gone && !pushed) await finish((verdict === 'none' ? limit : `\n[server: parsed VERDICT ${verdict}]${skipped ? '\n[server gate skipped: no changes in worktree]' : ''}`) + wrapNote);
+          } else if (!gone && !pushed) await finish((verdict === 'none' ? limit : (skipped ? '\n[server gate skipped: no changes in worktree]' : '')) + wrapNote);
           // The wrap-up notice and the one granted wrap-up turn go into the session as their own message, so the
           // agent wraps up on its own; after the wrap-up turn the session stops here, at the boundary.
           if (step === 'notice' || step === 'wrapup') {
@@ -1054,12 +1068,14 @@ export function createWorkspace(meta: WorkspaceMeta) {
     pending.delete(p.id);
     if (results?.length) return deliver(p, results.join('\n\n'));
     setStatus(p, 'idle');
-    if (p.parentId) report(p, `[agent ${p.id} finished, status idle]\n${cap(p, p.lastText)}`, true);
+    // Pending background work of its own: no finish message now, the completion wake ends a later turn and that
+    // turn's end reports (a stop or a session end releases this parent's parent, so nothing waits forever).
+    if (p.parentId && !sessions.get(p.id)?.bgTasks.size) report(p, finishMessage(p.id, 'idle', 'none', p.lastText), true);
   }
 
-  // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before.
+  // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before. No background-work suppression here, unlike the paths above: a stop kills the session's background commands (the parked-session rule) and a session that throws takes its CLI process with them, so nothing stays pending.
   function reportEnded(a: Agent) {
-    if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, `[agent ${a.id} finished, status ${a.status}]\n${cap(a, a.lastText)}`, true);
+    if (a.parentId && pipelines.annotation(a.id, a.status)) report(a, finishMessage(a.id, a.status, 'none', a.lastText), true);
   }
 
   // Early conflict check: at the end of an agent's turn, when its branch tip moved since the last check, trial-merge it with the base and with the branches of the other live agents of its repo (src/agents/conflicts.ts, nothing is changed). Live means working now, or idle/error for less than agentIdleTtlMinutes (laneLive, the sweep's clock): a dead lane nobody will merge must not cost the arbiter a turn. A pair is told to the arbiter once per set of conflicting paths; the arbiter decides. Never throws, never stops anyone.
@@ -1839,7 +1855,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // machine-wide durations store of completed Bash calls, also runs nothing.
   const hostLoadTools = () => [
     tool('host_load', 'The load of this host, from the "host-metrics" metric collector straight from Jarvis memory: runs nothing, polls nothing. Returns {verdict: ok|hold|bad, values, ageS, status}: status is ok, missing, unapproved, disabled or stale, verdict and values are null unless status is ok. Without status ok there are no usable numbers, so work unpaced as your pacing rule says.', {}, async () => ok(hostLoad(collectorRegistry(), metricCollectorsHub()))),
-    tool('cmd_estimate', 'How long a command took on this host before, from the durations of completed Bash tool calls of all agents, straight from Jarvis memory: runs nothing. Give the command exactly as you would run it. Returns {count, medianS, p90S, lastS} of its past runs (the command is matched by its normalized form: first words plus flag names, without values and paths), count 0 when never run here. Use it to size heavy work before you start it.', {
+    tool('cmd_estimate', 'How long a command took on this host before, from the durations of completed Bash tool calls of all agents, straight from Jarvis memory: runs nothing. Give the command exactly as you would run it. Returns {count, medianS, p90S, lastS} of its past runs (the command matches exactly, with only FOO=bar environment-assignment tokens and a leading `cd <dir> &&` prefix stripped, so a differing path, flag value or argument does not match), count 0 when never run here. Use it to size heavy work before you start it.', {
       command: z.string().describe('the command as you would run it'),
     }, async ({ command }) => ok(cmdEstimate(CMD_DURATIONS, command))),
   ];
@@ -2047,13 +2063,16 @@ export function createWorkspace(meta: WorkspaceMeta) {
           await sendToAgent(to, message, owner);
           return ok('sent');
         }),
-        tool('list_agents', `List agents you manage: id, name, status, repo, cost and the first ${LIST_TEXT} chars of the last message. Logists are marked with "logist". Not the task text. Use read_agent for the full message.`, {}, async () =>
-          ok((owner === ARBITER ? [...agents.values()] : children(owner)).map((a) => { const row = agentRow(a); return a.logist ? { ...row, logist: true } : row; }))),
-        tool('read_agent', `Last message of an agent, ${READ_MAX} chars per call by default. A cut message ends with a notice that gives the offset of the rest.`, {
+        tool('list_agents', 'One line per agent you manage: id, status, worktree branch and the head of its last message. Stopped agents are hidden; pass include "all" to list them too. A logist is always listed, its line ends with "(logist)". Use read_agent for the full message.', {
+          include: z.enum(['all']).optional().describe('pass "all" to list stopped agents too'),
+        }, async ({ include }) =>
+          ok((owner === ARBITER ? [...agents.values()] : children(owner))
+            .filter((x) => include === 'all' || x.logist || x.status !== 'stopped')
+            .map((x) => agentRow(x, x.repo ? branchOf(x) : undefined))
+            .join('\n') || 'no agents')),
+        tool('read_agent', 'The full last message of an agent, in one call: no paging, no cut.', {
           id: z.string(),
-          offset: z.number().int().min(0).optional().describe('start at this char; use the offset from the cut notice'),
-          max: z.number().int().min(1).optional().describe(`chars to return, default ${READ_MAX}`),
-        }, async ({ id, offset, max }) => ok(readSlice(id, agents.get(mine(id))?.lastText ?? 'no such agent', offset, max))),
+        }, async ({ id }) => ok(agents.get(mine(id))?.lastText ?? 'no such agent')),
         tool('stop_agent', 'Stop an agent session. Its worktree and branch are removed when merged or empty and clean, else kept. A logist id stops that long-lived session (any workspace of the squad may stop a shared one); its entry and worktree stay for the next send.', { id: z.string() }, async ({ id }) => {
           const g = squadOf()?.logists?.find((x) => x.id === id);
           if (g) {
@@ -2097,9 +2116,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
       allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
-      // Built-in subagents are invisible in the graph; whoever has spawn_agent must use it instead. The harness
-      // peer tools are out for every agent: cross-session traffic goes through the jarvis buses only.
-      disallowedTools: [...(team ? ['Agent', 'Task'] : []), ...HARNESS_PEER_TOOLS],
+      // The built-in subagents are out for every agent: they would stay invisible in the graph, and whoever has
+      // spawn_agent must use it instead. The harness peer tools are out for every agent too: cross-session
+      // traffic goes through the jarvis buses only.
+      disallowedTools: ['Agent', 'Task', ...HARNESS_PEER_TOOLS],
       ...(a.id !== ARBITER ? sdkLimits(squadLimits()) : {}),
       // The per-connection context prompt (squads.json contextPrompts), the one assembly site: appended for a role
       // or logist session after its step prompt, never for the arbiter, resolved from the effective connection at
