@@ -1,4 +1,4 @@
-import { runnerSrcList, replaying, rowSeen, WS } from '../state.js';
+import { debugLogs, runnerSrcList, replaying, rowSeen, WS } from '../state.js';
 import { metricsUi, setPanelOn } from './metrics-ui.js';
 import { METRICS_PANEL } from './metrics-model.js';
 import { chip, chipLabel } from '../dlgkit.js';
@@ -15,8 +15,8 @@ export function setPanelUi(id, patch) {
   all[id] = v;
   saveJson(panelUiKey(), all);
 }
-// The Metrics panel switch lives in the per-workspace server config (metrics-ui.json, loaded by metrics-ui.js); every other panel keeps its browser-local hidden flag here.
-export const panelHidden = (id, all) => (id === METRICS_PANEL ? !metricsUi().panel : !!all[id]?.hidden);
+// The Metrics panel switch lives in the per-workspace server config (metrics-ui.json, loaded by metrics-ui.js); every other panel keeps its browser-local hidden flag here. JARVIS_DEBUG_LOGS shows every panel whatever the flags say.
+export const panelHidden = (id, all) => (debugLogs ? false : id === METRICS_PANEL ? !metricsUi().panel : !!all[id]?.hidden);
 export function setPanelHidden(id, hidden) {
   if (id !== METRICS_PANEL) return setPanelUi(id, { hidden });
   setPanelOn(!hidden);

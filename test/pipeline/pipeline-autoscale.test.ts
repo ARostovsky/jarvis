@@ -1,4 +1,4 @@
-// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a shrink tick lowers the pool by onShrink and a grow tick raises it by onGrow, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every scale event posts one chat line, and a hold episode adds one event and one chat line on its first tick).
+// Pool autoscale (spec section pool_autoscale): the pure decision, the parser, the state flag the events carry, and the wiring (one timer per running pipeline, the grow/hold/shrink value of each named actionRow decides, worst wins, a shrink tick lowers the pool by onShrink and a grow tick raises it by onGrow, a manual set suspends, the endpoint hands control back, and every tick that does not grow leaves a trace: one server.log line, every scale event posts one chat line, and a hold or shrink episode adds one event and one chat line on its first tick and on each change of the action inside it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -220,7 +220,7 @@ type Reading = { verdict?: MetricVerdict; poll?: 'stale' | 'failed'; rows?: { id
 const actionRow = (value: unknown, verdict: MetricVerdict = 'ok') => ({ verdict, rows: [{ id: 'action', label: 'Script action', value }, { id: 'running_p95_max_10m', label: 'Running p95', value: 7, state: 'warn' }] });
 
 function setup(text = AUTO_SPEC, readings: Record<string, Reading | undefined> = { load: actionRow('grow'), queue: actionRow('grow') }, extra: Partial<PipelineDeps> = {}) {
-  const log: PipelineEvent[] = [], spawned: string[] = [], notices: string[] = [], clock = fakeClock();
+  const log: PipelineEvent[] = [], spawned: string[] = [], notices: string[] = [], marked: boolean[] = [], clock = fakeClock();
   const dir = mkdtempSync(join(tmpdir(), 'jarvis-auto-'));
   const file = join(dir, 'demo.yaml');
   writeFileSync(file, text);
@@ -232,12 +232,12 @@ function setup(text = AUTO_SPEC, readings: Record<string, Reading | undefined> =
     costOf: () => 0,
     reportsDir: (pid) => `/reports/${pid}`,
     data: () => dir,
-    notice: (t) => notices.push(t),
+    notice: (t, pn) => { notices.push(t); marked.push(!!pn); },
     collectorReading: (name) => readings[name],
     ...clock,
     ...extra,
   });
-  return { p, log, spawned, notices, clock, file, dir, setReadings: (v: Record<string, Reading | undefined>) => Object.assign(readings, v) };
+  return { p, log, spawned, notices, marked, clock, file, dir, setReadings: (v: Record<string, Reading | undefined>) => Object.assign(readings, v) };
 }
 const poolEvents = (log: PipelineEvent[]) => log.filter((e) => e.type === 'pipeline_pool');
 const autos = (log: PipelineEvent[]) => poolEvents(log).filter((e) => (e as { source?: string }).source === 'auto');
@@ -250,7 +250,7 @@ function captureWarn() {
 }
 
 test('wiring: grow raises the pool by 1 per interval up to max, the grown pool starts items at once, every grow posts one chat line, the event is source: auto', async () => {
-  const { p, log, spawned, notices, clock, file } = setup();
+  const { p, log, spawned, notices, marked, clock, file } = setup();
   await p.start({ spec: file });
   assert.equal(spawned.length, 1, 'pool 1 starts one item');
   await clock.advance(60_000);
@@ -259,6 +259,7 @@ test('wiring: grow raises the pool by 1 per interval up to max, the grown pool s
   assert.match(p.status('demo'), /, pool 2 \(auto\) ·/);
   assert.equal(p.views()[0].data.pool, 2, 'the panel shows the same single number');
   assert.ok(notices.some((t) => t === 'autoscale grows the pool of demo: 1 -> 2'), 'each grow posts one chat line with the move');
+  assert.ok(marked.length === notices.length && marked.length > 0 && marked.every(Boolean), 'every autoscale pool line carries the pn flag the Pipeline notices view filter hides');
   await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 3]);
   assert.equal(spawned.length, 3);
@@ -281,7 +282,7 @@ test('wiring: a tick-every edit in the manage route reschedules the next tick of
   assert.deepEqual(pools(log), [2, 3], 'the tick fires on the new 120s interval, no restart');
 });
 
-test('wiring: shrink lowers the pool by onShrink with a reason event and one chat line per episode, hold keeps it with the reason under the status, a missing collector holds', async () => {
+test('wiring: shrink lowers the pool by onShrink with a reason event and one chat line per episode, a hold after the shrink posts its own transition line, a missing collector holds', async () => {
   const { p, log, notices, clock, file, setReadings } = setup();
   await p.start({ spec: file });
   await clock.advance(60_000);
@@ -289,14 +290,15 @@ test('wiring: shrink lowers the pool by onShrink with a reason event and one cha
   await clock.advance(60_000);
   assert.deepEqual(pools(log), [2, 1], 'the worst row lowers the pool by the default onShrink of 1');
   assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'collector load row "action" says shrink', 'the drop event carries the reason');
-  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink'), 'the shrink posts one chat line with the reason');
+  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink, 2 -> 1'), 'the shrink posts one chat line with the reason and the move');
   setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
   await clock.advance(60_000);
-  assert.equal(pools(log).length, 2, 'hold inside the episode: no further event');
+  assert.equal(pools(log).length, 3, 'a hold after the shrink is a change of the action: its own reason event');
+  assert.ok(notices.some((t) => t === 'autoscale holds the pool of demo: collector load row "action" says hold'), 'the hold after the shrink posts its own chat line with the new wording');
   assert.match(p.status('demo'), /autoscale holds the pool: collector load row "action" says hold/, 'the hold reason sits under the status');
   setReadings({ load: undefined, queue: undefined });
   await clock.advance(60_000);
-  assert.equal(pools(log).length, 2, 'all missing: hold');
+  assert.equal(pools(log).length, 3, 'all missing: a repeated hold inside the episode, no further event');
   assert.match(p.status('demo'), /autoscale holds the pool: collector load is missing or stale; collector queue is missing or stale/);
   setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
   await clock.advance(60_000);
@@ -310,7 +312,7 @@ test('wiring: a pool above the max comes down to it on the next tick even with e
   assert.deepEqual(pools(log), [3], 'the clamp writes its pipeline_pool event, so the pool comes down to the max');
   assert.match(p.status('demo'), /, pool 3 \(auto\) ·/);
   assert.equal((autos(log).at(-1) as { reason?: string }).reason, 'every row says grow but the pool is at its max', 'the event carries the clamp reason');
-  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: every row says grow but the pool is at its max'), 'the clamp-down posts its shrink line');
+  assert.ok(notices.some((t) => t === 'autoscale shrinks the pool of demo: every row says grow but the pool is at its max, 4 -> 3'), 'the clamp-down posts its shrink line with the move');
   await clock.advance(60_000);
   assert.equal(pools(log).length, 1, 'steady at the max afterwards: no further event');
 });
@@ -336,7 +338,7 @@ test('wiring: every tick that does not grow logs one compact server.log line wit
     setReadings({ load: actionRow('grow'), queue: actionRow('grow') });
     await clock.advance(60_000);
     assert.ok(cap.lines.some((l) => /autoscale demo grow pool 1 -> 2: the holds are over$/.test(l)), 'growth resumes: one line, the episode is over');
-    assert.deepEqual(pools(log), [2, 1, 2]);
+    assert.deepEqual(pools(log), [2, 1, 1, 2]); // the grow, the shrink, the hold transition event, the resumed growth
   } finally { cap.done(); }
 });
 
@@ -365,6 +367,49 @@ test('wiring: the first hold tick of an episode posts one chat line and one reas
   setReadings({ load: actionRow('hold', 'warn'), queue: actionRow('grow') });
   await clock.advance(60_000);
   assert.equal(said().length, 2, 'a new episode speaks once again');
+});
+
+// The regression guard of the transition announce: an episode that only spoke once went silent on later action changes (hold announced, then two shrinks with no chat line), so every transition inside one episode must speak, in both directions, while repeats of the announced action stay quiet.
+test('wiring: a change of the action inside an episode posts its own line and reason event, repeats of the announced action stay quiet', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC.replace('pool: 1', 'pool: 3'), { load: actionRow('hold', 'warn'), queue: actionRow('grow') });
+  const holds = () => notices.filter((t) => t === 'autoscale holds the pool of demo: collector load row "action" says hold');
+  const shrinks = () => notices.filter((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink, 3 -> 2');
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.equal(holds().length, 1, 'the first hold tick of the episode posts exactly one line');
+  assert.deepEqual(pools(log), [3], 'the hold event carries the pool it holds');
+  await clock.advance(60_000);
+  assert.equal(holds().length, 1, 'a repeated hold stays quiet');
+  assert.equal(pools(log).length, 1, 'and writes no further event');
+  setReadings({ load: actionRow('shrink', 'bad') });
+  await clock.advance(60_000);
+  assert.equal(shrinks().length, 1, 'hold to shrink inside the episode posts the shrink line');
+  assert.deepEqual(pools(log), [3, 2], 'the transition shrink lowers the pool');
+  await clock.advance(60_000);
+  assert.equal(shrinks().length, 1, 'a repeated shrink stays quiet');
+  assert.deepEqual(pools(log), [3, 2, 1], 'but every repeated shrink still writes its pool event');
+  setReadings({ load: actionRow('hold', 'warn') });
+  await clock.advance(60_000);
+  assert.equal(holds().length, 2, 'shrink to hold inside the episode posts the hold line');
+  assert.deepEqual(pools(log), [3, 2, 1, 1], 'the transition hold writes its reason event with the pool it holds');
+  await clock.advance(60_000);
+  assert.equal(holds().length, 2, 'a repeated hold after the transition stays quiet');
+  setReadings({ load: actionRow('grow') });
+  await clock.advance(60_000);
+  assert.ok(notices.some((t) => t === 'autoscale grows the pool of demo: 1 -> 2'), 'growth resumes with its own line');
+  assert.equal(holds().length, 2, 'and the grow ends the episode with no extra note');
+});
+
+test('wiring: a shrink-first episode announces once, its repeats stay quiet', async () => {
+  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC.replace('pool: 1', 'pool: 3'), { load: actionRow('shrink', 'bad'), queue: actionRow('grow') });
+  const shrinks = () => notices.filter((t) => t === 'autoscale shrinks the pool of demo: collector load row "action" says shrink, 3 -> 2');
+  await p.start({ spec: file });
+  await clock.advance(60_000);
+  assert.equal(shrinks().length, 1, 'the first shrink tick of the episode posts exactly one line');
+  assert.deepEqual(pools(log), [2], 'and it lowers the pool');
+  await clock.advance(60_000);
+  assert.equal(shrinks().length, 1, 'the repeated shrink stays quiet');
+  assert.deepEqual(pools(log), [2, 1], 'but it still lowers the pool');
 });
 
 test('wiring: a growth the checks refuse holds the pool with the refusal as the reason', async () => {
@@ -417,7 +462,7 @@ test('wiring: healthy rows at the max end a hold episode, so a later episode not
 });
 
 test('wiring: an actionRow that names a row the collector does not print pauses the pipeline with the reason', async () => {
-  const { p, log, notices, clock, file, setReadings } = setup(AUTO_SPEC, { load: { verdict: 'ok', rows: [{ id: 'other', label: 'Other', value: 3 }] }, queue: actionRow('grow') });
+  const { p, log, notices, marked, clock, file, setReadings } = setup(AUTO_SPEC, { load: { verdict: 'ok', rows: [{ id: 'other', label: 'Other', value: 3 }] }, queue: actionRow('grow') });
   await p.start({ spec: file });
   await clock.advance(60_000);
   assert.equal(pools(log).length, 0, 'no pool event: the tick fails, it never falls back to anything');
@@ -427,6 +472,7 @@ test('wiring: an actionRow that names a row the collector does not print pauses 
   assert.equal(stopped?.reason, 'paused');
   assert.match(stopped?.note ?? '', /has no row "action"; fix the spec's actionRow or the collector script/);
   assert.ok(notices.some((t) => t.includes('ESCALATE: Paused at autoscale')), 'the pause escalates to the arbiter as a chat line');
+  assert.equal(marked.every((m) => !m), true, 'the pause ESCALATE line carries no pn flag: the filter hides only the autoscale pool lines');
   await clock.advance(180_000);
   assert.equal(pools(log).length, 0, 'paused: no further tick');
   setReadings({ load: actionRow('grow') });

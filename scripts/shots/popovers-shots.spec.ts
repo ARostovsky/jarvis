@@ -174,8 +174,8 @@ test('popovers-menu-node-3, popovers-view-5, popovers-menu-core-4: the node, vie
   await page.locator('#pview').click();
   const view = page.locator('#viewMenu');
   await expect(view).toHaveClass(/open/);
-  await expect(view.locator(':scope > label')).toHaveCount(7); // the seven log filters
-  await expect(view.locator('small')).toHaveCount(7); // a fresh agent inherits every one
+  await expect(view.locator(':scope > label')).toHaveCount(6); // the six log filter rows of the two groups (no Inputs row, no Pipeline notices without a pipeline)
+  await expect(view.locator('small')).toHaveCount(6); // a fresh agent inherits every one
   expect(await audit(view, { item: ':scope > label', z: 10 })).toEqual([]);
   await shot(page, 'popovers-view-5', view);
   await page.mouse.click(5, 5); // the view menu closes on an outside press, not on Escape

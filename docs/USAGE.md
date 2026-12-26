@@ -38,7 +38,7 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 
 ![An agent's tool calls: the Read of the fixture and the Bash rerun, each with its wall time](screenshots/agent-tools.png)
 
-Tool calls are off by default. The shot above shows a log with the VIEW menu's **Tool calls** toggle turned on; the wall times ride the same lines only after you enable them.
+Tool calls are off by default. The shot above shows a log with the VIEW menu's **Tool calls** toggle turned on; the wall times ride the same lines only after you enable them. The VIEW menu reads in three groups (Agent lines, Chat details, Panels); its **Pipeline notices** row appears only in a workspace that has pipelines and hides the autoscale pool chat lines, off by default.
 
 ### Approvals
 

@@ -356,6 +356,8 @@ test.describe('restart', () => {
     await script(tool('pipeline_advance', { pipeline: 'demo', item: 'i2', verdict: 'failed', agent: ids('i2') }));
     expect(notices().filter((t) => /^ESCALATE: i2 b [^\n]*$/.test(t))).toHaveLength(1);
     expect(notices()).toHaveLength(1);
+    // only the autoscale pool lines carry the pn marker: this workspace's notices (an escalation) never do
+    expect(log().filter((e) => e.type === 'text' && e.notice).every((e) => e.pn === undefined)).toBe(true);
     expect(tables()).toEqual([]);
     await script(tool('pipeline_status', { pid: 'demo' })); // only this call shows the table
     expect(notices()).toHaveLength(1);

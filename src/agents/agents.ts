@@ -25,6 +25,7 @@ import { voiceVocab } from '../voice/voice-vocab.ts';
 import { resolveFlag } from '../server/env-flag.ts';
 import { conflictsOf, laneLive } from './conflicts.ts';
 import { timed, logLine, logSlow } from '../server/perf.ts';
+import { debugLogsOn } from '../server/debug-log.ts';
 import { collect, integrationBranch, branchTaken, prepareIntegration } from '../pipeline/pipeline-git.ts';
 import { createPipelines, pipelinePrompt, pipelinesOn, pipelineToolNames, QUIET } from '../pipeline/pipeline-wiring.ts';
 import { poolToolArgs } from '../pipeline/pipeline-overrides.ts';
@@ -355,6 +356,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     panels: panels.snapshotLines().map((l) => JSON.parse(l)),
     asks: [...pendingAsks.values()].map((p) => p.event),
     proposals: [...proposals.values()],
+    debug: debugLogsOn(), // JARVIS_DEBUG_LOGS: the UI forces every view toggle on and shows every panel while it is true, whatever the saved state says
   });
   // Everything the log of one agent is made of, as one JSON object `{pos, start, events, more}`; `pos` is the position
   // in the log it is complete up to (`base + history.length`: rotation drops the RAM head only, positions never move)
@@ -391,7 +393,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // the queue itself is never pruned here, so the event log keeps the truth and a file recreated at
     // the same path reappears.
     const reportFiles = [...reportQueue.values()].filter((r) => existsSync(r.path));
-    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
+    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, pipelines: pipelines.count(), panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
   };
 
   // Takes one served file out of the reading queue, so its report stops counting on the tab badge; a no-op
@@ -481,7 +483,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       return mkdirSync(dir, { recursive: true }) ?? dir; // no project repo: a plain folder, as any agent step without one
     },
     costOf: (id) => agents.get(id)?.costUsd,
-    notice: (text) => emit('text', { agentId: ARBITER, text, notice: true }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram
+    notice: (text, pn) => emit('text', { agentId: ARBITER, text, notice: true, ...(pn && { pn: true }) }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram; pn marks the autoscale pool lines the Pipeline notices view filter hides
     arbiterNote: (text) => systemNote(text), // the same system note a dirty watch auto-move line takes: an escalation or pause of a server-applied script move wakes the arbiter with it
     data: () => dir, // the workspace's data folder: the pipeline spec catalog lives in its pipelines/ subdir
     // Pool autoscale reads this workspace's metric collectors, read-only: undefined when the collector is missing, not allowed here or stale. rows are the id, label and value of every metric, so a spec's actionRow can be matched by either key.

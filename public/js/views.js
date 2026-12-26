@@ -1,18 +1,26 @@
 import { renderPanels } from './panels/body.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
-import { agents, ARBITER, panelMap, parentOf, selected, WS } from './state.js';
+import { agents, ARBITER, debugLogs, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
 
-// Log filters, per agent. An agent without its own setting inherits from its parent, up to the arbiter.
+// Log filters, per agent. An agent without its own setting inherits from its parent, up to the arbiter. The `user`
+// key renders no row: the user's own messages are never hidden, it only keeps the inherited filter machinery.
+// The menu shows three groups (Agent lines / Chat details / Panels), the rows alphabetical inside each.
 /** @type {[string, string, boolean][]} */
 const VIEW = [
   ['user', 'Inputs (your messages, tasks from the parent)', true],
-  ['report', 'Reports from sub-agents', false],
-  ['outgoing', 'Messages sent to agents', true],
+  ['report', 'Reports from agents', false],
+  ['outgoing', 'Messages to agents', true],
   ['tool', 'Tool calls', false],
   ['note', 'Board notes', true],
-  ['cost', 'Cost', true],
+  ['cost', 'Costs', true],
   ['ts', 'Timestamps', false],
+  ['pn', 'Pipeline notices', false],
+];
+/** The menu's row groups; the Panels group is built from the live panels and shows on the arbiter only. */
+const GROUPS = [
+  ['Agent lines', ['note', 'outgoing', 'pn', 'report', 'tool']],
+  ['Chat details', ['cost', 'ts']],
 ];
 const VIEW_DEFAULT = 'jarvis.view.default'; // global, all workspaces; below every per-agent setting
 const viewKey = () => `jarvis.view.${WS}`;
@@ -20,18 +28,26 @@ const viewAll = () => loadJson(viewKey());
 const saveView = (v) => saveJson(viewKey(), v);
 /** @returns {any} */
 function shown(id, k, all = viewAll()) {
+  if (debugLogs) return true; // JARVIS_DEBUG_LOGS: every line and every panel shows, whatever the saved state says
   for (let cur = id; cur; cur = parentOf(cur)) if (all[cur]?.[k] !== undefined) return all[cur][k];
   return loadJson(VIEW_DEFAULT)[k] ?? VIEW.find((v) => v[0] === k)[2];
 }
 export function applyView() {
   if (!selected) return;
   const all = viewAll();
-  for (const [k] of VIEW) $('log').classList.toggle(`hide-${k}`, !shown(selected, k, all));
+  for (const [k] of VIEW) if (k !== 'user') $('log').classList.toggle(`hide-${k}`, !shown(selected, k, all)); // `user` has no row: the user's own messages are never hidden
 }
+// This workspace's pipeline count from the workspaces poll: the Pipeline notices row shows only while the workspace has pipelines (the row never toggles what other notice lines say).
+let pipelines = 0;
+window.addEventListener('workspaces-poll', (ev) => { const w = /** @type {CustomEvent} */ (ev).detail?.workspaces?.find((x) => x.id === WS); pipelines = w?.pipelines ?? 0; });
+// The menu's fixed panel order: the house panels as the approved menu reads them, pipeline and unknown kinds follow by title.
+const PANEL_ORDER = { jobs: 0, checklist: 1, metrics: 2 };
+const panelRank = (p) => PANEL_ORDER[p.panel.kind] ?? 3;
 function renderViewMenu() {
   const id = selected, all = viewAll(), own = all[id] ?? {};
   const fk = $('viewMenu').contains(document.activeElement) ? document.activeElement.dataset.fk : null; // the rebuild below would drop the keyboard focus
-  const rows = VIEW.map(([k, label]) => {
+  const row = (k) => {
+    const label = VIEW.find((v) => v[0] === k)[1];
     const l = document.createElement('label');
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: shown(id, k, all) });
     c.dataset.fk = `v:${k}`;
@@ -45,8 +61,15 @@ function renderViewMenu() {
     l.append(c, label);
     if (own[k] === undefined && id !== ARBITER) l.append(Object.assign(document.createElement('small'), { textContent: 'inherited', style: 'opacity:.5' }));
     return l;
-  });
-  const head = Object.assign(document.createElement('div'), { textContent: id === ARBITER ? 'Jarvis (agents inherit this)' : `${agents.get(id)?.agent.name ?? id}`, style: 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding-bottom:4px' });
+  };
+  const head = (label) => Object.assign(document.createElement('div'), { textContent: label, style: 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0' });
+  const rows = [];
+  for (const [label, keys] of GROUPS) {
+    rows.push(head(label));
+    for (const k of keys) if (k !== 'pn' || pipelines > 0) rows.push(row(k));
+    rows.push(Object.assign(document.createElement('hr'), { className: 'sep' }));
+  }
+  const menuHead = Object.assign(document.createElement('div'), { textContent: id === ARBITER ? 'Jarvis (agents inherit this)' : `${agents.get(id)?.agent.name ?? id}`, style: 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding-bottom:4px' });
   const reset = Object.keys(own).length && id !== ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: 'RESET TO INHERITED', className: 'sbtn', onclick: () => { const v = viewAll(); delete v[id]; saveView(v); applyView(); renderViewMenu(); } })]
     : [];
@@ -54,14 +77,13 @@ function renderViewMenu() {
   const setDefault = id === ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: same ? '✓ DEFAULT FOR ALL WORKSPACES' : 'USE AS DEFAULT FOR ALL WORKSPACES', disabled: same, className: 'sbtn', onclick: () => { saveJson(VIEW_DEFAULT, Object.fromEntries(VIEW.map(([k]) => [k, shown(id, k)]))); renderViewMenu(); } })]
     : [];
-  const pr = id === ARBITER && panelMap.size ? [h('div', '', 'Panels', ), ...[...panelMap.values()].map((p) => {
+  const pr = id === ARBITER && panelMap.size ? [head('Panels'), ...[...panelMap.values()].sort((a, b) => panelRank(a) - panelRank(b) || (a.panel.title < b.panel.title ? -1 : a.panel.title > b.panel.title ? 1 : a.panel.panelId < b.panel.panelId ? -1 : 1)).map((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
     c.dataset.fk = `p:${p.panel.panelId}`;
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
     return h('label', '', c, p.panel.title);
   })] : [];
-  if (pr.length) pr[0].style.cssText = 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding:6px 0 0';
-  $('viewMenu').replaceChildren(head, ...rows, ...pr, ...reset, ...setDefault);
+  $('viewMenu').replaceChildren(menuHead, ...rows, ...pr, ...reset, ...setDefault);
   if (fk) $('viewMenu').querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
 }
 $('pview').onclick = () => { renderViewMenu(); $('viewMenu').classList.toggle('open'); };

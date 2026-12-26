@@ -185,27 +185,34 @@ test('chat-taskhead.png: the open task and cwd details of an agent with both', a
   await page.screenshot({ path: join(dir!, 'chat-taskhead.png'), clip: { x: Math.max(0, bb.x - 8), y: Math.max(0, bb.y - 8), width: bb.width + 16, height: Math.min(400, bb.height + 240) } });
 });
 
-test('chat-view-menu.png: the arbiter VIEW menu, its checkboxes and the Panels group', async ({ page }) => {
+test('chat-view-menu.png: the arbiter VIEW menu, its grouped rows and the Panels group', async ({ page }) => {
   test.setTimeout(120_000);
   const p = await jobsWorkspace(page);
   p.set('r1', { state: 'running', step: 'train' });
   await watchRunners(page, p.ws, p.name, ['r1']);
   await expect(jobsBlock(page)).toBeVisible();
+  // one pipeline puts the Pipeline notices row on; its autoscale every is an hour, so no tick runs here
+  const spec = join(tmp('pipe'), 'chatview.yaml');
+  writeFileSync(spec, 'pipeline: chatview\nversion: 2\nsource: {kind: list, items: [{id: i1, title: One}]}\ngoal: {done: all}\npool: 1\npool_autoscale: {metrics: [{name: load, actionRow: action}], every: 3600, min: 1, max: 3}\nstart: a\nsteps:\n  a:\n    agent: {name: wa, role: coder}\n    workdir: none\n    prompt: say step a {{item.id}}\n    on: {verified: done, failed: escalate}\n');
+  await callTool(page, p.ws, 'pipeline_start', { spec });
+  await expect.poll(async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === p.ws)?.pipelines).toBeGreaterThan(0);
+  await page.waitForTimeout(2100); // one workspaces poll: the page learns the count before the menu renders
   await arbiter(page);
   await page.locator('#pview').click();
   const menu = page.locator('#viewMenu');
   await expect(menu).toHaveClass(/open/);
   await expect(menu.getByText('Jarvis (agents inherit this)')).toBeVisible();
-  for (const label of ['Inputs (your messages, tasks from the parent)', 'Reports from sub-agents', 'Messages sent to agents', 'Tool calls', 'Board notes', 'Cost', 'Timestamps']) {
-    await expect(menu.locator('label').filter({ hasText: label }).locator('input')).toBeVisible();
-  }
-  await expect(menu.getByText('Panels', { exact: true })).toBeVisible();
-  await expect(menu.locator('label').filter({ hasText: 'Jobs' }).locator('input')).toBeVisible();
-  await expect(menu.getByRole('button', { name: 'USE AS DEFAULT FOR ALL WORKSPACES' })).toBeVisible();
+  // the whole reading order: the groups with their alphabetical rows, the dividers, the panels, the default action
+  expect(await menu.evaluate((m) => [...m.children].map((c) => (c.tagName === 'HR' ? '|' : (c.textContent ?? '').trim())))).toEqual([
+    'Jarvis (agents inherit this)', 'Agent lines', 'Board notes', 'Messages to agents', 'Pipeline notices', 'Reports from agents', 'Tool calls', '|',
+    'Chat details', 'Costs', 'Timestamps', '|', 'Panels', 'Jobs', 'Metrics', 'chatview', 'USE AS DEFAULT FOR ALL WORKSPACES',
+  ]); // no Inputs row: the user's own messages are never hidden
+  await expect(menu.locator('label').filter({ hasText: 'Pipeline notices' }).locator('input')).not.toBeChecked(); // off by default
   await shoot(page, 'chat-view-menu', menu);
   await page.mouse.move(1, 1);
   await page.mouse.down(); // outside: the menu closes, the panel stays
   await expect(menu).not.toHaveClass(/open/);
+  await callTool(page, p.ws, 'pipeline_stop', { pid: 'chatview' }); // leave nothing half-run for the next spec on this server
 });
 
 test('chat-view-menu-agent.png: the VIEW menu of a sub-agent marks every setting inherited', async ({ page }) => {
@@ -218,7 +225,11 @@ test('chat-view-menu-agent.png: the VIEW menu of a sub-agent marks every setting
   const menu = page.locator('#viewMenu');
   await expect(menu).toHaveClass(/open/);
   await expect(menu.getByText('subview', { exact: true })).toBeVisible(); // the head names the agent
-  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(7); // every row: the agent has no setting of its own
+  expect(await menu.evaluate((m) => [...m.children].map((c) => (c.tagName === 'HR' ? '|' : (c.textContent ?? '').replace('inherited', '').trim())))).toEqual([
+    'subview', 'Agent lines', 'Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', '|',
+    'Chat details', 'Costs', 'Timestamps', '|',
+  ]); // the same groups, no Pipeline notices row: the workspace has no pipeline
+  await expect(menu.locator('small').filter({ hasText: 'inherited' })).toHaveCount(6); // every row: the agent has no setting of its own
   await expect(menu.getByText('Panels', { exact: true })).toHaveCount(0); // panels are the arbiter's
   await expect(menu.getByRole('button', { name: 'USE AS DEFAULT FOR ALL WORKSPACES' })).toHaveCount(0);
   await shoot(page, 'chat-view-menu-agent', menu);

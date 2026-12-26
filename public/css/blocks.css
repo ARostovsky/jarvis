@@ -12,7 +12,8 @@
 #panels[hidden] {
   display: none;
 }
-.pn {
+/* the panel section frame; scoped to #panels so the log line class pn (the Pipeline notices filter) gets none of it */
+#panels .pn {
   flex: 0 1 auto;
   min-height: 0;
   display: flex;
@@ -62,7 +63,7 @@
   flex: none;
 }
 /* a folded block is its header row and never shrinks under the cap */
-.pn + .pn {
+#panels .pn + .pn {
   border-top: var(--rule);
 }
 .pn.stale {
@@ -409,7 +410,7 @@
   display: none;
 }
 /* column header row: first row of a grid list, wide layout only; its cells add no width (contain); the columns button sits in the pinned last track */
-.pn:not(.collapsed) {
+#panels .pn:not(.collapsed) {
   min-height: 29px;
 }
 /* header and its border: a crowded stack squeezes panels to their header, so every header stays reachable and the stack never scrolls */
