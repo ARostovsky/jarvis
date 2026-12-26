@@ -62,6 +62,18 @@ test('group, unit, state, range, text, default, always', () => {
   assert.deepEqual([al.always, al.default], [true, undefined]);
 });
 
+test('headline: kept when true, dropped with a warning when not a boolean, absent by default', () => {
+  const p = one({ headline: true });
+  assert.equal(p.metrics[0].headline, true);
+  assert.deepEqual(p.warnings, []); // a known field never warns
+  assert.equal('headline' in one({}).metrics[0], false);
+  for (const v of ['yes', 1]) { // tolerate-and-ignore, the same shape as default and always: junk drops, the row stays
+    const b = one({ headline: v });
+    assert.equal(b.metrics[0].headline, undefined);
+    assert.ok(b.warnings.some((w) => /headline must be true or false/.test(w)));
+  }
+});
+
 test('unknown fields warn once, the 200 metric cap and checked', () => {
   const p = run([{ id: 'a', label: 'A', foo: 1 }, { id: 'b', label: 'B', foo: 2 }], { extra: 1 });
   assert.equal(p.warnings.filter((w) => /foo/.test(w)).length, 1);

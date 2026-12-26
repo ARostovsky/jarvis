@@ -318,7 +318,7 @@ test('pipeline-autoscale-staged.png: the amber staged row, the staged footer wit
   const everyRow = d.locator('.pl-mg-row[data-field="every"]');
   await expect(everyRow).toHaveClass(/\bchg\b/); // the amber tint of a staged row
   await expect(everyRow.locator('.pl-mg-inp')).toHaveValue('120');
-  await expect(everyRow.locator('.pl-mg-h')).toHaveText('effective value 300'); // the staged hint names the value it differs from
+  await expect(everyRow.locator('.pl-mg-h')).toHaveText('120 staged, 300 until Confirm'); // the staged hint names the staged value and the one in force
   await expect(d.locator('.pl-mg-count')).toHaveText('1 field staged'); // the pool landed, the every field is the batch
   await expect(d.getByRole('button', { name: 'Apply the staged values of pipeline autoscale-tuning' })).toBeVisible(); // Confirm, live
   await expect(d.getByRole('button', { name: 'Discard the staged values of pipeline autoscale-tuning' })).toBeVisible(); // and Revert

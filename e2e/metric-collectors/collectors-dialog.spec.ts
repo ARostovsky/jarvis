@@ -344,6 +344,39 @@ test('the live strip of the fixed head: healthy, failed, stale, never polled, an
   }, { timeout: 20_000 }).toMatch(/^(healthy|stale|failed)$/); // the global list carries no live block: the strip fetched a workspace's list itself
 });
 
+// The headline metric field: a row marked "headline": true wins the strip's value and sparkline over the
+// first shown numeric metric, whatever the emission order; the numeric check still applies, so a marked
+// text row loses and the plain first-numeric rule covers a collector that marks nothing.
+test('the live strip shows the metric marked headline, with the first shown numeric metric as the fallback', async ({ page }) => {
+  const marked = fakeMetricCollector();
+  await marked.set([{ id: 'up', label: 'Up', value: 7, unit: 'x' }, { id: 'gen_tps', label: 'Gen tps', value: 12, unit: 'y', headline: true }]);
+  const { ws } = await metricsWorkspace(page, marked);
+  await expect(metricCard(page, marked.name).locator('.mt', { hasText: 'Gen tps' })).toBeVisible();
+  await openWs(page, ws);
+  await row(page, marked.name).click();
+  await expect(detail(page).locator('.coll-verdict')).toHaveText('healthy');
+  await expect(detail(page).locator('.coll-value')).toHaveText('12 y'); // the marked row wins, not the first one
+  await expect(detail(page).locator('.coll-spark svg')).toBeVisible({ timeout: 15_000 }); // the sparkline follows the headline metric
+  await page.locator('#collectors .dlg-x').click();
+  // a marked text metric loses: only a numeric shown row can headline
+  const textMarked = fakeMetricCollector();
+  await textMarked.set([{ id: 'verdict', label: 'Verdict', value: 'ok', headline: true }, { id: 'up', label: 'Up', value: 7, unit: 'x' }]);
+  const { ws: ws2 } = await metricsWorkspace(page, textMarked);
+  await expect(metricCard(page, textMarked.name).locator('.mt', { hasText: 'Verdict' })).toBeVisible();
+  await openWs(page, ws2);
+  await row(page, textMarked.name).click();
+  await expect(detail(page).locator('.coll-value')).toHaveText('7 x');
+  await page.locator('#collectors .dlg-x').click();
+  // a collector that marks nothing keeps the plain rule: the first shown numeric metric
+  const plain = fakeMetricCollector();
+  await plain.set([{ id: 'queue', label: 'Queue', value: 3, unit: 'q' }, { id: 'up', label: 'Up', value: 7, unit: 'x' }]);
+  const { ws: ws3 } = await metricsWorkspace(page, plain);
+  await expect(metricCard(page, plain.name).locator('.mt', { hasText: 'Queue' })).toBeVisible();
+  await openWs(page, ws3);
+  await row(page, plain.name).click();
+  await expect(detail(page).locator('.coll-value')).toHaveText('3 q');
+});
+
 test('a failed but enabled collector: its own Failing group, the grey row with the Failed chip, the failure box in the detail pane', async ({ page }) => {
   const src = fakeMetricCollector();
   const { ws } = await metricsWorkspace(page, src);

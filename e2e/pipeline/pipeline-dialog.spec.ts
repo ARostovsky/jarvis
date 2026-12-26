@@ -843,8 +843,10 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   await expect(row('onGrow').locator('.pn-step-n')).toHaveValue('2');
   await expect(row('every').locator('.pl-mg-h')).toHaveText('seconds between scale ticks');
   await expect(row('min').locator('.pl-mg-h')).toHaveText('pool floor');
-  await expect(row('onShrink').locator('.pl-mg-h')).toHaveText('shrink the pool by N'); // the Q19 hint pair
-  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('raise the pool by N');
+  await expect(row('onShrink').locator('.pl-mg-h')).toHaveText('drop per shrink tick'); // the Q19 hint pair
+  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('rise per grow tick');
+  await expect(secEl).not.toContainText('shrink the pool'); // an unchanged row never reads as a pending shrink
+  await expect(secEl).not.toContainText('effective value'); // the staged hint names both sides, never a bare "effective value"
   // the every chips: the four presets, none active at 3600
   const chips = row('every').locator('.pchip');
   await expect(chips).toHaveText(['60', '120', '300', '900']);
@@ -860,7 +862,7 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   await row('every').locator('.pl-mg-inp').fill('120');
   await row('every').locator('.pl-mg-inp').press('Enter');
   await expect(row('every')).toHaveClass(/chg/);
-  await expect(row('every').locator('.pl-mg-h')).toHaveText('effective value 3600');
+  await expect(row('every').locator('.pl-mg-h')).toHaveText('120 staged, 3600 until Confirm');
   await expect(row('every').locator('.pchip.on')).toHaveText('120'); // the preset chip of the staged value lights up
   await expect(d.locator('.pl-mg-count')).toHaveText('1 field staged');
   await expect(d.getByRole('button', { name: 'Apply the staged values of pipeline mg' })).toBeVisible(); // the batch holds one field: Confirm appears
@@ -871,7 +873,7 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   await d.getByRole('button', { name: 'Autoscale min: increase' }).click();
   await expect(row('min').locator('.pn-step-n')).toHaveValue('2');
   await expect(row('min')).toHaveClass(/chg/);
-  await expect(row('min').locator('.pl-mg-h')).toHaveText('effective value 1');
+  await expect(row('min').locator('.pl-mg-h')).toHaveText('2 staged, 1 until Confirm');
   await row('max').locator('.pn-step-n').fill('2');
   await row('max').locator('.pn-step-n').press('Enter');
   await expect(row('max')).toHaveClass(/chg/);
@@ -885,7 +887,15 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   await d.getByRole('button', { name: 'Autoscale on grow: increase' }).click();
   await expect(row('onGrow').locator('.pn-step-n')).toHaveValue('3');
   await expect(row('onGrow')).toHaveClass(/chg/);
-  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('effective value 2');
+  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('3 staged, 2 until Confirm');
+  // the reported bug's own case: a step set to +2 over an effective 1 reports the 2, never "effective value 1"
+  await d.getByRole('button', { name: 'Autoscale on shrink: increase' }).click();
+  await expect(row('onShrink').locator('.pn-step-n')).toHaveValue('2');
+  await expect(row('onShrink').locator('.pl-mg-h')).toHaveText('2 staged, 1 until Confirm');
+  await d.getByRole('button', { name: 'Autoscale on shrink: decrease' }).click();
+  await expect(row('onShrink').locator('.pn-step-n')).toHaveValue('1');
+  await expect(row('onShrink')).not.toHaveClass(/chg/); // back at the effective value: the badge clears
+  await expect(row('onShrink').locator('.pl-mg-h')).toHaveText('drop per shrink tick');
   await d.getByRole('button', { name: 'Autoscale on shrink: decrease' }).click();
   await expect(row('onShrink').locator('.pn-step-n')).toHaveValue('0'); // 0 is accepted
   await expect(row('onShrink')).toHaveClass(/chg/);
@@ -924,7 +934,7 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   await d.getByRole('button', { name: 'Set the tick of pipeline mg to 300 seconds' }).click();
   await expect(row('every').locator('.pl-mg-inp')).toHaveValue('300');
   await expect(row('every').locator('.pchip.on')).toHaveText('300');
-  await expect(row('every').locator('.pl-mg-h')).toHaveText('effective value 3600');
+  await expect(row('every').locator('.pl-mg-h')).toHaveText('300 staged, 3600 until Confirm');
   await row('every').locator('.pl-mg-inp').fill('3600');
   await row('every').locator('.pl-mg-inp').press('Enter');
   await expect(d.locator('.pl-mg-count')).toHaveText('4 fields staged');
@@ -945,7 +955,7 @@ test('the MANAGE autoscale section: every field stages into one batch, Confirm w
   // Revert drops a fresh batch without any write: the controls return to the effective values
   await d.getByRole('button', { name: 'Autoscale on grow: increase' }).click();
   await expect(row('onGrow').locator('.pn-step-n')).toHaveValue('4');
-  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('effective value 3'); // the staged badge names the effective value
+  await expect(row('onGrow').locator('.pl-mg-h')).toHaveText('4 staged, 3 until Confirm'); // the staged hint names the staged value and the one in force
   await expect(d.locator('.pl-mg-count')).toHaveText('1 field staged');
   await d.getByRole('button', { name: 'Discard the staged values of pipeline mg' }).click();
   await expect(row('onGrow').locator('.pn-step-n')).toHaveValue('3');

@@ -2840,8 +2840,8 @@ export function listMetricCollectors(ws?: unknown) {
   };
 }
 // GET /api/metric-collectors/metrics?name=: the metrics of one collector from its newest good sample (server memory, or
-// the sample log after a restart), each with its value, unit, group, hint, state and text flag next to the default the
-// collector itself set and the stored show mode. Empty when it never ran. 400 bad name, 404 unknown collector.
+// the sample log after a restart), each with its value, unit, group, hint, state, text and headline flag next to the
+// default the collector itself set and the stored show mode. Empty when it never ran. 400 bad name, 404 unknown collector.
 export function metricCollectorMetrics(name: unknown) {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw fail(400, 'metric collector metrics: name is not a metric collector name');
   if (!metricCollectorList(collectorRegistry()).some((p) => p.name === name)) throw fail(404, `no metric collector ${name}`);
@@ -2853,7 +2853,7 @@ export function metricCollectorMetrics(name: unknown) {
 const metricsOf = (name: string, ms: Metric[]) => {
   const modes = showModeOf(name);
   return ms.map((m) => ({ id: m.id, label: m.label || m.id, ...(m.hint && { description: m.hint }),
-    value: m.value, ...(m.group && { group: m.group }), ...(m.unit && { unit: m.unit }), ...(m.hint && { hint: m.hint }), ...(m.state && { state: m.state }), ...(m.text && { text: true }),
+    value: m.value, ...(m.group && { group: m.group }), ...(m.unit && { unit: m.unit }), ...(m.hint && { hint: m.hint }), ...(m.state && { state: m.state }), ...(m.text && { text: true }), ...(m.headline && { headline: true }),
     collectorDefault: m.always ? 'always' : m.default === false ? 'off' : 'on', showMode: modes[m.id] ?? 'default' }));
 };
 // GET /api/metric-collectors/hist?ws=&name=&id=: the downsampled history of one metric of one collector as [atMs, value]

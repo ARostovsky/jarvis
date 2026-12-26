@@ -37,7 +37,7 @@ One JSON object on stdout, exit 0; logs go to stderr:
 
 - `schema` (optional) is the output version; a higher one than Jarvis knows fails the poll. `checked` is when the values were read.
 - Each row has `id` (required, stable: the history is stored per id), `label` (required, short) and `value`: a finite number, a short text, or `null` for "could not read it this time" (never 0).
-- Optional row fields: `group` (the card section), `unit`, `state` (`ok`, `warn`, `bad`, colors the value), `range` (`[min, max]`, fixes the graph scale), `text: true` (a sentence shows as plain text), `default: false` (hidden until the user shows it), `always: true` (cannot be hidden), `hint` (the tooltip sentence).
+- Optional row fields: `group` (the card section), `unit`, `state` (`ok`, `warn`, `bad`, colors the value), `range` (`[min, max]`, fixes the graph scale), `text: true` (a sentence shows as plain text), `default: false` (hidden until the user shows it), `always: true` (cannot be hidden), `hint` (the tooltip sentence), `headline: true` (the collectors dialog's live strip shows this metric's value and sparkline; a numeric shown row only, without it the first shown numeric metric headlines; an older Jarvis that does not know the field ignores it).
 - At most `limits.maxRows` rows (default 200); the rest are dropped with a warning.
 - A poll fails on: output over the runners setting `limits.maxOutputBytes` (the shared cap of `runners.json`, not a collector setting), a timeout, a non-zero exit, or output that is not one JSON object. The last stderr line (300 characters) becomes the error on the card.
 - Output is untrusted: every field is checked at this boundary, a bad field is dropped or nulled with a warning (in the panel detail) and nothing throws. The samples land in a log kept for `limits.retentionHours`, so never print secrets.
@@ -175,7 +175,7 @@ All under `/api/metric-collectors`, loopback only; the PATCH and POST routes tak
 | Route | What |
 |---|---|
 | `GET /?ws=` | The folder list with approval states and proposals. Fields of each row and of the answer: see the list under the table |
-| `GET /metrics?name=` | The metrics of one collector from its newest good sample: `id`, `label`, `description`, plus the sample's `value`, `unit`, `group`, `hint`, `state` and `text` flag next to the collector's own default and the stored show mode. Empty when it never ran |
+| `GET /metrics?name=` | The metrics of one collector from its newest good sample: `id`, `label`, `description`, plus the sample's `value`, `unit`, `group`, `hint`, `state`, `text` and `headline` flag next to the collector's own default and the stored show mode. Empty when it never ran |
 | `GET /hist?ws=&name=&id=` | The downsampled history of one metric as `[atMs, value]` pairs, oldest first, numbers only (the shape a sparkline gets). 400 a bad name or id, 404 an unknown workspace or collector, `[]` when the metric has no numeric sample |
 | `GET /files?name=&hash=` | The file texts for an approval card, at most 400 lines and 64 KB per file; a truncated entry also carries `totalLines` (for "Showing 400 of N lines") |
 | `GET /details?name=` | Read-only details: manifest text with env values masked, file names, approval state |

@@ -722,7 +722,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 
 **Metrics (`src/metric-collectors/`).**
 
-- Panel `metrics`, kind `metrics`, title `Metrics`, `data = {sources: [{name, script?, state: ok|stale|failed, at?, err?, failAt?, metrics: [{id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, hist?: [[atMs, value]]}]}], total: number}`.
+- Panel `metrics`, kind `metrics`, title `Metrics`, `data = {sources: [{name, script?, state: ok|stale|failed, at?, err?, failAt?, metrics: [{id, label, group?, value, unit?, state?, range?, text?, default?, always?, hint?, headline?, hist?: [[atMs, value]]}]}], total: number}`.
 - `total` = the approved collectors that exist machine-wide, whatever any workspace enables, so the stub can tell "no collectors yet" from "none enabled here".
 - Never written to the event log (`setPanel(p, null)`).
 - A metric collector is its own entity, separate from runner sources.
@@ -859,7 +859,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - Every one as the `numwrap` 84 px box with the muted unit "s" inside and the `pchip` presets 60/120/300/900, min, max, on grow and on shrink the compact `pn-step` stepper (one formation for the whole section, on shrink the bottom row), the label track shrunk to 56 px and a 10 px gap so the short labels sit close.
 - No hold row: the caption carries the "0 holds it" rule.
 - Every control stages into a per-pid draft, a bad value refused with the bound named.
-- A row whose shown value differs from its effective one is amber with its hint naming the value it differs from: the effective value of a staged edit, the spec value of a stored override.
+- A row whose shown value differs from its effective one is amber with its hint naming both sides: a staged edit says "<staged> staged, <effective> until Confirm", a stored override names the spec value.
 - The metric targets: the effective list as rows with a live value chip and a remove x inside the `pl-mg-box`.
 - Then "+ Add target" as its own quiet row 10 px below the box unfolding the installed collectors of this workspace, each expanding to its live rows from the `GET /api/metric-collectors?ws=` payload.
 - Picking a row stages the whole metrics list, the floor of 1 and the cap of 10 are the spec schema's own, a collector may appear twice with two different actionRows.
