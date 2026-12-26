@@ -298,6 +298,10 @@ test('squad picker with the current squad selected', async ({ page }) => {
   const pickRow = (n: string) => pickDlg(page).locator('.sp-row', { hasText: n });
   await expect(pickRow('Default squad')).toHaveCount(1);
   await expect(pickRow('Night crew')).toHaveCount(1);
+  // the rows sort by squad name (these two's order is pinned; other specs' squads may sit anywhere)
+  const names = await pickDlg(page).locator('.sp-name').evaluateAll((els) => els.map((e) => e.textContent));
+  expect(names.indexOf('Default squad')).toBeLessThan(names.indexOf('Night crew'));
+  await expect(pickDlg(page).locator('.sp-row', { hasText: 'Default squad' }).locator('.sp-tag')).toHaveText('CURRENT'); // the chip rides its row wherever the sort put it
   await expect(pickDlg(page).locator('.sp-row', { hasText: 'Default squad' }).locator('input[type="radio"]')).toBeChecked();
   await expect(pickDlg(page).locator('.warnbar')).toBeHidden(); // the current squad: no restart to warn about
   await expect(pickDlg(page).locator('#squadPickApply')).toBeDisabled();

@@ -8,11 +8,12 @@ test.describe.configure({ mode: 'serial' });
 const name = uniq('notes');
 let id = '';
 
-// Context menu "Notes folder…" answered with `path` in the prompt.
+// The notes flow through the same notesWs the menu used to call (the tab menu's Notes folder shortcut
+// is gone; the Workspace setup dialog becomes its UI home): the native prompt answered with `path`.
 async function setNotes(page: import('@playwright/test').Page, path: string) {
   page.once('dialog', (d) => { expect(d.message()).toContain('Notes folder'); void d.accept(path); });
-  await tab(page, name).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Notes folder…' }).click();
+  const w = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: { id: string }) => x.id === id);
+  await page.evaluate((ws) => (window as any).notesWs(ws), { id, notes: w?.notes });
 }
 const meta = async (page: import('@playwright/test').Page) =>
   (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: { id: string }) => w.id === id);

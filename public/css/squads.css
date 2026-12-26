@@ -847,7 +847,7 @@
   border-color: var(--red);
   background-color: color-mix(in srgb, var(--red) 12%, var(--raised));
 }
-/* the compact Disabled switch of an open card's head row (Q5 A): the house .sw knob (dlgkit.css)
+/* the compact Enabled switch of an open card's head row (Q5 B): the house .sw knob (dlgkit.css)
    after its dim word, inside the actions span so the card keeps its height; the hint rides the title */
 #squadEdit .se-disctl {
   display: inline-flex;

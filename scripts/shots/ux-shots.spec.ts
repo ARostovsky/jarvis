@@ -491,7 +491,7 @@ test('the menus: the workspace tab menu below the tab, the gear menu with its di
   const menu = page.locator('#menu.open');
   await tab(page, WS_NAME).click({ button: 'right' });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Workspace setup…' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Workspace setup' })).toBeVisible();
   await shot(page, '20-tab-menu-1400.png');
   await audit(page, '20-tab-menu-1400.png', '#menu.open');
   await page.keyboard.press('Escape');
