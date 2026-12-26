@@ -239,7 +239,7 @@ test('a divider drag caps at the dock, sticks over a data refresh and holds the 
   const log = page.locator('#log');
   await log.evaluate((e) => { e.scrollTop = Math.min(120, e.scrollHeight); }); // a chat long enough to scroll
   const s0 = await log.evaluate((e) => e.scrollTop);
-  const cap = await page.locator('#panels').evaluate((el) => Math.max(150, el.parentElement!.clientHeight - 380));
+  const cap = await page.locator('#panels').evaluate((el) => Math.max(150, el.parentElement!.clientHeight - 330));
   // grow Metrics far past the dock: the drag stops at the stack room
   const g = (await M.locator('.pn-grip').boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);

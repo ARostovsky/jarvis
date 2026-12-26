@@ -83,10 +83,28 @@ function zoneH(p, ui, cands) {
   const cap = typeof kind.zoneRows === 'function' ? kind.zoneRows(p.body, cands) : kind.zoneRows && cands.length > kind.zoneRows ? cands[kind.zoneRows - 1] : null;
   return cap == null ? '' : `${cap}px`;
 }
-// The stack cap leaves the log its room; what does not fit shrinks the bottom-most zone first, never below two rows.
-const stackCap = (stack) => { // the CSS max-height of #panels: calc(100% - 380px), minus the stack's own rules: the zone children live in the content room, and a 1px overshoot ends as a flexbox shave of the zone bodies
+// One ledger for the drag cap and the release fit, so both price a zone the same way. Its chrome is its
+// head, its divider and the rule above every zone but the first, measured off the live boxes; its want is
+// what its next render paints (a stored height snapped, else its row cap, else the natural content),
+// never a live flexbox squeeze or the leftover of an earlier fit: a re-render prices a zone at exactly
+// this want again, so the drag caps at the room this ledger accepts and a height the grip granted can
+// never be reclaimed by the release fit.
+const zoneChrome = (p) => p.head.getBoundingClientRect().height + p.grip.getBoundingClientRect().height + (parseFloat(getComputedStyle(p.el).borderTopWidth) || 0);
+const zoneWant = (p) => {
+  const z = zoneH(p, loadJson(panelUiKey())[p.panel.panelId] ?? {}, rowCands(kindOf(p), p.body));
+  return z ? parseFloat(z) : p.body.scrollHeight;
+};
+// What the cap holds besides one zone: every other zone's chrome and want, a folded zone its chrome only.
+const othersCost = (stack, skip) => [...stack.children].reduce((a, el) => {
+  if (el === skip) return a;
+  const p = panelMap.get(el.dataset.panel);
+  if (!p) return a;
+  return a + zoneChrome(p) + (el.classList.contains('collapsed') ? 0 : zoneWant(p));
+}, 0);
+// The stack cap leaves the log its room; what does not fit shrinks the zones with room above their floor.
+const stackCap = (stack) => { // the CSS max-height of #panels: calc(100% - 330px), minus the stack's own rules: the zone children live in the content room, and a 1px overshoot ends as a flexbox shave of the zone bodies
   const cs = getComputedStyle(stack);
-  return Math.max(150, stack.parentElement.clientHeight - 380 - (parseFloat(cs.borderTopWidth) || 0) - (parseFloat(cs.borderBottomWidth) || 0));
+  return Math.max(150, stack.parentElement.clientHeight - 330 - (parseFloat(cs.borderTopWidth) || 0) - (parseFloat(cs.borderBottomWidth) || 0));
 };
 function fitZones() {
   const stack = $('panels');
@@ -97,24 +115,54 @@ function fitZones() {
     const p = panelMap.get(el.dataset.panel);
     if (!p) continue;
     fitSum(p);
-    const chrome = p.head.getBoundingClientRect().height + p.grip.getBoundingClientRect().height + (parseFloat(getComputedStyle(el).borderTopWidth) || 0); // the zone's real frame measured off the live boxes: the head, the divider (hidden and 0 when folded) and the rule above every zone but the first; a hardcoded sum would drift with the CSS and leave the leftover to flexbox, which clips rows
+    const chrome = zoneChrome(p);
     if (el.classList.contains('collapsed')) { total += chrome; continue; }
-    const want = p.body.style.height ? parseFloat(p.body.style.height) : p.body.scrollHeight; // scrollHeight: the natural content, whatever a squeeze did to the box
+    const want = zoneWant(p);
     total += chrome + want;
     zones.push({ p, want });
   }
   let deficit = total - cap;
-  // Two passes: the first never shrinks a zone below two rows; the second, only while the stack still does
+  // Two floors: the first never shrinks a zone below two rows; the second, only while the stack still does
   // not fit (tall fixed-height tiles can price the metrics zone's two rows past the cap), drops the floor
-  // to one row rather than leaving the overshoot to flexbox, which shaves every zone mid-row.
+  // to one row rather than leaving the overshoot to flexbox, which shaves every zone mid-row. Within a
+  // floor the shrink spreads in equal shares across the zones with room above it: no single zone (the
+  // bottom-most, the old order) silently eats the whole deficit.
   for (let pass = 1; pass <= 2 && deficit > 0; pass++) {
-    for (let i = zones.length - 1; i >= 0 && deficit > 0; i--) {
-      const z = zones[i], cands = rowCands(kindOf(z.p), z.p.body), min = pass === 1 ? cands[1] ?? cands[0] ?? 24 : cands[0] ?? 24;
-      const h = Math.max(min, snapPx(cands, z.want - deficit));
-      if (h < z.want) { z.p.body.style.height = `${h}px`; deficit -= z.want - h; z.want = h; }
+    let moved = true;
+    while (deficit > 0 && moved) {
+      moved = false;
+      const open = [];
+      for (const z of zones) {
+        const cands = rowCands(kindOf(z.p), z.p.body);
+        const min = (pass === 1 ? cands[1] ?? cands[0] : cands[0]) ?? 24;
+        if (z.want > min + 0.5) open.push({ z, cands, min });
+      }
+      if (!open.length) break;
+      const share = deficit / open.length; // this round's fair bit per zone with room
+      for (const o of open) {
+        if (deficit <= 0) break;
+        const h = Math.max(o.min, snapPx(o.cands, o.z.want - Math.min(o.z.want - o.min, share)));
+        if (h < o.z.want - 0.5) { o.z.p.body.style.height = `${h}px`; deficit -= o.z.want - h; o.z.want = h; moved = true; }
+      }
     }
   }
 }
+// The stored height of a squeezed zone follows what the stack really paints, so a saved size never claims
+// room the fit took back: the grip's tooltip and the next open stay honest. Called only where the squeeze
+// is staying - a drag release (the room assignment the user just made) and a container that actually
+// shrank - never from a data refresh or a replay, whose transient squeeze the next refit undoes from the
+// stored height.
+function reconcileZones() {
+  const stack = $('panels'), all = loadJson(panelUiKey());
+  if (!stack || stack.hidden) return;
+  for (const el of stack.children) {
+    const p = panelMap.get(el.dataset.panel);
+    if (!p || el.classList.contains('collapsed')) continue;
+    const painted = Math.round(p.body.getBoundingClientRect().height);
+    if (all[p.panel.panelId]?.h && painted < all[p.panel.panelId].h) setPanelUi(p.panel.panelId, { h: painted });
+  }
+}
+let lastCap = 0; // the cap of the previous refit: a smaller one means the container itself shrank
 // The window or the panel resized and rows rewrapped: every zone height is computed again.
 function refitZones() {
   const stack = $('panels');
@@ -126,9 +174,12 @@ function refitZones() {
     p.body.style.height = zoneH(p, all[p.panel.panelId] ?? {}, rowCands(kindOf(p), p.body));
   }
   fitZones();
+  const cap = stackCap(stack);
+  if (cap < lastCap - 0.5) reconcileZones(); // the window or the panel shrank: the squeeze is staying, the stored heights follow it
+  lastCap = cap;
 }
 new ResizeObserver(refitZones).observe($('panels'));
-// Drag the divider under a zone to set its height in whole rows; a tooltip counts the rows; double-click returns to the auto height. Kept per panel with the other panel prefs. The drag is capped at the dock room (the stack cap minus the other zones): a zone never takes the log's 380px and never squeezes a neighbour out of sight, so the stored height always fits and no later redraw or data refresh snaps it back. The chat's scroll position is held for the whole drag: the box resizes under it, the view does not move.
+// Drag the divider under a zone to set its height in whole rows; a tooltip counts the rows; double-click returns to the auto height. Kept per panel with the other panel prefs. The drag is capped at the dock room (the stack cap minus the other zones, priced by the same ledger the release fit uses): a zone never takes the log's reserve and never squeezes a neighbour out of sight, so the stored height always fits and no later redraw or data refresh snaps it back. The chat's scroll position is held for the whole drag: the box resizes under it, the view does not move.
 function gripBody(p) {
   const id = () => p.panel.panelId;
   p.grip.addEventListener('pointerdown', (ev) => {
@@ -136,7 +187,6 @@ function gripBody(p) {
     ev.preventDefault();
     document.querySelectorAll('.pn-tip').forEach((e) => e.remove()); // a tip from an earlier drag must not linger over this one
     const kind = kindOf(p), h0 = p.body.getBoundingClientRect().height, y0 = ev.clientY, st = $('panels');
-    const chrome = p.el.getBoundingClientRect().height - h0; // the head, the grip and the borders around the body
     const log = $('log'), top0 = log.scrollTop;
     let ht = h0;
     p.grip.setPointerCapture(ev.pointerId);
@@ -144,10 +194,10 @@ function gripBody(p) {
     const tip = h('div', 'pn-tip'); document.body.append(tip);
     const move = (e) => {
       ht = snapH(kind, p.body, h0 + e.clientY - y0);
-      const room = stackCap(st) - chrome - [...st.children].filter((el) => el !== p.el).reduce((a, el) => a + el.getBoundingClientRect().height, 0) - 1; // what the cap holds besides this zone: the log keeps its room
+      const room = stackCap(st) - zoneChrome(p) - othersCost(st, p.el) - 1; // the cap minus the other zones in the fit's own ledger: the room granted here is the room the release fit accepts, never more
       if (ht > room) {
         const cands = rowCands(kind, p.body), min = cands.length > 1 ? cands[1] : cands[0] ?? 24;
-        ht = Math.max(snapPx(cands, room), min); // the drag stops at the dock edge on a whole row, never below the two-row floor
+        ht = Math.max(snapPx(cands, room), min, h0); // the drag stops at the dock edge on a whole row, never below the two-row floor, and never below the height it started at: a growth drag cannot lose rows to the cap
       }
       p.body.style.height = `${ht}px`;
       log.scrollTop = top0; // the chat box resizes with the dock: its view stays where it was
@@ -160,8 +210,9 @@ function gripBody(p) {
     const end = () => {
       p.grip.removeEventListener('pointermove', move); p.grip.removeEventListener('pointerup', end); p.grip.removeEventListener('lostpointercapture', end);
       p.grip.classList.remove('dragging'); p.el.classList.remove('dragging'); tip.remove();
-      setPanelUi(id(), { h: Math.round(p.body.getBoundingClientRect().height) });
+      setPanelUi(id(), { h: Math.round(ht) }); // the granted height (whole rows): while the stack sat over cap mid-drag the paint was a flexbox squeeze of it, and a stored squeeze the next render snaps a row lower
       p.sig = ''; renderPanels();
+      reconcileZones(); // the room assignment just changed: a zone the fit still squeezed follows its painted height, the saved size never lies
       log.scrollTop = top0; // the rerender refits the stack: the chat view still does not move
     };
     p.grip.addEventListener('pointerup', end); p.grip.addEventListener('lostpointercapture', end);

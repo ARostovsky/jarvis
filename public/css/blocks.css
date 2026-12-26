@@ -3,7 +3,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  max-height: max(150px, calc(100% - 380px));
+  max-height: max(150px, calc(100% - 330px)); /* the log's reserve, measured once: the 45px header, the 66px input row, the 58px worst-case card (three collapsed rows plus the rule, shown by the Agent run details toggle) and the 160px log floor */
   min-height: 0;
   overflow: hidden;
   border-bottom: var(--rule);
