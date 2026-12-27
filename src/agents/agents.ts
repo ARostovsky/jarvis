@@ -63,6 +63,8 @@ import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
+import { createCrons, cronView, MAX_CRONS, type Cron } from '../crons/crons.ts';
+import { cronPrompt, cronToolNames } from '../crons/crons-wiring.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
 import { REPORT_EXTS, reportAt, sharedDirs, type ReportEntry } from './reports.ts';
@@ -133,11 +135,13 @@ function spawned(e: any, repoAt: Map<string, string>): Agent {
 }
 
 // Agent sessions keep their command output on disk, not in a /tmp tmpfs that can run out of inodes. An explicit CLAUDE_CODE_TMPDIR wins.
+// CLAUDE_CODE_DISABLE_CRON turns off the SDK's own session-only cron engine (its timers die with the
+// CLI process and its CronList lies about the next run): Jarvis's server-side cron is the one system.
 function claudeEnv() {
   const dir = process.env.CLAUDE_CODE_TMPDIR || claudeTmpDir();
-  if (!dir) return process.env;
-  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return process.env; } // no disk dir: the claude default
-  return { ...process.env, CLAUDE_CODE_TMPDIR: dir };
+  if (!dir) return { ...process.env, CLAUDE_CODE_DISABLE_CRON: '1' };
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return { ...process.env, CLAUDE_CODE_DISABLE_CRON: '1' }; } // no disk dir: the claude default
+  return { ...process.env, CLAUDE_CODE_TMPDIR: dir, CLAUDE_CODE_DISABLE_CRON: '1' };
 }
 
 // Only the user plugins the squads file lists are loaded into agents (all installed ones would ~5x the tokens per turn).
@@ -1267,6 +1271,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // Every message into a session carries the board notes this agent has not seen yet.
   const lintHint = createLintHint();
   function deliver(a: Agent, text: string, senderWs?: string) {
+    const cronDue = crons.takeQueued(a.id); // a cron tick that fired while this agent could not take it
+    if (cronDue) text = `${cronDue}\n\n${text}`;
     let hinted = false;
     if (a.id === ARBITER && meta.notes && !sessions.has(a.id)) ensureOwnNotes(); // a new session: the notice must ride on this first message
     if (a.id === ARBITER && meta.notes && openItemsOn() && !/^\[pipeline /m.test(text)) { // a pipeline report wants a silent pipeline_advance
@@ -2024,6 +2030,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
     }, async ({ name, dir: from, report, note }) => ok(proposeMetricCollector(name, from, report, note)))] : []),
   ];
 
+  // Cron tools: arbiter only, always on (the scheduler is part of the server). Errors are thrown with a
+  // one-line reason the arbiter reads; the entries live in the workspace, outlive agents and survive
+  // restarts, so nothing here can die with a session.
+  const cronTools = () => [
+    tool('cron_create', `Schedule a timer in the Jarvis server, not in the session: a standard 5-field cron expression in the server's local timezone, e.g. "*/29 * * * *" (every 29th minute) or "0 9 * * 1-5" (weekdays 09:00). The prompt is delivered as a message at each fire, to you or to the agent you name; a cron survives agent stops, arbiter resets and server restarts, and a schedule that fell due while the server was down fires once (the missed occurrences are not replayed). recurring false (default true) fires at the next match once, then deletes itself. The next fire is computed by the server, shown in cron_list and the Crons panel. At most ${MAX_CRONS} per workspace. Never use a cron to poll a job: runner sources own that.`, {
+      cron: z.string().describe('5-field cron expression: minute hour day-of-month month day-of-week'),
+      prompt: z.string().describe('the message delivered at each fire'),
+      recurring: z.boolean().optional().describe('true (default) = fires on every match until deleted; false = fires once at the next match'),
+      agent: z.string().optional().describe('agent id that receives the fire; default you (the arbiter)'),
+    }, async ({ cron, prompt, recurring, agent }) => ok(cronView(crons.create({ cron, prompt, recurring, agent })))),
+    tool('cron_list', 'Every cron of this workspace: id, schedule, prompt, target agent, recurring, last fire and the next fire the server itself computed (a restart does not move it).', {}, async () => ok(crons.list().map(cronView))),
+    tool('cron_delete', 'Delete a cron by its id. A tick it queued for an agent that has not read it yet is dropped with it.', {
+      id: z.string().describe('cron id from cron_list'),
+    }, async ({ id }) => ok(`deleted ${crons.remove(id).removed}`)),
+    tool('cron_update', 'Change the schedule, prompt, target agent or recurring flag of one cron. A changed schedule starts from now. Refuses an invalid expression or an unknown agent.', {
+      id: z.string().describe('cron id from cron_list'),
+      cron: z.string().optional().describe('5-field cron expression: minute hour day-of-month month day-of-week'),
+      prompt: z.string().optional().describe('the message delivered at each fire'),
+      recurring: z.boolean().optional().describe('true = fires on every match until deleted; false = fires once at the next match'),
+      agent: z.string().optional().describe('agent id that receives the fire; default you (the arbiter)'),
+    }, async ({ id, cron, prompt, recurring, agent }) => ok(cronView(crons.update(id, { cron, prompt, recurring, agent })))),
+  ];
+
   // Arbiter only. The server checks every move against the spec; the arbiter supplies the verdict and the values it read from a report.
   const pipelineTools = () => [
     tool('pipeline_start', `Start a pipeline from a spec: a name from pipeline_list (the file <data>/workspaces/<id>/pipelines/<name>.yaml of this workspace's data folder), or the absolute path of a .yaml file. The spec is copied at start: a later edit of the file is applied by the server on its own within seconds (logged as pipeline_reloaded; an invalid or refused change keeps the old snapshot, shown by pipeline_status). Resume a paused pipeline with {pid, resume: true}. A list source holds at most ${maxItems()} items, inline or in its file (limits.maxItems of pipelines.json, default 500; limits.maxPool bounds the pool). The server starts the first items and their step agents. Returns one progress line.`, {
@@ -2146,7 +2175,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const warning = liveTaskWarning([...agents.values()], normalizeTaskSlug(task));
           return ok(warning === undefined ? { removed } : { removed, warning });
         }),
-      ] : []), ...(owner === ARBITER && jobsOn() ? jobsTools() : []), ...(owner === ARBITER && metricCollectorsOn() ? collectorTools() : []), ...(owner === ARBITER && pipelinesOn() ? pipelineTools() : []), ...(owner === ARBITER && meta.notes ? [
+      ] : []), ...(owner === ARBITER && jobsOn() ? jobsTools() : []), ...(owner === ARBITER && metricCollectorsOn() ? collectorTools() : []), ...(owner === ARBITER ? cronTools() : []), ...(owner === ARBITER && pipelinesOn() ? pipelineTools() : []), ...(owner === ARBITER && meta.notes ? [
         tool('notes_message', 'Set the git commit message for this turn\'s changes to the notes folder: one line in imperative mood saying what you changed and why, e.g. "Record PR #2 approval, fix verification and review gotchas". Call once per turn in which you changed the notes; a later call replaces the earlier one.', {
           message: z.string(),
         }, async ({ message }) => (notesMessage(message), ok('noted'))),
@@ -2234,11 +2263,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? pipelineToolNames() : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? [...pipelineToolNames(), ...cronToolNames()] : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // The built-in subagents are out for every agent: they would stay invisible in the graph, and whoever has
       // spawn_agent must use it instead. The harness peer tools are out for every agent too: cross-session
-      // traffic goes through the jarvis buses only.
-      disallowedTools: ['Agent', 'Task', ...HARNESS_PEER_TOOLS],
+      // traffic goes through the jarvis buses only. The SDK cron tools are out as well: their timers are
+      // session-only and die with the process; cron_create is the one cron (CLAUDE_CODE_DISABLE_CRON
+      // in claudeEnv() keeps the engine itself off).
+      disallowedTools: ['Agent', 'Task', 'CronCreate', 'CronDelete', 'CronList', ...HARNESS_PEER_TOOLS],
       ...(a.id !== ARBITER ? sdkLimits(squadLimits()) : {}),
       systemPrompt: {
         type: 'preset', preset: 'claude_code',
@@ -2338,6 +2369,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     await jobs.dispose(); // the workspace leaves: its daemons are killed whatever their restart policy
     await pipeJobs.dispose();
     collectors.stop();
+    crons.stop(); // no more fires; crons.json stays for a restore
     openItems?.stop();
     // shortcut: aborts at once, so the spend of a turn still being interrupted is lost; wait for its result if archiving mid-stop matters
     for (const [id, s] of [...sessions]) kill(id, s);
@@ -2357,6 +2389,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (jobs.hasWork()) jobs.start();
       if (pipeJobs.hasWork()) void pipeJobs.start();
       collectors.start();
+      crons.start();
   if (!jobsOn()) panels.removePanel('jobs'); // a restored jobs panel would show rows nothing updates
       syncOpenItems();
       try {
@@ -2463,6 +2496,26 @@ export function createWorkspace(meta: WorkspaceMeta) {
     try { return jobs.setPollS(runnerId, pollS); } catch (e) { if ((e as { status?: number }).status !== 404) throw e; }
     return pipeJobs.setPollS(runnerId, pollS);
   };
+  // The workspace's own crons: scheduled timers of the server, stored in crons.json of its data folder,
+  // read-only Crons panel, fired at their target agent. A fire the target cannot take (stopped, error,
+  // pooled, gone) queues the tick in memory and deliver() hands it over at the target's next message.
+  const cronText = (c: Cron) => `[cron ${c.id}] ${c.prompt}`;
+  function fireCron(c: Cron) {
+    if (closed) return;
+    const a = agents.get(c.agent);
+    const live = !!a && a.status !== 'stopped' && a.status !== 'error' && !pipelines.parked(a.id) && (a.id === ARBITER || existsSync(a.cwd));
+    emit('cron_fired', { id: c.id, agent: c.agent, ...(live ? {} : { queued: true }) });
+    if (!live) return void crons.queue(c, cronText(c));
+    try {
+      emit('routed', { from: 'system', to: a.id, text: cronText(c) });
+      deliver(a, cronText(c));
+    } catch (e) {
+      console.warn(`cron ${c.id} of ${meta.id} not delivered: ${(e as Error).message}`);
+      crons.queue(c, cronText(c));
+    }
+  }
+  const crons = createCrons({ file: join(dir, 'crons.json'), panels, defaultAgent: ARBITER, knows: (id) => agents.has(id), onFire: fireCron, timers: true });
+  crons.start();
   // Metric collectors: one hub for the server polls them, this sink keeps the values of this workspace; the samples are one shared log in the data dir. The panel is never logged: it is rebuilt from the sample file.
   const collectors = createMetricCollectors({ hub: metricCollectorsHub(), file: join(DATA, 'metric-collector-samples.jsonl'), allowed: () => meta.metricCollectors, panels, timers: true });
   collectors.start();
@@ -2538,6 +2591,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     setRunnerTick: (runnerId: string, pollS: number | null) => setPollSAny(runnerId, pollS),
     cancelRunner: (source: string, runnerId: string) => cancelAny(source, runnerId),
     collectors,
+    crons, // the /api/crons routes: the same store the arbiter's cron tools write
+    agentIds: () => [...agents.values()].filter((a) => a.id === ARBITER || a.logist).map((a) => a.id), // the Agent select of the Crons tab: the arbiter plus this workspace's logists, the only targets besides the arbiter that can take a future tick. A stored cron pointing elsewhere keeps working (the store's own knows() check is unchanged); the picker alone is scoped.
     syncOpenItems,
     refreshOpenItems: () => openItems?.refresh(),
     // Folders chat file paths resolve against, in order: the repo, the notes folder of this workspace, the notes root, the agents' worktrees.

@@ -171,7 +171,7 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 **Panel zones and heights.**
 
 - An open panel is a zone: it scrolls its own rows with the mouse wheel behind its opaque header, and a fade at the bottom marks that more rows are below.
-- A divider under the zone sets its height. Drag it: the height snaps to whole rows and a tooltip near the pointer counts them. Double-click the divider to go back to the automatic height: all rows, capped per panel (Jobs 8 rows, a pipeline 6, Metrics two tile rows or ten list rows).
+- A divider under the zone sets its height. Drag it: the height snaps to whole rows and a tooltip near the pointer counts them. Double-click the divider to go back to the automatic height: all rows, capped per panel (Jobs 8 rows, a pipeline 6, Crons 6, Metrics two tile rows or ten list rows).
 - The height is kept per panel and workspace in your browser.
 - If the panels together are taller than the window, the stack never scrolls: the bottom-most zone shrinks first, never below two rows, and the chat always keeps room (about 160 px).
 
@@ -226,6 +226,14 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - Each running pipeline gets its own panel section: its items, a Pause/Resume button and a pool stepper.
 - The Pipelines button of the header opens the Pipelines dialog: one overlay with the whole pipeline (the RUNS tab: steps, items, queue, escalations; the MANAGE tab: pool, autoscale overrides and metric targets; the read-only SPEC tab) and the spec catalog with a Start button. An escalation routed to you shows answer buttons there.
 - Turn pipelines off with `enabled: false` in `pipelines.json` (see Settings); there is no env flag. Everything about pipelines: [PIPELINES.md](PIPELINES.md).
+
+**The Crons panel.**
+
+- A cron is a scheduled prompt: at each fire, Jarvis sends the prompt to the target agent as a message. The read-only **Crons** panel lists them: the schedule in mono, the prompt (cut off with an ellipsis, the full text in a tooltip), and a tail with the target agent, the next and the last fire; a one-shot shows `once`.
+- You do not make crons in the UI. Tell Jarvis in chat what to schedule, change or delete; it uses its own `cron_create`, `cron_update` and `cron_delete` tools for the workspace. At most 12 crons in one workspace.
+- The timers live in the server, so they survive agent stops, arbiter resets and a Jarvis restart. A fire missed while the server was down (or the workspace archived) happens once at the next start and the schedule resumes from there; a one-shot that missed fires once and deletes.
+- A fire whose target cannot take it (stopped, in error or gone) is held and handed over in front of that agent's next message, so nothing is lost.
+- The panel shows only while the workspace holds a cron; hide it like any other panel in **VIEW**, group **Panels**. The SDK's own session-only cron of the agents is switched off: this is the one cron system.
 
 ![The Runners dialog: three sources, GitHub PRs selected with its running count, the Jobs tab with the inline Cancel confirm](screenshots/runners-dialog.png)
 

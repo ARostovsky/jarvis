@@ -21,11 +21,15 @@ test('the disallowed harness peer tools are real built-ins, and not the jarvis b
   assert.ok(!HARNESS_PEER_TOOLS.some((t) => t.startsWith('mcp__jarvis__')), 'jarvis board tools are a different, allowed bus');
 });
 
-test('arbiter options carry the registry title and the disallow of subagents and harness peers', () => {
+test('arbiter options carry the registry title and the disallow of subagents, harness peers and the SDK cron tools', () => {
   const w = createWorkspace({ id: 'w-at1', name: 'Attribution' });
   const o = w.arbiterOptions();
   assert.equal(o.title, 'jarvis w-at1/arbiter Jarvis');
-  assert.deepEqual(o.disallowedTools, ['Agent', 'Task', 'SendMessage', 'ListAgents']);
+  // The SDK's session-only cron tools stay out (their timers die with the CLI process); jarvis's own
+  // cron_create and friends are the one cron, and each name here is a real SDK built-in.
+  assert.deepEqual(o.disallowedTools, ['Agent', 'Task', 'CronCreate', 'CronDelete', 'CronList', 'SendMessage', 'ListAgents']);
+  for (const t of ['CronCreate', 'CronDelete', 'CronList']) assert.ok((BUILTIN_TOOL_NAMES as readonly string[]).includes(t), `${t} must be an SDK built-in`);
+  assert.ok((o.allowedTools as string[]).some((t) => t === 'mcp__jarvis__cron_create'), 'the jarvis cron tools are allowed for the arbiter');
 });
 
 test('agent sessions refuse inbound harness cross-session messages', () => {

@@ -274,6 +274,16 @@ button.dlg-next {
   font-size: var(--fs-small);
   color: var(--muted);
 }
+/* the third line of a list row (the crons meta: agent, next fire, once): sits under the sub-line in
+   the label column, clipped like it, and hides with it in the narrow strip fold */
+.md-meta {
+  grid-column: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
 .md-sub b {
   font-weight: 600;
   color: var(--dis-word);
@@ -352,9 +362,29 @@ span.md-undo {
   .md-row > .md-undo {
     flex: none;
   }
-  .md-row .md-sub {
+  .md-row .md-sub,
+  .md-row .md-meta {
     display: none;
   }
+}
+
+/* ---- the Crons tab (crons-setup.js) ---- */
+/* expressions read in mono everywhere: the list row's main line, the detail head, the Expression value
+   and the raw 5-field input */
+.crn-mono {
+  font-family: var(--font-mono);
+}
+/* the on-demand delete confirm at the detail pane's foot: the amber question, then its acts
+   (the small Delete that asks for it sits in the head band, the pipelines state-action pattern) */
+.crn-del {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.crn-del-acts {
+  display: flex;
+  gap: var(--gap);
+  justify-content: flex-end;
 }
 
 /* ---- the switch ---- */

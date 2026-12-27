@@ -3,6 +3,7 @@ import { ui } from './ui.js';
 import { runnerSrcList } from './state.js';
 import { guardTabs, openDlg, tabsRow } from './dlgkit.js';
 import { metricCollectorList, collectorsView, renderMetricCollectors, selectCollector, syncCollectorsView } from './metric-collectors.js';
+import { cronsView, syncCronsView } from './crons-setup.js';
 import { runnersView, syncRunnersView } from './runners.js';
 import { squadOf } from './squads.js';
 import { applyMetricsUi, flushMetricsUi } from './panels/metrics-ui.js';
@@ -12,11 +13,12 @@ import { $, arr, h } from './util/dom.js';
 import { toast } from './util/toast.js';
 import { fmtMoment } from './util/time.js';
 
-// Workspace setup: one dialog, five tabs (Squad, Runners, Metric collectors, Panel metrics, Settings), each with
+// Workspace setup: one dialog, six tabs (Squad, Runners, Metric collectors, Panel metrics, Crons, Settings), each with
 // its own Cancel and Save (C8). The Settings tab (Workspace before the rename, first before the reorder) holds
 // the workspace's own facts (the Notes folder row, changed through the house CHANGE box of the set-notes flow,
 // which replaced the old native prompt of wsops.js); the Runners
-// and Metric collectors tabs reuse the master-detail views of their dialogs; the Squad tab (Members before the
+// and Metric collectors tabs reuse the master-detail views of their dialogs; the Crons tab edits the workspace's
+// own cron store through the /api/crons routes (crons-setup.js); the Squad tab (Members before the
 // rename) holds the per-workspace overrides of the squad, the cost ceiling and the
 // members' disabled flags; the
 // Panel metrics tab replaces the old filter popover (which metrics show, the order of the cards
@@ -27,6 +29,7 @@ const TABS = [
   { id: 'runners', label: 'Runners', when: () => runnerSrcList.length > 0 },
   { id: 'collectors', label: 'Metric collectors', when: () => metricCollectorList().length > 0 },
   { id: 'metrics', label: 'Panel metrics', when: () => true }, // Q11: the tab configures the panel, not the collectors
+  { id: 'crons', label: 'Crons', when: () => true }, // always visible: every workspace owns a crons.json, empty or not
   { id: 'workspace', label: 'Settings', when: () => true },
 ];
 let setupId = null; // the workspace the dialog is bound to (its id, not a snapshot: M4)
@@ -74,6 +77,7 @@ export function openWsSetup(w, tab = 'members', select) { // the Squad tab is th
     if (t.id === 'workspace') model = workspaceTab(host, { ws: w });
     else if (t.id === 'runners') model = runnersView(host, { ws: w, onDirty: redraw, inSetup: true }).model;
     else if (t.id === 'collectors') { if (select) selectCollector(select); model = collectorsView(host, { ws: w, onDirty: redraw, inSetup: true }).model; }
+    else if (t.id === 'crons') model = cronsView(host, { ws: w, onDirty: redraw });
     else if (t.id === 'members') model = membersTab(host, { ws: w, onDirty: redraw });
     else model = metricsTab(host, { ws: w, onDirty: redraw });
     return { id: t.id, label: t.label, model: wrap(model), host };
@@ -107,6 +111,7 @@ export function syncWsSetup(list) {
   $('wsSetupSub').textContent = `Workspace ${w.name}`;
   syncRunnersView(w);
   syncCollectorsView(w);
+  syncCronsView(w);
   notesSync?.(w); // the Workspace tab row re-reads the summary it is bound to (M4)
 }
 

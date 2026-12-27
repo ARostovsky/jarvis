@@ -1,4 +1,4 @@
-// Workspace setup: one dialog, five tabs (Squad, Runners, Metric collectors, Panel metrics, Settings; the
+// Workspace setup: one dialog, six tabs (Squad, Runners, Metric collectors, Panel metrics, Crons, Settings; the
 // Cost ceiling tab is gone, the ceiling lives on the squad), each with its own Cancel and Save (C8), the
 // warn dot per dirty tab and the one ask on close that lists the dirty tabs. The Settings tab (Workspace
 // before the rename, first before the reorder) holds the
@@ -32,8 +32,8 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   await menu.getByRole('menuitem', { name: 'Workspace setup' }).click();
   await expect(dlg(page)).toHaveClass('dlg wide');
   await expect(page.locator('#wsSetupSub')).toHaveText(`Workspace ${name}`); // the name exactly as written
-  // the row reads Squad / Runners / Metric collectors / Panel metrics / Settings, in this order
-  expect(await tabsBar(page).locator('.dtab').allInnerTexts()).toEqual(['Squad', 'Runners', 'Metric collectors', 'Panel metrics', 'Settings']);
+  // the row reads Squad / Runners / Metric collectors / Panel metrics / Crons / Settings, in this order
+  expect(await tabsBar(page).locator('.dtab').allInnerTexts()).toEqual(['Squad', 'Runners', 'Metric collectors', 'Panel metrics', 'Crons', 'Settings']);
   // a plain open lands on the Squad tab, the first of the row
   await expect(tabsBar(page).getByRole('tab', { name: 'Squad' })).toHaveAttribute('aria-selected', 'true');
   await expect(tabsBar(page).getByRole('tab', { name: 'Cost ceiling' })).toHaveCount(0); // the ceiling is squad-wide now

@@ -7,6 +7,7 @@ import { mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node
 import { extname, join, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative, DATA_DIR } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
+import { cronView } from '../crons/crons.ts';
 import { LOGIN_ID, listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
 import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, squadModelChanges, setContextPrompt } from '../agents/squads.ts';
 import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
@@ -140,6 +141,10 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/squads/delete': (b) => { deleteSquad(String(b.id), [...workspaces.values()].filter((w) => w.meta.squadId === String(b.id)).map((w) => w.meta.name)); pruneLogists(); refreshSquadTools(); },
   '/api/squads/default': (b) => { setDefaultSquad(String(b.id)); refreshSquadTools(); },
   '/api/pins/add': (b) => addPin(pinScope(b.ws), b),
+  // The Crons tab of Workspace setup: the same store the arbiter's cron tools write, the same one-line
+  // refusals (cronProblem), the same republish of the panel. A create over the cap fails with the
+  // store's own reason; a changed schedule starts from now (the store's update rule).
+  '/api/crons': (b) => ws(b.ws).crons.create(b),
   '/api/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
   '/api/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
   '/api/pins/reorder': (b) => reorderPins(pinScope(b.ws), Array.isArray(b.ids) ? b.ids.map(String) : [], b.sides && typeof b.sides === 'object' ? b.sides : {}),
@@ -198,6 +203,10 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/workspaces/members': (b) => { const out = setWorkspaceMembers(String(b.ws), b.members, b.ceilingUsd); refreshSquadTools(); return out; },
 };
 
+// The cron routes whose id rides in the path: PATCH updates one entry, DELETE removes it (the store
+// also drops a still-queued tick). The body carries the workspace id, like every other route.
+const cronId = (pathname: string): string | undefined => /^\/api\/crons\/([^/]+)$/.exec(pathname)?.[1];
+
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.
 function pipelinePost(pathname: string): ((b: any) => unknown) | undefined {
   if (pathname === '/api/pipelines/start') return (b) => pipelineStart(b.ws, b.spec);
@@ -250,6 +259,13 @@ const server = createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/api/pins') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try { const body = JSON.stringify(listPins(pinScope(url.searchParams.get('ws')))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(body); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/crons') {
+    // The Crons tab list, in the store's own order, plus the workspace's agent ids for the Agent select.
+    if (!ownPage(req)) return void res.writeHead(404).end();
+    const w = workspaces.get(url.searchParams.get('ws') ?? '');
+    if (!w) return void res.writeHead(404).end();
+    try { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ crons: w.crons.list().map(cronView), agents: w.agentIds() })); }
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/panels') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
@@ -374,7 +390,9 @@ const server = createServer(async (req, res) => {
     w.bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 30_000); // clients such as the Telegram bridge (fetch) drop a stream that is silent for 300 s
     req.on('close', () => { w.bus.off('event', send); clearInterval(ping); });
-  } else if ((req.method === 'POST' && (commands[url.pathname] || pipelinePost(url.pathname))) || (req.method === 'PATCH' && patches[url.pathname])) {
+  } else if ((req.method === 'POST' && (commands[url.pathname] || pipelinePost(url.pathname)))
+    || (req.method === 'PATCH' && (patches[url.pathname] || cronId(url.pathname)))
+    || (req.method === 'DELETE' && cronId(url.pathname))) {
     // Any website can POST to localhost; agents run tools, so only accept our own page.
     if (!ORIGINS.has(req.headers.origin ?? '') || req.headers['content-type'] !== 'application/json') {
       res.writeHead(403).end();
@@ -385,7 +403,11 @@ const server = createServer(async (req, res) => {
     // to the destructive stop + start path).
     if (restarting && url.pathname !== '/api/restart') return void res.writeHead(503).end();
     try {
-      const route = req.method === 'PATCH' ? patches[url.pathname] : pipelinePost(url.pathname) ?? commands[url.pathname];
+      const route = req.method === 'PATCH'
+        ? patches[url.pathname] ?? ((b: any) => ws(b.ws).crons.update(cronId(url.pathname)!, b))
+        : req.method === 'DELETE'
+          ? (b: any) => ws(b.ws).crons.remove(cronId(url.pathname)!)
+          : pipelinePost(url.pathname) ?? commands[url.pathname];
       const out = await route(await body(req, url.pathname.startsWith('/api/pins/') ? MAX_PINS_BODY : undefined));
       if (out === undefined) res.writeHead(204).end();
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
