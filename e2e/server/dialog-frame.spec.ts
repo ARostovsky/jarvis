@@ -51,6 +51,35 @@ test('the frame of Connections, and the X returns the focus to the gear', async 
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('gear');
 });
 
+// The close event of a dialog is a queued task, but close() drops the open attribute at once: a
+// re-ask inside that window reopens the choice dialog before the stale close event runs. The re-ask
+// must hand the first ask its answer, and the stale close must no-op on the reopened dialog instead
+// of resolving the second ask as a cancel and orphaning the first ask's promise.
+test('the choice dialog: a re-ask inside the close-event window resolves both asks, the stale close no-ops', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const src = '/js/util/choose.js'; // a variable, so tsc does not try to resolve the served URL
+    const { choose } = await import(src);
+    const choice = document.querySelector('#choice') as HTMLDialogElement;
+    const seen: string[] = [];
+    (window as unknown as { __seen: string[] }).__seen = seen;
+    choice.addEventListener('close', () => seen.push(choice.open ? 'stale' : 'real'));
+    const first = choose('ONE', '', 'first?', [{ value: 'discard', label: 'DISCARD', danger: true }]);
+    (document.querySelector('#choiceButtons button[value="discard"]') as HTMLButtonElement).click(); // form submit: closed, close event queued
+    const second = choose('TWO', '', 'second?', [{ value: 'ok', label: 'OK' }]); // the re-ask, same task: reopen before the queued event
+    (window as unknown as { __answers: Promise<string[]> }).__answers = Promise.all([first, second]);
+  });
+  await expect(page.locator('#choiceTitle')).toHaveText('TWO'); // the reopen shows the second ask
+  await page.evaluate(() => new Promise((r) => setTimeout(r))); // let the queued close event run
+  expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual(['stale']); // it fired on the reopened dialog and no-opped
+  await expect(page.locator('#choice')).toBeVisible(); // the stale close did not swallow the reopen
+  await page.locator('#choiceButtons button', { hasText: /^OK$/ }).click();
+  await expect(page.locator('#choice')).not.toBeVisible();
+  // awaiting the answers first waits out the queued close task: the resolver runs in that event
+  expect(await page.evaluate(() => (window as unknown as { __answers: Promise<string[]> }).__answers)).toEqual(['discard', 'ok']); // no orphaned promise
+  expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual(['stale', 'real']); // the second ask's own close resolved it
+});
+
 test('the frame of Archived workspaces', async ({ page }) => {
   const tag = uniq('frame');
   const ws = await createWs(page, `arch-${tag}`, {});

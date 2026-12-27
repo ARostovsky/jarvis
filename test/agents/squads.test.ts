@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, swapLoginModels, squadModelChanges, squadsFile, contextPromptFor, type Role, type Squad, type SquadModelChanges } from '../../src/agents/squads.ts';
 import { updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig } from '../../src/agents/squads-config.ts';
+import { LOGIN_ID, updateLoginSettings } from '../../src/agents/connections.ts';
+import { initSquadsConfig, readSquadsConfig } from '../../src/agents/squads-config.ts';
 
 const ROLE: Role = { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder' };
 const squad = (over: Record<string, unknown> = {}) => ({ name: 'Main', roles: [ROLE], ...over });
@@ -250,12 +252,13 @@ test('memberEnabled: the workspace override wins over the squad flag, no overrid
 test('contextPrompts: the tolerant read keeps one text per connection id, the lookup resolves by connection, a write keeps the map', () => {
   const d = home();
   try {
-    writeFile(JSON.stringify({ version: 1, contextPrompts: { gw: '  Be terse.  ', empty: '', junk: 5 }, squads: [{ id: 'a', name: 'A', roles: [ROLE] }] }));
+    writeFile(JSON.stringify({ version: 1, contextPrompts: { gw: '  Be terse.  ', '@login': 'Login words.', empty: '', junk: 5 }, squads: [{ id: 'a', name: 'A', roles: [ROLE] }] }));
     const s = readStore();
-    assert.deepEqual(s.contextPrompts, { gw: 'Be terse.' }); // trimmed; empty and non-string values drop away
+    assert.deepEqual(s.contextPrompts, { gw: 'Be terse.', '@login': 'Login words.' }); // trimmed; empty and non-string values drop away
     assert.equal(contextPromptFor(s, 'gw'), 'Be terse.');
+    assert.equal(contextPromptFor(s, LOGIN_ID), 'Login words.'); // the reserved login key: what a no-connection role reads
     assert.equal(contextPromptFor(s, 'other'), ''); // a connection with no prompt of its own
-    assert.equal(contextPromptFor(s, undefined), ''); // the Anthropic login has no connection id
+    assert.equal(contextPromptFor(s, undefined), ''); // no id still means no prompt: the login reads the @login key
     assert.equal(contextPromptFor({ version: 1, squads: [] }, 'gw'), ''); // a store without the map
     // an API write validates against connections.json, so the gateway must exist there, and the map survives the round trip
     mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });

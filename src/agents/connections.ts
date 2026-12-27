@@ -20,6 +20,7 @@ export type ModelEntry = {
   contextWindow?: number; // tokens; without it the session-reported window is used
   reset?: { softPercent?: number; hardPercent?: number }; // percents of the context window, defaults 50 and 75, soft below hard
   pricing?: { inputUsdPerMtok?: number; outputUsdPerMtok?: number; cacheReadUsdPerMtok?: number }; // absent = cost $0
+  thinking?: boolean; // false sends `thinking: {"type":"disabled"}` with the session options; absent = the SDK default (the model thinks when it wants)
 };
 export type Connection = { id: string; name: string; baseUrl: string; apiKey: string; harness: Harness; models: ModelEntry[]; effortMap?: EffortMap };
 // Settings of the built-in Anthropic login (the '' key): the editable part of a row that is not a stored
@@ -56,6 +57,7 @@ const modelsOf = (v: unknown, login = false): ModelEntry[] =>
   (Array.isArray(v) ? v.filter((m: any) => m && typeof m.id === 'string') : []).map((m: any) => ({
     id: str(m.id), ...(str(m.label) ? { label: str(m.label) } : {}), capabilities: capsOf(m, login),
     ...(Number.isInteger(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
+    ...(m.thinking === false ? { thinking: false } : {}), // only the off state is stored: true is the default and normalizes away
     ...(m.reset && typeof m.reset === 'object' ? { reset: { ...(Number.isInteger(m.reset.softPercent) ? { softPercent: m.reset.softPercent } : {}), ...(Number.isInteger(m.reset.hardPercent) ? { hardPercent: m.reset.hardPercent } : {}) } } : {}),
     ...(m.pricing && typeof m.pricing === 'object' ? { pricing: { ...(typeof m.pricing.inputUsdPerMtok === 'number' ? { inputUsdPerMtok: m.pricing.inputUsdPerMtok } : {}), ...(typeof m.pricing.outputUsdPerMtok === 'number' ? { outputUsdPerMtok: m.pricing.outputUsdPerMtok } : {}), ...(typeof m.pricing.cacheReadUsdPerMtok === 'number' ? { cacheReadUsdPerMtok: m.pricing.cacheReadUsdPerMtok } : {}) } } : {}),
   }));
@@ -170,6 +172,11 @@ export function deleteConnection(id: string, usedBy: number) {
 // Not a Connection: the model catalog, the effort map and the per-model context limits of the built-in login.
 // It never gains an id, name, baseUrl, apiKey or harness, and resolveConnection(undefined) keeps meaning
 // "login, no connection".
+
+// The reserved pseudo-id of the built-in Anthropic login in the store-level contextPrompts map of squads.json:
+// the login is not a stored connection, so its context prompt needs a stable key of its own. Real ids are
+// c-<hex>, so '@' can never collide with one. The id is immortal: no delete path may remove or empty it.
+export const LOGIN_ID = '@login';
 
 // The login's effort map, applied to every role that runs under no connection. Read per call like the rest of the store.
 export const loginEffortMap = (): EffortMap | undefined => readStore().login?.effortMap;

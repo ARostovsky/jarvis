@@ -206,8 +206,8 @@ test('scene: a connection, an approved runner, an approved collector with a secr
   await metricsUiOn(page, ws);
 });
 
-// Connections detail: the four sections of a stored gateway, the shared box style, the secret API key.
-test('Connections detail: Identity, Endpoint, Models, Effort map', async ({ page }) => {
+// Connections detail: the five sections of a stored gateway, the shared box style, the secret API key.
+test('Connections detail: Identity, Endpoint, Models, Effort map, Context prompt', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 1000 });
   await page.goto('/');
@@ -218,8 +218,8 @@ test('Connections detail: Identity, Endpoint, Models, Effort map', async ({ page
   await dlg.locator('.cd-row', { hasText: 'Shots gateway' }).click();
   await expect(dlg.getByLabel('Name')).toHaveValue('Shots gateway');
   const secs = () => dlg.locator('#connDetail .se-sec');
-  await expect(secs()).toHaveCount(4);
-  await expect(secs().locator('.se-sec-t')).toHaveText(['Identity', 'Endpoint', 'Models', 'Effort map']);
+  await expect(secs()).toHaveCount(5);
+  await expect(secs().locator('.se-sec-t')).toHaveText(['Identity', 'Endpoint', 'Models', 'Effort map', 'Context prompt']);
   await expect(dlg.getByLabel('API key')).toHaveAttribute('type', 'password');
   await expect(dlg.getByLabel('API key')).toHaveClass(/secret/);
   for (const [k, v] of [['low', 'low'], ['medium', 'high'], ['high', 'max']] as const) await expect(dlg.getByLabel(`${k} sends`)).toHaveValue(v);

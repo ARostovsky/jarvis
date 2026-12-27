@@ -42,6 +42,24 @@ test('a model label round trips; absent or blank means absent, so the id stays t
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+// The per-model thinking switch: thinking:false is the only stored state (the sessions of such a model
+// run with the SDK thinking option disabled); true or absent normalizes away, so the default never
+// carries a key and a hand edit cannot smuggle a half value past the tolerant parse.
+test('a model entry thinking:false round trips; thinking:true or absent stores nothing', () => {
+  const d = home();
+  try {
+    const c = createConnection({ ...input, models: [...MODELS,
+      { id: 'no-think', capabilities: { vision: false, websearch: true }, thinking: false },
+      { id: 'thinks', capabilities: { vision: false, websearch: true }, thinking: true }] });
+    const m = readStore().connections[0].models;
+    assert.equal(m[2]!.thinking, false);
+    assert.equal('thinking' in m[3]!, false); // true is the default: it stores nothing
+    assert.equal(listConnections().connections[0]!.models[2]!.thinking, false); // the public view carries it
+    updateConnection(c.id, { ...input, models: [...MODELS, { id: 'no-think', capabilities: { vision: false, websearch: true } }] });
+    assert.equal('thinking' in readStore().connections[0].models[2]!, false); // a save without the field clears it
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('claudePath: absent or blank means no override; the accessor reads the file every call', () => {
   const d = home();
   try {

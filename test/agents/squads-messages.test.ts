@@ -47,10 +47,12 @@ test('messages: the cross-field rules of section 6, in the same plain form', () 
     ['squads.json: defaultSquadId (default squad) names "gone" which is not one of the squads. Allowed: the id of one of the squads.']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, arbiter: { connection: 'gone', model: 'm' } }] }),
     ['squads.json: squads item 1.arbiter.connection (connection) names "gone" which is not in connections.json. Allowed: the id of a connection in connections.json.']);
-  // the per-connection context prompts: a valid map passes, a key naming a missing connection faults like a role's own
+  // the per-connection context prompts: a valid map passes, the reserved @login key is one of the valid ids,
+  // a key naming a missing connection faults like a role's own
   assert.deepEqual(msgs({ contextPrompts: { gw: 'Be terse.' } }), []);
+  assert.deepEqual(msgs({ contextPrompts: { '@login': 'Be terse.' } }), []);
   assert.deepEqual(msgs({ contextPrompts: { gone: 'Be terse.' } }),
-    ['squads.json: contextPrompts.gone (context prompt) names "gone" which is not in connections.json. Allowed: the id of a connection in connections.json.']);
+    ['squads.json: contextPrompts.gone (context prompt) names "gone" which is not in connections.json. Allowed: the id of a connection in connections.json, or "@login" for the built-in Anthropic login.']);
 });
 
 test('messages: the login catalog rules, in the same plain form', () => {
@@ -144,6 +146,8 @@ const BAD: unknown[] = [
   { version: 1, contextPrompts: 5, squads: [SQUAD] },
   { version: 1, contextPrompts: { gone: 'x' }, squads: [SQUAD] },
   { version: 1, contextPrompts: { gw: 5 }, squads: [SQUAD] },
+  { version: 1, contextPrompts: { '@login': 5 }, squads: [SQUAD] },
+  { version: 1, contextPrompts: { '@login': 'x', gone: 'y' }, squads: [SQUAD] },
   { version: 1, squads: [SQUAD, SQUAD] },
   { version: 2, squads: [SQUAD] },
 ];
