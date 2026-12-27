@@ -80,7 +80,7 @@ test('every agent gets host_load pre-approved and the pacing rule, whatever the 
   } finally { restore(); }
 });
 
-test('host_load answers from the hub sample: ok with values, then hold, bad, stale, disabled, unapproved', async () => {
+test('host_load answers from the hub sample: ok with values, then hold, bad, stale, disabled, unapproved - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const w = addWorkspace('hl-flow', undefined, {}, notes), id = w.meta.id;
   // A queued turn (the approval note) ends with an empty result first, so wait for the result that carries the tool's JSON.
   const load = async () => {

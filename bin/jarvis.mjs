@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { statusLines } from '../src/server/env-flag.ts';
 import { limitedCommand, limitsFromEnv } from '../src/server/limits.ts';
 import { rotateLog } from '../src/server/log-rotate.ts';
+import { waitRestart } from '../src/server/restart-outcome.ts';
 import '../src/server/local-env.ts'; // ~/.config/jarvis/env first: PORT and XDG_DATA_HOME below may come from it
 
 const PORT = Number(process.env.PORT ?? 7777);
@@ -18,6 +19,8 @@ const PID = join(DATA, 'server.pid');
 const LOG = join(DATA, 'server.log');
 
 const up = () => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false);
+// /api/boot of the serving server: its pid, -1 for any HTTP answer without one (503 while a restart runs, 404 on a server too old), 0 when nothing answers.
+const boot = () => fetch(`${URL}/api/boot`).then(async (r) => { if (!r.ok) return -1; return Number((await r.json()).pid) || -1; }, () => 0);
 const pid = () => { try { return Number(readFileSync(PID, 'utf8')); } catch { return 0; } };
 
 async function start() {
@@ -39,7 +42,8 @@ async function start() {
   }
   console.log(`jarvis: ${URL}`);
   if (started) for (const l of statusLines()) console.log(l); // only for a server this run started: a running one keeps its own settings
-  spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL], { detached: true, stdio: 'ignore' }).unref();
+  // Open the tab only on a fresh boot: a check-habit run against an already-up server must not multiply tabs. --no-open suppresses even that.
+  if (started && !process.argv.includes('--no-open')) spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL], { detached: true, stdio: 'ignore' }).unref();
 }
 
 async function stop() {
@@ -54,12 +58,30 @@ const cmd = process.argv[2] ?? 'start';
 if (cmd === 'start') await start();
 else if (cmd === 'stop') await stop();
 else if (cmd === 'restart') {
-  // Up: ask the server to restart itself (soft restart: running turns drain first, the port never goes down).
-  // Down, or a server too old for the route: plain stop + start.
+  // Up: ask the server to restart itself (soft restart: running turns drain first, the port never goes down),
+  // then wait for the real outcome: a new pid means the handoff child took the port, the old pid means the
+  // server aborted the restart and kept serving (softRestart logs the reason). Down, or a server too old for
+  // /api/boot to answer a pid: plain stop + start.
   if (await up()) {
     try {
+      const before = await boot();
       const r = await fetch(`${URL}/api/restart`, { method: 'POST', headers: { origin: `http://127.0.0.1:${PORT}`, 'content-type': 'application/json' } });
-      if (r.ok) { console.log(`jarvis: restarting ${URL} (running agent turns finish first, bounded by JARVIS_RESTART_GRACE_S)`); process.exit(0); }
+      if (r.ok) {
+        console.log(`jarvis: restarting ${URL} (running agent turns finish first, bounded by JARVIS_RESTART_GRACE_S)`);
+        if (before <= 0) { console.log('jarvis: restart outcome unknown: this server predates the outcome wait'); process.exit(0); }
+        // The wait spans the drain too, not just the server's 10 s handoff window, so a long grace does not read as an abort.
+        const asked = Number(process.env.JARVIS_RESTART_GRACE_S ?? 30);
+        const graceS = Number.isFinite(asked) && asked >= 0 ? asked : 30;
+        let interrupted = false;
+        const onInt = () => { interrupted = true; };
+        process.on('SIGINT', onInt); // a Ctrl-C during the wait cancels the polling; the outcome stays unknown
+        const out = await waitRestart(before, boot, (graceS + 15) * 1000, () => interrupted);
+        process.off('SIGINT', onInt);
+        if (out === 'cancelled') { console.log('jarvis: restart outcome unknown (interrupted while waiting)'); process.exit(130); }
+        if (out === 'aborted') { console.error(`jarvis: restart aborted: the new server did not come up - see ${LOG} for the reason`); process.exit(1); }
+        console.log(`jarvis: restarted, pid ${out.pid}`);
+        process.exit(0);
+      }
     } catch {}
   }
   await stop();
@@ -94,4 +116,4 @@ else if (cmd === 'runner-check') {
   const { ok, text } = pipelineCheck(SPEC_NAME.test(rest[0]) ? rest[0] : resolve(rest[0]), data && resolve(data));
   console.log(text);
   process.exit(ok ? 0 : 1);
-} else console.log('usage: jarvis [start|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|metric-collector-check <folder>|pipeline-check <file|name> [--data <dir>]]');
+} else console.log('usage: jarvis [start [--no-open]|stop|restart|status|logs|voice-setup|runner-check <folder> <id>|metric-collector-check <folder>|pipeline-check <file|name> [--data <dir>]]');

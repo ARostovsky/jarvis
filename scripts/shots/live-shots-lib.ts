@@ -23,7 +23,7 @@ export const openLive = async (page: Page, wsId: string) => {
   await page.goto('/');
   const t = page.locator('#tabs button').filter({ has: page.locator('.tn', { hasText: new RegExp(`^${w.name}$`) }) });
   await t.click();
-  await expect(t).toHaveClass('active');
+  await expect(t).toContainClass('active'); // a tab at >= 80% of its cost ceiling also carries hasc
   await page.waitForFunction('es.readyState === 1 && !replaying', undefined, { timeout: 120_000 });
   return w;
 };

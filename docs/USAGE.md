@@ -315,7 +315,7 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 
 ## Settings
 
-`jarvis start` and `jarvis restart` print whether voice input and the Telegram bridge are on and where each setting came from. Details: [VOICE.md](VOICE.md#configuration), [TELEGRAM.md](TELEGRAM.md#start-with-jarvis).
+`jarvis start` and `jarvis restart` print whether voice input and the Telegram bridge are on and where each setting came from. Details: [VOICE.md](VOICE.md#configuration), [TELEGRAM.md](TELEGRAM.md#start-with-jarvis). `jarvis restart` also waits for the restart to finish and prints the outcome: the new pid, or that the restart was aborted (the new server did not come up; the reason is in `server.log` in the data folder). A Ctrl-C during the wait leaves the outcome unknown.
 
 All optional. Set as environment variables before `jarvis` or `npm start`:
 

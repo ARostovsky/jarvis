@@ -1,5 +1,6 @@
-// Preloaded by `npm test` (node --import): a JARVIS_* flag in the caller's shell must not change a test result.
+// Preloaded by `npm test`, `npm run test:slow` and `npm run test:full` (node --import): a JARVIS_* flag in the caller's shell must not change a test result.
 // Every JARVIS_* variable is dropped, then the few defaults all tests rely on are set. A test that needs another value sets it itself.
+// JARVIS_TEST_LANE is the one exception: the npm scripts pin it (test = fast, test:slow, test:full), and a run outside them (a single file, say) falls back to the full lane.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +9,9 @@ import { resolveRunnersConfig, setRunnersConfig } from '../src/runners/runners-c
 import { resolveCollectorConfig, setCollectorConfig } from '../src/metric-collectors/metric-collectors-config.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../src/pipeline/pipelines-config.ts';
 
-for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_')) delete process.env[k];
+for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_') && k !== 'JARVIS_TEST_LANE') delete process.env[k];
 Object.assign(process.env, {
+  JARVIS_TEST_LANE: process.env.JARVIS_TEST_LANE ?? 'full', // fast skips the ten slow-lane tests, slow runs only them
   JARVIS_VOICE: '0', // voice stays off unless a test turns it on
   JARVIS_VOICE_MUTE_OUTPUT: '0',
   JARVIS_TMPGUARD: '0', // test servers never sweep the real /tmp

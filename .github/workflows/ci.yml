@@ -30,6 +30,7 @@ jobs:
         run: npm run check:ui
       - name: Lint (UI)
         run: npm run lint
+      # The fast unit lane; the release workflow's full lane also covers the ten slow-lane tests.
       - run: npm test
 
   e2e:

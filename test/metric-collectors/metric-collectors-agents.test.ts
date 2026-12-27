@@ -107,7 +107,7 @@ test('a metric collector: propose, approve (note), panel from the sink, tools, a
 // The dependents guard: an out-of-band edit flips an approved collector to 'changed' at its next poll, and each
 // workspace whose pipelines tick on it gets one system note that names the collector and the pipelines. A collector
 // nothing depends on stays as quiet as before.
-test('an out-of-band edit of a collector with dependents wakes the arbiter once per flip; no dependents, no note', async () => {
+test('an out-of-band edit of a collector with dependents wakes the arbiter once per flip; no dependents, no note - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const w = addWorkspace('mflip', undefined, {}, notes), id = w.meta.id;
   const dir = getCollectorConfig().paths.sourcesDir;
   const make = (name: string) => {
