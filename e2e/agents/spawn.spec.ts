@@ -108,12 +108,12 @@ test('an agent has no spawn tool and no sub-agent text unless the arbiter passes
   await expect.poll(() => /systemPrompt=/.test(texts('plain')) && /systemPrompt=/.test(texts('boss')) && /settings=/.test(texts('plain')) && /settings=/.test(texts('boss'))).toBe(true);
   expect(texts('plain')).not.toContain('spawn_agent');
   expect(texts('plain')).not.toContain('sub-agents'); // the delegation wording; "a background command or sub-agent finishes" in BACKGROUND_RUN_RULES is not delegation text
-  expect(texts('plain')).toContain('disallowedTools=["Agent","Task","SendMessage","ListAgents"]'); // the built-in subagents and the harness peer tools stay out for every agent
+  expect(texts('plain')).toContain('disallowedTools=["Agent","Task","CronCreate","CronDelete","CronList","SendMessage","ListAgents"]'); // the built-in subagents, the SDK cron tools and the harness peer tools stay out for every agent
   expect(texts('plain')).toContain('"crossSessionInbound":"refuse"'); // the session settings refuse inbound harness cross-session messages
   expect(texts('plain')).toContain(`title="jarvis ${id}/`); // the registry title names the workspace and the agent
   expect(texts('plain')).toContain(' plain"');
   expect(texts('boss')).toContain('mcp__jarvis__spawn_agent');
-  expect(texts('boss')).toContain('disallowedTools=["Agent","Task","SendMessage","ListAgents"]');
+  expect(texts('boss')).toContain('disallowedTools=["Agent","Task","CronCreate","CronDelete","CronList","SendMessage","ListAgents"]');
   expect(texts('boss')).toContain('delegate with spawn_agent');
 });
 

@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:crons:1",
+  "title": "Jarvis crons file (<data>/workspaces/<id>/crons.json)",
+  "description": "The scheduled timers of one workspace. Jarvis writes it through a temp file and rename after every change and every fire; a person may edit it while the server is down. On start each entry is validated against this schema and its expression parsed; an invalid entry is dropped with a warning in server.log, the rest run. A version above 1 is never rewritten: mutations are refused until Jarvis is updated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "crons"
+  ],
+  "properties": {
+    "version": {
+      "title": "crons file version",
+      "type": "integer",
+      "const": 1,
+      "x-required-group": "must-have",
+      "description": "Version of this file format. Jarvis writes version 1; a file with a higher version is read by nobody and never rewritten.",
+      "x-allowed": "the number 1"
+    },
+    "crons": {
+      "title": "crons",
+      "type": "array",
+      "x-required-group": "must-have",
+      "description": "One entry per scheduled timer, in creation order.",
+      "x-allowed": "a list of cron entries",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "cron",
+          "prompt",
+          "agent",
+          "recurring",
+          "createdAt",
+          "nextDue"
+        ],
+        "properties": {
+          "id": {
+            "title": "cron id",
+            "type": "string",
+            "pattern": "^cron-[0-9a-f]{8}$",
+            "description": "Stable id, shown by cron_list and the Crons panel.",
+            "x-allowed": "\"cron-\" plus 8 hex characters"
+          },
+          "cron": {
+            "title": "schedule",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Standard 5-field cron expression in the server's local time, e.g. \"*/29 * * * *\" or \"0 9 * * 1-5\".",
+            "x-allowed": "5 cron fields: minute hour day-of-month month day-of-week"
+          },
+          "prompt": {
+            "title": "prompt",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "The message delivered to the agent at each fire.",
+            "x-allowed": "a text of 1 to 4000 characters"
+          },
+          "description": {
+            "title": "description",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The optional user-facing note the Crons panel shows in the prompt's place; absent when the cron has none (every cron stored before the field existed).",
+            "x-allowed": "a note of 1 to 200 characters, or nothing"
+          },
+          "agent": {
+            "title": "target agent",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Id of the agent that receives the fire; \"arbiter\" for the workspace's own arbiter.",
+            "x-allowed": "an agent id of this workspace"
+          },
+          "recurring": {
+            "title": "recurring",
+            "type": "boolean",
+            "description": "true = fire on every match until deleted; false = fire once at the next match, then the entry is removed.",
+            "x-allowed": "true or false"
+          },
+          "createdAt": {
+            "title": "created at",
+            "type": "integer",
+            "minimum": 0,
+            "description": "When the cron was created, ms since the epoch.",
+            "x-allowed": "a whole number of milliseconds"
+          },
+          "lastFired": {
+            "title": "last fired",
+            "type": "integer",
+            "minimum": 0,
+            "description": "When this cron last fired, ms since the epoch; absent when it never fired.",
+            "x-allowed": "a whole number of milliseconds"
+          },
+          "nextDue": {
+            "title": "next due",
+            "type": "integer",
+            "minimum": 0,
+            "description": "When this cron is next due, ms since the epoch. A value in the past at server start means the schedule fell due during downtime: the cron fires once (coalesced, stale occurrences skipped) and then resumes its schedule.",
+            "x-allowed": "a whole number of milliseconds"
+          }
+        }
+      }
+    }
+  }
+}

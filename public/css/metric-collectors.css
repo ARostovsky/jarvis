@@ -463,6 +463,18 @@
   background: var(--cyan-a12);
   outline: var(--focus);
 }
+/* the crons foot button shares the idiom and disables at the 12-cap (the crons tab): muted word, no
+   underline, no hover; the disabled tooltip carries the store's own refusal */
+.coll-foot .coll-new:disabled {
+  color: var(--muted);
+  border-bottom-color: transparent;
+  cursor: default;
+}
+.coll-foot .coll-new:disabled:hover,
+.coll-foot .coll-new:disabled:focus-visible {
+  background: none;
+  outline: none;
+}
 
 /* the New collector prompt builder (Q30 C): the five type chips ride the shared preset-chip look, the
    read-only preview is the mono block whose text is exactly what Send delivers */

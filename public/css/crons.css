@@ -1,0 +1,44 @@
+/* The Crons panel: one read-only row per scheduled timer, the house row look of .jr/.ci
+   (left edge bar, one line): the schedule in mono, the description's head (the prompt's only when
+   no description exists) cut by an ellipsis, the next fire at the right end. The rest (the full
+   prompt, the agent, the last fire) rides the row's title, the house hover pattern of every
+   clipped row text. */
+.cr {
+  --e: var(--cyan-dim);
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 4px 3px 23px;
+  margin-bottom: 6px;
+  font: 400 14px/1.35 var(--font-ui);
+}
+.cr::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  background: var(--e);
+}
+.cr:hover {
+  background: var(--cyan-a08); /* the one row-hover tier of every row list */
+}
+.cr-sched {
+  font: 400 12px var(--font-mono);
+  color: var(--cyan);
+  white-space: nowrap;
+}
+.cr-prompt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-meta {
+  font: 400 12px var(--font-ui);
+  color: var(--gray);
+  white-space: nowrap;
+}

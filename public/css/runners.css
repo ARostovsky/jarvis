@@ -52,7 +52,7 @@
 }
 .rd-title .btn {
   flex: none;
-  margin-left: auto;
+  margin: 0 0 0 auto; /* flush right of the band: the margin reset beats the dialog button's own 6px margin-right, the pipelines .pl-head .btn idiom */
 }
 .rd-desc {
   margin: 0;

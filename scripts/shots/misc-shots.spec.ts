@@ -206,8 +206,8 @@ test('workspace-setup.png: the Panel metrics tab, two curated collectors, search
   const dlg = page.locator('#wsSetup');
   await expect(dlg).toBeVisible();
   const tabs = dlg.locator('.ws-tabs .dtab');
-  await expect(tabs).toHaveCount(3);
-  for (const [i, label] of ['Squad', 'Panel metrics', 'Settings'].entries()) await expect(tabs.nth(i)).toHaveText(label);
+  await expect(tabs).toHaveCount(4);
+  for (const [i, label] of ['Squad', 'Panel metrics', 'Crons', 'Settings'].entries()) await expect(tabs.nth(i)).toHaveText(label);
   await expect(dlg.getByText('Cost ceiling')).toHaveCount(0); // the tab is gone with the workspace ceiling
   const top = dlg.locator('.mt-top');
   await expect(top.locator('.mt-search')).toBeVisible(); // the Find a metric search
