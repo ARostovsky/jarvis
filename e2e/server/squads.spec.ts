@@ -66,6 +66,7 @@ test('PATCH /api/workspaces/squad assigns the squad and restarts the session; ab
   expect(eventsOf(ws).find((e) => e.type === 'squad')).toMatchObject({ squadId: 'sq-b' });
   expect(eventsOf(ws).some((e) => e.type === 'session' && e.agentId === 'arbiter' && e.sessionId === undefined)).toBe(true); // the restart dropped the old session id
   expect(eventsOf(ws).find((e) => e.type === 'text' && e.text?.includes('Squad is now'))?.text).toContain('Squad is now "Squad B"');
+  expect(eventsOf(ws).find((e) => e.type === 'text' && e.text?.includes('Squad is now'))?.notice).toBe(true); // a server notice (gray italic), so a finish unfold never serves it as the report body
   expect(await wsOf(ws)).toMatchObject({ squadId: 'sq-b', squadLabel: 'Squad B', arbiterModel: 'm-b' }); // squad B's own arbiter model
   expect(await wsOf(other)).toMatchObject({ squadId: 'sq-a', squadLabel: 'Squad A' }); // per workspace: the other one keeps the default
 

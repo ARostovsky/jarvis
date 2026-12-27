@@ -309,10 +309,20 @@
   color: var(--amber);
 }
 #log .report {
-  color: #d9b77a;
+  color: var(--report);
 }
 #log .result {
   color: var(--cyan);
+}
+#log .pipe {
+  color: var(--ok);
+}
+#log .notice {
+  color: var(--label);
+  font-style: italic;
+}
+#log .err {
+  color: var(--red);
 }
 #log .more {
   cursor: pointer;

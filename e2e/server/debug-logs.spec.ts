@@ -6,8 +6,8 @@ import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, ORIGIN, uniq, tmp, tab, type Page } from '../helpers.ts';
 
 // JARVIS_DEBUG_LOGS=1 on a server of its own: the requests Jarvis itself sends (the LLM gateway test) are logged
-// with method, URL, status and bodies. The agent log in the UI never cuts a tool call text, flag or not: that
-// half runs on the worker's shared server, which has the flag off.
+// with method, URL, status and bodies. The agent log in the UI caps a big tool call text the same way flag or
+// not: that half runs on the worker's shared server, which has the flag off.
 const PORT = MAIN_PORT + 2100;
 const URL = `http://127.0.0.1:${PORT}`;
 let server: ChildProcess | undefined;
@@ -62,7 +62,7 @@ test('with the flag on, Jarvis logs its own requests with method, URL, status an
   }
 });
 
-test('the agent log shows a tool call text in full with the flag off', async ({ page }) => {
+test('a big tool call caps its raw line and unfolds the pretty tree, flag or not', async ({ page }) => {
   // Absolute URLs: the page's baseURL is the debug-logs server above, this test sits on the worker's shared server.
   const headers = { origin: ORIGIN };
   const name = uniq('dbg'), mark = uniq('mark'), cmd = `echo ${'x'.repeat(500)}`;
@@ -71,7 +71,22 @@ test('the agent log shows a tool call text in full with the flag off', async ({ 
   await page.goto(ORIGIN);
   await openWs(page, name);
   await expect(page.getByText(mark).first()).toBeVisible();
-  const tool = await page.locator('#log .tool').filter({ hasText: 'Bash' }).first().textContent();
-  expect(tool).not.toContain('…'); // no cut anywhere, the flag is off
-  expect(tool).toContain('x'.repeat(500));
+  await page.locator('#pview').click(); // the tool lines sit behind the off-by-default Tool calls toggle
+  await page.locator('#viewMenu label').filter({ hasText: 'Tool calls' }).locator('input').check();
+  await page.mouse.click(1, 1); // an outside press closes the menu
+  const line = page.locator('#log .tool').filter({ hasText: 'Bash' }).first();
+  await expect(line).toBeVisible();
+  await expect(line).toContainText(`→ Bash ${JSON.stringify({ command: cmd }).slice(0, 200)}…`); // the 200-char cap of the raw one-liner
+  expect(await line.textContent()).not.toContain('x'.repeat(500)); // the whole payload never rides the line
+  await line.locator('.unf').click(); // the unfold grows the pretty tree below the line, no fetch
+  const block = page.locator('#log .unfold.tool');
+  await expect(block).toBeVisible();
+  await expect(block).toContainText('"command"'); // the root opens its one level: the key of the value node
+  await expect(block).toContainText(`(${cmd.length} chars)`); // the long string starts folded to its counter
+  await block.locator('.unf').last().click(); // the node's link (the root's fold link is the first), one level in
+  await expect(block).toContainText('x'.repeat(500)); // the whole command, the full text is the point
+  await block.locator('.unf').last().click(); // the node folds back in place
+  await expect(block).not.toContainText('x'.repeat(500));
+  await line.locator('.unf').click(); // the line's own link collapses the whole block
+  await expect(page.locator('#log .unfold.tool')).toHaveCount(0);
 });

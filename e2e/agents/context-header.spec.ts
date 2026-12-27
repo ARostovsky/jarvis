@@ -350,7 +350,7 @@ test('the agent card: three uniform rows collapsed by default, expand by label c
   await expect(node.locator('.sub')).toHaveText(/^idle/);
   const spawned = events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'cardhelp')!.agent;
   await node.press('Enter');
-  const rows = [['stepprompt', 'Step system prompt'], ['taskrow', 'Task'], ['cwdrow', 'Working folder']] as const;
+  const rows = [['stepprompt', 'System prompt'], ['taskrow', 'Task'], ['cwdrow', 'Working folder']] as const;
   for (const [id, label] of rows) {
     await expect(row(page, id)).toBeVisible();
     await expect(row(page, id).locator('summary')).toHaveText(label); // plain-language labels, one look
@@ -368,10 +368,12 @@ test('the agent card: three uniform rows collapsed by default, expand by label c
     await expect(r).not.toHaveAttribute('open', '');
   }
   // The prompt row opens the FULL composed prompt exactly as the session start sent it: byte-equal to the
-  // route, the agent's stored step prompt its tail.
+  // route, the agent's stored step prompt its tail; the route serves the captured sent_prompt event of
+  // the record, not a recomposition.
   const sp = row(page, 'stepprompt');
   await sp.locator('summary').click();
   await expect(sp.locator('pre')).toHaveText((await composedOf(page, ws, spawned.id)).text);
+  expect(events(ws).filter((e) => e.type === 'sent_prompt' && e.agentId === spawned.id).at(-1)?.text).toBe((await composedOf(page, ws, spawned.id)).text);
   expect(((await sp.locator('pre').textContent()) ?? '').endsWith(`\n\n${spawned.stepPrompt}`)).toBe(true);
   await expect(row(page, 'taskrow').locator('pre')).toHaveText('say hi');
   await expect(row(page, 'cwdrow').locator('pre')).toHaveText(spawned.cwd); // the plain path, a first-class row
@@ -414,24 +416,28 @@ test('the card absence rules; the arbiter two-row card', async ({ page }) => {
   await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]); // the rows hidden by the off-by-default Agent run details toggle
   await open(page, name);
   await page.locator('#nodes .node', { hasText: 'noctx' }).press('Enter');
-  await expect(row(page, 'stepprompt')).toBeHidden(); // no step prompt: no prompt row
+  await expect(row(page, 'stepprompt')).toBeVisible(); // every agent runs on a composed system prompt: the row never hides
+  await expect(row(page, 'stepprompt').locator('summary')).toHaveText('System prompt');
+  await expect(row(page, 'stepprompt').locator('pre')).toBeHidden(); // no stored capture, no fetch yet: the closed row is empty
   await expect(row(page, 'taskrow')).toBeHidden(); // no task: no Task row
   await expect(row(page, 'cwdrow')).toBeHidden(); // no cwd: no Working folder row
-  await expect(page.locator('#cardsep')).toBeHidden(); // the empty card keeps its rule out of the log
+  await expect(page.locator('#cardsep')).toBeVisible(); // the prompt row alone carries the card
+  await row(page, 'stepprompt').locator('summary').click();
+  await expect(row(page, 'stepprompt').locator('pre')).toContainText('shared board'); // an agent from before the capture: the route falls back to the recomposition
   await page.locator('#nodes .node', { hasText: 'sponly' }).press('Enter');
   await expect(row(page, 'stepprompt')).toBeVisible(); // the prompt row alone carries the card
-  await expect(row(page, 'stepprompt').locator('summary')).toHaveText('Step system prompt');
+  await expect(row(page, 'stepprompt').locator('summary')).toHaveText('System prompt');
   await expect(row(page, 'taskrow')).toBeHidden();
   await expect(row(page, 'cwdrow')).toBeHidden();
-  await expect(page.locator('#cardsep')).toBeVisible(); // the step-prompt-only cell of the separator rule, the exact bug of the fix round
+  await expect(page.locator('#cardsep')).toBeVisible(); // the prompt-only cell of the separator rule, the exact bug of the fix round
   await page.locator('#nodes .node', { hasText: 'cwdfull' }).press('Enter');
   await expect(row(page, 'cwdrow')).toBeVisible();
   await expect(row(page, 'cwdrow').locator('summary')).toHaveText('Working folder');
-  await expect(row(page, 'stepprompt')).toBeHidden();
+  await expect(row(page, 'stepprompt')).toBeVisible(); // the prompt row shows without a step prompt too
   await expect(row(page, 'taskrow')).toBeHidden();
   await expect(page.locator('#cardsep')).toBeVisible(); // one row shows: the separator is back
-  // The arbiter: the same card, two rows only. "System prompt" (no Step: the arbiter is not a step), the
-  // full jarvis prompt inside; no Task row, its stored task is empty.
+  // The arbiter: the same card, two rows only. "System prompt", the full jarvis prompt inside; no Task
+  // row, its stored task is empty.
   await page.locator('#core').click({ force: true });
   await expect(row(page, 'stepprompt')).toBeVisible();
   await expect(row(page, 'stepprompt').locator('summary')).toHaveText('System prompt');

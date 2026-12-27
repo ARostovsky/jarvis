@@ -96,12 +96,24 @@ test('80% injects the wrap-up notice exactly once; 100% grants exactly one wrap-
   const notice = texts(w.meta.id, id).find((t) => t.includes('(85%)'))!;
   assert.ok(notice.includes('wrap up: commit and report your state, then stop'), notice);
   await wait(() => results(w.meta.id, id).length === 2, 'the notice turn ended'); // the notice starts the wrap-up turn
+  // The wrap-up markers are server notices: a finish line's unfold (reportText) and read_agent stay on the
+  // agent's own words. The notice turn produced no reply, so its finish line says "no reply text" and its
+  // unfold must still serve the stored message, never the marker between the two finish lines.
+  assert.equal(events(w.meta.id).find((e) => e.type === 'text' && e.agentId === id && String(e.text).includes('(85%)'))!.notice, true, 'the 80% marker is a notice');
+  const fin2 = events(w.meta.id).filter((e) => e.type === 'routed' && e.from === id).at(-1)!;
+  assert.match(String(fin2.text), /no reply text, stored message unchanged/);
+  assert.equal(w.reportText(id, events(w.meta.id).indexOf(fin2) + 1), 'one', 'the notice turn finish line unfolds the stored message, not the wrap-up marker');
+  assert.equal(w.reportText(id, 0), 'one');
   tell(w, `tool mcp__jarvis__send_to_agent {"id":"${id}","message":"usage 50000\\nsay two"}`); // $0.90: no second notice
   await wait(() => texts(w.meta.id, id).includes('two'), 'the second turn said two');
   assert.equal(texts(w.meta.id, id).filter((t) => t.includes('wrap up: commit and report your state, then stop')).length, 1, 'no second notice below 100%');
   tell(w, `tool mcp__jarvis__send_to_agent {"id":"${id}","message":"usage 200000\\nsay three"}`); // $1.10: over the budget
   await wait(() => texts(w.meta.id, id).some((t) => t.includes('only wrap-up turn')), 'the wrap-up turn was granted');
   await wait(() => results(w.meta.id, id).length === 5, 'the wrap-up turn ended'); // task, notice turn, two, three, wrap-up
+  assert.equal(events(w.meta.id).find((e) => e.type === 'text' && e.agentId === id && String(e.text).includes('only wrap-up turn'))!.notice, true, 'the 100% marker is a notice');
+  const fin5 = events(w.meta.id).filter((e) => e.type === 'routed' && e.from === id).at(-1)!;
+  assert.equal(w.reportText(id, events(w.meta.id).indexOf(fin5) + 1), 'three', 'the wrap-up turn finish line unfolds the agent\'s last words, not the marker');
+  assert.equal(w.reportText(id, 0), 'three');
   await wait(() => status(w.meta.id, id) === 'stopped', 'the session stopped at the boundary');
   assert.equal(texts(w.meta.id, id).filter((t) => t.includes('only wrap-up turn')).length, 1, 'exactly one wrap-up turn');
   assert.equal(sessionIds(w.meta.id, id).length, 1, 'no new SDK session: the stop ended the one session');

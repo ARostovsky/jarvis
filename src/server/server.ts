@@ -339,8 +339,9 @@ const server = createServer(async (req, res) => {
     const tail = Math.max(0, Number(url.searchParams.get('tail')) || 0) || undefined; // the client's first fetch: only the last `tail` line events of the agent
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from, tail));
   } else if (req.method === 'GET' && url.pathname === '/api/agent-prompt') {
-    // The composed system prompt of one agent, exactly as a session start sends it (the card's prompt row).
-    // Read-only: composed from the current workspace meta, never starts a session, never changes anything.
+    // The composed system prompt of one agent, exactly as its last session start sent it (the card's prompt
+    // row). Read-only: the captured text of the record, recomposed from the current workspace meta only for
+    // agents from before the capture existed; never starts a session, never changes anything.
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     const text = w.agentPrompt(url.searchParams.get('id') ?? '');

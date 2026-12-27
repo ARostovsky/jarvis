@@ -337,6 +337,15 @@ test.describe('restart', () => {
     await expect.poll(report).toBeTruthy();
     expect(report()).toContain('[pipeline throws] "i1" step a attempt 1/2');
     expect(report()).toContain('use verdict failed');
+    // The session-ended marker is a notice, so the finish line's unfold anchors on the agent's own last words
+    // (what the header's "report 15 chars" names), never on the server's marker between them.
+    const id = itemAgent(log(), 'i1');
+    const ended = log().find((e) => e.type === 'text' && e.agentId === id && String(e.text).startsWith('session ended:'))!;
+    expect(ended.notice).toBe(true);
+    const pos = log().findIndex((e) => e.type === 'routed' && e.to === 'arbiter' && /^\[agent \S+ finished, status error/.test(e.text)) + 1; // a line's log position is its 1-based index
+    const body = (p: number) => page.request.get(`/api/report-text?ws=${ws}&from=${id}&pos=${p}`).then((x) => x.json());
+    expect((await body(pos)).text).toBe('Invalid API key'); // the agent's own last words, not 'session ended: ...'
+    expect((await body(0)).text).toBe('Invalid API key'); // unbounded too: the marker is not the agent's message
   });
 
   test('chat: plain moves and a user pause say nothing, an escalation is one line without a table, and no arbiter turn', async ({ page }) => {
@@ -348,7 +357,9 @@ test.describe('restart', () => {
     const tool = (name: string, input: object) => `tool mcp__jarvis__${name} ${JSON.stringify(input)}`;
     await script(tool('pipeline_start', { spec: specFile() }));
     const ids = (item: string) => itemAgent(log(), item);
-    const notices = () => log().filter((e) => e.type === 'text' && e.notice).map((e) => e.text as string);
+    // Chat lines from Jarvis are the arbiter's own notice events; a step agent's server markers (the step move
+    // stops the old step's agent, a "session ended" line) are notices in the agent's log, not chat lines.
+    const notices = () => log().filter((e) => e.type === 'text' && e.notice && e.agentId === 'arbiter').map((e) => e.text as string);
     const tables = () => log().filter((e) => e.type === 'text' && /\| item \| step \|/.test(e.text));
     await script(tool('pipeline_advance', { pipeline: 'demo', item: 'i1', verdict: 'verified', agent: ids('i1') }), tool('pipeline_advance', { pipeline: 'demo', item: 'i2', verdict: 'verified', agent: ids('i2') }));
     await script(tool('pipeline_stop', { pid: 'demo', pause: true }), tool('pipeline_start', { pid: 'demo', resume: true }));

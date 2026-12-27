@@ -11,7 +11,7 @@ body.panel-open svg {
   stroke-width: 3.5;
 }
 #log .live {
-  color: #e6f8ff;
+  color: var(--text);
   opacity: .85;
 }
 #log .live::after {
