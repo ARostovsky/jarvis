@@ -21,8 +21,8 @@ test.afterEach(async ({ page }) => {
   for (const ws of madeWs.splice(0)) await post(page, '/api/workspaces/archive', { ws });
 });
 
-// The copyable prompt of the empty state and the New collector foot: NEW_COLLECTOR_PROMPT of
-// public/js/metric-collectors.js (quoted by both, so the spec pins it once).
+// The copyable prompt of the empty state: NEW_COLLECTOR_PROMPT of public/js/metric-collectors.js
+// (the New collector builder composes its own prompt from its fields, on the same clause tail).
 const PROMPT = 'Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll';
 const dlg = (page: Page) => page.locator('#collectors');
 const row = (page: Page, name: string) => dlg(page).locator(`.md-list .md-row[data-name="${name}"]`);
@@ -138,7 +138,7 @@ test('global scope: not-approved, a proposal, an approved detail, long content',
   test.setTimeout(120_000);
   mkdirSync(dir!, { recursive: true });
   await page.setViewportSize({ width: 1400, height: 1000 });
-  const a = fakeMetricCollector();
+  const a = fakeMetricCollector({ needs: ['read-only Grafana login to the EU cluster', 'VPN access'] });
   await a.approve(page);
   const b = fakeMetricCollector();
   const lbl = fakeMetricCollector({ label: 'Disk usage' });
@@ -214,8 +214,18 @@ test('global scope: not-approved, a proposal, an approved detail, long content',
   await expect(detail(page).getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   await expect(detail(page).getByLabel('Poll every')).toHaveValue('1');
   await expect(detail(page).getByLabel('Timeout')).toHaveValue('5');
+  // Q31 B: one plain row per need, the label only on the first, the continuation under an empty label
+  const about = detail(page).locator('.se-sec', { hasText: 'About' });
+  await expect(about.locator('.se-row', { hasText: 'read-only Grafana login to the EU cluster' }).locator('.se-l')).toHaveText('Needs');
+  await expect(about.locator('.se-row', { hasText: 'VPN access' }).locator('.se-l')).toHaveText('');
   await expect(detail(page).locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
   await expect(detail(page).locator('.runs-seg .runs-b[data-val="perws"]')).toHaveAttribute('aria-checked', 'true'); // the clean Settings, Runs per workspace
+  // Q32 B: the Sync now glyph button rides at the end of the live strip, once the strip's live fetch lands
+  const sync = detail(page).locator('.coll-head .coll-sync');
+  await expect(sync).toBeVisible({ timeout: 15_000 });
+  const sb = (await sync.boundingBox())!;
+  expect([Math.round(sb.width), Math.round(sb.height)]).toEqual([24, 24]); // the square 24px control tier
+  await expect(sync).toHaveAttribute('aria-label', 'Sync now');
   await shoot(page, 'dialog-global-approved');
 
   // long content: a 37-char name and a long description in the row and the wrapped read-mostly text
@@ -424,9 +434,10 @@ test('global scope: the Runs control in its Nowhere and Everywhere states', asyn
   await shoot(page, 'dialog-runs-everywhere');
 });
 
-// dialog-new-collector-rest / -copied: the Q51 foot under the list. A quiet ghost text button at rest,
-// the inline "Copied" confirmation after the click, then the button back (asserted, not shot).
-test('the New collector foot under the list (Q51)', async ({ page, context }) => {
+// dialog-new-collector-rest / -builder: the Q51 foot at rest, then the Q30 C prompt builder it opens:
+// the pinned draft row above every group, the five type chips, the Target / Details / Poll every fields
+// and the read-only preview, Send to chat with Copy as the fallback.
+test('the New collector foot and the prompt builder it opens (Q51, Q30 C)', async ({ page, context }) => {
   test.setTimeout(120_000);
   mkdirSync(dir!, { recursive: true });
   await page.setViewportSize({ width: 1400, height: 1000 });
@@ -444,10 +455,32 @@ test('the New collector foot under the list (Q51)', async ({ page, context }) =>
   }).toBeGreaterThan(0);
   await shoot(page, 'dialog-new-collector-rest');
   await btn.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
-  await expect(footEl).toContainText('Copied - paste it to the arbiter');
-  await shoot(page, 'dialog-new-collector-copied');
-  await expect(btn).toBeVisible({ timeout: 8000 }); // the button returns after a few seconds
+  // the pinned draft row above every group, selected; the pane is the builder
+  const draft = dlg(page).locator('.md-list .md-row', { hasText: 'New collector' }).first();
+  await expect(draft).toHaveClass(/sel/);
+  await expect(draft.locator('.chip')).toHaveText('draft');
+  const d = detail(page);
+  await expect(d.locator('.coll-name')).toHaveText('New collector');
+  await expect(d.locator('.coll-lastpoll')).toHaveText('prompt builder');
+  await expect(d.locator('.bld-chips .bld-type')).toHaveCount(5);
+  await expect(d.locator('.bld-chips .bld-type').first()).toHaveClass(/on/); // Process stats starts active
+  // the word labels size to content, so no chip paints over a neighbor
+  const chipFit = await d.locator('.bld-chips .bld-type').evaluateAll((els) =>
+    els.map((e) => e.scrollWidth <= e.clientWidth));
+  for (const f of chipFit) expect(f).toBe(true);
+  // the action pair: Copy left, the primary Send rightmost, the row right-aligned
+  const acts = d.locator('.bld-acts');
+  await expect(acts.locator('button').first()).toHaveText('Copy');
+  await expect(acts.locator('button').last()).toHaveText('Send to chat');
+  const preview = d.locator('.bld-prev');
+  await expect(preview).toContainText('Create a metric collector for top 5 processes by memory via ps'); // the old clause tail, field-composed
+  await expect(preview).toContainText('poll every 60 s');
+  await expect(d.getByRole('button', { name: 'Send to chat' })).toBeEnabled();
+  await expect(d.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+  await shoot(page, 'dialog-new-collector-builder');
+  // Copy keeps the old clipboard path as the fallback
+  await d.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Create a metric collector for top 5 processes by memory via ps');
 });
 
 // The same master-detail view embedded as the Metric collectors tab of Workspace setup (its own
@@ -528,7 +561,7 @@ const SHOTS = [
   'dialog-dependents', 'dialog-proposal-dependents', 'card-dependents',
   'dialog-ws-scope', 'dialog-ws-unapproved', 'dialog-failed', 'dialog-never-polled', 'dialog-stale',
   'dialog-dirty-form', 'dialog-dirty-guard', 'dialog-invalid', 'dialog-show-mode',
-  'dialog-runs-nowhere', 'dialog-runs-everywhere', 'dialog-new-collector-rest', 'dialog-new-collector-copied', 'wssetup-collectors-tab',
+  'dialog-runs-nowhere', 'dialog-runs-everywhere', 'dialog-new-collector-rest', 'dialog-new-collector-builder', 'wssetup-collectors-tab',
 ];
 test.afterAll(() => {
   if (!dir) return;

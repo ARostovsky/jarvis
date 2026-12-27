@@ -134,9 +134,13 @@ export function createMetricCollectorsHub(o: HubOpts) {
   const resync = () => tick().then(arm, () => {});
   // A collector was approved or rejected: list the folders again.
   const rescan = () => { dirty = true; return resync(); };
+  // One out-of-schedule poll of one collector (the dialog's Sync now): due at once, under the same busy-guard,
+  // backoff and maxConcurrent cap as the scheduled polls, the schedule re-armed after. A poll already in
+  // flight is awaited, never started twice. The caller waits for the poll, so it can refetch into fresh values.
+  const pollNow = (name: string) => { state(name).next = 0; return tick().catch(() => {}).then(arm); };
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
   // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card; `label`: the display label of the card title.
-  return { subscribe, tick, resync, rescan, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active,
+  return { subscribe, tick, resync, rescan, pollNow, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active,
     // Whether a poll of the name has ever completed, good or failed. Without it a missing sample means nobody wants
     // the collector (or its first poll has not finished yet), not that it went stale.
     polled: (name: string) => { const s = st.get(name); return !!s?.last || (s?.failures ?? 0) > 0; },

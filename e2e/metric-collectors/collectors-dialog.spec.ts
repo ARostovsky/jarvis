@@ -4,7 +4,7 @@
 // label), the dirty guard and the proposals. Mirrors e2e/runners/runners-dialog.spec.ts.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, tmp, uniq, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, panelsOf, COLLECTOR_SOURCES_DIR, DATA, type Page } from '../helpers.ts';
+import { test, expect, createWs, open, tmp, uniq, post, patch, events, callTool, fakeMetricCollector, metricsCleanup, metricsWorkspace, metricCard, panelsOf, COLLECTOR_SOURCES_DIR, DATA, type Page } from '../helpers.ts';
 
 test.afterEach(({ page }) => metricsCleanup(page));
 
@@ -44,6 +44,11 @@ const rowAbove = (page: Page, name: string, capText: string) => expect.poll(asyn
   const r = await row(page, name).boundingBox(), c = await cap(page, capText).boundingBox();
   return r && c ? r.y - c.y : NaN;
 }).toBeLessThan(0);
+// One row sits above another in the same sublist, whatever other rows a shared server adds between them.
+const rowBefore = (page: Page, above: string, below: string) => expect.poll(async () => {
+  const a = await row(page, above).boundingBox(), b = await row(page, below).boundingBox();
+  return a && b ? b.y - a.y : NaN;
+}).toBeGreaterThan(0);
 
 test('global scope: the list rows, the detail facts and code tabs, Approve of a not-approved folder with a note', async ({ page }) => {
   const src = fakeMetricCollector({ description: 'Deterministic test metric collector' });
@@ -118,6 +123,55 @@ test('global scope: the list rows, the detail facts and code tabs, Approve of a 
   await detail(page).getByRole('tab', { name: 'Code' }).click();
   await expect(detail(page).locator('.code .code-tab', { hasText: 'manifest.json' })).toHaveCount(0);
   await expect(detail(page).locator('.code .code-tab', { hasText: 'fake.ts' })).toBeVisible();
+});
+
+// The user report: on open with no prior selection the dialog picked the alphabetically-first folder, a
+// disabled collector, because the fallback took the first server row before grouping. The fallback now
+// follows the sidebar group order: running rows win over not-approved, which win over disabled ones.
+test('open with no prior selection picks the first row of the first group, not the first folder', async ({ page }) => {
+  const down = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, uniq('aa')); // sorts first of the three
+  const na = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, uniq('aab'));
+  const on = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, uniq('aac'));
+  await down.approve(page);
+  await on.approve(page);
+  expect((await patch(page, '/api/metric-collectors/settings', { name: down.name, globalEnabled: false })).ok()).toBe(true);
+  await openGlobal(page);
+  const sel = page.locator('#collectors .md-list .md-row.sel');
+  await expect(sel).toHaveAttribute('data-name', on.name); // running wins, though its folder sorts last
+  await rowBelow(page, down.name, 'Disabled everywhere'); // the first folder sits in the last group
+  await rowBelow(page, na.name, 'Not approved');
+  // an explicit selection still wins over the fallback: the Metrics panel chip names the collector
+  await page.evaluate((name) => (window as any).openMetricCollectors(null, name), down.name);
+  await expect(sel).toHaveAttribute('data-name', down.name);
+});
+
+// Q29 A: every sidebar group sorts alphabetically by the display name (the label, the folder name as
+// the fallback), the name the row itself shows, not by the raw folder name.
+test('the sidebar groups sort by the display name, not the folder name', async ({ page }) => {
+  test.setTimeout(90_000); // two arbiter proposals on a fresh workspace: each starts its session
+  const z = fakeMetricCollector({ label: 'Aaa labeled' }, COLLECTOR_SOURCES_DIR, uniq('zz')); // folder sorts last, label first
+  const a = fakeMetricCollector({ label: 'Bbb labeled' }, COLLECTOR_SOURCES_DIR, uniq('aa'));
+  const plain = fakeMetricCollector({}, COLLECTOR_SOURCES_DIR, uniq('mmm')); // no label: the folder name shows
+  await z.approve(page); await a.approve(page); await plain.approve(page);
+  await openGlobal(page);
+  await rowBefore(page, z.name, a.name); // Aaa labeled < Bbb labeled, whatever the folders say
+  await rowBefore(page, a.name, plain.name); // Bbb labeled < mmm-..., the plain row sorts by its folder name
+  // the proposal rows sort by the display name too (the manifest label, the name as the fallback);
+  // the two approval cards cover the tab row, so the dialog stays open and only reloads its list
+  const name = uniq('qlbl');
+  const ws = await createWs(page, name, { notes: tmp('notes') });
+  const draftA = fakeMetricCollector({ label: 'Aaa prop' }, tmp('drafts'), uniq('zz-prop')); // folder sorts last
+  const draftB = fakeMetricCollector({ label: 'Bbb prop' }, tmp('drafts'), uniq('aa-prop'));
+  await callTool(page, ws, 'propose_metric_collector', { name: draftA.name, dir: draftA.dir, report: 'ok' });
+  await callTool(page, ws, 'propose_metric_collector', { name: draftB.name, dir: draftB.dir, report: 'ok' });
+  await page.evaluate(() => (window as any).loadMetricCollectors());
+  await expect(propRows(page, draftA.name)).toHaveCount(1);
+  await expect(propRows(page, draftB.name)).toHaveCount(1);
+  // the proposal rows key on name:hash, so the order check matches their key prefix
+  await expect.poll(async () => {
+    const x = await propRows(page, draftA.name).first().boundingBox(), y = await propRows(page, draftB.name).first().boundingBox();
+    return x && y ? y.y - x.y : NaN;
+  }).toBeGreaterThan(0); // Aaa prop < Bbb prop inside Not approved, whatever the folders say
 });
 
 test('the code viewer: the wrap toggle, the green viewed dots, the amber totals notice of a truncated file', async ({ page }) => {
@@ -377,6 +431,53 @@ test('the live strip shows the metric marked headline, with the first shown nume
   await expect(detail(page).locator('.coll-value')).toHaveText('3 q');
 });
 
+// Q32 B: the Sync now glyph button at the end of the strip forces one poll out of schedule; while it
+// runs the button spins (busyClick) and the strip's last-poll slot reads "polling..."; after it the
+// last-poll age and the headline value refresh on their own.
+test('Sync now: one forced poll out of schedule, the polling slot mid-poll, the strip refreshes after', async ({ page }) => {
+  const src = fakeMetricCollector({ pollS: 300 }); // far off schedule: a landing value can only be a forced poll
+  const { ws } = await metricsWorkspace(page, src); // the first poll runs at once, with no metrics yet
+  await openWs(page, ws);
+  await row(page, src.name).click();
+  const strip = detail(page).locator('.coll-live');
+  const sync = strip.locator('.coll-sync');
+  await expect(sync).toBeVisible(); // the glyph button rides at the end of the strip
+  const box = (await sync.boundingBox())!;
+  expect([Math.round(box.width), Math.round(box.height)]).toEqual([24, 24]); // the square 24px control tier
+  await expect(sync).toHaveAttribute('aria-label', 'Sync now');
+  await expect(sync).toHaveText('↻'); // static when idle, the word only in the label
+
+  // hold the POST: the mid-poll state is assertable, then the forced poll runs
+  let release = () => {};
+  const held = new Promise<void>((res) => (release = res));
+  await page.route('**/api/metric-collectors/poll', async (r) => { await held; await r.continue(); });
+  await sync.click();
+  await expect(sync).toBeDisabled(); // busyClick: the button locks, the glyph alone turns
+  await expect(sync.locator('.spinning')).toHaveText('↻');
+  await expect(strip.locator('.coll-lastpoll')).toHaveText('polling...'); // the mid-poll slot
+  // a value written while held can only arrive through the forced poll, 300 s before the tick
+  await src.set([{ id: 'up', label: 'Up', value: 9 }]);
+  release();
+  await expect(strip.locator('.coll-value')).toHaveText('9', { timeout: 15_000 }); // the forced poll landed out of schedule
+  await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Up' })).toBeVisible(); // the panel card carries it too
+  await expect(sync).toBeEnabled(); // idle again
+  await expect(strip.locator('.coll-lastpoll')).not.toHaveText('polling...');
+
+  // the route validates: 400 a bad name, 404 an unknown collector, 409 one no workspace runs
+  const call = (name: unknown) => post(page, '/api/metric-collectors/poll', { name });
+  expect((await call('BAD')).status()).toBe(400);
+  expect((await call(uniq('nope'))).status()).toBe(404);
+  const off = fakeMetricCollector();
+  await off.approve(page);
+  expect((await patch(page, '/api/metric-collectors/settings', { name: off.name, globalEnabled: false })).ok()).toBe(true);
+  expect((await call(off.name)).status()).toBe(409);
+  // back to the normal state for the specs after this on the shared server: Runs Nowhere would put both
+  // rows into every other scope's lower sublist, and a pollS 300 collector leaves the panel only at its
+  // next tick, which would outlast the cleanup wait
+  expect((await patch(page, '/api/metric-collectors/config', { name: src.name, pollS: 1 })).ok()).toBe(true);
+  for (const n of [src.name, off.name]) expect((await patch(page, '/api/metric-collectors/settings', { name: n, globalEnabled: 'per-workspace' })).ok()).toBe(true);
+});
+
 test('a failed but enabled collector: its own Failing group, the grey row with the Failed chip, the failure box in the detail pane', async ({ page }) => {
   const src = fakeMetricCollector();
   const { ws } = await metricsWorkspace(page, src);
@@ -556,7 +657,7 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   const src = fakeMetricCollector();
   const file = join(src.dir, 'manifest.json');
   const raw = JSON.parse(readFileSync(file, 'utf8'));
-  raw.needs = ['vpn']; // a read-only field of the detail pane
+  raw.needs = ['vpn', 'a corporate login']; // a read-only field of the detail pane
   raw.env.set.EXTRA = 'one'; // env.set keys the fake script ignores, so the edits cannot break its polling
   raw.env.set.EXTRA2 = 'one';
   writeFileSync(file, JSON.stringify(raw, null, 2));
@@ -578,11 +679,15 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await expect(d.getByLabel('env FAKE_METRICS_DIR', { exact: true })).toHaveAttribute('placeholder', 'stored, leave empty to keep');
   await expect(d.getByLabel('env EXTRA', { exact: true })).toHaveAttribute('placeholder', 'stored, leave empty to keep');
   await expect(d.getByRole('button', { name: 'Copy EXTRA', exact: true })).toHaveCount(0); // the env rows carry no Copy button anymore
-  await expect(d.locator('.coll-kv-v')).toHaveText('node fake.ts'); // command + args joined
-  const needs = d.locator('.coll-note');
-  await expect(needs.locator('summary')).toHaveText('Needs (1)'); // the needs note stays collapsed until opened
-  await needs.locator('summary').click();
-  await expect(needs.locator('.coll-note-b')).toHaveText('vpn');
+  await expect(d.locator('.coll-kv-v').first()).toHaveText('node fake.ts'); // command + args joined
+  // Q31 B: one plain connstyle row per need, the label only on the first, the continuation under an empty label
+  const about = d.locator('.se-sec', { hasText: 'About' });
+  const need1 = about.locator('.se-row', { hasText: 'vpn' });
+  const need2 = about.locator('.se-row', { hasText: 'a corporate login' });
+  await expect(need1.locator('.se-l')).toHaveText('Needs');
+  await expect(need1.locator('.coll-kv-v')).toHaveText('vpn');
+  await expect(need2.locator('.se-l')).toHaveText('');
+  await expect(need2.locator('.coll-kv-v')).toHaveText('a corporate login');
   await expect(d.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toHaveText(/^\d\d-\d\d-\d{4} \d\d:\d\d$/);
 
   // the Connections-style rows of the Run settings section: one row per field with thin dividers, the
@@ -764,11 +869,18 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COLLECTOR_SOURCES_DIR);
 });
 
-test('the New collector foot under the list: one click copies the prompt, inline confirmation, the button returns (Q51)', async ({ page, context }) => {
+// Q30 C: the foot click opens the in-dialog prompt builder: the pinned draft row, the five type chips,
+// the Target / Details / Poll every fields that compose the read-only preview, and the action pair:
+// Copy as the fallback and Send to chat (the primary, rightmost, the row right-aligned), which posts
+// the composed prompt to the arbiter of the workspace.
+test('the New collector builder: fields compose the preview, Send posts to the chat, Copy stays (Q30 C)', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const src = fakeMetricCollector();
   await src.approve(page);
-  await openGlobal(page);
+  const name = uniq('bld');
+  const ws = await createWs(page, name);
+  await open(page, name);
+  await page.evaluate(() => (window as any).openMetricCollectors());
   await expect(row(page, src.name)).toBeVisible();
   const foot = page.locator('#collectors .coll-foot');
   const btn = foot.getByRole('button', { name: 'New collector' });
@@ -779,11 +891,65 @@ test('the New collector foot under the list: one click copies the prompt, inline
     return r && f ? f.y - r.y : NaN;
   }).toBeGreaterThan(0);
   await btn.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');
-  await expect(foot).toContainText('Copied - paste it to the arbiter'); // inline, no toast
-  await expect(foot.locator('.coll-copied b')).toHaveText('Copied'); // the ok-green word
-  await expect(btn).toHaveCount(0); // the row swapped to the confirmation
-  await expect(btn).toBeVisible({ timeout: 8000 }); // the button returns after a few seconds
+  // the pinned draft row sits above every group, selected; the pane is the builder
+  const draft = page.locator('#collectors .md-list .md-row', { hasText: 'New collector' }).first();
+  await expect(draft).toHaveClass(/sel/);
+  await expect(draft.locator('.chip')).toHaveText('draft');
+  const d = detail(page);
+  await expect(d.locator('.coll-name')).toHaveText('New collector');
+  await expect(d.locator('.coll-lastpoll')).toHaveText('prompt builder'); // the head strip
+  // the five type chips, the first active; the fields carry the starter values, the preview the composition
+  const chips = d.locator('.bld-chips .bld-type');
+  await expect(chips).toHaveCount(5);
+  await expect(chips.first()).toHaveClass(/on/);
+  // the word labels size to content (the shared preset chip's fixed width would paint them over a
+  // neighbor): every label fits its chip and no two chips overlap
+  const rects = await chips.evaluateAll((els) => els.map((e) => {
+    const r = e.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, fits: e.scrollWidth <= e.clientWidth };
+  }));
+  for (const r of rects) expect(r.fits).toBe(true);
+  for (let i = 1; i < rects.length; i++) {
+    if (Math.abs(rects[i].top - rects[i - 1].top) < 1) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right);
+    else expect(rects[i].top).toBeGreaterThan(rects[i - 1].top); // wrapped to the next row, below the last
+  }
+  const preview = d.locator('.bld-prev');
+  await expect(preview).toContainText('Create a metric collector for top 5 processes by memory via ps');
+  await expect(preview).toContainText('poll every 60 s');
+  // a type switch loads that type's starter target and details into the fields and the preview
+  await chips.nth(3).click(); // API endpoint
+  await expect(d.getByLabel('Target')).toHaveValue(/HTTP endpoint/);
+  await expect(preview).toContainText('HTTP endpoint');
+  // the fields compose the preview live, read-only; an edit shows at once
+  await d.getByLabel('Target').fill('the EU cluster queue depth');
+  await expect(preview).toContainText('the EU cluster queue depth');
+  // the poll presets compose too
+  await d.locator('.se-row', { hasText: 'Poll every' }).locator('.pchip', { hasText: '30' }).click();
+  await expect(preview).toContainText('poll every 30 s');
+  // the action pair: Copy left, the primary Send rightmost, the row right-aligned, and 10px of air
+  // between the preview's bottom edge and the row (the .rd-acts base carries no margin of its own)
+  const acts = d.locator('.bld-acts');
+  await expect(acts.locator('button').first()).toHaveText('Copy');
+  const prevBox = (await preview.boundingBox())!, actsBox = (await acts.boundingBox())!;
+  expect(actsBox.y - (prevBox.y + prevBox.height)).toBeGreaterThanOrEqual(10);
+  expect(actsBox.y - (prevBox.y + prevBox.height)).toBeLessThanOrEqual(12);
+  const sendBox = await d.getByRole('button', { name: 'Send to chat' }).boundingBox();
+  expect(sendBox!.x + sendBox!.width).toBeCloseTo(actsBox.x + actsBox.width, 0);
+  // Copy stays as the clipboard fallback
+  await d.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Create a metric collector for the EU cluster queue depth');
+  // an empty field keeps Send off; the preview names the gap instead of drifting from the fields
+  await d.getByLabel('Target').fill('');
+  await expect(d.getByRole('button', { name: 'Send to chat' })).toBeDisabled();
+  await d.getByLabel('Target').fill('the EU cluster queue depth');
+  await expect(d.getByRole('button', { name: 'Send to chat' })).toBeEnabled();
+  // Send posts the composed prompt to the arbiter chat of the active workspace
+  await d.getByRole('button', { name: 'Send to chat' }).click();
+  await expect.poll(() => events(ws).some((e) => e.type === 'routed' && e.from === 'user' && e.text.includes('Create a metric collector for the EU cluster queue depth'))).toBe(true);
+  // closing the dialog drops the draft: a reopen shows the plain list again
+  await page.locator('#collectors .dlg-x').click();
+  await page.evaluate(() => (window as any).openMetricCollectors());
+  await expect(page.locator('#collectors .md-list .md-row', { hasText: 'New collector' })).toHaveCount(0);
 });
 
 test('sidebar names with a long shared prefix truncate in the middle, the tooltip keeps the full name (Q6)', async ({ page }) => {

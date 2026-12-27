@@ -47,6 +47,29 @@
   color: var(--muted);
   white-space: nowrap;
 }
+/* the Sync now glyph button at the end of the strip (Q32 B): the square 24px control tier, icon-only; the
+   ↻ glyph is static when idle and busyClick spins the same glyph while the forced poll runs. Scoped like
+   the strip: the head is shared with the Metric collectors tab of Workspace setup */
+.coll-head .coll-sync {
+  flex: none;
+  margin: 0; /* the bare dialog button base adds a 6px right margin */
+  width: var(--ctl-min);
+  height: var(--ctl-min);
+  box-sizing: border-box;
+  padding: 0;
+  padding-top: 1px; /* the glyph renders 1px above the button centre, like the text crosses */
+  line-height: 1;
+  border: var(--rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.coll-head .coll-sync:hover,
+.coll-head .coll-sync:focus-visible {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
 .coll-value {
   flex: none;
   font: 600 14px var(--font-mono);
@@ -147,8 +170,9 @@
   overflow-wrap: anywhere;
 }
 
-/* the About section: the read-mostly description with its Edit action, the command row, the needs
-   note, the Commit and Approved rows; the rows ride the shared Connections Settings rows */
+/* the About section: the read-mostly description with its Edit action, the command row, one Needs row
+   per need (the label on the first, empty label columns after it, Q31 B), the Commit and Approved rows;
+   the rows ride the shared Connections Settings rows */
 .coll-desc {
   overflow-wrap: anywhere;
 }
@@ -175,16 +199,6 @@
   font: 12.5px/1.5 var(--font-mono);
   color: var(--muted);
   overflow-wrap: anywhere;
-}
-.coll-note summary {
-  cursor: pointer;
-  font-size: var(--fs-small);
-  color: var(--muted);
-}
-.coll-note .coll-note-b {
-  padding-top: 4px;
-  font-size: var(--fs-small);
-  color: var(--muted);
 }
 
 .fail-box {
@@ -449,11 +463,39 @@
   background: var(--cyan-a12);
   outline: var(--focus);
 }
-.coll-copied {
-  font-size: var(--fs-small);
-  color: var(--muted);
+
+/* the New collector prompt builder (Q30 C): the five type chips ride the shared preset-chip look, the
+   read-only preview is the mono block whose text is exactly what Send delivers */
+.bld-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.coll-copied b {
-  font-weight: 600;
-  color: var(--ok);
+/* the type labels are words, not the 2-3 digit presets the shared .pchip width was sized for, so inside
+   the builder each chip sizes to its content like the connections capability chips (.cf-chip); the .on
+   selected state stays the shared one. The :is() scope outranks the .pchip rule's own id scope */
+:is(#collectors, #wsSetup) .bld-chips .pchip {
+  width: auto;
+  height: auto;
+  padding: 2px 9px;
+}
+/* the actions sit clear of the preview (the .rd-acts base carries no margin) and pack at the right
+   edge with the primary Send rightmost, the same convention as the ask pane's .btn-pair */
+.bld-acts {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+/* the row's own gap spaces the buttons: the dialog frame's per-button 6px margin must not skew them */
+.bld-acts button {
+  margin: 0;
+}
+.bld-prev {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  font: 12.5px/1.5 var(--font-mono);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

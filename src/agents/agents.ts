@@ -3053,6 +3053,17 @@ export function setMetricCollectorConfig(b: { name?: unknown; label?: unknown; d
   void collectorHubOf?.rescan(); // a collector was changed in place: list the folders again, poll with the new manifest
   for (const w of workspaces.values()) w.collectors.resync();
 }
+// POST /api/metric-collectors/poll: forces one out-of-schedule poll of one collector (the Sync now of the dialog's
+// detail head). The answer waits for the poll, so the client refetches into fresh values; a poll already in flight
+// is awaited, never started twice. 400 bad name, 404 unknown collector, 409 not approved or no workspace runs it.
+export async function pollMetricCollector(b: { name?: unknown }) {
+  const name = b.name;
+  if (typeof name !== 'string' || !NAME_RE.test(name)) throw fail(400, 'metric collector poll: name is not a metric collector name');
+  const hub = metricCollectorsHub();
+  if (!metricCollectorList(collectorRegistry()).some((p) => p.name === name)) throw fail(404, `no metric collector ${name}`);
+  if (!hub.wanted().some((i) => i.name === name)) throw fail(409, `metric collector poll: ${name} is not approved or no workspace runs it`);
+  await hub.pollNow(name);
+}
 export const listRunnerSourceFiles = (name: string, hash: string) => runnerSourceFiles(registry(), name, hash);
 export const getRunnerSourceDetails = (name: string) => runnerSourceDetails(registry(), name);
 // GET /api/runner-sources/runs?name=&ws=: the run history of a runner source (its log files), filtered by workspace.

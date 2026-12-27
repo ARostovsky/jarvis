@@ -39,6 +39,12 @@ export function validateMetricManifest(raw: unknown, folderName?: string): { man
   let version: number, missing: boolean;
   try { ({ version, missing } = readVersion(formats().collector, raw.schema)); } catch (e) { if (e instanceof FormatVersionError) throw new Error(`manifest: ${e.message}`); throw e; }
   warnings.push(...versionNotice(formats().collector, version, missing).map((l, i) => (i ? l : `manifest: ${l}`)));
+  // A legacy manifest carries `needs` as one plain string; it is normalized to a list of one in memory (the
+  // file is never rewritten) and only warned about, so an old collector keeps running instead of failing.
+  if (typeof raw.needs === 'string') {
+    warnings.push('manifest: needs is a plain string, not a list; treated as a list of one');
+    raw.needs = raw.needs === '' ? [] : [raw.needs];
+  }
   const { screenshot, ...rest } = raw; // a bad screenshot is only a warning, see below
   const problems = validateAgainst('collector-manifest', rest, FILE);
   if (problems.length) throw new Error(problems[0].message);

@@ -165,6 +165,12 @@ export async function metricsCleanup(page: Page) {
   // Approve installs a draft into the sources folder: remove that copy too, or it stays approved for the next specs on this server.
   for (const m of made) { rmSync(m.dir, { recursive: true, force: true }); rmSync(join(COLLECTOR_SOURCES_DIR, m.name), { recursive: true, force: true }); }
   const names = new Set(made.map((m) => m.name));
+  // A proposal the spec never decided stays in the server's proposals map and shows in every later spec's dialog: reject the made ones.
+  // The request can hit a server the spec already stopped (its own extra server of a restart spec): nothing is left to decide there.
+  let proposals: any[] = [];
+  try { proposals = (await (await page.request.get('/api/metric-collectors')).json()).proposals ?? []; } catch { /* the server is gone: no state outlives it */ }
+  for (const p of proposals.filter((x: any) => names.has(x.name)))
+    await post(page, '/api/metric-collectors/reject', { name: p.name, hash: p.hash });
   for (const ws of made.flatMap((m) => m.ws)) await expect.poll(async () => (await panelsOf(page, ws)).filter((p) => p.panelId === 'metrics').flatMap((p) => (p as any).data?.sources ?? []).some((s) => names.has(s.name)), { timeout: 15_000 }).toBe(false);
 }
 export const metricsBlock = (page: Page) => page.locator('#panels section.pn[data-panel="metrics"]');

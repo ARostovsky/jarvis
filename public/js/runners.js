@@ -756,8 +756,9 @@ function buildRunners() {
   const list = runnerSrcList.filter((p) => p.name);
   const props = runnerProps.filter((e) => e?.name && !list.some((p) => p.name === e.name && p.status === 'approved'));
   if (!list.length && !props.length) { runnerHost.replaceChildren(emptyBox()); runnerSig = sigOf(); return; }
+  const names = [...list.map((p) => p.name), ...props.map((e) => e.name)];
+  if (!names.includes(runnerSel)) runnerSel = names[0] ?? null; // before the rows: the auto-opened first runner must render selected like a click
   const rows = [...list.map((p) => listRow(p, w)), ...props.map((e) => propRow(e))];
-  if (!rows.some((r) => r.dataset.name === runnerSel)) runnerSel = rows[0]?.dataset.name ?? null;
   const md = h('div', 'md',
     h('div', 'md-list', h('div', 'md-cap', 'Runner'), ...sortSublists(rows, (r) => r.dataset.down === '1', w ? 'Not running here' : 'Disabled everywhere')),
     detailPane(w));

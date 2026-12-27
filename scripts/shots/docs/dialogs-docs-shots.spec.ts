@@ -82,6 +82,8 @@ test('collectors-dialog.png: the healthy verdict strip, the headline value, the 
   await expect(strip.locator('.coll-verdict')).toHaveClass(/chip ok/);
   await expect(strip.locator('.coll-lastpoll')).toHaveText(/^(just now|\d+ min ago)$/); // the age of the last poll
   await expect(strip.locator('.coll-value')).toHaveText('27 of 30'); // the headline value
+  await expect(strip.locator('.coll-sync')).toBeVisible(); // Q32 B: the Sync now glyph at the end of the strip
+  await expect(strip.locator('.coll-sync')).toHaveAttribute('aria-label', 'Sync now');
   await expect(strip.locator('.coll-spark svg')).toBeVisible({ timeout: 40_000 }); // the sparkline of its history (two polls, 15 s apart)
   for (const t of ['Settings', 'Manifests']) await expect(dlg.getByRole('tab', { name: t })).toBeVisible();
   await expect(dlg.getByLabel('Label')).toHaveValue('Cluster health'); // the Settings tab carries the label too
