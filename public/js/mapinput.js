@@ -76,8 +76,8 @@ new ResizeObserver(() => {
 }).observe(svg);
 
 svg.addEventListener('dblclick', (ev) => {
-  if (ev.target.closest('.node, #core')) return;
-  setUserView(false);
+  if (ev.target.closest('.badge')) return; // a badge press is its own click control; a double click on one must not also reset the view
+  setUserView(false); // a double click anywhere on the map, a node or the core included, refits: the tree then fills the canvas
   agents.forEach((a) => { a.pinned = false; });
   try { localStorage.removeItem(posKey()); } catch {}
   layout();

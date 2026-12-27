@@ -124,3 +124,31 @@ test('a fire at a stopped agent queues its tick, and the next message carries it
   await expect.poll(() => texts(ws, agent).length, { timeout: 15_000 }).toBeGreaterThan(1);
   expect(texts(ws, agent).at(-1)).toContain(`[cron ${id}] tick for the stopped agent`);
 });
+
+// The zone snap of a one-row crons list: the old ladder held a step at the row's own bottom, where
+// the row's margin and the list's bottom air still overflowed - a scrollbar over nothing, the user's
+// "unexplained scrollbar" at 1-row height. The last step is now the full-content height (row plus
+// air), so the 1-row zone shows its whole row with nothing to scroll; with rows really below the
+// snap the scrollbar stays, as the fold marker of every zone.
+test('a one-row crons zone shows its whole row with no scrollbar, a multi-row fold keeps its marker', async ({ page }) => {
+  const { id: ws, name } = await newWs(page);
+  expect(await callTool(page, ws, 'cron_create', { cron: '*/29 * * * *', prompt: 'tick' })).toContain('"id": "cron-');
+  await open(page, name);
+  const section = page.locator('#panels section.pn[data-panel="crons"]'), body = section.locator('.pn-body');
+  await expect(section.locator('li.cr')).toHaveCount(1);
+  const zone = () => body.evaluate((e) => ({ h: e.clientHeight, sh: e.scrollHeight, styleH: e.style.height }));
+  // The stored height of the old lying step: the row's own bottom, the value a drag wrote before the fix.
+  const rowBottom = await section.locator('li.cr').evaluate((r) => Math.round(r.getBoundingClientRect().bottom - (r.closest('.pn-body') as HTMLElement).getBoundingClientRect().top));
+  await page.evaluate(([k, h]) => localStorage.setItem(k, JSON.stringify({ crons: { h } })), [`jarvis.panels.${ws}`, rowBottom] as [string, number]);
+  await open(page, name); // a fresh load reads the stored height
+  await expect(section.locator('li.cr')).toHaveCount(1);
+  const one = await zone();
+  expect(one.sh, 'nothing to scroll: the row and its air are all there is').toBe(one.h);
+  expect(one.h).toBeGreaterThan(rowBottom); // the snap rose from the bare row bottom to the full content
+  // Two more crons land below the fold: the same stored height now hides real rows, and the scrollbar marks that fold.
+  await callTool(page, ws, 'cron_create', { cron: '*/31 * * * *', prompt: 'tick two' });
+  await callTool(page, ws, 'cron_create', { cron: '*/37 * * * *', prompt: 'tick three' });
+  await expect(section.locator('li.cr')).toHaveCount(3);
+  const folded = await zone();
+  expect(folded.sh).toBeGreaterThan(folded.h); // rows below the snap: the scrollbar is the fold marker
+});

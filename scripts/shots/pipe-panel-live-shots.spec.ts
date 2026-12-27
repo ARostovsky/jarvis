@@ -191,4 +191,39 @@ test('at rest the resize markers stay inside the header row of a paused pipeline
   }
   await bk.shoot(page, 'pipe-panel-cr-rest', sec);
 });
+// The live-reported sub-pixel trap: fractional row heights made the exact-fit grip step (the
+// no-scrollbar height) a hair short of the true content, and the zone showed a scrollbar over a
+// fraction of a pixel of air - the wheel micro-scrolled it. fullH ceils now, so the step the grip
+// snaps to covers the content. Viewer-side only: the grip drag stores its height in this ephemeral
+// browser context's own storage, discarded with it.
+test('the exact-fit grip step holds the whole list with no scrollbar over sub-pixel air', async ({ page }) => {
+  test.skip(!(await pick(page)), 'no pipeline with check columns in the live data');
+  const t = (await open(page, 890))!;
+  await page.setViewportSize({ width: 1800, height: 1500 }); // a tall dock: the room holds the full content, like the dur-align shot
+  await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '890px')); // the resize handler re-applies the remembered box: set the width again after it
+  const body = t.sec.locator('.pn-body');
+  const f = await body.evaluate((e) => {
+    const bt = e.getBoundingClientRect().top;
+    let bottom = 0;
+    for (const c of e.children) bottom = Math.max(bottom, c.getBoundingClientRect().bottom - bt + e.scrollTop);
+    return { full: bottom + (parseFloat(getComputedStyle(e).paddingBottom) || 0) + (e as HTMLElement).offsetHeight - e.clientHeight, auto: e.clientHeight };
+  });
+  if (f.full <= f.auto) { miss('the exact-fit shot', 'the pipeline already fits its zone: no exact-fit step to drag to'); return; }
+  const g = (await t.sec.locator('.pn-grip').boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2 + Math.ceil(f.full) - f.auto + 12, { steps: 6 }); // past the full height, inside the detent
+  const at = await body.evaluate((e) => {
+    const bt = e.getBoundingClientRect().top;
+    let bottom = 0;
+    for (const c of e.children) bottom = Math.max(bottom, c.getBoundingClientRect().bottom - bt + e.scrollTop);
+    return { h: e.style.height, over: bottom + (parseFloat(getComputedStyle(e).paddingBottom) || 0) - e.clientHeight, sh: e.scrollHeight, ch: e.clientHeight };
+  });
+  if (at.h !== `${Math.ceil(f.full)}px`) { await page.mouse.up(); miss('the exact-fit shot', 'the dock room caps the drag below the exact-fit step'); return; }
+  expect(at.over, 'the exact-fit step covers the true fractional content').toBeLessThanOrEqual(0);
+  expect(at.sh <= at.ch, 'no scrollbar at the exact-fit step').toBe(true);
+  await page.mouse.up();
+  await page.waitForTimeout(400); // the rerender refits the stack
+  await bk.shoot(page, 'pipe-panel-exact-fit', t.sec);
+});
 test.afterAll(() => bk.done());
