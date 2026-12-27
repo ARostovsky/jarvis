@@ -164,7 +164,7 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   const budgetRow = editDlg(page).locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
   for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();
   await expect(editDlg(page).locator('.se-sec-c', { hasText: 'Caps per agent and saving.' })).toBeVisible(); // the group captions
-  for (const t of ['General', 'Roles', 'Logists', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
+  for (const t of ['General', 'Roles', 'Logists', 'Skills', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
   // Roles: the "Roles N roles" header holds ADD ROLE; summary rows carry EDIT and expand in place
   await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
   const rolesHead = editDlg(page).locator('.se-lhead', { hasText: 'Roles' });
@@ -699,12 +699,14 @@ test('a long roles list: the added card is focused and revealed, a connection ch
     const form = editDlg(page).locator('.se-form');
     await expect(form).toHaveCount(1);
     await expect(form.getByLabel('Role id')).toBeFocused();
-    const inView = () => form.evaluate((el) => {
+    const inView = () => form.getByLabel('Role id').evaluate((el) => {
       const p = el.closest('.se-panel')!;
       const f = el.getBoundingClientRect(), b = p.getBoundingClientRect();
       return f.top >= b.top - 1 && f.bottom <= b.bottom + 1;
     });
-    await expect.poll(inView).toBe(true); // scrolled into view: the card reads whole inside the panel
+    // With the Skills picker the open card is taller than the panel at this viewport, so the reveal
+    // anchors its top: the focused id input reads whole inside the panel.
+    await expect.poll(inView).toBe(true);
     const scrolled = await panel.evaluate((p: HTMLElement) => p.scrollTop);
     expect(scrolled).toBeGreaterThan(0); // the reveal actually scrolled the long list
     // a Connection change inside the open card re-renders the tab: the scroll stays at the card
@@ -721,6 +723,136 @@ test('a long roles list: the added card is focused and revealed, a connection ch
     await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
     await expect(editDlg(page)).not.toBeVisible();
   } finally { writeConnections([]); }
+});
+
+// The user report: the role editor's connection picker listed "Anthropic login" twice. The reserved
+// login is the select's own empty option (emptyText, pinned first like the connections dialog pins
+// its login row); connOptions used to carry it as an entry too, so one record rendered as two
+// <option>s. The pin: every picker's exact option list, the login first and once, each stored
+// connection exactly once.
+test('the connection pickers list the Anthropic login once and every stored connection once', async ({ page }) => {
+  writeConnections([
+    { id: 'ui-gw', name: 'UI gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-ui-gw-0123456789', harness: 'claude-code', models: [{ id: 'qwen2.5-72b', capabilities: { vision: true } }] },
+    { id: 'plain-gw', name: 'Plain gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-plain-0123456789', harness: 'claude-code', models: [{ id: 'qwen-flash', capabilities: { vision: false } }] },
+  ]);
+  try {
+    await makeSquad(page);
+    await openSquadsUi(page);
+    await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+    const g = editDlg(page);
+    await expect(g).toBeVisible();
+    const optsOf = (sel: ReturnType<Page['locator']>) => sel.locator('option').evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent })));
+    const want = [
+      { value: '', text: 'Anthropic login' }, // the reserved login: present once, its own value, first
+      { value: 'plain-gw', text: 'Plain gateway' },
+      { value: 'ui-gw', text: 'UI gateway' }, // alphabetical, like the connections dialog list
+    ];
+    expect(await optsOf(g.getByLabel('Arbiter connection'))).toEqual(want);
+    await g.getByRole('tab', { name: 'Roles' }).click();
+    await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+    expect(await optsOf(g.locator('.se-form').getByLabel('Role connection'))).toEqual(want);
+    await g.getByRole('tab', { name: 'Logists' }).click();
+    await g.getByRole('button', { name: 'ADD LOGIST' }).click();
+    expect(await optsOf(g.locator('.se-form').getByLabel('Logist connection'))).toEqual(want);
+    await g.getByRole('button', { name: 'CANCEL' }).click(); // the button bar sits outside .se-form
+    // no Escape after DISCARD: the dialog close event is queued, and a keypress that lands before it
+    // fires reopens #choice and swallows the event, leaving the ask unresolved forever
+    await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click(); // the fresh card counts as dirty
+    await expect(g).not.toBeVisible();
+  } finally { writeConnections([]); }
+});
+
+// The checkbox-list popups (the role form's Skills dropdown, the logist form's MCP dropdown) must
+// cap and scroll on a long list instead of growing past the dialog frame, which clips its children:
+// the popup keeps the field's width, the wheel scrolls it, and Tab (a focused checkbox) scrolls it too.
+test('a long skills or MCP list: the dropdown popup caps at its height limit and scrolls, the wheel and Tab both reach the tail', async ({ page }) => {
+  await seedLogin(page);
+  // a squad whose explicit skills set holds 30 names and whose MCP catalog holds 20 servers (the
+  // schema's maxProperties), so each popup lists rows well past the cap (~840px and ~560px against
+  // 420px); unknown skill names only boot-warn. The catalog keeps its original keys (the example
+  // squad's logist names playwright, a dropped server would be a fatal cross-field fault)
+  const names = Array.from({ length: 30 }, (_, i) => `long-entry-${String(i).padStart(2, '0')}`);
+  const before = await store(page);
+  const origCatalog = before.mcpServers ?? {};
+  const origDefault = before.squads.find((s: any) => s.id === 'default');
+  const serverNames = [...Object.keys(origCatalog), ...names].slice(0, 20);
+  const rowsMcp = serverNames.length;
+  uiId = ((await (await post(page, '/api/squads/create', {
+    name: uiName, skills: names,
+    roles: [{ id: 'searcher', description: 'long list role', model: 'haiku', effort: 'low', base: 'searcher' }],
+    logists: [{ id: 'long-ops', description: 'long list logist', model: 'haiku', effort: 'low', scope: 'workspace' }],
+    mcpServers: Object.fromEntries(serverNames.map((n) => [n, origCatalog[n] ?? { command: 'node', args: ['x'] }])),
+  })).json()) as any).id;
+  expect(uiId).toBeTruthy();
+  try {
+    await openSquadsUi(page);
+    await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+    await expect(editDlg(page)).toBeVisible();
+    // both popups share the component, so the cap, frame-fit, wheel and keyboard pins run on each
+    const openPopup = async (btn: ReturnType<Page['locator']>, rows: number) => {
+      await btn.click();
+      const pop = editDlg(page).locator('.se-pop');
+      await expect(pop).toBeVisible();
+      await expect(pop.locator('.se-pop-item')).toHaveCount(rows);
+      // the cap: the popup tops out at its height limit, the list overflows inside it, and it stays
+      // whole inside the dialog frame (the dialog clips its children)
+      const facts = await pop.evaluate((el) => {
+        const p = el.getBoundingClientRect();
+        const d = el.closest('dialog')!.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          h: p.height, scrollable: el.scrollHeight > el.clientHeight + 1,
+          inside: p.left >= d.left - 1 && p.right <= d.right + 1 && p.top >= d.top - 1 && p.bottom <= d.bottom + 1,
+          overflowY: cs.overflowY, w: p.width,
+        };
+      });
+      expect(facts.scrollable).toBe(true);
+      expect(facts.h).toBeLessThanOrEqual(421); // the 420px cap (border-box) with rounding slack
+      expect(facts.overflowY).toBe('auto');
+      expect(facts.inside).toBe(true);
+      // the dropdown-field width behavior is untouched: the popup spans its button's width
+      const btnW = await btn.evaluate((b: HTMLElement) => b.getBoundingClientRect().width);
+      expect(Math.abs(facts.w - btnW)).toBeLessThanOrEqual(1);
+      // the wheel scrolls the popup's own list
+      const mid = await pop.evaluate((el) => {
+        const p = el.getBoundingClientRect();
+        return { x: p.left + p.width / 2, y: p.top + p.height / 2 };
+      });
+      await page.mouse.move(mid.x, mid.y);
+      await page.mouse.wheel(0, 400);
+      await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+      // Tab (keyboard) reaches the tail: the focused checkbox scrolls into view inside the popup
+      await pop.evaluate((el) => { el.scrollTop = 0; });
+      for (let i = 0; i < 40; i++) {
+        if (await pop.locator('input').last().evaluate((el) => document.activeElement === el)) break;
+        await page.keyboard.press('Tab');
+      }
+      const kb = await pop.evaluate((el) => {
+        const f = el.querySelector('input:focus') as HTMLInputElement | null;
+        if (!f) return { focused: false };
+        const fr = f.getBoundingClientRect(), p = el.getBoundingClientRect();
+        return { focused: true, scrolled: el.scrollTop > 0, inView: fr.top >= p.top - 1 && fr.bottom <= p.bottom + 1 };
+      });
+      expect(kb.focused).toBe(true);
+      expect(kb.scrolled).toBe(true);
+      expect(kb.inView).toBe(true);
+      await page.keyboard.press('Escape'); // back to the form, the dialog stays open
+      await expect(pop).toHaveCount(0);
+      return pop;
+    };
+    // the role form's Skills dropdown
+    await editDlg(page).getByRole('tab', { name: 'Roles' }).click();
+    await editDlg(page).locator('.se-item', { hasText: 'searcher' }).getByRole('button', { name: 'EDIT' }).click();
+    await openPopup(editDlg(page).locator('.se-form').getByRole('button', { name: 'Skills', exact: true }), 30);
+    await editDlg(page).locator('.se-form').getByRole('button', { name: 'CLOSE' }).click();
+    // the logist form's MCP dropdown: the same component, the same pins
+    await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+    await editDlg(page).locator('.se-item', { hasText: 'long-ops' }).getByRole('button', { name: 'EDIT' }).click();
+    await openPopup(editDlg(page).locator('.se-form').getByRole('button', { name: 'MCP', exact: true }), rowsMcp);
+  } finally {
+    // the MCP catalog is store-level and shared: restore it with the default squad's own body
+    await post(page, '/api/squads/update', { ...origDefault, mcpServers: origCatalog });
+  }
 });
 
 test('a squad delete refused by a live workspace names the workspaces in the result line', async ({ page }) => {
@@ -872,6 +1004,58 @@ test.describe('#health', () => {
     await expect(pop.locator('.hcur .hlines i').first()).toContainText('Last run ');
     await expect(pop.locator('.hcur .hlines i').last()).toHaveText('Click to test now.');
   });
+});
+
+// A Tools-tab REMOVE of a catalog server cascades: the name leaves every logist's MCP list, so the
+// save lands instead of being refused by the catalog validation ("names X which is not in the MCP
+// server catalog"), and neither the editor draft nor the store keeps a dangling reference (user report).
+test('a Tools-tab REMOVE of an MCP server cascades out of the logists and the save lands', async ({ page }) => {
+  await makeSquad(page);
+  await openSquadsUi(page);
+  const savedSquad = async () => (await store(page)).squads.find((s: any) => s.id === uiId);
+  // a catalog server of this test's own, attached to the browser logist through the MCP dropdown
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
+  await editDlg(page).getByRole('button', { name: 'ADD SERVER' }).click();
+  const cat = editDlg(page).locator('.se-cat');
+  await cat.last().getByLabel('Server name').fill('cascade-server');
+  await cat.last().getByLabel('Command').fill('node');
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'browser' }).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).locator('.se-form .se-toolbtn').click();
+  await editDlg(page).locator('.se-pop').getByLabel('cascade-server').check();
+  await page.keyboard.press('Escape');
+  await expect(editDlg(page).locator('.se-form .se-toolbtn')).toHaveText('2 servers');
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  expect((await savedSquad()).logists.find((l: any) => l.id === 'browser').tools).toEqual(['playwright', 'cascade-server']);
+  // REMOVE the server from the Tools tab and save: the save lands and no logist keeps the name
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
+  const catRows = editDlg(page).locator('.se-cat'); // input values are not text: find the row by its field
+  let removed = false;
+  for (let i = 0; i < await catRows.count(); i++) {
+    if ((await catRows.nth(i).getByLabel('Server name').inputValue()) === 'cascade-server') {
+      await catRows.nth(i).getByRole('button', { name: 'REMOVE' }).click();
+      removed = true;
+      break;
+    }
+  }
+  expect(removed).toBe(true);
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible(); // pre-fix: refused with the catalog message
+  expect((await savedSquad()).logists.find((l: any) => l.id === 'browser').tools).toEqual(['playwright']); // pruned, never dangling
+  expect(Object.keys((await store(page)).mcpServers ?? {})).not.toContain('cascade-server');
+  // the editor state is clean too: a reopened logist form counts only what the catalog holds
+  await rowOf(page, uiName).getByRole('button', { name: 'EDIT' }).click();
+  await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
+  await editDlg(page).locator('.se-item', { hasText: 'browser' }).getByRole('button', { name: 'EDIT' }).click();
+  await expect(editDlg(page).locator('.se-form .se-toolbtn')).toHaveText('1 server');
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // the poke-free session stays clean: no ask
+  await expect(editDlg(page)).not.toBeVisible();
 });
 
 // Q26: the effort map of a connection shows on the squads side. One mapped connection (medium ->

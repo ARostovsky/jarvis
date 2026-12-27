@@ -135,6 +135,7 @@ Squad fields:
 - `arbiter`: `{connection?, model, effort}`; absent = the Anthropic login with the default model (sonnet) at medium effort
 - `limits`: `{maxTurns, maxBudgetUsd}`, defaults 1000 and 50, see [HARNESS.md](HARNESS.md#session-limits)
 - `reset`: `{saveTimeoutMs}` only, default 120000; the reset bounds themselves live on the model entry
+- `skills`: the squad's attached skills, see [Skills](#skills)
 - `roles` and `logists`
 
 Top-level file fields besides `squads`:
@@ -161,7 +162,7 @@ Guards:
 
 ![The Roles tab: five roles, the custom one on the gateway expanded, its Id/Label/Base grid and effort-map line](screenshots/squad-roles.png)
 
-A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?, tools?, disabled?}`.
+A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?, skills?, tools?, disabled?}`.
 
 - `id` is the address: what `spawn_agent` names and what pipeline steps name. `label` is the user-facing name, any language (for example Разведчик).
 - `description` tells the arbiter what the role is for; it is shown in the spawn tool.
@@ -169,7 +170,7 @@ A **role** is one slot of the spawn pool: `{id, label?, description, connection?
 - `effort`: low, medium or high, sent through the connection's effort map.
 - `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
-- `skills`: the role's own allow-set of skills, picked from the squad's attached list (the Skills picker of the role form). Left out, the role loads the squad's attached skills; a name the squad does not attach never loads, whatever this lists. See [Skills](#skills).
+- `skills`: the role's own allow-set of skills, picked from the squad's attached list (the Skills picker of the role form, which offers that list without the repo's own `jarvis-skills` group: those house-keeping skills instruct arbiter/logist-only tools a role session never has, so the form never offers them, while an array that names one by hand still applies). Left out, the role loads the squad's attached skills; a name the squad does not attach never loads, whatever this lists. See [Skills](#skills).
 - `tools`: the role's allow-list of built-in session tools (`Read`, `Bash`, `Grep`, ...), edited as one comma-separated Tools field of the role form. An agent spawned under the role can use only the named tools, so its session prompt lists just them; left out or empty means the full default tool set. The Jarvis tools (the board, reports and the like) are not built-in and ride along either way. This is not the logist `tools` field, which names MCP servers from the catalog; a logist's own built-in allow-list is its `agentTools` (see [Logists](#logists)).
 - `disabled`: turns the role off for the squad. The spawn role list omits it and `spawn_agent` refuses it; a live agent already spawned under it is untouched. The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the role on or off for itself alone (see [Squad](#squad)).
 
@@ -199,6 +200,16 @@ A **logist** is a long-lived named support agent the arbiter messages by id inst
 - **MCP** (`tools`): the squad file holds an `mcpServers` catalog `{name: {command, args}}` (the example file holds the Playwright browser server). A logist lists catalog names in the MCP field of its form, which writes `tools`; its session gets exactly those MCP servers and the matching `mcp__<name>` allowed tools. Regular agents and the arbiter get no extra MCP servers by default: a squad that wants browser access for everyone defines the browser logist.
 - **Tools** (`agentTools`): the logist's allow-list of built-in session tools (`Read`, `Bash`, `Grep`, ...), edited as one comma-separated Tools field of the logist form, exactly a role's. Its sessions can use only the named tools, so their prompt lists just them; left out or empty means the full default tool set, and the Jarvis MCP tools ride along either way. This is not the `tools` field above, which names MCP servers.
 - **Disabled** (`disabled`): turns the logist off for the squad. `send_to_agent` and `stop_agent` refuse it, the arbiter's roster omits it, and its registry entry with a live session stays until the session stops on its own (disabling never stops anything). The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the logist on or off for itself alone (see [Squad](#squad)).
+
+## Skills
+
+The **Skills** tab of the squad edit dialog (between Logists and Tools) is the one place a skill gets enabled or disabled for the squad: every skill the catalog finds gets its own row with a switch, and a switch off means no session of the squad loads that skill.
+
+- The catalog lists the attachable skills found on disk: the skills of the plugin ids the file's top-level `plugins` lists (plugin-qualified names like `caveman:caveman-review`) and the user skills folder of the Claude CLI config dir (bare names). A skill of a plugin the file does not list, or a folder without a `SKILL.md`, does not appear. The CLI's own built-in skills are not enumerable and stay out.
+- The switches write the squad's `skills` field: the attached list. Left out entirely (a squad that never opened the tab), no skill is attached and the squad's sessions run with no skills at all.
+- Who loads the attached skills: the arbiter (always together with its built-in `jarvis-skills`, which are not listed and cannot be turned off) and every role without its own `skills` set. A role's own set (the Skills picker of its form) narrows the attached list; a name the squad does not attach never loads. Logists run without skills.
+- An allow-list is context control, not a sandbox: an unlisted skill is hidden from the session's skill listing and the Skill tool rejects it, but its files stay on disk and readable.
+- A squad or role naming a skill the catalog does not know (a plugin update renamed or dropped it) prints a boot warning and loads nothing for that name.
 
 ## Squad
 

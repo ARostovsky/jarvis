@@ -6,7 +6,6 @@ import { lstat as lstatP, mkdir as mkdirP, readdir as readdirP, rename as rename
 import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, rmdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { homedir } from 'node:os';
 import { DATA_DIR, isServed, fallbackRoots, shareBase, unshareBase } from '../server/local-file.ts';
 import { alertThreshold, atResult, contextFigure, resetBounds, resetLimit, resetSeed, restartCutNote, type ResetPhase } from './reset.ts';
 import { classify, recordOutcome } from '../server/health.ts';
@@ -38,6 +37,7 @@ import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges,
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
 import { LOGIN_ID, claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, loginSwapsOf, updateLoginSettings, type Connection, type Efforts } from './connections.ts';
 import { contextPromptFor, guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, setContextPrompt, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
+import { arbiterSkills, roleSkills, catalogSkillNames, USER_SKILLS_PLUGIN } from './skills.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
 import { effortFor, rolePromptOf, resolveSpawn } from './agents-roles.ts';
@@ -62,7 +62,7 @@ import type { MetricManifest } from '../metric-collectors/metric-collector-manif
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
 import { panelOrderFile, seedPanelOrder, savePanelOrder, type PanelOrder } from '../panels/panel-order.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
-import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
+import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, claudeConfigDir, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
 import { createCrons, cronView, MAX_CRONS, type Cron } from '../crons/crons.ts';
 import { cronPrompt, cronToolNames } from '../crons/crons-wiring.ts';
@@ -149,7 +149,7 @@ function claudeEnv() {
 // Ids as in enabledPlugins; an empty or missing plugins list loads none.
 function userPlugins(): Options['plugins'] {
   try {
-    const installed = readJson(join(homedir(), '.claude', 'plugins', 'installed_plugins.json')).plugins;
+    const installed = readJson(join(claudeConfigDir(), 'plugins', 'installed_plugins.json')).plugins;
     return (listSquads().plugins ?? []).flatMap((id) => (installed[id]?.[0]?.installPath ? [{ type: 'local' as const, path: installed[id][0].installPath }] : []));
   } catch {
     return [];
@@ -698,7 +698,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
         // The effort word the connection's gateway knows (effortMap, default identity); the arbiter defaults to medium (plan 3.4).
         // Under no connection the login record's map applies the same way.
         effort: effortFor(resolved, a.effort ?? (a.id === ARBITER ? (squadOf()?.arbiter?.effort ?? 'medium') : undefined), resolved ? undefined : loginEffortMap()),
-        plugins: a.id === ARBITER ? [...(PLUGINS ?? []), SKILLS_PLUGIN] : PLUGINS,
+        // Every session loads the user-skills wrapper (bare allow-list names of user skills resolve
+        // through it, skills.ts); the jarvis-skills plugin stays arbiter-only.
+        plugins: a.id === ARBITER ? [...(PLUGINS ?? []), SKILLS_PLUGIN, ...(USER_SKILLS_PLUGIN ? [USER_SKILLS_PLUGIN] : [])] : [...(PLUGINS ?? []), ...(USER_SKILLS_PLUGIN ? [USER_SKILLS_PLUGIN] : [])],
         permissionMode: PERMISSION_MODE,
         includePartialMessages: true,
         abortController: abort,
@@ -2257,14 +2259,32 @@ export function createWorkspace(meta: WorkspaceMeta) {
   function agentOptions(a: Agent): Options {
     const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
     if (meta.notes && a.id === ARBITER) ensureOwnNotes();
+    // The skills allow-list is the only lever that shrinks the ~14k-char listing the CLI injects every
+    // turn. 'Skill' stays out of allowedTools: with the skills option set the SDK allows the Skill
+    // tool itself. The default is every catalog skill on (skills.ts), so a fresh squad pays the full
+    // listing per turn; the owner accepted that tradeoff for terminal-parity first impressions.
+    const squad = squadOf();
+    const role = a.role ? squad?.roles.find((r) => r.id === a.role) : undefined;
+    // Default-all: a squad without a skills field loads every catalog skill (the fresh-start parity
+    // with terminal Claude Code); skillsDisabled is the central off-switch, a role's own set the
+    // exception. The full listing is paid per turn for every session that keeps the default.
+    const all = catalogSkillNames(readStore().plugins);
+    const agentTools = logistAgentTools(a.id, meta.id); // a logist's built-in allow-list; undefined for everyone else
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
-
+      skills: a.id === ARBITER ? arbiterSkills(squad, all) : roleSkills(squad, role, all),
+      // The role's own tool allow-list (squads.json role.tools) and a logist's (logist.agentTools): the
+      // SDK `tools` option is the base set of built-in tools, so a member that names any shrinks its
+      // session prompt to them; absent = the full default set. The jarvis MCP tools are not built-ins
+      // and ride along either way. A logist's own `tools` field names MCP servers instead (logistMcp),
+      // never this option.
+      ...(role?.tools?.length ? { tools: role.tools } : {}),
+      ...(agentTools ? { tools: agentTools } : {}),
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS, 'Skill'] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? [...pipelineToolNames(), ...cronToolNames()] : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? [...pipelineToolNames(), ...cronToolNames()] : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // The built-in subagents are out for every agent: they would stay invisible in the graph, and whoever has
       // spawn_agent must use it instead. The harness peer tools are out for every agent too: cross-session
       // traffic goes through the jarvis buses only. The SDK cron tools are out as well: their timers are

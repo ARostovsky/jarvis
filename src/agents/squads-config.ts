@@ -8,7 +8,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fieldMessage, validateAgainst, type Problem } from '../runners/runner-schema.ts';
 import { readConnectionsConfig } from './connections-config.ts';
-import { loginCatalog, writeLoginCatalog, readStore as readConnectionsStore, type Connection, type ModelEntry, LOGIN_ID }} from './connections.ts';
+import { LOGIN_ID, loginCatalog, writeLoginCatalog, readStore as readConnectionsStore, type Connection, type ModelEntry } from './connections.ts';
+import { skillsCatalog } from './skills.ts';
 
 export const SQUADS_FILE = 'squads.json';
 // The same data folder src/runners/runners-config.ts has, read at call time so a test can set XDG_DATA_HOME first.
@@ -149,9 +150,15 @@ export function readSquadsConfig(file = squadsConfigFile(), connections?: Connec
     return { fatal: [`${(e as Error).message} Jarvis does not start.`], warnings: [], created, seeded: [] };
   }
   const problems = squadsProblems(raw, connections ?? readConnectionsStore().connections, loginCatalog());
+  // Skill names rot when a CLI update renames a built-in or a plugin drops a skill: warn on every name
+  // the catalog does not know, non-fatal (the SDK allow-list simply never matches it, the skill stays off).
+  const skillNames = (q: any) => isObj(q) ? [...(Array.isArray(q.skills) ? q.skills : []), ...(Array.isArray(q.skillsDisabled) ? q.skillsDisabled : []), ...((Array.isArray(q.roles) ? q.roles : []).flatMap((r: any) => isObj(r) && Array.isArray(r.skills) ? r.skills : []))] : [];
+  const known = new Set(skillsCatalog(Array.isArray(raw.plugins) ? raw.plugins : []).map((s) => s.name));
+  const rot = [...new Set((Array.isArray(raw.squads) ? raw.squads : []).flatMap(skillNames).filter((n: unknown): n is string => typeof n === 'string' && !!String(n).trim()).map((n) => n.trim()))].filter((n) => !known.has(n));
+  const warnings = [...problems.filter((p) => !p.mustHave).map((p) => p.message), ...rot.map((n) => `${SQUADS_FILE}: the skill "${n}" is not in the catalog (not a skill of the store's plugins or the user skills folder); no session loads it. It may be a stale name from an older plugin or CLI.`)];
   // Every boot fatal ends the same way; the schema builder appends the suffix already, the cross rules do not.
   const fatal = (p: Problem) => (p.message.endsWith('Jarvis does not start.') ? p.message : `${p.message} Jarvis does not start.`);
-  return { fatal: problems.filter((p) => p.mustHave).map(fatal), warnings: problems.filter((p) => !p.mustHave).map((p) => p.message), created, seeded };
+  return { fatal: problems.filter((p) => p.mustHave).map(fatal), warnings, created, seeded };
 }
 
 // The boot init: the must-have problems that stop the boot, the warnings to print, and whether the file was just

@@ -119,6 +119,7 @@ test('squads list dialog @docs', async ({ page }) => {
   await expect(night.locator('input[type="radio"]')).not.toBeChecked();
   await expect(night.getByRole('button', { name: 'SET AS DEFAULT' })).toHaveCount(0);
   await expect(night.locator('.sp-sub')).toHaveText('ceiling $50, 5 roles, 7 logists');
+  await expect(night.getByRole('button', { name: 'DUPLICATE' })).toBeVisible(); // the row's copy action, flush with EDIT
   await expect(squadsDlg(page).locator('.sq-add')).toHaveText('ADD SQUAD');
   await expect(squadsDlg(page).locator('.sq-note')).toHaveText('The default squad is preselected in new workspaces. The radio change applies on save.');
   await expect(squadsDlg(page).locator('#squadClose')).toBeVisible(); // clean footer: no SAVE CHANGES
@@ -137,7 +138,7 @@ test('squad edit dialog @docs', async ({ page }) => {
   await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
   await expect(editDlg(page)).toBeVisible();
   await expect(page.locator('#squadEditSub')).toHaveText('Night shift');
-  for (const t of ['General', 'Roles', 'Logists', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
+  for (const t of ['General', 'Roles', 'Logists', 'Skills', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
   await expect(editDlg(page).getByLabel('Squad name')).toHaveValue('Night shift');
   await expect(editDlg(page).getByLabel('Cost ceiling, USD')).toHaveValue('50');
   await expect(editDlg(page).locator('.se-unit', { hasText: 'USD' }).first()).toBeVisible(); // the ceiling unit tag

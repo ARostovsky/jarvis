@@ -23,7 +23,7 @@ export async function askQuick(system: string, prompt: string, squadId?: string)
   const timer = setTimeout(() => abortController.abort(), 30_000);
   try {
     let out = '';
-    for await (const m of query({ prompt, options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: system, maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('ask'), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
+    for await (const m of query({ prompt, options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: system, maxTurns: 1, tools: [], skills: [], persistSession: false, settingSources: [], title: probeTitle('ask'), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
       if (m.type === 'result' && m.subtype === 'success') out = m.result;
     }
     return out;
@@ -43,7 +43,7 @@ export async function probeSquad(squadId?: string): Promise<{ ok: boolean; answe
   let err: string | undefined;
   let out = '';
   try {
-    for await (const m of query({ prompt: 'Reply with: ok', options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: 'You are a connection status probe. Reply with the word ok and nothing else.', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle(`squad${squadId ? ` ${squadId}` : ''}`), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
+    for await (const m of query({ prompt: 'Reply with: ok', options: { model: role?.model ?? loginCatalog()[0]?.id ?? 'haiku', effort: effortFor(conn, role?.effort, conn ? undefined : loginEffortMap()), systemPrompt: 'You are a connection status probe. Reply with the word ok and nothing else.', maxTurns: 1, tools: [], skills: [], persistSession: false, settingSources: [], title: probeTitle(`squad${squadId ? ` ${squadId}` : ''}`), ...withConnection(process.env, PROBE_SETTINGS, conn), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } })) {
       if (m.type === 'assistant' && m.error) err = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
       if (m.type === 'result') {
         if (m.subtype === 'success' && !m.is_error) out = m.result;
@@ -64,7 +64,7 @@ export async function probeSquad(squadId?: string): Promise<{ ok: boolean; answe
 setProbe(async (abortController) => {
   const t = Date.now();
   let err: string | undefined;
-  const q = query({ prompt: 'Reply with: ok', options: { model: loginCatalog()[0]?.id ?? 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], title: probeTitle('health'), ...withConnection(process.env, PROBE_SETTINGS, resolveConnection()), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } });
+  const q = query({ prompt: 'Reply with: ok', options: { model: loginCatalog()[0]?.id ?? 'haiku', maxTurns: 1, tools: [], skills: [], persistSession: false, settingSources: [], title: probeTitle('health'), ...withConnection(process.env, PROBE_SETTINGS, resolveConnection()), pathToClaudeCodeExecutable: claudeBinary(), cwd: tmpdir(), abortController } });
   try {
     for await (const m of q) if (m.type === 'assistant' && m.error) err = m.error === 'unknown' ? m.message.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') : m.error;
   } catch (e) {
