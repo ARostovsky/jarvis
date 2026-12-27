@@ -212,15 +212,15 @@ test('the edit dialog tabs edit name, ceiling, roles, logists and the shared cat
   await expect(browser.getByLabel('Logist id')).toHaveValue('browser');
   await expect(browser.getByLabel('Logist model')).toHaveValue('sonnet');
   await expect(browser.getByLabel('Scope')).toHaveValue('server');
-  await expect(browser.getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Mode select sits between Scope and Tools
-  await expect(browser.locator('.se-toolbtn')).toHaveText('1 tool'); // the closed Tools dropdown counts the checked
+  await expect(browser.getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Mode select sits between Scope and MCP
+  await expect(browser.locator('.se-toolbtn')).toHaveText('1 server'); // the closed MCP dropdown counts the checked
   await editDlg(page).getByRole('button', { name: 'CLOSE', exact: true }).click();
   await expect(editDlg(page).locator('.se-form')).toHaveCount(0); // collapsed back
   await expect(editDlg(page).locator('.se-cat')).toHaveCount(0); // the catalog moved to the Tools tab
   await expect(editDlg(page).locator('.se-lhead .se-lnote')).toHaveText('Server catalog lives in the Tools tab');
   // Tools: the shared catalog with its column labels
   await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
-  await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in Tools.');
+  await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in their MCP field.');
   await expect(editDlg(page).locator('.se-cat-head')).toHaveText('NameCommandArgs, separated by spaces');
   const cat = editDlg(page).locator('.se-cat');
   await expect(cat).toHaveCount(1);
@@ -287,11 +287,11 @@ test('a squad-edit preset chip that already equals its field is a no-op, not a d
   await expect(editDlg(page)).not.toBeVisible(); // no ask on close: the form was never dirty
 });
 
-// The logist form's Scope / Mode / Tools row and the ADD FROM TEMPLATE picker: the Mode select
-// roundtrips every value writing `mode` (the old `alwaysOn` never comes back), the Tools dropdown
+// The logist form's Scope / Mode / MCP row and the ADD FROM TEMPLATE picker: the Mode select
+// roundtrips every value writing `mode` (the old `alwaysOn` never comes back), the MCP dropdown
 // opens over the dialog, toggles a catalog server and its state survives a save, and the picker
 // lists the templates of the API payload, counsel prefilled as an editable form.
-test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE prefills a built-in entry', async ({ page }) => {
+test('the logist Mode select and MCP dropdown roundtrip; ADD FROM TEMPLATE prefills a built-in entry', async ({ page }) => {
   await seedLogin(page); // the counsel template's logist runs on the login: its model select lists the catalog
   await makeSquad(page);
   await openSquadsUi(page);
@@ -318,9 +318,9 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
     expect(l.alwaysOn).toBeUndefined();
     await edit();
   }
-  // the Tools dropdown: one checkbox per catalog server, the closed button counts the checked
+  // the MCP dropdown: one checkbox per catalog server, the closed button counts the checked
   const tbtn = (await openLogist('browser')).locator('.se-toolbtn');
-  await expect(tbtn).toHaveText('1 tool');
+  await expect(tbtn).toHaveText('1 server');
   await tbtn.click();
   const pop = editDlg(page).locator('.se-pop');
   await expect(pop).toBeVisible();
@@ -337,7 +337,16 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
   await expect(editDlg(page)).not.toBeVisible();
   expect((await savedSquad()).logists.find((x: any) => x.id === 'browser').tools ?? []).toEqual([]); // an empty list saves as unset
   await edit();
-  await expect((await openLogist('browser')).locator('.se-toolbtn')).toHaveText('none');
+  const bform = await openLogist('browser');
+  await expect(bform.locator('.se-toolbtn')).toHaveText('none');
+  await expect(bform.getByLabel('Tools', { exact: true })).toHaveValue(''); // the built-in Tools input sits beside the MCP button, empty
+  await bform.getByLabel('Tools', { exact: true }).fill(' Read, Grep,, Bash ');
+  await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  const savedB = (await savedSquad()).logists.find((x: any) => x.id === 'browser');
+  expect(savedB.agentTools).toEqual(['Read', 'Grep', 'Bash']); // trimmed, blanks dropped, saved as its own field
+  expect(savedB.tools ?? []).toEqual([]); // the MCP list is untouched by the Tools input
+  await edit();
   // ADD FROM TEMPLATE: the picker lists the templates of the API payload, in its order
   const templates = (await store(page)).logistTemplates as any[];
   expect(templates.map((t) => t.id)).toEqual(expect.arrayContaining(['git-ops', 'counsel'])); // the built-ins of the API payload
@@ -362,7 +371,7 @@ test('the logist Mode select and Tools dropdown roundtrip; ADD FROM TEMPLATE pre
   await expect(cform.getByLabel('Scope')).toHaveValue('server');
   await expect(cform.getByLabel('Mode', { exact: true })).toHaveValue('fresh');
   await expect(cform.getByLabel('Logist model')).toHaveValue('opus');
-  await expect(cform.locator('.se-toolbtn')).toHaveText('none'); // counsel carries no tools
+  await expect(cform.locator('.se-toolbtn')).toHaveText('none'); // counsel carries no MCP servers
   await expect(cform.getByLabel('System prompt')).toHaveValue(counsel.prompt);
   await cform.getByLabel('Logist id').fill('my-counsel'); // a prefill, not a lock: normal fields stay editable
   await editDlg(page).getByRole('button', { name: 'SAVE' }).click();
@@ -514,7 +523,9 @@ test('the Enabled switch of a role and logist card: checked while the member wor
 });
 
 // DUPLICATE AS ROLE (Q6 B): the logist card button copies the shared fields into a new role of the same
-// draft, drops scope, mode and tools silently, jumps to the new role's open form on the Roles tab, and
+// draft, drops scope, mode and the logist's MCP tools silently (the built-in agentTools list crosses
+// over into the role's own Tools field; git-ops has none, so it starts empty here), jumps to the new
+// role's open form on the Roles tab, and
 // suggests a unique id (<id>-role, then -2, -3...) in the roles-and-logists address space. The logist stays.
 test('DUPLICATE AS ROLE copies the shared fields into a new role of the same draft and opens it on the Roles tab', async ({ page }) => {
   await seedLogin(page);
@@ -535,7 +546,8 @@ test('DUPLICATE AS ROLE copies the shared fields into a new role of the same dra
   await expect(form.getByLabel('Role description')).toHaveValue('Git operations for this workspace.');
   await expect(form.getByLabel('Role model')).toHaveValue('sonnet');
   await expect(form.getByLabel('Effort')).toHaveValue('low');
-  for (const gone of ['Scope', 'Mode', 'Tools']) await expect(form.getByLabel(gone, { exact: true })).toHaveCount(0); // dropped without a word
+  for (const gone of ['Scope', 'Mode']) await expect(form.getByLabel(gone, { exact: true })).toHaveCount(0); // dropped without a word
+  await expect(form.getByLabel('Tools', { exact: true })).toHaveValue(''); // the logist's MCP tools never cross over; the role's own Tools field starts empty
   // the logist stays on its tab, its form still open from the first duplicate
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   const again = editDlg(page).locator('.se-form');
@@ -981,7 +993,7 @@ test('the effort map: effect line, select suffix, popover with link, role meta s
     // changes it (a pass-through here), and the open form gains the select suffix and effect line
     await g.getByRole('tab', { name: 'Logists' }).click();
     const gitopsSum = g.locator('.se-sum', { hasText: 'git-ops' });
-    await expect(gitopsSum.locator('.se-dim').last()).toHaveText("UI gateway, qwen2.5-72b, effort low, scope workspace, Default, 0 tools");
+    await expect(gitopsSum.locator('.se-dim').last()).toHaveText("UI gateway, qwen2.5-72b, effort low, scope workspace, Default, 0 MCP servers");
     await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
     const logist = g.locator('.se-form');
     await expect(logist.getByLabel('Logist effort')).toHaveValue('low');

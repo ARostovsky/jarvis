@@ -172,6 +172,34 @@ test('a live lead gets the same squad flag, also while its turn runs', async () 
   expect(textsOf(data, ws, lead()).split('[squad]').length).toBe(2); // the echo text holds the flag once, no second one
 });
 
+// The tool-schema half of the squad flag: a Squads dialog save (POST /api/squads/update, the same route the
+// dialog's SAVE sends) pushes the fresh spawn_agent into the live arbiter session, so the same session's next
+// tools/list carries the new role and its spawn goes through, no server restart.
+const spawnToolListing = (data: string, ws: string) => {
+  const t = eventsOf(data, ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string).filter((x) => x.startsWith('[{"name"')).at(-1);
+  return t ? (JSON.parse(t) as any[]).find((x) => x.name === 'spawn_agent') : undefined;
+};
+
+test('a Squads dialog save pushes the fresh spawn tool into the live arbiter session', async () => {
+  const { data, config } = homes();
+  writeSquadsFile(data);
+  boot(data, config);
+  await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  const ws = (await newWorkspace('dialog-push')).id;
+  await post('/api/say', { ws, text: 'tools jarvis' });
+  await expect.poll(() => spawnToolListing(data, ws)).toBeTruthy();
+  expect(spawnToolListing(data, ws)!.inputSchema.properties.role.enum).not.toContain('seeker');
+  const store = await (await fetch(`${URL}/api/squads`)).json();
+  const squad = store.squads.find((q: any) => q.id === store.defaultSquadId);
+  const saved = await post('/api/squads/update', { ...squad, roles: [...squad.roles, { id: 'seeker', description: 'finds what others miss', model: 'haiku', effort: 'low' }] });
+  expect(saved.ok).toBe(true); // the store write itself succeeded
+  await post('/api/say', { ws, text: 'tools jarvis' });
+  await expect.poll(() => spawnToolListing(data, ws)?.inputSchema?.properties?.role?.enum).toContain('seeker');
+  expect(spawnToolListing(data, ws)!.description).toContain('seeker');
+  await post('/api/say', { ws, text: `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fresh-eyes', role: 'seeker', task: 'say done' })}` });
+  await expect.poll(() => eventsOf(data, ws).find((e) => e.type === 'spawned' && e.agent.name === 'fresh-eyes')?.agent.role).toBe('seeker');
+});
+
 // The per-connection context prompt (store-level contextPrompts, one text per connection id): the server appends
 // it to the system prompt of every role session on that connection, as its own block after the step prompt; the
 // arbiter never gets it, and the agent's stored stepPrompt stays without it (the pipeline's parked-agent

@@ -1,5 +1,5 @@
 import { removeAsk, showAsk } from './ask.js';
-import { autoFold, override, saveOverride } from './fold.js';
+import { autoFold, hiddenByHand, override, saveHidden, saveOverride } from './fold.js';
 import { layout } from './graph.js';
 import { removeMemoryProposal, showMemoryProposal } from './memory-promotes.js';
 import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
@@ -11,7 +11,7 @@ import { schedulePanels } from './panels/body.js';
 import { cpop, cpopClose } from './panels/columns.js';
 import { jobRows } from './panels/jobrows.js';
 import { select } from './select.js';
-import { agents, ARBITER, runnerSrcList, panelMap, panelStatus, replaying, selected, setDebugLogs, setReplaying } from './state.js';
+import { agents, ARBITER, kidsOf, runnerSrcList, panelMap, panelStatus, replaying, selected, setDebugLogs, setReplaying } from './state.js';
 import { renderTitle, syncStop } from './title.js';
 import { $, short } from './util/dom.js';
 
@@ -29,10 +29,16 @@ function endLive(id) {
 export const handlers = {
   ready: () => {
     setReplaying(false);
-    // The replay's transitions skipped the override cleanup, so drop the overrides that now agree with auto.
+    // The batch carries state, not the transitions, so apply their rules to what survived: drop the
+    // overrides that now agree with auto, and lift each hand hide older than a busy turn that already
+    // happened, the agent's own or one of its moons' (the live rule of setStatus, read off busyAt).
     const o = override();
     for (const id in o) if (id !== ARBITER && o[id] === autoFold(id)) delete o[id];
     saveOverride();
+    const hand = hiddenByHand();
+    const busy = (id) => agents.get(id)?.agent.busyAt ?? 0;
+    for (const k in hand) if (Math.max(busy(k), ...kidsOf(k).map((m) => busy(m.agent.id))) > hand[k]) delete hand[k];
+    saveHidden();
     layout();
     if (!selected) select(ARBITER);
     else if (agents.has(selected)) { renderTitle(); syncStop(); showLog(selected); $('log').scrollTop = $('log').scrollHeight; } // after a reconnect: the entries are new

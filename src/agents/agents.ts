@@ -1,4 +1,4 @@
-import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options } from '@anthropic-ai/claude-agent-sdk';
+import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
@@ -271,6 +271,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       appendFileSync(LOG, line + '\n');
     }
     bus.emit('event', { ...event, pos: base + history.length }); // `pos`: how much of the log the event is after, so a lazy log fetch can tell what it already holds
+    return event;
   }
 
   // Panels seam (src/panels/panels.ts): `panelsLast` is filled by restore() from the log.
@@ -283,7 +284,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // When each agent last became idle or error (ms, in memory only): the idle-since clock the idle-TTL sweep reads.
   const idleSince = new Map<string, number>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
-  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }>; bgTasks: Set<string> }; // bgTasks: the session's live SDK background tasks, per the background_tasks_changed level signal
+  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }>; bgTasks: Set<string>; refreshSquadTool?: () => void }; // bgTasks: the session's live SDK background tasks, per the background_tasks_changed level signal; refreshSquadTool pushes a fresh spawn_agent into the live session's jarvis MCP server after a squad edit (undefined when the session has no spawn_agent)
   const sessions = new Map<string, Session>();
   // Ends a session now and frees its slot, so a message sent after this starts a new one.
   // A tool call of a dying session never gets its result, so it is marked interrupted here (ms: null), never in progress forever.
@@ -327,11 +328,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
 
   function setStatus(a: Agent, status: Status) {
     if (a.status === status) return;
+    const was = working(a);
     a.status = status;
     if (status === 'idle' || status === 'error') idleSince.set(a.id, Date.now()); // the idle-TTL clock starts here
     else if (status === 'stopped') idleSince.delete(a.id);
     if (status === 'running') restartCut.delete(a.id);
-    emit('status', { agentId: a.id, status });
+    const ev = emit('status', { agentId: a.id, status });
+    if (!was && working(a) && ev) a.busyAt = ev.at; // a turn busy after a hand hide lifts it: the snapshot carries when this stretch began
     if (status === 'stopped' || status === 'error') void pipelines.sweep().catch((e) => logLine(`pipeline sweep of ${meta.id}: ${(e as Error).message}`)); // a parked agent that was stopped leaves its pool; on the chain, so it runs after the stop that caused it
   }
 
@@ -550,7 +553,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'runner_source_decided' || e.type === 'metric_collector_decided' || e.type === 'memory_promote_decided') proposals.delete(`${e.type.replace('_decided', '_proposed')}:${e.name}:${e.hash}`);
       else if (!a) continue;
       else if (e.type === 'compacted' && e.trigger === 'reset') (resetUnseeded = true, lastReset = { unhandled: e.unhandled ?? [], handled: e.handled ?? [] });
-      else if (e.type === 'status') (a.status = e.status, statusAt.set(e.agentId, { status: e.status, at: e.at }));
+      else if (e.type === 'status') (a.status = e.status, statusAt.set(e.agentId, { status: e.status, at: e.at }), working(a) && (a.busyAt = e.at));
       else if (e.type === 'text') { if (!e.notice) a.lastText = e.text; }
       else if (e.type === 'result') a.costUsd = e.costUsd;
       else if (e.type === 'session') (a.sessionId = e.sessionId, a.connection = e.connection, e.sessionId && (resetUnseeded = false));
@@ -760,6 +763,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       toolAt: new Map(),
       bashCmd: new Map(),
       bgTasks: new Set(),
+      refreshSquadTool,
     };
     resetBorn = false;
     sessions.set(a.id, s);
@@ -1281,8 +1285,13 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // to reread; the first message only sets the baseline (the session started under that squad).
     if (a.id === ARBITER || a.lead) {
       const squad = JSON.stringify(squadOf() ?? null); // null, not undefined: stringify of undefined is not a string, and a broken file must not reset the baseline silently
-      if (a.squadSeen !== undefined && a.squadSeen !== squad)
+      if (a.squadSeen !== undefined && a.squadSeen !== squad) {
+        // The note tells the model the file changed; the refresh makes this session's own spawn tool agree with
+        // it (the role enum and role list it validates against), so the first spawn after the note accepts the
+        // edit. This is the path a hand edit of the file takes: the squads-write routes push at once instead.
+        sessions.get(a.id)?.refreshSquadTool?.();
         text = `[squad] The squad of this workspace changed since your last message: the roles, logists, models or prompts of ${squadsFile()} are different now. Reread that file before your next spawn or send: the role list and logist roster you remember are stale.\n\n${text}`;
+      }
       a.squadSeen = squad;
     }
     const msgs = a.id === ARBITER ? mail.filter((m) => m.n > mailSeen) : [];
@@ -2221,6 +2230,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     return {
       ...(meta.notes ? { additionalDirectories: [meta.notes] } : {}),
       title: sessionTitle(meta.id, a.id, a.name),
+
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
@@ -2556,6 +2566,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
     relift, // a model change underneath live sessions: stop, fresh session, rewritten entry (see reliftCore)
     loginSwapTargets, // pure matchers for the two writers: read the workspace agents, change nothing
     squadEditTargets,
+    // Pushes the fresh spawn_agent into every live session of this workspace (refreshSquadTool of each); the
+    // squads-write routes call the module-level sweep of the same name right after a store write.
+    refreshSquadTools: () => { for (const s of sessions.values()) s.refreshSquadTool?.(); },
     configure,
     postNote,
     removeNotes,
@@ -2617,6 +2630,16 @@ export const logistMcp = (id: string, workspaceId?: string): NonNullable<Options
   const s = readStore();
   const g = s.squads.find((q) => q.id === e.squadId)?.logists?.find((x) => x.id === e.logistId);
   return Object.fromEntries((g?.tools ?? []).flatMap((t) => (s.mcpServers?.[t] ? [[t, s.mcpServers[t]] as const] : [])));
+};
+
+// A logist's built-in tools allow-list (squads.json logist.agentTools, the exact sibling of role.tools),
+// resolved through the registry like logistMcp so it follows the entry's own squad. Absent = the full
+// default set, same as a role without a list.
+export const logistAgentTools = (id: string, workspaceId?: string): string[] | undefined => {
+  const e = logists.byAgent(id, workspaceId);
+  if (!e) return undefined;
+  const g = readStore().squads.find((q) => q.id === e.squadId)?.logists?.find((x) => x.id === e.logistId);
+  return g?.agentTools?.length ? g.agentTools : undefined;
 };
 
 // The knobs are writable registry fields, so re-reading them before every decision makes a squad file edit
@@ -2810,6 +2833,12 @@ export async function updateLoginSettingsWithSwaps(body: { effortMap?: unknown; 
 export async function reliftSquadEdit(squadId: string, changes: SquadModelChanges) {
   await Promise.all([...workspaces.values()].filter((w) => resolveSquad(w.meta.squadId)?.id === squadId).map((w) => w.relift(w.squadEditTargets(changes))));
 }
+
+// A squads-store write (a Squads dialog save, a workspace's squad switch, a member-override change) pushes the
+// fresh spawn_agent into every live session at once, so a client that honors the MCP tools/list_changed notice
+// re-lists before its next turn, with no server restart. The routes call this right after the write; a hand edit
+// of the file rides the [squad] note instead: deliver() refreshes the changed session on its next message.
+export const refreshSquadTools = () => { for (const w of workspaces.values()) w.refreshSquadTools(); };
 
 // undefined = the global default. Sessions restart without their earlier conversation (see restartSessions) when the resolved connection changes.
 export async function setWorkspaceConnection(id: string, connectionId?: string) {

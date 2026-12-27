@@ -12,13 +12,19 @@ import { migrateSquads, squadsProblems } from './squads-config.ts';
 import { ARBITER_MODEL } from './agents-types.ts';
 
 export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
-export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean };
+// tools is the role's allow-list of built-in session tools (Read, Bash, ...): the SDK `tools` option of every
+// session spawned under the role, which shrinks its prompt. Absent = the full default set (never an empty
+// array: the tolerant read normalizes one away, same meaning).
+export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean; tools?: string[] };
 // How the session lives (task 6): default reuses the live session until the idle TTL stops it, fresh starts a
 // new session on every message (the counsel template), alwaysOn never stops for idling.
 export type LogistMode = 'default' | 'fresh' | 'alwaysOn';
 // rules is the arbiter-facing law of the entry (what to send it, lifecycle limits): rendered into the arbiter's
 // roster only, it never reaches the logist's own session (prompt is that session's system prompt).
-export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; prompt?: string; rules?: string; disabled?: boolean };
+// tools names MCP servers from the store catalog (logistMcp); agentTools is the built-in allow-list of session
+// tools (Read, Bash, ...), the exact sibling of role.tools: the SDK `tools` option of the logist's sessions.
+// Absent = the full default set (an empty array normalizes away, same meaning).
+export type Logist = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; scope?: 'workspace' | 'server'; mode?: LogistMode; tools?: string[]; agentTools?: string[]; prompt?: string; rules?: string; disabled?: boolean };
 // A workspace may override the disabled flag of one squad member (a role or logist) for itself alone:
 // 'on' forces the member enabled, 'off' forces it disabled, no entry follows the squad's flag.
 export type MemberOverride = 'on' | 'off';
@@ -55,12 +61,14 @@ const roleOf = (r: any): Role => ({
   ...(str(r.label) ? { label: str(r.label) } : {}), ...(str(r.connection) ? { connection: str(r.connection) } : {}),
   ...(one(r.effort, EFFORTS) ? { effort: one(r.effort, EFFORTS) } : {}), ...(one(r.base, BASES) ? { base: one(r.base, BASES) } : {}),
   ...(str(r.prompt) ? { prompt: str(r.prompt) } : {}), ...(r.disabled === true ? { disabled: true } : {}),
+  ...(wordsOf(r.tools)?.length ? { tools: wordsOf(r.tools) } : {}),
 });
 const logistOf = (g: any): Logist => ({
   id: g.id, description: str(g.description), model: str(g.model),
   ...(str(g.label) ? { label: str(g.label) } : {}), ...(str(g.connection) ? { connection: str(g.connection) } : {}),
   ...(one(g.effort, EFFORTS) ? { effort: one(g.effort, EFFORTS) } : {}), ...(one(g.scope, ['workspace', 'server'] as const) ? { scope: one(g.scope, ['workspace', 'server'] as const) } : {}),
   ...(one(g.mode, LOGIST_MODES) ? { mode: one(g.mode, LOGIST_MODES) } : {}), ...(Array.isArray(g.tools) ? { tools: g.tools.filter((t: unknown): t is string => typeof t === 'string') } : {}),
+  ...(wordsOf(g.agentTools)?.length ? { agentTools: wordsOf(g.agentTools) } : {}),
   ...(str(g.prompt) ? { prompt: str(g.prompt) } : {}), ...(str(g.rules) ? { rules: str(g.rules) } : {}), ...(g.disabled === true ? { disabled: true } : {}),
 });
 const arbiterOf = (a: any): SquadArbiter | undefined =>

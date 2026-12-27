@@ -341,24 +341,27 @@ test.describe('role-based spawn', () => {
     expect(texts(ws, spawned(ws, 'code').id)).toContain('effort="medium"');
   });
 
-  test('an unknown role is refused; a role of a squad changed under the live session is refused with the role list', async ({ page }) => {
+  test('an unknown role is refused; a role the file dropped is refused by the refreshed enum of the live session', async ({ page }) => {
     const r = await post(page, '/api/workspaces', { name: uniq('norole') });
     const ws = (await r.json()).id;
     await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'bad', task: 'say no', role: 'nope' })}`, 'result');
     await expect.poll(() => texts(ws, 'arbiter')).toContain('expected one of'); // the role enum of the squad
     expect(texts(ws, 'arbiter')).toContain('reviewer');
     expect(spawned(ws, 'bad')).toBeUndefined();
-    // The tool schema was built for the old squad; the store re-reads the file at every call, so the handler refuses a role the file no longer has, with its role list.
+    // The [squad] note of the first message after the edit pushes the fresh tool schema into the live session,
+    // so the role the file dropped is refused by the enum itself, and the enum lists the fresh squad's roles
+    // (the handler's 'unknown role' refusal stays for a mid-turn edit, unit-tested in test/agents/roles.test.ts).
     await say2(page, ws, 'say session up');
     writeSquadsFile(data, { squads: [testSquad({ roles: [
       { id: 'searcher', description: 'mechanical lookups', model: 'haiku', effort: 'low', base: 'searcher' },
       { id: 'coder', description: 'writes code', model: 'sonnet', effort: 'medium', base: 'coder' },
     ] })] });
     await say2(page, ws, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'gone', task: 'say no', role: 'reviewer' })}`, 'result');
-    await expect.poll(() => texts(ws, 'arbiter')).toContain('unknown role "reviewer"');
-    // the seeded login catalog's entries see images, so both login roles carry the [sees images] marker
-    expect(texts(ws, 'arbiter')).toContain('- searcher: mechanical lookups [sees images] (effort low)');
-    expect(texts(ws, 'arbiter')).toContain('- coder: writes code [sees images] (effort medium)');
+    const lastText = () => events2(ws).filter((e) => e.type === 'text' && e.agentId === 'arbiter').map((e) => e.text as string).at(-1) ?? '';
+    await expect.poll(() => lastText()).toContain('Invalid option: expected one of'); // the refreshed enum refuses the dropped role
+    expect(lastText()).toContain('searcher');
+    expect(lastText()).toContain('coder');
+    expect(lastText()).not.toContain('reviewer'); // the stale enum would still list it and let the call through
     expect(spawned(ws, 'gone')).toBeUndefined();
   });
 

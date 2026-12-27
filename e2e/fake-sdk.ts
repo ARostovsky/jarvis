@@ -14,6 +14,7 @@
 //   bgwake <ms> <script>     <ms> after this turn's result the bg task completes: a system task_notification (the last bg task) is emitted, a
 //                            background_tasks_changed level frame drops it from the live-task set, and the wake turn it causes runs, in the same shape as later
 //   tool <name> <json>      calls an in-process MCP tool through an MCP client, e.g. tool mcp__jarvis__notes_message {"message":"x"}
+//   tools <server>          says the tools/list of an in-process MCP server as one JSON line (name, description, inputSchema)
 //   echo                    says the whole message as received, board notes and intercom prefix included; a message containing
 //                           "[context reset]" (the server's seed for a reset arbiter) is echoed without this line
 //   result                  says the text of the last tool command's result, error text included
@@ -118,16 +119,19 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
 
   // One MCP client per in-process server, connected on first use: callTool runs the server's own input validation, as in the real SDK.
   const clients = new Map<string, Promise<Client>>();
-  async function mcp(name: string, args: Record<string, unknown>) {
-    const [, server, toolName] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  async function clientOf(server: string) {
     const cfg = options.mcpServers?.[server];
-    if (cfg?.type !== 'sdk') throw new Error(`fake sdk: no in-process MCP server for ${name}`);
+    if (cfg?.type !== 'sdk') throw new Error(`fake sdk: no in-process MCP server for ${server}`);
     if (!clients.has(server)) {
       const [ours, theirs] = InMemoryTransport.createLinkedPair();
       const client = new Client({ name: 'fake-sdk', version: '0' });
       clients.set(server, cfg.instance.connect(theirs).then(() => client.connect(ours)).then(() => client));
     }
-    const out = await (await clients.get(server)!).callTool({ name: toolName, arguments: args });
+    return clients.get(server)!;
+  }
+  async function mcp(name: string, args: Record<string, unknown>) {
+    const [, server, toolName] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+    const out = await (await clientOf(server)).callTool({ name: toolName, arguments: args });
     return { text: (out.content as { text?: string }[]).map((c) => c.text ?? '').join('\n'), is_error: !!out.isError };
   }
 
@@ -305,6 +309,12 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
         last = r.text;
         if (toolDelay) await sleep(toolDelay);
         yield result(id, r.text, r.is_error);
+      } else if (cmd === 'tools') {
+        // tools <server>: the tools/list of an in-process MCP server, said as one JSON line, so a spec can pin
+        // the freshness of a tool schema (the role enum of spawn_agent) without a restart.
+        const out = await (await clientOf(rest.trim())).listTools({});
+        last = JSON.stringify(out.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+        yield* say(last);
       } else if (cmd === 'result') {
         yield* say(last);
       } else if (cmd === 'perm') {
