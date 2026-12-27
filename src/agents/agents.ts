@@ -60,6 +60,7 @@ import { globalEnabledOf, globalRunOf, setGlobalEnabled as setCollectorGlobalEna
 import { downsample, latest, metricsOfSample, readSamples } from '../metric-collectors/metric-collector-store.ts';
 import type { MetricManifest } from '../metric-collectors/metric-collector-manifest.ts';
 import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../metric-collectors/metric-collectors-ui.ts';
+import { panelOrderFile, seedPanelOrder, savePanelOrder, type PanelOrder } from '../panels/panel-order.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
@@ -3383,6 +3384,19 @@ export function getMetricsUi(id: string): MetricsUi {
 export function setMetricsUi(id: string, ui: unknown): void {
   wsOrFail(id);
   saveMetricsUi(metricsUiFile(join(DATA, 'workspaces', id)), ui);
+}
+// GET /api/panels/ui: the zone order of one workspace's panel strip (panel-order.json in its data folder). A first open seeds it from the newest order of another workspace of the same project; with no sibling there is no file and no order until the first drag.
+export function getPanelOrder(id: string): PanelOrder | undefined {
+  const w = wsOrFail(id);
+  const seeds = w.meta.project
+    ? [...workspaces.values()].filter((x) => x.meta.id !== id && x.meta.project && normPath(x.meta.project) === normPath(w.meta.project!)).map((x) => panelOrderFile(join(DATA, 'workspaces', x.meta.id)))
+    : [];
+  return seedPanelOrder(panelOrderFile(join(DATA, 'workspaces', id)), seeds);
+}
+// PATCH /api/panels/ui: store the zone order of one workspace; an identical payload writes nothing.
+export function setPanelOrder(id: string, order: unknown): void {
+  wsOrFail(id);
+  savePanelOrder(panelOrderFile(join(DATA, 'workspaces', id)), order);
 }
 
 // Archiving never deletes: see detach(). The folder moves to archive/<id> and can be restored.

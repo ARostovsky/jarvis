@@ -1,4 +1,4 @@
-import { renderPanels } from './panels/body.js';
+import { orderedPanels, renderPanels } from './panels/body.js';
 import { panelHidden, panelUiKey, setPanelHidden } from './panels/jobrows.js';
 import { agents, ARBITER, debugLogs, panelMap, parentOf, selected, WS } from './state.js';
 import { $, h, loadJson, saveJson } from './util/dom.js';
@@ -45,9 +45,8 @@ export function applyView() {
 // This workspace's pipeline count from the workspaces poll: the Pipeline notices row shows only while the workspace has pipelines (the row never toggles what other notice lines say).
 let pipelines = 0;
 window.addEventListener('workspaces-poll', (ev) => { const w = /** @type {CustomEvent} */ (ev).detail?.workspaces?.find((x) => x.id === WS); pipelines = w?.pipelines ?? 0; });
-// The menu's fixed panel order: the house panels as the approved menu reads them, pipeline and unknown kinds follow by title.
-const PANEL_ORDER = { jobs: 0, checklist: 1, metrics: 2 };
-const panelRank = (p) => PANEL_ORDER[p.panel.kind] ?? 3;
+// The menu's panel rows read in the effective strip order (the stored per-workspace order, rank the fallback), the
+// same single source of truth the strip itself places by; hidden panels keep their slot there.
 function renderViewMenu() {
   const id = selected, all = viewAll(), own = all[id] ?? {};
   const fk = $('viewMenu').contains(document.activeElement) ? document.activeElement.dataset.fk : null; // the rebuild below would drop the keyboard focus
@@ -82,7 +81,7 @@ function renderViewMenu() {
   const setDefault = id === ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: same ? '✓ DEFAULT FOR ALL WORKSPACES' : 'USE AS DEFAULT FOR ALL WORKSPACES', disabled: same, className: 'sbtn', onclick: () => { saveJson(VIEW_DEFAULT, Object.fromEntries(VIEW.map(([k]) => [k, shown(id, k)]))); renderViewMenu(); } })]
     : [];
-  const pr = id === ARBITER && panelMap.size ? [head('Panels'), ...[...panelMap.values()].sort((a, b) => panelRank(a) - panelRank(b) || (a.panel.title < b.panel.title ? -1 : a.panel.title > b.panel.title ? 1 : a.panel.panelId < b.panel.panelId ? -1 : 1)).map((p) => {
+  const pr = id === ARBITER && panelMap.size ? [head('Panels'), ...orderedPanels([...panelMap.values()]).map((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
     c.dataset.fk = `p:${p.panel.panelId}`;
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };

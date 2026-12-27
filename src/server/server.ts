@@ -23,7 +23,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply, refreshSquadTools }, pollMetricCollector }} from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply, refreshSquadTools }, pollMetricCollector }, pollMetricCollector, getPanelOrder, setPanelOrder, refreshSquadTools }} from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -192,6 +192,7 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/metric-collectors/settings': (b) => setMetricCollectorSettings(b),
   '/api/metric-collectors/config': (b) => setMetricCollectorConfig(b),
   '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
+  '/api/panels/ui': (b) => setPanelOrder(String(b.ws), b.order),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
   '/api/pipelines/settings': (b) => setPipelineSpecSettings(b),
   // undefined squadId = the squads file's default; agents.ts restarts the sessions under the new squad. The
@@ -306,6 +307,10 @@ const server = createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/ui') {
     // The layout of the workspace, seeded at its first open (see metric-collectors-ui.ts).
     try { const out = JSON.stringify(getMetricsUi(url.searchParams.get('ws') ?? '')); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
+    catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && url.pathname === '/api/panels/ui') {
+    // The zone order of the workspace strip, seeded at its first open; no file reads as no order (see panel-order.ts).
+    try { const out = JSON.stringify(getPanelOrder(url.searchParams.get('ws') ?? '') ?? { order: null }); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }
     catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/runners') {
     try { const out = JSON.stringify(listRunners(url.searchParams.get('ws'))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out); }

@@ -29,7 +29,7 @@ test('the arbiter menu: Agent lines and Chat details and Panels, alphabetical ro
   // the groups with their rows in order, the dividers between them, the panels group, the default action last
   expect(await readMenu(menu)).toEqual([
     'Jarvis (agents inherit this)', 'Agent lines', 'Board notes', 'Messages to agents', 'Reports from agents', 'Tool calls', '|',
-    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|', 'Panels', 'Open items', 'Metrics', 'USE AS DEFAULT FOR ALL WORKSPACES',
+    'Chat details', 'Agent run details', 'Costs', 'Timestamps', '|', 'Panels', 'Metrics', 'Open items', 'USE AS DEFAULT FOR ALL WORKSPACES',
   ]);
   // the rows keep the built-in defaults, the panels start shown
   expect(await menu.locator('label input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).checked))).toEqual([true, true, false, false, false, true, false, true, true]);

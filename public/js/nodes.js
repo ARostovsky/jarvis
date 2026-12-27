@@ -43,14 +43,20 @@ export function addAgent(agent, at = Date.now()) {
   el('text', { y: 6 }, more);
   more.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); revealGray(agent.id); });
   draggable(g, agent.id);
+  // The fold block, separated like the arbiter's visibility block (sidebar.js): Hide belongs here for every
+  // agent, a lead's moons included (layout folds a hand-hidden moon into its lead's badge). Built per open:
+  // the kids and the fold state change while the node lives.
+  const vis = () => [
+    ...(kidsOf(agent.id).length ? [[isFolded(agent.id) ? 'Expand sub-agents' : 'Collapse sub-agents', () => toggleCollapse(agent.id)]] : []),
+    ['Hide', () => hideAgent(agent.id, true)],
+    ...(agent.parentId && agent.parentId !== ARBITER ? [['Collapse with siblings', () => toggleCollapse(agent.parentId)]] : []), // a visible sub-agent means its lead is unfolded
+  ];
   g.oncontextmenu = (ev) => menu(ev, [
     ['Open log', () => select(agent.id)],
     ['Copy hash id', () => copyText(agent.id), false, agent.id, agent.id],
     ['Model…', () => pickModel(agent.id)],
     ['Effort…', () => pickEffort(agent.id)],
-    ...(kidsOf(agent.id).length ? [[isFolded(agent.id) ? 'Expand sub-agents' : 'Collapse sub-agents', () => toggleCollapse(agent.id)]] : []),
-    ...((agent.parentId ?? ARBITER) === ARBITER ? [['Hide', () => hideAgent(agent.id, true)]] : []),
-    ...(agent.parentId && agent.parentId !== ARBITER ? [['Collapse with siblings', () => toggleCollapse(agent.parentId)]] : []), // a visible sub-agent means its lead is unfolded
+    '-', ...vis(), '-',
     ...(stoppable(agent.id) ? [['Stop', () => post('/api/stop', { id: agent.id })]] : []),
     ['Delete agent…', () => deleteAgentUi(agent.id), true, '', '', true], // asks twice: the menu item arms in place
   ]);
