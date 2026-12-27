@@ -1,44 +1,36 @@
-/* The Crons panel: one read-only row per scheduled timer, the house row look of .jr/.ci
-   (left edge bar, one line): the schedule in mono, the description's head (the prompt's only when
-   no description exists) cut by an ellipsis, the next fire at the right end. The rest (the full
-   prompt, the agent, the last fire) rides the row's title, the house hover pattern of every
-   clipped row text. */
+/* The Crons panel: one read-only row per scheduled timer as a table grid on the house row anatomy
+   .jr/.ci/.cr (left edge bar, one line): the schedule in mono in a fixed column, the description
+   and the prompt each in their own cell (an absent description leaves an empty cell, so the
+   columns line up), the text cells cut by an ellipsis, the next fire at the right end. The rest
+   (the full prompt, the agent, the last fire) rides the row's title, the house hover pattern of
+   every clipped row text. Only the edge color is the cron row's own. */
 .cr {
   --e: var(--cyan-dim);
-  position: relative;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 3px 4px 3px 23px;
-  margin-bottom: 6px;
-  font: 400 14px/1.35 var(--font-ui);
-}
-.cr::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  background: var(--e);
+  /* the row's own layout over the shared anatomy: every row declares the same tracks, so the rows
+     line up into a table - the schedule column fixed for the widest realistic expression ("0 9 * *
+     mon-fri", 15ch, plus air), the description column fixed for a typical one-line description
+     (24ch), the prompt takes whatever width remains, the next fire at the end; the fixed cells
+     clip, the full text of every cell rides its own title */
+  display: grid;
+  grid-template-columns: 16ch 24ch minmax(0, 1fr) max-content;
 }
 .cr:hover {
   background: var(--cyan-a08); /* the one row-hover tier of every row list */
 }
-.cr-sched {
-  font: 400 12px var(--font-mono);
-  color: var(--cyan);
-  white-space: nowrap;
-}
-.cr-prompt {
-  flex: 1;
+.cr-sched,
+.cr-description,
+.cr-prompt,
+.cr-meta {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cr-sched {
+  font: 400 12px var(--font-mono);
+  color: var(--cyan);
+}
 .cr-meta {
   font: 400 12px var(--font-ui);
   color: var(--gray);
-  white-space: nowrap;
 }

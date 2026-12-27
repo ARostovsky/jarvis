@@ -832,8 +832,8 @@
 }
 
 /* the System prompt section of a role or logist form: the label and the ghost Reset to default in its header,
-   a full-width mono textarea of six rows, the char counter as a boxed badge inside the textarea bottom right
-   (amber near the limit, red at it) */
+   a full-width textarea of six rows in the UI font (prompts are text, not code, like the description fields),
+   the char counter as a boxed badge inside the textarea bottom right (amber near the limit, red at it) */
 #squadEdit .se-prompt {
   position: relative; /* the counter badge is placed inside the textarea */
   margin-top: 8px;
@@ -851,8 +851,8 @@
   padding: 4px 8px;
   background-color: var(--cyan-a03);
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-family: var(--font-ui); /* prompts are text, not code: the UI font like the description fields */
+  font-size: 13.5px;
   resize: vertical;
 }
 #squadEdit .se-prompt textarea:focus {

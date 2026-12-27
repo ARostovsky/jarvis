@@ -65,7 +65,7 @@ test('agent.png: an agent log with its task, messages to its helper, a board not
   await expect.poll(spawnedId(ws, 'lead')).toBeTruthy();
   const lead = spawnedId(ws, 'lead')();
   await idle(ws, lead);
-  await page.evaluate((id) => (window as any).select(id), lead); // the same call the Open log menu item makes
+  await page.evaluate((id) => (window as any).select(id), lead); // the same call the node's plain click makes
   const pane = page.locator('#log');
   await expect(pane).toContainText('leak is fake.ts'); // the helper's report
   await expect(pane).toContainText('✎ board #'); // the board line
@@ -86,7 +86,7 @@ test('menu.png: the right-click menu on an agent node', async ({ page }) => {
   await node.dispatchEvent('contextmenu');
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Open log', 'Model…', 'Effort…', 'Hide', 'Stop', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  for (const item of ['Copy hash id', 'Model', 'Effort', 'Hide', 'Stop', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
   await settled(page);
   await via(page);
   await page.screenshot({ path: join(dir!, 'menu.png') });

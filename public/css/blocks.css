@@ -25,22 +25,33 @@
 .pn-grip {
   flex: none;
   position: relative;
-  height: 6px;
+  height: 2px;
   background: var(--surface);
   border-top: 1px solid transparent; /* the 1px box keeps the layout; at rest no line shows, so a snapped zone bottom reads as the row's own single border instead of a fused 2px bar */
   cursor: ns-resize;
   touch-action: none;
 }
+/* the dots sit on the bar's bottom edge, never below it: the 3px dots in the 2px box used to poke a half pixel under the last zone, and that sub-pixel overflow is what an outer scrollHeight's ceil turns into a scrolled pixel */
 .pn-grip::before {
   content: '';
   position: absolute;
   left: 50%;
-  top: 50%;
+  bottom: 0;
   width: 39px;
   height: 3px;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   background-image: repeating-linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 9px);
   opacity: 0;
+}
+/* the grab surface: the ::after spans exactly the room the old 6px strip occupied, so the thin bar is as easy to grab as before; it ends at the bar's own bottom edge, never below, so the last grip adds nothing to the stack's scroll extent */
+.pn-grip::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  bottom: 0;
+  touch-action: none;
 }
 .pn-grip:hover,
 .pn-grip.dragging {

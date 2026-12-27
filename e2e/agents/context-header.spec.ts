@@ -79,6 +79,26 @@ test('the figure moves mid-turn, live only; a reload replays the turn-end measur
   await expect(pmeta(page)).toContainText('ctx 60k/120k/200k (30%)');
 });
 
+// Before the first turn result there is no measurement yet, but the turn's assistant messages already carry
+// their usage: the header shows an interim figure from the first one with usage on, the model entry's window
+// standing in for the still unknown session max. The turn result replaces it with the real measurement, the
+// only one a reload ever replays.
+test('the figure shows during the first turn: the entry window stands in, the result replaces it', async ({ page }) => {
+  // haiku and opus ride along: the catalog must keep serving the models parallel specs spawn under the login
+  writeConnections([], { login: { models: [{ id: 'haiku' }, { id: 'sonnet', contextWindow: 100_000, reset: { softPercent: 20, hardPercent: 90 } }, { id: 'opus' }] } });
+  try {
+    const name = uniq('ctxinterim');
+    const ws = await createWs(page, name);
+    await open(page, name);
+    await say(page, ws, 'say first\nusage 40000\nsay thinking\nsleep 2500\nsay done'); // 0k then 40k mid-turn, the turn held by the sleep
+    await expect(pmeta(page)).toContainText('ctx 40k/90k/100k (40%)'); // the entry window, not a session max: none is known yet
+    expect(events(ws).some((e) => e.type === 'context' && e.agentId === 'arbiter'), 'interim is live only: nothing persisted before the result').toBe(false);
+    await expect.poll(() => arbCtx(ws)?.tokens).toBe(30_000); // the turn result is the first persisted measurement
+    expect(arbCtx(ws)).toMatchObject({ tokens: 30_000, max: 200_000, window: 100_000, soft: 20_000, cap: 90_000 });
+    await expect(pmeta(page)).toContainText('ctx 30k/90k/100k (30%)');
+  } finally { writeConnections([]); } // leave nothing for the specs after this one on the same server
+});
+
 // The header slots are fixed: [VIEW][COMPACT or STOP][RESET or DELETE][X]. A slot whose button does not
 // apply holds an invisible ghost of its width, so the X never shifts x in any state.
 test('the button slots hold their x position in every state', async ({ page }) => {

@@ -16,7 +16,7 @@
   align-items: baseline;
   margin: 14px 0 6px;
   font-size: 12.5px;
-  letter-spacing: .04em;
+  letter-spacing: var(--caps-ls);
   color: var(--label);
 }
 /* the first label rides the body's own 14px top padding: without this it doubles the gap under the head */

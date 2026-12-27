@@ -17,7 +17,7 @@ export const OPEN_ITEMS_PANEL_ID = 'open-items';
 export const openItemsFile = (m: { id: string; notes: string }) => join(workspaceDir(m), 'open-items.md');
 
 export type PanelItem = { key: string; text: string; date: string; you: boolean; kind: 'open' | 'parked' | 'done'; reason?: string; check?: string };
-export const MAX_ITEMS = 200, MAX_TEXT = 200;
+export const MAX_ITEMS = 200;
 const MAX_FILE = 1_000_000, RETRY_MS = 5000;
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -42,12 +42,12 @@ export function buildData(text: string): { items: PanelItem[]; invalid: number; 
     if (seen.has(key)) continue;
     seen.add(key);
     if (items.length >= MAX_ITEMS) { truncated++; continue; }
-    const it: PanelItem = { key, text: strip(p.text).slice(0, MAX_TEXT), date: p.date, you: p.you, kind: p.kind };
+    const it: PanelItem = { key, text: strip(p.text), date: p.date, you: p.you, kind: p.kind };
     if (p.kind === 'parked') {
       const m = REASON.exec(it.text);
       if (m) { it.text = m[1]; it.reason = m[2]; }
     }
-    if (p.check !== undefined) it.check = strip(p.check).slice(0, MAX_TEXT);
+    if (p.check !== undefined) it.check = strip(p.check);
     items.push(it);
   }
   const rank = (i: PanelItem) => (i.kind === 'done' ? 2 : i.you ? 0 : 1);

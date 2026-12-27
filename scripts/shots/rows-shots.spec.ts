@@ -35,18 +35,18 @@ const offences: { screen: string; rule: string; path: string; detail: string }[]
 // The corpus invariants, ux-shots audit style: one pass in the page over every row of the audited
 // root. Rules: (1) every row keeps one visual line: its height stays under the single-row tier (an
 // escalated pipeline row keeps it too: its .pwhy reason rides the Title cell's one line); (2) rows
-// of one panel share their height, grouped by the escalated band whose Decide control is taller than a text line (a row that grows
+// of one panel share their height, the escalated row too: its compact Decide control stays under the text line (a row that grows
 // is a wrapped row); (3) every clipping cell keeps nowrap and its ellipsis, so long text never wraps
 // the row; (3b) a clipped cell cuts at a glyph edge: the element whose glyphs cross the edge of its
 // clip box (itself, or the nearest ancestor that hides overflow) either keeps the full
 // overflow+ellipsis chain or its box stays inside the clip box, so text is never cut bare
 // mid-character (a flex child like the pipeline row's Agent button inherits no ellipsis from its
 // container, its box must not cross the cell's edge); (4) an error cell carries its full text in the title; (5) the in-row controls (the remove
-// cross, the Decide button) keep the 24px border-box tier and never push a row past its group's band;
+// cross at 24px, the Decide button at its compact 18px) keep their border-box tier and never push a row past the one-line tier;
 // (6) the one-line strips of the Runners Jobs tab (.jr-line) share their height. An audit root with
 // no row in it is itself an offence: a vacuous pass is a skipped check. The audit never throws in the
 // page; the collected offences fail the report test.
-type RowAudit = { rows: string; clips: string[]; errSel?: string; controls?: string; maxH: number; escH?: number; escKey?: string; lineSel?: string };
+type RowAudit = { rows: string; clips: string[]; errSel?: string; controls?: string; ctlH?: number; maxH: number; lineSel?: string };
 async function audit(page: Page, screen: string, rootSel: string, o: RowAudit) {
   for (let i = 0; i < 2; i++) {
     try {
@@ -75,20 +75,15 @@ const ROW_AUDIT = (el: Element, o: RowAudit) => {
   const visible = (n: Element) => { const r = n.getBoundingClientRect(); return r.width > 1 && r.height > 1 && cs(n).visibility !== 'hidden' && cs(n).display !== 'none'; };
   const rows = [...el.querySelectorAll(o.rows)].filter(visible);
   if (!rows.length) return [{ rule: 'the root shows rows', path: pathOf(el), detail: 'no visible row: the audit never ran vacuously' }];
-  const groupOf = (r: Element) => (o.escKey && r.querySelector(o.escKey) ? 'esc' : 'plain');
-  // (1) one visual line: the tier per group, (2) uniform heights per group
-  const hs: Record<string, number[]> = { plain: [], esc: [] };
+  // (1) one visual line: the shared tier, (2) uniform heights across all rows
+  const hs: number[] = [];
   for (const r of rows) {
-    const g = groupOf(r), h = Math.round(r.getBoundingClientRect().height);
-    hs[g].push(h);
-    const max = g === 'esc' ? o.escH ?? o.maxH : o.maxH;
-    if (h > max) out.push({ rule: 'one visual line per row', path: pathOf(r), detail: `${h}px high, the ${g} tier ends at ${max}px` });
+    const h = Math.round(r.getBoundingClientRect().height);
+    hs.push(h);
+    if (h > o.maxH) out.push({ rule: 'one visual line per row', path: pathOf(r), detail: `${h}px high, the tier ends at ${o.maxH}px` });
   }
-  for (const [g, list] of Object.entries(hs)) {
-    if (list.length < 2) continue;
-    if (Math.max(...list) - Math.min(...list) > 3)
-      out.push({ rule: 'uniform row heights per panel', path: pathOf(el), detail: `the ${g} rows are ${list.join(', ')} high: a row that grows is a wrapped row` });
-  }
+  if (hs.length >= 2 && Math.max(...hs) - Math.min(...hs) > 3)
+    out.push({ rule: 'uniform row heights per panel', path: pathOf(el), detail: `the rows are ${hs.join(', ')} high: a row that grows is a wrapped row` });
   // (6) the tab's one-line strips share their height (hoisted out of the row loop: the strips sit
   // one per row, so a per-row query always saw a single line and never ran the check)
   if (o.lineSel) {
@@ -134,12 +129,14 @@ const ROW_AUDIT = (el: Element, o: RowAudit) => {
       if (!t || t !== (e.textContent ?? '').trim())
         out.push({ rule: 'the full error text in the title', path: pathOf(e), detail: `"${(e.textContent ?? '').trim().slice(0, 40)}…" has ${t ? 'a different' : 'no'} title` });
     }
-    // (5) the 24px control tier of the in-row buttons
+    // (5) the control tier of the in-row buttons: 24px everywhere, except the pipeline's compact
+    // 18px Decide button, which keeps its row on the plain text line
     if (o.controls) for (const c of r.querySelectorAll(o.controls)) {
       if (!visible(c)) continue;
       const b = c.getBoundingClientRect();
-      if (Math.round(b.height) !== 24) // the tier is the height: a labelled button is as wide as its word
-        out.push({ rule: 'the 24px control tier in rows', path: pathOf(c), detail: `${Math.round(b.height)}px high, expected 24px` });
+      const ctlH = o.ctlH ?? 24;
+      if (Math.round(b.height) !== ctlH) // the tier is the height: a labelled button is as wide as its word
+        out.push({ rule: 'the control tier in rows', path: pathOf(c), detail: `${Math.round(b.height)}px high, expected ${ctlH}px` });
     }
   }
   return out;
@@ -147,7 +144,7 @@ const ROW_AUDIT = (el: Element, o: RowAudit) => {
 
 // The audit parameters of each surface: which cells clip, which controls ride a row, what the tiers are.
 const JOBS_AUDIT: RowAudit = { rows: 'li.jr', clips: ['.lab', '.runner-source', '.id', '.step', '.det', '.err', '.dur'], errSel: '.err', controls: '.xb', maxH: 34 };
-const PIPE_AUDIT: RowAudit = { rows: 'li.pi', clips: ['.ptk', '.pt', '.pst', '.pck', '.prt', '.pwho', '.dur', '.err'], errSel: '.err', controls: '.pdecide', maxH: 34, escH: 34, escKey: '.pwhy' }; // the escalated row is its own band only because its Decide control is taller than a text line: the reason itself rides the Title cell's one line
+const PIPE_AUDIT: RowAudit = { rows: 'li.pi', clips: ['.ptk', '.pt', '.pst', '.pck', '.prt', '.pwho', '.dur', '.err'], errSel: '.err', controls: '.pdecide', ctlH: 18, maxH: 34 }; // the escalated row rides the same one-line tier as the plain rows: its Decide control keeps the compact 18px under the text line, the reason itself rides the Title cell's one line
 const TAB_AUDIT: RowAudit = { rows: '.jr-tab', clips: ['.jr-id', '.jr-sub', '.jr-err'], errSel: '.jr-err', maxH: 120, lineSel: '.jr-line' };
 
 // The panel at a given width: set on every try and let a beat pass before measuring (the ux-shots pattern).
@@ -366,18 +363,18 @@ test.describe('the gallery', () => {
     const esc = line(page, 'cnt', 'cnt-3'), failed = line(page, 'cnt', 'cnt-2');
     await expect(esc.locator('.pwhy')).toBeVisible();
     await expect(failed.locator('.pt .err')).toHaveText(LONG_ERR);
-    // the 24px Decide button rides the escalated row's actions track, it does not set the row's height
-    // (the tier is the height: a labelled button is as wide as its word)
+    // the compact 18px Decide button rides the escalated row's actions track under the text line,
+    // it does not set the row's height (the tier is the height: a labelled button is as wide as its word)
     const b = await esc.locator('.pdecide').boundingBox();
-    expect(Math.round(b!.height)).toBe(24);
-    // two height bands: the plain rows one line, the escalated row its own (the accepted .pwhy line);
-    // polled, because a row rebuilt between two reads mixes cell generations
+    expect(Math.round(b!.height)).toBe(18);
+    // one height band: the escalated row joins the plain rows' text line, its reason rides the
+    // Title cell's one line; polled, because a row rebuilt between two reads mixes cell generations
     await expect.poll(async () => P.locator('li.pi').evaluateAll((rs) => {
       const hs = rs.map((r) => ({ esc: !!r.querySelector('.pwhy'), h: Math.round(r.getBoundingClientRect().height) }));
       const plain = hs.filter((x) => !x.esc).map((x) => x.h);
       if (plain.length < 3 || !hs.some((x) => x.esc)) return null;
       return { plain: Math.max(...plain), spread: Math.max(...plain) - Math.min(...plain), esc: hs.find((x) => x.esc)!.h };
-    }).then((v) => v && v.plain < 34 && v.spread <= 3 && v.esc < 60 && v.esc > v.plain ? v : null), { timeout: 10_000 }).toBeTruthy();
+    }).then((v) => v && v.plain < 34 && v.spread <= 3 && Math.abs(v.esc - v.plain) <= 1 ? v : null), { timeout: 10_000 }).toBeTruthy();
     // narrow keeps the same one line per item (the accepted reason line excepted)
     await panelWidth(page, 440);
     // polled: the list re-renders on every poll, and a row rebuilt between two reads mixes cell
@@ -416,9 +413,11 @@ test.describe('the gallery', () => {
       if ((await detail().getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected').catch(() => null)) === 'true') { await page.waitForTimeout(150); break; }
     }
     const tab = detail().locator('.rd-tab');
-    // the running rows carry Cancel job (the source can cancel), the failed ones the error on the id line
-    await expect(tab.locator('.jr-tab')).toHaveCount(10, { timeout: 15_000 }); // the 8 jobs plus the two watched runs
-    await expect(tab.locator('.jr-tab').filter({ has: page.getByRole('button', { name: 'Cancel job' }) })).toHaveCount(6); // 3 running, 1 waiting, 1 queued, plus the watched running run
+    // the running rows carry Cancel job (the source can cancel), the failed ones the error on the id line.
+    // The pipeline's own watched runs stay out: since the private-poller split the Jobs panel holds only
+    // the user's rows, and the dialog reads that panel.
+    await expect(tab.locator('.jr-tab')).toHaveCount(8, { timeout: 15_000 }); // the 8 watched jobs
+    await expect(tab.locator('.jr-tab').filter({ has: page.getByRole('button', { name: 'Cancel job' }) })).toHaveCount(5); // 3 running, 1 waiting, 1 queued
     const failed = tab.locator('.jr-tab[data-job="fail-1"]');
     await expect(failed.locator('.jr-err')).toHaveText(LONG_ERR);
     await expect(failed.locator('.jr-err')).toHaveAttribute('title', LONG_ERR);

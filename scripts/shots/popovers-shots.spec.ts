@@ -152,8 +152,8 @@ const gitRepo = () => {
 const spawnedId = (ws: string, name: string) => () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === name)?.agent.id;
 
 // The agent node menu, the core node menu and the log view menu, all on one running workspace: the node
-// menu opens the log, the view menu shows the inherited marks of a fresh agent, the core menu is the
-// arbiter's own list.
+// menu carries the moon menu's row style, the view menu shows the inherited marks of a fresh agent, the
+// core menu is the arbiter's own list.
 test('popovers-menu-node-3, popovers-view-5, popovers-menu-core-4: the node, view and core menus', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -168,17 +168,18 @@ test('popovers-menu-node-3, popovers-view-5, popovers-menu-core-4: the node, vie
   await node.dispatchEvent('contextmenu');
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Open log', 'Model…', 'Effort…', 'Hide', 'Stop', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  for (const item of ['Copy hash id', 'Model', 'Effort', 'Hide', 'Stop', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
   expect(await audit(menu, MENU)).toEqual([]);
   await shot(page, 'popovers-menu-node-3', menu);
-  // Open log selects the agent: the side panel opens, the view menu hangs off its header
-  await menu.getByRole('menuitem', { name: 'Open log' }).click();
+  // the node's plain click selects the agent: the side panel opens, the view menu hangs off its header
+  await page.keyboard.press('Escape');
+  await page.evaluate((id) => (window as any).select(id), spawnedId(ws, 'coder')()!);
   await expect(page.locator('#panel')).toBeVisible();
   await page.locator('#pview').click();
   const view = page.locator('#viewMenu');
   await expect(view).toHaveClass(/open/);
-  await expect(view.locator(':scope > label')).toHaveCount(6); // the six log filter rows of the two groups (no Inputs row, no Pipeline notices without a pipeline)
-  await expect(view.locator('small')).toHaveCount(6); // a fresh agent inherits every one
+  await expect(view.locator(':scope > label')).toHaveCount(7); // the seven log filter rows of the two groups (no Inputs row, no Pipeline notices without a pipeline)
+  await expect(view.locator('small')).toHaveCount(7); // a fresh agent inherits every one
   expect(await audit(view, { item: ':scope > label', z: 10 })).toEqual([]);
   await shot(page, 'popovers-view-5', view);
   await page.mouse.click(5, 5); // the view menu closes on an outside press, not on Escape

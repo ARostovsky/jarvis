@@ -108,9 +108,16 @@
   color: var(--red);
 }
 /* the DECIDE button of an escalated item: the actions track at the row's right end;
-   order 4 keeps it after the time in the one-line narrow row (the wide grid places both) */
+   order 4 keeps it after the time in the one-line narrow row (the wide grid places both);
+   a compact 18px tier that fits under the row's 18.9px text line, so an escalated row keeps
+   the plain row's height instead of growing to the shared 24px .pn-btn tier (pipeline-only,
+   the other panel controls keep 24px); align-self center drops it out of the baseline
+   alignment, so the button never shifts the one text line's baseline */
 .pi .pdecide {
-  margin: 2px 0 2px 23px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0 0 0 4px;
+  align-self: center;
   order: 4;
 }
 .pn-empty {
@@ -173,14 +180,8 @@
   background: var(--muted);
   opacity: .6;
 }
-.ci {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-  margin-bottom: 2px;
-}
+/* the .ci row itself is the house row of jobs.css (with its 4px padding bump there); only its
+   cells are this panel's own */
 .ci .mk {
   flex: none;
   width: 16px;
@@ -193,12 +194,14 @@
   border: 1px solid var(--cyan);
   color: var(--cyan);
   font: 600 11px/16px var(--font-ui);
-  letter-spacing: .06em;
+  letter-spacing: var(--caps-ls);
   padding: 0 6px;
 }
 .ci .txt {
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ci .why {
   flex: none;

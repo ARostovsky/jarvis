@@ -94,12 +94,52 @@ test('right-click on an agent offers Copy hash id', async ({ page, context }) =>
   const id = (await item.getAttribute('title')) ?? '';
   expect(id, 'the menu previews the id before the click').not.toBe('');
   expect(known, `the menu names the clicked surface's agent, not a stranger (${id})`).toContain(id);
-  await expect(item).toContainText(id); // and the id shows inside the item: the node's hint line, the core's grey value
+  await expect(item).toContainText(id); // and the id shows inside the item: the grey right-aligned value
   const m = (await page.locator('#menu').boundingBox())!;
   expect(Math.hypot(m.x - cx, m.y - cy), 'the menu opens at the right-clicked surface').toBeLessThan(200);
   await bk.shoot(page, 'agent-copy-hash-id-menu'); // the whole viewport: the menu at the pointer, the id visible
   await item.click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+});
+
+// ---- the agent node menu of the user report of 28-12-2026: the node menu carries the moon menu's row
+// style - no Open log item (the plain click already selects), the hash and the current model/effort as
+// grey right-aligned values, the picker chevron at the right edge, every row one line of one height.
+test('the agent node menu: no Open log, the moon menu row style', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const w = await firstWs(page);
+  test.skip(!w, 'the live data holds no workspace');
+  await openLive(page, w.id);
+  // The replayed graph lays its nodes out over its first seconds: poll until one agent node is hittable
+  // at its own centre (the hit check of the copy test above, retried).
+  const hunt = () => page.evaluate(() => {
+    for (const [id, a] of (window as any).agents.entries()) {
+      if (id === 'arbiter') continue;
+      const r = a.g.querySelector('circle').getBoundingClientRect();
+      const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (e && a.g.contains(e)) return { id, name: a.agent.name };
+    }
+    return null;
+  });
+  let hit = await hunt();
+  for (let i = 0; i < 15 && !hit; i++) { await page.waitForTimeout(1000); hit = await hunt(); }
+  test.skip(!hit, 'the live data holds no hittable agent node');
+  const target = page.locator('#nodes .node', { hasText: hit!.name.slice(0, 12) });
+  const ring = (await target.locator('circle').first().boundingBox())!;
+  await page.mouse.click(ring.x + ring.width / 2, ring.y + ring.height / 2, { button: 'right' });
+  const menu = page.locator('#menu.open');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Open log' })).toHaveCount(0);
+  for (const l of ['Model', 'Effort']) {
+    const row = menu.getByRole('menuitem', { name: l, exact: true });
+    await expect(row.locator('.mn-v')).not.toHaveText(''); // the current value rides the row's right side
+    await expect(row.locator('.mn-c')).toHaveText('›'); // the picker chevron at the right edge
+  }
+  const heights = await menu.locator('button').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10));
+  expect(new Set(heights).size, 'one line of one height per item').toBe(1);
+  await bk.shoot(page, 'agent-node-menu-uniform');
+  await page.keyboard.press('Escape');
 });
 
 // ---- the agent card above the log: uniform collapsible rows, all collapsed by default, and the System

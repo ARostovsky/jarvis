@@ -153,12 +153,17 @@ test('reset keeps the panel without a model turn and the seed names the open ite
   await expect(rows(page)).toHaveCount(3);
 });
 
-test('parsing: long text is cut, control characters stripped, bad lines not shown, 201 items show 200', async ({ page }) => {
+test('parsing: full text kept, one line with ellipsis and hover title, control characters stripped, bad lines not shown, 201 items show 200', async ({ page }) => {
   const bad = ['- [ ] 31-02-2026 impossible date', '- [?] unknown marker', '- [ ]no space', '- [x] done without a check'];
   const w = await itemsWorkspace(page, [line('L'.repeat(300)), line('ctrl\u0001\u0007chars'), line('plain one'), ...bad]);
   await expect(rowOf(page, 'plain one')).toBeVisible();
   const long = (await texts(page)).find((t) => t.startsWith('LLL'))!;
-  expect(long).toHaveLength(200);
+  expect(long).toHaveLength(300);
+  const longRow = rows(page).filter({ hasText: 'LLL' }).first();
+  const longCell = longRow.locator('.txt');
+  await expect(longCell).toHaveCSS('white-space', 'nowrap');
+  await expect(longCell).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(longCell).toHaveAttribute('title', 'L'.repeat(300)); // the full text rides the title for hover
   expect(await texts(page)).toContain('ctrl chars');
   expect((await texts(page)).length).toBe(3); // the bad lines are not shown
   expect(fileText(w.file)).toContain(bad[0]); // the file itself is never touched

@@ -106,10 +106,9 @@ test('loading-log-1: the log pane shows "loading the log…" while the agent log
   // snapshot's agents, so reload and let the replay hand the agent over with its log unfetched
   await open(page, name);
   const gate = hold(page, '**/api/agent-log*');
-  // selecting the agent fetches its log, which the gate holds (a node has no plain click: the log
-  // opens through its menu, the popovers spec's path)
-  await node(page, 'sleeper').dispatchEvent('contextmenu');
-  await page.locator('#menu').getByRole('menuitem', { name: 'Open log' }).click();
+  // selecting the agent fetches its log, which the gate holds (the node's plain click makes this select
+  // call, mapinput.js)
+  await page.evaluate((id) => (window as any).select(id), spawnedId(ws, 'sleeper')()!);
   const meta = page.locator('#log .meta', { hasText: 'loading the log…' });
   await expect(meta).toBeVisible();
   await expect(meta).toHaveCSS('color', await tok(page, '--muted')); // the meta tier is the muted label color

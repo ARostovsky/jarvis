@@ -38,11 +38,11 @@ test('buildData: sort, kinds, reason, check', () => {
   assert.match(d.items[0].key, /^[0-9a-f]{16}$/);
 });
 
-test('buildData: invalid counted, duplicates once, control chars stripped, text cut, 200 cap', () => {
+test('buildData: invalid counted, duplicates once, control chars stripped, full text kept, 200 cap', () => {
   const d = buildData(`- [ ] 20-11-2026 a\u0007b\n- [ ] 20-11-2026 a\u0007b\n- [ ] 99-99-2026 bad\nnot an item\n- [ ] 20-11-2026 ${'x'.repeat(300)}\n`);
   assert.equal(d.items.length, 2);
   assert.equal(d.items[0].text, 'a b');
-  assert.equal(d.items[1].text.length, 200);
+  assert.equal(d.items[1].text.length, 300);
   assert.equal(d.invalid, 1);
   const many = Array.from({ length: 205 }, (_, i) => `- [ ] 20-11-2026 item ${i}`).join('\n');
   const m = buildData(many);

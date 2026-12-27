@@ -282,7 +282,7 @@ const BASE_HINT = {
   reviewer: 'Your role kind is reviewer: you read and judge work, you do not write the code yourself.',
 };
 const roleDefault = (r) => BASE_HINT[r?.base] ?? '';
-// The System prompt section shared by the role and logist forms: a mono textarea with its char counter as a
+// The System prompt section shared by the role and logist forms: a UI-font textarea with its char counter as a
 // boxed badge inside its bottom right corner and a ghost "Reset to default" in the section header, shown only
 // while the text differs from the default. save(text) keeps the draft field in step: a role text equal to its base default saves as unset.
 const promptSection = (get, save, max, def) => {

@@ -323,12 +323,17 @@
    preset-chip box (.cf-chips .cf-chip's tighter padding); the group wraps, so a future chip folds onto
    the next line instead of spilling */
 .cf-model > .cf-caps {
+  margin-top: 1px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .cf-caps .cf-chips {
   flex-wrap: wrap;
+}
+#connDetail .cf-caps .cf-l { /* id-scoped: the #connDetail .cf-l form-label rule above would win over a bare class pair */
+  line-height: 23px; /* the chip box (1px border + 2px padding + mono line box + 2px padding + 1px border) is 23px tall: the caption rides the same height */
+  margin: 0 0 0 1px; /* no bottom margin: it would push the caption's box off the chip row's centre */
 }
 .cf-mdel {
   flex: none;
@@ -375,7 +380,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 2px 0 0 12px;
+  margin: 0 0 0 1px;
   padding: 0;
   border: 0;
   background: none;
@@ -469,7 +474,7 @@
 
 /* the reset panel: compact, under the expander, with the percent inputs, chips and live token counts */
 .cf-rx {
-  margin: 2px 2px 2px 12px;
+  margin: 2px 2px 2px 0;
   padding: 8px 14px;
   border-left: 2px solid var(--cyan);
   background: var(--cyan-a03);
@@ -608,8 +613,8 @@
 
 /* ---- the Context prompt section (Q28 B): the Squads System-prompt block (squads.css .se-prompt),
 scoped to this dialog's detail pane: the head row with the dim label and the ghost Reset to default, the
-full-width mono textarea of six rows, the char counter as a boxed badge inside its bottom right corner
-(amber from 3600, red at 4000) ---- */
+full-width textarea of six rows in the UI font (prompts are text, not code), the char counter as a boxed
+badge inside its bottom right corner (amber from 3600, red at 4000) ---- */
 #connDetail .se-prompt {
   position: relative; /* the counter badge is placed inside the textarea */
   margin-top: 8px;
@@ -627,8 +632,8 @@ full-width mono textarea of six rows, the char counter as a boxed badge inside i
   padding: 4px 8px;
   background-color: var(--cyan-a03);
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-family: var(--font-ui); /* prompts are text, not code: the UI font like the description fields */
+  font-size: 13.5px;
   resize: vertical;
 }
 #connDetail .se-prompt textarea:focus {

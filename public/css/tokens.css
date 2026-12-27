@@ -33,6 +33,7 @@
   --placeholder: #7d93a4;
   --font-ui: Rajdhani, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
+  --caps-ls: .08em; /* the one house tracking of caps labels and buttons */
 
   /* translucent cyan, black and record red: fills, hovers, scrims */
   --cyan-a03: rgba(79, 216, 255, .03);

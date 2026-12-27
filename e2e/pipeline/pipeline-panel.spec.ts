@@ -75,7 +75,7 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(0))));
   await page.evaluate(() => document.documentElement.style.setProperty('--panel-w', '1400px'));
   await expect.poll(spread).toBeLessThan(8);
-  // the status column is resized like the Jobs columns: drag its right edge, kept per panel, double-click resets
+  // the status column is resized like the Jobs columns: drag its right edge, kept per panel, double-click fits it to its content
   const status = () => b.locator('li.pi .pst').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
   await expect(b.locator('.pn-cr:visible')).toHaveCount(7); // a handle on every column, also those without cells
   const edge = b.locator('.pn-cr').nth(1);
@@ -86,7 +86,10 @@ test('a pipeline panel: its own section with a summary, one line per item, the e
   expect(Math.abs((await status()) - (auto + 60))).toBeLessThanOrEqual(1);
   expect((await colsState(page, ws, 'pipeline:tix')).status).toBe(auto + 60);
   await edge.dblclick();
-  expect(await status()).toBe(auto);
+  // the default track of this column is content-sized, so the fit lands back on the content: the dragged 60px are gone, the stored width is the rendered one
+  const fitted = await status();
+  expect(Math.abs(fitted - auto)).toBeLessThanOrEqual(2);
+  expect((await colsState(page, ws, 'pipeline:tix')).status).toBe(fitted);
   // finished ones: no fold and no row, the zone holds the in-flight items only (the detail lives in the Pipelines dialog)
   await expect(b.locator('button.pd')).toHaveCount(0);
   await expect(b.locator('li.pi[data-item="t1"]')).toHaveCount(0);
@@ -423,7 +426,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
     const wide = (await colsState(page, p.ws, 'jobs')).step;
     return wide > 1000 && Math.abs(wide - shown) <= 1;
   }, { message: 'the stored width is the rendered one' }).toBe(true);
-  await J.locator('.pn-cr').nth(3).dblclick();
+  await J.locator('.pn-cr').nth(3).dblclick(); // autofit: the step column leaves the huge drag and hugs its cells
   // the ticket column dragged far past the room: the zone scrolls, the stored width is the rendered one
   await drag(P, 0, 3000);
   await expect.poll(async () => {
@@ -436,7 +439,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
   for (let i = 0; Number.isNaN(tk) && i < 20; i++) tk = await P.locator('ul.pi-list').evaluate((e) => Math.round(parseFloat(getComputedStyle(e).gridTemplateColumns)));
   expect(Math.abs((await colsState(page, p.ws, 'pipeline:tix')).ticket - (tk - 13))).toBeLessThanOrEqual(1); // the first track also holds the row's 13px left padding
   await expect(P.locator('.pn-cr').nth(0)).toHaveAttribute('aria-valuenow', String(tk - 13));
-  await P.locator('.pn-cr').nth(0).dblclick();
+  await P.locator('.pn-cr').nth(0).dblclick(); // autofit: the ticket column leaves the huge drag and hugs its cells
   // the keyboard resizes too, Shift steps wider
   await J.locator('.pn-cr').nth(3).focus();
   await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
@@ -445,10 +448,9 @@ test('every column has a handle on its right edge, also an empty one; widths are
   await expect(J.locator('li.jr')).toHaveCount(2);
   expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 190, step });
   expect(await J.locator('.jr .runner-source').count()).toBe(2); // the Runner column exists in every row
-  // double-click removes the key; the last key removes the entry
-  await J.locator('.pn-cr').nth(3).dblclick();
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 190 });
-  await J.locator('.pn-cr').nth(1).dblclick();
+  // the popover's Reset removes every stored width of the panel, the entry goes away (a double-click now fits a column instead)
+  await J.locator('.ch .cb').click();
+  await page.locator('.cpop .rs').click();
   expect(await page.evaluate((k) => localStorage.getItem(k), `jarvis.cols.${p.ws}.jobs`)).toBeNull();
   // junk in storage is ignored
   await page.evaluate((ws) => { localStorage.setItem(`jarvis.cols.${ws}.jobs`, '[1,'); localStorage.setItem(`jarvis.cols.${ws}.pipeline:tix`, '{"ticket":"x","status":-5,"retry":null}'); }, p.ws);
@@ -641,15 +643,16 @@ test('the reason keeps its place in the Title cell also with the wide Title colu
   const t2 = line(page, 'tix', 't2'), edges = await t2.evaluate((li) => { const pt = li.querySelector('.pt')!.getBoundingClientRect(), why = li.querySelector('.pwhy')!.getBoundingClientRect(); return [pt.left, pt.top, why.left, why.top]; });
   expect(edges[3]).toBeGreaterThanOrEqual(edges[1] - 1); // the reason stays inside the Title cell wherever the column sits (the shared left edge is covered by the drag test above)
   // header labels sit exactly over their cells, the first place included
-  const over = async (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>) => {
+  const over = async (blk: ReturnType<typeof block>, row: string, cells: Record<string, string>, off = 0) => {
     for (const [k, sel] of Object.entries(cells)) {
       if (!(await blk.locator(`${row} ${sel}`).count())) continue; // a column this row has no cell in
       const [l, c] = (await blk.evaluate((el, [k, row, sel]) => { const tx = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; }; const c = el.querySelector(`${row} ${sel}`)!; return c.textContent || c.children.length ? [tx(el.querySelector(`.chc[data-col="${k}"]`)!), tx(c)] : null; }, [k, row, sel])) ?? []; // an empty cell has no text to compare
       if (l === undefined) continue;
-      expect(Math.abs(l - c!), `${k}: the label text starts where the cell text does`).toBeLessThanOrEqual(1);
+      expect(Math.abs(l - c! - off), `${k}: the label text starts where the cell text does`).toBeLessThanOrEqual(1);
     }
   };
-  await over(P, 'li.pi[data-item="t3"]', PIPE_CELLS);
+  // the pipeline's cells hug their text with 4px of side air (jobs keeps 10px), the header label keeps its 10px indent: a 6px shift
+  await over(P, 'li.pi[data-item="t3"]', PIPE_CELLS, 6);
   // Jobs: Step first, Job in the middle
   await expect(J.locator('li.jr')).toHaveCount(2);
   const wName = () => J.locator('.jr .lab').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));

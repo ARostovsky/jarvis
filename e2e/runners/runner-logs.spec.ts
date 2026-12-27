@@ -21,15 +21,24 @@ const jrRow = (page: Page, id: string) => detail(page).locator(`.jr-tab[data-job
 
 test('the Jobs tab shows running and finished jobs; Open log opens the log view inside the Logs tab, no second dialog', async ({ page }) => {
   const p = await jobsWorkspace(page);
-  p.set('ok-1', { state: 'running', startedAt: new Date().toISOString() });
+  p.set('ok-1', { state: 'running', startedAt: new Date().toISOString(), progress: { done: 2, total: 8 }, costUsd: 1.21 });
+  p.set('wait-1', { state: 'waiting', detail: 'rate-limit backoff, retry queued', startedAt: new Date().toISOString() });
+  p.set('queue-1', { state: 'queued' });
   p.set('fail-1', { state: 'failed', error: 'backend refused the request', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() });
-  await callTool(page, p.ws, 'watch_runners', { source: p.name, ids: ['ok-1', 'fail-1'] });
+  await callTool(page, p.ws, 'watch_runners', { source: p.name, ids: ['ok-1', 'wait-1', 'queue-1', 'fail-1'] });
   await openWs(page, p.ws);
   await page.locator(`#runners .md-row[data-name="${p.name}"]`).click();
   await jobsTab(page);
   await expect(detail(page).locator('.rd-h5', { hasText: 'Running now' })).toBeVisible();
   await expect(detail(page).locator('.rd-h5', { hasText: 'Recent finished' })).toBeVisible();
+  // the heading counts the running and queued runs, the same set the row chip and the tab badge count
+  await expect(detail(page).locator('.rd-h5', { hasText: 'Running now' }).locator('small')).toHaveText('2 jobs');
   await expect(jrRow(page, 'ok-1').locator('.chip')).toHaveText('Running');
+  // the progress and the spend ride the sub line of a row that carries them
+  await expect(jrRow(page, 'ok-1').locator('.jr-sub')).toContainText('2/8');
+  await expect(jrRow(page, 'ok-1').locator('.jr-sub')).toContainText('$1.21');
+  await expect(jrRow(page, 'wait-1').locator('.jr-sub')).toHaveText('rate-limit backoff, retry queued'); // a waiting run says why it waits
+  await expect(jrRow(page, 'queue-1').locator('.jr-sub')).toHaveText('in the queue'); // a queued run never started, so it claims no stamp
   await expect(jrRow(page, 'fail-1').locator('.jr-err')).toHaveText('backend refused the request');
   // one line per run: the error rides the id line and clips with an ellipsis, the full text in the title
   await expect(jrRow(page, 'fail-1').locator('.jr-line .jr-err')).toBeVisible();
