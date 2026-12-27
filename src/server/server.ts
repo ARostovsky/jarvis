@@ -7,8 +7,8 @@ import { mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node
 import { extname, join, resolve, sep } from 'node:path';
 import { localFile, openLocal, openAllowed, resolveRelative, DATA_DIR } from './local-file.ts';
 import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/pins.ts';
-import { listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
-import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, squadModelChanges } from '../agents/squads.ts';
+import { LOGIN_ID, listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
+import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, squadModelChanges, setContextPrompt } from '../agents/squads.ts';
 import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -104,12 +104,16 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/workspaces/reorder': (b) => reorderWorkspaces(Array.isArray(b.ids) ? b.ids.map(String) : []),
   '/api/workspaces/notes': (b) => setWorkspaceNotes(String(b.ws), b.notes ? String(b.notes) : undefined),
   '/api/workspaces/connection': (b) => setWorkspaceConnection(String(b.ws), b.connectionId ? String(b.connectionId) : undefined),
-  '/api/connections/create': (b) => createConnection(b),
-  '/api/connections/update': (b) => changingConnections(() => updateConnection(String(b.id), b)),
+  // The context prompt rides the same body (contextPrompt, the store-level squads map): it is written after
+  // the connection itself, so the create sets it under the id the write just made and the update under the
+  // id that already exists. An empty text deletes the key; the field left out leaves it alone. The login
+  // route writes its key under the reserved LOGIN_ID.
+  '/api/connections/create': (b) => { const c = createConnection(b); if (b.contextPrompt !== undefined) setContextPrompt(c.id, String(b.contextPrompt)); return c; },
+  '/api/connections/update': (b) => changingConnections(() => { const c = updateConnection(String(b.id), b); if (b.contextPrompt !== undefined) setContextPrompt(c.id, String(b.contextPrompt)); return c; }),
   // The Anthropic login settings record (key ''): its own route, so a login save never collides with a stored-connection save.
   // A model a squad still names under no connection cannot be removed; a swap the body carries (a row renamed
   // in place) rewrites those references to the new id and re-lifts the sessions on the old one (agents.ts).
-  '/api/connections/login/update': (b) => updateLoginSettingsWithSwaps(b),
+  '/api/connections/login/update': async (b) => { const r = await updateLoginSettingsWithSwaps(b); if (b.contextPrompt !== undefined) setContextPrompt(LOGIN_ID, String(b.contextPrompt)); return r; },
   '/api/connections/delete': (b) => removeConnection(String(b.id)),
   '/api/connections/default': (b) => changingConnections(() => setDefaultConnection(b.id ? String(b.id) : null)),
   '/api/connections/test': (b) => testConnection(b),

@@ -121,6 +121,24 @@ export function readStore(): SquadsStore {
 // or logist session running on that connection, never the arbiter's. No connection or none for it: ''.
 export const contextPromptFor = (s: SquadsStore, connectionId?: string): string => (connectionId && s.contextPrompts?.[connectionId]) || '';
 
+// The one writer of the contextPrompts map (the Connections dialog's Context prompt section, riding the
+// connection create and update routes). The text is trimmed; empty text deletes the key (the dialog's
+// Reset), so a key never outlives an emptied field or a deleted connection's cleanup. A text over the
+// schema bound is refused before the write; checked() still refuses a key whose connection does not exist.
+export function setContextPrompt(connectionId: string, text: string) {
+  const s = readStore();
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t) {
+    if (!s.contextPrompts?.[connectionId]) return; // no key: nothing to delete, no write
+    delete s.contextPrompts[connectionId];
+    if (!Object.keys(s.contextPrompts).length) delete s.contextPrompts;
+  } else {
+    if (t.length > 4000) throw new Error('context prompt is longer than 4000 characters');
+    (s.contextPrompts ??= {})[connectionId] = t;
+  }
+  writeStore(checked(s));
+}
+
 // Temp file + rename, so a reader never sees half a file. Plain data: no secret mode, unlike connections.json.
 function writeStore(s: SquadsStore) {
   const file = squadsFile();

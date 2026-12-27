@@ -36,8 +36,8 @@ import { setGlobalEnabled as setSpecGlobalEnabled } from '../pipeline/pipeline-s
 import { REPO_ROOT, jobsMessage, jobsOn, jobsPrompt, jobsToolNames, approvedNote } from '../runners/runners-wiring.ts';
 import { parseVerdict, autoEligible, resolveGate, runGate, gateNote, hasChanges, STATUS_ARGS } from './verdict.ts';
 import { claudeTmpDir, removeAgentTmp } from '../server/tmpguard.ts';
-import { claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, loginSwapsOf, updateLoginSettings, type Connection, type Efforts } from './connections.ts';
-import { contextPromptFor, guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
+import { LOGIN_ID, claudePathOverride, hasConnection, resolveConnection, withConnection, deleteConnection, connectionKey, loginCatalog, loginEffortMap, loginModelEntry, loginSwapsOf, updateLoginSettings, type Connection, type Efforts } from './connections.ts';
+import { contextPromptFor, guardConnectionDelete, listSquads, loginModelReferrers, memberEnabled, parseStore, readStore, resolveSquad, setContextPrompt, squadModelChanges, squadsFile, swapLoginModels, type Logist, type MemberOverride, type SquadModelChanges } from './squads.ts';
 import { createLogists, type SpawnContext, type SpawnResult } from './logists.ts';
 import { agentIdleTtlMinutes, idleToStop, MAX_STOPS_PER_TICK } from './idle-ttl.ts';
 import { effortFor, rolePromptOf, resolveSpawn } from './agents-roles.ts';
@@ -644,6 +644,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const opts = agentOptions(a);
     const entry = resetEntry(a);
     if (entry && !entry.capabilities.websearch) opts.disallowedTools = [...(opts.disallowedTools ?? []), 'WebSearch'];
+    // A model entry marked thinking:false runs with the SDK thinking option disabled: the one switch for a
+    // non-Anthropic gateway whose model reasons by default. Agents and the arbiter share this path; a live
+    // /config model switch applies it at the next session start, like the websearch withhold above.
+    if (entry?.thinking === false) opts.thinking = { type: 'disabled' };
     // A connection model without real pricing accrues $0 in jarvis's accounting, so the SDK budget backstop -
     // which prices the model from the SDK's own table - must not kill the session: the option is dropped and
     // only jarvis's graceful stop remains (budgetStep, which never trips at $0 spend). The built-in Anthropic
@@ -2169,7 +2173,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // arbiter's assembled prompt, a lead's, a plain board agent's) plus the step prompt and, for a role or
   // logist session, the per-connection context prompt (squads.json contextPrompts), the one assembly site:
   // appended after the step prompt, never for the arbiter, resolved from the effective connection at each
-  // session start (an edit applies to the next session). Kept off the stored stepPrompt on purpose: the
+  // session start (an edit applies to the next session; a session under no connection reads the reserved
+  // LOGIN_ID key, the login's own prompt). Kept off the stored stepPrompt on purpose: the
   // pipeline's rolePromptOf comparison of a parked agent must not see it. agentOptions() and the
   // /api/agent-prompt route build it here, so what the card shows is what the agent received; pure, with
   // none of the ensureOwnNotes() side effect a session start carries.
@@ -2181,8 +2186,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
       ? arbiterNotesPrompt(meta as WorkspaceMeta & { notes: string }, wsDir)
       : `\nProject notes: ${meta.notes}. Edit them only when your task asks for it. Always use absolute paths there, also in Bash commands. Read only the sections your task names, not all notes. Never paste long text into README.md, CLAUDE.md, access.md or decisions.md: long material goes to a file under the notes folder. Do not run git there: Jarvis commits the changes. Each workspace keeps its own files in ${meta.notes}/workspaces/<id>/; do not edit them.`;
     const shared = sharedPrompt(meta.id, ...(meta.notes ? [join(wsDir, 'shared')] : []), join(dir, 'shared'));
-    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf(), meta.memberOverrides) : '');
-    return [prompt, ...(a.stepPrompt ? [a.stepPrompt] : []), ...(a.id !== ARBITER && (a.role || a.logist) ? [contextPromptFor(readStore(), connectionOf(a)?.id)] : [])].filter(Boolean).join('\n\n');
+    const prompt = (a.id === ARBITER ? ARBITER_PROMPT + shared + project : team ? `${LEAD_PROMPT}\n${BOARD_PROMPT}` : BOARD_PROMPT) + notes + (a.id === ARBITER ? jobsPrompt(meta.notes) + metricCollectorsPrompt(meta.notes) + pipelinePrompt(meta.notes) + openItemsPrompt(meta.notes) + cronPrompt() + globalMemorySection(globalIndex()) + pendingPromotesSection() + logistsRoster(squadOf(), meta.memberOverrides) : '');
+    return [prompt, ...(a.stepPrompt ? [a.stepPrompt] : []), ...(a.id !== ARBITER && (a.role || a.logist) ? [contextPromptFor(readStore(), connectionOf(a)?.id ?? LOGIN_ID)] : [])].filter(Boolean).join('\n\n');
   }
 
   function agentOptions(a: Agent): Options {
@@ -2764,7 +2769,7 @@ export async function changingConnections<T>(change: () => T): Promise<T> {
 // swapped ids, the squads file rewrite of every reference, then the re-lift of the sessions on the old ids.
 // The targets are matched before the rewrite, while an arbiter without its own model still resolves the old
 // id; a throwing write leaves nothing re-lifted. The response shape is the login record's, as before.
-export async function updateLoginSettingsWithSwaps(body: { effortMap?: unknown; models?: unknown; swaps?: unknown }) {
+export async function updateLoginSettingsWithSwaps(body: { effortMap?: unknown; models?: unknown; swaps?: unknown; contextPrompt?: unknown }) {
   const swaps = loginSwapsOf(body);
   const plan = [...workspaces.values()].map((w) => ({ w, list: swaps.flatMap((s) => w.loginSwapTargets(s)) })).filter((p) => p.list.length);
   const login = updateLoginSettings(body, { referrersOf: loginModelReferrers, swaps });
@@ -2797,10 +2802,13 @@ export const { setWorkspaceSquad } = initWorkspaceSquads(workspaces);
 
 // The delete is refused while a squad role, logist or arbiter names the connection (the guard runs before
 // deleteConnection) and while a live workspace names it itself (an archived one falls back to the default when it is restored).
+// The context prompt key dies with the connection: a stale key would stop the next boot (squads-config rule).
+// The reserved login pseudo-id is immortal: a delete of it is a no-op, its prompt key included.
 export function removeConnection(id: string) {
+  if (id === LOGIN_ID) return;
   guardConnectionDelete(id);
   const used = [...workspaces.values()].filter((w) => w.meta.connectionId === id).length;
-  return changingConnections(() => deleteConnection(id, used));
+  return changingConnections(() => { const r = deleteConnection(id, used); setContextPrompt(id, ''); return r; });
 }
 
 export function renameWorkspace(id: string, name: string) {

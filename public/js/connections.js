@@ -1,6 +1,6 @@
 import { busyClick, postJson } from './api.js';
 import { openDlg, rowOf, saveSync, sec } from './dlgkit.js';
-import { connList, squadList, setConnList } from './state.js';
+import { connList, squadList, setConnList, squadsStore } from './state.js';
 import { ui } from './ui.js';
 import { choose } from './util/choose.js';
 import { $, arr, h } from './util/dom.js';
@@ -13,9 +13,10 @@ import { askUnsaved, loadSquads } from './squads.js';
 // health dot, explained by the legend at the bottom); the right pane is the form of the picked (or a
 // new) connection on the Squads General section pattern (Q24 B): Identity, Endpoint (Base URL, API
 // key, TEST CONNECTION with its inline answer), Models (unit-labeled table, the labeled Context
-// limits expander) and the always-visible Effort map rows with the example line. The login pane is
-// the same form wholesale (Q2 C): read-only Identity without the Models row, a read-only endpoint
-// block with a disabled TEST CONNECTION, the shared models table, and Settings with the effort map.
+// limits expander), the always-visible Effort map rows with the example line and the Context prompt
+// section. The login pane is the same form wholesale (Q2 C): read-only Identity without the Models
+// row, a read-only endpoint block with a disabled TEST CONNECTION, the shared models table, Settings
+// with the effort map, and the same Context prompt section keyed by the reserved login id.
 
 const HARNESS = { 'claude-code': 'Claude Code', pi: 'Pi (TBD)', junie: 'Junie (TBD)', codex: 'Codex (TBD)' };
 const SOFT_CHIPS = [30, 40, 50, 60];
@@ -47,7 +48,7 @@ const loginModelUsers = (id) => squadList().flatMap((s) => {
 });
 
 let cfEditing = null; // connection id being edited, '' = a new one, null = no form open
-let draft = null; // the form state: { name, baseUrl, apiKey, harness, models: [...], effortMap }
+let draft = null; // the form state: { name, baseUrl, apiKey, harness, models: [...], effortMap, contextPrompt }
 let dirty = false;
 let cfSave = null; // the open pane's SAVE; mark() and the dirty resets keep it ghost+disabled while the form is clean (the connstyle rule)
 const syncSave = () => { if (cfSave) saveSync(cfSave, dirty); };
@@ -74,6 +75,7 @@ const draftRow = (m, login) => ({
   id: m.id ?? '', orig: m.id ?? '', label: m.label ?? '',
   vision: login ? m.capabilities?.vision ?? true : !!m.capabilities?.vision,
   web: login ? m.capabilities?.websearch ?? true : !!m.capabilities?.websearch,
+  think: m.thinking !== false, // lit = thinking on; the absence of the flag is the model's default
   ctx: m.contextWindow != null ? String(m.contextWindow) : '',
   soft: m.reset?.softPercent != null ? String(m.reset.softPercent) : '', hard: m.reset?.hardPercent != null ? String(m.reset.hardPercent) : '',
   pin: m.pricing?.inputUsdPerMtok != null ? String(m.pricing.inputUsdPerMtok) : '', pout: m.pricing?.outputUsdPerMtok != null ? String(m.pricing.outputUsdPerMtok) : '',
@@ -83,6 +85,8 @@ const toDraft = (c) => ({
   name: c?.name ?? '', baseUrl: c?.baseUrl ?? '', apiKey: '', harness: c?.harness ?? 'claude-code',
   models: arr(c?.models).map((m) => draftRow(m, false)),
   effortMap: { low: c?.effortMap?.low ?? '', medium: c?.effortMap?.medium ?? '', high: c?.effortMap?.high ?? '' },
+  // the context prompt lives in the squads store (one text per connection id), not in the connection body
+  contextPrompt: c ? (squadsStore?.contextPrompts?.[c.id] ?? '') : '',
 });
 const num = (v) => { const n = Number(v); return String(v).trim() !== '' && Number.isFinite(n) ? n : undefined; };
 // The draft rows into the full model entries both panes save: the id IS the catalog value, so a row
@@ -91,6 +95,7 @@ const modelsBody = () => draft.models.filter((m) => m.id.trim()).map((m) => ({
   id: m.id.trim(),
   ...(m.label.trim() ? { label: m.label.trim() } : {}),
   capabilities: { vision: m.vision, websearch: m.web },
+  ...(m.think ? {} : { thinking: false }),
   ...(num(m.ctx) !== undefined ? { contextWindow: num(m.ctx) } : {}),
   ...(num(m.soft) !== undefined || num(m.hard) !== undefined ? { reset: { ...(num(m.soft) !== undefined ? { softPercent: num(m.soft) } : {}), ...(num(m.hard) !== undefined ? { hardPercent: num(m.hard) } : {}) } } : {}),
   ...(num(m.pin) !== undefined || num(m.pout) !== undefined || num(m.pcache) !== undefined ? { pricing: { ...(num(m.pin) !== undefined ? { inputUsdPerMtok: num(m.pin) } : {}), ...(num(m.pout) !== undefined ? { outputUsdPerMtok: num(m.pout) } : {}), ...(num(m.pcache) !== undefined ? { cacheReadUsdPerMtok: num(m.pcache) } : {}) } } : {}),
@@ -99,6 +104,8 @@ const bodyOf = () => ({
   name: draft.name, baseUrl: draft.baseUrl, apiKey: draft.apiKey, harness: draft.harness,
   models: modelsBody(),
   effortMap: Object.fromEntries(Object.entries(draft.effortMap).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
+  // the server trims; empty text deletes the squads-store key (Reset: the key dies at save)
+  contextPrompt: draft.contextPrompt ?? '',
 });
 
 // ---- the built-in Anthropic login pane (Q2 C): full stored-form parity ----
@@ -106,17 +113,23 @@ const bodyOf = () => ({
 // Models row: the left list row counts them, Q4 A) and the endpoint block is read-only with a
 // TEST CONNECTION that never runs; the models table and the effort map are the same editable blocks
 // a stored connection has, saved into the server's login record.
-const LOGIN = '@login'; // sentinel for the login row; real ids are c-<hex>, so it can never collide
+// LOGIN doubles as the reserved pseudo-id the server parks the login's context prompt under in the
+// squads store (src/agents/connections.ts LOGIN_ID): '@' can never collide with the c-<hex> ids.
+const LOGIN = '@login'; // sentinel for the login row and its squads-store context prompt key
 // The login record read into the same row shape a stored draft uses; no record = an empty models list.
 const loginDraft = () => ({
   effortMap: { low: connList.login?.effortMap?.low ?? '', medium: connList.login?.effortMap?.medium ?? '', high: connList.login?.effortMap?.high ?? '' },
   models: arr(connList.login?.models).map((m) => draftRow(m, true)),
+  // the context prompt lives in the squads store like any connection's, keyed by the reserved login id
+  contextPrompt: squadsStore?.contextPrompts?.[LOGIN] ?? '',
 });
 // The full model entries, the same shape a stored connection saves; a server refusal of a REMOVE
 // (the referrer guard, the last id) lands in the result line through the shared call() path.
 const loginBodyOf = () => ({
   effortMap: Object.fromEntries(Object.entries(draft.effortMap).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
   models: modelsBody(),
+  // the server trims; empty text deletes the squads-store key (Reset: the key dies at save)
+  contextPrompt: draft.contextPrompt ?? '',
 });
 const mark = () => { dirty = true; syncSave(); };
 
@@ -185,6 +198,28 @@ const inTxt = (val, { ph = '', label = '', cls = '' } = {}) => {
 // and Metric collectors Settings tabs.
 // A middle-truncated URL: both ends of the host stay readable (Q24 B), the full value sits in the tooltip.
 const midTrunc = (s, max = 60) => (s.length <= max ? s : `${s.slice(0, 36)}…${s.slice(-18)}`);
+// The Context prompt section (Q28 B): the Squads System-prompt block (squads.js promptSection), the
+// connection edition. The default is the empty prompt, so Reset clears the text and the key dies at the
+// next SAVE; the head-row label names the field, so the caption does not repeat its words.
+const ctxBlock = () => {
+  const ta = Object.assign(document.createElement('textarea'), { value: draft.contextPrompt ?? '', rows: 6 });
+  ta.maxLength = 4000;
+  ta.setAttribute('aria-label', 'System prompt');
+  const count = h('span', 'se-count');
+  const reset = h('button', 'btn sm quiet', 'Reset to default');
+  reset.type = 'button';
+  const paint = () => {
+    count.textContent = `${ta.value.length} / 4000`;
+    count.classList.toggle('warn', ta.value.length >= 3600 && ta.value.length < 4000);
+    count.classList.toggle('over', ta.value.length >= 4000);
+    reset.hidden = ta.value === ''; // at the default (empty): nothing to reset
+  };
+  const set = (text) => { ta.value = text; draft.contextPrompt = text; paint(); };
+  reset.onclick = () => { set(''); mark(); };
+  ta.oninput = () => { draft.contextPrompt = ta.value; paint(); mark(); };
+  paint();
+  return h('div', 'se-prompt', h('div', 'se-phead', h('span', 'se-lm', 'System prompt'), reset), ta, count);
+};
 // One effort-map field row; empty value = the identity mapping. Shared by both panes.
 const effIn = (k, ph) => {
   const i = inTxt(draft.effortMap[k], { ph, label: `${k} sends`, cls: 'se-w140' });
@@ -224,7 +259,7 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
   const models = h('div', 'cf-models');
   const modelsCap = h('p', 'se-sec-c', ''); // the live caption of the Models section
   const cols = h('div', 'cf-cols',
-    h('span', 'cf-l', 'Model id'), h('span', 'cf-l', 'Label'), h('span', 'cf-l c-c', 'Capabilities'), h('span', 'cf-l c-r', 'Context'),
+    h('span', 'cf-l', 'Model id'), h('span', 'cf-l', 'Label'), h('span', 'cf-l c-r', 'Context'),
     h('span', 'cf-l c-r', 'In $/M'), h('span', 'cf-l c-r', 'Out $/M'), h('span', 'cf-l c-r', 'Cache $/M'), h('span'));
   const drawModels = () => {
     models.replaceChildren();
@@ -277,8 +312,10 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
     };
     labIn.oninput = () => { m.label = labIn.value; mark(); };
     idIn.oninput = () => { m.id = idIn.value; idIn.title = idIn.value; syncLab(); mark(); };
-    // the capability chips (Q1 A): two fixed mini chips per row, lit = on, one click toggles, the
-    // tooltip names the capability in full
+    // the capability chips (Q1 A): fixed mini chips, lit = on, one click toggles, the tooltip names the
+    // capability in full; the block is the card's second line, a Capabilities caption at the grid start
+    // (the caption styling of the table headers, cf-l) followed by the chips, and the group wraps, so a
+    // future chip folds onto the next line instead of spilling
     const cap = (key, name, title) => {
       const chip = h('button', `cf-chip${m[key] ? ' on' : ''}`, name);
       chip.type = 'button';
@@ -287,9 +324,13 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
       chip.onclick = () => { m[key] = !m[key]; chip.classList.toggle('on', m[key]); chip.setAttribute('aria-pressed', String(!!m[key])); mark(); };
       return chip;
     };
-    const caps = h('span', 'cf-chips',
-      cap('vision', 'vision', 'vision: this model reads screenshots and photos'),
-      cap('web', 'web', 'web: this model may use the WebSearch tool'));
+    // cf-caps names the line for specs: the preset chip groups of the reset rows share .cf-chips
+    const caps = h('div', 'cf-caps',
+      h('span', 'cf-l', 'Capabilities:'),
+      h('span', 'cf-chips',
+        cap('vision', 'vision', 'vision: this model reads screenshots and photos'),
+        cap('web', 'web', 'web: this model may use the WebSearch tool'),
+        cap('think', 'think', 'thinking: this model reasons before answering; off sends thinking disabled to the gateway')));
     // the numeric columns ellipsise: the title tooltip always carries the whole value, synced on input
     const numIn = (key, o, mode, onEdit) => {
       const i = inTxt(m[key], o);
@@ -317,7 +358,8 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
       row.replaceChildren(h('div', 'cf-confirm', `Remove ${m.id || 'this model'} from ${capWho}?`, h('span', 'cf-sp'), keep, remove));
     };
 
-    row.append(h('div', 'cf-grid', idIn, labIn, caps, ctxIn, pinIn, poutIn, pcacheIn, del));
+    // the fields fill the 7 tracks, the capabilities line rides below as the card's second line
+    row.append(h('div', 'cf-grid', idIn, labIn, ctxIn, pinIn, poutIn, pcacheIn, del), caps);
 
     // the reset panel: percent inputs with the "% of window" unit, preset chips, the live token counts
     const pct = (val, label, chips, set, live) => pctInput(val, label, chips, set, live, sync);
@@ -383,7 +425,7 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
 
   const addModel = h('button', 'btn sm cf-add', 'ADD MODEL');
   addModel.type = 'button';
-  addModel.onclick = () => { draft.models.push({ id: '', label: '', vision: false, web: false, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
+  addModel.onclick = () => { draft.models.push({ id: '', label: '', vision: false, web: false, think: true, ctx: '', soft: '', hard: '', pin: '', pout: '', pcache: '' }); drawModels(); mark(); };
   const mfoot = h('div', 'cf-mfoot', testedEl, h('span', 'cf-sp'), addModel);
   return { modelsCap, cols, models, mfoot, drawModels };
 };
@@ -486,7 +528,7 @@ function renderDetail() {
       results = null;
       testedAt = 0;
       cfEditing = c.id;
-      await loadConnections();
+      await Promise.all([loadConnections(), loadSquads()]); // the prompt key lives in the squads store
       say('Saved', 'good');
     });
   };
@@ -526,6 +568,7 @@ function renderDetail() {
     sec('Models', table.modelsCap, true, table.cols, table.models, table.mfoot),
     sec('Effort map', 'Words this connection understands for each Jarvis effort.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'), effExample),
+    sec('Context prompt', 'Extra words appended for every agent on this connection.', false, ctxBlock()),
     result);
   host.replaceChildren(form);
   table.drawModels();
@@ -586,7 +629,7 @@ function renderLoginPane() {
     if (!await call('/api/connections/login/update', { ...loginBodyOf(), swaps })) return;
     dirty = false;
     syncSave();
-    await loadConnections(); // re-reads the record and rebuilds this pane from what the server kept
+    await Promise.all([loadConnections(), loadSquads()]); // the record and the prompt key (the squads store) re-read
     draft = loginDraft();
     say('Saved', 'good');
   });
@@ -611,6 +654,7 @@ function renderLoginPane() {
     sec('Settings', 'Words the Anthropic login understands for each Jarvis effort.', false,
       effIn('low', 'low'), effIn('medium', 'medium'), effIn('high', 'high'),
       h('p', 'cf-ex', "Example: an arbiter at medium effort sends 'high' under the login. An empty field passes the effort word unchanged.")),
+    sec('Context prompt', 'Extra words appended for every agent on the Anthropic login.', false, ctxBlock()),
     result);
   host.replaceChildren(pane);
   table.drawModels();

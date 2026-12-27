@@ -269,7 +269,7 @@
 .cf-cols,
 .cf-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 112px 80px 64px 70px 78px 26px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 80px 64px 70px 78px 26px;
   gap: 8px;
   align-items: center;
 }
@@ -280,9 +280,6 @@
   text-overflow: ellipsis;
 }
 .cf-cols .c-r {
-  text-align: right;
-}
-.cf-cols .c-c { /* the Vision header right-aligns with its checkbox, both edges flush (mockup F1) */
   text-align: right;
 }
 .cf-cols {
@@ -321,10 +318,17 @@
 #connDetail .cf-grid input::placeholder { /* 12 px keeps ~2 px slack each side in the price fields; the 64/70/78 px tracks fit "in $/M", "out $/M" and "optional" whole, canvas-measured */
   font-size: 12px;
 }
-/* the capability chips (Q1 A): the pair rides the shared .cf-chips flex group (its 4 px gap) on the
-   112 px column, reusing the preset-chip box (.cf-chips .cf-chip's tighter padding) so both fit */
-.cf-grid .cf-chips {
-  justify-content: flex-end; /* under the right-aligned Capabilities header, like the checkbox it replaced */
+/* the capability line (Q1 A): the card's second line starts at the grid start with a Capabilities
+   caption (the table header styling, .cf-l), the chips follow in a .cf-chips group reusing the
+   preset-chip box (.cf-chips .cf-chip's tighter padding); the group wraps, so a future chip folds onto
+   the next line instead of spilling */
+.cf-model > .cf-caps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cf-caps .cf-chips {
+  flex-wrap: wrap;
 }
 .cf-mdel {
   flex: none;
@@ -600,4 +604,61 @@
   flex-direction: column;
   gap: 8px;
   margin: 4px 0 10px;
+}
+
+/* ---- the Context prompt section (Q28 B): the Squads System-prompt block (squads.css .se-prompt),
+scoped to this dialog's detail pane: the head row with the dim label and the ghost Reset to default, the
+full-width mono textarea of six rows, the char counter as a boxed badge inside its bottom right corner
+(amber from 3600, red at 4000) ---- */
+#connDetail .se-prompt {
+  position: relative; /* the counter badge is placed inside the textarea */
+  margin-top: 8px;
+}
+#connDetail .se-phead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+#connDetail .se-prompt textarea {
+  width: 100%;
+  min-height: 110px;
+  border: var(--rule);
+  padding: 4px 8px;
+  background-color: var(--cyan-a03);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  resize: vertical;
+}
+#connDetail .se-prompt textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+  outline: none;
+}
+#connDetail .se-lm {
+  font-size: 12px;
+  color: var(--label);
+}
+#connDetail .se-count {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--frame);
+  background-color: var(--raised);
+  pointer-events: none; /* never blocks typing into the textarea under it */
+  font-size: 13px;
+  color: var(--muted);
+}
+#connDetail .se-count.warn {
+  color: var(--amber);
+  border-color: var(--amber);
+  background-color: color-mix(in srgb, var(--amber) 12%, var(--raised)); /* opaque: textarea text never bleeds through */
+}
+#connDetail .se-count.over {
+  color: var(--red);
+  border-color: var(--red);
+  background-color: color-mix(in srgb, var(--red) 12%, var(--raised));
 }

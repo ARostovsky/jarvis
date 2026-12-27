@@ -231,11 +231,12 @@ test('icons-conn-cross-6: the connections model-remove cross and the capability 
   expect(ink.found, 'the cross ink is visible').toBe(true);
   expect(Math.abs(ink.dx), 'the remove cross ink centred, x').toBeLessThanOrEqual(2);
   expect(Math.abs(ink.dy), 'the remove cross ink centred, y (the 1px nudge holds)').toBeLessThanOrEqual(2);
-  // the capability chips of the second row (the vision one): two text chips, lit = on, riding the
-  // preset-chip box of the mono 12.5px tier
+  // the capability chips of the second row (the vision one): three text chips (vision, web, think),
+  // lit = on, riding the preset-chip box of the mono 12.5px tier; the capabilities line sits below the
+  // fields, its Capabilities caption first at the grid start, all three chips horizontal after it
   const visRow = dlg.locator('.cf-model').nth(1);
-  const chips = visRow.locator('.cf-grid .cf-chips .cf-chip');
-  await expect(chips).toHaveCount(2);
+  const chips = visRow.locator('.cf-caps .cf-chip');
+  await expect(chips).toHaveCount(3);
   await expect(chips.nth(0)).toHaveText('vision');
   await expect(chips.nth(0)).toHaveClass(/on/); // lit = cyan
   await expect(chips.nth(0)).toHaveCSS('font-family', '"JetBrains Mono", monospace');

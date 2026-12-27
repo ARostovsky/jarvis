@@ -68,7 +68,7 @@ async function pickConfig(id, key, question, values, cur, upper) {
     const v = x.value ?? x, l = x.label ?? v;
     return { value: v, label: v === cur ? `${word(l)} ✓` : word(l), title: x.title ?? '' };
   });
-  const v = await choose(key.toUpperCase(), '', question, items);
+  const v = await choose(key.toUpperCase(), '', question, items, { confirm: false });
   if (v) post('/api/config', { id, [key]: v });
 }
 // The model list comes from the connection the agent actually runs on (connOfAgent, the shared

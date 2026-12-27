@@ -1031,9 +1031,15 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await page.locator('#menu.open').getByRole('menuitem', { name: 'Effort' }).click();
       for (const w of ['LOW', 'MEDIUM', 'HIGH']) await expect(choice.getByRole('button', { name: w })).toBeVisible();
       for (const gone of ['XHIGH', 'MAX']) await expect(choice.getByRole('button', { name: gone })).toHaveCount(0);
+      expect(await choice.locator('#choiceButtons').evaluate((e) => [...e.children].map((b) => b.className))).toEqual(['btn', 'btn', 'btn', 'btn']); // a picker has no confirm: no button takes the pri fill, the tick is the only signal
       await expect(choice.locator('#choiceQuestion')).toHaveText('Reasoning effort for Jarvis. Higher is slower and pricier.');
       await choice.getByRole('button', { name: 'LOW' }).click();
       await expect.poll(() => config).toMatchObject({ id: 'arbiter', effort: 'low' });
+      await page.locator('#core').click({ button: 'right', force: true }); // the node pulses, so it is never stable
+      await page.locator('#menu.open').getByRole('menuitem', { name: 'Effort' }).click();
+      await expect(choice.getByRole('button', { name: 'LOW ✓' })).toBeVisible(); // the tick marks the value just picked, still with no pri fill
+      expect(await choice.locator('#choiceButtons').evaluate((e) => [...e.children].map((b) => b.className))).toEqual(['btn', 'btn', 'btn', 'btn']);
+      await choice.getByRole('button', { name: 'CANCEL' }).click();
       // the login branch: a workspace on the default squad runs its arbiter under the Anthropic login,
       // so the picker lists the login record's model catalog, not a hardcoded triple
       await seedLogin(page);

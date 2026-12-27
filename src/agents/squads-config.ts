@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fieldMessage, validateAgainst, type Problem } from '../runners/runner-schema.ts';
 import { readConnectionsConfig } from './connections-config.ts';
-import { loginCatalog, writeLoginCatalog, readStore as readConnectionsStore, type Connection, type ModelEntry } from './connections.ts';
+import { loginCatalog, writeLoginCatalog, readStore as readConnectionsStore, type Connection, type ModelEntry, LOGIN_ID }} from './connections.ts';
 
 export const SQUADS_FILE = 'squads.json';
 // The same data folder src/runners/runners-config.ts has, read at call time so a test can set XDG_DATA_HOME first.
@@ -34,9 +34,11 @@ export function squadsProblems(raw: unknown, connections: ConnectionLike[], logi
   const conn = (id: unknown) => connections.find((c) => c.id === id);
   const catalog = isObj(raw) && isObj(raw.mcpServers) ? Object.keys(raw.mcpServers) : [];
 
-  // A contextPrompts key names the connection its text is appended to: the connection must exist, like a role's own.
+  // A contextPrompts key names the connection its text is appended to: the connection must exist, like a role's
+  // own. The reserved LOGIN_ID is the one exception: it names the built-in Anthropic login, which never sits in
+  // connections.json.
   if (isObj(raw) && isObj(raw.contextPrompts)) for (const id of Object.keys(raw.contextPrompts))
-    if (!conn(id)) add(['contextPrompts', id], `names ${show(id)} which is not in connections.json`, 'the id of a connection in connections.json');
+    if (id !== LOGIN_ID && !conn(id)) add(['contextPrompts', id], `names ${show(id)} which is not in connections.json`, 'the id of a connection in connections.json, or "@login" for the built-in Anthropic login');
 
   // A role, logist or arbiter that names a connection: the connection must exist and serve the model it names.
   // Without a connection the model must be in the login's catalog, which the boot seed keeps non-empty.

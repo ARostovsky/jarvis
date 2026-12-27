@@ -146,12 +146,30 @@ test('the Anthropic login row opens its pane: stored-form parity, editable model
   const sonnet = pane.locator('.cf-model').nth(1);
   await expect(sonnet.getByLabel('Model id')).toHaveValue('sonnet');
   await expect(sonnet.getByLabel('Context window, tokens')).toHaveValue('180000');
-  const chips = sonnet.locator('.cf-grid .cf-chips .cf-chip');
-  await expect(chips).toHaveCount(2);
+  const chips = sonnet.locator('.cf-caps .cf-chip');
+  await expect(chips).toHaveCount(3);
   await expect(chips.nth(0)).toHaveText('vision');
   await expect(chips.nth(1)).toHaveText('web');
   await expect(chips.nth(0)).toHaveClass(/on/); // lit = on
   await expect(chips.nth(1)).toHaveClass(/on/);
+  await expect(chips.nth(2)).toHaveText('think'); // the thinking switch, positive capability semantics: lit = thinking on
+  await expect(chips.nth(2)).toHaveClass(/on/); // lit = the default: no thinking flag stored
+  await expect(chips.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(chips.nth(2)).toHaveAttribute('title', 'thinking: this model reasons before answering; off sends thinking disabled to the gateway');
+  // the capabilities line is the card's second line: a Capabilities caption starts at the grid start,
+  // the three chips follow it on one y, below the fields grid, left-aligned (not right-aligned)
+  const capLine = sonnet.locator('.cf-caps');
+  await expect(capLine.locator('.cf-l')).toHaveText('Capabilities:');
+  const capBox = await capLine.locator('.cf-l').boundingBox();
+  const chipBoxes = await sonnet.locator('.cf-caps .cf-chip').evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return { h: b.height, y: Math.round(b.y), x: Math.round(b.x) }; }));
+  const grid = await sonnet.locator('.cf-grid').boundingBox();
+  expect(Math.abs(capBox!.x - grid!.x)).toBeLessThanOrEqual(1); // the caption starts level with the fields grid, subpixel slack
+  expect(chipBoxes[0].y).toBeLessThan(capBox!.y + capBox!.height); // the chips ride the caption's line, vertically centered on it
+  expect(chipBoxes[0].y + chipBoxes[0].h).toBeGreaterThan(capBox!.y);
+  expect(chipBoxes[0].y).toBe(chipBoxes[1].y);
+  expect(chipBoxes[1].y).toBe(chipBoxes[2].y);
+  expect(chipBoxes[0].x).toBeGreaterThan(capBox!.x + capBox!.width);
+  expect(chipBoxes[2].y).toBeGreaterThanOrEqual(grid!.y + grid!.height);
   // ADD MODEL appends an empty row; REMOVE is the inline confirm of the shared table (a redraw closes
   // every expander, so this runs before the one-changed edits below)
   await dlg(page).getByRole('button', { name: 'ADD MODEL' }).click();
@@ -170,10 +188,15 @@ test('the Anthropic login row opens its pane: stored-form parity, editable model
   await sonnet.getByLabel('Soft limit', { exact: true }).fill('40');
   await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 80000 tokens of 200000');
   await expect(sonnet.getByRole('button', { name: '40%', exact: true })).toHaveClass(/on/);
-  const haikuWeb = haiku.locator('.cf-grid .cf-chips .cf-chip').nth(1);
+  const haikuWeb = haiku.locator('.cf-caps .cf-chip').nth(1);
   await haikuWeb.click();
   await expect(haikuWeb).not.toHaveClass(/on/);
   await expect(haikuWeb).toHaveAttribute('aria-pressed', 'false');
+  // the sonnet think chip flips off, so the save carries thinking:false into the login record
+  const sonnetThink = sonnet.locator('.cf-caps .cf-chip').nth(2);
+  await sonnetThink.click();
+  await expect(sonnetThink).not.toHaveClass(/on/);
+  await expect(sonnetThink).toHaveAttribute('aria-pressed', 'false');
   await dlg(page).getByLabel('medium sends').fill('high');
   await expect(saveBtn).toBeEnabled(); // the first edit lights it
   // dirty: a row switch asks in the shared #choice overlay, KEEP EDITING stays
@@ -188,6 +211,7 @@ test('the Anthropic login row opens its pane: stored-form parity, editable model
   // read back: the pane holds the saved values
   await expect(sonnet.getByLabel('Context window, tokens')).toHaveValue('200000');
   await expect(sonnet.getByLabel('Soft limit', { exact: true })).toHaveValue('40');
+  await expect(sonnet.locator('.cf-caps .cf-chip').nth(2)).not.toHaveClass(/on/); // thinking:false persisted with the record: the chip reads dim
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('high');
   // cancel closes the clean pane without the ask
   await dlg(page).getByRole('button', { name: 'CANCEL' }).click();
@@ -234,19 +258,23 @@ test('a stored connection opens in the form; rich list row, the labeled Context 
   const kb = await dlg(page).getByLabel('API key').boundingBox();
   expect(tb!.y).toBeGreaterThan(kb!.y + kb!.height);
   // the unit-suffixed column headers of the models table (Q24 B), with the Label column after the id
-  for (const c of ['Model id', 'Label', 'Capabilities', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
+  for (const c of ['Model id', 'Label', 'Context', 'In $/M', 'Out $/M', 'Cache $/M']) await expect(d.locator('.cf-cols .cf-l', { hasText: c })).toBeVisible();
+  await expect(d.locator('.cf-cols .cf-l', { hasText: 'Capabilities' })).toHaveCount(0); // the header row drops it: the capabilities line carries its own caption
   // a header never wraps onto a second line, however narrow the table gets
   for (const hd of await d.locator('.cf-cols .cf-l').all()) expect((await hd.boundingBox())!.height).toBeLessThanOrEqual(20);
   // the live caption of the Models section names the count
   await expect(d.locator('.se-sec-c', { hasText: 'Ids this connection serves' })).toHaveText('Ids this connection serves. 2 models. An empty Label shows the id.');
   await expect(dlg(page).getByLabel('Name')).toHaveValue('Dialog gateway');
   await expect(dlg(page).getByLabel('API key')).toHaveAttribute('placeholder', 'stored, leave empty to keep');
-  // the capability control (Q1 A): two fixed mini chips per row, "vision" and "web", lit = on, dim = off,
-  // one click toggles, the tooltip names the capability in full
-  const rowChips = (row: number) => dlg(page).locator('.cf-model').nth(row).locator('.cf-grid .cf-chips .cf-chip');
-  await expect(rowChips(0)).toHaveCount(2);
+  // the capability control (Q1 A): fixed mini chips per row, "vision" and "web", lit = on, dim = off,
+  // one click toggles, the tooltip names the capability in full; the third chip is the thinking switch,
+  // "think", same positive semantics: lit = thinking on (the default), dim = thinking disabled
+  const rowChips = (row: number) => dlg(page).locator('.cf-model').nth(row).locator('.cf-caps .cf-chip');
+  await expect(rowChips(0)).toHaveCount(3);
   await expect(rowChips(0).nth(0)).toHaveText('vision');
   await expect(rowChips(0).nth(1)).toHaveText('web');
+  await expect(rowChips(0).nth(2)).toHaveText('think');
+  await expect(rowChips(0).nth(2)).toHaveClass(/on/); // lit: no thinking flag stored, the model's default
   await expect(rowChips(0).nth(0)).not.toHaveClass(/on/); // qwen3-max: vision off, dim
   await expect(rowChips(0).nth(1)).not.toHaveClass(/on/); // web off, dim
   await expect(rowChips(1).nth(0)).toHaveClass(/on/); // vision-model: vision on, lit
@@ -625,6 +653,139 @@ test('SAVE stores the form, DELETE CONNECTION removes the connection after its c
   } finally { gw.close(); }
 });
 
+// The Context prompt section (Q28 B, the Squads System-prompt block): after Effort map, before the result
+// line. The head-row label names the field ("System prompt"), the caption drops the words the label
+// already says, the live counter turns amber from 3600 and red at 4000, SAVE posts the text into the
+// squads store with the connection save, Reset empties the field so the key dies at the next save, and
+// the Anthropic login pane gets the same section, keyed by the reserved login id.
+test('the Context prompt section: Squads block look, counter states, save roundtrip, Reset deletes the key; the login pane gets the same section', async ({ page }) => {
+  const conn = { id: 'e2e-ctx', name: 'Prompt gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS, effortMap: {} };
+  writeConnections([conn]);
+  // seed the store key through the route the section rides (apiKey empty keeps the stored key)
+  expect((await post(page, '/api/connections/update', { ...conn, apiKey: '', contextPrompt: 'Be terse.' })).ok()).toBe(true);
+  await openDlg(page);
+  await dlg(page).locator('.cd-row', { hasText: 'Prompt gateway' }).click();
+  const d = dlg(page).locator('#connDetail');
+  const title = d.locator('.se-sec-t', { hasText: 'Context prompt' });
+  await expect(title).toBeVisible();
+  await expect(d.locator('.se-sec-c', { hasText: 'Extra words appended' })).toHaveText('Extra words appended for every agent on this connection.');
+  const eff = d.locator('.se-sec-t', { hasText: 'Effort map' });
+  const res = d.locator('.cf-result');
+  expect((await title.boundingBox())!.y).toBeGreaterThan((await eff.boundingBox())!.y); // after Effort map
+  expect((await res.boundingBox())!.y).toBeGreaterThan((await title.boundingBox())!.y); // before the result line
+  await expect(d.locator('.se-phead .se-lm')).toHaveText('System prompt'); // the head-row label, not "Prompt"
+  const ta = d.getByLabel('System prompt');
+  await expect(ta).toHaveValue('Be terse.'); // prefilled from the squads store
+  await expect(ta).toHaveCSS('font-family', '"JetBrains Mono", monospace'); // mono like the Squads prompts
+  const count = d.locator('.se-count');
+  await expect(count).toHaveText('9 / 4000');
+  const reset = d.getByRole('button', { name: 'Reset to default' });
+  await expect(reset).toBeVisible(); // away from the empty default
+  const save = dlg(page).getByRole('button', { name: 'SAVE', exact: true });
+  await expect(save).toBeDisabled(); // clean on open: ghost until the first edit
+  // the counter states: amber from 3600, red at the 4000 limit
+  await ta.fill('y'.repeat(3600));
+  await expect(count).toHaveText('3600 / 4000');
+  await expect(count).toHaveClass(/warn/);
+  await ta.fill('z'.repeat(4000));
+  await expect(count).toHaveText('4000 / 4000');
+  await expect(count).toHaveClass(/over/);
+  await expect(save).toBeEnabled(); // the first edit lights it
+  await save.click();
+  await expect(res).toHaveText('Saved');
+  let store = await (await page.request.get('/api/squads')).json();
+  expect(store.contextPrompts['e2e-ctx']).toBe('z'.repeat(4000)); // the save wrote the squads-store key
+  // the row re-picked re-reads the store; Reset empties the text and the next save deletes the key
+  await dlg(page).locator('.cd-row', { hasText: 'Prompt gateway' }).click();
+  await expect(ta).toHaveValue('z'.repeat(4000));
+  await reset.click();
+  await expect(ta).toHaveValue('');
+  await expect(count).toHaveText('0 / 4000');
+  await expect(reset).toBeHidden(); // back at the empty default: nothing to reset
+  await save.click();
+  await expect(res).toHaveText('Saved');
+  store = await (await page.request.get('/api/squads')).json();
+  expect(store.contextPrompts?.['e2e-ctx']).toBeUndefined(); // the key died at save
+  // the login pane gets the same section (stored-form parity): the identical markup, its own caption
+  await dlg(page).locator('.cd-row.login').click();
+  await expect(d.locator('.se-sec-t', { hasText: 'Context prompt' })).toBeVisible();
+  await expect(d.locator('.se-sec-c', { hasText: 'Extra words appended' })).toHaveText('Extra words appended for every agent on the Anthropic login.');
+  await expect(d.locator('.se-phead .se-lm')).toHaveText('System prompt'); // the same head-row label
+  await expect(d.locator('.se-count')).toHaveText('0 / 4000'); // no key yet: the empty default
+  await expect(d.getByRole('button', { name: 'Reset to default' })).toBeHidden();
+});
+
+// The login's own Context prompt (the reserved "@login" key of the squads store): the login pane saves
+// it with its one SAVE, it persists across a reload, Reset deletes the key at the next save, and the
+// login entry is immortal: an API delete of the pseudo-id is a no-op and a stored connection delete
+// leaves the login row and its key alone.
+test('the login Context prompt: save roundtrip under the reserved id, persists across a reload, Reset deletes the key; the login entry is immortal', async ({ page }) => {
+  writeConnections([], { login: LOGIN });
+  await openDlg(page);
+  await dlg(page).locator('.cd-row.login').click();
+  const d = dlg(page).locator('#connDetail');
+  await expect(dlg(page).getByRole('button', { name: 'DELETE CONNECTION' })).toHaveCount(0); // the login pane offers no delete
+  const ta = d.getByLabel('System prompt');
+  const save = dlg(page).getByRole('button', { name: 'SAVE', exact: true });
+  await expect(save).toBeDisabled(); // clean on open
+  await ta.fill('Login words.');
+  await expect(d.locator('.se-count')).toHaveText('12 / 4000');
+  await save.click();
+  await expect(d.locator('.cf-result')).toHaveText('Saved');
+  let store = await (await page.request.get('/api/squads')).json();
+  expect(store.contextPrompts?.['@login']).toBe('Login words.'); // the reserved id, not a connection id
+  // persists across a reload: the pane re-reads the squads store key
+  await page.reload();
+  await openDlg(page);
+  await dlg(page).locator('.cd-row.login').click();
+  await expect(d.getByLabel('System prompt')).toHaveValue('Login words.');
+  await expect(save).toBeDisabled(); // clean again: the saved text is the baseline
+  // the login entry survives operations that delete connections
+  expect((await post(page, '/api/connections/create', { name: 'Doomed gateway', baseUrl: 'https://llm.example.com', apiKey: KEY, harness: 'claude-code', models: MODELS })).ok()).toBe(true);
+  const doomed = (await (await page.request.get('/api/connections')).json()).connections.find((c: any) => c.name === 'Doomed gateway').id;
+  expect((await post(page, '/api/connections/delete', { id: doomed })).ok()).toBe(true);
+  expect((await post(page, '/api/connections/delete', { id: '@login' })).status()).toBe(204); // the pseudo-id: a silent no-op
+  await openDlg(page);
+  await dlg(page).locator('.cd-row.login').click();
+  await expect(d.getByLabel('System prompt')).toHaveValue('Login words.'); // the key survived both deletes
+  await expect(dlg(page).locator('.cd-row.login')).toBeVisible();
+  // Reset empties the field and the next save deletes the key, like any connection's
+  await d.getByRole('button', { name: 'Reset to default' }).click();
+  await expect(d.getByLabel('System prompt')).toHaveValue('');
+  await save.click();
+  await expect(d.locator('.cf-result')).toHaveText('Saved');
+  store = await (await page.request.get('/api/squads')).json();
+  expect(store.contextPrompts?.['@login']).toBeUndefined(); // the key died at save
+});
+
+// A new connection: the empty textarea is fine, the prompt is written under the id the create returned,
+// and deleting the connection drops its key (the delete cleanup that keeps the next boot valid).
+test('a new connection carries its prompt from the create; the delete drops the key', async ({ page }) => {
+  writeConnections([]);
+  await openDlg(page);
+  await dlg(page).locator('.cd-add').click();
+  const d = dlg(page).locator('#connDetail');
+  await expect(d.getByLabel('System prompt')).toHaveValue(''); // the new-connection pane starts empty
+  await dlg(page).getByLabel('Name').fill('Born with a prompt');
+  await dlg(page).getByLabel('Base URL').fill('https://born.example.com');
+  await dlg(page).getByLabel('API key').fill(KEY);
+  await dlg(page).getByRole('button', { name: 'ADD MODEL' }).click(); // the schema demands at least one model entry
+  await d.locator('.cf-model').last().getByLabel('Model id').fill('qwen3-max');
+  await d.getByLabel('System prompt').fill('Fresh words.');
+  await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+  await expect(d.locator('.cf-result')).toHaveText('Saved');
+  const api = await (await page.request.get('/api/connections')).json();
+  const id = api.connections.find((c: any) => c.name === 'Born with a prompt').id;
+  const store = await (await page.request.get('/api/squads')).json();
+  expect(store.contextPrompts[id]).toBe('Fresh words.'); // under the id the create just made
+  await dlg(page).getByRole('button', { name: 'DELETE CONNECTION' }).click();
+  await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click(); // the confirm
+  await expect(dlg(page).locator('.cd-row', { hasText: 'Born with a prompt' })).toHaveCount(0);
+  const after = await (await page.request.get('/api/squads')).json();
+  expect(after.contextPrompts?.[id]).toBeUndefined(); // the key died with the connection
+  writeConnections([]); // leave nothing for the specs after this one on the same server
+});
+
 // The delete guard of a connection a squad depends on (mockup F10): the refusal names the squad and its
 // roles as bullets in the result line of the form, not in a stacked modal; once the squad is switched off
 // the connection, the delete succeeds.
@@ -713,7 +874,7 @@ test('the login save persists full entries; the referrer guard refuses a REMOVE 
   const pane = dlg(page).locator('#connDetail');
   const sonnet = pane.locator('.cf-model').nth(1); // the record's order: haiku, sonnet, opus
   await sonnet.getByLabel('Context window, tokens').fill('200000');
-  await pane.locator('.cf-model').nth(0).locator('.cf-grid .cf-chips .cf-chip').nth(1).click(); // haiku web off: the save carries capabilities
+  await pane.locator('.cf-model').nth(0).locator('.cf-caps .cf-chip').nth(1).click(); // haiku web off: the save carries capabilities
   await dlg(page).getByLabel('medium sends').fill('high');
   await dlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
   await expect(dlg(page).locator('.cf-result')).toHaveText('Saved');

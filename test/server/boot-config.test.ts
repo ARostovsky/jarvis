@@ -76,3 +76,27 @@ test('a cross-rule fatal in connections.json carries the same ending as a schema
   assert.match(bad.fatal[0], /softPercent 80 and hardPercent 75/);
   assert.match(bad.fatal[0], /Jarvis does not start\.$/);
 });
+
+// The reserved @login id of contextPrompts: a valid key under it boots clean, and a malformed prompt value
+// behaves exactly like one on a stored connection: no boot crash, one warning, recoverable by a hand fix.
+const SQUAD = { id: 's1', name: 'Main', roles: [{ id: 'coder', description: 'writes code', model: 'sonnet' }] };
+test('a corrupted context prompt under the @login id warns exactly like a stored connection one; the boot recovers', () => {
+  homes();
+  write(squadsConfigFile(), JSON.stringify({ version: 1, contextPrompts: { '@login': 'Be terse.' }, squads: [SQUAD] }));
+  assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false, seeded: ['haiku', 'sonnet', 'opus'] }); // the reserved key is valid
+  write(squadsConfigFile(), JSON.stringify({ version: 1, contextPrompts: { '@login': 5 }, squads: [SQUAD] }));
+  const bad = initSquadsConfig();
+  assert.deepEqual(bad.fatal, []); // a malformed value never stops the boot
+  assert.equal(bad.warnings.length, 1);
+  assert.match(bad.warnings[0], /contextPrompts\.@login \(context prompt\) is 5\. Allowed: up to 4000 characters of prompt text\. Ignoring it\./);
+  // the same malformed value under a stored connection id: one warning of the very same shape
+  write(connectionsConfigFile(), JSON.stringify({ version: 1, connections: [{ id: 'c1', name: 'C', baseUrl: 'http://127.0.0.1:9', apiKey: 'k', harness: 'claude-code', models: [{ id: 'm', capabilities: { vision: false } }] }] }));
+  write(squadsConfigFile(), JSON.stringify({ version: 1, contextPrompts: { c1: 5 }, squads: [SQUAD] }));
+  const stored = initSquadsConfig();
+  assert.deepEqual(stored.fatal, []);
+  assert.equal(stored.warnings.length, 1);
+  assert.equal(stored.warnings[0].replace('c1', 'K'), bad.warnings[0].replace('@login', 'K')); // parity: only the id differs
+  // recoverable: a hand fix boots clean again
+  write(squadsConfigFile(), JSON.stringify({ version: 1, contextPrompts: { '@login': 'Be terse.' }, squads: [SQUAD] }));
+  assert.deepEqual(initSquadsConfig(), { fatal: [], warnings: [], created: false, seeded: [] });
+});

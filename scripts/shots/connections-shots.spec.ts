@@ -44,10 +44,13 @@ const fits = async (page: Page) => {
 
 // The docs image of a stored connection: the dialog open from the Settings gear menu, the gateway picked in
 // the master-detail form, the first model row's Context limits expander open with the percent inputs and the
-// live token count.
+// live token count, the Context prompt section (Q28 B) under the Effort map.
+const PROMPT = 'Prefer short answers. Name the file you touch.';
 test('connections dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   writeConnections([GATEWAY]);
+  // the seeded context prompt (the squads store): the section shows a real text and its live counter
+  expect((await post(page, '/api/connections/update', { ...GATEWAY, apiKey: '', contextPrompt: PROMPT })).ok()).toBe(true);
   // the squad of the squads shots: the gateway is in use, its row says so
   expect((await post(page, '/api/squads/create', { name: 'Migration crew', costCeilingUsd: 40, roles: [{ id: 'migration-coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen2.5-72b', connection: 'company-gw' }] })).ok()).toBe(true);
   await page.setViewportSize({ width: 1400, height: 1300 });
@@ -68,7 +71,11 @@ test('connections dialog @docs', async ({ page }) => {
   await expect(dlg(page).locator('.cf-model').first().getByLabel('Display label')).toHaveValue('Qwen3 Max');
   await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveValue('');
   await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveAttribute('placeholder', 'qwen-flash');
-  for (const t of ['Identity', 'Endpoint', 'Models', 'Effort map']) await expect(dlg(page).locator('.se-sec-t', { hasText: t })).toBeVisible();
+  for (const t of ['Identity', 'Endpoint', 'Models', 'Effort map', 'Context prompt']) await expect(dlg(page).locator('.se-sec-t', { hasText: t })).toBeVisible();
+  // the Context prompt section: the Squads System-prompt block, prefilled from the store with its counter
+  await expect(dlg(page).locator('.se-phead .se-lm')).toHaveText('System prompt');
+  await expect(dlg(page).getByLabel('System prompt')).toHaveValue(PROMPT);
+  await expect(dlg(page).locator('#connDetail .se-count')).toHaveText(`${PROMPT.length} / 4000`);
   await expect(dlg(page).locator('#connDetail .cf-ro').first()).toHaveText('Claude Code');
   await expect(dlg(page).getByRole('button', { name: 'TEST CONNECTION' })).toHaveCount(1);
   // a selected connection never disables ADD: the strip stays active next to the open form
@@ -106,9 +113,10 @@ test('connections dialog @docs', async ({ page }) => {
 
 // The docs image of the built-in login pane (Q2 C): read-only Identity rows without the Models row, the
 // read-only endpoint block with its disabled TEST CONNECTION and hint, the shared models table with the
-// capability chips, and Settings with the effort map. The record carries the seeded triple with every
-// capability on; sonnet sits in the one-changed state of the mockup (window 200000 entered, the expander
-// open, the 40% soft chip lit, the live line recounting in tokens).
+// capability chips, Settings with the effort map, and the Context prompt section of the reserved @login
+// key. The record carries the seeded triple with every capability on; sonnet sits in the one-changed
+// state of the mockup (window 200000 entered, the expander open, the 40% soft chip lit, the live line
+// recounting in tokens).
 test('connections login pane @docs', async ({ page }) => {
   writeConnections([GATEWAY], { login: { models: [
     { id: 'haiku', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
@@ -137,7 +145,7 @@ test('connections login pane @docs', async ({ page }) => {
   await expect(d.locator('.se-sec-c', { hasText: 'Ids the Anthropic login serves' })).toHaveText('Ids the Anthropic login serves. 3 models. An empty Label shows the id.');
   const sonnet = d.locator('.cf-model').nth(1); // the record's order: haiku, sonnet, opus
   await expect(sonnet.getByLabel('Model id')).toHaveValue('sonnet');
-  await expect(sonnet.locator('.cf-grid .cf-chips .cf-chip').first()).toHaveClass(/on/); // lit = on
+  await expect(sonnet.locator('.cf-caps .cf-chip').first()).toHaveClass(/on/); // lit = on
   // Settings: the effort inputs at the pass-through default
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('');
   // the one-changed state: sonnet gets its window, the expander opens, the 40% soft chip lights
@@ -152,6 +160,10 @@ test('connections login pane @docs', async ({ page }) => {
   await expect(dlg(page).locator('.dlg-foot')).toContainText('CANCEL');
   await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
   await expect(dlg(page).locator('.dlg-foot')).not.toContainText('DELETE CONNECTION');
+  // the login's own Context prompt section: the same block a stored connection has, keyed by the reserved @login id
+  await expect(d.locator('.se-sec-t', { hasText: 'Context prompt' })).toBeVisible();
+  await expect(d.getByLabel('System prompt')).toHaveValue(''); // no key: the empty default
+  await expect(d.locator('.se-count')).toHaveText('0 / 4000');
   await fits(page);
   await stretch(page);
   await dlg(page).screenshot({ path: join(dir!, 'connections-login-pane.png') });

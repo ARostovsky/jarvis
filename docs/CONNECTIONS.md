@@ -50,7 +50,7 @@ There is no default connection: the squad of a workspace picks the connection of
 
 ## The Anthropic login and its settings record
 
-![The login pane of the Connections dialog: identity facts and the editable Settings block](screenshots/connections-login-pane.png)
+![The login pane of the Connections dialog: identity facts, the editable Settings block and the Context prompt section](screenshots/connections-login-pane.png)
 
 The built-in **Anthropic login** is not a stored connection: it is the absence of one (its key is the empty string). It runs under your own Claude CLI login with its own model catalog. `resolveConnection` with no picked id resolves to no connection: the login.
 
@@ -59,12 +59,13 @@ Its row in the Connections dialog opens its own pane:
 - read-only identity rows: what it is, auth, harness, health, which squads use it
 - a read-only endpoint block
 - the same editable models table a stored connection has
-- one editable **Settings** block.
+- one editable **Settings** block
+- the same **Context prompt** section a stored connection has: its text lives in `squads.json` under the reserved `@login` id, not in the login record.
 
-SAVE writes the models table and that block into the top-level `login` record of `connections.json`, through its own route (`/api/connections/login/update`), never through the connection CRUD. Fields of the record:
+SAVE writes the models table and that block into the top-level `login` record of `connections.json`, through its own route (`/api/connections/login/update`), never through the connection CRUD, and the Context prompt into the `@login` key of `squads.json` in the same save. Fields of the record:
 
 - `effortMap`: like a connection's, applied to every session that runs under no connection (all roles, the arbiter, quick asks and probes).
-- `models`: the model catalog, one entry per model with the same fields a connection model entry carries (id, label, capabilities, context window, reset, pricing). An entry with only an id is stored: the id is the catalog value.
+- `models`: the model catalog, one entry per model with the same fields a connection model entry carries (id, label, capabilities, context window, reset, pricing, thinking). An entry with only an id is stored: the id is the catalog value.
 
 Catalog rules:
 
@@ -85,6 +86,7 @@ Each connection lists the models its gateway serves, one entry per model:
 - `label`: optional short name the UI shows instead of the id (the agent card metadata, the node status lines, the model pickers and the squad role summaries). Without it, or blank, the id is shown. Where a label replaces the id, the id stays reachable in the tooltip of the agent card and the graph node; the Connections dialog always shows both. Edited per model in its models table; what squads and roles store is always the id.
 - `capabilities.vision`: true when the model can read screenshots and photos. Boot validation refuses a base-vision role on a model without it, and the role lines carry a `[sees images]` marker that tells the arbiter where image tasks may go; nothing hard-blocks an image Read at runtime.
 - `capabilities.websearch`: true when the model may use the WebSearch tool; a session of a model without it runs without web search (withheld at session start; a live `/config` model switch applies at the next session).
+- `thinking`: false disables extended thinking for this model: the session options carry `thinking` disabled to the gateway. Meant for non-Anthropic gateways whose models reason by default even when nothing asks for it. Without the field, or true, the SDK default applies. The Connections dialog edits it as the third model chip, "think" (positive capability semantics like vision and web: lit = thinking on, the default; dim = thinking disabled); the chips sit on the model row's capabilities line below the fields, after the line's "Capabilities:" caption. It applies at the next session start, like the websearch withhold.
 - `contextWindow`: the model's context window in tokens. The reset percents apply to it. Without it the session-reported window is used.
 - `reset`: `{softPercent, hardPercent}`, integer percents of the context window, defaults 50 and 75, soft lower than hard (a cross-field rule checked at boot and at every save). The soft bound waits for a calm moment, the hard bound resets at the next result. When neither a declared window nor a session-reported window is known, the flat internal defaults 150000/200000 remain. Reset bounds live here, on the model entry, never on a squad or role.
 - `pricing`: what one million tokens cost in US dollars: `inputUsdPerMtok`, `outputUsdPerMtok` and optional `cacheReadUsdPerMtok` (left out: 10 percent of the input price). Without this block the model costs nothing in Jarvis (see [Cost](#cost) below).
@@ -143,7 +145,8 @@ Top-level file fields besides `squads`:
 - `maxLiveLogists`: default 8
 - `agentIdleTtlMinutes`: default 90; minutes a regular agent may sit idle before the server stops its session, `0` turns the sweep off, see Roles
 - `mcpServers`: the MCP catalog, see [Logists](#logists)
-- `contextPrompts`: `{<connection id>: <text>}`, one context text per connection. The server appends the text to the system prompt of every role and logist session running on that connection, as its own block after the role's or logist's own step prompt; the arbiter never gets it, and a role-less spawn does not either. Read at each session start, so an edit applies to the next session, and never stored on the agent (a reused pipeline agent compares its stored step prompt, which stays without the text). Every key must name a connection in `connections.json` (a dangling key stops the boot); the built-in Anthropic login has no connection id and cannot carry one.
+- `contextPrompts`: `{<connection id>: <text>}`, one context text per connection. The server appends the text to the system prompt of every role and logist session running on that connection, as its own block after the role's or logist's own step prompt; the arbiter never gets it, and a role-less spawn does not either. Read at each session start, so an edit applies to the next session, and never stored on the agent (a reused pipeline agent compares its stored step prompt, which stays without the text). Every key must name a connection in `connections.json` (a dangling key stops the boot), or the reserved id `@login`: the built-in Anthropic login's own prompt, what a role or logist under no connection reads.
+- The Connections dialog edits the text in the **Context prompt** section of a stored connection and of the login pane alike (after Effort map, the Squads System-prompt look with its live 4000-character counter and Reset to default): the dialog's single SAVE writes it with the connection, and the login pane's SAVE writes it into the `@login` key. An emptied field deletes the key, and deleting the connection removes its key too, so no stale key survives to stop the next boot. The `@login` id itself is immortal: a delete of it is a no-op.
 
 ![The squad edit dialog: the General tab with the arbiter, the ceiling and the limit chips](screenshots/squad-edit.png)
 
