@@ -153,7 +153,7 @@ test('the first refresh always emits a status', () => {
   t.done();
 });
 
-test('the watcher survives its folder being removed and recreated', async () => {
+test('the watcher survives its folder being removed and recreated - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jarvis-C1-'));
   const folder = join(dir, 'ws'), file = join(folder, 'open-items.md');
   mkdirSync(folder);

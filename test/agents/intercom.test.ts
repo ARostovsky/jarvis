@@ -27,7 +27,7 @@ test('a message wakes the idle target, and a reply wakes the idle sender', async
   await idle(a, b);
 });
 
-test('wakes of the same workspace beyond the limit are queued only', async () => {
+test('wakes of the same workspace beyond the limit are queued only - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const a = addWorkspace('la'), b = addWorkspace('lb');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) {
     assert.deepEqual(a.tellWorkspace([b.meta.id], `n`).woken, [b.meta.id]);
@@ -71,7 +71,7 @@ test('two queued messages are delivered together at one turn end, count 0 after'
 });
 
 // The wake caps stay the loop guard; beyond them mail queues, and a working target's turn end still delivers it.
-test('mail beyond the wake cap to a working target queues and its turn end still delivers it', async () => {
+test('mail beyond the wake cap to a working target queues and its turn end still delivers it - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   t = 0;
   const a = addWorkspace('ka'), b = addWorkspace('kb');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) { t = i * 1000; const r = a.tellWorkspace([b.meta.id], `n${i}`); await started(b); await idle(a, b); assert.deepEqual(r.woken, [b.meta.id]); }
@@ -93,7 +93,7 @@ let t = 0;
 wakeClock.now = () => t;
 const wake = async (from: ReturnType<typeof addWorkspace>, to: ReturnType<typeof addWorkspace>, text = 'n') => { const r = from.tellWorkspace([to.meta.id], text); await started(to); await idle(from, to); return r; };
 
-test('window: entries older than the window drop out', async () => {
+test('window: entries older than the window drop out - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   t = 0;
   const a = addWorkspace('wa'), b = addWorkspace('wb');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) { t = i * 1000; assert.deepEqual((await wake(a, b)).woken, [b.meta.id]); }
@@ -117,7 +117,7 @@ test('a busy or stopped target gets the not-idle result, never counts and is nev
   assert.deepEqual((await wake(a, b)).woken, [b.meta.id]); // the busy sends used none of the quota
 });
 
-test('the window limit is per sender', async () => {
+test('the window limit is per sender - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   t = 0;
   const a = addWorkspace('pa'), b = addWorkspace('pb'), c = addWorkspace('pc');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) await wake(a, b);
@@ -125,7 +125,7 @@ test('the window limit is per sender', async () => {
   assert.deepEqual((await wake(c, b)).woken, [b.meta.id]);
 });
 
-test('a target list with several ids is limited per target', async () => {
+test('a target list with several ids is limited per target - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   t = 0;
   const a = addWorkspace('ma'), b = addWorkspace('mb'), c = addWorkspace('mc');
   for (let i = 0; i < URGENT_WAKE_MAX; i++) await wake(a, b);
@@ -134,7 +134,7 @@ test('a target list with several ids is limited per target', async () => {
   await idle(a, b, c);
 });
 
-test('chain cap counts both directions of a pair, a user message to either arbiter resets it', async () => {
+test('chain cap counts both directions of a pair, a user message to either arbiter resets it - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const a = addWorkspace('ca'), b = addWorkspace('cb');
   const pingPong = async () => { // slow turns: the window never fills
     for (let i = 0; i < URGENT_PAIR_CHAIN_MAX; i++) { t += URGENT_WAKE_WINDOW_MS; const [x, y] = i % 2 ? [b, a] : [a, b]; assert.deepEqual((await wake(x, y)).woken, [y.meta.id]); }

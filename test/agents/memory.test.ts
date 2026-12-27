@@ -285,7 +285,7 @@ test('rejectGlobalPromote: removes the staging folder only', () => {
   assert.throws(() => rejectGlobalPromote(name, hash, { staging }), statusThrow(409, /stale/), 'rejecting twice is stale');
 });
 
-test('approveGlobalPromote: an index-lock failure keeps the staged copy, a retry works', async () => {
+test('approveGlobalPromote: an index-lock failure keeps the staged copy, a retry works - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const staging = mkdtempSync(join(tmp, 'staging-lockwait-'));
   const global = mkdtempSync(join(tmp, 'global-lockwait-'));
   const src = mkfile(join(tmp, 'lockwait-note.md'), 'locked out once\n');

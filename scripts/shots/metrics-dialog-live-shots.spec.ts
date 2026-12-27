@@ -47,7 +47,7 @@ const openLive = async (page: Page, wsId: string) => {
   await page.goto('/');
   const t = page.locator('#tabs button').filter({ has: page.locator('.tn', { hasText: new RegExp(`^${w.name}$`) }) });
   await t.click();
-  await expect(t).toHaveClass('active');
+  await expect(t).toContainClass('active'); // a tab at >= 80% of its cost ceiling also carries hasc
   await page.waitForFunction('es.readyState === 1 && !replaying', undefined, { timeout: 120_000 });
   return w;
 };
@@ -119,7 +119,8 @@ test('the global scope of the dialog', async ({ page }) => {
   // and disabled ones.
   const first = dlg(page).locator('.md-list .md-row').first();
   await expect(first).toHaveClass(/sel/);
-  await shoot(page, 'dialog-autoselect', dlg(page).locator('.md-side'));
+  // div.md-side is the master list pane; span.md-side is the empty side placeholder of every unchanged row
+  await shoot(page, 'dialog-autoselect', dlg(page).locator('div.md-side'));
   // the row the dialog selects on open is the one live-dialog-global already shows: every detail shot
   // below picks a different row when the real data has one, else it is skipped (no duplicate png)
   const auto = (await first.getAttribute('data-name'))!;

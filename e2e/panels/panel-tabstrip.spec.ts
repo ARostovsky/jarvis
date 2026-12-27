@@ -1,4 +1,4 @@
-import { test, expect, createWs, open, tab, uniq, archivePolling } from '../helpers.ts';
+import { test, expect, post, createWs, open, tab, uniq, archivePolling } from '../helpers.ts';
 
 // The chat window above the tab strip: dragged to the top of the viewport the panel sits over the
 // strip band (fixed at the top, z 2) and the SETTINGS head (z 3), and its own header buttons keep
@@ -27,6 +27,11 @@ test('the chat header buttons stay clickable when the window top covers the tab 
 
 test('the tab strip keeps its clicks on the surface that stays visible beside the overlapped panel', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
+  // The panel covers the strip's left end, so the strip keeps its clicks only on the surface to its right. That surface
+  // exists only on a busy strip: the shared list may start near empty on a quiet worker, and then the new tab (the row's
+  // right end) still sits inside the panel footprint and its click dies on the panel. The seeds make the surface real.
+  const seeds: string[] = [];
+  for (let i = 0; i < 5; i++) seeds.push(await createWs(page, uniq('seed')));
   const nameA = uniq('stripa'), nameB = uniq('stripb');
   await createWs(page, nameA);
   await open(page, nameA);
@@ -36,10 +41,11 @@ test('the tab strip keeps its clicks on the surface that stays visible beside th
   await page.mouse.move(g.x + g.width / 2, 0, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('#panel')).toHaveCSS('top', '0px');
-  // The strip is a shared global list: other suites leave tabs at its left end, and a new tab lands at the right end.
-  // The panel moves to the left edge, so its own overlap hides the left tabs and the new tab stays on the visible strip.
+  // The panel moves to the left edge (panelBox.x is the right inset, panel.css `right: var(--panel-x)`): the seeded tabs
+  // sit under its overlap and the new tab lands on the strip surface that stays visible beside the panel.
   await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, x: innerWidth - (window as any).panelBox.w }));
   await createWs(page, nameB);
   await tab(page, nameB).click();
   await expect(tab(page, nameB)).toHaveClass('active');
+  for (const ws of seeds) await post(page, '/api/workspaces/archive', { ws }); // the seeds are this test's own: never leak them into the batch's shared server
 });

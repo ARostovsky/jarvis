@@ -6,6 +6,22 @@ import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, uniq, tmp } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
 
+// The CLI stubs and runner shared by the jarvis-restart tests below.
+const cliStubs = () => {
+  // Tools the CLI spawns must not open a browser on the developer's machine.
+  const stubs = tmp('softcli-stubs');
+  mkdirSync(stubs, { recursive: true });
+  for (const t of ['xdg-open', 'open']) { writeFileSync(join(stubs, t), '#!/bin/sh\n'); chmodSync(join(stubs, t), 0o755); }
+  return stubs;
+};
+const runCli = (data: string, stubs: string, args: string[], extra: Record<string, string> = {}) => new Promise<{ code: number | null; out: string }>((done) => {
+  const c = spawn(process.execPath, ['bin/jarvis.mjs', ...args], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, PATH: `${stubs}:${process.env.PATH}`, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  c.stdout!.on('data', (d) => (out += d));
+  c.stderr!.on('data', (d) => (out += d));
+  c.on('close', (code) => done({ code, out }));
+});
+
 // The soft restart handoff needs a server of its own: the shared one must keep running for the other specs.
 const PORT = MAIN_PORT + 1242;
 const URL = `http://127.0.0.1:${PORT}`;
@@ -90,6 +106,8 @@ test('soft restart: the pid changes, the port never fails and the finished turn 
   expect(await again.json()).toEqual({ restarting: true });
   // The pidfile flips to the new, living pid while the old process is gone.
   await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
+  // /api/boot answers the serving pid: what `jarvis restart` waits on for the outcome.
+  expect(Number((await (await fetch(`${URL}/api/boot`)).json()).pid)).toBe(pidOf(data));
   done = true;
   await loop;
   expect(failures).toEqual([]);
@@ -136,30 +154,48 @@ test('a turn still running when the grace runs out is interrupted, keeps its cos
 test('jarvis restart uses the soft path while up and a plain start while down', async () => {
   const data = tmp('softcli');
   writeServerConfigs(data);
-  // Tools the CLI spawns must not open a browser on the developer's machine.
-  const stubs = tmp('softcli-stubs');
-  mkdirSync(stubs, { recursive: true });
-  for (const t of ['xdg-open', 'open']) { writeFileSync(join(stubs, t), '#!/bin/sh\n'); chmodSync(join(stubs, t), 0o755); }
-  const cli = (args: string[]) => new Promise<{ code: number | null; out: string }>((done) => {
-    const c = spawn(process.execPath, ['bin/jarvis.mjs', ...args], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, PATH: `${stubs}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    c.stdout!.on('data', (d) => (out += d));
-    c.stderr!.on('data', (d) => (out += d));
-    c.on('close', (code) => done({ code, out }));
-  });
+  const stubs = cliStubs();
 
   const old = await boot(data);
-  const up = await cli(['restart']);
+  const up = await runCli(data, stubs, ['restart']);
   expect(up.code).toBe(0);
   expect(up.out).toContain('restarting');
+  // The wait reports the real outcome: the new server's pid, which is alive and not the old one.
+  expect(up.out).toMatch(/jarvis: restarted, pid (\d+)\n/);
+  const told = Number(/jarvis: restarted, pid (\d+)\n/.exec(up.out)![1]);
+  expect(told).not.toBe(old);
+  expect(alive(told)).toBe(true);
   await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
 
   // The server down: restart degrades to the plain stop + start path.
   try { process.kill(pidOf(data), 'SIGTERM'); } catch {}
   await expect.poll(() => fetch(`${URL}/api/workspaces`).then(() => false, () => true), { timeout: 10_000 }).toBe(true);
-  const down = await cli(['restart']);
+  const down = await runCli(data, stubs, ['restart']);
   expect(down.code).toBe(0);
   expect(down.out).toContain(URL);
   await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   expect(alive(pidOf(data))).toBe(true);
+});
+
+test('jarvis restart reports the abort and exits non-zero when the new server fails its boot validation', async () => {
+  const data = tmp('softabort');
+  writeServerConfigs(data);
+  const stubs = cliStubs();
+  const old = await boot(data, { JARVIS_RESTART_GRACE_S: '1' });
+  await quietWorkspace(uniq('abort')); // a workspace makes the registry file the corruption targets
+  await expect.poll(running, { timeout: 10_000 }).toBe(0);
+  const before = Number((await (await fetch(`${URL}/api/boot`)).json()).pid);
+  expect(before).toBe(old);
+  // The registry goes bad only now: the old server keeps its in-memory copy and serves on, the handoff child
+  // dies at loadWorkspaces, so softRestart aborts after its 10 s window and keeps the old process.
+  writeFileSync(join(data, 'jarvis', 'workspaces.json'), '{');
+
+  const out = await runCli(data, stubs, ['restart']);
+  expect(out.code).toBe(1);
+  expect(out.out).toContain('jarvis: restart aborted: the new server did not come up - see');
+  // The old server is still the one serving, on the same pid.
+  expect(Number((await (await fetch(`${URL}/api/boot`)).json()).pid)).toBe(old);
+  expect(alive(old)).toBe(true);
+  const still = await fetch(`${URL}/api/workspaces`);
+  expect(still.ok).toBe(true); // the port never went down
 });

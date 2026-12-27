@@ -26,7 +26,8 @@ jobs:
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match package.json version $v" >&2; exit 1; }
       - run: npm ci
       - run: npm run check
-      - run: npm test
+      # The full unit lane: a release gate also covers the ten slow-lane tests.
+      - run: npm run test:full
       - name: Build assets
         run: sh scripts/package.sh dist
       - name: Verify checksums
