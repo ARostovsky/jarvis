@@ -11,7 +11,7 @@ import { claudePathOverride, type Efforts } from './connections.ts';
 // Tests only: JARVIS_FAKE_SDK names a module whose query() stands in for the SDK's (e2e/fake-sdk.ts), so e2e runs need no API.
 export const query: typeof sdkQuery = process.env.JARVIS_FAKE_SDK ? (await import(resolve(process.env.JARVIS_FAKE_SDK))).query : sdkQuery;
 
-export type Status = 'running' | 'idle' | 'waiting' | 'error' | 'stopped';
+export type Status = 'running' | 'idle' | 'waiting' | 'parked' | 'error' | 'stopped';
 
 export type Agent = {
   id: string;

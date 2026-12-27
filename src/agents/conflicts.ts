@@ -10,7 +10,7 @@ export type Conflict = { a: string; b: string; paths: string[] };
 // idleSince clock the sweep reads (src/agents/idle-ttl.ts). ttl 0 (the knob off) keeps the old filter: every
 // non-stopped lane is live. An undefined idleSinceMs counts as stale: excluded.
 export const laneLive = (status: Status, idleSinceMs: number | undefined, ttlMinutes: number, now: number): boolean =>
-  status === 'running' || status === 'waiting' ||
+  status === 'running' || status === 'waiting' || status === 'parked' ||
   (status === 'idle' || status === 'error') && (ttlMinutes === 0 || (idleSinceMs !== undefined && now - idleSinceMs < ttlMinutes * 60_000));
 
 // The git calls are async, so the event loop stays free; one check (all pairs of one branch) still gets BUDGET_MS in total, the pairs left after it are skipped.

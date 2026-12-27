@@ -98,7 +98,7 @@ test('live background work: a turn with a reply reports at once, a turn without 
   const chat = chatOf()!.id;
   await expect.poll(() => events(id).filter((e) => e.type === 'routed' && e.from === chat && e.to === 'arbiter').length, { timeout: 15_000 }).toBe(1);
   const chatEv = events(id).find((e) => e.type === 'routed' && e.from === chat)!;
-  expect(chatEv.text).toBe(`[agent ${chat} finished, status idle, report 7 chars]`); // header only: the body waits behind the unfold
+  expect(chatEv.text).toBe(`[agent ${chat} finished, status parked, report 7 chars]`); // header only: the body waits behind the unfold; the live task parks the agent
   expect(chatEv.finish).toBe(true);
 
   // No reply text: the work is parked in the background, so no finish message now; bgwake completes the task 2 s later and runs the wake turn.
@@ -109,14 +109,16 @@ test('live background work: a turn with a reply reports at once, a turn without 
   const a = agentOf()!.id;
   const results = () => events(id).filter((e) => e.type === 'result' && e.agentId === a);
   const routed = () => events(id).filter((e) => e.type === 'routed' && e.from === a && e.to === 'arbiter');
-  // The parked turn: idle, but no finish message (the idle status and the would-be report are emitted together).
+  // The parked turn: parked on the live task, and no finish message (the parked status and the would-be report are emitted together).
   await expect.poll(() => results().length, { timeout: 15_000 }).toBe(1);
-  await expect.poll(() => events(id).some((e) => e.type === 'status' && e.agentId === a && e.status === 'idle'), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => events(id).filter((e) => e.type === 'status' && e.agentId === a).at(-1)?.status, { timeout: 15_000 }).toBe('parked');
+  expect(events(id).some((e) => e.type === 'status' && e.agentId === a && e.status === 'idle')).toBe(false); // never idle while the task is live
   expect(routed()).toHaveLength(0);
   // The task completes, the wake turn ends with nothing pending: exactly one finish message, the real one.
   await expect.poll(() => routed().length, { timeout: 15_000 }).toBe(1);
   expect(routed()[0].text).toBe(`[agent ${a} finished, VERDICT: verified, report 26 chars]`);
   expect(routed()[0].finish).toBe(true); // a green report carries the flag too: its unfold is the only read of the body
   expect(results()).toHaveLength(2);
-  expect(routed().some((e) => (e.text as string).includes('waiting'))).toBe(false); // the parked turn itself reported nothing
+  expect(routed().some((e) => (e.text as string).includes('parked'))).toBe(false); // the parked turn itself reported nothing
+  expect(events(id).filter((e) => e.type === 'status' && e.agentId === a).at(-1)?.status).toBe('idle'); // the wake turn's end left nothing live
 });

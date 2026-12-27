@@ -370,8 +370,8 @@ export function taskRemove(data: string, ws: string, slug: string): { removed: s
 }
 
 // Removal stays allowed while live agents hold the slug (the user decided against refusing); the result carries this
-// warning line so the arbiter knows the folder may come back. Live means running or waiting: both will write again.
+// warning line so the arbiter knows the folder may come back. Live means running, waiting or parked: all will write again.
 export function liveTaskWarning(agents: { id: string; status: string; memoryTask?: string }[], slug: string): string | undefined {
-  const live = agents.filter((a) => a.memoryTask === slug && (a.status === 'running' || a.status === 'waiting')).map((a) => a.id);
+  const live = agents.filter((a) => a.memoryTask === slug && (a.status === 'running' || a.status === 'waiting' || a.status === 'parked')).map((a) => a.id);
   return live.length ? `live agent(s) still hold this task memory: ${live.join(', ')}. A live agent may recreate the folder on its next auto-memory write; stop them first for a clean removal.` : undefined;
 }

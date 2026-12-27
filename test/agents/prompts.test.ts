@@ -22,7 +22,7 @@ test('every agent prompt carries the background-run rule', () => {
   for (const s of [
     'A command that will run longer than about two minutes (test suite, build, bulk script) goes to Bash with run_in_background: true',
     'When it ends, the harness re-invokes this session with a task-notification that names its output file: end the turn, then read that file and act on it',
-    'finish or TaskStop your own background commands: a parked session is stopped after the idle TTL (90 minutes by default), and that stop kills its background commands',
+    'finish or TaskStop your own background commands: a parked session shows as waiting and is never stopped by the idle TTL, so a forgotten command runs until a stop, a session end or a server restart kills it',
     'Never wait by sleeping or polling: the harness re-invokes this session when a background command or sub-agent finishes; end the turn instead',
   ]) assert.ok(src.includes(s), s);
   assert.ok(ARBITER_PROMPT.includes('run_in_background: true'), 'the arbiter prompt carries it');

@@ -628,7 +628,7 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
     const [a, health] = await Promise.all([jarvis('/api/workspaces').catch(() => undefined), healthLine()]);
     const list: any[] | undefined = Array.isArray(a?.workspaces) ? a.workspaces : undefined;
     const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
-    const lines = list ? list.map((w) => { const r = num(w.running), q = num(w.waiting); return `- ${code(String(w.name ?? w.id))}: ${[r && `running ${r}`, q && `waiting ${q}`].filter(Boolean).join(', ') || 'idle'}, $${num(w.costUsd).toFixed(2)}`; }) : ['Workspaces: unavailable'];
+    const lines = list ? list.map((w) => { const r = num(w.running), q = num(w.waiting), p = num(w.parked); return `- ${code(String(w.name ?? w.id))}: ${[r && `running ${r}`, q && `waiting ${q}`, p && `parked ${p}`].filter(Boolean).join(', ') || 'idle'}, $${num(w.costUsd).toFixed(2)}`; }) : ['Workspaces: unavailable'];
     const total = list ? `\nTotal: $${list.reduce((n, w) => n + num(w.costUsd), 0).toFixed(2)}` : '';
     reply(`${lines.join('\n') || '(no workspaces)'}${total}\n${health}`);
   }

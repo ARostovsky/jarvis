@@ -3,7 +3,7 @@ import { loadJson, saveJson } from './util/dom.js';
 
 // A lead folds its sub-agents into a +N badge while none of them is working, and unfolds when one gets a task.
 // Clicking the badge overrides that (remembered per workspace) until auto agrees with it again.
-export const active = (a) => ['running', 'waiting'].includes(a.agent.status);
+export const active = (a) => ['running', 'waiting', 'parked'].includes(a.agent.status);
 const overrides = {};
 export const override = () => overrides[WS] ??= (() => {
   const v = loadJson(`jarvis.collapsed.${WS}`);
