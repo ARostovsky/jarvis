@@ -156,6 +156,11 @@
   margin: 0;
 }
 #squadList .sq-row .btn {
+  margin-left: 0;
+}
+/* the row's buttons sit flush together at the right edge: only the first takes the auto margin
+   that pushes the group there (EDIT, then DUPLICATE next to it) */
+#squadList .sq-row .btn:first-of-type {
   margin-left: auto;
 }
 /* the small right-aligned buttons must sit flush: the dialog.css "dialog button" margin-right of
@@ -533,7 +538,8 @@
   box-shadow: 0 0 0 1px var(--cyan);
 }
 /* the popover of the squad edit dialog (Tools dropdown, template picker): a child of #squadEdit,
-   fixed coordinates, the cpop look */
+   fixed coordinates, the cpop look; the min/max bounds hold for the content-based popups only - a
+   dropdown-field popup (anchored to a .se-toolbtn) gets its field width set inline in sePopOpen */
 .se-pop {
   position: fixed;
   z-index: 30;
@@ -545,7 +551,29 @@
   box-shadow: 0 10px 28px rgba(0, 0, 0, .65), 0 0 0 1px rgba(3, 8, 15, .8), 0 0 14px var(--cyan-a10);
   font: 400 13.5px var(--font-ui);
 }
-/* one checkbox per catalog server: the name first in mono, the box after it (the old F5 tools row) */
+/* the checkbox-list popups (role Skills, logist MCP) cap instead of growing past the dialog frame,
+   which clips its children, and scroll their own list: the wheel and a focused checkbox (Tab) scroll
+   the popup, the template picker rows never reach the cap. A visible thumb like .se-names (F10):
+   scrollbar-width: auto with its own track and thumb, because the global thin bar of base.css paints
+   the standard hard-to-see one */
+.se-pop:has(.se-pop-item) {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.se-pop:has(.se-pop-item)::-webkit-scrollbar {
+  width: 8px;
+}
+.se-pop:has(.se-pop-item)::-webkit-scrollbar-track {
+  background: var(--raised);
+}
+.se-pop:has(.se-pop-item)::-webkit-scrollbar-thumb {
+  background: #2f8fb3;
+  border-radius: 2px;
+}
+/* one checkbox per catalog entry: the name in mono takes the row, the box sits at its right edge
+   (the same text-left box-right arrangement as the metric rows of the Workspace setup dialog) */
 .se-pop .se-pop-item {
   display: flex;
   align-items: center;
@@ -556,6 +584,13 @@
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 13px;
+}
+.se-pop .se-pop-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .se-pop .se-pop-item:hover,
 .se-pop .se-pop-item:has(input:focus-visible) {
@@ -857,4 +892,48 @@
 }
 #squadEdit .se-disctl button.sw {
   margin: 0;
+}
+
+/* the Skills tab rows: one attachable skill per row, name and wrapping meta left, the house switch
+   right; a .se-skill-grp row is a source group head (plugin, jarvis-skills, user skills): clickable
+   to fold, the cyan fill of the selects marks it as structure, the master switch sits right like
+   the row switches. The switch aligns with the name's line, not the row's mid-height, so a long
+   description wrapping over more lines never drags it down (flex-start plus the -3px that centers
+   the 22px switch on the 15px name line); a group head has a fixed two-line height and no wrapping
+   description, so its switch centers on the row itself (symmetric space above and below) */
+#squadEdit .se-skill {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 7px 11px 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+#squadEdit .se-skill > .sw {
+  margin: -3px 0 0 auto;
+}
+#squadEdit .se-skill.se-skill-grp {
+  cursor: pointer;
+  padding-left: 8px;
+  background-color: var(--cyan-a03);
+}
+#squadEdit .se-skill-grp > .sw {
+  align-self: center;
+  margin: 0 0 0 auto;
+}
+#squadEdit .se-skill-grp .se-skill-name {
+  font-weight: 600;
+}
+#squadEdit .se-skill:last-of-type {
+  border-bottom: none; /* like the last server row of the Tools tab: no stray rule under the list */
+}
+#squadEdit .se-skill-txt {
+  flex: 1;
+  min-width: 0;
+}
+#squadEdit .se-skill-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+#squadEdit .se-skill .se-dim {
+  white-space: normal; /* a long description wraps to new lines, never a mid-glyph clip */
 }

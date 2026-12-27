@@ -191,11 +191,16 @@ test('every skill a prompt names ships in the jarvis-skills plugin', async () =>
   assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'jarvis-skills');
   const { offerRules } = await import('../../src/runners/runners-wiring.ts');
   const { pipelinePrompt } = await import('../../src/pipeline/pipeline-wiring.ts');
+  const { ARBITER_SKILLS } = await import('../../src/agents/skills.ts');
   const texts = [ARBITER_PROMPT, offerRules('/n'), pipelinePrompt('/n'), arbiterNotesPrompt({ id: 'w-ab12', name: 'W', notes: '/n' } as never, '/n/workspaces/w-ab12')].join('\n');
   const names = new Set([...texts.matchAll(/jarvis-skills:(\w[\w-]*)/g)].map((m) => m[1]));
   assert.ok(names.has('pipeline') && names.size >= 4, [...names].join(',')); // workspace-intercom, notes, pipeline, runner-offer
   assert.ok(!names.has('gitops') && !names.has('counsel'), 'the removed skills are no longer named');
   for (const n of names) assert.match(readFileSync(join(dir, 'skills', n, 'SKILL.md'), 'utf8'), new RegExp(`^---\nname: ${n}\n`), n);
+  // The session allow-list derives from the same folders, so a prompt can never order a rejected skill.
+  assert.deepEqual(ARBITER_SKILLS, [...new Set(ARBITER_SKILLS)].sort(), 'ARBITER_SKILLS is sorted and deduped');
+  for (const n of names) assert.ok(ARBITER_SKILLS.includes(`jarvis-skills:${n}`), `jarvis-skills:${n} is in the session allow-list`);
+  for (const s of ARBITER_SKILLS) assert.match(s, /^jarvis-skills:[a-z0-9][a-z0-9-]*$/, s);
 });
 
 test('arbiter prompt: memory tiers and the close and promote rules; the memory skill ships in the plugin', () => {

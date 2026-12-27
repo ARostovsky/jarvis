@@ -4,8 +4,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readStore, listSquads, resolveSquad, createSquad, updateSquad, deleteSquad, setDefaultSquad, connectionReferrers, guardConnectionDelete, loginModelReferrers, memberEnabled, swapLoginModels, squadModelChanges, squadsFile, contextPromptFor, type Role, type Squad, type SquadModelChanges } from '../../src/agents/squads.ts';
-import { updateLoginSettings } from '../../src/agents/connections.ts';
-import { initSquadsConfig } from '../../src/agents/squads-config.ts';
 import { LOGIN_ID, updateLoginSettings } from '../../src/agents/connections.ts';
 import { initSquadsConfig, readSquadsConfig } from '../../src/agents/squads-config.ts';
 
@@ -197,6 +195,30 @@ test('CRUD round trip: create makes an id, update replaces and clears, a refused
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+// A catalog write that drops a server cascades: the name leaves the tools list of every logist of
+// every squad (not only the squad whose dialog deleted it), so the checked write never sees a
+// dangling reference and the save lands (user report: the delete was refused at the save).
+test('a catalog write that drops an MCP server prunes the name from every logist of every squad', () => {
+  const d = home();
+  try {
+    const cat = { pw: { command: 'npx' }, ui: { command: 'node', args: ['s.js'] } };
+    const a = createSquad(squad({ logists: [{ id: 'g', description: 'd', model: 'sonnet', tools: ['pw', 'ui'] }], mcpServers: cat }));
+    const b = createSquad(squad({ name: 'Other', logists: [{ id: 'h', description: 'd', model: 'sonnet', tools: ['ui'] }] }));
+    // the update body drops 'ui' while its own logist still names it: the cascade prunes both
+    updateSquad(a.id, squad({ logists: [{ id: 'g', description: 'd', model: 'sonnet', tools: ['pw', 'ui'] }], mcpServers: { pw: { command: 'npx' } } }));
+    const s = readStore();
+    assert.deepEqual(Object.keys(s.mcpServers ?? {}), ['pw']);
+    assert.deepEqual(s.squads.find((q) => q.id === a.id)!.logists![0].tools, ['pw']); // the edited squad's own list pruned
+    assert.equal(s.squads.find((q) => q.id === b.id)!.logists![0].tools, undefined); // the other squad's too, unset when nothing survives
+    // a catalog emptied entirely unsets every logist's list
+    updateSquad(a.id, squad({ logists: [{ id: 'g', description: 'd', model: 'sonnet' }], mcpServers: {} }));
+    assert.deepEqual(readStore().mcpServers, undefined);
+    assert.equal(readStore().squads.find((q) => q.id === a.id)!.logists![0].tools, undefined);
+    // a body without a catalog key never prunes: the edited squad's own dangling name is still refused
+    assert.throws(() => updateSquad(b.id, squad({ logists: [{ id: 'h', description: 'd', model: 'sonnet', tools: ['nope'] }] })), /which is not in the MCP server catalog/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('the file is read at every call, not cached', () => {
   const d = home();
   try {
@@ -269,4 +291,93 @@ test('contextPrompts: the tolerant read keeps one text per connection id, the lo
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+// Squad.skills (the Skills tab's attached list) and Role.skills (a role's own allow-set): the tolerant
+// read keeps trimmed non-empty strings, an API write keeps both, and a body without them clears them.
+test('skills: the tolerant read of squad and role skills, the write round trip, the clear on a body without them', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({
+      version: 1,
+      squads: [{
+        id: 'a', name: 'A', skills: ['caveman:caveman', '', 7, 'fakeplug:alpha'], skillsDisabled: ['', 7, 'ghost:gone', 'fakeplug:alpha'],
+        roles: [{ ...ROLE, skills: ['fakeplug:alpha', ''] }, { ...ROLE, id: 'plain', description: 'd' }],
+      }],
+    }));
+    const store = readStore();
+    assert.deepEqual(store.squads[0].skills, ['caveman:caveman', 'fakeplug:alpha']); // non-strings and blanks drop away
+    assert.deepEqual(store.squads[0].skillsDisabled, ['ghost:gone', 'fakeplug:alpha']); // same tolerant read
+    assert.deepEqual(store.squads[0].roles[0].skills, ['fakeplug:alpha']);
+    assert.equal(store.squads[0].roles[1].skills, undefined); // a role without its own set follows the squad's
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [] }));
+    const body = squad({ name: 'Renamed', skills: ['fakeplug:alpha', 'gamma'], skillsDisabled: ['ghost:gone'], roles: [{ ...ROLE, skills: ['fakeplug:alpha'] }, { ...ROLE, id: 'plain', description: 'd', skills: [] }] });
+    const u = updateSquad('a', body);
+    assert.deepEqual(u.skills, ['fakeplug:alpha', 'gamma']);
+    assert.deepEqual(u.skillsDisabled, ['ghost:gone']); // the central disabled set rides the same round trip
+    assert.deepEqual(readStore().squads[0].roles[0].skills, ['fakeplug:alpha']);
+    assert.deepEqual(readStore().squads[0].roles[1].skills, []); // an explicit empty set survives: it is not "unset"
+    const bare = updateSquad('a', squad({ name: 'Bare' })); // no skills keys in the body: all three clear
+    assert.deepEqual([bare.skills, bare.skillsDisabled, bare.roles[0].skills, bare.roles.length], [undefined, undefined, undefined, 1]);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
 
+// Role.tools (the role's allow-list of built-in session tools): the tolerant read keeps trimmed non-empty
+// strings, an empty array means the full default set and normalizes away, an API write keeps the list, and
+// a body without the key clears it.
+test('role tools: the tolerant read, the empty array as unset, the write round trip, the clear on a body without it', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({
+      version: 1,
+      squads: [{
+        id: 'a', name: 'A',
+        roles: [{ ...ROLE, tools: ['Read', ' ', 7, 'Bash'] }, { ...ROLE, id: 'empty', description: 'd', tools: [] }, { ...ROLE, id: 'plain', description: 'd' }],
+      }],
+    }));
+    const store = readStore();
+    assert.deepEqual(store.squads[0].roles[0].tools, ['Read', 'Bash']); // non-strings and blanks drop away
+    assert.equal(store.squads[0].roles[1].tools, undefined); // an empty array is the default set: unset
+    assert.equal(store.squads[0].roles[2].tools, undefined); // a role without the field
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [] }));
+    const body = squad({ name: 'Renamed', roles: [{ ...ROLE, tools: ['Read'] }, { ...ROLE, id: 'plain', description: 'd', tools: [] }] });
+    const u = updateSquad('a', body);
+    assert.deepEqual(u.roles[0].tools, ['Read']);
+    assert.equal(u.roles[1].tools, undefined); // an explicit empty set saves as unset, never []
+    const bare = updateSquad('a', squad({ name: 'Bare' })); // no tools key in the body: it clears
+    assert.deepEqual([bare.roles[0].tools, bare.roles.length], [undefined, 1]);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// Logist.agentTools (the logist's allow-list of built-in session tools, the sibling of role.tools;
+// its `tools` field is the MCP server list, a different thing): the tolerant read keeps trimmed
+// non-empty strings, an empty array means the full default set and normalizes away, an API write
+// keeps the list, and a body without the key clears it.
+test('logist agentTools: the tolerant read, the empty array as unset, the write round trip, the clear on a body without it', () => {
+  const d = home();
+  try {
+    writeFile(JSON.stringify({
+      version: 1,
+      squads: [{
+        id: 'a', name: 'A', roles: [ROLE],
+        logists: [
+          { id: 'narrow', description: 'd', model: 'sonnet', agentTools: ['Read', ' ', 7, 'Bash'] },
+          { id: 'empty', description: 'd', model: 'sonnet', agentTools: [] },
+          { id: 'plain', description: 'd', model: 'sonnet' },
+        ],
+      }],
+    }));
+    const store = readStore();
+    assert.deepEqual(store.squads[0].logists![0].agentTools, ['Read', 'Bash']); // non-strings and blanks drop away
+    assert.equal(store.squads[0].logists![1].agentTools, undefined); // an empty array is the default set: unset
+    assert.equal(store.squads[0].logists![2].agentTools, undefined); // a logist without the field
+    mkdirSync(join(d, 'config', 'jarvis'), { recursive: true });
+    writeFileSync(join(d, 'config', 'jarvis', 'connections.json'), JSON.stringify({ version: 1, connections: [] }));
+    const body = squad({ name: 'Renamed', logists: [{ id: 'narrow', description: 'd', model: 'sonnet', agentTools: ['Read'] }, { id: 'plain', description: 'd', model: 'sonnet', agentTools: [] }] });
+    const u = updateSquad('a', body);
+    assert.deepEqual(u.logists![0].agentTools, ['Read']);
+    assert.equal(u.logists![1].agentTools, undefined); // an explicit empty set saves as unset, never []
+    const bare = updateSquad('a', squad({ name: 'Bare' })); // no agentTools key in the body: it clears
+    assert.deepEqual([bare.logists, bare.roles.length], [undefined, 1]);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});

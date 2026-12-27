@@ -100,11 +100,15 @@ export const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C'
 // Async twin of git() for the archive path: the event loop stays free while git runs.
 export const gitA = async (cwd: string, ...args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })).stdout;
 
+// The config root of the Claude CLI itself: CLAUDE_CONFIG_DIR wins, like the sessions' own CLI resolves it.
+// Plugins, user skills and settings all live under it, so jarvis and the sessions read the same root.
+export const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+
 // Only what agents need from ~/.claude/settings.json: auth (apiKeyHelper, env such as a proxy URL), model and commit attribution.
 // Loading full user settings drags in all plugins and hooks: ~5x the tokens per turn.
 function userSettings() {
   try {
-    const { apiKeyHelper, env, model, attribution, includeCoAuthoredBy } = readJson(join(homedir(), '.claude', 'settings.json'));
+    const { apiKeyHelper, env, model, attribution, includeCoAuthoredBy } = readJson(join(claudeConfigDir(), 'settings.json'));
     return { apiKeyHelper, env, model, attribution, includeCoAuthoredBy };
   } catch {
     return {};

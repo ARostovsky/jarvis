@@ -10,6 +10,7 @@ import { listPins, addPin, updatePin, deletePin, reorderPins } from '../agents/p
 import { cronView } from '../crons/crons.ts';
 import { LOGIN_ID, listConnections, createConnection, updateConnection, setDefaultConnection, testConnection } from '../agents/connections.ts';
 import { listSquads, createSquad, updateSquad, deleteSquad, setDefaultSquad, resolveSquad, squadModelChanges, setContextPrompt } from '../agents/squads.ts';
+import { skillsCatalog } from '../agents/skills.ts';
 import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
@@ -23,7 +24,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply, refreshSquadTools }, pollMetricCollector }, pollMetricCollector, getPanelOrder, setPanelOrder, refreshSquadTools }} from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, pollMetricCollector, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, getPanelOrder, setPanelOrder, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, refreshSquadTools, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -255,8 +256,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(listConnections()));
   } else if (req.method === 'GET' && url.pathname === '/api/squads') {
     // The whole store is public (no secrets in it, unlike connections.json): the squad dialog reads it as-is.
-    // logistTemplates ride along so the "Add from template" picker needs no hardcoded UI copy.
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ...listSquads(), logistTemplates: LOGIST_TEMPLATES }));
+    // logistTemplates and skillsCatalog (the attachable skills of the store's plugins plus the user skills
+    // folder) ride along so the dialog pickers need no hardcoded UI copy.
+    const store = listSquads();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ...store, logistTemplates: LOGIST_TEMPLATES, skillsCatalog: skillsCatalog(store.plugins) }));
   } else if (req.method === 'GET' && url.pathname === '/api/pins') {
     if (!ownPage(req)) return void res.writeHead(404).end();
     try { const body = JSON.stringify(listPins(pinScope(url.searchParams.get('ws')))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(body); }
@@ -351,6 +354,13 @@ const server = createServer(async (req, res) => {
     else { markReportSeen(path); res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'); }
   } else if (req.method === 'GET' && url.pathname === '/api/recent') {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...recentFolders(), projectNotes: projectNotes(), ...(url.searchParams.has('project') ? { projectNote: projectNotes()[normPath(url.searchParams.get('project')!.trim())] ?? '' } : {}) }));
+  } else if (req.method === 'GET' && url.pathname === '/api/boot') {
+    // `jarvis restart` polls this after POSTing /api/restart: 503 while a soft restart is still under way (the
+    // drain and the handoff window), then the pid of whichever server holds the port: a new one after a
+    // handoff, the old one after the restart was aborted (softRestart below). A GET, so the Origin check that
+    // guards commands does not apply; the Host check above already limits it to our own address.
+    if (restarting) return void res.writeHead(503).end();
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ pid: process.pid }));
   } else if (req.method === 'GET' && url.pathname === '/api/health') {
     // Global (not per workspace) and never persisted: the current state, then each change.
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -463,7 +473,7 @@ if (LISTEN_FD !== undefined) (boot(), server.listen({ fd: LISTEN_FD }, onListeni
 else (server.listen(PORT, '127.0.0.1', onListening), boot());
 
 // A stop signal ends the daemons that must not outlive the server (restart_policy kill_on_stop) before the process exits.
-for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { void stopRunners().catch(() => {}).finally(() => process.exit(0)); });
+for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { logLine(`received ${sig}, stopping the runners`); void stopRunners().catch(() => {}).finally(() => process.exit(0)); });
 
 // Soft restart: let the running agent turns end (bounded by JARVIS_RESTART_GRACE_S, default 30 s, 0 cuts at once),
 // then cut what is left with an interrupt (cutTurns in agents.ts), stop the runners exactly as a stop signal does,

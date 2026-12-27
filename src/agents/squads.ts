@@ -15,7 +15,7 @@ export type Base = 'searcher' | 'coder' | 'vision' | 'planner' | 'reviewer';
 // tools is the role's allow-list of built-in session tools (Read, Bash, ...): the SDK `tools` option of every
 // session spawned under the role, which shrinks its prompt. Absent = the full default set (never an empty
 // array: the tolerant read normalizes one away, same meaning).
-export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean; tools?: string[] };
+export type Role = { id: string; label?: string; description: string; connection?: string; model: string; effort?: Efforts; base?: Base; prompt?: string; disabled?: boolean; skills?: string[]; tools?: string[] };
 // How the session lives (task 6): default reuses the live session until the idle TTL stops it, fresh starts a
 // new session on every message (the counsel template), alwaysOn never stops for idling.
 export type LogistMode = 'default' | 'fresh' | 'alwaysOn';
@@ -36,7 +36,11 @@ export type SquadArbiter = { connection?: string; model: string; effort?: Effort
 export type SquadLimits = { maxTurns?: number; maxBudgetUsd?: number };
 // The squad reset block is timing ONLY: the soft and hard bounds live on the connection model entry (plan 3.3).
 export type SquadReset = { saveTimeoutMs?: number };
-export type Squad = { id: string; name: string; costCeilingUsd?: number; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; roles: Role[]; logists?: Logist[] };
+// skills: the squad's allow-set for the SDK `skills` session option. Absent = default-all: every
+// catalog skill (repo plugin, store plugins, user skills folder). Present = the explicit set.
+// skillsDisabled: the central off-switch (the Skills tab), subtracted from the default-all set;
+// a role's own skills set is the fine-grained exception that wins over it.
+export type Squad = { id: string; name: string; costCeilingUsd?: number; arbiter?: SquadArbiter; limits?: SquadLimits; reset?: SquadReset; skills?: string[]; skillsDisabled?: string[]; roles: Role[]; logists?: Logist[] };
 export type McpServer = { command: string; args?: string[] };
 // contextPrompts is store-level (shared by every squad): one context text per connection id, appended server-side
 // to the system prompt of every role or logist session on that connection (never the arbiter's).
@@ -55,12 +59,15 @@ const EFFORTS: readonly Efforts[] = ['low', 'medium', 'high'];
 const LOGIST_MODES: readonly LogistMode[] = ['default', 'fresh', 'alwaysOn'];
 const BASES: readonly Base[] = ['searcher', 'coder', 'vision', 'planner', 'reviewer'];
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+// An optional string-array field: trimmed non-empty strings only; not an array = unset.
+const wordsOf = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : undefined);
 
 const roleOf = (r: any): Role => ({
   id: r.id, description: str(r.description), model: str(r.model),
   ...(str(r.label) ? { label: str(r.label) } : {}), ...(str(r.connection) ? { connection: str(r.connection) } : {}),
   ...(one(r.effort, EFFORTS) ? { effort: one(r.effort, EFFORTS) } : {}), ...(one(r.base, BASES) ? { base: one(r.base, BASES) } : {}),
   ...(str(r.prompt) ? { prompt: str(r.prompt) } : {}), ...(r.disabled === true ? { disabled: true } : {}),
+  ...(wordsOf(r.skills) !== undefined ? { skills: wordsOf(r.skills) } : {}),
   ...(wordsOf(r.tools)?.length ? { tools: wordsOf(r.tools) } : {}),
 });
 const logistOf = (g: any): Logist => ({
@@ -93,6 +100,8 @@ const squadOf = (q: any): Squad => {
     id: q.id, name: str(q.name) || q.id,
     ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}),
     ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}),
+    ...(wordsOf(q.skills) !== undefined ? { skills: wordsOf(q.skills) } : {}),
+    ...(wordsOf(q.skillsDisabled) !== undefined ? { skillsDisabled: wordsOf(q.skillsDisabled) } : {}),
     roles: (Array.isArray(q.roles) ? q.roles : []).filter(isObj).map(roleOf), ...(logists.length ? { logists } : {}),
   };
 };
@@ -179,11 +188,26 @@ const squadFields = (q: SquadInput) => {
   const limits = q.limits ? limitsOf(q.limits) : undefined;
   const reset = q.reset ? resetOf(q.reset) : undefined;
   const logists = Array.isArray(q.logists) ? q.logists.filter(isObj).map(logistOf) : undefined;
+  const skills = wordsOf(q.skills);
+  const skillsDisabled = wordsOf(q.skillsDisabled);
   return {
     name: str(q.name), roles: Array.isArray(q.roles) ? q.roles.filter(isObj).map(roleOf) : [],
     ...(num(q.costCeilingUsd) !== undefined ? { costCeilingUsd: num(q.costCeilingUsd) } : {}),
-    ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}), ...(logists ? { logists } : {}),
+    ...(arbiter ? { arbiter } : {}), ...(limits ? { limits } : {}), ...(reset ? { reset } : {}), ...(skills !== undefined ? { skills } : {}),
+    ...(skillsDisabled !== undefined ? { skillsDisabled } : {}),
+    ...(logists ? { logists } : {}),
   };
+};
+
+// A catalog write that drops a server cascades: the name leaves the tools list of every logist of
+// every squad, not only the edited one's, or the checked write would refuse the dangling reference
+// ("names X which is not in the MCP server catalog") and the save could never land.
+const pruneLogistTools = (s: SquadsStore) => {
+  const names = new Set(Object.keys(s.mcpServers ?? {}));
+  for (const q of s.squads) for (const g of q.logists ?? []) {
+    const kept = (g.tools ?? []).filter((t) => names.has(t));
+    if (kept.length) g.tools = kept; else delete g.tools;
+  }
 };
 
 export function createSquad(q: SquadInput): Squad {
@@ -193,7 +217,7 @@ export function createSquad(q: SquadInput): Squad {
   if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
   const sq: Squad = { id: `s-${randomBytes(4).toString('hex')}`, ...fields };
   s.squads.push(sq);
-  if (q.mcpServers !== undefined) s.mcpServers = mcpOf(q.mcpServers); // the catalog body rides along on the create too
+  if (q.mcpServers !== undefined) { s.mcpServers = mcpOf(q.mcpServers); pruneLogistTools(s); } // the catalog body rides along on the create too
   writeStore(checked(s));
   return sq;
 }
@@ -206,12 +230,12 @@ export function updateSquad(id: string, q: SquadInput): Squad {
   const fields = squadFields(q);
   if (!fields.roles.length) throw new Error('roles is empty: a squad needs at least one role');
   // The dialog sends the whole squad body: an optional field left out is cleared, not kept.
-  for (const k of ['costCeilingUsd', 'arbiter', 'limits', 'reset', 'logists'] as const) if (!(k in fields)) delete sq[k];
+  for (const k of ['costCeilingUsd', 'arbiter', 'limits', 'reset', 'skills', 'skillsDisabled', 'logists'] as const) if (!(k in fields)) delete sq[k];
   Object.assign(sq, fields);
   // The catalog is store-level and shared, so a body without it leaves the catalog alone (unlike the
-  // squad's own optional fields); an empty object clears it, and the checked write below refuses a
-  // catalog that drops a server a logist still names.
-  if (q.mcpServers !== undefined) s.mcpServers = mcpOf(q.mcpServers);
+  // squad's own optional fields); an empty object clears it, and a server it drops is pruned from
+  // every logist of every squad (pruneLogistTools), so the checked write below never sees a dangling name.
+  if (q.mcpServers !== undefined) { s.mcpServers = mcpOf(q.mcpServers); pruneLogistTools(s); }
   writeStore(checked(s));
   return sq;
 }

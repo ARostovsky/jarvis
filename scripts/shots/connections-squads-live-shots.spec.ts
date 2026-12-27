@@ -5,17 +5,17 @@
 // squad, an open add form, dirty footers); this spec captures only the states the real data already
 // holds, and is strictly read-only: it opens the dialogs through the same entries a user does (the
 // gear menu, the openSquads testhook, the EDIT of a squad row), selects rows and view tabs, and never
-// touches a field. TEST CONNECTION fires an external request and is only ever looked at; no switch is
-// toggled, nothing is typed, saved, created, deleted or defaulted. Not part of `npm run e2e`.
+// touches a field. TEST CONNECTION fires an external request and is only ever looked at; nothing is
+// saved, created, deleted or defaulted. Not part of `npm run e2e`.
 // Usage: SHOTS_BASE_URL=http://localhost:7777 SHOTS_DIR=<folder> npm run shots:ui-live
 // (or: npx playwright test -c scripts/shots/live-shots.config.ts connections-squads-live-shots.spec.ts)
 // Every capture is preceded by DOM assertions of the state it names; the afterAll check of the lib
 // fails the run unless every png written exists and is non-trivially sized, and merges the state ->
 // png mapping into manifest-live.json. Standalone on purpose: importing e2e/helpers.ts would pull in
 // playwright.config.ts, which strips JARVIS_* env vars and makes throwaway XDG dirs - all wrong for
-// a live instance, whose env and data are the user's real ones. The one exception is the dirty-rule
-// case at the end: it types a single effort-map word to light the SAVE and then discards it; no save
-// ever fires, so the record stays untouched like everywhere else.
+// a live instance, whose env and data are the user's real ones. The exceptions are the cases that
+// type a word, flip a switch or click a REMOVE to light the SAVE and then discard the draft at the
+// close; no save ever fires in any of them, so the record stays untouched like everywhere else.
 import { test, expect, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { needShotsDir, getJson, openLive, makeShots } from './live-shots-lib.ts';
@@ -225,7 +225,7 @@ test('the squad edit dialog', async ({ page }) => {
   await row.getByRole('button', { name: 'EDIT' }).click();
   await expect(editDlg(page)).toBeVisible();
   await expect(page.locator('#squadEditSub')).toHaveText(s!.name);
-  for (const t of ['General', 'Roles', 'Logists', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
+  for (const t of ['General', 'Roles', 'Logists', 'Skills', 'Tools']) await expect(editDlg(page).getByRole('tab', { name: t })).toBeVisible();
   const g = editDlg(page);
   await expect(g.getByLabel('Squad name')).toHaveValue(s!.name);
   await expect(g.getByRole('button', { name: 'SAVE', exact: true })).toBeDisabled(); // clean on open: ghost+disabled (the connstyle rule)
@@ -299,6 +299,37 @@ test('the squad edit dialog width and the role card field heights', async ({ pag
   await expect(g).not.toBeVisible();
 });
 
+// ---- the user report: the role editor's connection picker listed "Anthropic login" twice (the
+// reserved login rode both the select's own empty option and the option list). The pin, on the real
+// data: the Role connection select holds the login exactly once (first, value '') and one option per
+// stored connection, no duplicates. Read-only: the EDIT click is a view switch, no field is touched.
+test('the role editor connection picker lists the login once and each real connection once', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const { squads } = await squadsOf(page);
+  const s = squads.find((x) => (x.roles ?? []).length);
+  test.skip(!s, 'no squad with a role: the real data holds no role-connection-picker state');
+  const conns = await connsOf(page);
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: s!.name }).getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+  await expect(g.locator('.se-item.open')).toHaveCount(1);
+  const opts = await g.locator('.se-form').getByLabel('Role connection').locator('option').evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent })));
+  expect(opts.filter((o) => o.text === 'Anthropic login'), 'the reserved login listed once').toEqual([{ value: '', text: 'Anthropic login' }]);
+  expect(opts[0], 'the login pinned first, like the connections dialog list').toEqual({ value: '', text: 'Anthropic login' });
+  expect(opts.slice(1), 'one option per stored connection, no duplicates').toEqual(conns.map((c) => ({ value: c.id, text: c.name })).sort((a, b) => a.text.localeCompare(b.text)));
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-edit-role-conn-picker', g);
+  await g.locator('.se-form').getByRole('button', { name: 'CLOSE' }).click();
+  await expect(g.locator('.se-item.open')).toHaveCount(0); // collapsed back, still clean
+  await page.keyboard.press('Escape'); // clean: no field was touched
+  await expect(g).not.toBeVisible();
+});
+
 // ---- the effort map surfaces of the squad edit dialog (Q26): the permanent effect line under the
 // Arbiter Effort select, the hover/focus popover with the whole map, and the "Effective efforts"
 // summary at the bottom of General. Read-only like the rest: a focus and a scroll are view switches,
@@ -334,6 +365,271 @@ test('the effort map surfaces of the squad edit dialog', async ({ page }) => {
   await g.locator('.se-effsum').scrollIntoViewIfNeeded();
   await bk.shoot(page, 'squads-edit-effort-summary', g);
   await page.keyboard.press('Escape'); // clean: no field was touched
+  await expect(g).not.toBeVisible();
+});
+
+// ---- the user-reported Skills dropdown bugs, fixed: the popup of the role form's Skills field spans
+// the field's own width (never a narrower content-based sliver), and every popup row carries its
+// checkbox at the row's right edge - the text-left box-right arrangement of the Workspace setup
+// metric rows - not glued to the name. Read-only like the rest: the EDIT click and the dropdown
+// open are view switches, no checkbox is ever toggled, so the dialog still closes clean.
+test('the Skills dropdown of the role form: the popup spans its field, the boxes sit at the row right edge', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const { squads } = await squadsOf(page);
+  const cat = ((await getJson(page, '/api/squads')).skillsCatalog ?? []) as { name: string }[];
+  const s = squads.find((x) => (x.roles ?? []).length);
+  test.skip(!s || !cat.length, 'no squad with a role and a skills catalog: the real data holds no skills-dropdown state');
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: s!.name }).getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+  await expect(g.locator('.se-item.open')).toHaveCount(1);
+  const field = g.locator('.se-form button[aria-label="Skills"]');
+  await expect(field).toBeVisible();
+  const fw = (await field.boundingBox())!.width;
+  await field.click(); // opens the popup: a view switch, nothing is toggled
+  const pop = g.locator('.se-pop');
+  await expect(pop).toBeVisible();
+  expect(Math.abs((await pop.boundingBox())!.width - fw), 'the popup is not the width of its own field').toBeLessThanOrEqual(1);
+  const bad = await pop.evaluate((p) =>
+    [...p.querySelectorAll<HTMLElement>('.se-pop-item')].filter((it) => {
+      const cb = it.querySelector('input')!.getBoundingClientRect();
+      const nm = it.querySelector('.se-pop-name')!.getBoundingClientRect();
+      const ir = it.getBoundingClientRect();
+      return !(cb.right <= ir.right - 10 && cb.left > nm.right && cb.left > ir.left + ir.width / 2);
+    }).map((it) => it.textContent));
+  expect(bad, 'popup rows whose checkbox is not at the row right edge').toEqual([]);
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-edit-skills-pop', g);
+  await page.keyboard.press('Escape'); // the popup eats the first Escape (the app-level handler)
+  await expect(pop).toHaveCount(0);
+  await page.keyboard.press('Escape'); // nothing was touched: the dialog closes with no guard
+  await expect(g).not.toBeVisible();
+});
+
+// ---- the user-reported Skills dropdown scroll bug, fixed: a long checkbox list used to grow the
+// popup past the dialog frame (which clips its children) with no scrollbar of its own; the popup now
+// caps at min(420px, 60vh), scrolls its own list (the wheel, and a focused checkbox via Tab), and
+// paints a visible thumb. Strictly read-only like its sibling: the popup is only opened and scrolled.
+test('the Skills dropdown of the role form: a long list caps the popup and scrolls inside it', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const { squads } = await squadsOf(page);
+  const s = squads.find((x) => (x.roles ?? []).length);
+  test.skip(!s, 'no squad with a role: the real data holds no skills-dropdown state');
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: s!.name }).getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+  const field = g.locator('.se-form button[aria-label="Skills"]');
+  await expect(field).toBeVisible();
+  await field.click(); // opens the popup: a view switch, nothing is toggled
+  const pop = g.locator('.se-pop');
+  await expect(pop).toBeVisible();
+  test.skip(!(await pop.locator('.se-pop-item').count()), 'no skills rows in the popup: the real data holds no skills-dropdown state');
+  // the cap and the scroll rule are pinned even on a short list (the css is served from this checkout)
+  const style = await pop.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const p = el.getBoundingClientRect(), d = el.closest('dialog')!.getBoundingClientRect();
+    return { overflowY: cs.overflowY, maxH: cs.maxHeight, inFrame: p.top >= d.top - 1 && p.bottom <= d.bottom + 1 };
+  });
+  expect(style.overflowY).toBe('auto');
+  expect(style.maxH).not.toBe('none');
+  expect(style.inFrame).toBe(true);
+  // the wheel scroll and the scrolled shot need a list long enough to overflow the cap
+  test.skip(!(await pop.evaluate((el) => el.scrollHeight > el.clientHeight + 1)), 'the real data holds no overflowing skills list');
+  const mid = await pop.evaluate((el) => {
+    const p = el.getBoundingClientRect();
+    return { x: p.left + p.width / 2, y: p.top + p.height / 2 };
+  });
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await bk.shoot(page, 'squads-edit-skills-pop-scroll', g);
+  await page.keyboard.press('Escape'); // the popup eats the first Escape (the app-level handler)
+  await expect(pop).toHaveCount(0);
+  await page.keyboard.press('Escape'); // nothing was touched: the dialog closes with no guard
+  await expect(g).not.toBeVisible();
+});
+
+// ---- the user-reported Skills tab group-toggle bugs, fixed: one click of a group head's master
+// switch flips every member row of the group in the same action (the pre-fix code recomputed the
+// group state per row, so one click turned only the first skill off and the next click turned it
+// back on), and the head switch sits vertically centered on its fixed two-line row. A write
+// exception like the dirty-rule case: the flips light the SAVE but every change is discarded at the
+// close, no save ever fires, so the record stays untouched like everywhere else.
+test('the Skills tab group master switch flips its whole group and the head switch centers on its row', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const cat = ((await getJson(page, '/api/squads')).skillsCatalog ?? []) as { name: string; source: string }[];
+  const { squads } = await squadsOf(page);
+  const groups = [...new Set(cat.map((e) => e.source))].filter((src) => src !== 'jarvis-skills')
+    .map((source) => ({ source, names: cat.filter((e) => e.source === source).map((e) => e.name) }))
+    .sort((a, b) => b.names.length - a.names.length);
+  const grp = groups[0];
+  test.skip(!squads.length || !grp || grp.names.length < 2, 'no squad with a multi-skill group: the real data holds no skills group-toggle state');
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: squads[0].name }).getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Skills' }).click();
+  await g.getByRole('button', { name: 'Expand all' }).click(); // the member rows must show for the flip pass
+  const label = grp!.source === 'user skills' ? 'user skills' : grp!.source.split('@')[0];
+  const head = g.locator('.se-skill-grp').filter({ hasText: label });
+  await expect(head).toBeVisible();
+  const master = head.getByRole('switch');
+  const rows = grp!.names.map((n) => g.locator('.se-skill', { hasText: n }).getByRole('switch'));
+  for (const r of rows) await expect(r).toBeVisible();
+  // the head switch centers on its fixed two-line row: symmetric space above and below
+  const mid = (b: { y: number; height: number }) => b.y + b.height / 2;
+  const swB = (await master.boundingBox())!;
+  const headB = (await head.boundingBox())!;
+  expect(Math.abs(mid(swB) - mid(headB)), 'the head switch is not vertically centered on its row').toBeLessThan(2);
+  const before = await Promise.all(rows.map((r) => r.getAttribute('aria-checked')));
+  await page.mouse.move(1, 1); // the EDIT and tab clicks park the pointer: no hover state in the shot
+  await bk.shoot(page, 'squads-edit-skills-group', g);
+  // one master click, the whole group follows: every member row lands on the captured target, not
+  // only the first row flipped with the rest left behind or turned back
+  const target = before.every((v) => v === 'true') ? 'false' : 'true'; // the master flips to not-all-on
+  await master.click();
+  await expect(master).toHaveAttribute('aria-checked', target);
+  for (const r of rows) await expect(r).toHaveAttribute('aria-checked', target);
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-edit-skills-group-flipped', g);
+  await page.keyboard.press('Escape'); // the flips made the form dirty: the guard ask opens over the dialog
+  const ask = page.locator('#choice');
+  await expect(ask).toBeVisible();
+  await expect(ask).toContainText('Unsaved changes:');
+  await ask.getByRole('button', { name: 'DISCARD' }).click(); // discard closes; the record is untouched
+  await expect(g).not.toBeVisible();
+});
+
+// ---- the user-reported Tools-tab delete bug, fixed: REMOVE of a catalog server cascades out of the
+// logist drafts at once, so the MCP count of an open logist form drops with it and the save is never
+// refused by the catalog validation. A write exception like the group-toggle case: the REMOVE lights
+// the SAVE but the change is discarded at the close, no save ever fires, the record stays untouched.
+test('a Tools-tab REMOVE cascades out of the logist drafts: the MCP count drops with it', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const j = (await getJson(page, '/api/squads')) as { mcpServers?: Record<string, unknown>; squads: { name: string; logists?: { id: string; tools?: string[] }[] }[] };
+  const cat = Object.keys(j.mcpServers ?? {});
+  const s = j.squads.find((x) => (x.logists ?? []).some((g) => (g.tools ?? []).length && cat.includes(g.tools![0])));
+  test.skip(!s, 'no squad whose logist names a catalog server: the real data holds no remove-cascade state');
+  const g = s!.logists!.find((l) => (l.tools ?? []).length && cat.includes(l.tools![0]))!;
+  const server = g.tools![0];
+  const left = g.tools!.filter((t) => t !== server).length;
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: s!.name }).getByRole('button', { name: 'EDIT' }).click();
+  const dlg = editDlg(page);
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole('tab', { name: 'Tools' }).click();
+  const rows = dlg.locator('.se-cat'); // input values are not text: find the row by its field
+  let removed = false;
+  for (let i = 0; i < await rows.count(); i++) {
+    if ((await rows.nth(i).getByLabel('Server name').inputValue()) === server) {
+      await rows.nth(i).getByRole('button', { name: 'REMOVE' }).click();
+      removed = true;
+      break;
+    }
+  }
+  expect(removed, `the catalog row of ${server}`).toBe(true);
+  await dlg.getByRole('tab', { name: 'Logists' }).click();
+  await dlg.locator('.se-item').filter({ hasText: g.id }).getByRole('button', { name: 'EDIT' }).click();
+  const btn = dlg.locator('.se-form .se-toolbtn');
+  await expect(btn).toHaveText(left ? `${left} server${left === 1 ? '' : 's'}` : 'none'); // the cascade left the draft
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-edit-remove-cascade', dlg);
+  await page.keyboard.press('Escape'); // the REMOVE made the form dirty: the guard ask opens
+  const ask = page.locator('#choice');
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'DISCARD' }).click(); // discard closes; the record is untouched
+  await expect(dlg).not.toBeVisible();
+});
+
+// ---- the user-reported add-form cancel bug, fixed: CANCEL of the add form frees the ADD SQUAD
+// button again (it used to stay disabled with no way back in). Strictly read-only: the form opens,
+// one word is typed and discarded, no save ever fires.
+test('CANCEL of the add form frees ADD SQUAD again', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const { squads } = await squadsOf(page);
+  test.skip(!squads.length, 'no squad: the real data holds no squads-list state');
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  const add = sqDlg(page).locator('.sq-add');
+  await expect(add).toBeEnabled();
+  await add.click(); // the add form opens; nothing is ever saved from it
+  await expect(editDlg(page)).toBeVisible();
+  await expect(add).toBeDisabled(); // one form open at a time
+  await editDlg(page).getByLabel('Squad name').fill('A discardable draft'); // the dirtying poke
+  await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+  await page.locator('#choice').getByRole('button', { name: 'DISCARD' }).click();
+  await expect(editDlg(page)).not.toBeVisible();
+  await expect(add).toBeEnabled(); // user report: the button never came back
+  await add.click(); // and it really re-opens
+  await expect(editDlg(page)).toBeVisible();
+  await expect(editDlg(page).getByLabel('Squad name')).toHaveValue('New squad'); // the template prefill, no leftovers
+  await page.keyboard.press('Escape'); // clean now: no guard
+  await expect(editDlg(page)).not.toBeVisible();
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-list-add-freed', sqDlg(page));
+});
+
+// ---- the user-reported Skills dropdown scoping, fixed twice over: skills switched off on the
+// Skills tab leave the role form's dropdown at once, and the repo's own house-keeping skills (the
+// jarvis-skills group, arbiter-scoped MCP tools a role session never has) never list there at all,
+// while the Skills tab keeps rendering their read-only group. So the role editor always offers the
+// squad's enabled non-house set, never the raw catalog. A write exception like the group-toggle
+// case: the flip lights the SAVE but is discarded at the close, no save ever fires.
+test('the role form Skills dropdown drops the switched-off skills and never lists the house-keeping ones', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const cat = ((await getJson(page, '/api/squads')).skillsCatalog ?? []) as { name: string; source: string }[];
+  const house = cat.filter((e) => e.source === 'jarvis-skills').map((e) => e.name);
+  const { squads } = await squadsOf(page);
+  const flip = cat.find((e) => e.source !== 'jarvis-skills');
+  const s = squads.find((x) => (x.roles ?? []).length);
+  test.skip(!s || !flip || !house.length, 'no squad with a role, a switchable skill and a house plugin: the real data holds no skills-dropdown state');
+  await openLive(page, (await anyWs(page)).id);
+  await page.evaluate(() => (window as any).openSquads());
+  await sqDlg(page).locator('.sq-row').filter({ hasText: s!.name }).getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Skills' }).click();
+  // the house group still renders here, read-only and always on for the arbiter: only the role dropdown hides it
+  const houseHead = g.locator('.se-skill-grp').filter({ hasText: 'jarvis-skills (arbiter, always on)' });
+  await expect(houseHead).toBeVisible();
+  await expect(houseHead.getByRole('switch')).toHaveCount(0);
+  await g.getByRole('button', { name: 'Expand all' }).click(); // the member rows must show for the flip
+  const row = g.locator('.se-skill').filter({ hasText: flip!.name }).last(); // the member row, not its group head
+  await row.getByRole('switch').click(); // switch the skill off in the draft
+  await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  await g.locator('.se-item').first().getByRole('button', { name: 'EDIT' }).click();
+  const field = g.locator('.se-form button[aria-label="Skills"]');
+  await expect(field).toBeVisible();
+  await field.click(); // the dropdown opens over the dialog: a view switch
+  const pop = g.locator('.se-pop');
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.se-pop-name').filter({ hasText: flip!.name })).toHaveCount(0); // the switched-off skill never lists
+  const listed = await pop.locator('.se-pop-name').evaluateAll((els) => els.map((e) => e.textContent));
+  expect(listed.filter((n) => house.includes(n!)), 'no house-keeping skill offered to a role').toEqual([]); // the user report
+  await page.mouse.move(1, 1);
+  await bk.shoot(page, 'squads-edit-role-skills-live', g);
+  await page.keyboard.press('Escape'); // the popup eats the first Escape
+  await page.keyboard.press('Escape'); // the flip made the form dirty: the guard ask opens
+  const ask = page.locator('#choice');
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'DISCARD' }).click(); // discard closes; the record is untouched
   await expect(g).not.toBeVisible();
 });
 

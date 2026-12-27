@@ -170,7 +170,18 @@ function renderSquadList() {
     const edit = h('button', 'btn sm', 'EDIT');
     edit.type = 'button';
     edit.onclick = () => { openSquadEdit(s); renderSquadList(); };
-    row.append(radio, h('div', 'sp-txt', name, h('div', 'sp-sub', squadSub(s))), edit);
+    // DUPLICATE: a full copy of the squad (roles, logists, skills sets, prompts) as a new unsaved
+    // draft - the id stays unset so the save creates a fresh squad, the name carries a suffix that
+    // never collides with a live one. No confirm: nothing is written until the dialog's SAVE.
+    const dup = h('button', 'btn sm', 'DUPLICATE');
+    dup.type = 'button';
+    dup.onclick = () => {
+      let name = `${s.name} (copy)`, n = 1;
+      while (squadList().some((x) => x.name === name)) name = `${s.name} (copy ${++n})`;
+      openSquadEdit({ ...s, id: null, name });
+      renderSquadList();
+    };
+    row.append(radio, h('div', 'sp-txt', name, h('div', 'sp-sub', squadSub(s))), edit, dup);
     rows.push(row);
   }
   const add = h('button', 'sq-add', 'ADD SQUAD');
@@ -214,6 +225,7 @@ let seDraft = null;
 let seCatalog = null; // the mcpServers catalog draft: [{ name, command, args }]
 let seTab = 'general';
 let seRoleOpen = null; // the role id whose form is expanded (one at a time)
+let seSkillsOpen = new Set(); // the Skills tab group sources unfolded (empty = every group collapsed, the default)
 let seLogistOpen = null; // the logist id whose form is expanded (one at a time)
 let seRenderedTab = null; // the tab of the panel on screen; a same-tab re-render keeps its scroll
 let seResult = null; // the live result line element of the edit dialog
@@ -222,7 +234,17 @@ let seDirty = false; // its SAVE follows the connstyle rule too: ghost+disabled 
 const seDirtySet = (v) => { seDirty = v; saveSync($('squadEditSave'), v); };
 let seName = 'New squad'; // the subtitle: the name of the squad being edited
 
-const connOptions = () => [{ value: '', label: 'Anthropic login' }, ...arr(connList.connections).map((c) => ({ value: c.id, label: c.name })).sort((x, y) => x.label.localeCompare(y.label))];
+// Drop from every logist draft's MCP list the names `keep` rejects (the Tools-tab delete cascade and
+// the defensive sweep of a stale file); the field unsets when nothing survives, same meaning as empty.
+const seSweepTools = (keep) => { for (const l of seDraft.logists) { const kept = arr(l.tools).filter(keep); if (kept.length) l.tools = kept; else delete l.tools; } };
+// The names the body would persist as the catalog: a name without a command never lands in the file,
+// so the sweep must not keep a logist reference to it either.
+const seCatNames = () => new Set(seCatalog.filter((e) => e.name.trim() && e.command.trim()).map((e) => e.name.trim()));
+
+// The reserved login is NOT in here: every picker passes it as the select's own empty option (emptyText
+// 'Anthropic login', pinned first like the connections dialog pins its login row), so listing it as an
+// entry too rendered it twice.
+const connOptions = () => arr(connList.connections).map((c) => ({ value: c.id, label: c.name })).sort((x, y) => x.label.localeCompare(y.label));
 const modelOptions = (connId) => {
   const c = connById(connId);
   // the options show the display label; the value stays the id the squad stores (an <option> title does not
@@ -366,12 +388,16 @@ export function openSquadEdit(squad) {
     arbEffort: t.arbiter?.effort ?? '',
     maxTurns: t.limits?.maxTurns != null ? String(t.limits.maxTurns) : '',
     maxBudget: t.limits?.maxBudgetUsd != null ? String(t.limits.maxBudgetUsd) : '',
+    skills: arr(t.skills),
+    skillsDisabled: arr(t.skillsDisabled),
     roles: arr(t.roles).map((r) => ({ ...r })),
     logists: arr(t.logists).map((l) => ({ ...l })),
   };
   seCatalog = Object.entries(squadsStore?.mcpServers ?? {}).map(([name, e]) => ({ name, command: e.command, args: arr(e.args).join(' ') }));
+  seSweepTools((t) => seCatNames().has(t)); // the defensive sweep: a stale file may name a server the catalog dropped
   seTab = 'general';
   seRoleOpen = null;
+  seSkillsOpen = new Set();
   seLogistOpen = null;
   seRenderedTab = null; // a fresh open never inherits the scroll of the last session's panel
   seDirtySet(false);
@@ -395,11 +421,12 @@ function renderSquadEdit() {
   const prev = body.querySelector('.se-panel');
   const scrollTop = prev && seRenderedTab === seTab ? prev.scrollTop : 0;
   seRenderedTab = seTab;
-  const tabRow = tabsRow([{ id: 'general', label: 'General' }, { id: 'roles', label: 'Roles' }, { id: 'logists', label: 'Logists' }, { id: 'tools', label: 'Tools' }], seTab, (id) => { seTab = id; renderSquadEdit(); });
+  const tabRow = tabsRow([{ id: 'general', label: 'General' }, { id: 'roles', label: 'Roles' }, { id: 'logists', label: 'Logists' }, { id: 'skills', label: 'Skills' }, { id: 'tools', label: 'Tools' }], seTab, (id) => { seTab = id; renderSquadEdit(); });
   body.replaceChildren(tabRow);
   const panel = h('div', 'se-panel dlg-scroll');
   if (seTab === 'general') body.append(drawGeneral(panel));
   else if (seTab === 'roles') body.append(drawRoles(panel));
+  else if (seTab === 'skills') body.append(drawSkills(panel));
   else if (seTab === 'tools') body.append(drawTools(panel));
   else body.append(drawLogists(panel));
   panel.scrollTop = scrollTop; // after the append: a detached panel has no layout to scroll
@@ -417,24 +444,30 @@ const seFocusNewForm = () => {
 
 const seBody = () => {
   const n = (v) => { const x = Number(v); return String(v).trim() !== '' && Number.isFinite(x) ? x : undefined; };
+  const mcpNames = seCatNames(); // the save-side sweep: a logist may still name a server the catalog draft drops
   const body = {
     name: seDraft.name,
     roles: seDraft.roles.filter((r) => r.id.trim()).map((r) => ({
       id: r.id.trim(), description: r.description, model: r.model,
       ...(r.label?.trim() ? { label: r.label } : {}), ...(r.connection ? { connection: r.connection } : {}),
       ...(r.effort ? { effort: r.effort } : {}), ...(r.base ? { base: r.base } : {}), ...(r.prompt?.trim() ? { prompt: r.prompt } : {}),
-      ...(arr(r.tools).length ? { tools: r.tools } : {}),
+      ...(Array.isArray(r.skills) ? { skills: r.skills } : {}), ...(arr(r.tools).length ? { tools: r.tools } : {}),
       ...(r.disabled ? { disabled: true } : {}),
     })),
     ...(n(seDraft.ceiling) !== undefined ? { costCeilingUsd: n(seDraft.ceiling) } : {}),
+    ...(seDraft.skills.length ? { skills: seDraft.skills } : {}),
+    ...(seDraft.skillsDisabled.length ? { skillsDisabled: seDraft.skillsDisabled } : {}),
     ...(n(seDraft.maxTurns) !== undefined || n(seDraft.maxBudget) !== undefined ? { limits: { ...(n(seDraft.maxTurns) !== undefined ? { maxTurns: n(seDraft.maxTurns) } : {}), ...(n(seDraft.maxBudget) !== undefined ? { maxBudgetUsd: n(seDraft.maxBudget) } : {}) } } : {}),
-    logists: seDraft.logists.filter((l) => l.id.trim()).map((l) => ({
+    logists: seDraft.logists.filter((l) => l.id.trim()).map((l) => {
+      const tools = arr(l.tools).filter((t) => mcpNames.has(t));
+      return {
       id: l.id.trim(), description: l.description, model: l.model,
       ...(l.label?.trim() ? { label: l.label } : {}), ...(l.connection ? { connection: l.connection } : {}),
       ...(l.effort ? { effort: l.effort } : {}), ...(l.scope ? { scope: l.scope } : {}),
-      mode: l.mode ?? 'default', ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(arr(l.agentTools).length ? { agentTools: arr(l.agentTools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
+      mode: l.mode ?? 'default', ...(tools.length ? { tools } : {}), ...(arr(l.agentTools).length ? { agentTools: arr(l.agentTools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
       ...(l.rules?.trim() ? { rules: l.rules } : {}), ...(l.disabled ? { disabled: true } : {}),
-    })),
+    };
+    }),
     // The catalog is store-level and shared; it rides in the same body, and the create/update route
     // persists it onto the store (a body without the key leaves the catalog alone).
     mcpServers: Object.fromEntries(seCatalog.filter((e) => e.name.trim() && e.command.trim()).map((e) => [e.name.trim(), { command: e.command.trim(), ...(e.args.trim() ? { args: e.args.split(/\s+/) } : {}) }])),
@@ -507,6 +540,10 @@ async function tryCloseSquadEdit() {
 }
 $('squadEdit').addEventListener('cancel', (ev) => { ev.preventDefault(); tryCloseSquadEdit(); });
 $('squadEdit').querySelector('.dlg-x').onclick = tryCloseSquadEdit;
+// The list paints its ADD SQUAD disabled while the edit dialog is open, but the cancel paths close
+// without re-rendering it (user report: the button never came back). One close listener covers every
+// path - CANCEL, the X, Escape, save, delete - wherever the list is still open behind it.
+$('squadEdit').addEventListener('close', () => { if ($('squads').open) renderSquadList(); });
 
 // The General tab (F3): three groups (Squad, Arbiter, Limits), each with its title and caption at
 // left and label-left field-right rows at right; no reset fields (they belong to the connection model).
@@ -663,7 +700,54 @@ function roleForm(r) {
   model.onchange = () => { r.model = model.value; seDirtySet(true); };
   const effort = effortSelect(r.connection ?? '', r.effort ?? 'medium', { label: 'Role effort' });
   effort.sel.onchange = () => { r.effort = effort.sel.value; seDirtySet(true); effort.paint(); };
-
+  // Skills dropdown (the logist MCP pattern): the role's own exception set picked from the squad's
+  // effective list - an explicit skills array in the file, or every catalog skill when the file
+  // leaves it out, minus the Skills tab's disabled set. r.skills undefined = the role follows that
+  // list; any checkbox touch makes the set explicit, and the role set stays within the list.
+  // Computed fresh at every render, so a Skills tab change shows here at once (user report: the
+  // role form kept listing skills the squad had just switched off).
+  // The repo's own house-keeping skills never offer here: identified by the catalog's source
+  // metadata (the same jarvis-skills group the Skills tab folds read-only), not by name - they
+  // instruct arbiter/logist-only MCP tools a role session never has. An explicit role skills
+  // array that names one keeps applying server-side (skills.ts, the per-role exception); editing
+  // the set here rebuilds it from the offered list only.
+  const houseSkill = (n) => arr(squadsStore?.skillsCatalog).some((e) => e.source === 'jarvis-skills' && e.name === n);
+  const baseSkills = () => (seDraft.skills.length ? seDraft.skills : arr(squadsStore?.skillsCatalog).map((e) => e.name)).filter((n) => !seDraft.skillsDisabled.includes(n) && !houseSkill(n)).sort(); // alphabetical, never catalog order (user order)
+  const skillsBtn = h('button', 'se-toolbtn');
+  skillsBtn.type = 'button';
+  skillsBtn.setAttribute('aria-label', 'Skills');
+  skillsBtn.setAttribute('aria-haspopup', 'true');
+  const paintSkills = () => {
+    skillsBtn.textContent = r.skills === undefined ? 'default' : `${arr(r.skills).length} skill${arr(r.skills).length === 1 ? '' : 's'}`;
+  };
+  skillsBtn.onclick = () => {
+    if (sePop?.btn === skillsBtn) return sePopClose(true);
+    sePopOpen(skillsBtn, (p) => {
+      if (!baseSkills().length) p.append(h('p', 'se-pop-empty', 'No skills in the catalog.'));
+      for (const name of baseSkills()) {
+        const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: r.skills === undefined || arr(r.skills).includes(name) });
+        cb.onchange = () => {
+          const names = baseSkills().filter((x) => (x === name ? cb.checked : r.skills === undefined || arr(r.skills).includes(x)));
+          r.skills = names;
+          seDirtySet(true);
+          paintSkills();
+        };
+        p.append(h('label', 'se-pop-item', h('span', 'se-pop-name', name), cb));
+      }
+    });
+    skillsBtn.setAttribute('aria-expanded', 'true');
+  };
+  paintSkills();
+  // Tools (the role's own allow-list of built-in session tools): free-form names, so a plain
+  // comma-separated input (the logist form's Tools field is the same input; its MCP field is the
+  // catalog picker). Empty means the full default set: the draft keeps no tools key, the save writes none.
+  const tools = inText(arr(r.tools).join(', '), { label: 'Tools', ph: 'all tools' });
+  tools.title = 'Built-in tool names, separated by commas. Empty means the full default set.';
+  tools.oninput = () => {
+    const names = tools.value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (names.length) r.tools = names; else delete r.tools;
+    seDirtySet(true);
+  };
   const desc = area(r.description, 'Role description');
   desc.oninput = () => { r.description = desc.value; seDirtySet(true); };
   const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
@@ -698,6 +782,11 @@ function sePopOpen(btn, fill) {
   // (dlgkit overflow: hidden), and flip up when the button sits low in it
   const host = $('squadEdit').getBoundingClientRect();
   const r = btn.getBoundingClientRect();
+  if (btn.classList.contains('se-toolbtn')) { // a dropdown field's popup spans the field's own width, never a content-based one
+    p.style.minWidth = '0';
+    p.style.maxWidth = 'none';
+    p.style.width = `${r.width}px`;
+  }
   const w = p.offsetWidth, hgt = p.offsetHeight;
   const left = Math.max(Math.min(r.left, host.right - 8 - w), host.left + 8);
   let top = r.bottom + 6;
@@ -802,6 +891,78 @@ function drawLogists(panel) {
   return panel;
 }
 
+// The Skills tab: the catalog grouped by source, every group COLLAPSED by default (the clean overview
+// first). Every top-level plugin is one group with a master switch - one click turns the whole plugin
+// on or off through the same central write as the single rows - the user skills folder is its own
+// group, and the repo's jarvis-skills group is read-only: always on for the arbiter, never centrally
+// switchable, the rows carry no switch. Each head folds and unfolds its own group only (the open set
+// is per source), the head row button expands or collapses every group at once. Switches default to
+// on (default-all, skills.ts): an off write lands in the squad's skillsDisabled set when the file
+// carries no skills array, or removes the name from an explicit array; a role's own form names a
+// skill back on. skillsCatalog of /api/squads feeds the rows.
+function drawSkills(panel) {
+  const cat = arr(squadsStore?.skillsCatalog);
+  const base = () => (seDraft.skills.length ? seDraft.skills : cat.map((e) => e.name));
+  const eff = () => base().filter((n) => !seDraft.skillsDisabled.includes(n));
+  const sources = [...new Set(cat.map((e) => e.source))];
+  const allBtn = h('button', 'btn sm', seSkillsOpen.size ? 'Collapse all' : 'Expand all');
+  allBtn.type = 'button';
+  allBtn.onclick = () => { seSkillsOpen = seSkillsOpen.size ? new Set() : new Set(sources); renderSquadEdit(); };
+  panel.append(
+    h('div', 'se-lhead', h('h4', '', 'Skills'), h('small', 'se-lcount', `${eff().length} on`), allBtn),
+    hint('Skills default to all on. A switch off disables the skill for the squad; a role can name it back on in its own form. The arbiter always keeps its jarvis-skills.'),
+    hint('Skills come from installed plugins and the skills folder of the Claude CLI config (~/.claude/skills by default). Add your own as a folder with a SKILL.md inside.'));
+  if (!cat.length) {
+    panel.append(h('p', 'cd-empty', 'No skills found. Skills come from the repo jarvis-skills plugin, the plugins of the "plugins" list in squads.json and the skills folder of the Claude CLI config.'));
+    return panel;
+  }
+  const toggle = (name, on) => {
+    if (seDraft.skills.length) {
+      if (on ? !seDraft.skills.includes(name) : seDraft.skills.includes(name)) seDraft.skills = on ? [...seDraft.skills, name] : seDraft.skills.filter((x) => x !== name);
+    } else if (on ? seDraft.skillsDisabled.includes(name) : !seDraft.skillsDisabled.includes(name)) {
+      seDraft.skillsDisabled = on ? seDraft.skillsDisabled.filter((x) => x !== name) : [...seDraft.skillsDisabled, name];
+    }
+  };
+  const knob = (label, on, flip) => {
+    const knob = h('button', 'sw', h('i', 'sw-knob'));
+    knob.type = 'button';
+    knob.setAttribute('role', 'switch');
+    knob.setAttribute('aria-label', label);
+    knob.setAttribute('aria-checked', String(on()));
+    knob.onclick = (e) => { e.stopPropagation(); flip(); seDirtySet(true); renderSquadEdit(); };
+    return knob;
+  };
+  const labelOf = (source) => source === 'user skills' ? 'user skills' : source.split('@')[0];
+  const groups = [];
+  for (const e of cat) {
+    let g = groups.find((x) => x.source === e.source);
+    if (!g) groups.push((g = { source: e.source, entries: [] }));
+    g.entries.push(e);
+  }
+  for (const g of groups) {
+    const open = seSkillsOpen.has(g.source);
+    const house = g.source === 'jarvis-skills';
+    const names = g.entries.map((e) => e.name);
+    const allOn = () => names.every((n) => eff().includes(n));
+    const head = h('div', 'se-skill se-skill-grp',
+      h('div', 'se-skill-txt', h('div', 'se-skill-name', `${labelOf(g.source)}${house ? ' (arbiter, always on)' : ''}`), h('div', 'se-dim', `${names.length} skill${names.length === 1 ? '' : 's'}${open ? '' : ', folded'}`)),
+      // the master flip captures its target once: recomputing allOn per row would flip it after the
+      // first toggle and the rest of the group would toggle back the other way
+      house ? null : knob(`${labelOf(g.source)} skills`, allOn, () => { const on = !allOn(); names.forEach((n) => toggle(n, on)); }));
+    head.onclick = () => { if (open) seSkillsOpen.delete(g.source); else seSkillsOpen.add(g.source); renderSquadEdit(); };
+    panel.append(head);
+    if (!open) continue;
+    for (const e of g.entries) {
+      // no description in the source: no dim line at all, never a placeholder
+      const txt = h('div', 'se-skill-txt', h('div', 'se-skill-name', e.name));
+      if (e.description) txt.append(h('div', 'se-dim', e.description));
+      panel.append(h('div', 'se-skill', txt,
+        house ? null : knob(`Skill ${e.name}`, () => eff().includes(e.name), () => toggle(e.name, !eff().includes(e.name)))));
+    }
+  }
+  return panel;
+}
+
 // The Tools tab: the shared mcpServers catalog, unchanged (the save path still goes through squad update).
 function drawTools(panel) {
   const addSrv = h('button', 'btn sm se-addsrv', 'ADD SERVER');
@@ -824,7 +985,15 @@ function drawTools(panel) {
     args.oninput = () => { e.args = args.value; seDirtySet(true); args.title = args.value; };
     const rm = h('button', 'btn sm quiet', 'REMOVE');
     rm.type = 'button';
-    rm.onclick = () => { seDirtySet(true); seCatalog = seCatalog.filter((x) => x !== e); renderSquadEdit(); };
+    // The delete cascades: the name leaves every logist draft's MCP list too, or the save would
+    // refuse it ("names X which is not in the MCP server catalog").
+    rm.onclick = () => {
+      seDirtySet(true);
+      const gone = e.name.trim();
+      seCatalog = seCatalog.filter((x) => x !== e);
+      if (gone) seSweepTools((t) => t !== gone);
+      renderSquadEdit();
+    };
     rowEl.append(name, cmd, args, rm);
     panel.append(rowEl);
   }
@@ -903,12 +1072,12 @@ function logistForm(l) {
   toolsBtn.onclick = () => {
     if (sePop?.btn === toolsBtn) return sePopClose(true);
     sePopOpen(toolsBtn, (p) => {
-      const names = seCatalog.map((e) => e.name).filter(Boolean);
+      const names = seCatalog.map((e) => e.name).filter(Boolean).sort(); // alphabetical, like the role form's Skills picker
       if (!names.length) p.append(h('p', 'se-pop-empty', 'The catalog is empty.'));
       for (const name of names) {
         const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: arr(l.tools).includes(name) });
         cb.onchange = () => { l.tools = cb.checked ? [...arr(l.tools), name] : arr(l.tools).filter((t) => t !== name); seDirtySet(true); paintTools(); };
-        p.append(h('label', 'se-pop-item', name, cb)); // the name first in mono, the box after it (F5 tools row)
+        p.append(h('label', 'se-pop-item', h('span', 'se-pop-name', name), cb)); // the name in mono takes the row, the box sits at its right edge
       }
     });
     toolsBtn.setAttribute('aria-expanded', 'true');
