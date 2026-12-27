@@ -284,12 +284,20 @@ function filesTab(p, notApproved) {
 // ---- the Jobs tab (workspace scope): the only place with Cancel job (C2); the rows of the Jobs panel are read only ----
 const END = new Set(['done', 'failed', 'stopped']);
 const at = (r, k) => { const t = r[k] ? Date.parse(r[k]) : null; return Number.isFinite(t) ? t : null; }; // a malformed stamp reads as no stamp, never as NaN
-// The sub-line of a job row: the start of a live one, the end of a finished one.
+// The sub-line of a job row: a queued run never started, so it claims no stamp, only its place in
+// the queue (a word keeps the row's height, the rows of one list stay uniform); a waiting run says
+// why it waits (its detail, the generic word without one); a live one its start, a finished one its
+// end and span. The progress and the spend of the run ride the same line whenever the row carries
+// them, so an eval run reads its counts at a glance.
 function jrSub(r) {
-  if (r.state === 'waiting') return 'waiting for review';
   const s = at(r, 'startedAt') ?? at(r, 'changedAt'), f = at(r, 'finishedAt') ?? at(r, 'changedAt');
-  if (END.has(r.state)) return f != null ? `finished ${fmtMoment(f)}, ran ${fmtAge(f - (s ?? f))}` : 'finished';
-  return s != null ? `started ${fmtMoment(s)}` : '';
+  const parts = r.state === 'waiting' ? [r.detail || 'waiting for review']
+    : r.state === 'queued' ? ['in the queue']
+      : END.has(r.state) ? [f != null ? `finished ${fmtMoment(f)}, ran ${fmtAge(f - (s ?? f))}` : 'finished']
+        : [s != null ? `started ${fmtMoment(s)}` : ''];
+  if (r.progress && Number.isFinite(r.progress.done) && Number.isFinite(r.progress.total)) parts.push(`${r.progress.done}/${r.progress.total}`);
+  if (Number.isFinite(r.costUsd)) parts.push(`$${r.costUsd.toFixed(2)}`);
+  return parts.filter(Boolean).join(' · ');
 }
 // CANCEL JOB with its inline confirmation (never a modal): the row's buttons are replaced by the question.
 function cancelJobInline(rowEl, o) {
@@ -338,7 +346,11 @@ function jobsTab(p, w) {
     .slice(0, 4);
   const t = h('div', 'rd-tab');
   if (live.length) {
-    t.append(h('h5', 'rd-h5', 'Running now', h('small', '', `${live.length} ${live.length === 1 ? 'job' : 'jobs'}`)));
+    // The heading counts the running and queued runs, the same set the row chip and the Jobs tab
+    // badge count, so the three counters of one source never disagree; a waiting row still lists
+    // under the heading with the word that says it waits.
+    const n = live.filter((r) => r.state === 'running' || r.state === 'queued').length;
+    t.append(h('h5', 'rd-h5', 'Running now', h('small', '', `${n} ${n === 1 ? 'job' : 'jobs'}`)));
     t.append(...live.map((r) => jrRow(p, w, r, { cancel: true })));
   }
   if (done.length) {

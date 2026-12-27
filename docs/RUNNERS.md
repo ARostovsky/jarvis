@@ -142,6 +142,8 @@ Every job keeps a log of its run: one run is one job (one `runnerId`) from the m
 ## The Jobs, Logs and Files tabs of the detail pane
 
 - **Jobs** (workspace scope only): the jobs of this workspace from this runner source, sections "Running now" and "Recent finished" (the last 4).
+  - The "Running now" count covers the running and queued jobs, the same set the row chip and the Jobs tab badge count; a waiting job lists under the heading with the word that says it waits.
+  - A row's sub line carries its stamp (a live job its start, a finished one its end and span, a queued one only its place in the queue, never a start stamp) and, when the row has them, its progress (`done/total`) and its spend.
   - A live row of a source that can cancel has **Cancel job**: the row asks "Stop <id> at the source?" inline (Keep or Cancel job, never a dialog).
   - "Open log" shows the log of the job's newest run.
   - The rows of the Jobs panel are read only: no cancel button, no tick field. The panel only lists the jobs of every runner of the workspace behind the `Runner` filter of its header.

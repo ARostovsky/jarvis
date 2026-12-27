@@ -1,7 +1,7 @@
 import { WS } from '../state.js';
 import { h, loadJson } from '../util/dom.js';
 
-// One column system for every panel with a grid (the first track also holds the row's 13px left padding, ROW_PAD, so a width is the column's own whatever place it has): a panel kind lists its columns in default order as { key, v: CSS variable of its grid track, def: the track's default width, label: header text, pin: stays last and cannot be moved }. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is then only its header floor wide, 0 wide with a stored 0 width; the handles then overlap exactly on the shared edge (the keyboard reaches both)); a drag sets the track width for all rows, double-click resets. Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }, the order of the columns in `jarvis.colorder.<workspace>.<panelId>` as [key] (all by column name). Reordering: the header row (colHead) shows one label per column, dragging a label moves the whole column; colsApply writes the track list (`--tracks`) and each column's number (`--g-<key>`) on the panel body, the CSS of the cells reads them.
+// One column system for every panel with a grid (the first track also holds the row's 13px left padding, ROW_PAD, so a width is the column's own whatever place it has): a panel kind lists its columns in default order as { key, v: CSS variable of its grid track, def: the track's default width, label: header text, pin: stays last and cannot be moved }. Each column gets a handle on its track's right edge (wide layout), also a column without cells (its track is then only its header floor wide, 0 wide with a stored 0 width; the handles then overlap exactly on the shared edge (the keyboard reaches both)); a drag sets the track width for all rows, double-click fits it to its content (the columns button's Reset restores the default). Widths are kept per panel in localStorage `jarvis.cols.<workspace>.<panelId>` as { key: px }, the order of the columns in `jarvis.colorder.<workspace>.<panelId>` as [key] (all by column name). Reordering: the header row (colHead) shows one label per column, dragging a label moves the whole column; colsApply writes the track list (`--tracks`) and each column's number (`--g-<key>`) on the panel body, the CSS of the cells reads them.
 export const COLS = {
   // The jobs cb track is wider than the pipeline's (31px against 24px): besides the header's # chip it
   // carries each row's remove cross directly under the chip. The row and the header share the same 4px
@@ -252,7 +252,26 @@ export function colResize(wrap, body, id, cols) {
       ev.preventDefault(); ord = null; i = pos(key);
       save(key, fit(grid().xs[i] - pad(key) + d * (ev.shiftKey ? 32 : 8)));
     });
-    cr.addEventListener('dblclick', () => { save(key); body.style.removeProperty(v); const fl = headFloor(cols.find((c) => c.key === key) ?? {}); fl ? body.style.setProperty(`--ckmin-${key}`, `${fl}px`) : body.style.removeProperty(`--ckmin-${key}`); placeAll(); }); // the reset restores the readable floor of a content-sized column, like the next colsApply would
+    // Excel-style autofit: the width of the widest of the header label (its indent and right air
+    // included, the same 20px a content-sized column's floor adds) and every rendered cell of the
+    // column. A DOM Range over the cell's contents measures text a clip or an ellipsis hides (a
+    // scrollWidth would stay at the clipped box), plus the cell's own padding; an empty cell counts
+    // as nothing, so the header alone holds the column. fit() clamps the result like a drag (0 the
+    // only floor, the room next to the other columns the ceiling) and saves it the same way.
+    cr.addEventListener('dblclick', () => {
+      ord = null; i = pos(key);
+      const col = cols.find((c) => c.key === key) ?? {};
+      let w = headW(String(col.label ?? '')) + 20;
+      if (col.cell) {
+        const r = document.createRange();
+        for (const e of body.querySelectorAll(col.cell)) {
+          r.selectNodeContents(e);
+          const b = r.getBoundingClientRect();
+          if (b.width > 0) { const cs = getComputedStyle(e); w = Math.max(w, Math.ceil(b.width) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)); }
+        }
+      }
+      save(key, fit(w));
+    });
     return cr;
   });
   const placeAll = () => { ord = null; const g = grid(); const labels = [...wrap.querySelectorAll('.chc')]; labels.forEach((c) => { c.tabIndex = c.offsetWidth ? 0 : -1; c.classList.remove('first'); }); labels.find((c) => c.offsetWidth)?.classList.add('first'); if (cpop.btn && wrap.contains(cpop.btn) && !cpop.btn.offsetParent) cpopClose(false); [...hs].sort((a, b) => pos(a.key) - pos(b.key)).forEach((c) => c.place(g)); };

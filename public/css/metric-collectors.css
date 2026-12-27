@@ -282,7 +282,7 @@
   border: 0;
   border-bottom: 1px solid var(--line);
   font: 600 12px var(--font-ui);
-  letter-spacing: 0.5px;
+  letter-spacing: var(--caps-ls);
   color: var(--muted);
   cursor: pointer;
 }

@@ -184,6 +184,15 @@ function metricsTab(host, { ws, onDirty = null }) {
   const matches = (s) => (q ? s.metrics.filter((m) => `${m.label ?? m.id} ${m.id} ${m.group ?? ''}`.toLowerCase().includes(q.toLowerCase())) : s.metrics);
   const overChanged = (s, m) => isOn(s, m, work.over) !== isOn(s, m, base.over);
   const ctx = { panelId: 'wsSetupMetrics', rerender: () => draw() };
+  // A drag that leaves a row for a caption, a column head, the search bar or the gap between the panes is
+  // refused there: dragenter and dragleave fire where dragover does not, and the bubble dragover runs after
+  // the row's own handler (the tabs.js pattern), so a refused spot never keeps the last row's mark lit as
+  // a dead stripe over the dialog.
+  const unmark = () => host.querySelectorAll('.mo-before, .mo-after').forEach((x) => x.classList.remove('mo-before', 'mo-after'));
+  const refused = (ev) => { if (!(ev.target instanceof Element) || !ev.target.closest('[draggable]')) unmark(); };
+  host.addEventListener('dragenter', refused);
+  host.addEventListener('dragleave', refused);
+  host.addEventListener('dragover', (ev) => { if (!ev.defaultPrevented) unmark(); });
 
   // the top bar: search, graphs by default, the three reset buttons
   const search = Object.assign(document.createElement('input'), { type: 'search', className: 'mt-search', placeholder: 'Find a metric' });

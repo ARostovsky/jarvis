@@ -172,6 +172,18 @@ export const jobs = {
     const cache = ul._jr ?? (ul._jr = new Map());
     ul.querySelector(':scope > .ch')?.remove(); // the column header is prepended again below
     const clear = () => ul.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+    // A drag that leaves a row for the column head, a banner or the section's own head is refused there:
+    // dragenter and dragleave fire where dragover does not, and the bubble dragover runs after the row's own
+    // handler (the tabs.js pattern), so a refused spot never keeps the last row's mark lit as a dead stripe.
+    const zone = el.closest('.pn');
+    if (zone && !zone._dg) {
+      zone._dg = true;
+      const off = () => zone.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+      const refused = (ev) => { if (!(ev.target instanceof Element) || !ev.target.closest('li[draggable]')) off(); };
+      zone.addEventListener('dragenter', refused);
+      zone.addEventListener('dragleave', refused);
+      zone.addEventListener('dragover', (ev) => { if (!ev.defaultPrevented) off(); });
+    }
     const stale = (r) => st.bad.has(r.source) || st.changed.has(r.source) || st.marked.has(r.source) || st.all;
     const bind = (li, r, key) => { // the drag and remove handlers rebind every render: their closures hold this render's ctx and order
       li.ondragstart = (ev) => { if (ev.target !== li) return; setPdrag({ key, panelId: ctx.panelId }); ev.dataTransfer.setData('text/plain', key); ev.dataTransfer.effectAllowed = 'move'; };

@@ -217,6 +217,39 @@ test('the Panel metrics tab drag: one drop mark at a time, and the drop keeps th
   expect(await rt.evaluate((el) => el.scrollTop)).toBe(scroll); // the rebuilt pane keeps its scroll: no snap to the top
 });
 
+test('the Panel metrics tab drag: a spot that is no row shows no mark, and the drop there is inert', async ({ page }) => {
+  const a = fakeMetricCollector();
+  a.set(Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, label: `Metric ${String(i).padStart(2, '0')}`, value: i })));
+  await a.approve(page);
+  const name = uniq('mtdead');
+  const ws = await createWs(page, name);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [a.name] })).ok()).toBe(true);
+  await metricsUiOn(page, ws);
+  await open(page, name);
+  await openSetup(page, ws, 'metrics');
+  const right = dlg(page).locator('.mt-rpane');
+  await expect(right.locator('.mt-mrow')).toHaveCount(6);
+  const row = (l: string) => right.locator('.mt-mrow', { hasText: l });
+  const marks = () => dlg(page).evaluate((d) => d.querySelectorAll('.mo-before, .mo-after').length);
+  const names = () => right.locator('.mt-mname').allTextContents();
+  // the last row dragged over the first: the mark lights on it
+  await row('Metric 05').hover();
+  await page.mouse.down();
+  await overUntil(row('Metric 00'), /mo-before/);
+  expect(await marks()).toBe(1);
+  // the column-head row is not a drop target: the mark goes out there, and the release does nothing
+  await right.locator('.mt-cols').hover();
+  await expect.poll(marks).toBe(0);
+  await page.mouse.up();
+  await expect.poll(names).toEqual(['Metric 00', 'Metric 01', 'Metric 02', 'Metric 03', 'Metric 04', 'Metric 05']);
+  // a drop back on a row still reorders
+  await row('Metric 05').hover();
+  await page.mouse.down();
+  await overUntil(row('Metric 00'), /mo-before/);
+  await page.mouse.up();
+  await expect.poll(names).toEqual(['Metric 05', 'Metric 00', 'Metric 01', 'Metric 02', 'Metric 03', 'Metric 04']);
+});
+
 test('the Settings tab (Workspace before the rename, first before the reorder): the Notes folder row, and the CHANGE box sets, clears and cancels the path', async ({ page }) => {
   const notes = join(tmp('wssetnotes'), 'a-long-notes-folder-name-so-the-path-tail-matters');
   const name = uniq('wsnotes');

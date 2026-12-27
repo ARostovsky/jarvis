@@ -201,9 +201,12 @@ test('the optional description: the list, the panel and the form carry it, the p
   expect((await mkCron(page, ws, '0 9 * * *', 'prompt of the noted cron', { description: 'the morning note' })).ok()).toBe(true);
   expect((await mkCron(page, ws, '0 10 * * *', 'prompt of the bare cron')).ok()).toBe(true);
   await open(page, name);
-  // the panel row shows the description in the prompt's place, the prompt only when no description exists
+  // the panel row shows the description and the prompt in their own cells; no description leaves an empty cell
   const section = page.locator('#panels section.pn[data-panel="crons"]');
-  await expect(section.locator('li.cr', { hasText: 'the morning note' }).locator('.cr-prompt')).toHaveText('the morning note');
+  const notedRow = section.locator('li.cr', { hasText: 'the morning note' });
+  await expect(notedRow.locator('.cr-description')).toHaveText('the morning note');
+  await expect(notedRow.locator('.cr-prompt')).toHaveText('prompt of the noted cron');
+  await expect(section.locator('li.cr', { hasText: 'prompt of the bare cron' }).locator('.cr-description')).toHaveText('');
   await expect(section.locator('li.cr', { hasText: 'prompt of the bare cron' }).locator('.cr-prompt')).toHaveText('prompt of the bare cron');
   await openSetup(page, ws, 'crons');
   // the setup list sub-line shows the description too, with the full prompt still first in the tooltip

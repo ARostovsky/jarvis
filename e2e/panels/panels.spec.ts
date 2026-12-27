@@ -152,7 +152,7 @@ test('dragging the bottom edge sets the body height, it survives a reload, doubl
   expect(await bodyH()).toBe(auto);
 });
 
-test('dragging the name column edge sets its width for all rows, it survives a reload, double-click resets', async ({ page }) => {
+test('dragging the name column edge sets its width for all rows, it survives a reload, double-click fits the column to its content', async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 900 });
   const p = await jobsWorkspace(page);
   const ids = ['n1', 'n2', 'n3'];
@@ -178,8 +178,17 @@ test('dragging the name column edge sets its width for all rows, it survives a r
   await page.reload();
   await expect(jobsBlock(page).locator('li.jr')).toHaveCount(3);
   expect(await widths()).toEqual(set);
+  // double-click fits the column to its content: the labels ("Run n1" and friends) are narrow, so
+  // the wide default gives way to the widest cell plus the header, stored like a dragged width
   await jobsBlock(page).locator('.pn-cr').first().dblclick();
-  expect((await widths()).every((w) => w === auto)).toBe(true);
+  const fit = (await widths())[0];
+  expect(fit).toBeGreaterThan(30); // the header label and the cell padding keep it off zero
+  expect(fit).toBeLessThan(auto - 100);
+  expect((await widths()).every((w) => Math.abs(w - fit) <= 1)).toBe(true);
+  expect((await colsState(page, p.ws, 'jobs')).name).toBe(fit);
+  await page.reload();
+  await expect(jobsBlock(page).locator('li.jr')).toHaveCount(3);
+  expect((await widths()).every((w) => Math.abs(w - fit) <= 1)).toBe(true);
 });
 
 test('dragging the step column edge widens it, the width is kept when switching workspace and back', async ({ page }) => {
@@ -324,6 +333,39 @@ test('drag and drop reorders the rows per workspace; a failure keeps its place a
   await expect.poll(() => order(page)).toEqual([manual[1], ...sorted.filter((k) => k !== manual[1])]);
 });
 
+test('a jobs drag parked on a refused spot shows no stripe, and the drop there is inert', async ({ page }) => {
+  const p = await jobsWorkspace(page);
+  for (const id of ['q-a', 'q-b', 'q-c']) p.set(id, { state: 'running' });
+  await watchRunners(page, p.ws, p.name, ['q-a', 'q-b', 'q-c']);
+  const block = jobsBlock(page);
+  await expect(block.locator('li.jr')).toHaveCount(3);
+  const sorted = await order(page); // the default sort: the newest change first
+  expect(sorted).toHaveLength(3);
+  const [top, last] = [sorted[0], sorted[2]];
+  const marks = () => block.locator('li.jr.drop-before, li.jr.drop-after').count();
+  const first = jobRow(page, p.name, top), third = jobRow(page, p.name, last);
+  // the bottom row dragged over the first: one lit stripe on the hovered row, nowhere else
+  const [src, dst] = [(await third.boundingBox())!, (await first.boundingBox())!];
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + src.width / 2 - 5, src.y + src.height / 2, { steps: 3 });
+  await expect.poll(async () => { await page.mouse.move(dst.x + 40 + Math.floor(Math.random() * 10), dst.y + 3, { steps: 2 }); return first.getAttribute('class'); }).toMatch(/drop-before/); // dragover fires on moves only: nudge over the target until the mark shows
+  expect(await marks()).toBe(1);
+  // the section's own head is not a drop target: the stripe goes out there, and the release does nothing
+  const head = (await block.locator('.pn-tog').boundingBox())!;
+  await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2, { steps: 4 });
+  await expect.poll(marks).toBe(0);
+  await page.mouse.up();
+  expect(await order(page)).toEqual(sorted);
+  // a drop back on a row still reorders
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + src.width / 2 - 5, src.y + src.height / 2, { steps: 3 });
+  await expect.poll(async () => { await page.mouse.move(dst.x + 40 + Math.floor(Math.random() * 10), dst.y + 3, { steps: 2 }); return first.getAttribute('class'); }).toMatch(/drop-before/);
+  await page.mouse.up();
+  await expect.poll(() => order(page)).toEqual([last, ...sorted.slice(0, 2)]);
+});
+
 test('one-line rows at every width: 440 px and above 640 px', async ({ page }) => {
   const p = await jobsWorkspace(page);
   p.set('w1', { state: 'running', step: 'train', progress: { done: 3, total: 6 }, costUsd: 12.4, detail: 'epoch 3' });
@@ -443,6 +485,8 @@ test('a panel can be dragged far past the old 40% limit, neighbours shrink but s
     expect(body.y + body.height).toBeLessThanOrEqual(a.y + a.height + 1);
   };
   const g = (await jobsBlock(page).locator('.pn-grip').boundingBox())!;
+  // the 2px bar carries the old 6px grab surface on its ::after: the point above the thin bar still resolves to the grip
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)!.className, [g.x + g.width / 2, g.y - 2])).toBe('pn-grip');
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down(); await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2 + 700, { steps: 8 }); await page.mouse.up();
   const set = await bodyH();

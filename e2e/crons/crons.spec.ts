@@ -67,6 +67,8 @@ test('cron_create validates, the panel shows the cron, update and delete work, t
   const row = section.locator('li.cr', { hasText: 'self-check the workspace and report' });
   await expect(row).toBeVisible();
   await expect(row.locator('.cr-sched')).toHaveText('*/29 * * * *');
+  // A table row: the schedule, the description (an empty cell when absent) and the prompt cells come in that order.
+  expect(await row.locator('span').evaluateAll((els) => els.map((e) => e.className))).toEqual(['cr-sched', 'cr-description', 'cr-prompt', 'cr-meta']);
   // One readable line: the visible meta is the next fire only; the rest (the full prompt, the
   // agent, the once flag) rides the title, the house hover pattern of clipped row text.
   await expect(row.locator('.cr-meta')).toHaveText(/^next /);
@@ -74,6 +76,10 @@ test('cron_create validates, the panel shows the cron, update and delete work, t
   expect(title).toContain('self-check the workspace and report');
   expect(title).toContain('arbiter');
   expect(title).toContain('next');
+  // Each clipped cell carries its own full text: the cell title shows it on hover.
+  await expect(row.locator('.cr-sched')).toHaveAttribute('title', '*/29 * * * *');
+  await expect(row.locator('.cr-prompt')).toHaveAttribute('title', 'self-check the workspace and report');
+  await expect(row.locator('.cr-meta')).toHaveAttribute('title', /^next /);
   // Update repaints the row, delete drops the panel.
   expect(await callTool(page, ws, 'cron_update', { id, prompt: 'self-check v2' })).toContain('self-check v2');
   await expect(section.locator('li.cr', { hasText: 'self-check v2' })).toBeVisible();

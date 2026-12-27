@@ -676,7 +676,7 @@ test('the Context prompt section: Squads block look, counter states, save roundt
   await expect(d.locator('.se-phead .se-lm')).toHaveText('System prompt'); // the head-row label, not "Prompt"
   const ta = d.getByLabel('System prompt');
   await expect(ta).toHaveValue('Be terse.'); // prefilled from the squads store
-  await expect(ta).toHaveCSS('font-family', '"JetBrains Mono", monospace'); // mono like the Squads prompts
+  await expect(ta).toHaveCSS('font-family', 'Rajdhani, sans-serif'); // UI font: prompts are text, not code
   const count = d.locator('.se-count');
   await expect(count).toHaveText('9 / 4000');
   const reset = d.getByRole('button', { name: 'Reset to default' });

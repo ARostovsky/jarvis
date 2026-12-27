@@ -11,7 +11,7 @@ import { connOfAgent, modelLabelOf } from './squads.js';
 import { $, el, saveJson, short } from './util/dom.js';
 import { copyText } from './util/toast.js';
 import { savedPos } from './viewport.js';
-import { ctxPct, stoppable, syncStop } from './title.js';
+import { ctxPct, modelLabel, stoppable, syncStop } from './title.js';
 
 export function addAgent(agent, at = Date.now()) {
   if (agents.has(agent.id)) return Object.assign(agents.get(agent.id).agent, agent);
@@ -51,11 +51,13 @@ export function addAgent(agent, at = Date.now()) {
     ['Hide', () => hideAgent(agent.id, true)],
     ...(agent.parentId && agent.parentId !== ARBITER ? [['Collapse with siblings', () => toggleCollapse(agent.parentId)]] : []), // a visible sub-agent means its lead is unfolded
   ];
+  // The same row style the arbiter's moon menu holds (sidebar.js): the id and the current model/effort as
+  // the grey right-aligned values, the picker chevron at the right edge; the plain click already opens
+  // the log, so no Open log item.
   g.oncontextmenu = (ev) => menu(ev, [
-    ['Open log', () => select(agent.id)],
-    ['Copy hash id', () => copyText(agent.id), false, agent.id, agent.id],
-    ['Model…', () => pickModel(agent.id)],
-    ['Effort…', () => pickEffort(agent.id)],
+    ['Copy hash id', () => copyText(agent.id), false, agent.id, '', false, agent.id],
+    ['Model', () => pickModel(agent.id), false, '', '', false, modelLabel(agent), true],
+    ['Effort', () => pickEffort(agent.id), false, '', '', false, agent.effort ?? 'medium', true],
     '-', ...vis(), '-',
     ...(stoppable(agent.id) ? [['Stop', () => post('/api/stop', { id: agent.id })]] : []),
     ['Delete agent…', () => deleteAgentUi(agent.id), true, '', '', true], // asks twice: the menu item arms in place

@@ -876,9 +876,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
             (ctx = used, a.ctxTokens = used);
             // Live-only refresh of the header's context figure while the turn runs (persist: null: nothing in
             // events.jsonl, history or the snapshot); the turn-end measurement below stays the persisted source
-            // of truth, so a reload or restart never sees a mid-turn number. Skipped before the first
-            // measurement (no window known yet) and for a zero usage report, which would flash 0k.
-            if (used > 0 && a.context) emit('context', { agentId: a.id, tokens: used, max: a.context.max, window: a.context.window, cap: a.context.cap, soft: a.context.soft }, null);
+            // of truth, so a reload or restart never sees a mid-turn number. Before the first measurement the
+            // model entry's window stands in for the still unknown session max (contextFigure, the same lookup
+            // the measurement uses), so the header shows a figure from the first assistant message on; without
+            // an entry window nothing shows until the result, and a zero usage report never flashes 0k.
+            const fig = a.context ?? contextFigure(resetEntry(a));
+            if (used > 0 && fig.window > 0) emit('context', { agentId: a.id, tokens: used, max: a.context?.max ?? fig.window, window: fig.window, cap: fig.cap, soft: fig.soft }, null);
           }
           if (a.parentId && m.parent_tool_use_id === null && !ctxAlerted && used > alertAt && !pipelines.managed(a.id)) {
             ctxAlerted = true;

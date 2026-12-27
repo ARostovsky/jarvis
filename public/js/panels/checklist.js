@@ -21,7 +21,8 @@ export const checklist = {
       const m = h('span', 'mk', mk); m.setAttribute('role', 'img'); m.setAttribute('aria-label', word);
       li.setAttribute('aria-label', `${i.text}${i.you ? ' (for you)' : ''}`);
       if (i.check) li.title = i.check;
-      li.append(...[m, i.you && h('span', 'you', 'you'), h('span', 'txt', i.text), i.reason && h('span', 'why', i.reason)].filter(Boolean));
+      const t = h('span', 'txt', i.text); t.title = i.text; // the CSS cuts the line with an ellipsis, the title carries the full text on hover
+      li.append(...[m, i.you && h('span', 'you', 'you'), t, i.reason && h('span', 'why', i.reason)].filter(Boolean));
       ul.append(li);
     }
     el.append(ul);
