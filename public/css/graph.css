@@ -234,6 +234,16 @@ body.panel-open svg {
 .waiting .ring {
   animation: var(--blink);
 }
+/* parked: a turn ended while the session's own background commands are still alive. Full cyan, the
+   work family, but the dashed ring says "on hold, like a paused timer" (Q22-E); static, no breathe,
+   no blink: the agent works passively in the background and the user owes nothing. The halo and the
+   sub caption stay solid cyan through --c; only the ring takes the dash. */
+.parked {
+  --c: var(--cyan);
+}
+.parked .ring {
+  stroke-dasharray: 4 4;
+}
 .error {
   --c: var(--red);
 }

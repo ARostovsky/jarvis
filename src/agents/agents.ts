@@ -314,7 +314,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (!a) throw new Error(`no agent ${id}`);
     return a;
   }
-  const working = (a: Agent) => a.status === 'running' || a.status === 'waiting';
+  const working = (a: Agent) => a.status === 'running' || a.status === 'waiting' || a.status === 'parked';
   // In memory only: after a restart the deferred report is lost (statuses reset to idle).
   // A verified agent whose repo has a gate stays `running` until the gate ends, so parents wait for it and a restart notes it like any lost turn. The marker lets stop, delete, a new turn and the session end drop the stale report.
   const gating = new Map<string, { kill: () => void }>();
@@ -413,7 +413,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // the queue itself is never pruned here, so the event log keeps the truth and a file recreated at
     // the same path reappears.
     const reportFiles = [...reportQueue.values()].filter((r) => existsSync(r.path));
-    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, pipelines: pipelines.count(), panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
+    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, parked: all.filter((a) => a.status === 'parked').length, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, pipelines: pipelines.count(), panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
   };
 
   // Takes one served file out of the reading queue, so its report stops counting on the tab badge; a no-op
@@ -793,6 +793,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
           (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'compact_boundary' || (m.subtype === 'status' && m.status !== null) || (m.subtype === 'session_state_changed' && m.state === 'running')));
         if (startsTurn || m.type === 'result') clearTimeout(s.settle);
         if (startsTurn) s.seenSeq = s.pushSeq; // pushes up to here reached the SDK before this turn's result
+        // A turn nobody sent (a wake: a background task completed, an auto-compact) starts the same way: the agent
+        // is working again, parked, waiting or idle was the state before it. A stopped agent's dying turn must not revive it.
+        if (startsTurn && a.status !== 'stopped') setStatus(a, 'running');
         if (m.type === 'stream_event') {
           const ev = m.event;
           const from = Math.max(s.pushedAt ?? 0, userAt); // duration_api_ms is cumulative and counts sub-agents, so time the wait for a first token instead
@@ -962,7 +965,9 @@ export function createWorkspace(meta: WorkspaceMeta) {
           }, () => {}); // only an indicator: a failed measurement is not worth an error
           if (interrupted && a.status === 'stopped') kill(a.id, s); // the interrupted turn is accounted: end the session
           // The git work below is async and the agent stays running meanwhile, so its parent keeps waiting and reports stay bundled. A stop or delete that comes meanwhile owns the status; a new message starts a turn that owns it.
-          if (current() && !sends && !waitsForChildren && !interrupted) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // no report is pending (Jarvis, a compacted agent): idle at once, as before
+          // A turn that ends with the session's own background commands still alive parks the agent: parked, not idle, so it stays in the working list until the completion wake starts its next turn.
+          const rest = (done: boolean) => (done ? (s.bgTasks.size ? 'parked' : 'idle') : 'error');
+          if (current() && !sends && !waitsForChildren && !interrupted) setStatus(a, rest(m.subtype === 'success')); // no report is pending (Jarvis, a compacted agent): idle at once, as before
           const status0 = a.status, push0 = s.pushSeq;
           if (current()) turnEnding.set(a.id, s); // a killed session's buffered result must not mark the newer session
           try {
@@ -978,7 +983,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
              pushed = s.pushSeq !== push0;
           if (gone || pushed) gate = undefined;
           else if (skipped) emit('text', { agentId: a.id, text: 'gate skipped: no changes', notice: true }); // a server marker, not the agent's words: a finish line's unfold must land on the report, and reportText skips notices
-          if (sends && !gate && !gone && !pushed) setStatus(a, m.subtype === 'success' ? 'idle' : 'error'); // after the git work, so the parent keeps waiting for this child until its report goes out. An interrupted turn is neither done nor failed: its status is stopped, or running when a message is queued
+          if (sends && !gate && !gone && !pushed) setStatus(a, rest(m.subtype === 'success')); // after the git work, so the parent keeps waiting for this child until its report goes out. An interrupted turn is neither done nor failed: its status is stopped, or running when a message is queued
           // The delivery layer: the finish message header carries the verdict and the report size; only a
           // non-green report adds a preview, and the full text stays available via read_agent.
           const lim = squadLimits(); // maxTurns with its plan 3.4 default; the SDK budget is the squad limit +50% backstop (sdkLimits)
@@ -1034,7 +1039,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
             run.then(async (r) => {
               if (gating.get(a.id) !== g) return; // stopped, deleted, a newer turn or the session ended
               gating.delete(a.id);
-              setStatus(a, 'idle');
+              setStatus(a, rest(true)); // the gate was the turn's tail: live background commands still park the agent
               await finish(gateNote(gate, r)); // the parsed verdict rides in the header; only the gate note follows
             }).catch((e) => logLine(`gate report of ${meta.id}/${a.id} failed: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)); // a throw here must not become an unhandled rejection
           } else if (!gone && !pushed) await finish((verdict === 'none' ? limit : (skipped ? '\n[server gate skipped: no changes in worktree]' : '')) + wrapNote);
@@ -1121,10 +1126,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const results = pending.get(p.id);
     pending.delete(p.id);
     if (results?.length) return deliver(p, results.join('\n\n'));
-    setStatus(p, 'idle');
+    const ps = sessions.get(p.id);
+    setStatus(p, ps?.bgTasks.size ? 'parked' : 'idle'); // its own live background commands park it, like any turn end
     // Pending background work of its own: no finish message now, the completion wake ends a later turn and that
     // turn's end reports (a stop or a session end releases this parent's parent, so nothing waits forever).
-    if (p.parentId && !sessions.get(p.id)?.bgTasks.size) { const fin = finishParts(p.id, 'idle', 'none', p.lastText); report(p, fin.delivered, true, undefined, fin.display); }
+    if (p.parentId && !ps?.bgTasks.size) { const fin = finishParts(p.id, 'idle', 'none', p.lastText); report(p, fin.delivered, true, undefined, fin.display); }
   }
 
   // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before. No background-work suppression here, unlike the paths above: a stop kills the session's background commands (the parked-session rule) and a session that throws takes its CLI process with them, so nothing stays pending.
@@ -1675,17 +1681,20 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const gated = gating.has(id) || (!!s && turnEnding.get(id) === s); // its turn is over: nothing to interrupt
     cancelGate(id);
     const wasWorking = working(a) && !held.has(id); // a held parent has no turn to interrupt
+    let asked = false;
+    // Its permission prompts die with the session.
+    for (const [reqId, p] of pendingAsks) if ((p.event as { agentId: string }).agentId === id) { asked = true; pendingAsks.delete(reqId); emit('answered', { reqId }); }
+    // A parked agent has no turn to interrupt: its turn is over and its background commands die with the
+    // session, so it stops like a gated one instead of waiting out the interrupt window.
+    const parked = a.status === 'parked';
     held.delete(id);
     pending.delete(id);
     setStatus(a, 'stopped');
     if (wasWorking) reportEnded(a); // its turn ends without a report of its own
     releaseParent(a);
-    let asked = false;
-    // Its permission prompts die with the session.
-    for (const [reqId, p] of pendingAsks) if ((p.event as { agentId: string }).agentId === id) { asked = true; pendingAsks.delete(reqId); emit('answered', { reqId }); }
     if (!s) (await tidyA(a), dropTmp(a)); // a live session still writes to the worktree: pump's end cleans up then
     if (s?.interrupting && s.timer) return; // already interrupted, its result is on the way: aborting now would lose that turn's cost
-    if (s && wasWorking && !gated && !asked) {
+    if (s && wasWorking && !gated && !asked && !parked) {
       // Interrupt instead of abort: the turn ends with a result carrying its cost, then pump ends the session. Abort anyway if none comes.
       s.interrupting = true;
       s.q.interrupt().catch(() => {});
@@ -2053,8 +2062,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
           return ok([removed.length ? `removed ${removed.map((n) => `#${n}`).join(', ')}` : 'nothing removed',
             unknown.length ? `unknown (not on the board): ${unknown.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean).join('\n'));
         }),
-        tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run or wait for the user.', {}, async () =>
-          ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting }; }))),
+        tool('list_workspaces', 'List the other workspaces: id, name, project path and how many agents run, wait for the user or are parked on background work.', {}, async () =>
+          ok([...workspaces.values()].filter((w) => w.meta.id !== meta.id).map((w) => { const s = w.summary(); return { id: s.id, name: s.name, project: s.project, running: s.running, waiting: s.waiting, parked: s.parked }; }))),
         tool('tell_workspace', 'Send a message to the arbiter of other workspaces. An idle one is woken now; one that is working reads the message at the end of its current turn (the result says which). Wakes are capped per workspace pair, beyond the cap it is queued for the target\'s next turn. Only for things another workspace needs. Text over 12000 chars is rejected.', {
           to: z.array(z.string()).describe('workspace ids or names, or ["same-project"] (other workspaces on your project), or ["all"]'),
           text: z.string(),
@@ -2093,7 +2102,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           emit('memory_promote_proposed', ev);
           return ok({ staged: true, name: staged.name, hash: staged.hash, id: staged.id, message: 'staged, awaiting approval; an approval card waits for the user, you are told when they decide' });
         }),
-        tool('memory_task_remove', 'Remove one task memory folder of this workspace by its slug; lists every file it deleted. The arbiter decides the order (promote what should survive first). Stop the task\'s agents first: removal stays allowed while they are live, the result warns by agent id about every live (running or waiting) holder of the slug, and a live agent may recreate the folder on its next auto-memory write.', {
+        tool('memory_task_remove', 'Remove one task memory folder of this workspace by its slug; lists every file it deleted. The arbiter decides the order (promote what should survive first). Stop the task\'s agents first: removal stays allowed while they are live, the result warns by agent id about every live (running, waiting or parked) holder of the slug, and a live agent may recreate the folder on its next auto-memory write.', {
           task: z.string().describe('the task slug'),
         }, async ({ task }) => {
           const { removed } = taskRemove(DATA, meta.id, task);

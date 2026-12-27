@@ -81,6 +81,8 @@ export async function refreshTabs() {
     if (pct >= 80) b.append(Object.assign(document.createElement('span'), { className: `tcost ${pct >= 100 ? 'full' : 'warn'}`, textContent: `${pct}%` }));
     if (w.waiting) b.append(Object.assign(document.createElement('span'), { className: 'dot wait', title: `${w.waiting} waiting for you`, ariaLabel: 'agent waiting' }));
     else if (w.running) b.append(Object.assign(document.createElement('span'), { className: 'dot run', title: `${w.running} running`, ariaLabel: 'agent running' }));
+    // parked agents work passively in the background: the hollow cyan bead (Q22-E), a third dot shape, no alarm
+    if (w.parked) b.append(Object.assign(document.createElement('span'), { className: 'dot park', title: `${w.parked} parked on background work`, ariaLabel: 'agents parked on background work' }));
     // report files sent to the user (send_report) and not opened yet: the amber dot of the ask pill, steady (the wait dot blinks)
     if (w.reports) b.append(Object.assign(document.createElement('span'), { className: 'dot report', title: `${w.reports} sent report file${w.reports === 1 ? '' : 's'} to read`, ariaLabel: 'unread reports' }));
     if (w.intercom) b.append(Object.assign(document.createElement('span'), { className: 'mail', textContent: w.intercom, title: `${w.intercom} unread message(s) from other workspaces` }));

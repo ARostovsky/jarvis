@@ -22,7 +22,8 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 |-------|---------|
 | Cyan, bright | Working right now |
 | Dim | Idle, waiting for the next message |
-| Amber | Waiting for your approval |
+| Amber | Waiting for you: an approval or a question |
+| Cyan, dashed ring | Parked: its background command is still running, you owe nothing; it wakes on its own when the command ends. Its workspace tab shows a hollow cyan bead |
 | Red | Something went wrong |
 | Gray | Stopped |
 

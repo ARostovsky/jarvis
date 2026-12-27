@@ -90,7 +90,7 @@ export function setStatus(id, status, at = Date.now()) {
     }
     layout(); // may fold or unfold its lead, or show it among Jarvis's busy agents
   }
-  a.g.classList.remove('running', 'idle', 'waiting', 'error', 'stopped');
+  a.g.classList.remove('running', 'idle', 'waiting', 'parked', 'error', 'stopped');
   a.g.classList.add(status);
   if (a.sub) {
     // The model shows its display label; the raw id line rides a <title> tooltip on the node (never inside

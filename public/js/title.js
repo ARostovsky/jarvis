@@ -3,8 +3,8 @@ import { toast } from './util/toast.js';
 import { agents, ARBITER, kidsOf, selected, settingsModel, wsArbModel, wsCost, WS } from './state.js';
 import { connOfAgent, rawLabel, renderVia } from './squads.js';
 // The open chat's header: title, cost, context and the STOP/COMPACT/RESET buttons.
-// STOP only means something while an agent is working or waiting for you, but it ends the turn: it asks twice too.
-export const stoppable = (id) => ['running', 'waiting'].includes(agents.get(id)?.agent.status);
+// STOP only means something while an agent is working (also parked on background work) or waiting for you, but it ends the turn: it asks twice too.
+export const stoppable = (id) => ['running', 'waiting', 'parked'].includes(agents.get(id)?.agent.status);
 // Fixed button slots, so nothing right of a slot ever shifts: [VIEW][COMPACT or STOP][RESET or DELETE][X].
 // A slot whose button does not apply keeps its width through a ghost (visibility, not display), so the X and
 // the slot after it hold their x position in every state; the wider member of the pair is the ghost.

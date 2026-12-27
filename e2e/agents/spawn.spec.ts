@@ -193,9 +193,10 @@ test('a released lead with live background work reports nothing; its wake turn d
   await expect.poll(() => events(id).filter((e) => e.type === 'result' && e.agentId === boss.id).length).toBe(1); // held: deferred, as before
   expect(toArbiter()).toHaveLength(0);
   // The only sub-agent is stopped: the lead is released, but its own background task is live, so the release
-  // sends no finish message (the idle status and the would-be report are emitted together).
+  // sends no finish message and parks the lead as parked (the parked status and the would-be report are
+  // emitted together).
   await say(page, id, `tool mcp__jarvis__stop_agent ${JSON.stringify({ id: kid.id })}`);
-  await expect.poll(() => events(id).filter((e) => e.type === 'status' && e.agentId === boss.id).at(-1)?.status).toBe('idle');
+  await expect.poll(() => events(id).filter((e) => e.type === 'status' && e.agentId === boss.id).at(-1)?.status).toBe('parked');
   expect(toArbiter()).toHaveLength(0);
   // The task completes, the wake turn ends with nothing pending: the one finish message is the real one.
   await expect.poll(() => toArbiter().length, { timeout: 15_000 }).toBe(1);

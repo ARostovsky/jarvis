@@ -66,6 +66,12 @@
   background: var(--amber);
   animation: var(--blink);
 }
+/* the hollow cyan bead of agents parked on background work (Q22-E): a 2px cyan ring with an empty
+   center, steady like the parked ring, so passive work never reads as the blinking ask */
+#tabs .dot.park {
+  background: none;
+  border: 2px solid var(--cyan);
+}
 /* the reports dot shares the ask pill's amber; steady, not blinking: nothing waits on the user */
 #tabs .dot.report {
   background: var(--amber);
