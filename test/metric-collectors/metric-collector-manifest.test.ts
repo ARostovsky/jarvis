@@ -40,6 +40,19 @@ test('metric manifest: defaults, clamps and one-line errors', () => {
   bad({ label: 'two\nlines' }, /manifest\.json: label \(display label\)/);
 });
 
+// needs is a list of strings end to end (schema, check, dialog rows); a legacy plain string is
+// normalized to a list of one in memory (never rewritten on disk) and only warned about.
+test('needs: a list passes, a legacy plain string is tolerated with a warning, wrong types are reported', () => {
+  assert.deepEqual(validateMetricManifest(base({ needs: ['vpn', 'a login'] })).manifest.needs, ['vpn', 'a login']);
+  assert.deepEqual(validateMetricManifest(base()).manifest.needs, []); // absent means no needs
+  const legacy = validateMetricManifest(base({ needs: 'vpn' }));
+  assert.deepEqual(legacy.manifest.needs, ['vpn']); // normalized to a list of one, not rejected
+  assert.deepEqual(legacy.warnings, ['manifest: needs is a plain string, not a list; treated as a list of one']);
+  assert.deepEqual(validateMetricManifest(base({ needs: '' })).manifest.needs, []); // an empty legacy string means no needs
+  bad({ needs: 42 }, /manifest\.json: needs \(prerequisites\) is 42\. Allowed: up to 10 lines of text, each up to 200 characters\.$/);
+  bad({ needs: ['ok', 1] }, /manifest\.json: needs item 2 \(prerequisites\) is 1\. Allowed: up to 10 lines of text, each up to 200 characters\.$/);
+});
+
 function setup(m: object = {}) {
   const r = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-metric-')));
   const d = join(r, 'src', 'm1');

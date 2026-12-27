@@ -2,8 +2,9 @@
 // (SHOTS_BASE_URL, e.g. http://localhost:7777), for a human to look at before the dialog's UX
 // refactor. The sibling metrics-dialog-shots.spec.ts manufactures every state on a throwaway server;
 // this one captures only the states the real data already holds, and is strictly read-only: it opens
-// the dialog, selects collector rows, switches view tabs and opens the collectors tab of Workspace
-// setup. No switch is toggled, no field is edited, nothing is saved, approved, rejected or deleted.
+// the dialog, selects collector rows, switches view tabs, opens the collectors tab of Workspace
+// setup and opens the prompt builder (whose draft lives only in the open dialog). No switch is
+// toggled, no field is edited, nothing is saved, approved, rejected or deleted.
 // Not part of `npm run e2e`.
 // Usage: SHOTS_BASE_URL=http://localhost:7777 SHOTS_DIR=<folder> npm run shots:metrics-dialog
 // Every capture is preceded by DOM assertions of the state it names; the afterAll check fails the run
@@ -23,7 +24,7 @@ test.describe.configure({ mode: 'serial' });
 
 // The live data, read-only: what the states are is decided by it, not by this file.
 const getJson = async (page: Page, path: string): Promise<any> => (await (await page.request.get(path)).json());
-type Coll = { name: string; label?: string; description?: string; status: string; pollS?: number; runs?: string; globalEnabled?: boolean; envSet?: Record<string, string | null>; fail?: { at?: number; error?: string } | null };
+type Coll = { name: string; label?: string; description?: string; status: string; pollS?: number; runs?: string; globalEnabled?: boolean; needs?: string[]; envSet?: Record<string, string | null>; fail?: { at?: number; error?: string } | null };
 const list = (page: Page) => getJson(page, '/api/metric-collectors') as Promise<{ metricCollectors: Coll[]; proposals: { name: string }[] }>;
 const runsIn = (w: any, name: string) => !w?.metricCollectors?.length || w.metricCollectors.includes(name);
 
@@ -99,9 +100,29 @@ test('the global scope of the dialog', async ({ page }) => {
     return;
   }
   await shoot(page, 'dialog-global');
+  // Q29 A: every group sorts alphabetically by the display name (the label, the folder name as the
+  // fallback), so within each cap's block the rows read in display order.
+  const sortedByDisp = await dlg(page).locator('.md-list').evaluate((l) => {
+    let ok = true, prev = '';
+    for (const e of Array.from(l.children)) {
+      if (e.classList.contains('md-cap')) { prev = ''; continue; }
+      const d = (e as HTMLElement).dataset.disp ?? '';
+      if (prev && d.localeCompare(prev) < 0) ok = false;
+      prev = d;
+    }
+    return ok;
+  });
+  expect(sortedByDisp, 'each sidebar group sorts by the display name').toBe(true);
+  // The user report: with no prior selection the open used to pick the alphabetically-first folder, a
+  // disabled collector (the server list order, before any grouping). The fallback now follows the sidebar
+  // group order, so the selected row is the first row of the list: running rows win over not-approved
+  // and disabled ones.
+  const first = dlg(page).locator('.md-list .md-row').first();
+  await expect(first).toHaveClass(/sel/);
+  await shoot(page, 'dialog-autoselect', dlg(page).locator('.md-side'));
   // the row the dialog selects on open is the one live-dialog-global already shows: every detail shot
   // below picks a different row when the real data has one, else it is skipped (no duplicate png)
-  const auto = (j.metricCollectors.find((c) => c.globalEnabled !== false) ?? j.metricCollectors[0] ?? { name: j.proposals[0]?.name }).name;
+  const auto = (await first.getAttribute('data-name'))!;
   // one shot per approval state that exists (the chip map of public/js/dlgkit.js)
   const LABEL: Record<string, string> = { approved: 'Approved', 'not-approved': 'Not approved', changed: 'Changed', invalid: 'Invalid' };
   for (const status of ['not-approved', 'changed', 'invalid', 'approved']) {
@@ -120,6 +141,15 @@ test('the global scope of the dialog', async ({ page }) => {
     }
     await expect(d.locator('.coll-desc')).toBeVisible(); // the read-mostly description of the About section
     await expect(d.locator('.se-row', { hasText: 'Approved' }).locator('.se-v')).toBeVisible(); // the exact-stamp approval row (the Commit row holds the hash)
+    // Q31 B: one plain About row per need, the label only on the first (needs is a list in the manifest)
+    if (p.needs?.length) {
+      const about = d.locator('.se-sec', { hasText: 'About' });
+      for (const [i, n] of p.needs.entries()) {
+        const r = about.locator('.se-row', { hasText: n });
+        await expect(r).toHaveCount(1);
+        await expect(r.locator('.se-l')).toHaveText(i === 0 ? 'Needs' : '');
+      }
+    }
     await shoot(page, `dialog-${status}`);
     if (status !== 'approved') continue;
     // the code viewer on the real script file (a tab switch is a view change only, nothing is edited).
@@ -199,6 +229,12 @@ test('the workspace scope of the dialog', async ({ page }) => {
   await row(page, on.name).click();
   await expect(detail(page).locator('[role=switch]')).toHaveAttribute('aria-checked', 'true');
   await expect(detail(page).locator('.sw-hint')).toContainText(`Runs in ${w.name}`);
+  // Q32 B: the Sync now glyph button rides at the end of the live strip of a collector that runs here
+  const sync = detail(page).locator('.coll-head .coll-sync');
+  await expect(sync).toBeVisible({ timeout: 15_000 });
+  const sb = (await sync.boundingBox())!;
+  expect([Math.round(sb.width), Math.round(sb.height)]).toEqual([24, 24]);
+  await expect(sync).toHaveAttribute('aria-label', 'Sync now');
   await shoot(page, 'dialog-ws-scope');
   // approved but off in this workspace (an allow-list that misses it)
   const offHere = approved.find((c) => !held(c) && c.globalEnabled !== false && !runsIn(ws, c.name));
@@ -231,6 +267,43 @@ test('the workspace scope of the dialog', async ({ page }) => {
     await expect(box.locator('.fail-err')).toContainText((bad.fail!.error ?? '').split('\n')[0]);
     await shoot(page, 'dialog-failed');
   }
+});
+
+// ---- the New collector prompt builder (the user-reported layout bugs): read-only in the data sense,
+// the builder draft lives only inside the open dialog and is dropped when it closes; nothing is typed,
+// copied or sent. Pins what the report named, then shoots the pane.
+test('the New collector prompt builder', async ({ page }) => {
+  test.setTimeout(180_000);
+  mkdirSync(dir!, { recursive: true });
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const wss = withMetrics((await getJson(page, '/api/workspaces')).workspaces);
+  await openLive(page, (wss[0] ?? (await getJson(page, '/api/workspaces')).workspaces[0]).id);
+  await page.evaluate(() => (window as any).openMetricCollectors());
+  await dlg(page).locator('.coll-foot').getByRole('button', { name: 'New collector' }).click();
+  const d = detail(page);
+  // every type label sizes to its chip, so no chip paints over a neighbor
+  const chips = d.locator('.bld-chips .bld-type');
+  await expect(chips).toHaveCount(5);
+  const rects = await chips.evaluateAll((els) => els.map((e) => {
+    const r = e.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, fits: e.scrollWidth <= e.clientWidth };
+  }));
+  for (const r of rects) expect(r.fits).toBe(true);
+  for (let i = 1; i < rects.length; i++) {
+    if (Math.abs(rects[i].top - rects[i - 1].top) < 1) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right);
+    else expect(rects[i].top).toBeGreaterThan(rects[i - 1].top); // wrapped to the next row, below the last
+  }
+  // 10px of air between the preview's bottom edge and the actions; Copy left, the primary Send
+  // rightmost, the row right-aligned
+  const acts = d.locator('.bld-acts');
+  await expect(acts.locator('button').first()).toHaveText('Copy');
+  const prevBox = (await d.locator('.bld-prev').boundingBox())!, actsBox = (await acts.boundingBox())!;
+  expect(actsBox.y - (prevBox.y + prevBox.height)).toBeGreaterThanOrEqual(10);
+  expect(actsBox.y - (prevBox.y + prevBox.height)).toBeLessThanOrEqual(12);
+  const sendBox = await acts.getByRole('button', { name: 'Send to chat' }).boundingBox();
+  expect(sendBox!.x + sendBox!.width).toBeCloseTo(actsBox.x + actsBox.width, 0);
+  await shoot(page, 'dialog-new-collector-builder');
+  await dlg(page).locator('.dlg-x').click(); // drops the draft: the dialog state is left as it was
 });
 
 // ---- the Show mode tab of the collector with the most reported metrics (view tab only: no eye is

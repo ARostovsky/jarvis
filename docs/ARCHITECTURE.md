@@ -730,6 +730,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - Own registry: the shared `createRegistry`/`loadSource` of `src/runners/runner-sources.ts` with collector paths `metric-collector-sources.json`, `metric-collector-staging/`, `metric-collector-old/`, folder `paths.sourcesDir` of `metric-collectors.json`.
 - The approval pins only the program file the manifest's command points at, so a `manifest.json` edit never unapproves a collector, a program edit does.
 - Own manifest: schema 1, `templates/metric-collector/schema.json`, validated by `validateAgainst('collector-manifest', ...)`.
+- The manifest's `needs` is a list of strings (up to 10, rendered one plain About row per need in the dialog); a legacy single-string value is normalized to a list of one in memory with a warning, never rejected and never rewritten on disk.
 - Own config: `$DATA/metric-collectors.json`, schema 1, `src/metric-collectors/metric-collector-config.schema.json`, read by `initCollectorConfig()` at the top of `server.ts` before it listens.
 - A must-have fault prints a plain message and exits 1, any other fault warns and uses the default.
 - `enabled: false` turns the whole feature off, there is no env flag.
@@ -758,6 +759,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - `GET .../hist?ws=&name=&id=` answers one metric's downsampled `[atMs, value]` pairs (400 a bad name or id, 404 an unknown workspace or collector, `[]` when none).
 - A truncated entry of `GET .../files?name=&hash=` also carries `totalLines`.
 - The list answer also carries `limits` (`minPollS`, `maxPollS`, `minTimeoutS`, `maxTimeoutS`), the bounds the dialog's field checks quote in their messages.
+- `POST /api/metric-collectors/poll {name}`: forces one out-of-schedule poll of one collector (the dialog head's Sync now): due at once under the same busy-guard, backoff and maxConcurrent cap, the answer waits for the poll so the client refetches into fresh values; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs.
 - The dependents guard rides on the same list: each row also carries `dependents {count, names}` (the pipelines whose `pool_autoscale.metrics` name the collector, that workspace's own with `ws`, every workspace's in the global scope; absent when none does).
 - The card head shows them as a cyan counter chip next to the name plus a muted line with the names under the head.
 - The proposal and re-approve panes and the ask card show them as an amber warnbar above the buttons.

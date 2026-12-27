@@ -2,7 +2,7 @@ import { busyClick, post, postJson } from './api.js';
 import { chip, guardDlg, mdRow, openDlg, rowOf, secsField, sec, switchRow, tabsRow, valOf, warnBar } from './dlgkit.js';
 import { codeView } from './codeview.js';
 import { fmtNum, spark } from './panels/metrics-model.js';
-import { wsMetricCollectors, wsNames } from './state.js';
+import { WS, wsMetricCollectors, wsNames } from './state.js';
 import { ui } from './ui.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
@@ -226,6 +226,7 @@ function collListRow(p, w) {
     onUndo: () => { collEdits.delete(p.name); buildCollectors(); refreshFoot(); },
     selected: collSel === p.name, onSelect: () => { collSel = p.name; buildCollectors(); },
   });
+  row.dataset.disp = p.label ?? p.name; // Q29: the groups sort by the display name, not the folder name
   if (dis || failText) row.dataset.down = '1';
   if (p.status !== 'approved') row.dataset.na = '1'; // C13: the global scope groups them apart from Running
   if (failing) row.dataset.fail = '1';
@@ -243,6 +244,7 @@ function collPropRow(e) {
     failText: 'Approve it first, then it can be enabled',
     selected: collSel === propKey(e), onSelect: () => { collSel = propKey(e); buildCollectors(); },
   });
+  row.dataset.disp = e.manifest?.label ?? e.name; // Q29: the groups sort by the display name, not the folder name
   if (collFor) row.dataset.down = '1'; // a proposal is never approved, so it does not run here (C9)
   else row.dataset.na = '1'; // C13: in the global scope it groups apart from Running, like every not approved row
   return row;
@@ -283,6 +285,37 @@ const shownMetric = (m) => m.showMode === 'always' || (m.showMode !== 'off' && m
 const numericShown = (m) => typeof m.value === 'number' && shownMetric(m);
 const headline = (p) => { const rows = metricsCache.get(p.name)?.rows ?? []; return rows.find((m) => m.headline && numericShown(m)) ?? rows.find(numericShown) ?? null; };
 const stripNever = () => h('div', 'coll-live', h('span', 'coll-verdict chip n', 'never polled'));
+// ---- the Sync now of the head (Q32 B): one forced poll out of schedule ----
+const collPolling = new Set(); // collector names whose forced poll is in flight; the strip shows its polling slot
+// The quiet 24px glyph button at the end of the strip: a framed ↻, static when idle, spinning while the
+// forced poll runs (busyClick swaps in the same glyph); the word lives in the label and title only.
+function syncBtn(p) {
+  const b = h('button', 'coll-sync', '↻');
+  b.type = 'button';
+  b.setAttribute('aria-label', 'Sync now');
+  b.title = 'Sync now: poll this collector at once, out of schedule';
+  b.onclick = () => busyClick(b, () => syncNow(p.name));
+  if (collPolling.has(p.name)) { // a rebuild mid-poll renders the pending state itself
+    b.disabled = true;
+    b.classList.add('busy');
+    b.replaceChildren(h('span', 'spinning', '↻'));
+  }
+  return b;
+}
+// One click: the strip shows the polling slot at once, the POST waits for the poll (a collector that is
+// already busy is awaited, never polled twice), then the list, the metrics and the history read fresh.
+async function syncNow(name) {
+  if (collPolling.has(name)) return;
+  collPolling.add(name);
+  buildCollectors();
+  try { await post('/api/metric-collectors/poll', { name }); } finally { collPolling.delete(name); }
+  metricsCache.delete(name); // the values may have changed: read them fresh, with the new last poll
+  for (const k of [...histCache.keys()]) if (k.split(':')[1] === name) histCache.delete(k);
+  collLiveAt = 0; // the global-scope strip refetches its live list too
+  await loadMetricCollectors();
+  fetchMetrics(name).then(() => renderMetricCollectors());
+  buildCollectors();
+}
 function collStrip(p) {
   const box = h('div', 'coll-live');
   const wsId = stripWs(p);
@@ -293,7 +326,8 @@ function collStrip(p) {
   const v = h('span', `coll-verdict chip ${cls}`, label);
   if (live.err) v.title = live.err;
   box.append(v);
-  if (typeof live.at === 'number') {
+  if (collPolling.has(p.name)) box.append(h('span', 'coll-lastpoll', 'polling...')); // the mid-poll slot (Q32)
+  else if (typeof live.at === 'number') {
     const lp = h('span', 'coll-lastpoll', fmtAgo(live.at));
     lp.dataset.at = String(live.at);
     lp.title = fmtFull(live.at);
@@ -308,6 +342,7 @@ function collStrip(p) {
     if (!c || Date.now() - c.at > 14_000) fetchHist(wsId, p.name, m.id);
     if (c?.pts.length > 1) box.append(sparkEl(c.pts));
   }
+  if (p.status === 'approved') box.append(syncBtn(p)); // a proposal or a changed folder has nothing to sync
   return box;
 }
 // The live blocks of the strip's workspace, for the global scope (the global list carries none).
@@ -375,7 +410,7 @@ setInterval(() => {
 }, 15_000);
 // One titled section of the Settings tab: the shared Connections pattern (the connstyle restyle),
 // the muted caption says where the section's fields live.
-const ZNOTE = { scope: 'machine settings, not in manifest.json', run: 'Saved into manifest.json; poll runs, timeout kills.', about: 'saved into manifest.json' };
+const ZNOTE = { scope: 'machine settings, not in manifest.json', run: 'Saved into manifest.json; poll runs, timeout kills.', about: 'saved into manifest.json', build: 'Send posts the prompt to the arbiter chat. The agent writes the files; the collector lands not-approved, and Approve waits until you open them.' };
 const zone = (id, title, ...kids) => sec(title, ZNOTE[id], false, ...kids);
 // The opened-files rule (Q4, kept): Approve unlocks once every file was on screen. The reason sits
 // next to the button ("Both files opened (1 of 2)"), and turns into the plain goal once it unlocks.
@@ -405,6 +440,7 @@ const approveBtn = (name, hash) => {
 };
 function collDetail(w) {
   const d = h('div', 'md-detail');
+  if (draftOpen && collSel === DRAFT) return builderPane(); // the pinned draft row shows the prompt builder
   const p = collList.find((x) => x.name === collSel);
   const e = p ? collProps.find((x) => x.name === collSel && x.hash !== p.hash) : collProps.find((x) => propKey(x) === collSel);
   if (e) {
@@ -592,7 +628,9 @@ function aboutZone(p) {
   if (cmd !== '-') kvRow.title = cmd;
   rows.push(kvRow);
   const kids = [...rows];
-  if (p.needs?.length) kids.push(h('details', 'coll-note', h('summary', '', `Needs (${p.needs.length})`), h('div', 'coll-note-b', p.needs.join(', '))));
+  // Q31 B: one plain connstyle row per need; the label sits on the first, every following one continues
+  // under an empty label column, the same trick the two-column forms use for multi-line values.
+  p.needs?.forEach((n, i) => kids.push(rowOf(i ? '' : 'Needs', h('span', 'coll-kv-v', n))));
   // the approval audit as standard rows: the manifest hash in its own Commit row, the exact stamp in
   // the Approved row, no relative "N days ago" wording
   const at = p.approvedAt ? Date.parse(p.approvedAt) : null;
@@ -931,8 +969,10 @@ function collEmptyBox() {
 // its own Failing group between the two. The global list carries no failure data, so it has no Failing
 // group; its not approved rows group apart from Running (C13), the lower sublist stays exactly the
 // globalEnabled-false rows (C10).
+// Q29 A: every group sorts alphabetically by the display name (the label, the folder name as the
+// fallback), the same name the row shows; an explicit selection and the group order are untouched.
 function collGroups(rows, w) {
-  const by = (a, b) => String(a.dataset.name ?? '').localeCompare(String(b.dataset.name ?? ''));
+  const by = (a, b) => String(a.dataset.disp ?? a.dataset.name ?? '').localeCompare(String(b.dataset.disp ?? b.dataset.name ?? ''));
   const failing = rows.filter((r) => r.dataset.fail === '1').sort(by);
   const down = rows.filter((r) => r.dataset.down === '1' && r.dataset.fail !== '1').sort(by);
   const na = rows.filter((r) => r.dataset.na === '1' && r.dataset.down !== '1').sort(by);
@@ -957,32 +997,88 @@ function fitNames() {
   }
 }
 
-// ---- the "New collector" foot under the list, Q51 ----
-// One quiet text button always in reach, even with collectors present. One click copies the empty-state
-// prompt; the row swaps to an inline confirmation and returns to the button after a few seconds.
-let collNewCopied = false; // the confirmation line is showing instead of the button
-let collNewTimer = 0;
+// ---- the "New collector" foot and the prompt builder (Q51, then Q30 C) ----
+// The pinned draft row and its selection key: '__draft__' is never a collector or proposal key.
+const DRAFT = '__draft__';
+// The five starter types: a click loads the type's target and details into the builder fields.
+const DRAFT_TYPES = [
+  ['proc', 'Process stats', 'top 5 processes by memory via ps', 'a verdict (ok, hold, bad), explicit warn and bad thresholds, a reason metric'],
+  ['disk', 'Disk', 'root and data disk usage percent', 'a verdict (ok, hold, bad), explicit warn and bad thresholds, a reason metric'],
+  ['gpu', 'GPU', 'GPU utilization and VRAM via nvidia-smi, null when there is no GPU', 'a verdict (ok, hold, bad), explicit warn and bad thresholds, a reason metric'],
+  ['api', 'API endpoint', 'queue depth and in-flight requests of the HTTP endpoint it polls', 'a verdict (ok, hold, bad), explicit warn and bad thresholds, a reason metric, never print the auth token'],
+  ['log', 'Log tail', 'errors per minute in the tail of the given log file', 'a verdict (ok, hold, bad), explicit warn and bad thresholds, a reason metric'],
+];
+let draftOpen = false; // the pinned draft row and the builder pane exist while the dialog session lasts
+let draftType = 'proc', draftTarget = DRAFT_TYPES[0][2], draftDetails = DRAFT_TYPES[0][3], draftPollS = 60;
+// The composed prompt: the clause tail of the old hard-coded NEW_COLLECTOR_PROMPT (the empty state still
+// copies it whole), with the builder fields in its front slots. The preview shows exactly what Send delivers.
+const draftPrompt = () => `Create a metric collector for ${draftTarget.trim() || '(the target)'}, with ${draftDetails.trim() || '(the details)'}, a small always-on set, null for missing tools, read-only, one scrape per poll, poll every ${draftPollS} s`;
+function draftRowEl() {
+  return mdRow({
+    key: DRAFT, name: 'New collector', chips: [chip('draft')], sub: 'Compose the request here; the agent writes the files',
+    selected: collSel === DRAFT, onSelect: () => { collSel = DRAFT; buildCollectors(); },
+  });
+}
+// The builder pane (Q30 C): the five type chips, the Target / Details / Poll every fields, the read-only
+// prompt preview and the Copy / Send to chat actions (Copy left, the primary Send rightmost, like every
+// button pair in the repo). The fields compose the preview live; Send posts it
+// to the arbiter chat, Copy keeps the old clipboard path as the fallback.
+function builderPane() {
+  const chips = h('div', 'bld-chips');
+  for (const [id, label, target, details] of DRAFT_TYPES) {
+    const b = h('button', `pchip bld-type${draftType === id ? ' on' : ''}`, label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(draftType === id));
+    b.onclick = () => { draftType = id; draftTarget = target; draftDetails = details; buildCollectors(); };
+    chips.append(b);
+  }
+  const tIn = Object.assign(document.createElement('input'), { type: 'text', value: draftTarget, maxLength: 200, className: 'inp-text' });
+  tIn.setAttribute('aria-label', 'Target');
+  const dIn = Object.assign(document.createElement('textarea'), { rows: 2, className: 'inp-text' });
+  dIn.value = draftDetails;
+  dIn.setAttribute('aria-label', 'Details');
+  const prev = h('pre', 'bld-prev');
+  const send = h('button', 'btn pri', 'Send to chat');
+  send.type = 'button';
+  const copy = h('button', 'btn quiet', 'Copy');
+  copy.type = 'button';
+  let pollBad = false;
+  const sync = () => { // in place: a rebuild would take the focus of the open field
+    draftTarget = tIn.value;
+    draftDetails = dIn.value;
+    prev.textContent = draftPrompt();
+    send.disabled = pollBad || !tIn.value.trim() || !dIn.value.trim();
+  };
+  tIn.oninput = sync;
+  dIn.oninput = sync;
+  const poll = secsField({
+    label: 'Poll every', lo: collLimits.minPollS, hi: collLimits.maxPollS, minAttr: collLimits.minPollS,
+    presets: [15, 30, 60, 120], value: String(draftPollS),
+    onChange: (v) => { const n = Number(v); if (Number.isFinite(n)) draftPollS = n; sync(); },
+    onCheck: (err) => { pollBad = !!err; sync(); },
+  });
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(draftPrompt()); note('Copied'); } catch { toast('copy failed'); } };
+  send.onclick = () => busyClick(send, async () => {
+    // the workspace scope sends to its own arbiter, the global scope to the workspace the page is on
+    if (await post('/api/say', { ws: collFor?.id ?? WS, text: draftPrompt() })) note('Sent to the chat');
+  });
+  sync();
+  const d = h('div', 'md-detail');
+  d.append(
+    collHead('New collector', null, h('span', 'coll-live', h('span', 'coll-lastpoll', 'prompt builder')), chip('draft')),
+    zone('build', 'The request', rowOf('Type', chips), rowOf('Target', tIn), rowOf('Details', dIn), poll, prev, h('div', 'rd-acts bld-acts', copy, send)));
+  return d;
+}
+// One quiet text button always in reach, even with collectors present: one click opens the builder.
 function collFoot() {
   const foot = h('div', 'coll-foot');
-  if (collNewCopied) {
-    foot.append(h('div', 'coll-copied', h('b', '', 'Copied'), ' - paste it to the arbiter'));
-    return foot;
-  }
   const b = h('button', 'coll-new', 'New collector');
   b.type = 'button';
-  b.title = `Copies for the arbiter: ${NEW_COLLECTOR_PROMPT}`;
-  b.onclick = async () => {
-    try { await navigator.clipboard.writeText(NEW_COLLECTOR_PROMPT); } catch { toast('copy failed'); return; }
-    collNewCopied = true;
-    renderCollFoot();
-    clearTimeout(collNewTimer);
-    collNewTimer = setTimeout(() => { collNewCopied = false; renderCollFoot(); }, 4000);
-  };
+  b.title = 'Opens the prompt builder in the detail pane';
+  b.onclick = () => { draftOpen = true; collSel = DRAFT; buildCollectors(); };
   foot.append(b);
   return foot;
 }
-// Re-renders the foot in place: the build may have replaced it with a fresh one built from the flag.
-function renderCollFoot() { collHost?.querySelector('.coll-foot')?.replaceWith(collFoot()); }
 
 // ---- build ----
 function sigOf() {
@@ -1018,9 +1114,14 @@ function buildCollectors() {
   if (empty !== collEmptyFoot && $('collectors').open) { collEmptyFoot = empty; refreshFoot(); } // Close-only while empty, Cancel/Save once there is something
   if (empty) { collHost.replaceChildren(collEmptyBox()); drawnCollSel = null; drawnCollTab = null; collSig = sigOf(); return; }
   const rows = [...list.map((p) => collListRow(p, w)), ...props.map((e) => collPropRow(e))];
-  if (!rows.some((r) => r.dataset.name === collSel)) collSel = rows[0]?.dataset.name ?? null;
+  const grouped = collGroups(rows, w);
+  if (draftOpen) grouped.unshift(draftRowEl()); // the pinned draft sits above every group (Q30 C)
+  // The auto-pick on open follows the sidebar group order (running rows win over not-approved and
+  // disabled ones), never the folder order of the server list: the alphabetically-first collector may
+  // be a disabled one (the user report). An explicit selection still wins: only a lost name falls back.
+  if (collSel !== DRAFT && !rows.some((r) => r.dataset.name === collSel)) collSel = grouped.find((r) => r.dataset.name && r.dataset.name !== DRAFT)?.dataset.name ?? null;
   const md = h('div', 'md',
-    h('div', 'md-side', h('div', 'md-list', ...collGroups(rows, w)), collFoot()),
+    h('div', 'md-side', h('div', 'md-list', ...grouped), collFoot()),
     collDetail(w));
   // A poll rebuild replaces the whole tree; the panes keep their scroll while the view still shows the same
   // collector and tab (wssetup.js carries its pane scrolls the same way).
@@ -1070,10 +1171,10 @@ export function openMetricCollectors(w = null, select) {
   guardDlg($('collectors'), collModel());
   loadMetricCollectors().then(() => renderMetricCollectors());
 }
-// Closing the dialog drops the caches: the next open sees the server state as it is.
-$('collectors').addEventListener('close', () => { metricsCache.clear(); histCache.clear(); collLiveList = new Map(); collLiveAt = 0; collEmptyFoot = null; collNewCopied = false; clearTimeout(collNewTimer); smQuery = ''; smExpanded.clear(); smCollapsed.clear(); collCodeSel.clear(); collWrap = true; apUpdate = null; });
-// The foot button renders in the Workspace setup host too: its close drops the copied state the same way.
-$('wsSetup').addEventListener('close', () => { collNewCopied = false; clearTimeout(collNewTimer); });
+// Closing the dialog drops the caches and the draft: the next open sees the server state as it is.
+$('collectors').addEventListener('close', () => { metricsCache.clear(); histCache.clear(); collLiveList = new Map(); collLiveAt = 0; collEmptyFoot = null; draftOpen = false; draftType = 'proc'; draftTarget = DRAFT_TYPES[0][2]; draftDetails = DRAFT_TYPES[0][3]; draftPollS = 60; smQuery = ''; smExpanded.clear(); smCollapsed.clear(); collCodeSel.clear(); collWrap = true; apUpdate = null; });
+// The foot button renders in the Workspace setup host too: its close drops the draft the same way.
+$('wsSetup').addEventListener('close', () => { draftOpen = false; draftType = 'proc'; draftTarget = DRAFT_TYPES[0][2]; draftDetails = DRAFT_TYPES[0][3]; draftPollS = 60; });
 
 // ---- the collector list: fetched from /api/metric-collectors, with the workspace's failures while its dialog is open ----
 let collSoonTimer = 0;

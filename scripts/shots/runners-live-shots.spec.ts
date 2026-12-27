@@ -55,6 +55,9 @@ test('the global scope of the dialog', async ({ page }) => {
   const sel = dlg(page).locator('.md-row.sel');
   await expect(sel).toHaveCount(1);
   const auto = (await sel.getAttribute('data-name')) ?? '';
+  // the detail shows the runner the list marks selected on open: the auto-selected row must render
+  // like a click selected it (the user-reported open bug this pins)
+  await expect(detail(page).locator('h4 .rd-name')).toHaveAttribute('title', auto);
   await expect(detail(page).locator('.rd-name')).not.toBeEmpty();
   await bk.shoot(page, 'runners-global', dlg(page));
   // one shot per approval state that exists beyond the auto-selected row (the chip map of dlgkit.js)

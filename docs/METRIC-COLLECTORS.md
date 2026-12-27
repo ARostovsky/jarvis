@@ -100,13 +100,14 @@ The sidebar is quiet:
 
 - An approved healthy row carries no chip; only exceptions do (**not approved**, **changed**, **failed**).
 - Group headers with counts order the rows: **Running here**, **Failing**, **Not running here** in a workspace view; **Running**, **Not approved**, **Disabled everywhere** in the global view. The global view has no **Failing** group (it carries no failure data), and its not approved rows group apart from **Running**.
+- Every group sorts alphabetically by the display name (the **Label**, the folder name as the fallback), the name the row itself shows; proposal rows sort the same way.
 
 The detail pane:
 
-- A fixed head (name, state chips, a live strip: verdict chip, last poll, headline value, sparkline) over four peer tabs: **Settings**, **Manifests**, **Show Mode**, **Code**.
+- A fixed head (name, state chips, a live strip: verdict chip, last poll, headline value, sparkline) over four peer tabs: **Settings**, **Manifests**, **Show Mode**, **Code**. While a **Sync now** poll runs, the glyph button at the end of the strip spins and the last-poll slot reads "polling..."; the strip refreshes when the poll lands.
 - A not-approved or externally changed collector opens on a code-first review instead: description, a facts line, the full-height code and the action bar with **Approve** under it.
 - With no collectors and no proposals the dialog shows an empty state: three numbered steps, the prompt as a copyable chip, the sources folder as a footnote, and a footer with only **Close**.
-- Otherwise a quiet **New collector** text button sits pinned under the scrolling list (it never scrolls away). One click copies that same prompt to the clipboard; the row swaps to an inline "Copied - paste it to the arbiter" line for a few seconds, then the button returns.
+- Otherwise a quiet **New collector** text button sits pinned under the scrolling list (it never scrolls away). One click pins a **New collector** draft row above every group and opens the prompt builder in the detail pane: five type chips (**Process stats**, **Disk**, **GPU**, **API endpoint**, **Log tail**) whose starter target and details load into the **Target**, **Details** and **Poll every** fields, a read-only preview that shows exactly the composed prompt, **Send to chat** (posts it to the arbiter of the workspace) and **Copy** as the clipboard fallback. The created collector still lands as a chat proposal under the opened-files approval gate.
 
 The **Settings** tab holds three sections on the Connections dialog pattern: each a bold title with its muted storage caption in a left column, the rows one grid with a plain 140 px label column (wide enough that no env key spills into its field), and thin dividers.
 
@@ -115,7 +116,7 @@ The **Settings** tab holds three sections on the Connections dialog pattern: eac
   - The **Label** input (the display name; empty shows the name itself).
   - **Poll every** and **Timeout** as uniform 84 px seconds fields with the muted unit "s" inside at their left and one-click preset chips right of them (minimum 1); the same rows as the Runners dialog's Settings tab.
   - One password-type secret field per `env.set` key the manifest has (no new keys): it never prefills the stored value, its only hint is the dim placeholder "stored, leave empty to keep", and it has no reveal or Copy button.
-- **About** ("saved into manifest.json"): the description as wrapped read-mostly text with an **Edit** action, the **Command** row, `needs` as a collapsed note, the **Commit** row (the manifest hash) and the **Approved** row (the exact DD-MM-YYYY HH:mm stamp, not a relative age).
+- **About** ("saved into manifest.json"): the description as wrapped read-mostly text with an **Edit** action, the **Command** row, one plain **Needs** row per need (the label only on the first, every following one a continuation under an empty label), the **Commit** row (the manifest hash) and the **Approved** row (the exact DD-MM-YYYY HH:mm stamp, not a relative age).
 - An invalid number shows its plain-word rule in the row's second line, only while it is invalid ("Poll every must be a number of seconds from 15 to 3600.", with the real `limits`), and keeps **Save** off, rendered in a clearly disabled style.
 - The save goes through `PATCH /api/metric-collectors/config`: the server validates against the manifest rules and the `limits` clamps and rewrites `manifest.json` atomically (temp file plus rename). The approval pin is the program hash, which this edit never touches, so an approved collector stays approved. The hub rescans and polls with the new manifest from its next tick; nothing restarts. A collector whose folder changed since its approval is refused ("approve or reject that change first"), so the save cannot silently approve modified files past the review gate.
 - The save of the config fields never asks for a new approval: approval is only for chat-generated creations and for programs that changed from outside the dialog.
@@ -185,6 +186,7 @@ All under `/api/metric-collectors`, loopback only; the PATCH and POST routes tak
 | `PATCH /settings` | `{name, showMode?, globalEnabled?}`: the show mode per metric (`showMode`) and the Runs control (`globalEnabled`: `true` = Everywhere, `false` = Nowhere, `'per-workspace'` = clear the override; the workspace lists are kept) |
 | `PATCH /config` | `{name, label?, description?, pollS?, timeoutS?, env?}`: edits `manifest.json`; the approval pin (the program hash) does not move. An empty `label` removes the field, so the UI shows the name again. A refused value is named in plain words ("Poll every is 0. Allowed: a number of seconds from 1 to 3600."), never the raw manifest key |
 | `POST /approve` / `POST /reject` | The user's decision on a folder or proposal |
+| `POST /poll` | `{name}`: forces one out-of-schedule poll of one collector (the detail head's **Sync now**). The answer waits for the poll; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs |
 
 Fields of the `GET /?ws=` answer:
 

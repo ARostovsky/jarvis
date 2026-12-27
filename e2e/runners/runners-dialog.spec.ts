@@ -40,6 +40,21 @@ const rowAbove = (page: Page, name: string, capText: string) => expect.poll(asyn
   return r && c ? r.y - c.y : NaN;
 }).toBeLessThan(0);
 
+// The auto-opened first runner: the list renders it selected like a click would (the sel class), and
+// the detail shows that same runner. The shared server holds sources of other specs, so the invariant
+// is the sel row and the detail agreeing, not which runner is first.
+test('open: the auto-opened first runner renders selected in the list, the detail shows it', async ({ page }) => {
+  const p = fakeRunnerSource();
+  await p.approve(page);
+  await openGlobal(page);
+  const sel = page.locator('#runners .md-list .md-row.sel');
+  await expect(sel).toHaveCount(1); // no click: the auto-opened selection paints on the row
+  const name = (await sel.getAttribute('data-name'))!;
+  expect(name).toBeTruthy();
+  await expect(detail(page).locator('h4 .rd-name')).toHaveAttribute('title', name);
+  await expect(detail(page).locator('h4 .rd-name')).not.toBeEmpty();
+});
+
 test('global scope: frame and list rows, detail facts and code tabs, dialog geometry, no horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   const p = fakeRunnerSource();

@@ -72,6 +72,26 @@ test('the hub polls an approved source at start, then each pollS', async () => {
   assert.equal(readSamples(s.file).length, 2);
 });
 
+// The dialog's Sync now (Q32 B): one out-of-schedule poll of one collector, under the same busy-guard
+// as the scheduled polls; a poll already in flight is awaited, never started twice.
+test('pollNow forces one out-of-schedule poll; a busy collector is awaited, never polled twice', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  s.m.start();
+  await hub.tick();
+  assert.equal(f.runs(), 1);
+  f.clock.add(1_000); // long before the next due poll (pollS is 10 s)
+  await hub.pollNow('m1');
+  assert.equal(f.runs(), 2, 'forced at once, not at the next tick');
+  f.clock.add(1_000); await hub.tick();
+  assert.equal(f.runs(), 2, 'the forced poll re-armed the schedule');
+  f.ctl({ sleepMs: 120 }); // a scheduled poll starts and holds the collector busy
+  f.clock.add(10_000);
+  const scheduled = hub.tick();
+  await hub.pollNow('m1'); // Sync now while busy: waits for the in-flight poll
+  await scheduled;
+  assert.equal(f.runs(), 3, 'one program run, not two');
+});
+
 test('a files-changed flip notices once per flip, and a good poll re-arms it', async () => {
   const f = fixture(), notices: { kind: string; source: string; text: string }[] = [];
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, onNotice: (n) => notices.push(n) });
