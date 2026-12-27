@@ -19,6 +19,7 @@ export type Agent = {
   task: string;
   cwd: string;
   status: Status;
+  busyAt?: number; // when the agent's current working stretch began (the at of its last turn into running/waiting/parked); rides the snapshot, so the UI can lift a hand hide older than it
   lastText: string;
   costUsd: number;
   stepPrompt?: string; // pipeline step agent: the step's static system_prompt, appended to its system prompt

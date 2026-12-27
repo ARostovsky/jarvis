@@ -38,8 +38,8 @@ test('arbiter prompt: the active squad\'s logists appear as one line each, addre
   assert.ok(p.includes('# Logists of your squad'), 'the roster block is there');
   assert.ok(p.includes('address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent. Each row\'s rules are binding:'), p.slice(-600));
   assert.ok(p.includes('- counsel - Independent second opinion. (mode fresh) Rules: one independent question per message: problem, options, constraints, facts; expect a fresh one-turn answer, no follow-ups.'), p.slice(-600));
-  assert.ok(p.includes('- browser - Holds the shared browser. (mode default, tools: playwright)'), p.slice(-600));
-  assert.ok(!p.includes('- browser - Holds the shared browser. (mode default, tools: playwright) Rules:'), 'a row without rules renders exactly as before');
+  assert.ok(p.includes('- browser - Holds the shared browser. (mode default, MCP: playwright)'), p.slice(-600));
+  assert.ok(!p.includes('- browser - Holds the shared browser. (mode default, MCP: playwright) Rules:'), 'a row without rules renders exactly as before');
   assert.ok(!p.includes('ghost'), 'the other squad\'s logist stays out');
   assert.equal(p.split('- counsel - ').length - 1, 1, 'the counsel line appears once');
 });
@@ -79,6 +79,20 @@ test('a roster of rules-carrying logists renders the glm reference block', () =>
   assert.equal(logistsRoster(glm), `\n\n# Logists of your squad
 Long-lived sessions; address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent. Each row's rules are binding:
 - git-ops - Git housekeeping: merges, rebases, branch and worktree cleanups. (mode alwaysOn) Rules: send it all housekeeping; never restart it yourself; it never idles out.
-- browser - Holds the shared playwright browser for every workspace. (mode default, tools: playwright) Rules: send it browser and screenshot-driving work; it owns the shared browser session.
+- browser - Holds the shared playwright browser for every workspace. (mode default, MCP: playwright) Rules: send it browser and screenshot-driving work; it owns the shared browser session.
 - web-lookup - Quick web lookups: single facts, companies, people, prices. Haiku-class, short answers with source link. (mode default) Rules: send it single-fact questions; expect a short answer with a source link.`);
+});
+
+// The MCP name (servers) and the Tools tail (built-in allow-list) are distinct roster parts, each
+// riding its row only while the logist names one.
+test('the roster names MCP servers as MCP and appends a Tools tail only for a logist with an agentTools list', () => {
+  const both: Squad = {
+    id: 'both', name: 'both', roles: [role], logists: [
+      { id: 'narrow', description: 'narrow logist', model: 'sonnet', tools: ['pw'], agentTools: ['Read', 'Bash'] },
+      { id: 'no-tools', description: 'plain logist', model: 'sonnet' },
+    ],
+  };
+  const out = logistsRoster(both);
+  assert.ok(out.includes('- narrow - narrow logist (mode default, MCP: pw, Tools: Read, Bash)'), out.slice(-600));
+  assert.ok(out.includes('- no-tools - plain logist (mode default)'), out.slice(-600)); // no list: neither tail rides the row
 });

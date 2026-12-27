@@ -22,7 +22,7 @@ import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
 import { rotateLog } from './log-rotate.ts';
 import { limitsFromEnv } from './limits.ts';
-import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply } from '../agents/agents.ts';
+import { SETTINGS_MODEL, workspaces, stopRunners, loadWorkspaces, addWorkspace, renameWorkspace, reorderWorkspaces, setWorkspaceNotes, setWorkspaceConnection, setWorkspaceSquad, setWorkspaceMembers, removeConnection, changingConnections, archiveWorkspace, archivePreview, restoreWorkspace, markReportSeen, listRunnerSources, listRunnerSourceFiles, getRunnerSourceDetails, getRunnerSourceScreenshot, approveRunnerSource, rejectRunnerSource, setWorkspaceRunnerSources, setRunnerSourceSettings, setRunnerSourceConfig, setRunnerPollS, listRunnerRuns, runnerRunLog, listMetricCollectors, listMetricCollectorFiles, getMetricCollectorDetails, getMetricCollectorScreenshot, metricCollectorMetrics, metricCollectorHist, approveMetricCollector, rejectMetricCollector, setWorkspaceMetricCollectors, setMetricCollectorSettings, setMetricCollectorConfig, approveMemoryPromote, rejectMemoryPromote, listMemoryPromotes, listMemoryPromoteFiles, getMetricsUi, setMetricsUi, listRunners, cancelRunner, pipelineOverview, pipelineStart, pipelinePause, setPipelineSpecSettings, pipelineResume, pipelineSetPool, pipelinePoolAuto, pipelineResolve, pipelineNext, pipelineManage, normPath, listArchived, recentFolders, projectNotes, archivedInfo, deleteArchived, askHaiku, probeSquad, pruneLogists, updateLoginSettingsWithSwaps, reliftSquadEdit, DirtyWorktree, ARBITER_MODEL, seedBundledCollectors, type Workspace, type AskReply, refreshSquadTools }} from '../agents/agents.ts';
 
 initRunnersConfig(); // a must-have fault in runners.json ends the process here, before the server listens
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
@@ -121,7 +121,9 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
   // connection of that workspace's squad; the outcome lands like a real run. Any other body: the /api/connections/test
   // shape, a full unsaved connection input the dialog checks (an id probes the stored entry).
   '/api/connections/probe': (b) => b.ws !== undefined ? probeSquad(ws(b.ws).meta.squadId) : testConnection({ ...b, ...(b.model ? { models: [{ id: String(b.model), capabilities: {} }] } : {}) }),
-  '/api/squads/create': (b) => createSquad(b),
+  // Every squad write pushes the fresh spawn_agent into the live sessions right after the store write
+  // (refreshSquadTools in agents.ts), so no restart follows a Squads dialog save.
+  '/api/squads/create': (b) => { const s = createSquad(b); refreshSquadTools(); return s; },
   // A logist dropped from the squad releases its registry entry at once; a role, logist or arbiter whose
   // model id changed re-lifts the sessions still running the old one (reliftCore in agents.ts).
   '/api/squads/update': async (b) => {
@@ -131,11 +133,12 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
     pruneLogists();
     const changes = squadModelChanges(before, squad);
     if (changes) await reliftSquadEdit(id, changes);
+    refreshSquadTools();
     return squad;
   },
   // The delete is refused while a live workspace names the squad; the guard's message names them.
-  '/api/squads/delete': (b) => { deleteSquad(String(b.id), [...workspaces.values()].filter((w) => w.meta.squadId === String(b.id)).map((w) => w.meta.name)); pruneLogists(); },
-  '/api/squads/default': (b) => setDefaultSquad(String(b.id)),
+  '/api/squads/delete': (b) => { deleteSquad(String(b.id), [...workspaces.values()].filter((w) => w.meta.squadId === String(b.id)).map((w) => w.meta.name)); pruneLogists(); refreshSquadTools(); },
+  '/api/squads/default': (b) => { setDefaultSquad(String(b.id)); refreshSquadTools(); },
   '/api/pins/add': (b) => addPin(pinScope(b.ws), b),
   '/api/pins/update': (b) => updatePin(pinScope(b.ws), String(b.id), b),
   '/api/pins/delete': (b) => deletePin(pinScope(b.ws), String(b.id)),
@@ -185,11 +188,13 @@ const patches: Record<string, (b: any) => unknown | Promise<unknown>> = {
   '/api/metric-collectors/ui': (b) => setMetricsUi(String(b.ws), b.ui),
   '/api/runners': (b) => setRunnerPollS(b.ws, b.runnerId, b.pollS),
   '/api/pipelines/settings': (b) => setPipelineSpecSettings(b),
-  // undefined squadId = the squads file's default; agents.ts restarts the sessions under the new squad.
-  '/api/workspaces/squad': (b) => setWorkspaceSquad(String(b.ws), b.squadId ? String(b.squadId) : undefined),
+  // undefined squadId = the squads file's default; agents.ts restarts the sessions under the new squad. The
+  // spawn-tool push covers the sessions a restart does not (the connection key stayed the same).
+  '/api/workspaces/squad': async (b) => { await setWorkspaceSquad(String(b.ws), b.squadId ? String(b.squadId) : undefined); refreshSquadTools(); },
   // The per-workspace overrides of the squad members' disabled flags (an empty object clears them) and of the
-  // squad's cost ceiling (ceilingUsd: a positive number, absent or empty removes it).
-  '/api/workspaces/members': (b) => setWorkspaceMembers(String(b.ws), b.members, b.ceilingUsd),
+  // squad's cost ceiling (ceilingUsd: a positive number, absent or empty removes it). The overrides change the
+  // spawn tool's role list, so the write pushes it too.
+  '/api/workspaces/members': (b) => { const out = setWorkspaceMembers(String(b.ws), b.members, b.ceilingUsd); refreshSquadTools(); return out; },
 };
 
 // The pipeline panel's controls, moved here from /panels/action. The pid rides in the path; the workspace id in the body. The spec file reloads on its own (drift tick), so no reload route exists.

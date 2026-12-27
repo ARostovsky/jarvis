@@ -423,6 +423,7 @@ const seBody = () => {
       id: r.id.trim(), description: r.description, model: r.model,
       ...(r.label?.trim() ? { label: r.label } : {}), ...(r.connection ? { connection: r.connection } : {}),
       ...(r.effort ? { effort: r.effort } : {}), ...(r.base ? { base: r.base } : {}), ...(r.prompt?.trim() ? { prompt: r.prompt } : {}),
+      ...(arr(r.tools).length ? { tools: r.tools } : {}),
       ...(r.disabled ? { disabled: true } : {}),
     })),
     ...(n(seDraft.ceiling) !== undefined ? { costCeilingUsd: n(seDraft.ceiling) } : {}),
@@ -431,7 +432,7 @@ const seBody = () => {
       id: l.id.trim(), description: l.description, model: l.model,
       ...(l.label?.trim() ? { label: l.label } : {}), ...(l.connection ? { connection: l.connection } : {}),
       ...(l.effort ? { effort: l.effort } : {}), ...(l.scope ? { scope: l.scope } : {}),
-      mode: l.mode ?? 'default', ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
+      mode: l.mode ?? 'default', ...(arr(l.tools).length ? { tools: arr(l.tools) } : {}), ...(arr(l.agentTools).length ? { agentTools: arr(l.agentTools) } : {}), ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
       ...(l.rules?.trim() ? { rules: l.rules } : {}), ...(l.disabled ? { disabled: true } : {}),
     })),
     // The catalog is store-level and shared; it rides in the same body, and the create/update route
@@ -662,6 +663,7 @@ function roleForm(r) {
   model.onchange = () => { r.model = model.value; seDirtySet(true); };
   const effort = effortSelect(r.connection ?? '', r.effort ?? 'medium', { label: 'Role effort' });
   effort.sel.onchange = () => { r.effort = effort.sel.value; seDirtySet(true); effort.paint(); };
+
   const desc = area(r.description, 'Role description');
   desc.oninput = () => { r.description = desc.value; seDirtySet(true); };
   const remove = h('button', 'btn sm danger', 'REMOVE ROLE');
@@ -675,7 +677,8 @@ function roleForm(r) {
       h('span', 'se-racts', disabledCtl(r, 'Turns the role off for the squad: spawn_agent refuses it and the spawn list omits it. The Squad tab of Workspace setup can force it on per workspace.'), remove, close)),
     h('div', 'se-rgrid',
       field('Id', id), field('Label', label), field('Base', base),
-      field('Connection', conn), field('Model', model), field('Effort', effort.wrap)),
+      field('Connection', conn), field('Model', model), field('Effort', effort.wrap),
+      field('Skills', skillsBtn), field('Tools', tools)),
     field('Description', desc),
     prompt.el);
   return box;
@@ -738,7 +741,7 @@ function drawLogists(panel) {
   addTpl.type = 'button';
   addTpl.setAttribute('aria-haspopup', 'true');
   addTpl.onclick = () => {
-    if (sePop?.btn === addTpl) return sePopClose(true); // same toggle as the Tools dropdown
+    if (sePop?.btn === addTpl) return sePopClose(true); // same toggle as the MCP dropdown
     sePopOpen(addTpl, (p) => {
       p.append(h('div', 'se-pop-head', 'LOGIST TEMPLATES')); // the picker says what it is (Q8-C)
       const templates = arr(squadsStore?.logistTemplates);
@@ -781,7 +784,7 @@ function drawLogists(panel) {
       const lDim = h('div', 'se-dim', `${connName(lConn)}, ${lLab}, effort ${eff}`,
         ...(sent !== eff ? [h('span', 'se-send', `, sends '${sent}'`)] : []),
         `, scope ${l.scope ?? 'workspace'}`, `, ${LOGIST_MODES[l.mode ?? 'default'] ?? l.mode}`,
-        `, ${tools} tool${tools === 1 ? '' : 's'}`);
+        `, ${tools} MCP server${tools === 1 ? '' : 's'}`);
       if (lLab !== l.model) lDim.title = l.model;
       const sum = h('div', 'se-sum',
         h('div', 'se-top', h('span', 'se-id', l.id), ...(l.label ? [h('span', 'se-lab', l.label)] : []), ...(l.disabled ? [h('span', 'se-dis', 'Disabled')] : []), h('span', 'se-dim', l.description)),
@@ -805,7 +808,7 @@ function drawTools(panel) {
   addSrv.type = 'button';
   addSrv.onclick = () => { seDirtySet(true); seCatalog.push({ name: '', command: '', args: '' }); renderSquadEdit(); };
   panel.append(
-    h('div', 'se-lhead', h('h4', '', 'MCP servers'), h('small', 'se-lnote', 'Shared by all squads. Logists pick from this list in Tools.')),
+    h('div', 'se-lhead', h('h4', '', 'MCP servers'), h('small', 'se-lnote', 'Shared by all squads. Logists pick from this list in their MCP field.')),
     h('div', 'se-cat-head', h('span', '', 'Name'), h('span', '', 'Command'), h('span', '', 'Args, separated by spaces'), h('span')));
   for (const e of seCatalog) {
     const rowEl = h('div', 'se-cat');
@@ -829,7 +832,7 @@ function drawTools(panel) {
   return panel;
 }
 // The open logist form (F5): "id editing" with the SAVE hint and DUPLICATE AS ROLE, REMOVE LOGIST and CLOSE at the top right, the compact
-// three-column grid Id / Label / Connection, Model / Effort / Scope, Mode / Tools, then the
+// three-column grid Id / Label / Connection, Model / Effort / Scope, Mode / MCP, Tools, then the
 // description full width and the prompt section under it.
 function logistForm(l) {
   const box = h('div', 'se-form');
@@ -848,8 +851,10 @@ function logistForm(l) {
   remove.type = 'button';
   remove.onclick = () => { seDirtySet(true); seDraft.logists = seDraft.logists.filter((x) => x !== l); seLogistOpen = null; renderSquadEdit(); };
   // DUPLICATE AS ROLE (Q6 B): copies the fields a role shares with this logist into a new role of the
-  // same draft, silently dropping scope, mode and tools (a role has none of them), and jumps to the new
-  // role's open form on the Roles tab. No confirm: the draft edit is undoable until the save. A logist
+  // same draft, silently dropping scope, mode and the logist's MCP tools (the MCP servers are a logist
+  // feature; the built-in agentTools list crosses over into the role's own tools field, the same
+  // allow-list under its role name), and jumps to the new role's open form
+  // on the Roles tab. No confirm: the draft edit is undoable until the save. A logist
   // prompt over the 4000 a role accepts (the logist cap is 8000) is refused up front with the footer
   // line: the copy would build a role card the save then refuses.
   const dup = h('button', 'btn sm', 'DUPLICATE AS ROLE');
@@ -863,6 +868,7 @@ function logistForm(l) {
     seDraft.roles.push({
       id: nid, label: l.label, description: l.description, model: l.model,
       ...(l.connection ? { connection: l.connection } : {}), ...(l.effort ? { effort: l.effort } : {}),
+      ...(arr(l.agentTools).length ? { tools: arr(l.agentTools) } : {}),
       ...(l.prompt?.trim() ? { prompt: l.prompt } : {}),
     });
     seRoleOpen = nid;
@@ -882,16 +888,17 @@ function logistForm(l) {
     { value: 'default', label: 'Default' }, { value: 'fresh', label: 'Fresh' }, { value: 'alwaysOn', label: 'Always on' },
   ].sort((x, y) => x.label.localeCompare(y.label)), { label: 'Mode', allowEmpty: false });
   mode.onchange = () => { l.mode = mode.value; seDirtySet(true); };
-  // Tools dropdown (F5, a grid cell beside Scope and Mode): a button with the checked count, the popover
-  // one checkbox per catalog server. A toggle only repaints the summary, no redraw of the form.
+  // MCP dropdown (F5, a grid cell beside Scope and Mode): a button with the checked count, the popover
+  // one checkbox per catalog server. A toggle only repaints the summary, no redraw of the form. The
+  // field is named MCP because it holds MCP server names only (Logist.tools, logistMcp).
   const checkedNames = () => seCatalog.map((e) => e.name).filter(Boolean).filter((t) => arr(l.tools).includes(t));
   const toolsBtn = h('button', 'se-toolbtn');
   toolsBtn.type = 'button';
-  toolsBtn.setAttribute('aria-label', 'Tools');
+  toolsBtn.setAttribute('aria-label', 'MCP');
   toolsBtn.setAttribute('aria-haspopup', 'true');
   const paintTools = () => {
     const n = checkedNames().length;
-    toolsBtn.textContent = n ? `${n} tool${n === 1 ? '' : 's'}` : 'none';
+    toolsBtn.textContent = n ? `${n} server${n === 1 ? '' : 's'}` : 'none';
   };
   toolsBtn.onclick = () => {
     if (sePop?.btn === toolsBtn) return sePopClose(true);
@@ -907,6 +914,15 @@ function logistForm(l) {
     toolsBtn.setAttribute('aria-expanded', 'true');
   };
   paintTools();
+  // Tools (the logist's own allow-list of built-in session tools, Logist.agentTools): the same
+  // free-form comma-separated input as the role form's Tools field. Empty means the full default set.
+  const agentTools = inText(arr(l.agentTools).join(', '), { label: 'Tools', ph: 'all tools' });
+  agentTools.title = 'Built-in tool names, separated by commas. Empty means the full default set.';
+  agentTools.oninput = () => {
+    const names = agentTools.value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (names.length) l.agentTools = names; else delete l.agentTools;
+    seDirtySet(true);
+  };
   const desc = area(l.description, 'Logist description');
   desc.oninput = () => { l.description = desc.value; seDirtySet(true); };
   // A logist has no built-in default prompt: an empty one means nothing is appended, so Reset clears the textarea.
@@ -915,7 +931,7 @@ function logistForm(l) {
     h('div', 'se-rgrid',
       field('Id', id), field('Label', label),
       field('Connection', conn), field('Model', model), field('Effort', effort.wrap),
-      field('Scope', scope), field('Mode', mode), field('Tools', toolsBtn)),
+      field('Scope', scope), field('Mode', mode), field('MCP', toolsBtn), field('Tools', agentTools)),
     field('Description', desc),
     prompt.el);
   return box;

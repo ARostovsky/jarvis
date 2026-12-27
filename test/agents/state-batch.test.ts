@@ -32,3 +32,26 @@ test('the batch carries the agents and their state, never a log line', () => {
   for (const k of ['panels', 'asks', 'proposals']) assert.ok(Array.isArray(b[k]), `${k} is a list`);
   for (const e of [b, ...b.agents, ...b.panels, ...b.asks, ...b.proposals]) assert.doesNotMatch(JSON.stringify(e), /"type":"(text|tool|tool_done|result|compacted|routed|board|intercom)"/, 'no log line anywhere in the batch');
 });
+
+test('the batch carries when each agent last turned busy, so a hand hide from before it lifts', () => {
+  const id = 'w-busy-at';
+  mkdirSync(join(home, 'jarvis', 'workspaces', id), { recursive: true });
+  const at = Date.now() - 60_000;
+  const arb = { id: 'arbiter', name: 'Jarvis', task: '', cwd: '', status: 'idle', lastText: '', costUsd: 0 };
+  const agent = { id: 'x1', name: 'x', task: '', cwd: '', status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' };
+  const lines = [
+    JSON.stringify({ type: 'spawned', at, agent: arb }),
+    JSON.stringify({ type: 'spawned', at, agent }),
+    JSON.stringify({ type: 'status', at: at + 1, agentId: 'arbiter', status: 'idle' }),
+    JSON.stringify({ type: 'status', at: at + 2, agentId: 'x1', status: 'running' }),
+    JSON.stringify({ type: 'status', at: at + 3, agentId: 'x1', status: 'idle' }),
+  ];
+  writeFileSync(join(home, 'jarvis', 'workspaces', id, 'events.jsonl'), lines.join('\n') + '\n');
+  const w = createWorkspace({ id, name: 'BusyAt' });
+  const b = JSON.parse(w.snapshot());
+  const x = b.agents.find((a: any) => a.id === 'x1');
+  assert.ok(x, 'the agent is in the batch');
+  assert.equal(x.status, 'idle');
+  assert.equal(x.since, at + 3, 'the idle stretch started at the last status event');
+  assert.equal(x.busyAt, at + 2, 'the last turn into a working status rides along');
+});

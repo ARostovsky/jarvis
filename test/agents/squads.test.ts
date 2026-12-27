@@ -268,3 +268,5 @@ test('contextPrompts: the tolerant read keeps one text per connection id, the lo
     assert.equal(readStore().squads.length, 2);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+

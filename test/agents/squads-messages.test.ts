@@ -36,7 +36,7 @@ test('messages: the cross-field rules of section 6, in the same plain form', () 
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, roles: [{ id: 'vision', description: 'sees', connection: 'gw', model: 'qwen3-max', base: 'vision' }] }] }),
     ['squads.json: squads item 1.roles item 1.model (model) is "qwen3-max" which cannot see images, but the role has base "vision". Allowed: a model that sees images for a role with base "vision".']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, logists: [{ id: 'browser', description: 'browser', model: 'eye', tools: ['pw'] }] }] }),
-    ['squads.json: squads item 1.logists item 1.tools item 1 (tools) names "pw" which is not in the MCP server catalog. Allowed: up to 20 catalog names.']);
+    ['squads.json: squads item 1.logists item 1.tools item 1 (MCP servers) names "pw" which is not in the MCP server catalog. Allowed: up to 20 catalog names.']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, roles: [ROLE, { ...ROLE, description: 'second' }] }] }),
     ['squads.json: squads item 1.roles item 2.id (id) is "coder", already used by role item 1 of this squad. Allowed: an id no other role or logist of this squad uses.']);
   assert.deepEqual(msgs({ squads: [{ ...SQUAD, logists: [{ id: 'coder', description: 'clash', model: 'eye' }] }] }),

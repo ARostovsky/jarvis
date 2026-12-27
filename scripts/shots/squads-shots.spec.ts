@@ -128,7 +128,7 @@ test('squads list dialog @docs', async ({ page }) => {
 
 // squad-edit.png: the edit dialog on Night shift, General tab (three groups, ceiling USD unit tag, limits with
 // chips and hints), then squad-logists.png: the Logists tab with its collapsed summary rows, and the Tools tab
-// with the shared catalog, plus the open logist form's Tools dropdown and the ADD FROM TEMPLATE picker.
+// with the shared catalog, plus the open logist form's MCP dropdown and the ADD FROM TEMPLATE picker.
 test('squad edit dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await ensureNight(page);
@@ -170,9 +170,9 @@ test('squad edit dialog @docs', async ({ page }) => {
   await editDlg(page).screenshot({ path: join(dir!, 'squad-logists.png') }).then(() => took.add('squad-logists')); // the collapsed rows: id, description, meta line, EDIT
   const pop = editDlg(page).locator('.se-pop');
   await editDlg(page).locator('.se-item', { hasText: 'browser' }).getByRole('button', { name: 'EDIT' }).click(); // the row expands in place
-  await expect(editDlg(page).locator('.se-form').getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Scope / Mode / Tools row
-  await expect(editDlg(page).locator('.se-form').locator('.se-toolbtn')).toHaveText('1 tool');
-  await editDlg(page).locator('.se-form').locator('.se-toolbtn').click(); // the Tools dropdown open
+  await expect(editDlg(page).locator('.se-form').getByLabel('Mode', { exact: true })).toHaveValue('default'); // the Scope / Mode / MCP / Tools rows
+  await expect(editDlg(page).locator('.se-form').locator('.se-toolbtn')).toHaveText('1 server');
+  await editDlg(page).locator('.se-form').locator('.se-toolbtn').click(); // the MCP dropdown open
   await expect(pop).toBeVisible();
   await expect(pop.getByLabel('playwright')).toBeChecked();
   await page.mouse.move(1, 1);
@@ -202,7 +202,7 @@ test('squad edit dialog: the template picker and the Tools tab (design states)',
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
   await editDlg(page).getByRole('tab', { name: 'Tools' }).click();
-  await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in Tools.');
+  await expect(editDlg(page).locator('.se-lnote')).toHaveText('Shared by all squads. Logists pick from this list in their MCP field.');
   await expect(editDlg(page).locator('.se-cat-head')).toHaveText('NameCommandArgs, separated by spaces');
   await expect(editDlg(page).locator('.se-cat')).toHaveCount(1); // the playwright server of the auto-created store
   await expect(editDlg(page).getByLabel('Server name')).toHaveValue('playwright');

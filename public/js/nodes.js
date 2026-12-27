@@ -80,7 +80,7 @@ export function setStatus(id, status, at = Date.now()) {
   if (was !== active(a) || a.since === undefined) a.since = at; // start of the current busy or idle stretch
   const lead = a.agent.parentId;
   if (was !== active(a) && lead) {
-    // Replayed history must not drop overrides or unhide: its stretches are old, and the snapshot is replayed on every workspace switch.
+    // Replayed or backfilled history must not drop overrides or unhide: an old `at` never passes the hide time (a switch lifts hides through busyAt at `ready` instead, events.js).
     if (!replaying && lead !== ARBITER && override()[lead] === autoFold(lead)) { delete override()[lead]; saveOverride(); }
     if (active(a)) {
       const hand = hiddenByHand();

@@ -44,12 +44,13 @@ export const BACKGROUND_RUN_RULES = `A command that will run longer than about t
 // The memory tier rules of the arbiter prompt, gated on the same flag as the tools (the VOICE_TOOLS pattern):
 // with JARVIS_MEMORY=0 no memory line remains anywhere; the off switch strips the tools, the settings and this.
 // The arbiter's logist roster: a context reset must not erase which long-lived sessions the squad runs.
-// One line per logist: the send_to_agent address (the plain id), the description, the mode, the tools and
+// One line per logist: the send_to_agent address (the plain id), the description, the mode, the MCP servers,
+// the built-in tools allow-list (each only while the logist names one) and
 // the arbiter-facing rules; the prompt bodies stay out, they ride in the squad file and the logist's own
 // session, and the rules never reach the logist session, only this roster. A logist disabled for this
 // workspace (the squad flag or its override) is omitted: its sends are refused anyway.
 export function logistsRoster(squad?: Squad, overrides?: Record<string, MemberOverride>): string {
-  const rows = (squad?.logists ?? []).filter((g) => memberEnabled(g, overrides)).map((g) => `- ${g.id} - ${g.description} (mode ${g.mode ?? 'default'}${g.tools?.length ? `, tools: ${g.tools.join(', ')}` : ''})${g.rules ? ` Rules: ${g.rules}` : ''}`);
+  const rows = (squad?.logists ?? []).filter((g) => memberEnabled(g, overrides)).map((g) => `- ${g.id} - ${g.description} (mode ${g.mode ?? 'default'}${g.tools?.length ? `, MCP: ${g.tools.join(', ')}` : ''}${g.agentTools?.length ? `, Tools: ${g.agentTools.join(', ')}` : ''})${g.rules ? ` Rules: ${g.rules}` : ''}`);
   return rows.length ? `\n\n# Logists of your squad\nLong-lived sessions; address each with send_to_agent("<id>", <message>), never spawn it with spawn_agent. Each row's rules are binding:\n${rows.join('\n')}` : '';
 }
 
