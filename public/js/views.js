@@ -6,7 +6,7 @@ import { $, h, loadJson, saveJson } from './util/dom.js';
 // Log filters, per agent, and the one card toggle. An agent without its own setting inherits from its parent, up
 // to the arbiter. The `user` key renders no row: the user's own messages are never hidden, it only keeps the
 // inherited filter machinery. The `card` key is no log filter: it hides the agent card's three detail rows
-// (the Step system prompt, the Task and the Working folder) and their separator as one block, the card head stays.
+// (the System prompt, the Task and the Working folder) and their separator as one block, the card head stays.
 // The menu shows three groups (Agent lines / Chat details / Panels), the rows alphabetical inside each.
 /** @type {[string, string, boolean][]} */
 const VIEW = [

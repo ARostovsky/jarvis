@@ -1,7 +1,7 @@
 // Live shots of the agent-card fixes of hatari/agent-panel-ux and hatari/agent-card against a RUNNING
 // Jarvis instance (SHOTS_BASE_URL): the chat header's metadata line (model · effort · cost) on ONE line
 // with the full text in the tooltip, the "Copy hash id" right-click item of the graph node menu, and the
-// agent card above the log (the collapsed rows, the open Step system prompt with the verbatim composed
+// agent card above the log (the collapsed rows, the open System prompt with the verbatim composed
 // text, the arbiter's two rows). Read-only like the sibling panel-ux-live-shots.spec.ts (the clipboard
 // write of the copy item touches only this browser, never the server). Run against a throwaway instance
 // seeded with an agent, never the real port 7777.
@@ -102,10 +102,10 @@ test('right-click on an agent offers Copy hash id', async ({ page, context }) =>
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
 });
 
-// ---- the agent card above the log: uniform collapsible rows, all collapsed by default, and the Step
-// system prompt row opening the FULL composed prompt exactly as it was sent to the model. A sub-agent
+// ---- the agent card above the log: uniform collapsible rows, all collapsed by default, and the System
+// prompt row opening the captured prompt exactly as it was sent to the model. A sub-agent
 // with a step prompt when the live data holds one (a pipeline step agent), else skipped with the reason.
-test('the agent card: collapsed rows, the open Step system prompt with the verbatim composed text', async ({ page }) => {
+test('the agent card: collapsed rows, the open System prompt with the verbatim composed text', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1400, height: 1000 });
   const w = await firstWs(page);
@@ -122,7 +122,7 @@ test('the agent card: collapsed rows, the open Step system prompt with the verba
   // view pref is the same browser-local class of state as the panel-width pref the metrics live shots set
   await page.evaluate((k: string) => localStorage.setItem(k, JSON.stringify({ arbiter: { card: true } })), `jarvis.view.${w.id}`);
   await page.evaluate((id: string) => (window as any).select(id), withStep!.id);
-  const rows = [['#stepprompt', 'Step system prompt'], ['#taskrow', 'Task'], ['#cwdrow', 'Working folder']];
+  const rows = [['#stepprompt', 'System prompt'], ['#taskrow', 'Task'], ['#cwdrow', 'Working folder']];
   for (const [sel, label] of rows) {
     const row = page.locator(sel);
     await expect(row).toBeVisible();

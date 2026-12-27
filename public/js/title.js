@@ -65,9 +65,9 @@ export const modelLabel = (ag) => {
 const subtreeCost = (id) => (agents.get(id)?.agent.costUsd ?? 0) + kidsOf(id).reduce((s, c) => s + subtreeCost(c.agent.id), 0);
 // The card above the log: uniform collapsible rows of one control (the 12px summary plus the mono pre),
 // every row collapsed by default and rebuilt from the agent's own fields at every select; a row whose fact
-// is missing hides, and the separator hides with the last row. The prompt row opens the FULL composed
-// prompt exactly as the session start sent it (the lazy fetch below), the arbiter's row reads "System
-// prompt" (no Step: the arbiter is not a step) and shows for the arbiter alone without a step prompt.
+// is missing hides, and the separator hides with the last row. The prompt row reads "System prompt" for
+// every agent (every session runs on one, step agent or not) and opens the text the session start actually
+// sent, the captured prompt the lazy fetch below serves.
 const cardRow = (id, label, text) => {
   const row = $(id);
   row.hidden = !text;
@@ -81,14 +81,11 @@ let cardOf = null;
 export function renderCard() {
   const a = agents.get(selected);
   if (!a) return;
-  const arb = selected === ARBITER;
   const sp = $('stepprompt');
   if (cardOf !== selected) { cardOf = selected; for (const r of [sp, $('taskrow'), $('cwdrow')]) r.open = false; } // a switch reseals every row: collapsed by default is the card's built state, not a memory of the last agent
-  sp.hidden = !(arb || a.agent.stepPrompt);
-  if (!sp.hidden) {
-    sp.querySelector('summary').textContent = arb ? 'System prompt' : 'Step system prompt';
-    sp.querySelector('pre').textContent = a.prompt ?? '';
-  }
+  sp.hidden = false; // every session runs on a composed system prompt, so the row never hides
+  sp.querySelector('summary').textContent = 'System prompt';
+  sp.querySelector('pre').textContent = a.prompt ?? '';
   const task = cardRow('taskrow', 'Task', a.agent.task);
   const cwd = cardRow('cwdrow', 'Working folder', a.agent.cwd);
   $('cardsep').hidden = sp.hidden && !task && !cwd;

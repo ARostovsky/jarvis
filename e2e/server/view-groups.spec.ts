@@ -59,19 +59,31 @@ test('a sub-agent menu: the same groups, every row inherited, RESET TO INHERITED
 test('Pipeline notices: off by default, the row needs a pipeline in the workspace, and it hides exactly the autoscale pool lines', async ({ page }) => {
   const name = uniq('vpn');
   const ws = await createWs(page, name);
-  // the two chat lines a finished run leaves: the autoscale pool line (pn) and a plain escalation (no pn)
+  // the chat lines a finished run leaves: the autoscale pool line (pn) and a plain escalation (no pn), in both the
+  // old log format (no pipe flag) and the current one (pipe: the green pipeline tier)
   expect((await post(page, '/api/workspaces/archive', { ws })).ok()).toBe(true);
   appendFileSync(join(DATA, 'archive', ws, 'events.jsonl'), [
     JSON.stringify({ type: 'text', at: Date.now(), agentId: 'arbiter', text: 'autoscale grows the pool of demo: 1 -> 2', notice: true, pn: true }),
     JSON.stringify({ type: 'text', at: Date.now(), agentId: 'arbiter', text: 'ESCALATE: i2 b attempt 1/2: needs a human', notice: true }),
+    JSON.stringify({ type: 'text', at: Date.now(), agentId: 'arbiter', text: 'autoscale shrinks the pool of demo: 2 -> 1: queue empty', notice: true, pn: true, pipe: true }),
+    JSON.stringify({ type: 'text', at: Date.now(), agentId: 'arbiter', text: 'budget: $8.00 of $10.00 spent (80%)', notice: true, pipe: true }),
   ].join('\n') + '\n');
   expect((await post(page, '/api/workspaces/restore', { id: ws })).ok()).toBe(true);
   await open(page, name);
   const pnLine = page.locator('#log .pn').filter({ hasText: 'autoscale grows the pool' });
   const escLine = page.locator('#log div').filter({ hasText: 'ESCALATE: i2 b' });
+  const pnPipeLine = page.locator('#log .pn').filter({ hasText: 'autoscale shrinks the pool' });
+  const pipeLine = page.locator('#log .pipe').filter({ hasText: 'budget: $8.00' });
   await expect(escLine).toBeVisible();
   await expect(pnLine).toHaveCount(1); // the class the filter hides
   await expect(pnLine).toBeHidden(); // the toggle is off by default
+  // the color tier classes: pipe green on both pipeline lines, pn kept beside it on the autoscale subset, and a
+  // log from before pipe existed keeps the bare pn (old pool line) and falls to the notice tier (old escalation)
+  await expect(pnPipeLine).toHaveClass('pn pipe');
+  await expect(pipeLine).toHaveClass('pipe');
+  await expect(pnLine).toHaveClass('pn');
+  await expect(escLine).toHaveClass('notice');
+  await expect(pnPipeLine).toBeHidden(); // the new pool line hides behind the same off-by-default toggle
   await page.locator('#pview').click();
   const menu = page.locator('#viewMenu');
   await expect(menu.locator('label').filter({ hasText: 'Pipeline notices' })).toHaveCount(0); // no pipeline: no row at all
@@ -89,9 +101,12 @@ test('Pipeline notices: off by default, the row needs a pipeline in the workspac
   await expect(pnLine).toBeHidden();
   await pnToggle.check();
   await expect(pnLine).toBeVisible(); // the toggle shows exactly the pool lines
+  await expect(pnPipeLine).toBeVisible(); // both formats of the pool line, old and new
   await expect(escLine).toBeVisible(); // the plain escalation never hides behind it
+  await expect(pipeLine).toBeVisible(); // the budget line carries no pn, so the toggle never hides it
   await pnToggle.uncheck();
   await expect(pnLine).toBeHidden();
+  await expect(pnPipeLine).toBeHidden();
 });
 
 // The Agent run details toggle: off by default, it hides the agent card's three detail rows and their separator

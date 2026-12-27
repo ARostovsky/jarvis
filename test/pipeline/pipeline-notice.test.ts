@@ -43,7 +43,7 @@ test('a pipeline chat line is logged as a notice', async () => {
   await until(() => ev().some((e) => e.type === 'text' && /^ESCALATE: i1 /.test(e.text)));
   w.stopAll();
   const lines = ev().filter((e) => e.type === 'text' && /^ESCALATE: i1 /.test(e.text));
-  assert.ok(lines.length >= 1 && lines.every((e) => e.notice === true && !e.text.includes('| item |')));
+  assert.ok(lines.length >= 1 && lines.every((e) => e.notice === true && e.pipe === true && !e.text.includes('| item |'))); // pipe: the green pipeline tier of the chat
   assert.ok(!ev().some((e) => e.type === 'text' && /^p: done 0 of 1/.test(e.text)), 'no table in the chat');
 });
 

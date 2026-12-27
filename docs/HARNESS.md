@@ -23,6 +23,7 @@ Session budget:
 - The budget is a graceful stop, not a hard kill.
 - At 80% of the budget the server injects one wrap-up notice into the session as its own message: commit, report state, stop.
 - At 100% the session stops at a turn boundary, granting exactly one wrap-up turn per session.
+- Both markers log as notices (`notice: true`): server words, not the agent's, so a finish line's unfold and `read_agent` keep landing on the agent's own report, never on the marker.
 
 SDK backstop:
 

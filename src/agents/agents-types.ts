@@ -22,6 +22,7 @@ export type Agent = {
   lastText: string;
   costUsd: number;
   stepPrompt?: string; // pipeline step agent: the step's static system_prompt, appended to its system prompt
+  sentPrompt?: string; // the composed system prompt as the agent's last session start actually sent it (the sent_prompt event restores it); the prompt row serves it, never a recomposition
   ctxTokens?: number; // size of the last top-level call (in memory only): a reusable pipeline agent is rotated out by it
   role?: string; // the squad role this agent was spawned under; unset for the arbiter and agents restored from an old log
   parentId?: string; // undefined only for the arbiter

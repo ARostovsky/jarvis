@@ -351,7 +351,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   const snapshot = () => JSON.stringify({
     type: 'state',
     pos: base + history.length,
-    agents: [...agents.values()].map((a) => { const { squadSeen, lastText, ...rest } = a; return { ...rest, since: lastOf.get(`status:${a.id}`)?.at }; }), // squadSeen and lastText are server-side state, never UI state
+    agents: [...agents.values()].map((a) => { const { squadSeen, lastText, sentPrompt, ...rest } = a; return { ...rest, since: lastOf.get(`status:${a.id}`)?.at }; }), // squadSeen, lastText and the stored sent prompt are server-side state, never UI state: the prompt row fetches its text from /api/agent-prompt
     tools: Object.fromEntries([...agents.keys()].map((id) => [id, lastOf.get(`tool:${id}`)?.name]).filter(([, name]) => name)),
     panels: panels.snapshotLines().map((l) => JSON.parse(l)),
     asks: [...pendingAsks.values()].map((p) => p.event),
@@ -503,7 +503,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       return mkdirSync(dir, { recursive: true }) ?? dir; // no project repo: a plain folder, as any agent step without one
     },
     costOf: (id) => agents.get(id)?.costUsd,
-    notice: (text, pn) => emit('text', { agentId: ARBITER, text, notice: true, ...(pn && { pn: true }) }), // a chat line from Jarvis: not what the arbiter said, so not its last text and not for Telegram; pn marks the autoscale pool lines the Pipeline notices view filter hides
+    notice: (text, pn) => emit('text', { agentId: ARBITER, text, notice: true, pipe: true, ...(pn && { pn: true }) }), // a chat line from the pipeline (the `pipe` class paints it green): not what the arbiter said, so not its last text and not for Telegram; pn marks the autoscale pool lines the Pipeline notices view filter hides
     arbiterNote: (text) => systemNote(text), // the same system note a dirty watch auto-move line takes: an escalation or pause of a server-applied script move wakes the arbiter with it
     data: () => dir, // the workspace's data folder: the pipeline spec catalog lives in its pipelines/ subdir
     // Pool autoscale reads this workspace's metric collectors, read-only: undefined when the collector is missing, not allowed here or stale. rows are the id, label and value of every metric, so a spec's actionRow can be matched by either key.
@@ -554,6 +554,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'text') { if (!e.notice) a.lastText = e.text; }
       else if (e.type === 'result') a.costUsd = e.costUsd;
       else if (e.type === 'session') (a.sessionId = e.sessionId, a.connection = e.connection, e.sessionId && (resetUnseeded = false));
+      else if (e.type === 'sent_prompt') a.sentPrompt = e.text;
       else if (e.type === 'config') Object.assign(a, { model: e.model, effort: e.effort, runtimeModel: e.model !== a.model ? undefined : a.runtimeModel });
       else if (e.type === 'runtime') a.runtimeModel = e.model;
       else if (e.type === 'context') a.context = { tokens: e.tokens, max: e.max, window: e.window ?? e.max, cap: e.cap ?? Math.round(0.6 * e.max), soft: e.soft ?? Math.round(e.max / 2) }; // lines from before window/cap/soft lack them: the session window stands in, the bounds fall back to their defaults (the cap clamped to 60% of it, the soft half)
@@ -642,6 +643,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // so the whole fixed tool set (this withhold included) applies from the next session start. No entry (a
     // login model while the record is empty) withholds nothing.
     const opts = agentOptions(a);
+    // Capture what this session start actually sends: the card's prompt row must show the sent text, not a
+    // recomposition from state that may have drifted since (a squads or notes edit). Stored on the record
+    // through the sent_prompt event, once per change: an unchanged start (a resume) emits nothing new.
+    const sent = (opts.systemPrompt as { append: string }).append;
+    if (a.sentPrompt !== sent) { a.sentPrompt = sent; emit('sent_prompt', { agentId: a.id, text: sent }); }
+    // The spawn tool's role enum and role list are read above, once per session start, so a squads.json edit while
+    // this session lives must push them in or the tool keeps refusing the edit's roles. The registered-tool entry
+    // of the in-process server (the object the SDK's registerTool returns) has a public update() that swaps the
+    // description and schema and itself sends the MCP tools/list_changed notice, so the client re-lists with no
+    // restart; the server also rebuilds the JSON schema from the entry at every tools/list, so a client that
+    // misses the notice gets the fresh list on any later re-list anyway. The registry field is the SDK's private
+    // shape: no entry (a session without spawn_agent, or an SDK update that renames it) leaves the refresher
+    // undefined, the tool stays as built and is fresh again at the next session start.
+    const spawnToolRegistry = ((opts.mcpServers ?? {}).jarvis as McpSdkServerConfigWithInstance | undefined)?.instance as
+      { _registeredTools?: Record<string, { update?: (d: { description?: string; paramsSchema?: unknown }) => void }> } | undefined;
+    const refreshSquadTool = (() => {
+      const update = spawnToolRegistry?._registeredTools?.spawn_agent?.update;
+      if (!update) return undefined;
+      return () => {
+        const fresh = spawnAgentTool({ squadOf, overridesOf: () => meta.memberOverrides, owner: a.id, spawnAgent, ok });
+        update({ description: fresh.description, paramsSchema: fresh.inputSchema });
+      };
+    })();
     const entry = resetEntry(a);
     if (entry && !entry.capabilities.websearch) opts.disallowedTools = [...(opts.disallowedTools ?? []), 'WebSearch'];
     // A model entry marked thinking:false runs with the SDK thinking option disabled: the one switch for a
@@ -1051,7 +1075,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           // agent wraps up on its own; after the wrap-up turn the session stops here, at the boundary.
           if (step === 'notice' || step === 'wrapup') {
             const text = `[server: the session cost $${sessionSpend.toFixed(2)} of the $${budget} budget (${Math.round(sessionSpend / budget * 100)}%)]\nwrap up: commit and report your state, then stop${step === 'wrapup' ? '; the budget is spent, this is your only wrap-up turn, the session stops after it' : ''}`;
-            emit('text', { agentId: a.id, text });
+            emit('text', { agentId: a.id, text, notice: true }); // a server marker, not the agent's words: the wrap-up turn's finish line must unfold the agent's own report, never the marker
             s.push(text);
           } else if (step === 'stop' && current()) {
             const g = a.logist ? squadOf()?.logists?.find((x) => x.id === a.id) : undefined; // the marker, not the registry: a released entry must not hide a live logist
@@ -1073,7 +1097,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
         recordOutcome(classify(apiError) ? apiError : (e as Error).message, 0, Date.now(), a.connection ?? ''); // a recognized typed error seen before the throw wins over the thrown text
         const reported = a.status === 'error'; // an error result already told the parent
         setStatus(a, a.status === 'stopped' ? 'stopped' : 'error');
-        emit('text', { agentId: a.id, text: `session ended: ${(e as Error).message}` });
+        emit('text', { agentId: a.id, text: `session ended: ${(e as Error).message}`, notice: true, failed: true }); // a server marker, not the agent's words: the throw's own finish line must unfold the agent's last real report, never the marker
         if (!reported && a.status === 'error') reportEnded(a);
       }
     } finally {
@@ -1745,7 +1769,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const until = Date.now() + 5200;
     while (sessions.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
     for (const [id, s] of [...sessions]) kill(id, s);
-    emit('text', { agentId: ARBITER, text: why });
+    emit('text', { agentId: ARBITER, text: why, notice: true }); // a server notice (gray italic), not the arbiter's words: the report-text unfold skips it
   }
 
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
@@ -2175,9 +2199,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // appended after the step prompt, never for the arbiter, resolved from the effective connection at each
   // session start (an edit applies to the next session; a session under no connection reads the reserved
   // LOGIN_ID key, the login's own prompt). Kept off the stored stepPrompt on purpose: the
-  // pipeline's rolePromptOf comparison of a parked agent must not see it. agentOptions() and the
-  // /api/agent-prompt route build it here, so what the card shows is what the agent received; pure, with
-  // none of the ensureOwnNotes() side effect a session start carries.
+  // pipeline's rolePromptOf comparison of a parked agent must not see it. agentOptions() builds it here and
+  // the session start captures the result on the record (Agent.sentPrompt), so the card shows what the
+  // agent received; the /api/agent-prompt route reads that capture, composing here only as the pre-capture
+  // fallback; pure, with none of the ensureOwnNotes() side effect a session start carries.
   function composedPrompt(a: Agent): string {
     const team = a.id === ARBITER || (!!a.lead && depth(a) < MAX_DEPTH);
     const project = meta.project ? `\nThis workspace is about the project at ${meta.project}; spawn_agent uses it as repo unless you pass another.` : '';
@@ -2489,10 +2514,11 @@ export function createWorkspace(meta: WorkspaceMeta) {
     snapshot,
     agentLog,
     reportText,
-    // The composed system prompt of one agent exactly as a session start sends it (GET /api/agent-prompt, the
-    // card's prompt row); undefined for an unknown id, so the route answers 404. Read-only: composes from the
-    // current workspace meta, starts no session, changes nothing.
-    agentPrompt: (id: string): string | undefined => { const a = agents.get(id); return a ? composedPrompt(a) : undefined; },
+    // The composed system prompt of one agent exactly as its last session start sent it (GET /api/agent-prompt,
+    // the card's prompt row): the captured sent_prompt text of the record, with the live recomposition as the
+    // fallback for agents started before the capture existed; undefined for an unknown id, so the route answers
+    // 404. Read-only: starts no session, changes nothing.
+    agentPrompt: (id: string): string | undefined => { const a = agents.get(id); return a ? (a.sentPrompt ?? composedPrompt(a)) : undefined; },
     recent: (n: number) => history.slice(-Math.max(0, n)).map((en) => en.line), // the `&replay=N` backfill of /api/events (the Telegram bridge)
     summary,
     markReportSeen,
@@ -2538,7 +2564,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     noteJournalMoved: (key: string) => void (journalNote = [journalNote, `[workspace renamed] Your old journal files in ${meta.notes} were renamed to journal/YYYY-MM-DD-${key}.md; do not add to them. New entries go to ${workspaceDir(meta as { id: string; notes: string })}/journal/YYYY-MM-DD.md.`].filter(Boolean).join('\n\n')),
     markNotesTold: () => { try { mkdirSync(dir, { recursive: true }); writeFileSync(toldFile, ''); } catch {} },
     // For the temp-volume guard (src/server/tmpguard.ts): a chat warning from the system, and the cwds of the agents that run.
-    notice: (text: string) => emit('text', { agentId: ARBITER, text }),
+    notice: (text: string) => emit('text', { agentId: ARBITER, text, notice: true }),
     liveCwds: () => [...agents.values()].filter((x) => x.status !== 'stopped').map((x) => x.cwd),
     emitRunnerSettingsChanged: (d: object) => emit('runner_settings_changed', d),
     emitRunnerSourceDecided: (d: { name: string; hash: string; approved: boolean; reason?: string }) => (proposals.delete(`runner_source_proposed:${d.name}:${d.hash}`), emit('runner_source_decided', d)),

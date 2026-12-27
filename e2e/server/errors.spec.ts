@@ -9,6 +9,7 @@ test('an error result: status error, the log says why, the next message works', 
   await say(page, id, 'say partial\nfail error_during_execution\nsay never');
   await expect(page.locator('#core')).toHaveClass(/\berror\b/);
   await expect(page.locator('#log .result')).toHaveText(/error: error_during_execution · \$0\.000/);
+  await expect(page.locator('#log .result')).toHaveClass('result err'); // a failed turn's result line is red, done and stopped stay cyan
   await expect(line(page, 'partial')).toBeVisible();
   await expect(line(page, 'never')).toHaveCount(0); // the turn ended at the error
   expect(events(id).filter((e) => e.type === 'status' && e.agentId === 'arbiter').map((e) => e.status).slice(-2)).toEqual(['running', 'error']);
@@ -18,8 +19,25 @@ test('an error result: status error, the log says why, the next message works', 
   await expect(line(page, 'recovered')).toBeVisible();
   await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
   await expect(page.locator('#log .result').last()).toHaveText(/done · \$0\.000/);
+  await expect(page.locator('#log .result').last()).toHaveClass('result');
   await page.reload(); // the replayed log tells the two turns apart too
   await expect(page.locator('#log .result')).toHaveText([/error: error_during_execution/, /done/]);
+  await expect(page.locator('#log .result')).toHaveClass(['result err', 'result']); // the replay keeps the red err class
+});
+
+// A crash without a result line: the session ended text event carries failed: true, so the chat line is red.
+test('a session that throws mid-stream: the session ended line is red and flagged failed', async ({ page }) => {
+  const name = uniq('crash');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, 'say partial\napithrow server_error');
+  const ended = line(page, 'session ended: Claude Code returned an error result: odd text');
+  await expect(ended).toBeVisible();
+  await expect(ended).toHaveClass('err'); // red: a crash, not the agent's words
+  expect(events(id).find((e) => e.type === 'text' && String(e.text).startsWith('session ended: ')).failed).toBe(true);
+  await page.reload(); // the replay keeps the red class
+  await open(page, name);
+  await expect(line(page, 'session ended: Claude Code returned an error result: odd text')).toHaveClass('err');
 });
 
 test('an agent that ends with an error reports it to Jarvis', async ({ page }) => {

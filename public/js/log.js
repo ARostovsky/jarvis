@@ -6,8 +6,10 @@ import { fmtTs, fmtTook } from './util/time.js';
 import { toast } from './util/toast.js';
 
 // `cost` is shown as a separate part of the line so the cost filter can hide just that. The wall time of a tool call is its own `dur` span the same way.
-// `extra` carries what a capped line needs to unfold: `ref` (the report fetch anchor) or `full` (the whole local text), and `notes`, the finish text's own
-// lines past its header (the gate and server notes), which the unfold grows below the fetched report body.
+// `extra` carries what a capped line needs to unfold: `ref` (the report fetch anchor), `full` (the whole local text) or `tree` (the tool input whose pretty
+// JSON the block grows, no fetch: the input rides in the event), and `notes`, the finish text's own lines past its header (the gate and server notes),
+// which the unfold grows below the fetched report body.
+const TOOL_CAP = 200; // raw chars of a tool input's JSON past which the line shows a capped preview with the unfold link
 function log(id, cls, text, cost, at, toolUseId, extra) {
   const a = agents.get(id);
   if (!a) return;
@@ -20,8 +22,11 @@ function log(id, cls, text, cost, at, toolUseId, extra) {
 // `pos` is the event's own log position (the stream's `curPos`, the fetch answer's `positions[i]`): the anchor a finish line's unfold fetches from.
 function logLines(e, statusOf, pos) {
   switch (e.type) {
-    case 'text': return [[e.agentId, e.pn ? 'pn' : '', e.text]]; // pn: the autoscale pool lines, the class the Pipeline notices filter hides
-    case 'tool': return [[e.agentId, 'tool', `→ ${e.name} ${JSON.stringify(e.input)}`, undefined, e.toolUseId]]; // no cut: the full text is the point
+    case 'text': return [[e.agentId, e.pn ? `pn${e.pipe ? ' pipe' : ''}` : e.pipe ? 'pipe' : e.failed ? 'err' : e.notice ? 'notice' : '', e.text]]; // pipe: a pipeline line (green); pn: the autoscale pool subset the Pipeline notices filter hides (old logs pre-pipe keep the bare pn); notice: the server's own non-pipeline lines (gray italic); failed: the session-ended crash line (red)
+    case 'tool': { // no cut below the cap: the full text is the point. A bigger input stays one capped raw line whose unfold grows the pretty tree below it
+      const raw = JSON.stringify(e.input), big = raw !== undefined && raw.length > TOOL_CAP;
+      return [[e.agentId, 'tool', `→ ${e.name} ${big ? `${raw.slice(0, TOOL_CAP)}…` : raw}`, undefined, e.toolUseId, big ? { tree: e.input } : undefined]];
+    }
     case 'routed': {
       // Messages from the user or from the agent's own parent are its inputs; from anyone else, reports.
       const input = e.from === 'user' || e.from === parentOf(e.to);
@@ -47,9 +52,10 @@ function logLines(e, statusOf, pos) {
       return [[e.from, 'note', `✎ board #${e.n} → ${e.to.map(who).join(', ')}: ${e.text}`], ...to.map((id) => [id, 'note', `✎ board #${e.n} from ${who(e.from)}: ${e.text}`])];
     }
     case 'intercom': return [[ARBITER, 'note', `✉ from ${e.fromName}: ${e.text}`]];
-    case 'result': { // an error result's text says why (error: <subtype>). The status error may come after the result (the server sets it once the git work of the turn end is done), so `failed` decides; logs from before `failed` existed hold the status error before the result
+    case 'result': { // an error result's text says why (error: <subtype>), and the err class paints it red; done and stopped stay cyan. The status error may come after the result (the server sets it once the git work of the turn end is done), so `failed` decides; logs from before `failed` existed hold the status error before the result
       const st = statusOf(e.agentId);
-      return [[e.agentId, 'result', st === 'stopped' ? '■ stopped' : st === 'error' || e.failed ? `■ ${e.text}` : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
+      const err = st !== 'stopped' && (st === 'error' || e.failed);
+      return [[e.agentId, err ? 'result err' : 'result', st === 'stopped' ? '■ stopped' : err ? `■ ${e.text}` : '■ done', ` · $${e.costUsd.toFixed(3)}`]];
     }
     case 'compacted': return [[e.agentId, 'result', e.trigger === 'reset' ? `⇣ context reset at ${kTok(e.pre)}` : `⇣ ${e.trigger === 'auto' ? 'auto-' : ''}compacted ${kTok(e.pre)}${e.post ? ` → ${kTok(e.post)}` : ''}`]];
   }
@@ -109,35 +115,74 @@ function loadFull(id) {
 // under the pointer; a second click collapses the block back. A finish line fetches its report through
 // /api/report-text anchored at the line's own log position and grows the fetched body with the line's own notes
 // below it (the gate and server notes the finish text carries past its header); a cut outgoing line already
-// holds the whole text locally. The block trims trailing blank lines and spaces for display only; the stored
+// holds the whole text locally. A big tool call grows the pretty JSON tree of its input instead, built locally
+// from the event, no fetch. The block trims trailing blank lines and spaces for display only; the stored
 // text never changes. A rebuilt log (agent switch, earlier lines) folds every line again: an open block is a
 // view state, not stored data.
 function unfold(line, extra) {
   const aff = document.createElement('span');
   aff.className = 'unf';
   let block = null; // the grown block of the open state; null while folded
-  const grow = (text) => {
+  const grow = (children) => {
     block = document.createElement('div');
     block.className = `unfold ${line.className}`; // the line's own class: the VIEW filters hide the block with its line
     const body = Object.assign(document.createElement('div'), { className: 'ubody' });
-    body.append(...renderMd(String(text).trimEnd()));
+    body.append(...children);
     block.append(body);
     line.after(block);
     aff.textContent = 'fold ▴';
   };
   aff.onclick = () => {
     if (block) { block.remove(); block = null; aff.textContent = 'unfold full text ▾'; return; }
-    if (extra.full) return grow(extra.full);
+    if (extra.full) return grow(renderMd(String(extra.full).trimEnd()));
+    if (extra.tree !== undefined) return grow([jsonTree(extra.tree)]);
     if (aff.dataset.busy) return; // the fetch is in flight: no second click grows a second block
     aff.dataset.busy = '1';
     fetch(`/api/report-text?ws=${encodeURIComponent(WS)}&from=${encodeURIComponent(extra.ref.from)}&pos=${extra.ref.pos}`)
       .then((r) => { if (!r.ok) throw new Error(`report ${r.status}`); return r.json(); })
-      .then((a) => { delete aff.dataset.busy; grow([String(a.text ?? '').trimEnd(), extra.notes].filter(Boolean).join('\n')); })
+      .then((a) => { delete aff.dataset.busy; grow(renderMd([String(a.text ?? '').trimEnd(), extra.notes].filter(Boolean).join('\n'))); })
       .catch(() => { delete aff.dataset.busy; toast('unfold failed: the report text is not reachable'); });
   };
   aff.textContent = 'unfold full text ▾';
   return aff;
 }
+// The pretty JSON tree of a big tool input. The root always shows its one level; every value node past the
+// FOLD_CAP rendered chars starts as one line instead (a char or line counter for a string, item or key counts
+// for a structure), its link opens exactly that one level in place and its children obey the same rule, so a
+// deep payload never floods the block. Plain text, never rendered markdown: it is code. The fold link of a
+// tall open node sits on its opening line, never below the ubody cap.
+const FOLD_CAP = 80;
+const valSize = (v) => (typeof v === 'string' ? v.length : v != null && typeof v === 'object' ? JSON.stringify(v).length : String(v).length);
+const jsonNode = (key, val, depth, open) => {
+  const wrap = document.createElement('div');
+  const label = key === undefined ? '' : `${JSON.stringify(key)}: `;
+  const row = (d, txt) => { const el = document.createElement('div'); el.style.marginLeft = `${d * 14}px`; el.textContent = txt; return el; };
+  if (val == null || typeof val !== 'object') {
+    if (typeof val !== 'string' || val.length <= FOLD_CAP) { wrap.append(row(depth, label + JSON.stringify(val))); return wrap; } // a short scalar: one inline line, nothing to fold
+    const n = val.split('\n').length, count = n > 1 ? `(${n} lines, ${val.length} chars)` : `(${val.length} chars)`;
+    return toggled(wrap, open, () => [row(depth, label + count)], () => [row(depth, label), row(depth + 1, val)]); // open prints the whole text one level deeper
+  }
+  const arr = Array.isArray(val), entries = arr ? val.map((x) => [undefined, x]) : Object.entries(val), brackets = arr ? ['[', ']'] : ['{', '}'];
+  if (valSize(val) <= FOLD_CAP) { wrap.append(row(depth, label + JSON.stringify(val))); return wrap; } // a small structure stays one inline row, nothing to fold
+  const closed = () => [row(depth, `${label}${brackets[0]} ... ${entries.length} ${entries.length === 1 ? (arr ? 'item' : 'key') : arr ? 'items' : 'keys'} ${brackets[1]}`)];
+  const opened = () => [row(depth, label + brackets[0]), ...entries.map(([k, v]) => jsonNode(k, v, depth + 1, false)), row(depth, brackets[1])];
+  return toggled(wrap, open, closed, opened);
+};
+const toggled = (wrap, open, closed, opened) => {
+  const aff = document.createElement('span');
+  aff.className = 'unf';
+  let isOpen = open;
+  const paint = () => {
+    const rows = (isOpen ? opened : closed)(); // rebuilt per toggle: a re-opened node starts its children folded again
+    (isOpen ? rows[0] : rows[rows.length - 1]).append(aff); // open: the link rides the opening line; folded: the one line itself
+    wrap.replaceChildren(...rows);
+    aff.textContent = isOpen ? 'fold ▴' : 'unfold ▾';
+  };
+  aff.onclick = () => { isOpen = !isOpen; paint(); };
+  paint();
+  return wrap;
+};
+const jsonTree = (input) => jsonNode(undefined, input, 0, true);
 function logLine(cls, text, cost, at, toolUseId, durs, extra) {
   const d = document.createElement('div');
   d.className = cls;
@@ -148,7 +193,7 @@ function logLine(cls, text, cost, at, toolUseId, durs, extra) {
     d.dataset.tool = toolUseId;
     d.append(Object.assign(document.createElement('span'), { className: 'dur', textContent: durs?.get(toolUseId) ?? ' · (in progress)' })); // old logs without toolUseId render no label, like a missing `at`
   }
-  if (extra?.ref || extra?.full) d.append(unfold(d, extra));
+  if (extra?.ref || extra?.full || extra?.tree !== undefined) d.append(unfold(d, extra));
   return d;
 }
 // Builds the log of the selected agent, fetching it first when the snapshot did not carry it. Also run at `ready`, because a reconnect replaces the agent entries.

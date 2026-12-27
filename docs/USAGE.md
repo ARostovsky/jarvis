@@ -30,18 +30,19 @@ Jarvis is in the center, agents around it. Each tab is a separate workspace: its
 ### Log and chat
 
 - Click a circle to open its log: task, messages, tool calls with their wall time, cost per step.
-- Above the log sits the agent's card: uniform collapsible rows, all closed until you click a label. **Step system prompt** opens the full prompt exactly as it was sent to the model, the role prompt and the whole wrapper around it, untruncated; **Task** holds the task text, **Working folder** the folder the agent works in. A row whose fact is missing is not shown at all. Jarvis's own card has **System prompt** and **Working folder** only.
+- Above the log sits the agent's card: uniform collapsible rows, all closed until you click a label. **System prompt** opens the full prompt exactly as it was sent to the model, the role prompt and the whole wrapper around it, untruncated; **Task** holds the task text, **Working folder** the folder the agent works in. A row whose fact is missing is not shown at all, except the prompt row: every agent runs on a system prompt, so it always shows. Jarvis's own card has **System prompt** and **Working folder** only.
 - A long log shows its last 300 lines; **▲ N earlier lines** at the top shows the rest. Nothing is deleted.
 - A finished report shows only its header line (agent, verdict, size) with an **unfold full text** link: the click grows the whole report below the line, rendered as markdown with its own scrollbar, and **fold** collapses it back. The same link on a cut outgoing message grows the whole message. No preview text clutters the chat.
 - An agent's log loads when you open it, so switching to a workspace with hundreds of agents stays fast.
 - Switching workspace opens the Jarvis chat at once with a "loading…" line, until the new log arrives.
 - Give goals in Jarvis's chat. Other agents' inputs are locked; double-click one to write anyway.
+- Line colors tell speakers apart: your words and their outgoing mirrors amber, agent speech the normal text color, tool calls muted, reports tan, board notes violet, pipeline notices green, other server notices (gate markers, disk warnings, restart notes) gray italic, and a failed turn's result line or a crashed session's `session ended` line red.
 
 ![An agent's log: the task, messages to its helpers, a board note, the cost](screenshots/agent.png)
 
 ![An agent's tool calls: the Read of the fixture and the Bash rerun, each with its wall time](screenshots/agent-tools.png)
 
-Tool calls are off by default. The shot above shows a log with the VIEW menu's **Tool calls** toggle turned on; the wall times ride the same lines only after you enable them. The VIEW menu reads in three groups (Agent lines, Chat details, Panels); its **Pipeline notices** row appears only in a workspace that has pipelines and hides the autoscale pool chat lines, off by default.
+Tool calls are off by default. The shot above shows a log with the VIEW menu's **Tool calls** toggle turned on; the wall times ride the same lines only after you enable them. A tool call with a big input stays one capped line with an **unfold full text** link: the click grows the input as a pretty JSON tree below the line, where every heavy value starts folded to a one-line counter and a click opens one level at a time. The VIEW menu reads in three groups (Agent lines, Chat details, Panels); its **Pipeline notices** row appears only in a workspace that has pipelines and hides the autoscale pool chat lines, off by default.
 
 ### Approvals
 

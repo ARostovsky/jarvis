@@ -84,7 +84,7 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   await node(page, `${pid}a`).press('Enter');
   const sp = page.locator('#stepprompt'), task = page.locator('#taskrow'), cwd = page.locator('#cwdrow');
   await expect(sp).toBeVisible();
-  await expect(sp.locator('summary')).toHaveText('Step system prompt');
+  await expect(sp.locator('summary')).toHaveText('System prompt');
   await expect(sp).not.toHaveAttribute('open', ''); // every card row is collapsed by default
   await sp.locator('summary').click();
   await expect(sp.locator('pre')).toHaveText(appends(events(ws), first.id).at(-1)!); // the FULL composed prompt, the step text its tail (the lazy fetch of the row)
@@ -106,7 +106,7 @@ test('a step system_prompt ends the agent system prompt, the messages carry only
   await cwd.locator('summary').press('Enter');
   await node(page, `${pid}b`).press('Enter');
   await expect(sp).toBeVisible(); // the role's static prompt shows too
-  await expect(sp.locator('summary')).toHaveText('Step system prompt');
+  await expect(sp.locator('summary')).toHaveText('System prompt');
   await sp.locator('summary').click();
   await expect(sp.locator('pre')).toHaveText(/coder/); // b's own composed prompt, refetched for its entry
   // The switch refilled the card with agent b's values: its task is the prompt without the item render.
@@ -174,7 +174,7 @@ test.describe('restart', () => {
     await page.evaluate(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { card: true } })), [ws]);
     await node(page, `${pid}a`).press('Enter');
     await expect(page.locator('#stepprompt')).toBeVisible();
-    await expect(page.locator('#stepprompt summary')).toHaveText('Step system prompt');
+    await expect(page.locator('#stepprompt summary')).toHaveText('System prompt');
     await page.locator('#stepprompt summary').click();
     await expect(page.locator('#stepprompt pre')).toHaveText(appends(log(), id)[0]); // the card serves the full composed prompt, the same bytes the route answered
     // Item 1 goes on to b and ends; item 2 reaches the parked agent as a resumed turn.
