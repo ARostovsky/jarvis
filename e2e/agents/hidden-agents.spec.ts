@@ -277,10 +277,10 @@ test('a lead fan pages its long-stopped moons newest-first behind the gray contr
   await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // re-capped: the trail is gone with the arc
 });
 
-// Q7=B: "Hide idle agents" reaches every level. A busy lead keeps working, but its idle moons fold into
-// the cyan badge and its stopped ones hand-hide with no gray handle (an empty pool renders nothing); a
-// stopped single folds into the core's gray count and a fresh-idle single into its cyan count. A hidden
-// moon is back the moment it works again, and a fully clean fan shows no badge at all.
+// Q7=B: "Hide idle agents" reaches every level. A busy lead keeps working, but its fresh idle moons fold
+// into the cyan badge and its stopped ones behind its own parked gray handle; a stopped single folds
+// into the core's gray count and a fresh-idle single into its cyan count. A hidden moon is back the
+// moment it works again, and a fully clean fan shows no badge at all.
 test('"Hide idle agents" folds a busy lead\'s idle moons into its badges, stopped singles into the core gray handle and fresh ones into its cyan count', async ({ page }) => {
   const name = uniq('hideall');
   const id = await createWs(page, name, { project: makeRepo() });
@@ -305,9 +305,9 @@ test('"Hide idle agents" folds a busy lead\'s idle moons into its badges, stoppe
   await page.getByRole('menuitem', { name: 'Hide idle agents' }).click();
   for (const m of [m1, m2, m3, stale, notes]) await expect(m).toHaveClass(/folded/);
   await expect(fixer).not.toHaveClass(/folded/); // the busy lead stays with its badges
-  await expect(fixer.locator('.badge:not(.gray)')).toHaveText('+2'); // the idle moons fold into the cyan badge
-  await expect(fixer.locator('.badge.gray:not(.more)')).toBeHidden(); // the stopped moon is hand-hidden: an empty pool renders no controls
-  await expect(fixer.locator('.badge.gray.more')).toBeHidden();
+  await expect(fixer.locator('.badge:not(.gray)')).toHaveText('+2'); // the fresh idle moons fold into the cyan badge
+  await expect(fixer.locator('.badge.gray:not(.more)')).toHaveText('+1'); // the stopped moon folds behind its lead's own parked handle: the count never loses it
+  await expect(fixer.locator('.badge.gray.more')).toBeHidden(); // a closed pool carries no remainder
   await expect(page.locator('#coreGray')).toHaveText('+1'); // the stopped single into the core's gray count
   await expect(page.locator('#coreBadge')).toHaveText('+1'); // the fresh-idle single into the core's cyan count
   expect((await post(page, '/api/send', { ws: id, id: spawned(id, 'm1')()!, text: 'sleep 60000' })).ok()).toBe(true);
@@ -348,8 +348,8 @@ test('both cyan minuses stay over dimmed idle moons, and each takes them', async
   await page.getByRole('menuitem', { name: 'Hide idle agents' }).click();
   for (const n of ['dim1', 'dim2']) await expect(dim(n)).toHaveClass(/folded/);
   await expect(lead.locator('.badge:not(.gray)')).toBeHidden(); // nothing fresh hidden, nothing left to take: no badge
-  await expect(lead.locator('.badge.gray:not(.more)')).toBeHidden(); // the pool is empty by hand: no gray controls
-  await expect(lead.locator('.badge.gray.more')).toBeHidden();
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+2'); // the dimmed moons fold behind their lead's own parked handle
+  await expect(lead.locator('.badge.gray.more')).toBeHidden(); // a closed pool carries no remainder
   await expect(page.locator('#coreBadge')).toBeHidden(); // the action is a no-op now: no core badge
 });
 
@@ -590,13 +590,13 @@ test('the parked core gray handle answers a real mouse click in every cyan state
 });
 
 // The lockout of the live complaint: gray agents hand-hidden under the old build (the node menu's
-// Hide on a gray top) never came back, because Show all agents cleared only the fresh entries and the
-// pool counts only what no hand entry hides. Now Show all agents wipes the whole hand store (no gray
-// entry survives it) and the pool counts every gray agent again; the cyan minus and the menu's Hide
-// idle agents stay the one full-reach hide: with the pool open it takes the fresh idles and closes the
-// pool, and the cyan plus after that brings back the fresh group alone, the pool keeping its closed
-// state.
-test('Show all agents wipes the gray hand entries back into the pool, and the cyan minus hides the fresh idles and closes the open pool', async ({ page }) => {
+// Hide on a gray top) never came back, and the whole pool hand-hidden left a dead rim. Now the gray
+// side owns every hide of its own: the menu's Hide on a gray top closes its pool (no hand entry, the
+// handle keeps the whole count and answers again), a pool click clears any hand entry an old build
+// did write (the partition test below), and the cyan minus stays the one full-reach hide: with the
+// pool open it takes the fresh idles and closes the pool, and the cyan plus after that brings back
+// the fresh group alone, the pool keeping its closed state.
+test('a gray top\'s Hide closes its pool and never locks out, and the cyan minus hides the fresh idles and closes the open pool', async ({ page }) => {
   const name = uniq('locked');
   const id = await createWs(page, name, { project: makeRepo() });
   await open(page, name);
@@ -611,20 +611,18 @@ test('Show all agents wipes the gray hand entries back into the pool, and the cy
   const store = () => page.evaluate((k) => Object.keys(JSON.parse(localStorage.getItem(k) ?? '{}')), `jarvis.hidden.${id}`);
   await expect(ft).not.toHaveClass(/folded/); // the fresh top stays out on the ring
   await expect(page.locator('#coreGray')).toHaveText('+3'); // the closed pool behind its parked handle
-  await page.locator('#coreGray').dispatchEvent('click'); // open the tail: the grays come out for their hand-hide
-  for (const n of ['g1', 'g2', 'g3']) {
-    await expect(gray(n)).not.toHaveClass(/folded/);
-    await gray(n).dispatchEvent('contextmenu');
-    await page.getByRole('menuitem', { name: 'Hide', exact: true }).click(); // the old build's hide: a gray top gets a hand entry
-  }
-  expect(await store()).toHaveLength(3); // the gray entries alone, the fresh group untouched
-  await expect(page.locator('#coreGray')).toBeHidden(); // the whole pool hand-hidden: the locked-out symptom, a dead rim
-  // Show all agents wipes the gray entries: the pool counts them again and reveals them
-  await page.locator('#core').dispatchEvent('contextmenu');
-  await page.getByRole('menuitem', { name: 'Show all agents' }).click();
-  expect(await store()).toEqual([]); // no gray entry survives the action
-  await expect(page.locator('#coreGray')).toHaveText('−'); // the pool kept its open state through the wipe: all three wiped grays are back on the tail
+  await page.locator('#coreGray').dispatchEvent('click'); // open the tail: the grays come out
   for (const n of ['g1', 'g2', 'g3']) await expect(gray(n)).not.toHaveClass(/folded/);
+  for (const n of ['g1', 'g2', 'g3']) {
+    await gray(n).dispatchEvent('contextmenu');
+    await page.getByRole('menuitem', { name: 'Hide', exact: true }).click(); // a gray top's Hide closes its pool, the gray side's own hide verb: no hand entry
+    for (const g of ['g1', 'g2', 'g3']) await expect(gray(g)).toHaveClass(/folded/); // the closed pool holds the whole tail
+  }
+  expect(await store()).toEqual([]); // no gray entry written, the fresh group untouched
+  await expect(page.locator('#coreGray')).toHaveText('+3'); // parked with the whole count: never the locked-out dead rim
+  await page.locator('#coreGray').dispatchEvent('click'); // the parked handle still answers: the pool reveals again
+  for (const n of ['g1', 'g2', 'g3']) await expect(gray(n)).not.toHaveClass(/folded/);
+  await expect(page.locator('#coreGray')).toHaveText('−');
   await page.locator('#coreGray').dispatchEvent('click'); // close again: the cyan minus below finds the pool open
   for (const n of ['g1', 'g2', 'g3']) await expect(gray(n)).toHaveClass(/folded/);
   await expect(page.locator('#coreGray')).toHaveText('+3'); // the full pool back in the parked count, revealable again
@@ -643,5 +641,199 @@ test('Show all agents wipes the gray hand entries back into the pool, and the cy
   await expect(ft).not.toHaveClass(/folded/);
   for (const n of ['g1', 'g2', 'g3']) await expect(gray(n)).toHaveClass(/folded/);
   await expect(page.locator('#coreGray')).toHaveText('+3');
-  expect(await store()).toEqual([]); // the gray entries stay wiped, nothing locked out
+  expect(await store()).toEqual([]); // no gray entry was ever written, nothing locked out
+});
+
+// The live complaint, a lead's own counters: a folded lead's +4 lost a child on expand (a gray moon
+// with a hand entry an old build wrote sat outside every count, the cyan badge counting fresh hides
+// only and the gray pool refusing hand entries), and the open fan's cyan +1 folded the whole fan
+// instead of revealing its moons. The partition must be whole: every child is revealed or behind
+// exactly one counter, and each counter's click reveals its own subset alone.
+test('a lead\'s counters partition its children, and each click reveals its own subset', async ({ page }) => {
+  const name = uniq('mooncount');
+  const id = await createWs(page, name, { project: makeRepo() });
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'lead', task: `${spawnKid('work')}\n${spawnKid('shy')}\n${spawnKid('old1')}\n${spawnKid('old2')}\nsay lead done`, lead: true })}`);
+  for (const n of ['work', 'shy', 'old1', 'old2']) {
+    await expect.poll(spawned(id, n)).toBeTruthy();
+    await idleIs(id, spawned(id, n)()!);
+  }
+  const node = (n: string) => page.locator('#nodes .node', { hasText: n });
+  const lead = node('lead');
+  const store = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), `jarvis.hidden.${id}`);
+  await node('shy').dispatchEvent('contextmenu');
+  await page.getByRole('menuitem', { name: 'Hide', exact: true }).click(); // a fresh moon hidden by hand: the cyan side's own
+  // old2 carries a hand entry an old build wrote on a gray moon, the complaint's vanished agent
+  await page.addInitScript(([k, old2]) => { const v = JSON.parse(localStorage.getItem(k) ?? '{}'); v[old2] = Date.now(); localStorage.setItem(k, JSON.stringify(v)); }, [`jarvis.hidden.${id}`, spawned(id, 'old2')()!]);
+  await open(page, name); // reload: the entry rides the hand store through the replay
+  await expect(page.locator('#log .report').first()).toBeAttached(); // the replay is through
+  await stopOld(page, spawned(id, 'old1')()!);
+  await stopOld(page, spawned(id, 'old2')()!);
+  for (const n of ['work', 'shy', 'old1', 'old2']) await expect(node(n)).toHaveClass(/folded/); // the idle lead auto-folds its fan
+  await expect(lead.locator('.badge:not(.gray)')).toHaveText('+4'); // folded: one badge, the whole fan behind it
+  await lead.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // expand
+  await expect(node('work')).not.toHaveClass(/folded/); // the fresh moon takes the bright arc
+  await expect(node('shy')).toHaveClass(/folded/); // shy waits behind the cyan count
+  await expect(lead.locator('.badge:not(.gray)')).toHaveText('+1');
+  for (const n of ['old1', 'old2']) await expect(node(n)).not.toHaveClass(/folded/); // the open pool pages both grays out, old2's hand entry included
+  await lead.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the rim minus closes the pool: the complaint's collapsed state
+  for (const n of ['old1', 'old2']) await expect(node(n)).toHaveClass(/folded/);
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+2'); // both grays behind the gray count: the partition never loses old2
+  await expect(lead.locator('.badge.gray.more')).toBeHidden();
+  // the partition is whole: one moon revealed, one behind the cyan count, two behind the gray count, four in all
+  await lead.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // the cyan +1 reveals its own subset, never folds the fan
+  await expect(node('shy')).not.toHaveClass(/folded/);
+  await expect(node('work')).not.toHaveClass(/folded/); // the fan stays open, nothing hides again
+  await expect(lead.locator('.badge:not(.gray)')).toHaveText('−'); // the polarity flip: everything the plus counted is shown, the badge is a fold control again
+  expect(Object.keys(await store())).toEqual([spawned(id, 'old2')()!]); // the cyan click leaves the gray side's old entry alone
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+2'); // the gray count untouched by the cyan click
+  await lead.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the gray +2 reveals its own subset and clears the old entry
+  for (const n of ['old1', 'old2']) await expect(node(n)).not.toHaveClass(/folded/);
+  expect(await store()).toEqual({}); // the pool's opening click takes its grays back from the old hand entries
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('−');
+});
+
+// The core's cyan minus promises a hide, and its click keeps the promise: a fresh moon hidden by hand
+// is its lead's own +N business, so its entry may never turn the core's minus into a reveal. The
+// minus hides the idles it names, the moon stays behind its lead's badge, and the lead's own plus
+// brings its moons back.
+test('the core minus with a fresh moon hidden by hand hides the idles and never reveals the moon', async ({ page }) => {
+  const name = uniq('moonhide');
+  const id = await createWs(page, name, { project: makeRepo() });
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'fixer', task: `${spawnKid('m1')}\n${spawnKid('m2')}\nsleep 60000\nsay fixer done`, lead: true })}`);
+  const fixer = page.locator('#nodes .node', { hasText: 'fixer' });
+  const m1 = page.locator('#nodes .node', { hasText: 'm1' }), m2 = page.locator('#nodes .node', { hasText: 'm2' });
+  for (const n of ['m1', 'm2']) {
+    await expect.poll(spawned(id, n)).toBeTruthy();
+    await idleIs(id, spawned(id, n)()!);
+  }
+  await expect(fixer).toHaveClass(/running/);
+  await fixer.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // unfold: both moons on the bright arc
+  await expect(m1).not.toHaveClass(/folded/);
+  await m1.dispatchEvent('contextmenu');
+  await page.getByRole('menuitem', { name: 'Hide', exact: true }).click(); // a fresh moon hidden by hand: its lead's business, not the core's
+  await expect(m1).toHaveClass(/folded/);
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // no fresh top hidden, the idle moon still takeable: the minus renders
+  await page.locator('#coreBadge').dispatchEvent('click'); // the minus click: a hide, never the reveal of the moon's entry
+  await expect(m1).toHaveClass(/folded/); // the moon's entry survives the core click
+  await expect(m2).toHaveClass(/folded/); // the minus takes the other idle moon
+  await expect(fixer).not.toHaveClass(/folded/); // the busy lead stays
+  await expect(fixer.locator('.badge:not(.gray)')).toHaveText('+2'); // both moons behind their lead's own count
+  await expect(page.locator('#coreBadge')).toBeHidden(); // nothing left to take: no core badge
+  const store = () => page.evaluate((k) => Object.keys(JSON.parse(localStorage.getItem(k) ?? '{}')).sort(), `jarvis.hidden.${id}`);
+  expect(await store()).toEqual([spawned(id, 'm1')()!, spawned(id, 'm2')()!].sort());
+  await fixer.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // the lead's own +2 reveals exactly its moons
+  await expect(m1).not.toHaveClass(/folded/);
+  await expect(m2).not.toHaveClass(/folded/);
+  await expect(fixer.locator('.badge:not(.gray)')).toHaveText('−'); // the polarity flip: its own set fully shown
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // the moons takeable again: the core's own minus is back
+  expect(await store()).toEqual([]);
+});
+
+// The parked +N on the core's rim counts what a click would actually reveal: the selected gray top is
+// the chat's carve-out and stays visible with the pool closed, so it never rides the count, and the
+// click brings out exactly the rest.
+test('the core gray parked count leaves the selected gray top out and reveals exactly what it counted', async ({ page }) => {
+  const name = uniq('parkcount');
+  const id = await createWs(page, name, { project: makeRepo() });
+  await open(page, name);
+  for (const n of ['g1', 'g2', 'g3', 'ft']) await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`);
+  for (const n of ['g1', 'g2', 'g3', 'ft']) {
+    await expect.poll(spawned(id, n)).toBeTruthy();
+    await idleIs(id, spawned(id, n)()!);
+  }
+  for (const n of ['g1', 'g2', 'g3']) await stopOld(page, spawned(id, n)()!);
+  const node = (n: string) => page.locator('#nodes .node', { hasText: n });
+  const handle = page.locator('#coreGray');
+  for (const n of ['g1', 'g2', 'g3']) await expect(node(n)).toHaveClass(/folded/); // the pool is closed
+  await expect(handle).toHaveText('+3'); // the whole pool parked while the chat is on Jarvis
+  await handle.dispatchEvent('click'); // open the tail
+  for (const n of ['g1', 'g2', 'g3']) await expect(node(n)).not.toHaveClass(/folded/);
+  await expect(handle).toHaveText('−');
+  await page.evaluate((k) => (window as any).select(k), spawned(id, 'g2')()!); // the chat opens on a gray top
+  await handle.dispatchEvent('click'); // close: the carve-out keeps the selected top on the ring
+  await expect(node('g2')).not.toHaveClass(/folded/); // the selected top stays visible with the pool closed
+  for (const n of ['g1', 'g3']) await expect(node(n)).toHaveClass(/folded/);
+  await expect(handle).toHaveText('+2'); // the parked count leaves the visible carve-out out
+  await handle.dispatchEvent('click'); // the +2 opens the pool with exactly the two it counted
+  for (const n of ['g1', 'g2', 'g3']) await expect(node(n)).not.toHaveClass(/folded/);
+  await expect(handle).toHaveText('−');
+  await expect(page.locator('#coreGrayMore')).toBeHidden(); // nothing remains: no remainder badge
+});
+
+// The carve-out's other half: the parent of the selected agent stays visible with the core pool
+// closed and out of its parked count, and with the pool's whole content carved out the badge counts
+// zero and renders nothing, honestly gone until the chat leaves the agent.
+test('the parked count excludes the parent of the selected agent and renders nothing at zero', async ({ page }) => {
+  const name = uniq('parkzero');
+  const id = await createWs(page, name, { project: makeRepo() });
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'pg', task: `${spawnKid('pk')}\nsay pg done`, lead: true })}`);
+  await expect.poll(spawned(id, 'pk')).toBeTruthy();
+  await idleIs(id, spawned(id, 'pk')()!);
+  await stopOld(page, spawned(id, 'pk')()!);
+  await stopOld(page, spawned(id, 'pg')()!); // the lead and its moon both cross: one gray top with one gray moon
+  const pg = page.locator('#nodes .node', { hasText: 'pg' }), pk = page.locator('#nodes .node', { hasText: 'pk' });
+  const handle = page.locator('#coreGray');
+  await expect(pg).toHaveClass(/folded/); // the closed pool holds the whole one-gray pool
+  await expect(handle).toHaveText('+1');
+  await handle.dispatchEvent('click'); // open the tail: the gray top comes out
+  await expect(pg).not.toHaveClass(/folded/);
+  await pg.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // the folded fan expands: the gray moon pages out too
+  await expect(pk).not.toHaveClass(/folded/);
+  await page.evaluate((k) => (window as any).select(k), spawned(id, 'pk')()!); // the chat opens on the moon
+  await handle.dispatchEvent('click'); // close: the parent carve-out keeps the lead on the ring
+  await expect(pg).not.toHaveClass(/folded/); // the selected agent's parent stays visible
+  await expect(pk).not.toHaveClass(/folded/);
+  await expect(handle).toBeHidden(); // the parked count would be zero: the badge renders nothing
+  await page.evaluate(() => (window as any).select('arbiter'));
+  await pg.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // fold the fan: a layout with no carve-outs
+  await expect(pg).toHaveClass(/folded/); // the chat back on Jarvis: the pool holds its whole content again
+  await expect(pk).toHaveClass(/folded/);
+  await expect(handle).toHaveText('+1');
+});
+
+// The 30 s pass is the one fold path without a click behind it, and it owes the open chat the same
+// fallback as every explicit fold op: a fresh moon whose chat is open crosses the 10-minute line with
+// its pool closed, the pass folds it, and the chat falls back to Jarvis instead of hanging on a
+// hidden node. Fake timers drive the pass itself; the moon's `since` sits just short of the line, so
+// the crossing happens inside the fast-forwarded time.
+test('the 30 s gray pass folds a crossing moon with its pool closed and falls back to Jarvis\'s chat', async ({ page }) => {
+  await page.clock.install();
+  const name = uniq('graypass');
+  const id = await createWs(page, name, { project: makeRepo() });
+  await open(page, name);
+  const spawnKid = (n: string) => `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: n, task: `say ${n} done` })}`;
+  await say(page, id, `tool mcp__jarvis__spawn_agent ${JSON.stringify({ name: 'keeper', task: `${spawnKid('cross')}\n${spawnKid('gone')}\nsleep 60000\nsay keeper done`, lead: true })}`);
+  for (const n of ['cross', 'gone']) {
+    await expect.poll(spawned(id, n)).toBeTruthy();
+    await idleIs(id, spawned(id, n)()!);
+  }
+  const keeper = page.locator('#nodes .node', { hasText: 'keeper' });
+  const cross = page.locator('#nodes .node', { hasText: 'cross' }), gone = page.locator('#nodes .node', { hasText: 'gone' });
+  await expect(keeper).toHaveClass(/running/);
+  await stopOld(page, spawned(id, 'gone')()!);
+  await page.evaluate((k) => { // the moon idles 9.5 minutes ago: fresh now, across the line inside the fast-forwarded time. The busy flip is only the injection vehicle, so it runs before the fan's own expand: a busy turn would drop the fan's override again.
+    const old = Date.now() - 9.5 * 60_000;
+    (window as any).handlers.status({ agentId: k, status: 'running', at: old });
+    (window as any).handlers.status({ agentId: k, status: 'idle', at: old });
+  }, spawned(id, 'cross')()!);
+  await keeper.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // unfold: cross fresh on the bright arc, gone on the open gray one
+  await expect(cross).not.toHaveClass(/folded/); // still fresh: the moon stays on the bright arc
+  await expect(gone).not.toHaveClass(/folded/);
+  await keeper.locator('.badge.gray:not(.more)').dispatchEvent('pointerdown'); // the rim minus closes the pool
+  await expect(gone).toHaveClass(/folded/);
+  await expect(keeper.locator('.badge.gray:not(.more)')).toHaveText('+1');
+  await page.evaluate((k) => (window as any).select(k), spawned(id, 'cross')()!); // the chat opens on the crossing moon
+  await page.clock.fastForward(90_000); // the 30 s pass runs inside the fast-forwarded time
+  await expect(cross).toHaveClass(/folded/); // the pass folded the crossed moon behind its closed pool
+  await expect(cross).not.toHaveClass(/selected/);
+  expect(await page.evaluate(() => (window as any).selected)).toBe('arbiter'); // the chat fell back to Jarvis
+  await expect(gone).toHaveClass(/folded/);
+  await expect(keeper).not.toHaveClass(/folded/);
+  await expect(keeper.locator('.badge.gray:not(.more)')).toHaveText('+2'); // both grays behind their lead's parked handle, the crossed moon included
 });
