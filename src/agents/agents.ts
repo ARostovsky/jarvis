@@ -1,7 +1,7 @@
-import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options, type McpSdkServerConfigWithInstance, type SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { EventEmitter } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { lstat as lstatP, mkdir as mkdirP, readdir as readdirP, rename as renameP, rm as rmP, unlink as unlinkP, writeFile as writeFileP } from 'node:fs/promises';
 import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, rmdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -63,6 +63,7 @@ import { metricsUiFile, seedMetricsUi, saveMetricsUi, type MetricsUi } from '../
 import { panelOrderFile, seedPanelOrder, savePanelOrder, type PanelOrder } from '../panels/panel-order.ts';
 import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runnerSourceScreenshot, usableSources } from '../runners/runner-source-admin.ts';
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, claudeConfigDir, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
+import { descendantsOf, terminateChildren } from './child-pids.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
 import { createCrons, cronView, MAX_CRONS, type Cron } from '../crons/crons.ts';
 import { cronPrompt, cronToolNames } from '../crons/crons-wiring.ts';
@@ -289,12 +290,21 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // When each agent last became idle or error (ms, in memory only): the idle-since clock the idle-TTL sweep reads.
   const idleSince = new Map<string, number>();
   let removedUsd = 0; // spend of deleted agents, rebuilt from the log (removed, removed_cost) so it survives restarts
-  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }>; bgTasks: Set<string>; refreshSquadTool?: () => void }; // bgTasks: the session's live SDK background tasks, per the background_tasks_changed level signal; refreshSquadTool pushes a fresh spawn_agent into the live session's jarvis MCP server after a squad edit (undefined when the session has no spawn_agent)
+  type Session = { push: (text: string, track?: boolean, senderWs?: string) => void; abort: AbortController; q: Query; interrupting?: boolean; timer?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; pushedAt?: number; pushSeq: number; seenSeq: number; unsettled: { seq: number; text: string }[]; senders: { seq: number; ws?: string }[]; handled: { text: string; reply: string }[]; born: boolean; force?: boolean; check?: () => void; saveTimer?: ReturnType<typeof setTimeout>; toolAt: Map<string, number>; bashCmd: Map<string, { command: string; cwd?: string }>; bgTasks: Set<string>; cliPid: { pid?: number }; refreshSquadTool?: () => void }; // bgTasks: the session's live SDK background tasks, per the background_tasks_changed level signal; cliPid: the CLI process of this session, filled by the spawn wrap below; refreshSquadTool pushes a fresh spawn_agent into the live session's jarvis MCP server after a squad edit (undefined when the session has no spawn_agent)
   const sessions = new Map<string, Session>();
   // Ends a session now and frees its slot, so a message sent after this starts a new one.
   // A tool call of a dying session never gets its result, so it is marked interrupted here (ms: null), never in progress forever.
   const cutTools = (id: string, s: Session) => { for (const [tid] of s.toolAt) emit('tool_done', { agentId: id, toolUseId: tid, ms: null }); s.toolAt.clear(); s.bashCmd.clear(); };
-  const kill = (id: string, s: Session) => (cutTools(id, s), cancelGate(id), s.abort.abort(), sessions.get(id) === s && sessions.delete(id)); // the gate dies first: archive removes the worktree right after
+  // The abort ends the CLI process (the SDK's own job), but the CLI's children are nobody's to end unless the
+  // server does it: a stop collects them while the CLI still lives (after its death they are orphans no parent
+  // link reaches) and SIGTERMs them, with the SIGKILL escalation a short grace later (child-pids.ts). The
+  // gate dies first: archive removes the worktree right after.
+  const kill = (id: string, s: Session) => {
+    cutTools(id, s), cancelGate(id);
+    const kids = s.cliPid.pid ? descendantsOf(s.cliPid.pid) : [];
+    if (kids.length) terminateChildren(kids);
+    s.abort.abort(), sessions.get(id) === s && sessions.delete(id);
+  };
   const compacting = new Set<string>(); // agents whose next result is a /compact, not a report for the parent
   const pendingAsks = new Map<string, { resolve: (allow: boolean, reply?: AskReply) => void; event: object }>();
 
@@ -726,11 +736,21 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // only jarvis's graceful stop remains (budgetStep, which never trips at $0 spend). The built-in Anthropic
     // login keeps the backstop: its total_cost_usd is real money.
     if (resolved && !priced(entry?.pricing)) delete opts.maxBudgetUsd;
+    // The CLI process of this session, captured by wrapping the SDK's spawn: its task messages carry no pids
+    // (BackgroundTaskSummary is ids only), and kill() needs the CLI pid to walk the CLI's live children and end
+    // them at a stop (child-pids.ts). The wrapper mirrors the SDK's own local spawn exactly (child_process.spawn
+    // with piped stdio, the forwarded abort signal and windowsHide); the cast only drops node's null from stdin.
+    const cliPid: { pid?: number } = {};
     const q = query({
       prompt: box,
       options: {
         cwd: a.cwd,
         ...conn,
+        spawnClaudeCodeProcess: (o) => {
+          const c = spawn(o.command, o.args, { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'], signal: o.signal, env: o.env, windowsHide: true });
+          cliPid.pid = c.pid;
+          return c as unknown as SpawnedProcess;
+        },
         settingSources: ['project', 'local'], // repo CLAUDE.md and settings, but not user plugins/hooks
         pathToClaudeCodeExecutable: claudeBinary(),
         // Without an explicit override the binary is never older than the SDK's, so it can take MCP config over stdin (keeps env/headers off the command line).
@@ -811,6 +831,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       toolAt: new Map(),
       bashCmd: new Map(),
       bgTasks: new Set(),
+      cliPid,
       refreshSquadTool,
     };
     resetBorn = false;
@@ -1105,8 +1126,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
             // completion re-invokes this session, and that later turn's end is the real finish, with the
             // then-current verdict and report. No report, no auto-move and no parent release now: the parent
             // keeps waiting for this child, and a stop or a session end releases it anyway (stopAgentCore and
-            // pump's finally both call releaseParent); the stop also kills the background commands, so nothing
-            // can wait forever. A turn that produced a real reply reports whatever tasks it holds: a logist that
+            // pump's finally both call releaseParent); the stop also ends the background commands with their CLI
+            // (kill's /proc sweep, child-pids.ts), so nothing can wait forever. A turn that produced a real reply reports whatever tasks it holds: a logist that
             // permanently runs a background process (a browser) would otherwise never reach its parent.
             if (s.bgTasks.size && !text) return;
             // arbiter: false: a clean verified report of a pipeline step agent moves its item on without waking the arbiter. Any throw falls back to the normal report.
@@ -1216,7 +1237,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     if (p.parentId && !ps?.bgTasks.size) { const fin = finishParts(p.id, 'idle', 'none', p.lastText); report(p, fin.delivered, true, undefined, fin.display); }
   }
 
-  // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before. No background-work suppression here, unlike the paths above: a stop kills the session's background commands (the parked-session rule) and a session that throws takes its CLI process with them, so nothing stays pending.
+  // A step agent that ends without a finished report of its own (the user stopped it mid-turn, or its session threw) must not leave its item in flight: the arbiter hears of it, and the pipeline line tells it to use verdict failed. Other agents send nothing, as before. No background-work suppression here, unlike the paths above: a stop ends the session's background commands together with their CLI (the parked-session rule, kill's /proc sweep), and a session that throws can no longer report its tasks, so nothing stays pending.
   function reportEnded(a: Agent) {
     if (a.parentId && pipelines.annotation(a.id, a.status)) { const fin = finishParts(a.id, a.status, 'none', a.lastText); report(a, fin.delivered, true, undefined, fin.display); }
   }
@@ -1775,7 +1796,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // Its permission prompts die with the session.
     for (const [reqId, p] of pendingAsks) if ((p.event as { agentId: string }).agentId === id) { asked = true; pendingAsks.delete(reqId); emit('answered', { reqId }); }
     // A parked agent has no turn to interrupt: its turn is over and its background commands die with the
-    // session, so it stops like a gated one instead of waiting out the interrupt window.
+    // session (kill ends the CLI's children too), so it stops like a gated one instead of waiting out the
+    // interrupt window.
     const parked = a.status === 'parked';
     held.delete(id);
     pending.delete(id);
@@ -1827,15 +1849,29 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const keep = squadOf()?.id;
     for (const e of logists.entries()) if (e.workspaceId === meta.id && e.squadId !== keep) logists.release(e);
     for (const a of agents.values()) if (a.sessionId) { a.sessionId = undefined; emit('session', { agentId: a.id, sessionId: undefined, connection: a.connection ?? '' }); }
-    await stopAll();
-    const until = Date.now() + 5200;
-    while (sessions.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
-    for (const [id, s] of [...sessions]) kill(id, s);
+    await endSessions();
     emit('text', { agentId: ARBITER, text: why, notice: true }); // a server notice (gray italic), not the arbiter's words: the report-text unfold skips it
   }
 
   // Stops everything that is working, waiting or holding a session. Each resumes on its next message.
   const stopAll = async () => { for (const a of [...agents.values()].filter((x) => working(x) || sessions.has(x.id))) await stopAgent(a.id); };
+
+  // Ends every live session of this workspace: stopAll's tidy end for working turns (cost counted, tidy and dropTmp
+  // run), the same bounded wait the detach path gives them, then kill for what is left (kill ends the CLI's children
+  // too). The connection-change detach (restartSessions) runs this; a stop signal's shutdown uses killSessions below.
+  const endSessions = async () => {
+    await stopAll();
+    const until = Date.now() + 5200;
+    while (sessions.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    for (const [id, s] of [...sessions]) kill(id, s);
+  };
+
+  // The stop signal's shutdown sweep, run by stopSessions below. Unlike the detach path the process exits right
+  // after, so no stopAll: its status flip would land in the log, and the boot replay keeps a stopped agent stopped
+  // forever, so every workspace would come back with all its agents stopped. No drain wait either, the exit must
+  // stay fast. `closed` mutes the dying sessions' late events exactly as the archive path does (the replay marks
+  // dangling tools and running agents its own way); kill still ends every CLI and its children, nothing orphans.
+  const killSessions = () => { closed = true; for (const [id, s] of [...sessions]) kill(id, s); };
 
   // A model change underneath live sessions (a squads file edit, a login model swap) re-lifts them: the
   // session stops the way a stop_agent does (a working turn is interrupted with its cost, the worktree and
@@ -2682,6 +2718,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     resetArbiterNow,
     deleteAgent,
     stopAll,
+    endSessions,
+    killSessions,
     cutTurns,
     restartSessions,
     relift, // a model change underneath live sessions: stop, fresh session, rewritten entry (see reliftCore)
@@ -2822,6 +2860,14 @@ setInterval(() => void sweepIdleAgents().catch((e) => console.error(`idle sweep 
 
 // Server shutdown: stops every workspace's runners (kill_on_stop daemons are killed, survive daemons keep running).
 export const stopRunners = () => Promise.all([...workspaces.values()].map((w) => Promise.all([w.jobs.stop(), w.pipeJobs.stop()])));
+
+// Server shutdown, after the runners: ends every workspace's live agent sessions (killSessions, a bare kill sweep
+// that mutes their late events and flips no status), so the agent CLIs and their setsid'd children die with the
+// server instead of orphaning into a double run. A workspace whose sweep throws logs one line and holds up
+// neither the others nor the exit.
+export const stopSessions = () => Promise.all([...workspaces.values()].map(async (w) => {
+  try { w.killSessions(); } catch (e) { console.error(`shutdown: cannot end the sessions of workspace ${w.meta.id}: ${(e as Error).message}`); }
+}));
 
 function saveRegistry() {
   // Temp file + rename: a crash mid-write never leaves a half-written registry.
