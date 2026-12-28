@@ -48,6 +48,9 @@
 // A session whose XDG_DATA_HOME holds fake-sdk-reply-<id> answers each turn whose script says nothing (a pushed
 // report, a plain user line) with the next block of that file, in order: blocks separated by a `---` line, each
 // `<input> [output] [cacheRead]` on its first line, the said text below.
+// The real SDK spawns the CLI process itself, and the server wraps that spawn (spawnClaudeCodeProcess) to learn the CLI pid, because a stop ends the CLI's children.
+// JARVIS_FAKE_SDK_CHILD_CMD emulates the spawn: set, the fake session runs `sh -c $JARVIS_FAKE_SDK_CHILD_CMD` as its "CLI" through the wrap, so a test can put
+// real background children behind an agent and expect its stop to end them. The query closing ends that process, as the SDK ends the real CLI.
 // Messages come in the real SDK's order: system init, then per tool an assistant tool_use, the tool runs, a user tool_result; then the result.
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -75,6 +78,11 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   const modelFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-model-${session_id}`); // the docs shots name each seeded session's own model
   const replyFile = join(process.env.XDG_DATA_HOME || tmpdir(), `fake-sdk-reply-${session_id}`); // the docs shots give a session's silent turns (a routed report no script line can answer) their own reply and usage
   const cwd = options.cwd ?? process.cwd();
+  // The optional real process behind a fake session (the header block): the spawn wrap names it as the session's CLI, so a stop's /proc sweep finds its children.
+  const fakeChild = process.env.JARVIS_FAKE_SDK_CHILD_CMD && options.spawnClaudeCodeProcess
+    ? options.spawnClaudeCodeProcess({ command: 'sh', args: ['-c', process.env.JARVIS_FAKE_SDK_CHILD_CMD], cwd, env: process.env, signal: options.abortController?.signal ?? new AbortController().signal })
+    : undefined;
+  if (fakeChild) fakeChild.once('error', () => {}); // node emits an AbortError on the process when its signal aborts; without a listener it throws through abort(), while the real SDK's transport listens for it
   // The real SDK rejects with this when its abortController fires (stop, archive).
   const aborted = new Promise<never>((_, reject) => {
     const fail = () => reject(new Error('Claude Code process aborted by user'));
@@ -346,29 +354,33 @@ export const query: typeof sdkQuery = ({ prompt, options = {} }) => {
   }
 
   async function* run(): AsyncGenerator<SDKMessage, void> {
-    for (;;) {
-      const next = await nextMessage();
-      if (!next) return;
-      const c = next.message.content;
-      interrupted = false, inTurn = true, woken = new Promise<void>((res) => (wake = res));
-      try {
-        if (next.uuid && laterIds.has(next.uuid)) { // like the real SDK: a status message first, then the model's first output a while later
-          yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'status', status: 'requesting' };
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-        yield* turn(typeof c === 'string' ? c : c.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
-        const w = bgWake; bgWake = null;
-        if (w) { // the real SDK notifies when the task completes (<ms> after the turn's result), then the wake turn it causes follows
-          await Promise.race([new Promise((r) => setTimeout(r, w.ms)), aborted]);
-          yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'task_notification', task_id: w.taskId, status: 'completed', output_file: '', summary: 'background command completed' };
-          bgLive.delete(w.taskId);
-          yield bgLevel(); // a finishing task leaves the live-task set after its notification
-          const uuid = randomUUID();
-          laterIds.add(uuid);
-          waiting.push({ ...base, uuid, type: 'user', message: { role: 'user', content: w.script.replace(/\\n/g, '\n') } });
-          arrived();
-        }
-      } finally { inTurn = false; }
+    try {
+      for (;;) {
+        const next = await nextMessage();
+        if (!next) return;
+        const c = next.message.content;
+        interrupted = false, inTurn = true, woken = new Promise<void>((res) => (wake = res));
+        try {
+          if (next.uuid && laterIds.has(next.uuid)) { // like the real SDK: a status message first, then the model's first output a while later
+            yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'status', status: 'requesting' };
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          yield* turn(typeof c === 'string' ? c : c.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
+          const w = bgWake; bgWake = null;
+          if (w) { // the real SDK notifies when the task completes (<ms> after the turn's result), then the wake turn it causes follows
+            await Promise.race([new Promise((r) => setTimeout(r, w.ms)), aborted]);
+            yield { ...base, uuid: randomUUID(), type: 'system', subtype: 'task_notification', task_id: w.taskId, status: 'completed', output_file: '', summary: 'background command completed' };
+            bgLive.delete(w.taskId);
+            yield bgLevel(); // a finishing task leaves the live-task set after its notification
+            const uuid = randomUUID();
+            laterIds.add(uuid);
+            waiting.push({ ...base, uuid, type: 'user', message: { role: 'user', content: w.script.replace(/\\n/g, '\n') } });
+            arrived();
+          }
+        } finally { inTurn = false; }
+      }
+    } finally {
+      try { fakeChild?.kill('SIGKILL'); } catch {} // the query closing ends the fake CLI, as the real SDK ends the real one
     }
   }
 
