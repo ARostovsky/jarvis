@@ -1,4 +1,4 @@
-import { active, busyTree, grayN, grayOf, grayLabel, hideableIdle, hiddenByHand, isFolded, newestFirst } from './fold.js';
+import { active, grayN, grayOf, grayLabel, hideableIdle, hiddenByHand, hiddenFreshTops, isFolded, newestFirst, topKept } from './fold.js';
 import { agents, ARBITER, kidsOf, parentOf, pos, R, replaying, selected } from './state.js';
 import { $ } from './util/dom.js';
 import { applyVB, orbit, screenAspect, userView, vb } from './viewport.js';
@@ -21,21 +21,22 @@ export const GRAY_CAP = 3; // stopped moons one gray-handle click reveals
 const badgeR = (n) => (n > 99 ? 22 : n > 9 ? 19 : 15); // the +N glyphs must fit the circle
 export function layout() {
   if (replaying) return; // the snapshot replay lays out once, at `ready`: per event it would fold and unfold groups that settle later and cost O(agents) each
-  const all = kidsOf(ARBITER), foldJ = isFolded(ARBITER), hand = hiddenByHand();
+  const all = kidsOf(ARBITER), hand = hiddenByHand();
   const gry = all.filter(grayOf); // the whole top-level pool, hand-hidden ones included
-  // What the core's handle can reveal, newest first: a hand-hidden gray top is out of the pool (its
-  // hide is its own), so the handle never shows a count it cannot expand, the dead-click bug.
-  const corePool = newestFirst(gry.filter((a) => !hand[a.agent.id]));
+  // What the core's handle can reveal, newest first: every gray top, hand entries included (an old
+  // build could write them), because the pool owns its grays and the opening click clears the entries.
+  const corePool = newestFirst(gry);
   // The core's gray arc: the newest GRAY_CAP per revealed page of the pool while it is open (fold.js
-  // keeps the pages per workspace), plus a gray top whose chat is open, so the pool never swallows a
-  // selected agent. The zero rules of the core's gray controls: the rim badge (#coreGray) is the
-  // parked +N while nothing is open and the minus while anything is, the arc-end remainder
-  // (#coreGrayMore) shows while the open pool still hides someone.
-  const shown = new Set([...corePool.slice(0, GRAY_CAP * grayN(ARBITER)), ...corePool.filter((a) => a.agent.id === selected || a.agent.id === parentOf(selected))]);
+  // keeps the pages per workspace), plus the open chat's carve-outs, a selected gray top and the
+  // parent of the selected agent, so the pool never swallows a node the chat needs. The zero rules of
+  // the core's gray controls: the rim badge (#coreGray) is the parked +N while nothing is open and
+  // the minus while anything is, the arc-end remainder (#coreGrayMore) shows while the open pool
+  // still hides someone.
+  const coreKept = corePool.filter((a) => a.agent.id === selected || a.agent.id === parentOf(selected));
+  const shown = new Set([...corePool.slice(0, GRAY_CAP * grayN(ARBITER)), ...coreKept]);
   const coreOpen = grayN(ARBITER) > 0, coreRest = Math.max(0, corePool.length - shown.size), coreSlot = coreOpen && shown.size > 0 && coreRest > 0;
   // The fresh tops keep the ring; the gray ones never join it, open arc or not, so the two groups never share state.
-  const keep = (a) => !grayOf(a) && !hand[a.agent.id] && (!foldJ || busyTree(a) || a.agent.id === selected || a.agent.id === parentOf(selected));
-  const tops = all.filter(keep);
+  const tops = all.filter(topKept);
   all.filter((a) => !tops.includes(a) && !shown.has(a)).forEach((a) => {
     for (const n of [a, ...kidsOf(a.agent.id)]) {
       if (!n.pinned) n.p = { x: 0, y: 0 };
@@ -58,8 +59,7 @@ export function layout() {
     const subs = subsOf.get(a), fold = isFolded(a.agent.id);
     // a folded fan reserves nothing: the sector is sized for the node itself (ARCHITECTURE: itself or its visible sub-agents)
     const rec = fold ? [] : subs.filter((c) => !hand[c.agent.id] && !grayOf(c)); // fresh moons on the bright inner arc
-    const fGry = subs.filter(grayOf); // the whole pool, hand-hidden moons included
-    const pool = fold ? [] : newestFirst(fGry.filter((c) => !hand[c.agent.id])); // what the handles can expand, newest first
+    const pool = fold ? [] : newestFirst(subs.filter(grayOf)); // every gray moon, hand entries included: the pool owns its grays, so no child can sit outside every count
     const vis = fold ? [] : pool.slice(0, GRAY_CAP * grayN(a.agent.id)); // the newest GRAY_CAP per revealed page while the pool is open
     return { subs, fold, rec, pool, vis, rest: pool.length - vis.length };
   };
@@ -111,7 +111,7 @@ export function layout() {
     fitName(a);
     if (stale) a.sub.textContent = grayLabel(a);
     const hid = f.subs.filter((c) => hand[c.agent.id] && !grayOf(c)).length; // idle moons hidden by hand fold into the cyan badge
-    const idle = f.fold ? 0 : f.subs.filter((c) => !hand[c.agent.id] && !active(c)).length; // every moon Hide idle agents would still take, dimmed or not
+    const idle = f.fold ? 0 : f.subs.filter((c) => !hand[c.agent.id] && !active(c) && (!grayOf(c) || f.vis.length)).length; // every moon Hide idle agents would still take: a gray one only while its pool is open
     // the cyan zero rule: a folded fan keeps its expand badge, an open one shows its hidden count or a
     // minus only while Hide idle agents would still take a moon; a fully clean fan carries no badge
     a.badge.classList.toggle('folded', f.fold ? !f.subs.length : !(hid || idle));
@@ -134,8 +134,7 @@ export function layout() {
     // is closed and the '−' that closes it fully while it is open, both on the lead's own rim, the
     // cyan badge's corner mirrored below it, like the core's handle on the arbiter's rim. The arc-end
     // remainder (a.more): '+N' with what the open pool still hides, next to the last revealed moon,
-    // one click three more out; gone when nothing remains. With nothing expandable (the pool hidden
-    // by hand) neither renders.
+    // one click three more out; gone when nothing remains. With no gray moon at all neither renders.
     a.gray.classList.toggle('folded', f.fold || !f.pool.length);
     a.more.classList.toggle('folded', f.fold || !f.vis.length || !f.rest);
     const { gb, slot } = grayBlock(f, rTop);
@@ -180,7 +179,7 @@ export function layout() {
       }
     }
     f.subs.forEach((c) => {
-      const vis = !f.fold && !hand[c.agent.id] && (!grayOf(c) || f.vis.includes(c));
+      const vis = !f.fold && (!grayOf(c) ? !hand[c.agent.id] : f.vis.includes(c)); // a gray moon's visibility is its pool's alone, a fresh one's the hand store's
       const row = grayOf(c) ? f.vis : f.rec, r = grayOf(c) ? rTop + 2 * RING_GAP : rTop + RING_GAP;
       c.hidden = !vis;
       c.g.classList.toggle('folded', !vis);
@@ -190,7 +189,7 @@ export function layout() {
       if (!c.pinned) {
         if (!vis) c.p = { ...a.p };
         else if (grayOf(c)) c.p = at(lead - gb / 2 + ((row.indexOf(c) + 0.5) * spread) / row.length, r); // the packed gray arc around the lead
-        else if (f.vis.length) c.p = at(lead - gb / 2 - (row.indexOf(c) + 0.5) * GAP / (rTop + RING_GAP), r); // the fresh block packed before the gray one, so the two rows' links never cross; a fully hidden pool (closed or hand-hidden, vis empty) reserves nothing, so the fresh row spreads as with no grays at all
+        else if (f.vis.length) c.p = at(lead - gb / 2 - (row.indexOf(c) + 0.5) * GAP / (rTop + RING_GAP), r); // the fresh block packed before the gray one, so the two rows' links never cross; a closed pool (vis empty) reserves nothing, so the fresh row spreads as with no grays at all
         else c.p = at(t0 + ((row.indexOf(c) + 0.5) * span) / row.length, r); // no pool: the fresh row keeps the sector's spread
       }
       place(c);
@@ -200,15 +199,15 @@ export function layout() {
     t0 += span;
   });
   // The core's gray controls, the same zero rules as a fan's. The rim badge (#coreGray): parked on the
-  // core's rim, under the cyan badge, no line across the map - '+N' with the whole pool while closed
-  // (hand-hidden grays are out of it, so the parked badge is never dead) and the '−' that closes the
-  // pool fully while open, the same rim spot at any depth of the reveal. The arc-end remainder
+  // core's rim, under the cyan badge, no line across the map - '+N' while closed with what a click
+  // can actually reveal, the carve-outs the chat keeps visible never counted, and the '−' that closes
+  // the pool fully while open, the same rim spot at any depth of the reveal. The arc-end remainder
   // (#coreGrayMore): '+N' with what the open pool still hides, the last slot of the gray tail, one
   // click three more out. Neither click ever touches the cyan fold state or the hand-hides.
-  const coreH = $('coreGray'), coreM = $('coreGrayMore'), coreGry = corePool.length;
-  coreH.classList.toggle('folded', !coreGry);
-  if (coreGry) {
-    const gR = badgeR(coreOpen ? 0 : coreGry);
+  const coreH = $('coreGray'), coreM = $('coreGrayMore'), coreParked = corePool.length - coreKept.length;
+  coreH.classList.toggle('folded', !(coreOpen || coreParked));
+  if (coreOpen || coreParked) {
+    const gR = badgeR(coreOpen ? 0 : coreParked);
     coreH.children[0].setAttribute('cx', 90);
     coreH.children[0].setAttribute('cy', 90);
     coreH.children[0].setAttribute('r', gR);
@@ -222,8 +221,8 @@ export function layout() {
       coreH.children[2].setAttribute('x2', 90 + gR * 0.6);
       coreH.children[2].setAttribute('y1', 90);
       coreH.children[2].setAttribute('y2', 90);
-    } else { // parked with the whole count: one click reveals the newest GRAY_CAP
-      coreH.children[1].textContent = `+${coreGry}`;
+    } else { // parked with what a click can reveal: the carve-outs stay visible, never counted
+      coreH.children[1].textContent = `+${coreParked}`;
       coreH.children[1].classList.remove('folded');
       coreH.children[2].classList.add('folded');
     }
@@ -240,7 +239,7 @@ export function layout() {
     coreM.children[1].textContent = `+${coreRest}`;
   }
   if (coreOpen && coreT !== undefined) trail(coreT, coreSlot ? t0 + coreHAng(r1) / 2 : lastCoreT, r1 + RING_GAP); // the tail's trail, to the remainder or the last revealed top
-  const hiddenFresh = all.filter((a) => !tops.includes(a) && !grayOf(a)).length; // the gray hidden ones live in the handle count
+  const hiddenFresh = hiddenFreshTops().length; // the gray hidden ones live in the handle count, the moons in their lead's badge
   const cb = $('coreBadge');
   if (hiddenFresh) {
     cb.classList.remove('folded');

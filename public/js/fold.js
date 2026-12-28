@@ -1,4 +1,4 @@
-import { agents, ARBITER, kidsOf, WS } from './state.js';
+import { agents, ARBITER, kidsOf, parentOf, selected, WS } from './state.js';
 import { loadJson, saveJson } from './util/dom.js';
 
 // A lead folds its sub-agents into a +N badge while none of them is working, and unfolds when one gets a task.
@@ -41,6 +41,15 @@ export const saveHidden = () => saveJson(`jarvis.hidden.${WS}`, hiddenByHand());
 // fresh and gray together. The fresh group only: a gray agent hidden by hand is the gray side's own
 // state, and so is the gray pool; neither counts here.
 export const anyHidden = () => Object.keys(hiddenByHand()).some((id) => { const a = agents.get(id); return !!a && !grayOf(a); }) || kidsOf(ARBITER).some((a) => a.hidden && !grayOf(a));
+// A fresh top's visibility rule, the ring's own word (graph.js lays the tops out by it): the pool owns
+// the grays, a hand entry hides, and Jarvis's fold keeps the busy trees plus the open chat's two
+// carve-outs, the selected agent and its parent.
+export const topKept = (a) => !grayOf(a) && !hiddenByHand()[a.agent.id] && (!isFolded(ARBITER) || busyTree(a) || a.agent.id === selected || a.agent.id === parentOf(selected));
+// The fresh tops hidden from the ring, the core's cyan badge's own population and the exact set its
+// plus click reveals (graph.js renders the count from it): a fresh moon's hand entry is its lead's
+// own badge's business and a gray top's the pool's, so neither can turn the badge's minus into a
+// reveal or promise a click it does not make.
+export const hiddenFreshTops = () => kidsOf(ARBITER).filter((a) => !grayOf(a) && !topKept(a));
 // Show all agents is offered while anything at all is hidden by hand, a gray entry included: the
 // action wipes the whole store, so a hand-hidden gray agent is never locked out of its pool.
 export const handHidden = () => Object.keys(hiddenByHand()).some((id) => agents.get(id));
@@ -48,6 +57,7 @@ export const handHidden = () => Object.keys(hiddenByHand()).some((id) => agents.
 // menu closes the pool instead of hand-hiding them) and auto-hidden tops are hidden already.
 export const idleShown = () => kidsOf(ARBITER).filter((a) => !hiddenByHand()[a.agent.id] && !grayOf(a) && !a.hidden && !active(a) && !kidsOf(a.agent.id).some(active));
 // "Hide idle agents" (the menu item and the core's cyan minus, the same action) also folds the idle
-// moons of busy leads, dimmed or stopped ones included, and closes an open core pool: the item and
-// the minus show while any of those would still take someone.
-export const hideableIdle = () => idleShown().length || grayN(ARBITER) > 0 || kidsOf(ARBITER).some((t) => !hiddenByHand()[t.agent.id] && !t.hidden && kidsOf(t.agent.id).some((m) => !hiddenByHand()[m.agent.id] && !active(m)));
+// moons of busy leads, fresh ones by hand and gray ones behind their lead's own pool, and closes an
+// open core pool: the item and the minus show while any of those would still take someone. A gray
+// moon counts while its pool is open only: a closed pool already holds it, nothing left to take.
+export const hideableIdle = () => idleShown().length || grayN(ARBITER) > 0 || kidsOf(ARBITER).some((t) => !hiddenByHand()[t.agent.id] && !t.hidden && kidsOf(t.agent.id).some((m) => !hiddenByHand()[m.agent.id] && !active(m) && (!grayOf(m) || grayN(t.agent.id) > 0)));

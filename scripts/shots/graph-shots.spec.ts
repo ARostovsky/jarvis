@@ -523,8 +523,8 @@ test('graph-gray-core-closed.png and graph-gray-core-arc.png: the core gray hand
 });
 
 // graph-hide-idle-after: after "Hide idle agents" every idle agent is gone at any level; the busy lead
-// stays with its cyan count alone (its stopped moon hand-hidden, no gray handle on the empty pool), the
-// stopped single lives on in the core's gray count (Q7=B).
+// stays with its cyan count and its stopped moon behind its own parked gray handle, the stopped single
+// lives on in the core's gray count (Q7=B).
 test('graph-hide-idle-after.png: the graph after Hide idle agents, a busy lead with its badges and the core gray count', async ({ page }) => {
   test.setTimeout(120_000);
   const name = uniq('shothide');
@@ -550,8 +550,8 @@ test('graph-hide-idle-after.png: the graph after Hide idle agents, a busy lead w
   for (const n of ['m1', 'm2', 'old', 'notes', 'stale']) await expect(node(page, n)).toHaveClass(/folded/);
   await expect(fixer).not.toHaveClass(/folded/); // the busy lead stays, alone with its badges
   await expect(fixer.locator('.badge:not(.gray)')).toHaveText('+2');
-  await expect(fixer.locator('.badge.gray:not(.more)')).toBeHidden(); // the stopped moon is hand-hidden: an empty pool renders no controls
-  await expect(fixer.locator('.badge.gray.more')).toBeHidden();
+  await expect(fixer.locator('.badge.gray:not(.more)')).toHaveText('+1'); // the stopped moon folds behind its lead's own parked handle: the count never loses it
+  await expect(fixer.locator('.badge.gray.more')).toBeHidden(); // a closed pool carries no remainder
   await expect(page.locator('#coreGray')).toHaveText('+1'); // the stopped single lives on in the gray count
   await expect(page.locator('#coreBadge')).toHaveText('+1'); // the idle single folds into the cyan count
   await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // nothing revealed: no trail
@@ -562,9 +562,9 @@ test('graph-hide-idle-after.png: the graph after Hide idle agents, a busy lead w
 
 // graph-lead-mixed: a busy lead mid-flight with both sides of its fan on stage at once - its two running
 // moons out on their bright cyan dashed links with their captions, its idle moons folded into the cyan
-// +N badge on its rim and its stopped one hand-hidden with no gray handle (an empty pool renders
-// nothing, no parked minus); one long-stopped single behind the core's own parked gray handle.
-test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden idle moons in its cyan badge and no gray handle on the empty pool', async ({ page }) => {
+// +N badge on its rim and its stopped one behind its own parked gray handle; one long-stopped single
+// behind the core's own parked gray handle.
+test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden idle moons in its cyan badge and the stopped one behind its parked gray handle', async ({ page }) => {
   test.setTimeout(120_000);
   const name = uniq('shotmixed');
   const ws = await createWs(page, name);
@@ -596,8 +596,8 @@ test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden i
   await expect(node(page, 'old1')).toHaveClass(/gray/);
   await expect(lead.locator('.badge:not(.gray)')).toBeVisible();
   await expect(lead.locator('.badge:not(.gray)')).toHaveText('+2'); // the hidden idle moons in the cyan badge on the rim
-  await expect(lead.locator('.badge.gray:not(.more)')).toBeHidden(); // the stopped moon is hand-hidden: an empty pool renders no controls
-  await expect(lead.locator('.badge.gray.more')).toBeHidden();
+  await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('+1'); // the stopped moon folds behind its lead's own parked handle
+  await expect(lead.locator('.badge.gray.more')).toBeHidden(); // a closed pool carries no remainder
   await expect(node(page, 'stale')).toHaveClass(/folded/); // the long-stopped single is behind the core's gray handle
   await expect(page.locator('#coreGray')).toHaveText('+1');
   expect(await page.locator('#coreGray').evaluate((g) => { const c = g.children[0] as SVGCircleElement; return Math.hypot(+(c.getAttribute('cx') ?? 0), +(c.getAttribute('cy') ?? 0)); })).toBeLessThan(160); // parked on the core's rim, nothing expanded
@@ -606,8 +606,8 @@ test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden i
   expect(cyan).toEqual(['var(--cyan)', 'var(--cyan)', 'var(--cyan)']); // the running lead and its two moons on bright cyan dashed links
   const geo = await grayGeo(page);
   expect(geo.crossings).toBe(0); // no link crosses a node it does not touch
-  expect(geo.handles).toHaveLength(1); // the core's parked gray handle alone: the lead's empty pool renders none
-  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // both pools hand-hidden: no trail
+  expect(geo.handles).toHaveLength(2); // the core's parked gray handle and the lead's own parked rim badge
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // both pools closed: no trail
   await mapOnly(page);
   await settled(page);
   await shot(page, 'graph-lead-mixed', page.locator('#view'));

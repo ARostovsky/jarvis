@@ -1,6 +1,6 @@
 import { post } from './api.js';
 import { active, autoFold, grayLabel, grayOf, hiddenByHand, isFolded, override, saveOverride } from './fold.js';
-import { hideAgent, revealGray, toggleCollapse, toggleGray } from './foldops.js';
+import { badgeClick, hideAgent, revealGray, toggleCollapse, toggleGray } from './foldops.js';
 import { layout } from './graph.js';
 import { draggable } from './mapinput.js';
 import { menu } from './menu.js';
@@ -32,7 +32,7 @@ export function addAgent(agent, at = Date.now()) {
   el('circle', { cx: 36, cy: -36, r: 15 }, badge);
   el('text', { x: 36, y: -30 }, badge);
   el('line', { class: 'dash folded', x1: 27, x2: 45, y1: -36, y2: -36 }, badge); // the collapse dash: a deliberate minus, not a thin text glyph
-  badge.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); toggleCollapse(agent.id); });
+  badge.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); badgeClick(agent.id); }); // a folded fan expands, an open minus folds, the open count reveals its hidden fresh moons
   const gray = el('g', { class: 'badge gray folded' }, g); // the pool's rim control: parked +N closed, the minus open (graph.js places it)
   el('circle', { r: 15 }, gray);
   el('text', { y: 6 }, gray);
