@@ -349,7 +349,7 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   expect(moved.x).toBeGreaterThan(0); // the head drag really moved the window off the center
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('jarvis.mdbox') ?? 'null'));
   expect(stored).toMatchObject({ x: moved.x, y: moved.y, w: moved.width, h: moved.height }); // the global key, no per-workspace suffix
-  // a reload starts the registry empty, the geometry comes back from localStorage
+  // a reload rebuilds the strip from the server registry, the geometry comes back from localStorage
   await page.locator('#mdview .dlg-x').click();
   await page.reload();
   await page.waitForFunction('es.readyState === 1 && !replaying');
@@ -659,20 +659,22 @@ test('a re-sent open file re-renders in place with its scroll kept, without any 
   await expect(page.locator('#docsPill')).not.toHaveClass(/unopened/);
 });
 
-test('a reload rebuilds the unread tabs from the server and starts the open registry empty', async ({ page }) => {
+test('a reload rebuilds the open strip and the unread tabs from the server registry', async ({ page }) => {
   const name = uniq('mvr');
   const id = await createWs(page, name);
   await open(page, name);
   const shared = sharedOf(id);
   mkdirSync(shared, { recursive: true });
   const one = join(shared, `${uniq('o')}.md`);
-  writeFileSync(one, '# One\n');
+  writeFileSync(one, `# One\n\n${Array.from({ length: 60 }, (_, i) => `- filler ${i}`).join('\n')}\n`);
   await sendReport(page, id, one);
   await page.locator('#docsPill').click(); // the dialog opens on the unread tabs
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  await tabOf(page, one).click(); // opened and served, docked
-  await expect(page.locator('#mdview[open]')).toBeVisible();
-  await page.locator('#mdCollapse').click();
+  await tabOf(page, one).click(); // opened and served
+  await expect(paneOf(page).locator('h1')).toHaveText('One');
+  await page.locator('#mdPanes').evaluate((e, y) => { e.scrollTop = y; }, 200);
+  await page.waitForTimeout(1000); // the debounced scroll post (750 ms) must reach the server registry before the reload
+  await page.locator('#mdCollapse').click(); // docked: the dialog state itself is registry state too
   await expect(page.locator('#docsPillN')).toHaveText('1');
   const two = join(shared, `${uniq('t')}.md`);
   writeFileSync(two, '# Two\n'); // a second file, sent and never opened
@@ -680,15 +682,20 @@ test('a reload rebuilds the unread tabs from the server and starts the open regi
   await page.reload();
   await expect(tab(page, name)).toHaveClass('active');
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  // the open registry starts empty: the docked file is gone, the pill carries no count
-  await expect(stripTabs(page).filter({ has: page.locator('.md-x') })).toHaveCount(0);
-  await expect(page.locator('#docsPillN')).toBeHidden();
-  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+  // the open registry comes back from the server (the docs_* events of the log, summary().docs of the
+  // poll): the docked document, its strip tab, and the docked dialog state
+  await expect(stripTabs(page).filter({ has: page.locator('.md-x') })).toHaveCount(1);
+  await expect(page.locator('#docsPillN')).toHaveText('1');
+  await expect(page.locator('#mdview[open]')).toHaveCount(0); // it was docked when the page went away
+  await page.locator('#docsPill').click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  await expect(paneOf(page).locator('h1')).toHaveText('One'); // the pane re-fetched and re-rendered
+  await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(200); // the server's saved scroll
+  await expect(tabOf(page, one)).toHaveAttribute('aria-selected', 'true'); // the active tab came back too
   // the unread tabs are rebuilt from the event log: only the never-opened file is queued
   await expect(tabOf(page, two)).toHaveCount(1);
-  await expect(tabOf(page, one)).toHaveCount(0);
-  await expect(page.locator('#docsPill')).toBeVisible();
-  await expect(page.locator('#docsPill')).toHaveClass(/unopened/); // the dot came back with the tab
+  await expect(tabOf(page, two).locator('.md-dot')).toBeVisible();
+  expect(seenFiles(id)).toEqual([baseName(one)]); // the hydration fetch of the already-seen file dequeued nothing
 });
 
 test('an unread image report opens a plain img pane, its own serve the view', async ({ page }) => {

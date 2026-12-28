@@ -3,6 +3,7 @@ import { onIdleEscape, openDlg } from './dlgkit.js';
 import { renderMd } from './markdown.js';
 import { ui } from './ui.js';
 import { WS } from './state.js';
+import { postJson } from './api.js';
 
 // The docs dialog (#mdview): every served .md link opens a tab here instead of the system program
 // (markdown.js openFile). ONE horizontal strip of workspace-style tabs (tabs.css owns the shared
@@ -10,13 +11,14 @@ import { WS } from './state.js';
 // the amber dot, one pane per open file, exactly one pane visible. A click on an unread tab serves
 // the file (the serve is the view, it dequeues it server-side), opens its pane and clears the dot.
 // The chevron, the head cross, the footer Close and Escape close the dialog to the #docsPill corner
-// pill without losing anything; the registry lives in the page only (the ask dialog pattern: rendered
-// content never goes into localStorage), the geometry is global: one box shared by every workspace,
+// pill without losing anything; the geometry is global: one box shared by every workspace,
 // persisted in localStorage at every drag and resize end. The registry is per workspace: a switch
 // swaps the strip and panes to the other workspace's own files (nothing is cleared), a reconnect on
-// the same workspace keeps everything, and a reload starts empty.
+// the same workspace keeps everything. The registry itself lives on the server (the docs_* events of
+// the log, POST /api/docs): every strip change posts to it, and a fresh page rebuilds the strip
+// from summary().docs on the first workspaces poll, so a reload and a browser change both restore.
 const dlg = $('mdview'), strip = $('mdStrip'), panesBox = $('mdPanes'), sub = $('mdSub'), fold = $('mdCollapse'), grip = $('mdGrip'), pill = $('docsPill'), pillN = $('docsPillN');
-// wsId -> { files: Map (abs path -> { tab, dot, pane, seq, scroll, mtime }, arrival order), unread: [{file, mtime, path, title?}], urTabs: Map (abs path -> its not-yet-open tab), active: path|null, open: boolean }
+// wsId -> { files: Map (abs path -> { tab, dot, pane, seq, scroll, mtime, recover? }, arrival order), unread: [{file, mtime, path, title?}], urTabs: Map (abs path -> its not-yet-open tab), active: path|null, open: boolean, hydrated?: boolean }
 const byWs = new Map();
 const wsOf = (id) => { let x = byWs.get(id); if (!x) { x = { files: new Map(), unread: [], urTabs: new Map(), active: null, open: false }; byWs.set(id, x); } return x; };
 let w = wsOf(WS), lastWs = WS; // w: the open workspace's state; seq: only the last fetch of an entry renders
@@ -54,12 +56,25 @@ drag(grip, (p, dx, dy) => ({ // the .dlg.wide clamp of dialog.css, kept inside t
 fold.onclick = () => dlg.close();
 $('mdClose').onclick = () => dlg.close();
 
+// The server registry mirror: every strip change posts to /api/docs (the docs_* events of the log).
+// Fire-and-forget, with the server's own same-value guard keeping the journal lean. Keepalive carries
+// the post across the page teardown of a quick reload: a docked dialog's close lost there would make
+// the fresh page re-read the stale open flag and reopen a dialog the user closed.
+const postOp = (id, op) => { if (id) void postJson('/api/docs', { ws: id, op }, 'POST', true).catch(() => {}); };
+
 // Docking keeps the visible pane's scroll, a reopen restores it; the pane DOM survives every close.
 // The scroll is tracked live: the close event fires as a queued task, after the closed dialog's tree
 // is display:none and its scrollTop reads 0. A dialog fires no "open" event either, so the opener
-// paths sync the pill themselves.
-dlg.addEventListener('close', syncPill);
-panesBox.addEventListener('scroll', () => { if (w.active != null) { const d = w.files.get(w.active); if (d) d.scroll = panesBox.scrollTop; } }, { passive: true });
+// paths sync the pill themselves. The close also reaches the server registry (the docked state).
+dlg.addEventListener('close', () => { syncPill(); postOp(WS, { kind: 'docs_dlg', open: false }); });
+// The close event is a queued task: a reload issued right after the click can preempt it, and the
+// docked post would never leave the page. pagehide always runs at teardown, so the last word on the
+// dialog's state goes out from there too (dlg.open is already false, close() set it synchronously),
+// the server's same-value guard makes the repeat free.
+window.addEventListener('pagehide', () => { if (w.files.size) postOp(WS, { kind: 'docs_dlg', open: dlg.open }); });
+let scrollT = 0;
+const saveScroll = (id, path, top) => { clearTimeout(scrollT); scrollT = setTimeout(() => postOp(id, { kind: 'docs_scroll', path, top }), 750); }; // debounced: the journal takes one line per scroll gesture
+panesBox.addEventListener('scroll', () => { if (w.active != null) { const d = w.files.get(w.active); if (d && d.recover == null) { d.scroll = panesBox.scrollTop; saveScroll(WS, w.active, d.scroll); } } }, { passive: true }); // a hydrating entry (recover set) reads its scroll from the server, not from the empty pane
 
 function syncPill() {
   const n = w.files.size, un = w.unread.length;
@@ -143,6 +158,7 @@ function reorder(target, after) {
   const tabbed = [];
   for (const k of order) { const r = w.unread.find((x) => x.path === k); if (r) tabbed.push(r); }
   w.unread = [...w.unread.filter((r) => !tabbed.includes(r)), ...tabbed];
+  postOp(WS, { kind: 'docs_order', paths: [...w.files.keys()] });
 }
 // A drag that leaves a tab for a gap or an edge is refused there: dragenter and dragleave fire where
 // dragover does not, and the bubble dragover runs after the hovered tab's own handler (tabs.js).
@@ -164,7 +180,7 @@ function select(key, focus) {
     d.tab.setAttribute('aria-selected', String(on));
     d.pane.hidden = !on;
   }
-  if (changed && key != null) panesBox.scrollTop = w.files.get(key)?.scroll ?? 0;
+  if (changed && key != null) { panesBox.scrollTop = w.files.get(key)?.scroll ?? 0; postOp(WS, { kind: 'docs_active', path: key }); }
   if (focus) w.files.get(key)?.tab.focus();
 }
 
@@ -175,6 +191,7 @@ function removeDoc(key) {
   const d = w.files.get(key);
   if (!d) return;
   w.files.delete(key);
+  postOp(WS, { kind: 'docs_close', path: key });
   d.tab.remove();
   d.pane.remove();
   const again = w.unread.find((x) => x.path === key);
@@ -230,6 +247,7 @@ window.addEventListener('workspaces-poll', (ev) => {
     for (const r of arr(ws.reportFiles)) present.add(r.path);
     // the file a click served stays out until a poll names a newer mtime (the file changed and was sent again); a resend of an unchanged file inside that window lights the tab dot while this filtered tab stays hidden
     wsOf(ws.id).unread = arr(ws.reportFiles).filter((r) => (servedLocal.get(r.path) ?? 0) < r.mtime);
+    if (!wsOf(ws.id).hydrated) hydrate(wsOf(ws.id), ws); // the fresh-page pull of the server registry, once per workspace
     if (ws.id !== WS) continue;
     for (const r of arr(ws.reportFiles)) {
       const d = w.files.get(r.path);
@@ -262,7 +280,7 @@ new MutationObserver(() => {
 
 function swap() {
   if (WS === lastWs) return; // a reconnect on the same workspace: the registry stays as it is
-  if (dlg.open && w.active != null) { const d = w.files.get(w.active); if (d) d.scroll = panesBox.scrollTop; } // the leaving pane's live position; docked, the live tracking already holds it (a closed dialog's scrollTop reads 0)
+  if (dlg.open && w.active != null) { const d = w.files.get(w.active); if (d) { d.scroll = panesBox.scrollTop; saveScroll(lastWs, w.active, d.scroll); } } // the leaving pane's live position; docked, the live tracking already holds it (a closed dialog's scrollTop reads 0)
   w.open = dlg.open;
   const wasOpen = dlg.open;
   w.urTabs.clear(); // the unread tabs are strip state, rebuilt for the workspace that owns them
@@ -274,6 +292,7 @@ function swap() {
   renderUnread();
   if (w.files.size && w.open) { // the target had it open with files: its dialog, pane and scroll come back
     if (!wasOpen) openDlg(dlg, { nonModal: true });
+    postOp(WS, { kind: 'docs_dlg', open: true }); // the entering workspace owns the open dialog now
     apply();
     if (w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0;
   } else if (wasOpen) dlg.close();
@@ -304,6 +323,7 @@ function ensureBox() {
 function reopen() {
   openDlg(dlg, { nonModal: true });
   w.open = true;
+  postOp(WS, { kind: 'docs_dlg', open: true });
   if (!box) ensureBox(); // unread files alone can show the pill before any open file set the geometry
   apply();
   if (w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0;
@@ -338,14 +358,86 @@ const imgPane = (abs, d) => {
   d.pane.replaceChildren(img);
 };
 
+// One entry of the strip's registry, built without touching the DOM seats: openMdViewer appends the
+// tab and pane for the live workspace, hydrate appends them for the live one only (a swapped-out
+// workspace keeps its nodes detached until the switch back). The click handlers read the live `w` at
+// event time, so an entry hydrated for another workspace works once that workspace is open.
+function makeEntry(x, abs, reuse) {
+  const old = x.urTabs.get(abs); // a queued report opened by its chat link: its unread tab folds into this open tab
+  if (old && old !== reuse) { old.remove(); x.urTabs.delete(abs); }
+  const base = abs.split('/').pop() ?? abs;
+  const tab = reuse ?? makeTab(abs, base, base, true); // the reused unread tab keeps its label and gains the cross
+  if (reuse) {
+    const x2 = h('span', 'md-x');
+    x2.title = `Close ${base}`;
+    x2.append(crossSvg());
+    tab.append(x2);
+  }
+  const pane = h('div', 'md-pane');
+  pane.setAttribute('role', 'tabpanel');
+  pane.hidden = true;
+  const d = { tab, dot: tab.querySelector('.md-dot'), pane, seq: 0, scroll: 0, recover: null }; // recover: the server's saved scroll of a hydrating entry, until its content renders
+  d.dot.hidden = true; // the open serve reads the file: the dot clears with the queue entry
+  x.files.set(abs, d);
+  tab.onclick = (ev) => {
+    if (ev.target.closest('.md-x')) return removeDoc(abs);
+    select(abs, true);
+    const r = w.unread.find((y) => y.path === abs); // a re-sent open file: the click on its dotted tab is the serve
+    if (r) {
+      w.unread = w.unread.filter((y) => y.path !== abs);
+      servedLocal.set(abs, r.mtime);
+      renderUnread();
+      syncPill();
+      void fetchInto(abs, d, r.mtime);
+    }
+  };
+  return d;
+}
+
+// The fresh-page pull of the server registry (summary().docs): the entries are built straight, no
+// posts (this state came from the server), each fetch's mtime is the queue entry's when the file was
+// re-sent while the page was away, so the poll's own stale-resend path keeps working for it. A client
+// that already holds entries (a doc opened inside the first poll's flight) skips the pull: its own
+// posts are the newer truth. `recover` holds the server's saved scroll until the content renders
+// (the live tracker must not read the empty pane's 0 over it first).
+function hydrate(x, ws) {
+  x.hydrated = true;
+  const docs = ws.docs;
+  if (!docs || x.files.size) return;
+  const live = x === w;
+  for (const doc of arr(docs.open)) {
+    if (typeof doc?.path !== 'string' || x.files.has(doc.path)) continue;
+    const d = makeEntry(x, doc.path);
+    d.recover = Math.round(doc.scroll) || 0;
+    const q = arr(ws.reportFiles).find((r) => r.path === doc.path);
+    if (live) { strip.append(d.tab); panesBox.append(d.pane); }
+    void fetchInto(doc.path, d, q?.mtime, false);
+  }
+  if (!x.files.size) return;
+  x.active = docs.active && x.files.has(docs.active) ? docs.active : [...x.files.keys()][0];
+  x.open = !!docs.dlg;
+  if (live) {
+    if (x.open) { if (!box) ensureBox(); if (!dlg.open) openDlg(dlg, { nonModal: true }); apply(); }
+    select(x.active, false);
+  }
+}
+
 // One fetch-and-render into a pane. mtime: the file mtime this render answers to (the queue entry of
 // a serve), else the wall clock (a plain open reads the current file, so a later send of the same
 // unchanged file never re-fetches it). quiet (the poll's own re-render of an open file) never trades
 // a rendered pane for the miss line: a failed re-fetch keeps the old text and the mtime still moves
-// on, so no failing file loops a fetch every poll.
+// on, so no failing file loops a fetch every poll. A hydrating entry (recover set) takes its saved
+// scroll back here: the content exists only now, and only the active pane can hold the position.
 async function fetchInto(abs, d, mtime, quiet) {
   d.mtime = mtime ?? Date.now();
-  if (isImage(abs)) return void imgPane(abs, d);
+  const done = () => {
+    if (d.recover == null) return;
+    const t = d.recover;
+    d.recover = undefined;
+    d.scroll = t;
+    if (w.active === abs && dlg.open) panesBox.scrollTop = t;
+  };
+  if (isImage(abs)) { imgPane(abs, d); return void done(); }
   const my = ++d.seq;
   const r = await fetch(`/api/local-file?path=${encodeURIComponent(abs)}`).catch(() => null);
   if (my !== d.seq) return;
@@ -360,45 +452,21 @@ async function fetchInto(abs, d, mtime, quiet) {
   const text = await r.text();
   if (my !== d.seq) return;
   d.pane.replaceChildren(...renderMd(text, abs.slice(0, abs.lastIndexOf('/')))); // relative image refs resolve against the md file's own directory
+  done();
 }
 
 async function openMdViewer(abs, refetch, reuse, mtime) {
   let d = w.files.get(abs);
   const fresh = !d;
   if (fresh) {
-    const old = w.urTabs.get(abs); // a queued report opened by its chat link: its unread tab folds into this open tab
-    if (old && old !== reuse) { old.remove(); w.urTabs.delete(abs); }
-    const base = abs.split('/').pop() ?? abs;
-    const tab = reuse ?? makeTab(abs, base, base, true); // the reused unread tab keeps its label and gains the cross
-    if (reuse) {
-      const x = h('span', 'md-x');
-      x.title = `Close ${base}`;
-      x.append(crossSvg());
-      tab.append(x);
-    } else strip.append(tab);
-    const pane = h('div', 'md-pane');
-    pane.setAttribute('role', 'tabpanel');
-    pane.hidden = true;
-    d = { tab, dot: tab.querySelector('.md-dot'), pane, seq: 0, scroll: 0 };
-    d.dot.hidden = true; // the open serve below reads the file: the dot clears with the queue entry
-    w.files.set(abs, d);
-    tab.onclick = (ev) => {
-      if (ev.target.closest('.md-x')) return removeDoc(abs);
-      select(abs, true);
-      const r = w.unread.find((x) => x.path === abs); // a re-sent open file: the click on its dotted tab is the serve
-      if (r) {
-        w.unread = w.unread.filter((x) => x.path !== abs);
-        servedLocal.set(abs, r.mtime);
-        renderUnread();
-        syncPill();
-        void fetchInto(abs, d, r.mtime);
-      }
-    };
-    panesBox.append(pane);
+    d = makeEntry(w, abs, reuse);
+    if (!reuse) strip.append(d.tab);
+    panesBox.append(d.pane);
+    postOp(WS, { kind: 'docs_open', path: abs }); // the server registry learns the open doc
   }
   if (!box) ensureBox(); // first open: the stored geometry, clamped into the viewport, or the centered defaults
   const reopenIt = !dlg.open;
-  if (reopenIt) { openDlg(dlg, { nonModal: true }); w.open = true; } // no dim, no focus steal: read the file, reply in chat
+  if (reopenIt) { openDlg(dlg, { nonModal: true }); w.open = true; postOp(WS, { kind: 'docs_dlg', open: true }); } // no dim, no focus steal: read the file, reply in chat
   apply();
   if (reopenIt && w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0; // a docked dialog reopens on the saved scroll even when the same file was clicked: the select below overwrites it only for a different file
   select(abs, false);
