@@ -232,7 +232,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // The SDK needs some cwd; the arbiter doesn't work on code, so it gets its own empty home.
   const ARBITER_HOME = join(dir, 'arbiter');
 
-  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, report_send, report_seen, ask, answered, result, session, panel, panel_removed, panel_status.
+  // Every UI-visible change goes through here: spawned, removed, status, text, delta, tool, tool_done, routed, board, board_seen, intercom, intercom_seen, report_send, report_seen, docs_open, docs_close, docs_active, docs_order, docs_scroll, docs_dlg, ask, answered, result, session, panel, panel_removed, panel_status.
   const bus = new EventEmitter();
   // The event log lives on disk in full (boot replays all of it, scripts read it); RAM keeps only the fresh tail,
   // rotated once it grows past a few MB (`rotate`), so months of history cost neither memory nor a UI switch.
@@ -421,7 +421,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
     // the queue itself is never pruned here, so the event log keeps the truth and a file recreated at
     // the same path reappears.
     const reportFiles = [...reportQueue.values()].filter((r) => existsSync(r.path));
-    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, parked: all.filter((a) => a.status === 'parked').length, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, pipelines: pipelines.count(), panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
+    // `docs` is the strip registry (the docs_* store below): the client's workspaces poll rebuilds
+    // the docs dialog from it on a fresh page, open documents in strip order, the active one, their
+    // saved scrolls and whether the dialog is open or docked.
+    return { ...meta, ceiling: ceilingNow(), running: all.filter((a) => a.status === 'running').length, waiting: pendingAsks.size, parked: all.filter((a) => a.status === 'parked').length, costUsd, intercom: mail.filter((m) => m.n > mailSeen).length, reports: reportFiles.length, reportFiles, docs: { open: docsOpen.map((d) => ({ ...d })), active: docsActive, dlg: docsDlg }, arbiterLive: !!sessions.get(ARBITER) && !sessions.get(ARBITER)!.interrupting, pipelines: pipelines.count(), panels: panels.panels().map((p) => ({ panelId: p.panelId, badge: p.badge })) };
   };
 
   // Takes one served file out of the reading queue, so its report stops counting on the tab badge; a no-op
@@ -431,6 +434,43 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const r = reportAt(sharedDirs(meta, join(DATA, 'workspaces')), path);
     if (!r || !reportQueue.delete(r.file)) return;
     emit('report_seen', { file: r.file, mtime: r.mtime });
+  }
+
+  // The docs dialog's strip registry (mdview.js), the server-side twin of the client's per-workspace
+  // map: which documents stand open in which order, the active tab, each open document's saved scroll
+  // and whether the dialog is open or docked. The reading queue is a different store: opening a queued
+  // document takes it out of the queue (report_seen) but keeps it here, so the strip outlives the queue.
+  // Journaled as docs_* events (replayed by restore) and handed to the client through summary().docs,
+  // so a restart and a browser change both rebuild the strip.
+  type DocOpen = { path: string; scroll: number };
+  const docsOpen: DocOpen[] = [];
+  let docsActive: string | null = null;
+  let docsDlg = false;
+  // The one state machine the live ops (docsOp) and the restore replay both walk, so a rebuilt
+  // registry cannot drift from a live one. False (nothing journaled) for an unknown kind, a repeat
+  // or a path the registry does not hold: the client posts its state liberally, the journal stays minimal.
+  function docsApply(e: { type: string; path?: string; paths?: string[]; top?: number; open?: boolean }): boolean {
+    switch (e.type) {
+      case 'docs_open': if (!e.path || docsOpen.some((d) => d.path === e.path)) return false; docsOpen.push({ path: e.path, scroll: 0 }); return true;
+      case 'docs_close': { const i = docsOpen.findIndex((d) => d.path === e.path); if (i < 0) return false; docsOpen.splice(i, 1); if (docsActive === e.path) docsActive = null; return true; }
+      case 'docs_active': { const p = e.path ?? null; if (p !== null && !docsOpen.some((d) => d.path === p)) return false; if (docsActive === p) return false; docsActive = p; return true; }
+      case 'docs_order': { const by = new Map(docsOpen.map((d) => [d.path, d])); const next = (e.paths ?? []).map((p) => by.get(p)).filter((d): d is DocOpen => !!d); if (next.length !== docsOpen.length) return false; docsOpen.length = 0; docsOpen.push(...next); return true; }
+      case 'docs_scroll': { const d = docsOpen.find((x) => x.path === e.path); if (!d || !(e.top! >= 0)) return false; const top = Math.round(e.top!); if (d.scroll === top) return false; d.scroll = top; return true; }
+      case 'docs_dlg': { const open = e.open === true; if (docsDlg === open) return false; docsDlg = open; return true; }
+    }
+    return false;
+  }
+  // The strip's one write path (POST /api/docs): validate, apply, journal. The kinds are the docs_* event names.
+  function docsOp(op: unknown): void {
+    if (!op || typeof op !== 'object') return;
+    const o = op as Record<string, unknown>;
+    const kind = String(o.kind ?? '');
+    if (!kind.startsWith('docs_')) return;
+    const data = kind === 'docs_order' ? { paths: Array.isArray(o.paths) ? o.paths.map(String) : [] }
+      : kind === 'docs_scroll' ? { path: String(o.path ?? ''), top: Number(o.top) }
+      : kind === 'docs_dlg' ? { open: o.open === true }
+      : { path: String(o.path ?? '') };
+    if (docsApply({ type: kind, ...data })) emit(kind, data);
   }
 
   // Rebuild agents from the event log so a server restart keeps the graph, logs and SDK session ids.
@@ -544,6 +584,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       else if (e.type === 'intercom_seen') mailSeen = e.n;
       else if (e.type === 'report_send') reportQueue.set(e.file, { file: e.file, mtime: e.mtime, path: e.path, ...(e.title && { title: e.title }) });
       else if (e.type === 'report_seen') reportQueue.delete(e.file);
+      else if (e.type.startsWith('docs_')) docsApply(e);
       else if (e.type === 'squad') { if (e.squadId) meta.squadId = e.squadId; else delete meta.squadId; } // the log is the source of truth of the assignment
       else if (e.type === 'routed' && e.to === ARBITER) { // rebuild what sendToAgent tracks, so a restart cannot lift the create_workspace guard
         if (e.text === '/compact') continue; // compactAgent logs it without going through sendToAgent
@@ -2609,6 +2650,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
     recent: (n: number) => history.slice(-Math.max(0, n)).map((en) => en.line), // the `&replay=N` backfill of /api/events (the Telegram bridge)
     summary,
     markReportSeen,
+    docsOp,
     panels,
     jobs,
     pipeJobs, // the pipeline's own poller (watch refs and check ids): the routes below fall back to it for a row the jobs panel does not hold

@@ -3,7 +3,7 @@ import { ui } from './ui.js';
 import { toast } from './util/toast.js';
 
 // Server client: the POST helpers for the API routes.
-export const postJson = (path, data, method = 'POST') => fetch(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+export const postJson = (path, data, method = 'POST', keepalive = false) => fetch(path, { method, keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 export async function wsPost(path, data) {
   const r = await postJson(path, data);
   return { ok: r.ok, status: r.status, text: r.ok ? '' : await r.text(), json: r.ok ? await r.json().catch(() => null) : null };

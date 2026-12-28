@@ -180,6 +180,9 @@ const commands: Record<string, (b: any) => unknown | Promise<unknown>> = {
     return ws(id).panels.runAction(p, String(action), args);
   },
   '/api/board': (b) => void ws(b.ws).postNote('user', Array.isArray(b.to) ? b.to.map(String) : ['all'], String(b.text)),
+  // The docs dialog's strip registry (mdview.js): one write per strip change, journaled as docs_* events
+  // so the strip survives a restart and a browser change; the workspaces poll reads it back (summary().docs).
+  '/api/docs': (b) => void ws(b.ws).docsOp(b.op),
   // Soft restart: the answer goes out at once, the handoff runs on its own (softRestart below). All other commands answer 503 while it runs.
   '/api/restart': () => (void softRestart(), { restarting: true }),
 };
