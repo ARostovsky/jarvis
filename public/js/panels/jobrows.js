@@ -24,7 +24,7 @@ export function setPanelHidden(id, hidden) {
 export const hm = (iso) => { const t = typeof iso === 'number' ? iso : Date.parse(iso); return Number.isFinite(t) ? fmtTs(t) : ''; };
 // The run time of a job: "running 44m" while it runs, "finished 20:12, ran 3 min" once it ended.
 // `max` is the longest running span of the same list: it picks the one tier every row of that list shows.
-export const tickDur = (s, max) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = s.dataset.f ? `finished ${fmtTs(b)}` : fmtRunning(b - a, max); };
+export const tickDur = (s, max) => { const a = Date.parse(s.dataset.s), b = s.dataset.f ? Date.parse(s.dataset.f) : Date.now(); if (Number.isFinite(a) && Number.isFinite(b)) s.textContent = s.dataset.f ? `finished ${fmtTs(b)}` : fmtRunning(b - a, max, s.dataset.w); }; // dataset.w: the word of a waiting span, "in line" beside the default "running"
 // Every .dur span of one list at one tier: the longest still-running span of the list decides the unit for all of its rows.
 export const tickDurAll = (scope) => { let mx = 0; scope.querySelectorAll('.dur:not([data-f])').forEach((s) => { const a = Date.parse(s.dataset.s); if (Number.isFinite(a)) mx = Math.max(mx, Date.now() - a); }); scope.querySelectorAll('.dur').forEach((s) => tickDur(s, mx)); };
 let durTick = 0; // seconds show under a minute: those tick every second, the rest every 30 s
@@ -71,12 +71,14 @@ export function progCell(pr, state = 'running') {
 }
 // The full start stamp of a row rides a painted tooltip (the house tip pattern of .pn-tip and
 // .sp-tip: a fixed card on the body, so it escapes the panel body's scroll clip), never the native
-// title: the OS tooltip is another font, opens under the cursor and covers the rows below. The card
-// sits below the row's right end, clear of the pointer, mono like the row's own time cell.
+// title: the OS tooltip is another font, opens under the cursor and covers the rows below. The tip
+// belongs to the row's Time cell alone (data-tip sits on .dur, not the li): the stamp answers the
+// time seat, the other columns keep their quiet. The card sits below the cell's right end, clear of
+// the pointer, in the house tip font like every painted tip of the UI.
 let jtip = null, jtipRow = null;
 const jtipHide = () => { jtip?.remove(); jtip = null; jtipRow = null; };
 addEventListener('pointerover', (ev) => {
-  const li = ev.target instanceof Element ? ev.target.closest('.jr[data-tip]') : null;
+  const li = ev.target instanceof Element ? ev.target.closest('.jr [data-tip]') : null;
   if (!li) { if (jtipRow) jtipHide(); return; } // a row removed under a parked pointer: its open card goes with it
   if (jtipRow === li) return;
   jtipHide();
@@ -94,7 +96,6 @@ export function jobRow(r, o) {
   const state = JOB_STATES.has(r.state) ? r.state : 'unknown', end = JOB_END.has(state), t = jobChangeTime(r);
   const li = h('li', `jr st-${state}${o.stale ? ' stale' : ''}${o.hot ? ' hot' : ''}${rowSeen.get(o.key)?.fresh && Date.now() - t < 1500 ? ' chg' : ''}`);
   li.dataset.key = o.key; li.draggable = true;
-  if (Date.parse(r.startedAt)) li.dataset.tip = `started ${fmtFull(Date.parse(r.startedAt))}`;
   const sid = r.id; // the id shows once: under the label, or as the label when there is none; CSS cuts it with an ellipsis at the end of a narrow column
   let idEl;
   if (/^https?:\/\//i.test(r.link ?? '')) { idEl = h('a', 'id', sid); Object.assign(idEl, { href: r.link, target: '_blank', rel: 'noopener noreferrer' }); idEl.dataset.fk = `a:${o.key}`; }
@@ -103,7 +104,9 @@ export function jobRow(r, o) {
   const label = r.label || '';
   const l1 = h('div', 'l1', Object.assign(h('span', 'lab', label || idEl), label ? { title: label } : {}));
   if (Date.parse(r.startedAt) && (!end || Date.parse(r.finishedAt))) {
-    const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt; tickDur(d); l1.append(d);
+    const d = h('span', 'dur'); d.dataset.s = r.startedAt; if (end) d.dataset.f = r.finishedAt;
+    d.dataset.tip = `started ${fmtFull(Date.parse(r.startedAt))}`; // the Time cell alone carries the start stamp tip
+    tickDur(d); l1.append(d);
   }
   // The cross slot exists in every row (ended rows carry the remove button in it), so the columns line up.
   const slot = h('span', 'x');

@@ -316,6 +316,7 @@ export type PipelineEvent =
 export type ItemState = {
   item: Item; branch: string; seq: number; entered: number; /* its place in a step's queue: the value of PipelineState.entries when it entered the step */ step: string; state: 'in_flight' | 'done' | 'skipped' | 'escalated';
   attempts: Record<string, number>; agent?: string; ref?: string; lastReport?: string; reason?: string; escTo?: Spec['escalate']['to']; /* an escalated item: who answers it (an escalate.rules match may differ from the pipeline's escalate.to) */
+  stepAt?: number; /* wall-clock ms when the item's current step began: added, moved into a step, retried with a new agent, or dispatched its serial agent. The panel and the dialog paint the row's live duration from it; every event carries `at`, so a rebuild from the log gets the same value */
   prevRefs?: string[]; /* the refs of earlier runs, oldest first, last MAX_PREV_REFS */ rerunCount?: number; // reruns of a skipped or done item so far
   heals?: Record<string, number>; /* signature -> consecutive auto-heals of this item (an escalate.rules step rule): at escalate.same_failure the next failure of that class escalates and pauses the pipeline; a hand resolve clears the counts */
   history: { step: string; verdict: string; at: number }[]; // last MAX_HISTORY
@@ -450,18 +451,19 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
   } else if (ev.type === 'pipeline_item_added') {
     st.queue = st.queue.filter((q) => q.id !== ev.item.id);
     if (itemOf(st, ev.item.id)) return st; // a replayed duplicate changes nothing
-    setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, entered: ++st.entries, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, history: [] });
+    setOwn(st.items, ev.item.id, { item: ev.item, branch: ev.branch, seq: ++c.n, entered: ++st.entries, step: st.spec.start, state: 'in_flight', attempts: { [st.spec.start]: 1 }, agent: ev.agent, stepAt: ev.at, history: [] });
     c.inFlight++;
     if (ev.agent ? !bindAgent(st, ev.agent, ev.item.id, st.spec.start) : isAgentStep(st, st.spec.start) && !isSerial(st, st.spec.start)) st.spawned++; // an item queued at a serial step has no agent yet: dispatch counts it; a script start step starts no agent, so it counts in no cap
   } else if (ev.type === 'pipeline_dispatched') {
     const it = itemOf(st, ev.item);
     if (!it || it.state !== 'in_flight' || it.step !== ev.step || it.agent) return st;
     it.agent = ev.agent;
+    it.stepAt = ev.at; // the item left the line: its run at the serial step begins with the agent
     if (!bindAgent(st, ev.agent, ev.item, ev.step)) st.spawned++;
   } else if (ev.type === 'pipeline_moved') {
     const it = itemOf(st, ev.item);
     if (!it) return st;
-    if (ev.retry) { st.spendUsd += ev.costUsd ?? 0; charge(st, it.agent, ev.costUsd); it.agent = ev.agent; if (!(ev.agent && bindAgent(st, ev.agent, ev.item, it.step))) st.spawned++; return st; } // the same step again with a new agent: no attempt, no history
+    if (ev.retry) { st.spendUsd += ev.costUsd ?? 0; charge(st, it.agent, ev.costUsd); it.agent = ev.agent; it.stepAt = ev.at; if (!(ev.agent && bindAgent(st, ev.agent, ev.item, it.step))) st.spawned++; return st; } // the same step again with a new agent: no attempt, no history
     if (st.reruns?.length) st.reruns = st.reruns.filter((r) => r.item !== ev.item);
     if (it.state === 'escalated') { c.escalated--; c.inFlight++; it.state = 'in_flight'; it.reason = undefined; it.escTo = undefined; }
     else if (it.state === 'skipped' && ev.resolve) { c.skipped--; c.inFlight++; it.state = 'in_flight'; st.finished = st.finished.filter((id) => id !== ev.item); } // a rerun of a skipped item
@@ -492,7 +494,7 @@ export function apply(st: PipelineState | undefined, ev: PipelineEvent): Pipelin
       c.inFlight--; c.escalated++;
     } else {
       if (ev.to !== ev.from) it.entered = ++st.entries; // a move inside the step keeps the place in line
-      it.step = ev.to; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1;
+      it.step = ev.to; it.stepAt = ev.at; it.attempts[ev.to] = (own(it.attempts, ev.to) ?? 0) + 1;
       if (st.spec.steps[ev.to]?.kind === 'agent' && (ev.agent ? !bindAgent(st, ev.agent, ev.item, ev.to) : !isSerial(st, ev.to))) st.spawned++;
     }
     if (ev.parked && prev) setOwn(st.parked, ev.from, [...(own(st.parked, ev.from) ?? []), prev]);
@@ -907,6 +909,7 @@ const httpLink = (l?: string) => (l && l.length <= 500 && !/[\u0000- \u007f]/.te
 export type PanelItem = {
   id: string; title: string; ticket?: string; state: 'running' | 'escalated' | 'done' | 'skipped' | 'stopped'; step: string; stepName?: string; attempt?: number; max?: number;
   link?: string; agent?: string; queued?: true; reason?: string; escTo?: Spec['escalate']['to']; cut?: boolean; healed?: number; run?: { source: string; ref: string; row?: PanelRow }; // run: the external id a watch step waits on, with the live row the pipeline's own polls hold; escTo: an escalated item's own route (an escalate.rules match may differ from escalateTo); healed: how many auto-heals the item has taken (an escalate.rules step rule), shown beside the attempt
+  startedAt?: string; // the wall-clock start of the item's current step, while it runs and while it waits in a serial line (the moment it entered the line): an agent or script row paints its live duration from it, a queued row its "in line" wait, the way a watch row counts from its run's own start
   checks?: { name: string; source: string; ref: string; row?: PanelRow }[]; // the checks active for this item now: the id each asks `source` for, with the live row of the pipeline's own polls
 };
 // The live display fields of one polled row (a watched run or a check), as the pipeline panel joins them into its payload: the pipeline polls its rows itself, so they are in no jobs payload.
@@ -996,6 +999,7 @@ export function panelViews(states: Iterable<PipelineState>, interrupted: (agentI
         ...(wait && { queued: true as const }),
         ...(httpLink(i.item.link) && { link: i.item.link }),
         ...(i.state === 'in_flight' && i.agent && !ended && { agent: i.agent }),
+        ...(!ended && !fin && i.state === 'in_flight' && i.stepAt !== undefined && { startedAt: new Date(i.stepAt).toISOString() }), // queued too: a row in line at a serial step counts its wait from the moment it entered the line
         ...(live && { run: live }),
         ...(i.state === 'escalated' && !ended && { reason: i.reason ?? 'no reason given', ...(i.escTo && { escTo: i.escTo }) }),
         ...(cut && { cut }),

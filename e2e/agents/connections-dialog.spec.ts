@@ -182,6 +182,18 @@ test('the Anthropic login row opens its pane: stored-form parity, editable model
   await sonnet.getByRole('button', { name: 'Context limits' }).click();
   await expect(sonnet.locator('.cf-rx')).toBeVisible();
   await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 90000 tokens of 180000'); // the inherited 50 / 75 defaults
+  // an inherited percent still reads on its row: the empty field ghosts the default and its preset chip
+  // stays lit, so the percent number and the selected button match the live line (the same row once read
+  // as "no number, nothing selected" while the tokens counted at 75)
+  const softIn = sonnet.getByLabel('Soft limit', { exact: true }), hardIn = sonnet.getByLabel('Hard limit', { exact: true });
+  await expect(softIn).toHaveValue('');
+  await expect(softIn).toHaveAttribute('placeholder', '50');
+  await expect(sonnet.locator('.cf-pct').first().getByRole('button', { name: '50%', exact: true })).toHaveClass(/on/);
+  await expect(hardIn).toHaveValue('');
+  await expect(hardIn).toHaveAttribute('placeholder', '75');
+  await expect(sonnet.locator('.cf-pct').nth(1).getByRole('button', { name: '75%', exact: true })).toHaveClass(/on/);
+  await sonnet.locator('.cf-pct').nth(1).getByRole('button', { name: '75%', exact: true }).click(); // the lit default chip is a no-op: the field keeps its inherited empty
+  await expect(hardIn).toHaveValue('');
   // the one-changed state: sonnet gets a window and a soft percent (the live line recounts in tokens),
   // the haiku web chip flips off, so the save carries capabilities too
   await sonnet.getByLabel('Context window, tokens').fill('200000');

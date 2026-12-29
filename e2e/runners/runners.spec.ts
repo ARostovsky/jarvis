@@ -154,6 +154,10 @@ test('watch_runners pins the jobs panel above the chat, a failure gives one batc
   rmSync(join(p.jobs, '.hold'));
   await expect(r1).toHaveClass(/st-failed/);
   await expect(row(page, p.name, 'r2')).toHaveClass(/st-done/);
+  const xb = row(page, p.name, 'r2').locator('.x .xb'); // the remove button of an ended row carries no frame, the muted glyph reads bare
+  await expect(xb).toBeVisible();
+  await expect(xb).toHaveCSS('border-top-width', '0px');
+  await expect(xb).toHaveCSS('border-left-width', '0px');
   await expect.poll(() => jobsMsgs(p.ws).length).toBe(1);
   const msg = jobsMsgs(p.ws)[0];
   expect(msg).toContain('r1 ("Nightly train")');

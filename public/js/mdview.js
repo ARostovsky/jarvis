@@ -4,6 +4,7 @@ import { renderMd } from './markdown.js';
 import { ui } from './ui.js';
 import { WS } from './state.js';
 import { postJson } from './api.js';
+import { barBottom } from './panelgeom.js';
 
 // The docs dialog (#mdview): every served .md link opens a tab here instead of the system program
 // (markdown.js openFile). ONE horizontal strip of workspace-style tabs (tabs.css owns the shared
@@ -46,11 +47,13 @@ function drag(el, on) {
     el.addEventListener('pointercancel', up, { once: true }); // a canceled drag frees the listener and still keeps the applied geometry
   });
 }
-drag(dlg.querySelector('.dlg-head'), (p, dx, dy) => ({ x: clamp(p.x + dx, 0, innerWidth - p.w), y: clamp(p.y + dy, 0, innerHeight - p.h) }));
-drag(grip, (p, dx, dy) => ({ // the .dlg.wide clamp of dialog.css, kept inside the viewport
+drag(dlg.querySelector('.dlg-head'), (p, dx, dy) => ({ x: clamp(p.x + dx, 0, innerWidth - p.w), y: clamp(p.y + dy, barBottom(), innerHeight - p.h) })); // y never rises past the tab band (panelgeom.js barBottom)
+drag(grip, (p, dx, dy) => ({ // the .dlg.wide clamp of dialog.css, kept inside the viewport; the height cap reserves the tab band (barBottom), so a full-height window still seats under it
   w: clamp(p.w + dx, Math.min(900, innerWidth - 16), Math.min(1600, innerWidth - 16)),
-  h: clamp(p.h + dy, 200, innerHeight - 16),
+  h: clamp(p.h + dy, 200, innerHeight - barBottom()),
 }));
+// A browser shrink re-clamps the open dialog below the band: the drag and restore clamps run on their own paths only.
+addEventListener('resize', () => { if (box && dlg.open) { box = { ...box, y: Math.max(box.y, barBottom()) }; apply(); } });
 // The head's dock-to-pill seat and the footer Close: the same close as the cross and Escape, the
 // files stay docked and the pill keeps their count (the ask dock pattern, ask.js).
 fold.onclick = () => dlg.close();
@@ -306,7 +309,7 @@ function swap() {
 function defBox() {
   const bw = Math.round(clamp(innerWidth * .86, Math.min(900, innerWidth * .96), 1600));
   const bh = Math.round(Math.min(860, innerHeight * .92));
-  box = { w: bw, h: bh, x: (innerWidth - bw) >> 1, y: (innerHeight - bh) >> 1 };
+  box = { w: bw, h: bh, x: (innerWidth - bw) >> 1, y: Math.max((innerHeight - bh) >> 1, barBottom()) };
 }
 // The stored geometry, restored at the first open so the clamp sees the live viewport (a stored box
 // from a bigger screen must not park the dialog off-screen); junk or nothing stored keeps the defaults.
@@ -315,8 +318,8 @@ function ensureBox() {
   const s = loadJson(BOX_KEY);
   if ([s.x, s.y, s.w, s.h].every((v) => Number.isFinite(v))) {
     const bw = clamp(s.w, Math.min(900, innerWidth - 16), Math.min(1600, innerWidth - 16)); // the .dlg.wide clamp of dialog.css, the resize grip's own bounds
-    const bh = clamp(s.h, 200, innerHeight - 16);
-    box = { w: bw, h: bh, x: clamp(s.x, 0, innerWidth - bw), y: clamp(s.y, 0, innerHeight - bh) };
+    const bh = clamp(s.h, 200, innerHeight - barBottom()); // the band reserve: the restore never seats a taller window than the space below the band
+    box = { w: bw, h: bh, x: clamp(s.x, 0, innerWidth - bw), y: clamp(s.y, barBottom(), innerHeight - bh) };
   } else defBox();
 }
 

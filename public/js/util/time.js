@@ -36,16 +36,17 @@ export const fmtFull = (at) => {
 // of the list reaches the tens ("running 08m" next to "running 48m"), the way the hour tier pads
 // its minutes: the cells are right-aligned, so the extra digit lines the "running" word up too. A
 // plain space would collapse (the cells' white-space is nowrap), a zero does not.
-export function fmtRunning(ms, max = ms) {
+// `word` replaces the "running" prefix ("in line" for a row waiting at a serial step); the tier rules stay.
+export function fmtRunning(ms, max = ms, word = 'running') {
   const s = Math.max(0, Math.floor(ms / 1000)), big = Math.max(0, Math.floor(max / 1000));
   const p = (n) => String(n).padStart(2, '0');
   const q = (n, hi) => (n < 10 && hi >= 10 ? p(n) : String(n));
-  if (big < 60) return `running ${q(s, big)}s`;
+  if (big < 60) return `${word} ${q(s, big)}s`;
   const m = Math.floor(s / 60);
-  if (big < 3600) return `running ${q(m, Math.floor(big / 60))}m`;
+  if (big < 3600) return `${word} ${q(m, Math.floor(big / 60))}m`;
   const h = Math.floor(m / 60);
-  if (big < 86400) return `running ${h}h ${p(m % 60)}m`;
-  return `running ${Math.floor(h / 24)}d ${p(h % 24)}h ${p(m % 60)}m`;
+  if (big < 86400) return `${word} ${h}h ${p(m % 60)}m`;
+  return `${word} ${Math.floor(h / 24)}d ${p(h % 24)}h ${p(m % 60)}m`;
 }
 // "just now", "5 min ago", "2 h ago": how long ago a moment was (staleness of the health dot).
 export function fmtAgo(at, now = Date.now()) {

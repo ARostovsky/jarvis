@@ -585,17 +585,19 @@ function tableRow(item, { state = '', step = '', time = null, title = '-', err =
 const runOf = (i) => (i.state === 'running' && !i.cut && i.run ? i.run.row ?? null : null);
 
 // The row of one item of the pipeline: the step column carries the waiting words, a retry appends
-// its attempt, the time column counts from the watched run's start.
+// its attempt, the time column counts from the watched run's start, or from the step's own start
+// while an agent or script step runs (a queued row shows dashes: nothing runs yet).
 function itemRow(i) {
   const run = runOf(i);
   const st = i.queued ? 'q' : i.state === 'running' ? 'run' : i.state === 'escalated' ? 'esc' : 'done';
   const step = `${i.step}${i.attempt > 1 ? ` (retry ${i.attempt}/${i.max})` : ''}`;
-  return tableRow(i, { state: st, step, time: run && Date.parse(run.startedAt) ? run.startedAt : null, title: i.title ?? '-', err: run?.state === 'failed' && run.error ? run.error : '' });
+  const mine = !run && !i.cut && !i.queued && i.state === 'running' && i.startedAt && Date.parse(i.startedAt) ? i.startedAt : null;
+  return tableRow(i, { state: st, step, time: run && Date.parse(run.startedAt) ? run.startedAt : mine, title: i.title ?? '-', err: run?.state === 'failed' && run.error ? run.error : '' });
 }
 
 // Everything an item row shows; a change signature for the keyed sync, so an unchanged row keeps
 // its node (and a tick that moves nothing rebuilds no row at all).
-const rowSig = (i) => JSON.stringify([i.state, i.queued, i.step, i.stepName, i.attempt, i.max, i.title, i.link, i.cut, i.run?.source, i.run?.ref, runOf(i)?.state, runOf(i)?.error, runOf(i)?.startedAt]);
+const rowSig = (i) => JSON.stringify([i.state, i.queued, i.step, i.stepName, i.attempt, i.max, i.title, i.link, i.cut, i.run?.source, i.run?.ref, runOf(i)?.state, runOf(i)?.error, runOf(i)?.startedAt, i.startedAt]);
 
 // The sticky column header of the list (Q40 A): the committed columns Item / Step / Title / Time.
 const THEAD = () => h('div', 'pl-thead', h('span', '', 'Item'), h('span', '', 'Step'), h('span', '', 'Title'), h('span', '', 'Time'));

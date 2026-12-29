@@ -164,7 +164,7 @@ test('icons-jobs-cross-5, icons-panel-cross-4, icons-tab-badge-9: the row cross,
   const row = jobRow(page, p.name, 'done-1');
   await expect(row).toBeVisible({ timeout: 15_000 });
   // the text cross of the rows: the 24px slot, the glyph at the 18px tier (sized to fill the box,
-  // the frame on all four sides, the house radius)
+  // frameless, the house radius)
   const xb = row.locator('.xb');
   const bm = await measure(xb);
   expect([bm.w, bm.h], 'the row cross slot is 24px').toEqual([24, 24]);
@@ -173,12 +173,12 @@ test('icons-jobs-cross-5, icons-panel-cross-4, icons-tab-badge-9: the row cross,
   expect(xInk.found, 'the cross ink is visible').toBe(true);
   expect(Math.abs(xInk.dx), 'the row cross ink centred, x').toBeLessThanOrEqual(2);
   expect(Math.abs(xInk.dy), 'the row cross ink centred, y').toBeLessThanOrEqual(2);
-  // the frame keeps its full box: the wide-grid cell rule clips every .l1 child and the 24px cross
+  // the cross keeps its full box: the wide-grid cell rule clips every .l1 child and the 24px cross
   // is taller than its cell, so the cell must clip nothing (overflow: visible on .jr .x, jobs.css)
   const xCell = row.locator('.x');
-  await expect(xCell, 'the cell clips nothing of the taller framed cross').toHaveCSS('overflow', 'visible');
+  await expect(xCell, 'the cell clips nothing of the taller cross').toHaveCSS('overflow', 'visible');
   const xbB = (await xb.boundingBox())!, xB = (await xCell.boundingBox())!;
-  expect(xbB.height, 'the framed cross rides past the shorter cell, its top and bottom sides stay painted').toBeGreaterThan(xB.height);
+  expect(xbB.height, 'the cross rides past the shorter cell, its top and bottom glyph rows stay painted').toBeGreaterThan(xB.height);
   await shot(page, 'icons-jobs-cross-5', row);
   // the side panel opens on the core click; its header carries the second small svg cross
   await page.locator('#core').click({ force: true });

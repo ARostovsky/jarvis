@@ -280,10 +280,10 @@ test('tooltips-metrics-spark-4: the first-row sparkline value tip with its guide
   await expect(tip).toHaveCount(0); // the pointer left: the tip stays gone
 });
 
-// The jobs row start stamp (jobs.css .jr-tip): the painted tip under the hovered row's right end,
-// mono like the row's own time cell, never the native title (the OS bubble sat under the cursor and
+// The jobs row start stamp (jobs.css .jr-tip): the painted tip under the hovered Time cell's right
+// end, the house tip font of .pn-tip, never the native title (the OS bubble sat under the cursor and
 // covered the rows below). Fixed on the body like .pn-tip, so it escapes the panel body's scroll
-// clip; the pointer rests on the row's label, clear of the card.
+// clip; the tip opens only over the row's Time cell, the pointer rests there, clear of the card.
 test('tooltips-jobs-row-5: the start stamp under the hovered jobs row', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -293,22 +293,26 @@ test('tooltips-jobs-row-5: the start stamp under the hovered jobs row', async ({
   const row = jobsBlock(page).locator('li.jr');
   await expect(row).toHaveCount(1, { timeout: 15_000 });
   await expect(row.first()).not.toHaveAttribute('title', /.*/); // the painted card replaced the native tooltip
-  await row.locator('.lab').hover();
+  await row.locator('.lab').hover(); // the Job column: no tip there
+  await expect(page.locator('.jr-tip')).toHaveCount(0);
+  const dur = row.locator('.dur');
+  await dur.hover();
   const tip = page.locator('.jr-tip');
   await expect(tip).toBeVisible();
   await expect(tip).toHaveText(/^started /);
-  const rb = (await row.boundingBox())!, tb = (await tip.boundingBox())!;
-  expect(tb.y).toBeGreaterThanOrEqual(rb.y + rb.height + 3); // below the row, never under the pointer
-  expect(tb.x + tb.width).toBeLessThanOrEqual(rb.x + rb.width + 1); // under the row's right end
+  const db = (await dur.boundingBox())!, tb = (await tip.boundingBox())!;
+  expect(tb.y).toBeGreaterThanOrEqual(db.y + db.height + 3); // below the cell, never under the pointer
+  expect(tb.x + tb.width).toBeLessThanOrEqual(db.x + db.width + 1); // under the Time cell's right end
   await tipAudit(tip, { fam: 'jr-tip', bg: '--tip-bg', fg: '--tip-ink', pad: '4px 10px', z: 6, pos: 'fixed' });
   await expect(tip).toHaveCSS('font-size', '14px'); // the shared tip size, --fs-caption
-  await expect(tip).toHaveCSS('font-family', /JetBrains Mono/); // mono like the row's own time cell
+  await expect(tip).toHaveCSS('font-family', /Rajdhani/); // the house UI family of .pn-tip
+  await expect(tip).toHaveCSS('font-weight', '600'); // the house tip weight
   await shot(page, 'tooltips-jobs-row-5');
   await page.mouse.move(1, 1);
   await expect(tip).toHaveCount(0); // the pointer left the row: the tip closes
   // a row removed under the parked pointer (clear_runners) takes its open card with it: no stale
   // .jr-tip stays fixed on the body
-  await row.locator('.lab').hover();
+  await dur.hover();
   await expect(tip).toBeVisible();
   await callTool(page, p.ws, 'clear_runners', { ids: ['t1'] });
   await expect(row).toHaveCount(0, { timeout: 15_000 });
@@ -351,7 +355,7 @@ const CORPUS = [
   { surface: '.pn-tip', css: 'public/css/blocks.css', js: 'public/js/panels/body.js', trigger: 'pointer drag on the zone divider', paint: 'the light bubble, --tip-bg/--tip-ink', shot: 'tooltips-panels-drag-1' },
   { surface: '.cf-tip', css: 'public/css/connections.css', js: 'public/js/connections.js', trigger: 'hover or focus on the cache-read cell, .up flips above the last row', paint: 'the popover card, --raised/--line', shot: 'tooltips-conn-hover-2, tooltips-conn-flip-3' },
   { surface: '.sp-tip + .sp-guide', css: 'public/css/metrics.css', js: 'public/js/panels/metrics.js', trigger: 'pointer move over the sparkline', paint: 'the light bubble, --tip-bg/--tip-ink', shot: 'tooltips-metrics-spark-4' },
-  { surface: '.jr-tip', css: 'public/css/jobs.css', js: 'public/js/panels/jobrows.js', trigger: 'hover on a jobs row, below the row right end', paint: 'the light bubble, --tip-bg/--tip-ink, mono', shot: 'tooltips-jobs-row-5' },
+  { surface: '.jr-tip', css: 'public/css/jobs.css', js: 'public/js/panels/jobrows.js', trigger: 'hover on a jobs row Time cell, below its right end', paint: 'the light bubble, --tip-bg/--tip-ink, the house tip font', shot: 'tooltips-jobs-row-5' },
   { surface: 'native title attributes', css: '', js: 'panels/body.js, panels/metrics.js, tabs.js', trigger: 'OS-rendered, not shootable: pinned as DOM invariants (the grip title, the fold-toggle summary, the metric tile title, the workspace tab title)', paint: 'the browser chrome', shot: 'none' },
 ];
 test('the report: the audit is clean and the gallery is complete', async () => {

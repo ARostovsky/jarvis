@@ -1224,9 +1224,9 @@ test('panelViews golden: the counts, items in flight, retrying, escalated first,
   assert.deepEqual(v.badge, { text: '\u25d01', level: 'warn' });
   assert.deepEqual(items(v).map((i) => i.id), ['P-3', 'P-2', 'P-4'], 'the escalated one first');
   const by = (id: string) => items(v).find((i) => i.id === id)!;
-  assert.deepEqual(by('P-2'), { id: 'P-2', title: 'Two', state: 'running', step: 'a', attempt: 2, max: 2 }, 'retrying: attempt 2 (only a retry has one), a javascript: link is dropped and so is the ticket');
+  assert.deepEqual(by('P-2'), { id: 'P-2', title: 'Two', state: 'running', step: 'a', attempt: 2, max: 2, startedAt: new Date(1).toISOString() }, 'retrying: attempt 2 (only a retry has one), a javascript: link is dropped and so is the ticket; the live duration of a running row without a watched run counts from the step start');
   assert.deepEqual(by('P-3'), { id: 'P-3', title: 'Three', state: 'escalated', step: 'a', reason: 'step a verdict failed: no transition' });
-  assert.deepEqual(by('P-4'), { id: 'P-4', title: 'Four', state: 'running', step: 'a', agent: 'ag-4' });
+  assert.deepEqual(by('P-4'), { id: 'P-4', title: 'Four', state: 'running', step: 'a', agent: 'ag-4', startedAt: new Date(1005).toISOString() });
   assert.deepEqual(v.data.finished, [{ id: 'P-1', title: 'One', ticket: 'P-1', state: 'done', step: 'done', link: 'https://x.test/1' }]);
   p.move({ item: 'P-3', resolve: 'skip' });
   const [w] = panelViews([p.st]);

@@ -21,6 +21,10 @@ import { askUnsaved, loadSquads } from './squads.js';
 const HARNESS = { 'claude-code': 'Claude Code', pi: 'Pi (TBD)', junie: 'Junie (TBD)', codex: 'Codex (TBD)' };
 const SOFT_CHIPS = [30, 40, 50, 60];
 const HARD_CHIPS = [50, 60, 75, 90];
+// The inherited defaults of an unset percent (src/agents/reset.ts resetEntry): the form shows one as
+// the empty field's ghost and its lit preset chip, so the row reads the effective percent also when the
+// record itself carries none.
+const SOFT_DEF = 50, HARD_DEF = 75;
 
 // The subtitle slot and the footer are not in the dialog markup; the dialog owns them, so this module builds them once.
 const connSub = h('small', 'dlg-sub');
@@ -228,17 +232,20 @@ const effIn = (k, ph) => {
 };
 // A percent input with the "% of window" unit, its preset chips and the live token recount; the sync
 // callback redraws the derived lines of its row. Shared by the stored model rows and the login model rows.
-const pctInput = (val, label, chips, set, live, sync) => {
-  const inp = inTxt(val, { label, cls: 'cf-num' });
+// `def` is the inherited default of an unset percent: it ghosts in the empty field and lights its own
+// chip, so the row shows the effective percent and the selected preset also when the record carries none.
+const pctInput = (val, label, chips, def, set, live, sync) => {
+  const inp = inTxt(val, { ph: String(def), label, cls: 'cf-num' });
   inp.inputMode = 'numeric';
   const unit = h('span', 'cf-unit', inp, h('span', 'cf-un', '% of window'));
   inp.oninput = () => { set(inp.value); mark(); sync(); };
+  const eff = () => num(inp.value) ?? def; // the effective percent: the field's own number or the inherited default
   const chipEls = [];
   for (const c of chips) {
     const chip = h('button', 'cf-chip', `${c}%`);
     chip.type = 'button';
-    chip.onclick = () => { if (num(inp.value) === c) return; set(String(c)); inp.value = String(c); mark(); sync(); }; // a chip equal to the field is a no-op, not a dirtying edit
-    chipEls.push([chip, () => num(inp.value) === c]);
+    chip.onclick = () => { if (eff() === c) return; set(String(c)); inp.value = String(c); mark(); sync(); }; // a chip equal to the effective percent is a no-op, not a dirtying edit
+    chipEls.push([chip, () => eff() === c]);
   }
   return { el: h('div', 'cf-pct', h('label', 'cf-l', label), unit, h('span', 'cf-chips', ...chipEls.map(([c]) => c)), live), chipEls };
 };
@@ -274,7 +281,7 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
   const modelRow = (i) => {
     const m = draft.models[i];
     const row = h('div', 'cf-model');
-    const softOf = () => num(m.soft) ?? 50, hardOf = () => num(m.hard) ?? 75; // unset percents run at the 50 / 75 defaults
+    const softOf = () => num(m.soft) ?? SOFT_DEF, hardOf = () => num(m.hard) ?? HARD_DEF; // unset percents run at the inherited defaults
     const sync = () => { // the derived lines without rebuilding the row: the expander caption and the token counts
       xpCap.textContent = `summarises at ${softOf()}%, drops at ${hardOf()}% of context`; // the effect, not the mechanism (Q24 B)
       const ctx = num(m.ctx);
@@ -362,10 +369,10 @@ const modelsBlock = (host, capWho, emptyWho, onCount = () => {}) => {
     row.append(h('div', 'cf-grid', idIn, labIn, ctxIn, pinIn, poutIn, pcacheIn, del), caps);
 
     // the reset panel: percent inputs with the "% of window" unit, preset chips, the live token counts
-    const pct = (val, label, chips, set, live) => pctInput(val, label, chips, set, live, sync);
+    const pct = (val, label, chips, def, set, live) => pctInput(val, label, chips, def, set, live, sync);
     const softLive = h('span', 'cf-live'), hardLive = h('span', 'cf-live');
-    const soft = pct(m.soft, 'Soft limit', SOFT_CHIPS, (v) => (m.soft = v), softLive);
-    const hard = pct(m.hard, 'Hard limit', HARD_CHIPS, (v) => (m.hard = v), hardLive);
+    const soft = pct(m.soft, 'Soft limit', SOFT_CHIPS, SOFT_DEF, (v) => (m.soft = v), softLive);
+    const hard = pct(m.hard, 'Hard limit', HARD_CHIPS, HARD_DEF, (v) => (m.hard = v), hardLive);
     const softChips = soft.chipEls, hardChips = hard.chipEls;
     const note = h('p', 'cf-rxnote');
     const res = resultLine(m.id); // the inline TEST result under the row; the cache fields live in the tooltip

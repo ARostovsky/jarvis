@@ -263,7 +263,7 @@ test('the chevron docks to the pill, the row keeps the Questions slot, and the r
   const g = (await page.locator('#mdGrip').boundingBox())!;
   const pre = (await view.boundingBox())!;
   expect(pre.x).toBeLessThan(b0.x); // the head drag really moved the window, up and left
-  expect(pre.y).toBeLessThan(b0.y);
+  expect(pre.y).toBe(await page.evaluate(() => (window as any).barBottom())); // the tab band is the hard top floor: the up-drag stops under it (the default seat sits at the floor already)
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(g.x + g.width / 2 + 80, g.y + g.height / 2 + 40, { steps: 4 });
@@ -372,8 +372,9 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   await expect(view).toBeVisible();
   const vp = (await page.viewportSize())!;
   const clamped = (await view.boundingBox())!;
+  const bar = await page.evaluate(() => (window as any).barBottom()); // the band floor applies to every clamp: restore, defaults and drag
   expect(clamped.x).toBeGreaterThanOrEqual(0);
-  expect(clamped.y).toBeGreaterThanOrEqual(0);
+  expect(clamped.y).toBeGreaterThanOrEqual(bar);
   expect(clamped.x + clamped.width).toBeLessThanOrEqual(vp.width);
   expect(clamped.y + clamped.height).toBeLessThanOrEqual(vp.height);
   // a corrupt value keeps the centered defaults (defBox)
@@ -385,7 +386,7 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   await expect(view).toBeVisible();
   const bw = Math.round(Math.min(Math.max(vp.width * .86, Math.min(900, vp.width * .96)), 1600));
   const bh = Math.round(Math.min(860, vp.height * .92));
-  expect(await view.boundingBox()).toEqual({ x: (vp.width - bw) >> 1, y: (vp.height - bh) >> 1, width: bw, height: bh });
+  expect(await view.boundingBox()).toEqual({ x: (vp.width - bw) >> 1, y: Math.max((vp.height - bh) >> 1, bar), width: bw, height: bh });
 });
 
 test('the per-file remove: a tab closes its own file, the last one closes the dialog and hides the pill', async ({ page }) => {

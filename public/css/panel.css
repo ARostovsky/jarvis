@@ -9,7 +9,7 @@
   display: none;
   flex-direction: column;
   backdrop-filter: blur(6px);
-  z-index: 4; /* above the tab strip (z 2) and the SETTINGS head (z 3): dragged to the top the panel covers the strip, its header buttons keep their clicks, the strip keeps the surface left visible beside the panel; under the toast (z 5) */
+  z-index: 4; /* above the tab strip (z 2) and the SETTINGS head (z 3), both below the geometry clamp (panelgeom.js barBottom keeps the band uncovered); under the toast (z 5) */
 }
 #panel.open {
   display: flex;

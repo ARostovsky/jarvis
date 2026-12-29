@@ -302,6 +302,7 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 - A paused pipeline dims the progress bars of its in-progress items.
 - An escalated item keeps its step name in the Step column and shows its reason on the second line of the Title cell. A `Decide` button in its row opens the escalation dialog when its own route is `user` or `both` (`escalate.rules` may route single items differently from `escalate.to`).
 - An auto-healed item shows a `healed N` chip beside the attempt: how many times an `escalate.rules` step rule has rerun it.
+- Every running row shows its live duration in the Time column: a watched run counts from the run's own start, an agent or script step from when the item entered the step. An ended run keeps its finished stamp; a row waiting in a serial step's line shows its wait as `in line Xm`, counting from when it entered the line.
 
 ![A pipeline panel of an autoscaled pool: the cyan AUTO tag beside the stepper](screenshots/pipeline-autoscale-panel.png)
 

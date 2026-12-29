@@ -413,7 +413,9 @@ test('the one-shot switch owns the top group of the form and writes recurring fa
   await sw.click();
   await bar.getByRole('button', { name: 'Arm one-shot' }).click();
   await save(page).click();
-  await expect(page.locator('#note')).toHaveText('Saved');
+  // the note already reads Saved from the draft save above, so it proves nothing here: the empty
+  // counter is the save's completion proof, and only then may the Escape close a clean dialog
+  await expect(dlg(page).locator('.dlg-count')).toHaveCount(0);
   expect((await getCrons(page, ws)).crons.find((c) => c.prompt === 'the recurring one')?.recurring).toBe(false); // only through the bar
   await page.keyboard.press('Escape');
   await expect(dlg(page)).not.toBeVisible();
