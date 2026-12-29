@@ -85,6 +85,22 @@ test('cron_create validates, the panel shows the cron, update and delete work, t
   await expect(section.locator('li.cr', { hasText: 'self-check v2' })).toBeVisible();
   expect(await callTool(page, ws, 'cron_delete', { id })).toContain(id);
   await expect(section).toHaveCount(0);
+  // cron_create takes a description: crons.json persists it and the panel shows it in its own cell beside the prompt.
+  const noted = await callTool(page, ws, 'cron_create', { cron: '*/31 * * * *', prompt: 'the note carrier', description: 'the user-facing note' });
+  expect(noted).toContain('"description": "the user-facing note"');
+  const notedId = /"id": "(cron-[0-9a-f]{8})"/.exec(noted)![1];
+  const stored = JSON.parse(readFileSync(join(data, 'jarvis', 'workspaces', ws, 'crons.json'), 'utf8'));
+  expect(stored.crons).toHaveLength(1);
+  expect(stored.crons[0]).toMatchObject({ cron: '*/31 * * * *', prompt: 'the note carrier', description: 'the user-facing note' });
+  const notedRow = section.locator('li.cr', { hasText: 'the note carrier' }); // the prompt text stays put through the edits
+  await expect(notedRow).toBeVisible();
+  await expect(notedRow.locator('.cr-description')).toHaveText('the user-facing note');
+  await expect(notedRow.locator('.cr-prompt')).toHaveText('the note carrier');
+  // cron_update sets, changes and clears the description (an empty value clears it).
+  expect(await callTool(page, ws, 'cron_update', { id: notedId, description: 'the edited note' })).toContain('"description": "the edited note"');
+  await expect(notedRow.locator('.cr-description')).toHaveText('the edited note');
+  expect(await callTool(page, ws, 'cron_update', { id: notedId, description: '' })).not.toContain('"description"');
+  await expect(notedRow.locator('.cr-description')).toBeEmpty();
 });
 
 test('a fire lands as a message and an event, and a restart re-arms the cron from the file', async ({ page }) => {

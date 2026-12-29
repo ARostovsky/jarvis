@@ -21,7 +21,7 @@ export type Cron = {
   id: string; // cron-<8 hex>, stable across restarts
   cron: string; // the expression as given, 5 fields
   prompt: string; // the message delivered at each fire
-  description?: string; // the user-facing note the panel and the setup list show in the prompt's place
+  description?: string; // the user-facing note the panel shows beside the prompt and the setup list in the prompt's place
   agent: string; // the agent id that receives the fire (the arbiter when created without one)
   recurring: boolean; // false: fire once at the next match, then the entry is removed
   createdAt: number;
@@ -141,7 +141,8 @@ export function createCrons(o: CronsOpts) {
     for (const c of due) {
       try { o.onFire(c); } catch (e) { console.warn(`crons ${o.file}: fire of ${c.id}: ${String(e)}`); }
       changed = true;
-      if (!c.recurring) { crons.delete(c.id); exprs.delete(c.id); continue; } // a one-shot is spent; its queued tick, if any, still delivers
+      // A spent one-shot leaves the store with no other trace, so the removal says itself in server.log.
+      if (!c.recurring) { console.warn(`crons ${o.file}: ${c.id} removed, the one-shot fired its only match`); crons.delete(c.id); exprs.delete(c.id); continue; } // a one-shot is spent; its queued tick, if any, still delivers
       c.lastFired = t;
       const e = exprOf(c); // always good: load and create validated it
       const next = e ? nextMatch(e, t) : undefined;

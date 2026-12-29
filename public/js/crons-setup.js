@@ -1,5 +1,6 @@
 import { postJson } from './api.js';
 import { chip, rowOf, sec, switchRow, tabsRow, valOf } from './dlgkit.js';
+import { atText, pickOf, REPEATS } from './crons-pick.js';
 import { $, h } from './util/dom.js';
 import { note, toast } from './util/toast.js';
 import { fmtFull, fmtStamp } from './util/time.js';
@@ -8,35 +9,11 @@ import { fmtFull, fmtStamp } from './util/time.js';
 // store the arbiter's cron tools write. The server is the single validating authority: nothing is
 // marked before a Save attempt, then every refusal it returns (the store's own one-line reasons) shows
 // verbatim in the row's red message line and keeps Save off. The Mode row's Simple side synthesizes
-// the five schedules people actually write; everything else is the raw 5-field expression of its
-// Advanced side, and the expression language itself never lives here.
+// the five schedules people actually write; everything else reads the Custom seat (or the raw
+// 5-field expression of the Advanced side), and the expression language itself never lives here.
 
 const MAX_CRONS = 12; // the same bound as the store's; the caption and the disabled foot button show it
 const DRAFT = '__new__'; // never a cron id: the ids are cron-<hex>
-
-// ---- the picker: one small pure synthesis, its reverse, nothing else ----
-// The At time feeds the hour-based picks; the minute of every pick comes from it too. Hourly uses only
-// its minute (the hour is every hour by definition); Weekdays means Monday to Friday, 0 9 * * 1-5.
-const REPEATS = [
-  { id: '5min', label: 'Every 5 minutes', at: false, expr: () => '*/5 * * * *' },
-  { id: '15min', label: 'Every 15 minutes', at: false, expr: () => '*/15 * * * *' },
-  { id: 'hourly', label: 'Hourly', at: true, expr: (hh, mm) => `${mm} * * * *` },
-  { id: 'daily', label: 'Daily', at: true, expr: (hh, mm) => `${mm} ${hh} * * *` },
-  { id: 'weekdays', label: 'Weekdays', at: true, expr: (hh, mm) => `${mm} ${hh} * * 1-5` },
-];
-// An expression back into picker state: { id, hh, mm } when one of the five patterns wrote it, else null
-// (raw mode). Leading zeros are normalized away, the same way the synthesis writes bare numbers.
-function pickOf(expr) {
-  const t = String(expr ?? '').trim().split(/\s+/);
-  if (t.length !== 5) return null;
-  const mm = /^([0-5]?\d)$/.exec(t[0])?.[1], hh = /^([01]?\d|2[0-3])$/.exec(t[1])?.[1];
-  for (const r of REPEATS) {
-    if (!r.at) { if (r.expr() === t.join(' ')) return { id: r.id, hh: '9', mm: '0' }; continue; }
-    if (hh !== undefined && mm !== undefined && r.expr(String(Number(hh)), String(Number(mm))) === t.join(' ')) return { id: r.id, hh: String(Number(hh)), mm: String(Number(mm)) };
-  }
-  return null;
-}
-const atText = (hh, mm) => `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`;
 
 // ---- the view's state ----
 let cronsFor = null; // the workspace summary the view is bound to
@@ -187,13 +164,16 @@ const clearLine = (field) => { cronsInvalid.delete(field); };
 // The Mode row: the fixed segmented control of the schedule block, the house tab pair (dlgkit's
 // tabsRow). It never moves and works for the draft and the saved cron alike: switching to Advanced
 // swaps only the rows below it for the raw 5-field input, switching back folds the picker in, and no
-// row carries a mode link of its own. An expression the five patterns cannot write takes the
-// disabled Custom seat of the Repeat select instead of holding the raw mode open.
+// row carries a mode link of its own. An expression the five patterns cannot write takes a third,
+// disabled Custom seat between the two - never a Simple claim - and the disabled Custom seat of the
+// Repeat select below, instead of holding the raw mode open.
 function modeRow(key) {
+  const custom = !rawOpen.has(key) && pickOf(shownOf(key, 'cron')) === null;
   const seg = tabsRow([
     { id: 'simple', label: 'Simple' },
+    ...(custom ? [{ id: 'custom', label: 'Custom', disabled: true }] : []),
     { id: 'advanced', label: 'Advanced' },
-  ], rawOpen.has(key) ? 'advanced' : 'simple', (id) => {
+  ], custom ? 'custom' : rawOpen.has(key) ? 'advanced' : 'simple', (id) => {
     const adv = id === 'advanced';
     if (adv === rawOpen.has(key)) return;
     if (adv) rawOpen.add(key);
@@ -227,21 +207,31 @@ function scheduleRows(key, hooks) {
   const at = Object.assign(document.createElement('input'), { type: 'time', className: 'se-w130', value: atText(pick?.hh ?? '9', pick?.mm ?? '0') });
   at.setAttribute('aria-label', 'At');
   const exprEl = h('span', 'se-v crn-mono', String(shownOf(key, 'cron')));
+  // The whole At row goes when the pick has no time, never just the input: a lone "At" label would
+  // dangle. The row's own display rules beat the hidden attribute's UA rule, so the [hidden] selector
+  // in dlgkit.css is what actually hides it.
+  const atRow = rowOf('At', at);
   const sync = () => {
     const r = REPEATS.find((x) => x.id === repeat.value);
-    if (!r) { at.hidden = true; return; } // the Custom seat: the expression stays as it is until a pattern is picked
-    at.hidden = !r.at;
+    if (!r) { atRow.hidden = true; return; } // the Custom seat: the expression stays as it is until a pattern is picked
+    atRow.hidden = !r.at;
+    // Under Hourly the time's minute is the minute of each hour and its hour means nothing, the row's
+    // own label says so in the house wording of the neighboring rows.
+    atRow.firstChild.textContent = r.id === 'hourly' ? 'At, minute of each hour' : 'At';
     const m = /^(\d{1,2}):(\d{2})$/.exec(at.value ?? '') ?? [];
     const v = r.expr(String(Number(m[1] ?? '9')), String(Number(m[2] ?? '0'))); // bare numbers: the time input pads, the contract writes 0 9 * * *
     clearLine('cron'); // a picker edit retires any cron line: a synthesized expression always parses
     setEdit(key, 'cron', v === baseOf(key).cron ? undefined : v);
     exprEl.textContent = v;
     hooks.mark(v !== baseOf(key).cron);
+    // A pick off the Custom seat re-words the Mode row (its Custom tab said the schedule was none of
+    // the five): only a rebuild swaps it for the Simple seat, the in-place rows cannot.
+    if (repeat.querySelector('option[value="custom"]')) buildCrons();
   };
   repeat.onchange = sync;
   at.onchange = sync;
   sync();
-  return [rowOf('Repeat', repeat), rowOf('At', at), ruleRow('Expression', hooks.rule, exprEl)];
+  return [rowOf('Repeat', repeat), atRow, ruleRow('Expression', hooks.rule, exprEl)];
 }
 function detailPane() {
   const d = h('div', 'md-detail');
@@ -264,8 +254,8 @@ function detailPane() {
   prompt.setAttribute('aria-label', 'Prompt');
   prompt.oninput = () => { const v = prompt.value; setEdit(key, 'prompt', v === base.prompt ? undefined : v); clearLine('prompt'); rules.prompt.show(); mark('prompt', editOf(key).prompt !== undefined); cronsDirty?.(); };
 
-  // Description: the optional personal note the panel and this list show in the prompt's place; an
-  // emptied note saves as absent (the store treats empty as no description).
+  // Description: the optional personal note the panel shows beside the prompt and this list in the prompt's
+  // place; an emptied note saves as absent (the store treats empty as no description).
   const desc = Object.assign(document.createElement('input'), { type: 'text', value: String(shownOf(key, 'description') ?? ''), maxLength: 200, placeholder: 'a personal note, shown where the prompt is', className: 'inp-text' });
   desc.setAttribute('aria-label', 'Description');
   desc.oninput = () => { const v = desc.value; setEdit(key, 'description', v === (base.description ?? '') ? undefined : v); clearLine('description'); rules.description.show(); mark('description', editOf(key).description !== undefined); cronsDirty?.(); };
@@ -278,12 +268,29 @@ function detailPane() {
   agent.setAttribute('aria-label', 'Agent');
   agent.onchange = () => { setEdit(key, 'agent', agent.value === base.agent ? undefined : agent.value); clearLine('agent'); rules.agent.show(); mark('agent', editOf(key).agent !== undefined); };
 
-  // One-shot: on means recurring false, the cron deletes itself after its next match.
+  // One-shot: on means recurring false, the cron deletes itself after its next match. Arming that on a
+  // saved recurring cron is the same record-destroying act as Delete, only delayed to the next fire,
+  // so it goes through the same amber confirm bar, never a silent toggle whose edit rides a later
+  // Save; a draft arms straight away, nothing stored is destroyed yet.
+  const armRecurring = (next) => { setEdit(key, 'recurring', next === !base.recurring ? undefined : !next); mark('recurring', editOf(key).recurring !== undefined); };
   const oneShot = switchRow({
     on: !shownOf(key, 'recurring'), label: 'One-shot',
     hintOn: 'Fires once at the next match, then deletes itself.',
     hintOff: 'Fires on every match, until deleted.',
-    onChange: (next) => { setEdit(key, 'recurring', next === !base.recurring ? undefined : !next); mark('recurring', editOf(key).recurring !== undefined); },
+    onChange: (next) => {
+      if (!next || isNew || base.recurring !== true) {
+        d.querySelector('.crn-del')?.remove(); // a second click takes the bar down, like Keep
+        return void armRecurring(next);
+      }
+      if (d.querySelector('.crn-del')) return; // the confirm bar is already up
+      const keep = h('button', 'btn', 'Keep recurring'), sure = h('button', 'btn warn', 'Arm one-shot');
+      keep.type = sure.type = 'button';
+      const bar = h('div', 'crn-del', h('div', 'warnbar', 'One-shot fires once at the next match, then this cron deletes itself. The prompt is lost with it.'), h('div', 'crn-del-acts', keep, sure));
+      keep.onclick = () => { oneShot.querySelector('button.sw')?.setAttribute('aria-checked', 'false'); bar.remove(); };
+      sure.onclick = () => { bar.remove(); armRecurring(true); };
+      d.append(bar);
+      sure.focus();
+    },
   });
   oneShot.dataset.field = 'recurring';
 

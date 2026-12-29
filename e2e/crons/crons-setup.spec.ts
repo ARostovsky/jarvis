@@ -1,12 +1,16 @@
 // The Crons tab of Workspace setup, on a server of its own: the tab lists only its own workspace's
 // crons, the fixed Mode row's Simple side synthesizes the expression in both directions (an
-// expression the five patterns cannot write takes the Custom seat, its Advanced side edits the raw
-// 5-field input), the form creates and updates through the /api/crons routes and validates only at
+// expression the five patterns cannot write takes the disabled Custom seat of the Mode row and the
+// Repeat select, its Advanced side edits the raw
+// 5-field input, an hourly expression maps back to the Hourly seat whose At row names the minute of
+// each hour, and the At row hides whole under the picks with no time), the form creates and updates
+// through the /api/crons routes and validates only at
 // the Save attempt (the store's own refusal lines show verbatim), the optional description rides
-// every surface with the prompt as the fallback, the Agent select offers the arbiter and this
-// workspace's logists only while a stored foreign target keeps saving, Delete is the small head-band
-// control behind the amber confirm bar, the 12-cap disables the New cron button and the route
-// refuses the race, and the one-shot switch owns the top group of the form.
+// every surface with the prompt as the fallback and its UI edit moves no other field, the Agent
+// select offers the arbiter and this workspace's logists only while a stored foreign target keeps
+// saving, Delete is the small head-band control behind the amber confirm bar, the 12-cap disables
+// the New cron button and the route refuses the race, and the one-shot switch owns the top group of
+// the form, its arming on a saved recurring cron behind the same amber confirm bar as Delete.
 import { spawn as spawnProc, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -94,9 +98,11 @@ test('the fixed Mode row: Simple synthesizes both ways, Advanced edits raw, the 
   await row(page, 'morning digest').click();
   const repeat = detail(page).getByLabel('Repeat');
   const at = detail(page).getByLabel('At', { exact: true });
+  const atRow = () => detail(page).locator('.se-row').filter({ hasText: /^At/ }); // the whole At row, label and input; the label carries the row's meaning, so it is the row's own handle
   const expr = () => detail(page).locator('.se-row', { hasText: 'Expression' }).locator('.se-v');
   const simple = detail(page).getByRole('tab', { name: 'Simple' });
   const advanced = detail(page).getByRole('tab', { name: 'Advanced' });
+  const customTab = () => detail(page).getByRole('tab', { name: 'Custom' });
   // the Mode row is the section's first row and never moves: a synthesized expression loads with its
   // Simple side on, Repeat Daily at 09:00, the read-only Expression under them
   await expect(simple).toHaveAttribute('aria-selected', 'true');
@@ -129,17 +135,51 @@ test('the fixed Mode row: Simple synthesizes both ways, Advanced edits raw, the 
   await raw.fill('*/29 * * * *');
   await simple.click();
   await expect(repeat).toHaveValue('custom');
+  await expect(customTab()).toHaveAttribute('aria-selected', 'true'); // folding the picker back in on an unrecognizable expression words the Mode row Custom, never Simple
   await expect(repeat.locator('option[value="custom"]')).toBeDisabled();
   await expect(expr()).toHaveText('*/29 * * * *');
   await repeat.selectOption('daily');
   await expect(expr()).toHaveText('0 9 * * *'); // picking a pattern overwrites the custom expression
-  // a custom expression saved on a cron loads straight into the Custom seat of the Simple side
+  await expect(simple).toHaveAttribute('aria-selected', 'true'); // and the Mode row drops its Custom seat for the Simple one
+  // a custom expression saved on a cron never claims the Simple mode: the Mode row takes a disabled
+  // Custom seat, the Repeat select its own Custom seat, and the At row hides whole
   expect((await mkCron(page, ws, '30 14 28 2 *', 'a pinned date')).ok()).toBe(true);
   await expect(row(page, 'a pinned date')).toHaveCount(1); // the view's own 3 s resync fetches the list while the dialog is open
   await row(page, 'a pinned date').click();
-  await expect(simple).toHaveAttribute('aria-selected', 'true');
+  await expect(customTab()).toHaveAttribute('aria-selected', 'true');
+  await expect(customTab()).toBeDisabled();
+  await expect(simple).toHaveAttribute('aria-selected', 'false');
   await expect(repeat).toHaveValue('custom');
+  await expect(atRow()).toBeHidden();
   await expect(expr()).toHaveText('30 14 28 2 *');
+  // an hour list is custom the same way: no preset writes a comma-separated field
+  expect((await mkCron(page, ws, '0 6,18 * * *', 'twice daily')).ok()).toBe(true);
+  await row(page, 'twice daily').click();
+  await expect(customTab()).toHaveAttribute('aria-selected', 'true');
+  await expect(simple).toHaveAttribute('aria-selected', 'false');
+  await expect(repeat).toHaveValue('custom');
+  await expect(atRow()).toBeHidden();
+  await expect(expr()).toHaveText('0 6,18 * * *');
+  // an hourly expression maps back to the Hourly seat (the every-hour star): At holds its minute,
+  // and the row's label says the value is the minute of each hour
+  expect((await mkCron(page, ws, '30 * * * *', 'the hourly one')).ok()).toBe(true);
+  await row(page, 'the hourly one').click();
+  await expect(repeat).toHaveValue('hourly');
+  await expect(at).toHaveValue('09:30');
+  await expect(atRow()).toBeVisible();
+  await expect(atRow()).toHaveText('At, minute of each hour');
+  // picks with no time hide the whole At row, never a dangling label: 5 and 15 minutes, the Custom seat
+  await repeat.selectOption('5min');
+  await expect(atRow()).toBeHidden();
+  await repeat.selectOption('15min');
+  await expect(atRow()).toBeHidden();
+  await advanced.click();
+  await detail(page).getByLabel('Expression').fill('*/29 * * * *');
+  await simple.click();
+  await expect(repeat).toHaveValue('custom');
+  await expect(customTab()).toHaveAttribute('aria-selected', 'true');
+  await expect(atRow()).toBeHidden();
+  await row(page, 'a pinned date').click(); // back to the pinned date for the tail of this test
   // the Repeat select holds its longest label whole: "Every 15 minutes" leaves room for arrow and padding
   const room = await repeat.evaluate((el, label) => {
     const cs = getComputedStyle(el);
@@ -218,10 +258,15 @@ test('the optional description: the list, the panel and the form carry it, the p
   const desc = detail(page).getByLabel('Description');
   await expect(desc).toHaveValue('the morning note');
   await expect(desc).toHaveAttribute('placeholder', 'a personal note, shown where the prompt is');
+  const before = (await getCrons(page, ws)).crons.find((c) => c.description === 'the morning note')!;
   await desc.fill('the morning note v2');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
-  expect((await getCrons(page, ws)).crons.find((c) => c.description)?.description).toBe('the morning note v2');
+  // the description edit changed the note and nothing else: the cron still lists with its schedule,
+  // prompt, target, next run and recurring flag exactly as they were (the lost-cron regression: a UI
+  // description edit must never move or arm another field)
+  const edited = (await getCrons(page, ws)).crons.find((c) => c.id === before.id)!;
+  expect(edited).toMatchObject({ description: 'the morning note v2', cron: before.cron, prompt: before.prompt, agent: before.agent, recurring: before.recurring, nextRun: before.nextRun });
   await row(page, 'the morning note v2').click();
   await detail(page).getByLabel('Description').fill('');
   await save(page).click();
@@ -352,6 +397,24 @@ test('the one-shot switch owns the top group of the form and writes recurring fa
   await expect(detail(page).locator('.se-sec-t')).toHaveText(['One-shot', 'Cron settings', 'Facts']);
   await expect(detail(page).locator('.rd-title .chip')).toHaveText('once');
   await expect(detail(page).locator('.sw-row', { hasText: 'One-shot' }).locator('button.sw')).toHaveAttribute('aria-checked', 'true');
+  // arming one-shot on a saved recurring cron asks through the amber confirm bar, the Delete
+  // formation: it is the same record-destroying act, only delayed to the next fire, so a stray
+  // toggle can never arm a self-deletion that a later Save carries silently
+  expect((await mkCron(page, ws, '0 10 * * *', 'the recurring one')).ok()).toBe(true);
+  await row(page, 'the recurring one').click();
+  const sw = detail(page).locator('.sw-row', { hasText: 'One-shot' }).locator('button.sw');
+  await sw.click();
+  const bar = dlg(page).locator('.crn-del');
+  await expect(bar.locator('.warnbar')).toHaveText('One-shot fires once at the next match, then this cron deletes itself. The prompt is lost with it.');
+  await bar.getByRole('button', { name: 'Keep recurring' }).click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false'); // the switch never armed
+  await expect(dlg(page).locator('.crn-del')).toHaveCount(0);
+  await expect(dlg(page).locator('.dlg-count')).toHaveCount(0); // nothing unsaved: no edit was armed
+  await sw.click();
+  await bar.getByRole('button', { name: 'Arm one-shot' }).click();
+  await save(page).click();
+  await expect(page.locator('#note')).toHaveText('Saved');
+  expect((await getCrons(page, ws)).crons.find((c) => c.prompt === 'the recurring one')?.recurring).toBe(false); // only through the bar
   await page.keyboard.press('Escape');
   await expect(dlg(page)).not.toBeVisible();
 });

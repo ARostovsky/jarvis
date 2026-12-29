@@ -64,7 +64,7 @@ test('the optional description: stored, shown in the panel, set and cleared by u
   assert.equal(r.crons.create(okInput()).description, undefined); // absent by default, like every pre-field cron
   const c = r.crons.create(okInput({ description: '  the morning note  ' }));
   assert.equal(c.description, 'the morning note'); // trimmed
-  const panel = panelOf(r)!.crons; // the panel row shows the note in the prompt's place, never carries the key when absent
+  const panel = panelOf(r)!.crons; // the panel row carries the note in its own cell, never carries the key when absent
   assert.equal(panel.find((x) => x.id === c.id)?.description, 'the morning note');
   assert.ok(panel.some((x) => x.description === undefined));
   const again = rig({ file });
@@ -72,6 +72,23 @@ test('the optional description: stored, shown in the panel, set and cleared by u
   assert.equal(r.crons.update(c.id, { description: 'v2 note' }).description, 'v2 note');
   assert.equal(r.crons.update(c.id, { description: '  ' }).description, undefined); // an emptied note clears it
   assert.throws(() => r.crons.update(c.id, { description: 'x'.repeat(201) }), /description/);
+  // The UI's description edit PATCHes only { ws, description }: the record must come back with the
+  // note and nothing else moved, least of all recurring, whose silent false deletes the cron at its
+  // next fire (the lost-cron bug: a description edit may never arm that).
+  const keptBack = r.crons.create(okInput({ cron: '0 9 * * *', description: 'the note' }));
+  const before = { ...r.crons.list().find((x) => x.id === keptBack.id)! };
+  const noted = r.crons.update(keptBack.id, { ws: 'ws', description: 'the ui note' } as unknown as Partial<CronInput>);
+  assert.equal(noted.description, 'the ui note');
+  const after = r.crons.list().find((x) => x.id === keptBack.id)!;
+  assert.equal(after.description, 'the ui note');
+  assert.equal(after.cron, before.cron);
+  assert.equal(after.prompt, before.prompt);
+  assert.equal(after.agent, before.agent);
+  assert.equal(after.recurring, before.recurring); // still recurring: the edit armed no one-shot
+  assert.equal(after.nextDue, before.nextDue); // the schedule did not move
+  const reloaded = rig({ file }).crons.list().find((x) => x.id === keptBack.id)!; // the file round trip
+  assert.equal(reloaded.description, 'the ui note');
+  assert.equal(reloaded.recurring, true);
 });
 
 test('tick fires what is due, records the fire and resumes the schedule from the fire moment', () => {

@@ -2,13 +2,14 @@
 
 The details behind the [README](../README.md): what the screen shows, the controls, safety, costs and the settings. Topics with their own page: [voice input](VOICE.md), [runner sources](RUNNERS.md), [metric collectors](METRIC-COLLECTORS.md), [pipelines](PIPELINES.md), [notes](NOTES.md), [Telegram](TELEGRAM.md), [the harness](HARNESS.md) and [connections and squads](CONNECTIONS.md). For internals see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Contents
+Contents:
 
-- [What you see](#what-you-see): the map, the log and chat, approvals, controls, pins, big teams, voice input, connections and squads, the health dot, the notes folder, workspace setup, panels and jobs, open items
+- [What you see](#what-you-see)
 - [Safety](#safety)
 - [Costs](#costs)
 - [Agent memory](#agent-memory)
 - [Settings](#settings)
+- [Resource limits](#resource-limits)
 
 ## What you see
 
@@ -52,7 +53,7 @@ Tool calls are off by default. The shot above shows a log with the VIEW menu's *
 
 ![A permission pane in the Questions dialog: the tests agent wants to run a shell command, ALLOW and DENY below it](screenshots/approve.png)
 
-An agent can also propose a runner source or a metric collector for you to approve: the card lists its files, and the same review pane lives in the Runners and Metric collectors dialogs. A collector a pipeline's autoscale ticks on carries a "N pipelines" chip and a warning bar before you decide.
+An agent can also propose a runner source or a metric collector for you to approve: the card lists its files, and the same review pane lives in the Runners and Metric collectors dialogs. A collector a pipeline's autoscale ticks on carries a "N pipelines" chip and a warning bar before you decide. The approval pins the approved files: whatever changes afterwards shows the source or collector as changed and off until you read and approve again. A collector's pin covers only its program file, so its manifest fields (the poll interval, the label, the description) stay editable in the dialog with the approval kept.
 
 ![The update proposal of an installed collector: its row under the installed one, the review pane with the opened-file count, the dependents chip](screenshots/collectors-proposal.png)
 
@@ -105,7 +106,9 @@ Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis cir
 - A lead shows as running until its helpers are done, then reports to Jarvis once. A restart in between loses that report.
 - Jarvis hides agents that were idle over 10 minutes once it has more than 8. Long-stopped top agents sit behind the gray `+N` handle parked at Jarvis's rim: one click opens their gray arc around the ring with the three newest, a `+N` remainder at the arc's end brings the next three, and the gray `−` that stays at Jarvis's rim while the arc is open closes it fully, nothing gray left on the map. The cyan badge's `−` hides like **Hide idle agents**: the fresh idle ones and the whole stopped generation behind the gray handle at once; its `+N` brings back exactly the fresh agents hidden by hand and never opens or closes the gray pool, and the gray handle never touches the cyan side. Right-click Jarvis for **Hide idle agents** (idle groups, the idle and stopped helpers of busy leads, idle and stopped singles, and the whole stopped generation behind the gray handle) or **Show all agents**, which clears every hide, gray hand-hides included: every pool counts its gray agents again and nothing stays hidden for good. A hidden agent is back the moment it works again.
 
-![A big team: two leads folded into +6 and +5, and Jarvis hiding 10 idle agents](screenshots/fold.png)
+![A big team with both leads open: six redesign helpers and five review passes as moons on the ring, the ten idle keepers still behind the gray handle](screenshots/fold.png)
+
+![The gray second orbit: the gray handle opened to its last page, the ten long-idle keepers sit one ring further out with their status and age, the dotted trail threading them; the leads folded into +6 and +5 inside](screenshots/fold-gray.png)
 
 ### Voice input (optional)
 
@@ -114,7 +117,7 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 ### Connections and squads
 
 - **Connections…** (the Settings menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
-- Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists), the cost ceiling and the session limits. **Squads…** (Settings menu) lists the squads, marks the default and edits them; the New workspace form picks the squad with the default preselected.
+- Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists, which may run their own MCP servers from the squad's catalog), the skills its sessions may use, the built-in tools allow-list every role and logist runs on, the cost ceiling and the session limits. **Squads…** (Settings menu) lists the squads, marks the default and edits them through their General, Roles, Logists, Skills and Tools tabs; the New workspace form picks the squad with the default preselected.
 - The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the squad picker (the rows in name order, the current squad marked CURRENT).
 - Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
 - Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
@@ -134,13 +137,13 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 ### Notes folder
 
-A workspace can point at a persistent markdown folder, shareable between workspaces. Set it in the **+** dialog when creating the workspace, or change it later on the **Workspace** tab of **Workspace setup** (the **CHANGE** box: leave the path empty to clear it). Jarvis keeps it up to date and commits it to git after each turn. Layout, open items, commits, archiving and everything else: [NOTES.md](NOTES.md).
+A workspace can point at a persistent markdown folder, shareable between workspaces. Set it in the **+** dialog when creating the workspace, or change it later on the **Settings** tab of **Workspace setup** (the **CHANGE** box: leave the path empty to clear it). Jarvis keeps it up to date and commits it to git after each turn. Layout, open items, commits, archiving and everything else: [NOTES.md](NOTES.md).
 
 ### Workspace setup
 
 - Right-click a workspace tab for its menu: **Copy hash id** (the workspace id grey on the right), **Rename**, **Workspace setup**, and below the lines the red pair **Stop all agents** (it asks twice) and **Archive workspace**. The menu opens below the tab, never over it.
 - The Settings menu at the top right holds the global dialogs: **Archived workspaces…**, **Runners…**, **Metric collectors…**, **Connections…** and **Squads…**.
-- **Workspace setup** opens one dialog with a tab per concern of that workspace: **Workspace** (the workspace's own facts; today the **Notes folder** row with the full path and a **CHANGE** button that opens an input box), **Squad** (the **Cost ceiling** head with the squad's own number, the **Override, USD** row that sets this workspace's own ceiling until removed, and a Follow / On / Off choice per role and logist of the squad: the workspace's own word over the squad's Enabled switch, see [CONNECTIONS.md](CONNECTIONS.md#squad)), **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs) and **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default).
+- **Workspace setup** opens one dialog with a tab per concern of that workspace: **Squad** (the **Cost ceiling** head with the squad's own number, the **Override, USD** row that sets this workspace's own ceiling until removed, and a Follow / On / Off choice per role and logist of the squad: the workspace's own word over the squad's Enabled switch, see [CONNECTIONS.md](CONNECTIONS.md#squad)), **Runners** and **Metric collectors** (which ones this workspace may use, and their settings; the same views as the Settings-menu dialogs, and a tab shows only while the server has at least one of its kind), **Panel metrics** (which metrics show, the order of the cards and their tiles, graphs by default), **Crons** (the workspace's own scheduled prompts: **New cron** starts one, each row edits the schedule, the prompt, the description, the target agent and the once flag, and **Delete** asks once before it drops the prompt text; the same store the chat tools write, at most 12) and **Settings** (the workspace's own facts; today the **Notes folder** row with the full path and a **CHANGE** button that opens an input box).
 - Each tab saves alone: **Cancel** reverts only the active tab, **Save** saves only it and the dialog stays open. A tab with unsaved changes carries a warn dot on its label.
 - Closing the dialog with unsaved changes in any tab asks once and lists the tabs.
 - The dialog always follows the workspace it was opened from, also when you open it from a background tab. When that workspace goes away (archived), it closes by itself.
@@ -153,11 +156,11 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 
 Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the center circle) is selected and at least one panel has something to show.
 
-![The Metrics tiles with their sparklines and one pipeline above Jarvis's chat, on a wide screen](screenshots/panels.png)
+![The Metrics tiles with their sparklines and one pipeline above Jarvis's chat, its running rows ticking their live times, on a wide screen](screenshots/panels.png)
 
 **The Jobs panel.**
 
-- **Jobs** lists long jobs: CI runs, training, deploys. A job is a row with a state edge (failed red, waiting amber, running cyan, done dim), its label, id (a link when the runner source gives one), step, progress, time running and, when the runner source has it, the cost as `$12.40` (hover shows `Cost as of 14:05`).
+- **Jobs** lists long jobs: CI runs, training, deploys. A job is a row with a state edge (failed red, waiting amber, running cyan, done dim), its id (a link when the runner source gives one), label, step, progress, time running and, when the runner source has it, the cost as `$12.40` (hover shows `Cost as of 14:05`).
 - A field the runner source does not return is not shown at all, never as a placeholder.
 - A runner source can also print free `fields` cells (key and value). Every key that any row carries becomes its own extra column, named by the key (at most eight); hide, move or resize them like every column from the **#** button. A row without a value shows a dash in that column, and when no row carries fields the columns are gone.
 - Rows sort: failed first, then running, waiting and queued, the ended ones last; the most recent change first inside each group. Drag a row to put it where you want; the order is kept per workspace, and **Reset order** (the jobs list) brings the sort back. A failed row stays highlighted even under your own order.
@@ -166,11 +169,12 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - Folding and hiding are kept per workspace in your browser, except the Metrics switch, which Jarvis keeps per workspace on the server (a new workspace of a project starts with the layout you last used there). Hide or show a panel in **VIEW**, group **Panels**.
 - The tab shows a badge for Jobs: `✕2` failed, `⚠` stale, `◐1` waiting, `▶3` running. With nothing failed, stale, waiting or running there is no badge.
 
-![The Jobs panel of a release evening: a failed build with its error inline, two running, one waiting on a person, the header chips counting the states](screenshots/jobs-panel.png)
+![The Jobs panel of the harness board: five live runs with their pods and running times, the cluster-reload failure with its cause inline, three graded rows dim, the header chips counting 1 failed, 5 running and 3 done; the run id first, the job's title second](screenshots/jobs-panel.png)
 
 **Panel zones and heights.**
 
 - An open panel is a zone: it scrolls its own rows with the mouse wheel behind its opaque header, and a fade at the bottom marks that more rows are below.
+- Drag a zone's header to reorder the panels: the pressed zone dims, a lit rule marks the edge the drop lands on, and Escape cancels. A plain click on the header still folds the zone. The order is kept per workspace on the server, like the Metrics layout, and a new workspace of a project starts with the order you last used there.
 - A divider under the zone sets its height. Drag it: the height snaps to whole rows and a tooltip near the pointer counts them. Double-click the divider to go back to the automatic height: all rows, capped per panel (Jobs 8 rows, a pipeline 6, Crons 6, Metrics two tile rows or ten list rows).
 - The height is kept per panel and workspace in your browser.
 - If the panels together are taller than the window, the stack never scrolls: the bottom-most zone shrinks first, never below two rows, and the chat always keeps room (about 160 px).
@@ -182,7 +186,7 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 - The widths are kept the same way, per panel in the browser, also when you switch to another workspace and back.
 - A header row names the columns. Drag a name to another place (a line shows where it lands) to move the whole column, or press Alt+Left or Alt+Right on a focused name. Escape cancels a drag; a double-click on a name restores the default order. The order is kept per panel in the browser.
 - A column no row fills is hidden by default until a row fills it.
-- The ⋮ button at the right end of the header lists the columns with a checkbox each. Untick one to hide it; the title column (Job or Ticket) is always shown. The button badge counts the hidden columns that some row fills, so an empty hidden column gives no badge.
+- The **#** button at the right end of the header lists the columns with a checkbox each. Untick one to hide it; the title column (Job or Ticket) is always shown. The button badge counts the hidden columns that some row fills, so an empty hidden column gives no badge.
 - Until you tick or untick a column, the Jobs and pipeline panels show a column only while some row has a value in it: an empty column is unticked, is shown when data arrives and hidden again when it empties. After your first toggle, your list stays as you left it.
 - **Reset columns** restores order, widths and hidden columns of that panel. Hidden columns are kept per panel in the browser and apply to the wide layout only.
 
@@ -229,8 +233,8 @@ Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the c
 
 **The Crons panel.**
 
-- A cron is a scheduled prompt: at each fire, Jarvis sends the prompt to the target agent as a message. The read-only **Crons** panel lists them: the schedule in mono, the prompt (cut off with an ellipsis, the full text in a tooltip), and a tail with the target agent, the next and the last fire; a one-shot shows `once`.
-- You do not make crons in the UI. Tell Jarvis in chat what to schedule, change or delete; it uses its own `cron_create`, `cron_update` and `cron_delete` tools for the workspace. At most 12 crons in one workspace.
+- A cron is a scheduled prompt: at each fire, Jarvis sends the prompt to the target agent as a message. A cron may also carry a description, an optional user-facing note of at most 200 characters (`cron_create` sets it, `cron_update` changes or clears it, an empty value clears). The read-only **Crons** panel lists them: the schedule in mono, the description in its own cell beside the prompt (clipped by the cell, the full text in a tooltip) and the next fire. The tooltip also holds the target agent, the last fire and the `once` mark of a one-shot.
+- Two ways to make and change them: tell Jarvis in chat what to schedule, change or delete, and it uses its own `cron_create`, `cron_update` and `cron_delete` tools for the workspace; or edit them by hand in the **Crons** tab of **Workspace setup**, which writes the same store through the same rules. Turning a saved recurring cron into a one-shot there asks through an amber confirm bar first: it is the same act as Delete, only delayed to the next fire. At most 12 crons in one workspace.
 - The timers live in the server, so they survive agent stops, arbiter resets and a Jarvis restart. A fire missed while the server was down (or the workspace archived) happens once at the next start and the schedule resumes from there; a one-shot that missed fires once and deletes.
 - A fire whose target cannot take it (stopped, in error or gone) is held and handed over in front of that agent's next message, so nothing is lost.
 - The panel shows only while the workspace holds a cron; hide it like any other panel in **VIEW**, group **Panels**. The SDK's own session-only cron of the agents is switched off: this is the one cron system.
