@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 // 'connections' and 'squads' are registered here once, so later tasks never edit this file; the squads schema file itself lands with the squads module.
-export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest' | 'pipeline-config' | 'connections' | 'squads' | 'crons';
+export type SchemaName = 'manifest' | 'config' | 'collector-config' | 'collector-manifest' | 'pipeline-config' | 'connections' | 'squads' | 'crons' | 'telegram';
 type Node = Record<string, any>;
 export type Problem = { path: (string | number)[]; message: string; mustHave: boolean };
 
@@ -17,6 +17,7 @@ const FILES: Record<SchemaName, URL> = {
   connections: new URL('../agents/connections.schema.json', import.meta.url),
   squads: new URL('../agents/squads.schema.json', import.meta.url),
   crons: new URL('../crons/crons.schema.json', import.meta.url),
+  telegram: new URL('../telegram/telegram.schema.json', import.meta.url),
 };
 const raws = new Map<SchemaName, Node>(), validators = new Map<SchemaName, z.ZodType>();
 

@@ -11,9 +11,9 @@ const SETPRIV = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ?
 // `done` settles when no bridge is running any more and none will be started again.
 export function startTelegram(opts: { cmd?: string[]; script?: string; env?: NodeJS.ProcessEnv; log?: (s: string) => void; retries?: number; retryMs?: number } = {}): { pid?: number; done: Promise<void> } {
   const log = opts.log ?? ((s: string) => console.log(s));
-  const cmd = opts.cmd ?? [...SETPRIV, process.execPath, opts.script ?? resolve(import.meta.dirname, 'telegram-bridge.ts')];
   const env = { ...(opts.env ?? process.env) };
-  env.JARVIS_URL ??= `http://127.0.0.1:${env.PORT ?? 7777}`; // the bridge talks to the Jarvis that started it
+  // --jarvis points the bridge at the Jarvis that started it, whatever telegram.json says.
+  const cmd = opts.cmd ?? [...SETPRIV, process.execPath, opts.script ?? resolve(import.meta.dirname, 'telegram-bridge.ts'), '--jarvis', `http://127.0.0.1:${env.PORT ?? 7777}`];
   const retries = opts.retries ?? 3, retryMs = opts.retryMs ?? 2000;
   let child: ChildProcess | undefined, quit = false, pid: number | undefined;
   const done = new Promise<void>((finish) => {

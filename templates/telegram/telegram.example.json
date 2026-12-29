@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "botToken": "put the token from @BotFather here",
+  "allowedUser": 0,
+  "chatId": 0,
+  "backfill": 10
+}

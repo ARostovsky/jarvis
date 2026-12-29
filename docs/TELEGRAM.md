@@ -72,15 +72,19 @@ You need a Telegram account and a running Jarvis.
    - A bot that is not an admin sees only commands and replies to it, unless you turn privacy mode off with `/setprivacy` in @BotFather (then remove the bot from the group and add it again). Without that, `--pair` waits forever on plain text.
    - Add nobody else.
 
-3. **Store the token outside the repo.** Create `~/.config/jarvis/telegram.env` and keep it private:
+3. **Fill in the created file.** Jarvis stores the settings outside the repo, in the Jarvis config folder (`$XDG_CONFIG_HOME/jarvis/telegram.json`, else `~/.config/jarvis/telegram.json`), and creates the file with the example defaults on its first start, with mode `600` (it holds the bot token; keep it private). Open it and put the token in it:
 
-   ```bash
-   mkdir -p ~/.config/jarvis
-   install -m 600 /dev/null ~/.config/jarvis/telegram.env
-   echo 'TELEGRAM_BOT_TOKEN=<the token>' >> ~/.config/jarvis/telegram.env
+   ```json
+   {
+     "version": 1,
+     "botToken": "<the token>",
+     "allowedUser": 0,
+     "chatId": 0,
+     "backfill": 10
+   }
    ```
 
-   The bridge does not check the file mode; `600` is up to you.
+   The bridge does not check the file mode; the created file is `600`, and that is how to keep it.
 
 4. **Find the ids.** Run `npm run telegram -- --pair`. It waits for one message the bot sees: write a message in the group (any topic).
 
@@ -88,7 +92,7 @@ You need a Telegram account and a running Jarvis.
    - It prints the chat id, the chat type and title, and your sender id with name and username. It forwards nothing and exits.
    - It warns if the chat is not a supergroup or Topics is off in it (turn Topics on, write again and run `--pair` again), if you wrote in a private chat with the bot (write in the group instead), or if you wrote as an anonymous admin (turn off "remain anonymous" and write again).
 
-5. **Add the ids** to the same file as `TELEGRAM_CHAT_ID=<chat id>` and `TELEGRAM_ALLOWED_USER=<sender id>`. Without both the bridge does not start.
+5. **Add the ids** to the same file, as `"chatId": <chat id>` and `"allowedUser": <sender id>`. Without both the bridge does not start.
 
 6. **Start it.** Either run `npm run telegram` next to a running Jarvis (stop it with Ctrl-C), or let Jarvis start it (see [Start with Jarvis](#start-with-jarvis)).
 
@@ -100,30 +104,28 @@ Jarvis starts the bridge itself when you ask for it, like voice input:
 - Any other value is reported in the log and ignored, and the next source decides: shell, then env file, then off. A variable in the shell wins over the file, so `JARVIS_TELEGRAM=0` switches it off even when the file says `1`.
 - `JARVIS_TELEGRAM` in the env file applies to every Jarvis instance started with that file. A second instance on another `PORT` or data dir starts its own bridge, and that bridge talks to its own Jarvis via `PORT`.
 - `jarvis start` and `jarvis restart` print one status line when they start the server, for example `telegram bridge: enabled (shell)` or `telegram bridge: disabled (default)`. A value that is not `1` or `0` is reported there too and ignored. A server that is already running is not touched and prints no such line.
-- The bridge runs as a child process with the same settings as `npm run telegram` (`telegram.env`) and stops when Jarvis stops. Its log lines appear in the Jarvis log with the prefix `telegram:`.
-- If it cannot start (no token or ids, 401, wrong group), Jarvis logs one line with the reason and keeps running; the bridge is not restarted.
+- The bridge runs as a child process with the same settings as `npm run telegram` (`telegram.json`) and stops when Jarvis stops. Its log lines appear in the Jarvis log with the prefix `telegram:`.
+- If it cannot start (no token or ids, 401, wrong group), Jarvis logs one line with the reason and keeps running; the bridge is not restarted. When the reason is the config file (still the created defaults, deleted or corrupted), `jarvis start` also prints that line on the terminal, right after the status lines; it names the file, what is missing and the file's full path.
 - If a bridge already runs on the same data dir, Jarvis tries again 3 times, 2 s apart, and then logs that and starts no second one. After `jarvis restart` the old bridge can still hold its lock for a few seconds.
 
 The first start makes a topic for each workspace. Write in a topic and look for the 👀.
 
 ## Configuration
 
-All settings are environment variables. The bridge reads `telegram.env` from the folder of the Jarvis env file (`~/.config/jarvis/telegram.env`) and also the Jarvis env file itself. A variable set in the shell wins, then the Jarvis env file, then `telegram.env`: the bridge loads the Jarvis env file first, and a file never overwrites a variable that is already set.
+All settings of the bridge live in one JSON file: `telegram.json` in the Jarvis config folder (`$XDG_CONFIG_HOME/jarvis/telegram.json`, else `~/.config/jarvis/telegram.json`). Jarvis creates it with the defaults of `templates/telegram/telegram.example.json` when it is missing; fill it in, the bridge reads it at start. A file that was deleted or corrupted after that stops the start with one line that says where the example is. A key that is not known, or a value of the wrong kind, stops the start with one line that names the key; so does a file that is not filled in (the example token text, `0` ids), with one line that names the file and its full path.
 
-| Variable | Default | What it does |
+| Key | Default | What it does |
 | --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | none, required | Token from @BotFather. Never logged. |
-| `TELEGRAM_ALLOWED_USER` | none, required (not for `--pair`) | Your numeric Telegram user id. Only this user is obeyed. |
-| `TELEGRAM_CHAT_ID` | none, required (not for `--pair`) | Numeric id of the group, usually negative. Only this chat is served. |
-| `TELEGRAM_BACKFILL` | `10` | How many of the last messages of a workspace the bridge sends when it sees that workspace for the first time: a number, `0` for none, or `all` for the whole history. Anything else stops the start. |
-| `JARVIS_TELEGRAM` | unset (off) | `1` makes Jarvis start the bridge; `0` or unset does not; any other value is reported in the log and ignored, and the next source decides (shell, then env file, then off) (read by Jarvis, not by the bridge). |
-| `JARVIS_URL` | `http://127.0.0.1:7777` | Where Jarvis listens. Must be `127.0.0.1`, `localhost` or `[::1]`; set it when Jarvis runs on another `PORT`. |
-| `TELEGRAM_ENV_FILE` | `telegram.env` next to the Jarvis env file | Another file to read the settings from. |
-| `JARVIS_ENV_FILE` | `$XDG_CONFIG_HOME/jarvis/env`, else `~/.config/jarvis/env` | The Jarvis env file (also read by the bridge). Its folder decides where `telegram.env` is looked for. |
-| `XDG_CONFIG_HOME` | `~/.config` | Base folder of the two env files above. |
-| `XDG_DATA_HOME` | `~/.local/share` | The state file and its lock live in `$XDG_DATA_HOME/jarvis/`: `telegram-bridge.json` and `telegram-bridge.json.lock`. |
-| `TELEGRAM_API_BASE` | `https://api.telegram.org` | Tests only: points the bridge at a fake Telegram. Must be https, or loopback. |
-| `TELEGRAM_STATE_FILE` | `$XDG_DATA_HOME/jarvis/telegram-bridge.json` | Tests only: another state file (the lock is `<state file>.lock`). |
+| `version` | none, required | Format version of the file. The bridge reads `1`. |
+| `botToken` | none, required | Token from @BotFather. Never logged. |
+| `allowedUser` | none, required (not for `--pair`) | Your numeric Telegram user id. Only this user is obeyed. |
+| `chatId` | none, required (not for `--pair`) | Numeric id of the group, usually negative. Only this chat is served. |
+| `backfill` | `10` | How many of the last messages of a workspace the bridge sends when it sees that workspace for the first time: a number, `0` for none, or `"all"` for the whole history. Anything else stops the start. |
+| `jarvisUrl` | `http://127.0.0.1:7777` | Where Jarvis listens. Must be `127.0.0.1`, `localhost` or `[::1]`; set it when Jarvis runs on another `PORT`. When Jarvis starts the bridge itself, the bridge talks to that Jarvis whatever this says. |
+| `apiBase` | `https://api.telegram.org` | Tests only: points the bridge at a fake Telegram. Must be https, or loopback. |
+| `stateFile` | `$XDG_DATA_HOME/jarvis/telegram-bridge.json` | Tests only: another state file (the lock is `<state file>.lock`). |
+
+The on/off switch `JARVIS_TELEGRAM` stays an environment variable (read by Jarvis, not by the bridge): `1` makes Jarvis start the bridge; `0` or unset does not; any other value is reported in the log and ignored, and the next source decides (shell, then env file, then off). `XDG_DATA_HOME` (`~/.local/share` by default) still decides where the state file and its lock live.
 
 ## Behavior
 
@@ -157,7 +159,7 @@ Messages that are not text (photos, voice, files), edited messages and messages 
 
 **Catch-up.** The bridge keeps for each workspace the time of the last event it handled, in the state file. After a restart or a lost connection it sends what was written meanwhile, in order and without repeating anything. The position is saved before the text is queued, so a crash can lose a message but never sends one twice.
 
-**First run and new workspaces.** A workspace the bridge has not seen before gets only its last `TELEGRAM_BACKFILL` messages (default 10; the count is of what would be sent, not of everything in the log), merged into one text. `all` sends the whole history.
+**First run and new workspaces.** A workspace the bridge has not seen before gets only its last `backfill` messages (default 10; the count is of what would be sent, not of everything in the log), merged into one text. `"all"` sends the whole history.
 
 **Send queue.** One queue serves the whole group and sends one message every 3 s, because Telegram allows about 20 messages a minute in a group.
 
@@ -175,7 +177,7 @@ Messages that are not text (photos, voice, files), edited messages and messages 
 - A 409 means another program polls the same bot (or a webhook is set). After a quick restart Telegram still holds the old connection for up to about 50 s, so the bridge waits and retries; only a 409 that lasts 90 s ends it.
 - At start the bridge also exits when the group is not a forum (Topics is off) and when another copy of the bridge already runs on the same data dir.
 
-**General topic.** Everything here is answered in General (the topic without a name), only to `TELEGRAM_ALLOWED_USER`:
+**General topic.** Everything here is answered in General (the topic without a name), only to `allowedUser`:
 
 - `/help` lists the topics and the commands.
 - At start the bridge sets the `/` menu of the group to `/help`, `/status` and `/new` (`setMyCommands`, scope: this chat). Telegram has no menu per topic, so the menu shows in workspace topics too, where `/status` still goes to that workspace's Jarvis. If Telegram refuses it, one warning is logged and the bridge runs without the menu.
@@ -200,7 +202,7 @@ Rules for creation:
 
 Whoever can write to the bot can make Jarvis run commands. The allowlist is the whole protection:
 
-- A message is obeyed only when it comes from `TELEGRAM_ALLOWED_USER` in the chat `TELEGRAM_CHAT_ID`. Anything else is dropped without an answer.
+- A message is obeyed only when it comes from `allowedUser` in the chat `chatId`. Anything else is dropped without an answer.
 - Messages sent as an anonymous admin (sent in the name of the group), forwarded messages and messages sent through an inline bot are ignored, even from you: they carry text you did not write.
 - The bridge refuses to start without both ids.
 - From General the bridge can create workspaces (and so a folder, a notes git repository and a registry entry), nothing more.
@@ -208,7 +210,7 @@ Whoever can write to the bot can make Jarvis run commands. The allowlist is the 
 - Creation is rate limited, and the model that reads plain sentences has no tools and its answer is only data.
 - Keep the group private, with only the bot and you as members: every member reads all that Jarvis writes there, including the `/help` list of your workspaces.
 - The token is a secret. Keep it outside the repo, in a file only you can read. Every log line and error is cleaned of it before it is printed.
-- `JARVIS_URL` must be on loopback, and the Telegram address must be https. Otherwise the bridge does not start.
+- `jarvisUrl` must be on loopback, and the Telegram address must be https. Otherwise the bridge does not start.
 - The state file (topic ids, update position, position per workspace) has mode `0600`. The lock file holds only the process id, with the default file mode.
 
 ## Limits
@@ -223,13 +225,14 @@ Whoever can write to the bot can make Jarvis run commands. The allowlist is the 
 
 ## Troubleshooting
 
-- **The bridge exits with `getUpdates: 401` (or `getChat: 401`).** The token is wrong or revoked. Check `TELEGRAM_BOT_TOKEN`, or get a new one from @BotFather.
+- **The bridge exits with `getUpdates: 401` (or `getChat: 401`).** The token is wrong or revoked. Check `botToken` in `telegram.json`, or get a new one from @BotFather.
 - **The bridge exits with `getUpdates: 409 ...`.** Another program polls the same bot or a webhook is set. Stop the other program, or remove the webhook, then start again.
 - **`another telegram bridge is running (pid N)`.** A second copy cannot run on the same data dir. Stop the first one. A lock of a dead process is taken over by itself.
 - **`... is not a forum supergroup`.** Enable **Topics** in the group settings.
-- **`TELEGRAM_CHAT_ID is the id of a group that was upgraded to a supergroup`.** You took the id before turning Topics on. Run `npm run telegram -- --pair` again, write in the group and set the new `TELEGRAM_CHAT_ID`.
-- **`TELEGRAM_ALLOWED_USER is not set` / `TELEGRAM_CHAT_ID is not set`.** Run `npm run telegram -- --pair` and set both ids.
+- **`chatId is the id of a group that was upgraded to a supergroup`.** You took the id before turning Topics on. Run `npm run telegram -- --pair` again, write in the group and set the new `chatId`.
+- **`allowedUser is not set` / `chatId is not set`.** Run `npm run telegram -- --pair` and set both ids in `telegram.json`.
+- **`botToken is not filled in`.** The file still has the created example text. Put the token from @BotFather in the file the line names.
 - **`--pair` waits forever.** The bot does not see plain text: make it an admin of the group, or turn privacy mode off with `/setprivacy` in @BotFather and add the bot again (see Setup).
-- **Nothing arrives in Telegram.** Check that Jarvis runs and `JARVIS_URL` points at it (the log says `events <workspace>: ...` when it cannot connect). Only the arbiter's text is sent (no agent-finished notices), and only what is newer than the last one sent. A new workspace sends its last `TELEGRAM_BACKFILL` messages; `TELEGRAM_BACKFILL=0` sends no history.
-- **My message gets no reaction and no answer.** It was not accepted. Check that it is text, written in a topic (not General) by `TELEGRAM_ALLOWED_USER` in `TELEGRAM_CHAT_ID`, and not forwarded or sent as an anonymous admin. Make the bot an admin of the group.
+- **Nothing arrives in Telegram.** Check that Jarvis runs and `jarvisUrl` points at it (the log says `events <workspace>: ...` when it cannot connect). Only the arbiter's text is sent (no agent-finished notices), and only what is newer than the last one sent. A new workspace sends its last `backfill` messages; `"backfill": 0` sends no history.
+- **My message gets no reaction and no answer.** It was not accepted. Check that it is text, written in a topic (not General) by `allowedUser` in the chat `chatId`, and not forwarded or sent as an anonymous admin. Make the bot an admin of the group.
 - **A topic is missing.** The bridge makes it within 10 s and needs the **Manage Topics** right; the log says `topic for <workspace>: ...` when it fails. A workspace that was archived or deleted loses its topic entry; when it comes back, it gets a new topic.

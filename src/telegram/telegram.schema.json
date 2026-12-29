@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:telegram:1",
+  "title": "Jarvis Telegram bridge (telegram.json)",
+  "description": "Settings of the Telegram bridge: the bot token from @BotFather and the ids of the one allowed user and the one allowed group. The file holds the bot token, so Jarvis creates it with mode 0600 when it is missing and never logs the token. A file deleted or corrupted after that stops the bridge with one line that says where the example is.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "botToken"],
+  "properties": {
+    "version": { "title": "format version", "type": "integer", "const": 1, "x-required-group": "must-have", "description": "Version of this file format. The bridge reads version 1.", "x-allowed": "the number 1" },
+    "botToken": { "title": "bot token", "type": "string", "minLength": 1, "maxLength": 200, "x-required-group": "must-have", "description": "Token from @BotFather. Never logged.", "x-allowed": "the token @BotFather gave you" },
+    "allowedUser": { "title": "allowed user", "type": "integer", "description": "Your numeric Telegram user id. Only this user is obeyed. Required when the bridge starts (not for --pair).", "x-allowed": "your numeric Telegram user id" },
+    "chatId": { "title": "chat id", "type": "integer", "description": "Numeric id of the group, usually negative. Only this chat is served. Required when the bridge starts (not for --pair).", "x-allowed": "the numeric id of the group" },
+    "backfill": { "title": "backfill", "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 999999 }, { "const": "all" }], "default": 10, "description": "How many of the last messages of a workspace the bridge sends when it sees that workspace for the first time: a number, 0 for none, or \"all\" for the whole history.", "x-allowed": "a whole number of events from 0 to 999999, or \"all\"" },
+    "jarvisUrl": { "title": "Jarvis URL", "type": "string", "minLength": 8, "maxLength": 200, "default": "http://127.0.0.1:7777", "description": "Where Jarvis listens. Must be 127.0.0.1, localhost or [::1]; set it when Jarvis runs on another PORT.", "x-allowed": "a loopback http:// address" },
+    "apiBase": { "title": "Telegram API base", "type": "string", "minLength": 8, "maxLength": 200, "default": "https://api.telegram.org", "description": "Tests only: points the bridge at a fake Telegram. Must be https, or loopback.", "x-allowed": "an https:// address, or a loopback http:// one" },
+    "stateFile": { "title": "state file", "type": "string", "minLength": 1, "maxLength": 500, "description": "Tests only: another state file (the lock is <state file>.lock). Without it the state lives in $XDG_DATA_HOME/jarvis/telegram-bridge.json.", "x-allowed": "a file path" }
+  }
+}
