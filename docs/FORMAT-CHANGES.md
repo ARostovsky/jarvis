@@ -8,6 +8,13 @@ Three files you write carry a format version:
 
 This file lists every breaking change of those formats and how to migrate by hand.
 
+Contents:
+
+- [Policy](#policy)
+- [Current versions](#current-versions)
+- [Version 2 of the pipeline spec](#version-2-of-the-pipeline-spec)
+- [Spec 2 (from 1)](#spec-2-from-1)
+
 ## Policy
 
 - The version is a positive integer, one counter per format. It is not a semver and not the version of your pipeline or runner source.

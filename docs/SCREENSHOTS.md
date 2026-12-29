@@ -2,12 +2,23 @@
 
 The UI pngs are taken by Playwright specs in `scripts/shots/`, one spec per UI area, run through one shared config (`scripts/shots/shots.config.ts`). They are never part of the gates: `npm run check`, `npm test` and `npm run e2e` do not see them, because the e2e config keeps `testDir: 'e2e'`.
 
+Contents:
+
+- [Commands](#commands)
+- [Areas](#areas)
+- [Suite rules](#suite-rules)
+- [Live shots](#live-shots)
+- [How a live run differs from a fake-SDK run](#how-a-live-run-differs-from-a-fake-sdk-run)
+- [The two audiences](#the-two-audiences)
+- [Naming](#naming)
+- [Definition of done for a UI change](#definition-of-done-for-a-ui-change)
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `npm run shots` | Retakes every `@docs` png straight into `docs/screenshots`: the `@docs` tests of the area specs (connections, squads, misc), then the whole docs family through `shots:docs`. One server per spec file, sequential. Afterwards `git diff` shows exactly which pngs moved; a human reviews them before commit. |
-| `SHOTS_DIR=<folder> npm run shots:docs` | The docs family (`scripts/shots/docs/`): every committed image of `docs/screenshots` under its exact name, so the md references stay valid - the flat pngs, the `voice/` and `telegram/` folders and the animations. Point it at `docs/screenshots` to retake the lot in one run, or at a scratch folder to review first. The voice spec boots its own voice server, the telegram spec runs the real bridge in-process against a fake Telegram and draws the chat pictures with a mock client (`telegram-mock.html`); the animations (`demo.webp`, the two gifs) are recorded as Playwright videos and need `ffmpeg` - without it they skip with a message and every png still comes out. |
+| `SHOTS_DIR=<folder> npm run shots:docs` | The docs family (`scripts/shots/docs/`): every committed image of `docs/screenshots` under its exact name, so the md references stay valid - the flat pngs, the `showcase/`, `voice/` and `telegram/` folders and the animations. Point it at `docs/screenshots` to retake the lot in one run, or at a scratch folder to review first. The voice spec boots its own voice server, the telegram spec runs the real bridge in-process against a fake Telegram and draws the chat pictures with a mock client (`telegram-mock.html`); the animations (`demo.webp`, the two gifs) are recorded as Playwright videos and need `ffmpeg` - without it they skip with a message and every png still comes out. |
 | `SHOTS_DIR=<folder> npm run shots:<area>` | One area into an explicit folder: a scratch dir while iterating, or `docs/screenshots` to retake just that area. |
 | `npm run shots:metrics-dialog` | Shell wrapper (`scripts/shots/metrics-dialog-shots.sh`) around the Metric collectors spec; also has a live mode (see Live shots). |
 | `npm run shots:ui-live` | Shell wrapper (`scripts/shots/ui-live-shots.sh`) for live shots of a RUNNING instance (see Live shots). |
@@ -19,9 +30,9 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | Alias | Spec or script | Tests | Covers |
 | --- | --- | --- | --- |
 | `connections` | `connections-shots.spec.ts` | 2 | the Connections dialog and its login pane |
-| `squads` | `squads-shots.spec.ts` | 12 | the squads list and squad edit dialogs, popovers, error cards |
-| `misc` | `misc-shots.spec.ts` | 7 | chrome bits: menus, the pending gear dot, status strip, the Questions dialog on a permission ask, setup dialogs |
-| `docs` | `docs/` (7 specs) | 37 | every committed image `docs/*.md` references: the flat pngs, `voice/`, `telegram/` and the animations, under their exact names; scenes seeded through the event log (`scene.ts`) |
+| `squads` | `squads-shots.spec.ts` | 13 | the squads list and squad edit dialogs, the Skills surfaces, popovers, error cards; the edit dialog's General tab capture belongs to the docs family (misc) |
+| `misc` | `misc-shots.spec.ts` | 7 | chrome bits: menus, the pending gear dot, status strip, the Questions dialog on a permission ask, setup dialogs, the squad edit dialog of the Default squad |
+| `docs` | `docs/` (9 specs) | 62 | every committed image `docs/*.md` references: the flat pngs, `showcase/`, `voice/`, `telegram/` and the animations, under their exact names; scenes seeded through the event log (`scene.ts`) |
 | `panels` | `panel-shots.spec.ts` | 6 | the panel columns popover, pipeline panels, checks and queue columns, controls |
 | `app` | `app-shots.spec.ts` | 4 | whole-app views: hero, an agent log, the node menu, a folded team |
 | `pins` | `pins-shots.spec.ts` | 1 | the pin orbit around Jarvis |
@@ -42,7 +53,7 @@ Every `shots:*` alias of `package.json` has a row below. "Tests" counts the top-
 | `focus` | `focus-shots.spec.ts` | 13 | focus rings, hover tints, the send press, the disabled looks |
 | `chat` | `chat-shots.spec.ts` | 15 | log content kinds, task head, VIEW menu, context meter, composer, ask cards, error toast |
 | `voice` | `voice-shots.spec.ts` | 3 | voice input states: idle mic, recording strip, cancelled tap; boots its own stub server |
-| `graph` | `graph-shots.spec.ts` | 22 | the agent graph: tab badges, node statuses, fold state, the gray arc of the newest long-stopped agents with the minus handle that closes it, the core gray handle parked and the gray tail it opens, the graph after Hide idle agents, a busy lead with running moons and its cyan count (the empty pool carries no gray handle), core and tag menus, pin dialog |
+| `graph` | `graph-shots.spec.ts` | 22 | the agent graph: tab badges, node statuses, fold state, the gray arc of the newest long-stopped agents with the minus handle that closes it, the core gray handle parked and the gray tail it opens, the graph after Hide idle agents, a busy lead with running moons, its cyan count and the stopped moon behind its parked gray handle, core and tag menus, pin dialog |
 | `archive` | `archive-shots.spec.ts` | 8 | the archive dialogs: Settings menu, Archived workspaces, New workspace, dirty agent delete |
 | `panels-extra` | `panels-extra-shots.spec.ts` | 19 | checklist panel, Metrics panel edges, Jobs panel extras, the Pipelines dialog |
 | `runners-extra` | `runners-extra-shots.spec.ts` | 8 | Runners dialog and Metric collectors states the other specs skip |

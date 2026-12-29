@@ -62,7 +62,7 @@ An agent can also propose a runner source or a metric collector for you to appro
 - Drag a tab left or right to reorder workspaces; the order is kept across restarts.
 - Right-click an agent, Jarvis or a tab: model, effort, stop, delete, hide, rename, archive.
 
-![Right-click menu on the auth agent: Open log, Copy hash id, Model, Effort, Hide, Delete agent](screenshots/menu.png)
+![Right-click menu on the auth agent: Open log, Copy hash id, Model, Effort, Hide, Delete agent](screenshots/agent-menu.png)
 
 **Messages between workspaces.**
 
@@ -80,7 +80,7 @@ An agent can also propose a runner source or a metric collector for you to appro
 
 ### Pins
 
-![Three pins on the orbit around Jarvis; the Status pin's prompt and its answer in the chat](screenshots/pins.png)
+![Three pins on the orbit around Jarvis; the Status pin's prompt and its answer in the chat](screenshots/watch-desk.png)
 
 Pins are messages you send to Jarvis often. A dotted orbit around the Jarvis circle carries one small tag per pin.
 
@@ -156,7 +156,7 @@ A workspace can point at a persistent markdown folder, shareable between workspa
 
 Panels are pinned blocks above Jarvis's chat. They show only while Jarvis (the center circle) is selected and at least one panel has something to show.
 
-![The Metrics tiles with their sparklines and one pipeline above Jarvis's chat, its running rows ticking their live times, on a wide screen](screenshots/panels.png)
+![The Metrics tiles with their sparklines and one pipeline above Jarvis's chat, its running rows ticking their live times, on a wide screen](screenshots/metrics-tiles.png)
 
 **The Jobs panel.**
 
@@ -315,7 +315,7 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 
 `JARVIS_MEMORY=0` turns the whole feature off: no memory folders, no memory tools, no prompt text.
 
-![The chat pane of a context past its soft bound: the amber ctx figure in the header with the COMPACT and RESET slots](screenshots/context-record.png)
+![The chat pane of a context past its soft bound: the amber ctx figure in the header with the COMPACT and RESET slots](screenshots/context-compact.png)
 
 ## Settings
 

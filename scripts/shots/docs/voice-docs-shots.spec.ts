@@ -30,7 +30,7 @@ test.beforeAll(() => {
   serverData = join(data, 'jarvis');
   writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
   const cfg = tmp('docvoiceshots-cfg');
-  seedDocsGateway(data, cfg); // the via line of every full-page shot names the generic gateway, and the server gets its own config home, never the real one
+  seedDocsGateway(data, cfg); // the via line of every full-page shot names the plain default login, and the server gets its own config home, never the real one
   server = spawn(process.execPath, ['src/server/server.ts'], {
     cwd: join(import.meta.dirname, '..', '..', '..'),
     env: {
@@ -143,7 +143,7 @@ async function scene(page: Page, events: Ev[]): Promise<string> {
   await page.goto('/');
   await page.locator('#tabs button', { hasText: 'Voice demo' }).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
-  await expect(page.locator('#via')).toHaveText('via Default squad (Team gateway)'); // the strip shows in every shot and every gif frame
+  await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)'); // the strip shows in every shot and every gif frame
   await wideChat(page); await expectChatWide(page); // the chat pane at 45% of the frame in every png and gif frame
   await expectChatHistory(page); // the week of triage overflows the pane, the voice story stays at the bottom
   await expect(page.locator('#pcompact')).toBeVisible(); // the session seed: the chat's action bar carries COMPACT
@@ -253,7 +253,7 @@ test('06-cancel-by-dragging.png: dragging away at 0:04, the strip says release c
   expect((await done(page, ws)).ok()).toBe(true);
 });
 
-// hold-to-talk.gif: the whole cycle of the same story as five still states of the real UI, cropped to the
+// hold-to-talk.gif: the whole cycle of the same story as six still states of the real UI, cropped to the
 // chat pane with its input bar, assembled with ffmpeg. Skips without a message when ffmpeg is missing.
 test('hold-to-talk.gif: hold, meter, release, transcribe, sent @docs', async ({ browser }) => {
   const ff = ffmpeg();
@@ -285,7 +285,9 @@ test('hold-to-talk.gif: hold, meter, release, transcribe, sent @docs', async ({ 
     await expect(page.locator('#mic')).toHaveClass('rec');
     await page.waitForTimeout(700);
     await frame(); // the red button, the timer strip
-    await page.waitForTimeout(1100);
+    await expect(page.locator('#recbar')).toHaveText(/^● 0:01 release sends$/); // the meter reaches 0:01, never jumps over it
+    await frame(); // the strip mid-counter
+    await page.waitForTimeout(1200); // with the frame overhead the button stays held past 2 s, a real sentence
     await frame(); // the meter runs
     await page.mouse.up();
     await expect(page.locator('#recbar')).toHaveText('transcribing… Esc discards');

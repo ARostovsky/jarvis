@@ -1,23 +1,29 @@
 // The docs screenshots of the whole app view: docs/screenshots/hero.png, agent.png, agent-tools.png (the
-// tool lines of a log, every call with its wall time), menu.png, fold.png and pins.png, by
-// their committed names so the md references stay valid. The scenes are seeded
+// tool lines of a log, every call with its wall time), agent-menu.png, fold.png, fold-gray.png and watch-desk.png, by
+// their committed names so the md references stay valid (both fold pngs carry USAGE.md references; the
+// showcase tells the folding in prose). watch-desk.png is the Bugport watch desk of the showcase story: the
+// walked lane's mid-run panel and the crons of the watch grown in the dock, the autoscale's breathing
+// episode with the exact lines the product posts, and the Status pin's turn closing the chat. The
+// scenes are seeded
 // through the event log (scene.ts): human chat lines, clean agent ids, plausible costs - never a fake-SDK
 // script on screen. approve.png lives in misc-shots.spec.ts: the permission ask it shows opens the
 // Questions dialog now, not the chat's old ask card.
 // Not part of `npm run e2e`. Usage: SHOTS_DIR=<folder> E2E_PORT=4744 npm run shots:docs
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, open, post, tmp, type Page } from '../../../e2e/helpers.ts';
+import { test, expect, open, post, tmp, fakeRunnerSource, type Page } from '../../../e2e/helpers.ts';
 import { CONFIG_HOME, DATA_HOME } from '../../../playwright.config.ts';
-import { seedWs, settled, spawned, user, said, finished, reported, usedContext, note, session, tool, toolDone, seedDocsGateway, wideChat, expectChatWide, expectChatHistory, centerCore, type Ev } from './scene.ts';
+import { block, line } from '../../../e2e/pipeline/panel-support.ts';
+import { seedWs, settled, spawned, user, said, finished, reported, usedContext, note, session, tool, toolDone, seedDocsGateway, wideChat, expectChatWide, expectChatHistory, growZones, centerCore, type Ev } from './scene.ts';
+import { inst, laneMidRunEvents, PIPE_COLS, CRONS, REPO_OF, TICKETS, WALKED } from './bugport-universe.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4744 npm run shots:docs');
 if (dir) { mkdirSync(dir, { recursive: true }); seedDocsGateway(DATA_HOME, CONFIG_HOME); } // the first spec of the shared docs server: the via line of every full-page shot names the generic gateway
 test.describe.configure({ mode: 'serial' });
 
-// The status bar of every shot shows the same via line, not the bare LINK ONLINE of the old manual captures.
-const via = (page: Page) => expect(page.locator('#via')).toHaveText('via Default squad (Team gateway)');
+// The status bar of every shot shows the same via line, the plain default login of the desk squad.
+const via = (page: Page) => expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
 
 test('hero.png: Jarvis in the middle, the team that fixed the nightly build around it, the chat on the right @docs', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -230,7 +236,7 @@ test('agent-tools.png: the tool calls of an agent\'s log, every wall-time label 
   await page.screenshot({ path: join(dir!, 'agent-tools.png') });
 });
 
-test('menu.png: the right-click menu open right at the auth agent\'s node @docs', async ({ page }) => {
+test('agent-menu.png: the right-click menu open right at the auth agent\'s node @docs', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const name = 'Auth refactor';
   // The groundwork the refactor stands on: earlier questions, findings and baselines.
@@ -306,7 +312,7 @@ test('menu.png: the right-click menu open right at the auth agent\'s node @docs'
   await page.mouse.click(b!.x + b!.width / 2, b!.y + b!.height / 2, { button: 'right' }); // real coordinates, so the menu opens at the node
   const menu = page.locator('#menu');
   await expect(menu).toHaveClass(/open/);
-  for (const item of ['Open log', 'Copy hash id', 'Model…', 'Effort…', 'Hide', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible(); // the node menu of an arbiter child that finished
+  for (const item of ['Copy hash id', 'Model', 'Effort', 'Hide', 'Delete agent…']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible(); // the node menu of an arbiter child that finished, no Open log (the plain click already selects)
   const m = await menu.boundingBox();
   expect(m).toBeTruthy();
   expect(Math.abs(m!.x - b!.x), 'the menu sits next to its node').toBeLessThan(b!.width + 120);
@@ -317,16 +323,22 @@ test('menu.png: the right-click menu open right at the auth agent\'s node @docs'
   expect(await menu.evaluate((m) => getComputedStyle(m.querySelector('button')!).boxShadow)).toBe('none');
   await via(page);
   await centerCore(page);
-  await page.screenshot({ path: join(dir!, 'menu.png') });
+  await page.screenshot({ path: join(dir!, 'agent-menu.png') });
 });
 
-// The fold scene: two leads folded with their teams, Jarvis hiding its idle crowd. The children carry old
-// `at`, so the fold logic sees them idle for a while; the leads are fresh, so they stay out.
-test('fold.png: the frontend and review leads folded into +6 and +5, Jarvis hiding ten idle agents @docs', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
+// The fold scene, both views of one big team: fold.png shows the two leads open, their helpers as
+// bright moons on the ring and the ten idle keepers still behind the gray handle; fold-gray.png
+// shows the gray second orbit, the handle opened to its last page and the whole keeper pool one
+// ring further out, the folded +6 and +5 leads inside it. The helpers are fresh by the restore rule
+// (a spawned-only seed restores as just-idle), so an open lead carries them on its bright inner
+// arc; the keepers carry old status events, so they restore gray (25 minutes, safely past the
+// 10-minute line for the whole run of the test).
+test('fold.png + fold-gray.png: the leads open with their helpers, and the gray orbit of the ten idle keepers @docs', async ({ page }) => {
+  await page.setViewportSize({ width: 2600, height: 1500 }); // both states sit one ring out (moons and gray orbit at the same radius), the wider frame keeps the glyphs readable at the fit scale
   const name = 'Big team';
-  const old = Date.now() - 20 * 60_000, recent = Date.now() - 60_000;
+  const old = Date.now() - 25 * 60_000, recent = Date.now() - 60_000;
   const kids = (parent: string, names: string[], task: string) => names.map((n, i) => spawned(n, `${task} (#${i + 1})`, { parent, at: old }));
+  const KEEPERS = ['docs-sync', 'lint-runner', 'dep-hydrate', 'changelog-bot', 'seed-job', 'flake-triage', 'load-test', 'branch-sweep', 'schema-diff', 'tag-release'];
   const events: Ev[] = [
     // The planning that shaped the team, seeded first so the chat overflows above the fold story.
     user('The redesign is 40 screens, how do we split the work?'),
@@ -347,8 +359,8 @@ test('fold.png: the frontend and review leads folded into +6 and +5, Jarvis hidi
     user('Give the team the style tokens before anyone starts.'),
     said('arbiter', 'Tokens pinned in the notes:\n- the 8px spacing grid\n- the type scale, five steps\n- the two brand colors, no ad-hoc shades'),
     reported('arbiter', '', 0.42),
-    user('Keep the map readable, I do not want twenty nodes on screen.'),
-    said('arbiter', 'Leads fold their teams, I fold the idle keepers. The map stays at the two leads.'),
+    user('Open both leads on the map, I want to see the helpers, not count badges.'),
+    said('arbiter', 'Both fans open: six redesign helpers and five review passes as moons on the ring. The ten idle keepers stay behind the gray handle at my rim, one click brings them out.'),
     reported('arbiter', '', 0.48),
     user('What did the first review pass flag?'),
     said('arbiter', 'Contrast on the footer links and one hard-coded string in the cart. Both fixed the same day, $0.22 of review time.'),
@@ -374,12 +386,22 @@ test('fold.png: the frontend and review leads folded into +6 and +5, Jarvis hidi
     user('Split the redesign and the review work across a team, keep the map readable.'),
     said('arbiter', 'On it. The leads fold their teams, I fold my idle crowd.'),
     reported('arbiter', '', 1.08),
+    user('And the helpers themselves, do they idle together?'),
+    said('arbiter', 'Mostly yes: the six screen agents finish within an hour of each other, the review passes trail by a day. Whoever goes idle first waits inside its lead, gray only after ten quiet minutes.'),
+    reported('arbiter', '', 1.10),
+    user('Walk me through the evening wind-down.'),
+    said('arbiter', 'The helpers finish, the leads fold back into their badges, and the keepers settle behind the gray handle:\n- the redesign helpers idle by nine\n- the review passes close their queue\n- the keepers go gray half an hour later\nThe map keeps the two leads and the counts.'),
+    reported('arbiter', '', 1.12),
     spawned('frontend', 'Lead the website redesign', { lead: true, text: 'The redesign tasks are done', at: recent }),
     ...kids('frontend', ['checkout-flow', 'pricing-page', 'search-box', 'nav-refresh', 'cart-panel', 'footer-swap'], 'Redesign the website'),
     spawned('reviewer', 'Lead the code review', { lead: true, text: 'The review queue is clear', at: recent }),
     ...kids('reviewer', ['copy-review', 'a11y-pass', 'i18n-scan', 'perf-run', 'e2e-smoke'], 'Review the pull request'),
-    ...['docs-sync', 'lint-runner', 'dep-hydrate', 'changelog-bot', 'seed-job', 'flake-triage', 'load-test', 'branch-sweep', 'schema-diff', 'tag-release'].map((n) => spawned(n, 'Housekeeping', { at: old })),
-    said('arbiter', 'The team is folded: pick a node to open its log.'),
+    ...KEEPERS.flatMap((n) => [spawned(n, 'Housekeeping', { at: old }),
+      // The state batch (not the old log replay) carries an agent's idle age, and it reads it from the
+      // log's status events: a spawned-only seed restores as just-idle, so the keepers never reach the
+      // gray pool. A status event renders no chat line, so the scene's story is untouched.
+      { type: 'status', agentId: n, status: 'idle', at: old } as Ev]),
+    said('arbiter', 'The map carries the team now: the leads hold their helpers, the gray handle holds the idle crowd, and every count opens with one click.'),
     reported('arbiter', '', 1.17),
     session('arbiter'),
   ];
@@ -391,110 +413,207 @@ test('fold.png: the frontend and review leads folded into +6 and +5, Jarvis hidi
   await expect(page.locator('#preset')).toBeVisible(); // and RESET, the arbiter's own
   await expect(page.locator('#log')).toContainText('■ done · $1.170'); // the turn results: every turn of the chat ends in its done and cost line
   const lead = (id: string) => page.locator('#nodes .node', { hasText: id });
+  // the seeded view: both leads folded over their helpers, the keepers behind the gray handle
   await expect(lead('frontend').locator('.badge:not(.gray)')).toHaveText('+6');
   await expect(lead('reviewer').locator('.badge:not(.gray)')).toHaveText('+5');
-  // Idle over 10 minutes puts the ten keepers in the gray pool: the gray handle at the ring's edge
+  // Idle over 10 minutes puts the ten keepers in the gray pool: the gray handle at the core's rim
   // counts them, and the core's own badge draws its collapse dash.
   await expect(page.locator('#coreGray')).toHaveText('+10');
   await expect(page.locator('#coreBadge')).toHaveText('−');
+  // fold.png: one press on each lead's badge opens the fan, the helpers come out as bright moons
+  await lead('frontend').locator('.badge:not(.gray)').dispatchEvent('pointerdown');
+  await lead('reviewer').locator('.badge:not(.gray)').dispatchEvent('pointerdown');
+  // the map cuts a node's name at 12 glyphs (nodes.js short), so the 13-char helper matches by its
+  // rendered cut, the ellipsis included in the g's text
+  for (const n of ['checkout-flo', 'pricing-page', 'search-box', 'nav-refresh', 'cart-panel', 'footer-swap', 'copy-review', 'a11y-pass', 'i18n-scan', 'perf-run', 'e2e-smoke']) {
+    const moon = page.locator('#nodes .node', { hasText: n });
+    await expect(moon).toHaveClass(/^(?!.*folded)(?!.*gray)/); // a fresh idle helper: a bright moon of its lead
+  }
+  await expect(lead('frontend').locator('.badge:not(.gray)')).toHaveText('−'); // the open fan's own badge offers the fold back
+  await expect(lead('frontend').locator('.badge.gray:not(.more)')).toBeHidden(); // no gray pool under an all-fresh lead
+  await expect(page.locator('#nodes .node:not(.folded)')).toHaveCount(13); // the two leads and their eleven moons
+  await expect(page.locator('#coreGray')).toHaveText('+10'); // the keepers stay behind the handle
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', ''); // nothing gray is open
   await settled(page);
   await via(page);
   await centerCore(page);
+  // the readability gate of the two-ring scene: the fit must keep the 12px map labels at 10px and
+  // up (the svg is the map's own share of the frame beside the chat pane, and the frame is wide
+  // enough that the fit's scale stays near one)
+  const fitScale = () => page.evaluate(() => { const svg = document.getElementById('view')!; return svg.getBoundingClientRect().width / Number.parseFloat(svg.getAttribute('viewBox')!.split(' ')[2]); });
+  expect(await fitScale()).toBeGreaterThanOrEqual(0.8);
   await page.screenshot({ path: join(dir!, 'fold.png') });
+  // fold-gray.png: fold the leads back, then open the gray handle to its last page. The whole
+  // second orbit of idle keepers sits one ring further out, the dotted trail threading them to the
+  // handle, the folded +6 and +5 leads on the ring inside.
+  await lead('frontend').locator('.badge:not(.gray)').dispatchEvent('pointerdown');
+  await lead('reviewer').locator('.badge:not(.gray)').dispatchEvent('pointerdown');
+  await expect(lead('frontend').locator('.badge:not(.gray)')).toHaveText('+6');
+  await expect(lead('reviewer').locator('.badge:not(.gray)')).toHaveText('+5');
+  await page.locator('#coreGray').dispatchEvent('click'); // the parked +10 reveals the newest three
+  await expect(page.locator('#coreGrayMore')).toHaveText('+7'); // the remainder at the arc's end, with the seven still hidden
+  for (let i = 0; i < 3; i++) await page.locator('#coreGrayMore').dispatchEvent('click'); // three more pages, the last carries the tenth keeper
+  for (const n of KEEPERS.map((k) => k.slice(0, 12))) { // the map's 12-glyph name cut (nodes.js short): a 13-char keeper matches by its rendered prefix
+    const gray = page.locator('#nodes .node', { hasText: n });
+    await expect(gray).toHaveClass(/^(?!.*folded).*gray$/); // every keeper sits on the open gray orbit
+    await expect(gray.locator('.sub')).toHaveText(/^idle · 2[56]m$/); // the gray label trades the model line for the status and age
+  }
+  await expect(page.locator('#coreGray')).toHaveText('−'); // the open pool's close affordance parked on the core's rim
+  await expect(page.locator('#coreGrayMore')).toBeHidden(); // nothing remains: the remainder is gone
+  await expect(page.locator('#coreBadge')).toHaveText('−'); // the fresh idle leads stay hideable, the cyan minus keeps its post
+  await expect(page.locator('#grayArcs')).toHaveAttribute('d', / A /); // the trail threads the orbit to the handle
+  await expect(page.locator('#nodes .node:not(.folded)')).toHaveCount(12); // the folded leads and the ten keepers
+  await page.locator('#view').dispatchEvent('dblclick'); // the product's own reset: the auto-fit refits the taller scene after the parked view
+  await settled(page);
+  await via(page);
+  await centerCore(page);
+  expect(await fitScale()).toBeGreaterThanOrEqual(0.8); // the gray orbit sits at the same radius, the same gate holds
+  // settled only proves the transforms hold still across two frames, which under load passes while a
+  // transition is stalled mid-flight (starved rAFs read the same paused transform twice) and the shot
+  // catches the keepers short of their orbit. Poll arrival instead: every visible node's computed
+  // transform must equal the target layout() wrote into style.transform, so the pool png can only
+  // come out on the finished orbit.
+  await expect.poll(() => page.evaluate(() =>
+    [...document.querySelectorAll<SVGElement>('#nodes .node:not(.folded)')].every((n) => {
+      const nums = (s: string) => [...s.matchAll(/-?[\d.]+(?:e-?\d+)?/g)].map(Number);
+      const c = nums(getComputedStyle(n).transform), t = nums(n.style.transform);
+      if (!t.length) return true;
+      const [cx, cy] = c.length >= 6 ? [c[4], c[5]] : [c[0] ?? NaN, c[1] ?? NaN];
+      return Math.abs(cx - t[0]) < 0.05 && Math.abs(cy - t[1]) < 0.05;
+    })
+  ), { timeout: 30_000 }).toBe(true);
+  await page.screenshot({ path: join(dir!, 'fold-gray.png') });
 });
 
-// docs/USAGE.md: "An approval card: Jarvis wants to push the release branch". A live ask cannot be seeded
-// (it is transient state), so this one turn runs live: its only visible line is the compact permission request.
-test("pins.png: three pins on the orbit, the Status pin's prompt answered in the chat @docs", async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
-  const name = 'Nightly ops';
+// watch-desk.png: the Bugport watch desk of the showcase story (docs/SHOWCASE.md). The walked lane at its
+// mid-run hour, its panel and the three crons of the watch grown in the dock, the three pins of the
+// daily asks on the orbit (Status, Freeze check, Digest), and the chat carrying the autoscale's
+// breathing episode - the exact lines the product posts, each hold and shrink with its collector
+// provenance (pipeline-wiring's announce format) - closed by the Status pin's turn. USAGE.md's
+// caption stays true: three pins on the orbit, the Status pin's prompt and its answer in the chat.
+test("watch-desk.png: three pins of the watch on the orbit, the Status pin's turn answered in the chat @docs", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const PID = WALKED.pipeline;
+  // the batch source of the watch desk: the five live harness runs the watch rows read, one batch for
+  // all. Its own folder name: the app spec runs first of the docs family, and a shared server would
+  // carry this folder into the later specs' own shots (the Runners dialog counts its rows), so the
+  // desk names its source alone and removes the folder once its picture is taken.
+  const src = fakeRunnerSource({ label: 'Harness runs', description: 'Every due harness run of the Bugport lanes, one row per run, polled in one batch.', pollS: 5, batch: true, batchPollS: 5, args: ['{ids}'] }, undefined, 'harness-watch');
+  await src.approve(page);
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const RUN = (ref: string, n: number, step: string, done: number, min: number, cost: number, pod: string) =>
+    src.set(ref, { state: 'running', label: TICKETS[n - 1].title, step, progress: { done, total: REPO_OF[n].tests }, startedAt: ago(min), costUsd: cost, link: `https://bugport.test/runs/${ref}`, fields: { runner: pod, region: pod.split('-')[0] } });
+  RUN('pb-9041', 215, 'patch', 14, 52, 0.34, 'west-3');
+  RUN('pb-9042', 216, 'verify', 26, 47, 0.29, 'east-1');
+  RUN('pb-9043', 217, 'patch', 9, 41, 0.36, 'east-4');
+  RUN('pb-9044', 218, 'setup', 2, 12, 0.08, 'west-2');
+  RUN('pb-9045', 214, 'patch', 11, 34, 0.41, 'east-2'); // the healed rerun of instance 214
+  // The breathing episode, the product's own words (src/pipeline/pipeline-wiring.ts): a grow posts the
+  // bare move, a hold names its collector provenance, a shrink ends with the move; each transition posts
+  // its own line, and the matching pipeline_pool events carry the reasons. The pool grew on the first
+  // tick, held all day on the cluster's row, stepped to 4 through the cluster reload, and grew back.
+  const auto = (text: string): Ev => ({ type: 'text', agentId: 'arbiter', notice: true, pipe: true, pn: true, text });
+  const HOLD = 'collector inference-health row "action" says hold', SHRINK = 'collector inference-health row "action" says shrink';
+  const poolAt = (min: number, o: object) => ({ type: 'pipeline_pool', pid: PID, at: Date.now() - min * 60_000, source: 'auto', ...o });
+  const name = 'Bugport watch';
   const ws = await seedWs(page, name, [
-    // The week of ops the standup summary stands on: watches, flake triage, disk and costs.
-    user('The deploy retried twice last night, why?'),
-    said('arbiter', 'The health check flapped on a cold cache. The retry policy took over and the deploy landed on the second try.'),
-    reported('arbiter', '', 0.02),
-    user('Put a watch on the queue depth.'),
-    said('arbiter', 'Watching: queue depth, p95 latency, cache hit rate and throughput, refreshed every second.'),
-    reported('arbiter', '', 0.09),
-    user('A worker died on Thursday, did we lose anything?'),
-    said('arbiter', 'Nothing lost, the pool rescheduled the job:\n```\nworker-3: Killed. Out of memory (exit 137)\n```\nThe artifact build outgrew its cgroup. The cap moves to 4 GB.'),
+    user('The matrix is frozen at eight lanes. Start the walked one, Meridian 4.2 on Loom, and keep me out of it unless money is involved.'),
+    said('arbiter', 'Lane launched: one full pass over the 500 frozen instances, submit, wait and grade, pool of 4 with autoscale 4 to 12 on the pod and cluster action rows, ceiling $240. The watch is mine, you read the digest.'),
+    reported('arbiter', '', 0.01),
+    auto(`autoscale grows the pool of ${PID}: 4 -> 5`), // the first tick, both action rows said grow
+    auto(`autoscale holds the pool of ${PID}: ${HOLD}`), // the cluster binds from the second tick on
+    user('The pods have room for nine more. Why does the pool sit at five?'),
+    said('arbiter', 'The cluster is the binding side: its KV share leaves room for zero more runs at this width, so its action row says hold. The autoscale reads the worst of the two rows, and five is the widest the lane honestly runs.'),
+    reported('arbiter', '', 0.03),
+    user('Why is the queue chip at 282?'),
+    said('arbiter', 'The pool holds five at a time and the shuffle spreads the five repos across every stretch, so the queue drains at about eleven minutes an instance. At this pace the pass closes before the evening digest.'),
+    reported('arbiter', '', 0.06),
+    user('Did the freeze check pass this morning?'),
+    said('arbiter', 'It did: every due instance id matched the frozen list, no drift. The check rides the afternoon batch again, the digest carries its line.'),
+    reported('arbiter', '', 0.10),
+    user('The tracker board fell behind on graded rows. Did we lose grades?'),
+    said('arbiter', 'No: the board sync is behind, the grades are safe on the lane\'s own ledger. The board collector says so in red, the digest names the counts, and the sync heals on its own.'),
     reported('arbiter', '', 0.15),
-    user('Is the flaky suite still flaky?'),
-    said('arbiter', 'Down to one failure a night from six. The retry after the database reset holds, $0.12 of triage this week.'),
-    reported('arbiter', '', 0.24),
-    user('What ate the disk last week?'),
-    said('arbiter', 'The deploy artifacts: 60 GB of old images. The retention cut it to the last five builds.'),
-    reported('arbiter', '', 0.31),
-    user('Run the soak watch over the weekend.'),
-    said('arbiter', 'The soak pool runs five builds at depth, watching memory and the error rate, $0.19 a night.'),
-    reported('arbiter', '', 0.38),
-    user('How is the error budget?'),
-    said('arbiter', '92% left this month. One flaky night cost 3%, the deploy flaps cost 5%, the rest is quiet.'),
-    reported('arbiter', '', 0.46),
-    user('Why did the pool drop to three on Thursday?'),
-    said('arbiter', 'The host rebooted for the kernel patch. The pool refilled on its own after the boot, no jobs lost.'),
-    reported('arbiter', '', 0.53),
-    user('Add the deploy log to the watch list.'),
-    said('arbiter', 'Tailed for errors since Thursday. Two warnings, both the cache flap, nothing new overnight.'),
-    reported('arbiter', '', 0.61),
-    user('Summarize the week for the ops review.'),
-    said('arbiter', 'The week in one view:\n- nightly green six of seven\n- queue steady at three, five at the cut\n- error budget at 92%, one flake night charged'),
-    reported('arbiter', '', 0.67),
-    user('What about the retention on the watch data?'),
-    said('arbiter', 'Two weeks of tile history kept, then it rolls into the cold store. The sparklines keep their full window either way.'),
-    reported('arbiter', '', 0.76),
-    user('Is the soak pool still running tonight?'),
-    said('arbiter', 'Yes, five deep, memory flat, error rate zero for the last four hours.'),
-    reported('arbiter', '', 0.83),
-    user('Did the kernel patch change anything in the numbers?'),
-    said('arbiter', 'Latency down 4 ms across the board, nothing else moved. The patch paid for itself.'),
-    reported('arbiter', '', 0.9),
-    user('What is the plan for the flake once the retry lands?'),
-    said('arbiter', 'The quarantine lifts and the reset hook rewrite goes on next quarter\'s board. The retry holds until then.'),
-    reported('arbiter', '', 0.99),
-    user('How do the pins survive a restart?'),
-    said('arbiter', 'They live with the workspace. A restart puts them back on the orbit, sides and all.'),
-    reported('arbiter', '', 1.06),
-    user('Do the pins send as me or as you?'),
-    said('arbiter', 'As you: the prompt lands in my chat like a typed line, I answer the same way.'),
-    reported('arbiter', '', 1.14),
-    user('Summarize tonight\'s run for the standup.'),
-    said('arbiter', 'Nightly build green at 03:12, the deploy holds for the release notes. $1.29 so far.'),
-    reported('arbiter', '', 1.29),
-    // The Status pin's turn: the prompt the pin sends, and its answer. Seeded with the rest - a live pin
-    // click would run the prompt as an empty fake-SDK turn, a done line with no reply, which is exactly
-    // what a docs picture must not show as the closing beat.
-    user('Jarvis, status of the nightly pipeline please.'),
-    said('arbiter', 'Nightly pipeline green: the 03:12 run passed all four stages, nothing queued behind it, the deploy holds for the release notes.'),
-    reported('arbiter', '', 1.37),
+    user('What reaches me, under the rule book?'),
+    said('arbiter', 'Money class only: a rate limit, a quota, an expired key. The oom class heals itself, the reload class reruns, and nothing else wakes you.'),
+    reported('arbiter', '', 0.21),
+    user('An oom took a harness pod around noon. What happened?'),
+    said('arbiter', 'The pod died mid-patch, the grade named the class, the heal rule reran the instance into submit and the rerun took the freed slot. Nobody was asked; the healed badge tells it on the board.'),
+    reported('arbiter', '', 0.28),
+    user('And the cluster reload that lost a run?'),
+    said('arbiter', 'The pool breathed exactly once: the cluster said shrink through the reload, the pool stepped to 4 for ten minutes, then grew back when the queue refilled. The lines sit below, each with its reason.'),
+    reported('arbiter', '', 0.36),
+    auto(`autoscale shrinks the pool of ${PID}: ${SHRINK}, 5 -> 4`),
+    auto(`autoscale holds the pool of ${PID}: ${HOLD}`),
+    auto(`autoscale grows the pool of ${PID}: 4 -> 5`),
+    user('Status of the lane please.'), // the Status pin's turn: the prompt the pin sends
+    said('arbiter', 'Mid-run hour: 213 of the 500 graded, five harness runs live, the pool back at 5 under the cluster hold, spend on pace under the ceiling. Nothing waits on you.'),
+    reported('arbiter', '', 0.45),
     session('arbiter'),
+    ...laneMidRunEvents(false, 'harness-watch'), // the compact lane: no check columns, its own watch source
+    poolAt(38, { pool: 4, reason: SHRINK }),
+    poolAt(33, { pool: 4, reason: HOLD }),
+    poolAt(28, { pool: 5 }), // the grow event carries no reason, the way the product writes it
   ]);
   const add = (label: string, text: string, side: string) => post(page, '/api/pins/add', { ws, label, text, side });
   for (const [label, text, side] of [
-    ['Status', 'Jarvis, status of the nightly pipeline please.', 'right'],
-    ['Deploy', 'Deploy the green build to production.', 'right'],
-    ['Logs', 'Tail the deploy service log for errors.', 'left'],
+    ['Status', 'Status of the lane please.', 'right'],
+    ['Freeze check', 'Run the freeze check: every due instance id against the frozen list, report any drift.', 'right'],
+    ['Digest', 'Send the morning digest: pass rate so far, spend against the ceiling, the pod and cluster verdicts.', 'left'],
   ] as const) expect((await add(label, text, side)).ok()).toBe(true);
+  for (const [cron, prompt, description, recurring] of CRONS) expect((await post(page, '/api/crons', { ws, cron, prompt, description, ...(recurring ? {} : { recurring: false }) })).ok()).toBe(true);
   await open(page, name);
+  // the column order the user's own machine keeps: the instance id first, the title second
+  await page.evaluate(([k, o]) => localStorage.setItem(k, o), [`jarvis.colorder.${ws}.pipeline:${PID}`, JSON.stringify(PIPE_COLS)]);
+  // the chat pane the way a widescreen desk keeps it, BEFORE the panel asserts read it: the dock lives
+  // inside the pane column, so at the pane's stepped default the lane panel sits in the narrow layout
+  // and hides the very cells the asserts pin (the healed badge, the run chips)
   await wideChat(page); await expectChatWide(page); // the chat pane at 45% of the frame, the wide desk's own share
-  await expectChatHistory(page); // the week of ops overflows the pane above the standup story
+  // the lane's panel: the mid-run chips, the pool under AUTO, the five watched rows, the healed badge
+  const rows = block(page, PID);
+  await expect(rows.locator('li.pi')).toHaveCount(5, { timeout: 30_000 });
+  await expect(rows.locator('.pn-sum .chip')).toHaveText(['5 running', '282 queued', '213 done', '500 total']);
+  await expect(rows.locator('.pn-step-n')).toHaveValue('5');
+  await expect(rows.locator('.pn-auto')).toHaveText('AUTO');
+  const healed = line(page, PID, inst(214));
+  await expect(healed.locator('.prt')).toHaveText('healed 1');
+  await expect(healed.locator('.pwho')).toContainText('pb-9045', { timeout: 30_000 }); // the watch row reads the batch source
+  // the crons of the watch: the three timers, every description in its own cell
+  const crons = page.locator('#panels section.pn[data-panel="crons"]');
+  await expect(crons.locator('li.cr')).toHaveCount(3);
+  const cronOf = (sched: string) => crons.locator('li.cr', { hasText: sched }); // the rows sort by next fire, a clock-dependent order: assert per schedule
+  await expect(cronOf('*/15 * * * *').locator('.cr-description')).toHaveText('The lane heartbeat');
+  // the watch panels grown to their content BEFORE the history assert reads the pane: the grown dock is
+  // what leaves the log window narrow enough for the watch talk to overflow it by the 300px the assert
+  // wants, and the log re-pins its bottom the way the product's resize handler does for a parked view
+  await growZones(page, ws, [`pipeline:${PID}`, 'crons']);
+  await page.evaluate(() => { const l = document.getElementById('log')!; l.scrollTop = l.scrollHeight; });
+  await expectChatHistory(page); // the watch talk overflows the pane above the pin turn
   await expect(page.locator('#pcompact')).toBeVisible(); // the session seed: the chat's action bar carries COMPACT
   await expect(page.locator('#preset')).toBeVisible(); // and RESET, the arbiter's own
-  await expect(page.locator('#log')).toContainText('■ done · $1.290'); // the turn results: every turn of the chat ends in its done and cost line
+  await expect(page.locator('#log')).toContainText(`autoscale shrinks the pool of ${PID}: ${SHRINK}, 5 -> 4`); // the breathing episode, provenance and all
+  await expect(page.locator('#log')).toContainText(`autoscale holds the pool of ${PID}: ${HOLD}`);
+  await expect(page.locator('#log')).toContainText(`autoscale grows the pool of ${PID}: 4 -> 5`);
+  await expect(page.locator('#log')).toContainText('Status of the lane please.'); // the prompt the Status pin sends
+  await expect(page.locator('#log')).toContainText('213 of the 500 graded'); // and its answer, the last turn of the chat
+  await expect(page.locator('#log')).toContainText('■ done · $0.450'); // the closing turn's cost, the session's running total
+  await expect(page.locator('#pmeta')).toContainText('$0.45 / $50'); // the open session's running total against the ceiling (a one-agent desk shows no Σ)
   const tags = page.locator('#orbit .sat:not(.add)');
   await expect(tags).toHaveCount(3);
   await expect(page.locator('#orbit .orb-arc.hint')).toHaveCount(0); // the faint no-pins arc is gone
-  await expect(page.locator('#log')).toContainText('Jarvis, status of the nightly pipeline please.'); // the prompt the Status pin sends
-  await expect(page.locator('#log')).toContainText('Nightly pipeline green: the 03:12 run passed'); // and its answer, the last turn of the chat
-  await expect(page.locator('#log')).toContainText('■ done · $1.370'); // the closing turn's cost
   await settled(page);
   await via(page);
   await centerCore(page);
-  await page.screenshot({ path: join(dir!, 'pins.png') });
+  await page.screenshot({ path: join(dir!, 'watch-desk.png') });
+  // the family server keeps its registry clean for the later specs: the desk's own watch source leaves
+  // with its workspace (the archive stops the polls first, so no refused poll logs a console error)
+  await expect.poll(async () => (await post(page, '/api/workspaces/archive', { ws })).ok(), { timeout: 30_000 }).toBe(true);
+  rmSync(src.dir, { recursive: true, force: true });
 });
 
 // The self-check of the family: every png of this spec exists and is non-trivially sized.
-const SHOTS = ['hero.png', 'agent.png', 'agent-tools.png', 'menu.png', 'fold.png', 'pins.png'];
+const SHOTS = ['hero.png', 'agent.png', 'agent-tools.png', 'agent-menu.png', 'fold.png', 'fold-gray.png', 'watch-desk.png'];
 test.afterAll(() => {
   if (!dir) return;
   for (const s of SHOTS) {

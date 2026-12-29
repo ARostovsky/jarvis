@@ -9,46 +9,70 @@ import { dirname, join } from 'node:path';
 import { expect, ORIGIN, post, tmp, DATA, metricsUiOff, type Page } from '../../../e2e/helpers.ts';
 
 export type Ev = Record<string, unknown>;
-export const MODEL = 'claude-sonnet-4-5'; // the paid anthropic-class model the priced specs' nodes show in their subtitle
-export const QWEN = 'qwen3-max'; // the free specs' own class: every model of the free gateway costs nothing, their turns show $0.000
+// The models of the docs world, public names by the user's own word. The desk squad runs on the plain
+// built-in Anthropic login: the arbiter on Sonnet 5.6 at medium (the product's own default), the smart
+// agents, the pipeline manifest writers among them, on Opus 5.6 at high, everything else on the
+// reasonable cheap pair, Haiku 5.5 for the mechanical roles and Sonnet 5.6 again where hard reasoning
+// is read-only (the login catalog below carries all three with prices, so the priced specs' turns cost
+// cents). The models under benchmark never sit in a squad: the Meridian pair runs on the benchmark
+// gateway the lanes drive, and no squad member names it.
+export const MODEL = 'claude-sonnet-5-6'; // the workhorse: the docs agents, the reviewers, and the arbiter's own default
+export const OPUS = 'claude-opus-5-6'; // the smart agents: the manifest writers, hard planning
+export const HAIKU = 'claude-haiku-5-5'; // the cheap mechanical turns: searchers, git housekeeping, report skeletons
+export const MERIDIAN = 'meridian-4.2'; // the free specs' own class: the stripped gateway costs nothing, their turns show $0.000
+export const GLM = MERIDIAN; // compatibility alias of the old family name: the importer specs still pass it, drop it when they move
+const AIR = 'meridian-4.2-air'; // the gateway's unpriced small sibling: the free searcher role of even the priced squads
 
-// The generic gateway and squad every docs server runs on. No docs shot may show the built-in login
-// connection: its name reads as the reader's real provider setup. The gateway is a dead endpoint - the
-// fake SDK stands in for every real session - and the squad is the example squad with every member moved
-// onto the gateway, so the via line and the squad summaries name 'Team gateway'. One gateway serves the
-// paid class (the anthropic-class model of the priced specs, its turns cost cents) and the free qwen
-// class (no pricing block, its spend stays $0.000), so a mixed squad is one story in either class.
+// The model catalog of the built-in Anthropic login (the `login` record of connections.json): the ids a
+// role under no connection may name, with the labels the node subtitles and the chat header show and
+// the prices behind the cent costs of the priced specs.
+export const LOGIN = { models: [
+  { id: MODEL, label: 'Sonnet 5.6', capabilities: { vision: true, websearch: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 3, outputUsdPerMtok: 15 } },
+  { id: OPUS, label: 'Opus 5.6', capabilities: { vision: true, websearch: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 15, outputUsdPerMtok: 75 } },
+  { id: HAIKU, label: 'Haiku 5.5', capabilities: { vision: true, websearch: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 1, outputUsdPerMtok: 5 } },
+] };
+
+// The benchmark gateway every docs server runs on: the Meridian endpoint the benchmark lanes drive and
+// spend through, never a squad member's own endpoint. The gateway is a dead endpoint - the fake SDK
+// stands in for every real session - and the free specs' via lines and squad summaries name 'Benchmark
+// gateway'. One gateway serves the priced class (the Meridian pair with their pricing blocks) and the free class
+// (seedDocsGateway strips the pricing, every model costs $0.000), so a mixed squad is one story in
+// either class.
 export const DOCS_GATEWAY = {
-  id: 'docs-gw', name: 'Team gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-docs-0123456789', harness: 'claude-code',
+  id: 'docs-gw', name: 'Benchmark gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-docs-0123456789', harness: 'claude-code',
   models: [
-    { id: MODEL, label: 'Sonnet 4.5', capabilities: { vision: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 3, outputUsdPerMtok: 15 } },
-    { id: 'qwen3-max', label: 'Qwen3 Max', capabilities: { vision: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2 } },
+    { id: 'meridian-4.2', label: 'Meridian 4.2', capabilities: { vision: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2 } },
+    { id: 'meridian-3.9', label: 'Meridian 3.9', capabilities: { vision: true }, contextWindow: 200000, pricing: { inputUsdPerMtok: 0.5, outputUsdPerMtok: 1.9 } },
     // The free class, the way the live UI knows it: a model without a pricing block costs nothing, its spend stays $0.
-    { id: 'qwen-flash', capabilities: { vision: false }, contextWindow: 128000 },
+    { id: AIR, capabilities: { vision: false }, contextWindow: 128000 },
   ],
   effortMap: { low: 'low', medium: 'high', high: 'max' },
 };
 const onGw = (m: object) => ({ ...m, connection: DOCS_GATEWAY.id });
-// The squad of a docs server: `free` puts every reasoning member on the gateway's qwen flagship (the
-// class the free specs' $0.000 chats tell), otherwise on the paid anthropic-class model (the cents of
-// the priced specs). Both keep the free qwen-flash searcher, the one role the mixed-squad story shows.
+// The squad of a docs server, the cast the showcase tells: the arbiter on Sonnet 5.6 at medium (the
+// product's own default), the manifest-writer class (the planner role) on Opus 5.6 at high, the
+// mechanical roles on Haiku 5.5, the read-only reasoning roles back on Sonnet 5.6. `free` moves every
+// reasoning member onto the gateway's Meridian flagship and the searcher onto its unpriced sibling (the
+// class the free specs' $0.000 chats tell); the priced class keeps the desk on the plain Anthropic
+// login, the way a real default setup reads.
 export const docsSquad = (free: boolean) => {
-  const main = free ? QWEN : MODEL;
+  const cheap = free ? MERIDIAN : MODEL, smart = free ? MERIDIAN : OPUS, tiny = free ? MERIDIAN : HAIKU;
+  const own = (m: object) => (free ? onGw(m) : m); // the free class lives on the gateway, the priced desk on the login
   return {
-    id: 'default', name: 'Default squad', costCeilingUsd: 50,
-    arbiter: { model: main, effort: 'high', connection: DOCS_GATEWAY.id },
+    id: 'default', name: 'Default squad', costCeilingUsd: 50, limits: { maxTurns: 500, maxBudgetUsd: 10 },
+    arbiter: own({ model: cheap, effort: 'medium' }),
     roles: [
-      onGw({ id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: 'qwen-flash', effort: 'low', base: 'searcher' }),
-      onGw({ id: 'coder', description: 'Writes and edits code.', model: main, effort: 'medium', base: 'coder' }),
-      onGw({ id: 'reviewer', description: 'Hard reasoning and code review.', model: main, effort: 'high', base: 'reviewer', prompt: 'You are a read-only reviewer. Change no code. Review only the area your task names.\n\nReport one finding per item: file:line, problem, fix. Then give your verdict.' }),
-      onGw({ id: 'vision', description: 'Reads screenshots and other images.', model: main, effort: 'high', base: 'vision' }),
-      onGw({ id: 'planner', description: 'Plans work and breaks work into steps.', model: main, effort: 'high', base: 'planner' }),
-      onGw({ id: 'advisor', description: 'Independent read-only second opinion before a hard decision.', model: main, effort: 'high', base: 'reviewer' }),
+      free ? onGw({ id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: AIR, effort: 'low', base: 'searcher' }) : own({ id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: HAIKU, effort: 'low', base: 'searcher' }),
+      own({ id: 'coder', description: 'Writes and edits code.', model: cheap, effort: 'medium', base: 'coder' }),
+      own({ id: 'reviewer', description: 'Hard reasoning and code review.', model: cheap, effort: 'high', base: 'reviewer', prompt: 'You are a read-only reviewer. Change no code. Review only the area your task names.\n\nReport one finding per item: file:line, problem, fix. Then give your verdict.' }),
+      own({ id: 'vision', description: 'Reads screenshots and other images.', model: tiny, effort: 'high', base: 'vision' }),
+      own({ id: 'planner', description: 'Plans work and writes the pipeline manifests: the specs, the runner sources, the collectors.', model: smart, effort: 'high', base: 'planner' }),
+      own({ id: 'advisor', description: 'Independent read-only second opinion before a hard decision.', model: cheap, effort: 'high', base: 'reviewer' }),
     ],
     logists: [
-      onGw({ id: 'git-ops', description: 'Git housekeeping: merges, rebases, branch and worktree cleanups.', model: main, effort: 'low', scope: 'workspace', prompt: 'You are the git-ops agent: git housekeeping only. You merge, squash, rebase, clean up branches and worktrees, and check repo state. You write no feature code.\n\nRules:\n- Follow the project\'s own git rules from its notes and CLAUDE.md. They decide branching, merge style and commit messages.\n- Never push without the user\'s explicit word.\n- Before you rewrite history, create a backup branch at the current tip.\n- Never delete your own worktree.\n- State only facts from checks you ran in this task. Say what you did not check.' }),
-      onGw({ id: 'counsel', description: 'Independent second opinion on hard decisions: problem, options and constraints in, a concise verdict out.', model: main, effort: 'high', scope: 'server', mode: 'fresh', prompt: 'You are the counsel agent: an independent second opinion on hard decisions. You are read-only: inspect files and repo state, change nothing.\n\nRules:\n- Answer in one turn, with no questions back to the caller.\n- Keep the answer to about 150 words.\n- Treat every request as an independent, fresh question: rely on nothing from earlier requests.\n- End with a clear verdict: one line that says what to do.' }),
-      onGw({ id: 'browser', description: 'Holds the shared playwright browser for every workspace.', model: main, effort: 'low', scope: 'server', tools: ['playwright'] }),
+      own({ id: 'git-ops', description: 'Git housekeeping: merges, rebases, branch and worktree cleanups.', model: tiny, effort: 'low', scope: 'workspace', prompt: 'You are the git-ops agent: git housekeeping only. You merge, squash, rebase, clean up branches and worktrees, and check repo state. You write no feature code.\n\nRules:\n- Follow the project\'s own git rules from its notes and CLAUDE.md. They decide branching, merge style and commit messages.\n- Never push without the user\'s explicit word.\n- Before you rewrite history, create a backup branch at the current tip.\n- Never delete your own worktree.\n- State only facts from checks you ran in this task. Say what you did not check.' }),
+      own({ id: 'counsel', description: 'Independent second opinion on hard decisions: problem, options and constraints in, a concise verdict out.', model: cheap, effort: 'high', scope: 'server', mode: 'fresh', prompt: 'You are the counsel agent: an independent second opinion on hard decisions. You are read-only: inspect files and repo state, change nothing.\n\nRules:\n- Answer in one turn, with no questions back to the caller.\n- Keep the answer to about 150 words.\n- Treat every request as an independent, fresh question: rely on nothing from earlier requests.\n- End with a clear verdict: one line that says what to do.' }),
+      own({ id: 'browser', description: 'Holds the shared playwright browser for every workspace.', model: tiny, effort: 'low', scope: 'server', tools: ['playwright'] }),
     ],
   };
 };
@@ -66,8 +90,10 @@ export function seedDocsGateway(dataHome: string, configHome: string, free = fal
   const conn = join(cfg, 'connections.json');
   // `free` strips the pricing blocks: every model of the gateway becomes the free class, so the chats of
   // that spec show `done . $0.000` lines - the paid specs keep the priced models and their cent costs.
+  // The login record is always the desk's own catalog (a non-empty record also stops the boot's
+  // auto-adopt seed, so the labels and prices below are the ones the subtitles and costs read).
   const gw = free ? { ...DOCS_GATEWAY, models: DOCS_GATEWAY.models.map(({ pricing: _p, ...m }) => m) } : DOCS_GATEWAY;
-  writeFileSync(conn, JSON.stringify({ version: 1, connections: [gw] }, null, 2));
+  writeFileSync(conn, JSON.stringify({ version: 1, connections: [gw], login: LOGIN }, null, 2));
   chmodSync(conn, 0o600);
   const data = join(dataHome, 'jarvis');
   mkdirSync(data, { recursive: true });
@@ -85,7 +111,7 @@ export async function seedWs(page: Page, name: string, events: Ev[], o: { url?: 
   expect(r.ok(), await r.text()).toBe(true);
   const ws: string = (await r.json()).id;
   // The Metrics panel ships on for every workspace; a docs chat scene is about the chat, so it goes off in
-  // the workspace's own layout, the way a user switches it. The one shot that wants it (panels.png, the
+  // the workspace's own layout, the way a user switches it. The one shot that wants it (metrics-tiles.png, the
   // gateway tiles are its subject) turns it back on with metricsUiOn after seeding its collector.
   await metricsUiOff(page, ws, o.url ? { url: o.url } : {});
   if (events.length) await seedWsHistory(ws, events, o);
@@ -117,10 +143,10 @@ export async function seedWsHistory(ws: string, events: Ev[], o: { url?: string;
 }
 
 // A spawned agent: id and name are the same clean word, the record carries what the node shows.
-export const spawned = (id: string, task: string, o: { parent?: string; lead?: boolean; text?: string; cost?: number; at?: number; model?: string } = {}): Ev => ({
+export const spawned = (id: string, task: string, o: { parent?: string; lead?: boolean; text?: string; cost?: number; at?: number; model?: string; effort?: string } = {}): Ev => ({
   type: 'spawned',
   ...(o.at !== undefined ? { at: o.at } : {}),
-  agent: { id, name: id, task, cwd: tmp('seed'), status: 'idle', lastText: o.text ?? '', costUsd: o.cost ?? 0, parentId: o.parent ?? 'arbiter', model: o.model ?? MODEL, effort: 'high', lead: o.lead ?? false },
+  agent: { id, name: id, task, cwd: tmp('seed'), status: 'idle', lastText: o.text ?? '', costUsd: o.cost ?? 0, parentId: o.parent ?? 'arbiter', model: o.model ?? MODEL, effort: o.effort ?? 'high', lead: o.lead ?? false },
 });
 
 export const user = (text: string): Ev => ({ type: 'routed', from: 'user', to: 'arbiter', text });
@@ -133,10 +159,13 @@ export const user = (text: string): Ev => ({ type: 'routed', from: 'user', to: '
 // files (the model, the total, the demo's reply) - a bare id would silently start every live turn fresh.
 // `model` names the class the scene runs in: seedWsHistory writes it next to the total file, so a
 // live turn that resumes the session reports that model (the node subtitle and the chat header), never the
-// server-wide default - the free specs pass QWEN, the paid ones keep the MODEL default.
+// server-wide default - the free specs pass MERIDIAN, the paid ones keep the MODEL default.
 export const session = (agentId: string, model: string = MODEL): Ev => {
   const h = createHash('sha256').update(`docs-shot:${agentId}:${model}`).digest('hex');
-  return { type: 'session', agentId, sessionId: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`, connection: `${DOCS_GATEWAY.id}|${DOCS_GATEWAY.baseUrl}`, model };
+  // The key of the model's own endpoint: the Meridian family runs on the gateway, every other model (the
+  // Anthropic-class desk ones) on the plain built-in login, whose key is the empty string.
+  const connection = model.startsWith('meridian-') ? `${DOCS_GATEWAY.id}|${DOCS_GATEWAY.baseUrl}` : '';
+  return { type: 'session', agentId, sessionId: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`, connection, model };
 };
 // The id a session() event carries, so a spec can retarget the fake's total for it: the file the resumed
 // session starts from, so a live turn's done line tells its own cost instead of the seeded last one.
@@ -204,6 +233,23 @@ export const settled = (page: Page) => expect.poll(() => page.evaluate(() => new
   const now = read();
   requestAnimationFrame(() => requestAnimationFrame(() => resolve(now === read())));
 })), { timeout: 15_000 }).toBe(true);
+
+// Grows the named panel zones to their content the way a user's grip drag stores it: a stored height
+// wins over the capped default on every later redraw, so every row and tile of a shot is on screen.
+export const growZones = (page: Page, ws: string, ids: string[]) => expect.poll(() => page.evaluate(([k, ids]) => {
+  const all = JSON.parse(localStorage.getItem(k) ?? '{}');
+  let done = true;
+  for (const id of ids) {
+    const b = document.getElementById(`pnb-${id}`)!;
+    b.style.height = '';
+    const h = Math.ceil(b.scrollHeight) + 12;
+    all[id] = { ...all[id], h };
+    b.style.height = `${h}px`;
+    done = done && b.scrollHeight - b.clientHeight <= 1;
+  }
+  localStorage.setItem(k, JSON.stringify(all));
+  return done;
+}, [`jarvis.panels.${ws}`, ids] as [string, string[]])).toBe(true);
 
 // The map's auto-fit (fit(), graph.js) centers the content's bounding box, not Jarvis himself: an
 // asymmetric scene leaves the core off the middle of the space left of the chat, and the product's

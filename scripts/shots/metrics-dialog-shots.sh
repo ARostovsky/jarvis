@@ -49,7 +49,9 @@ fi
 cores=$(awk '$1 ~ /^cpu[0-9]+$/ { idle=$5+$6; total=$2+$3+$4+$5+$6+$7+$8+$9; printf "%.6f %s\n", (total > 0 ? idle/total : 0), substr($1, 4) }' /proc/stat | sort -rn | head -2 | cut -d' ' -f2 | paste -sd, -)
 echo "port $port, cores $cores"
 mkdir -p "$out"
-rm -f "$out"/*.png "$out"/manifest.json
+# only this spec's own outputs (its panel-*, dialog-*, card-dependents and wssetup-collectors-tab
+# states plus its manifest), never every png of the outdir: a retake dir can hold other specs' pngs too.
+rm -f "$out"/panel-*.png "$out"/dialog-*.png "$out"/card-dependents.png "$out"/wssetup-collectors-tab.png "$out"/manifest.json
 nice -n 5 taskset -c "$cores" env SHOTS_DIR="$out" E2E_PORT="$port" npx playwright test -c scripts/shots/shots.config.ts metrics-dialog-shots.spec.ts
 echo
 echo "state -> png:"

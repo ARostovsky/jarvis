@@ -4,7 +4,25 @@ A pipeline sends items through a graph of agent steps without you in the loop. A
 
 Every spec field, its type and its limits are in `templates/pipelines/schema.json`: each property there has a title, a description and its allowed values. This page is the behavior reference. `templates/pipelines/SKILL.md` is the short instruction file for the agent that writes a spec: ask Jarvis for a pipeline and a builder agent reads it, writes the file and runs `jarvis pipeline-check`; it never starts the pipeline.
 
-Contents: [Concept](#concept), [Spec fields](#spec-fields), [Where specs live](#where-specs-live), [Check a spec](#check-a-spec), [Start and arbiter tools](#start-and-arbiter-tools), [Watch steps and checks](#watch-steps-and-checks), [Steps without the arbiter](#steps-without-the-arbiter), [Script steps](#script-steps), [Escalation, caps and budget](#escalation-caps-and-budget), [Queue and pause](#queue-and-pause), [Spec reload](#spec-reload), [Pool and autoscale](#pool-and-autoscale), [Settings](#settings), [HTTP endpoints](#http-endpoints), [What you see](#what-you-see), [Restart and reset](#restart-and-reset), [Known limits](#known-limits).
+Contents:
+
+- [Concept](#concept)
+- [Spec fields](#spec-fields)
+- [Where specs live](#where-specs-live)
+- [Check a spec](#check-a-spec)
+- [Start and arbiter tools](#start-and-arbiter-tools)
+- [Watch steps and checks](#watch-steps-and-checks)
+- [Steps without the arbiter](#steps-without-the-arbiter)
+- [Script steps](#script-steps)
+- [Escalation, caps and budget](#escalation-caps-and-budget)
+- [Queue and pause](#queue-and-pause)
+- [Spec reload](#spec-reload)
+- [Pool and autoscale](#pool-and-autoscale)
+- [Settings](#settings)
+- [HTTP endpoints](#http-endpoints)
+- [What you see](#what-you-see)
+- [Restart and reset](#restart-and-reset)
+- [Known limits](#known-limits)
 
 ## Concept
 
@@ -200,7 +218,7 @@ The budget counts the spend of step agents and intake agents, not the arbiter. E
 - **Resume** starts items again.
 - A step with `agent.serial: true` works its items one at a time, first in first out, at most one agent at work. An escalated item at a serial step blocks the line until you resolve it. Recommended: `serial: true` with `max_attempts: 1` and `on.partial`/`on.failed` unset or `escalate`, so a failure stops the queue instead of looping.
 
-  ![A serial review step: one ticket in review, five in line](screenshots/pipeline-queue.png)
+![A serial review step: one ticket in review, five in line](screenshots/pipeline-queue.png)
 
 ## Spec reload
 
@@ -329,6 +347,7 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
   - Running: open by default, holds the Add next from queue control, armed "Confirm?" while paused.
   - Queued: collapsed, its first six rows, an "and M more" line and Show all.
   - Skipped and Done: each collapsed, the finished rows grouped by state, never merged. The panel payload carries the full finished list, so every section shows all of its rows, no truncation.
+  - The Time column counts like the panel's: a watched run from its own start, an agent or script step from the step's start; a queued row shows a dash.
 - The five answers of an escalated item are one row of equal buttons with hover tooltips instead of printed hints: Retry, Skip, Move to a step (an inline picker; Cancel or a scoped Escape restores the answers), Mark done (asks for a note), Rerun.
 
 ![The RUNS tab with its Skipped and Done sections unfolded under the running rows](screenshots/pipelines-runs-finished.png)
@@ -345,7 +364,7 @@ Pipeline controls are HTTP routes under `/api/pipelines` (the same Origin check 
 - The overrides footer: "N fields staged" with **Confirm** (applies the whole batch, a staged pool number rides the pool route inside it) and **Revert** (drops the batch) while edits wait; with nothing staged it counts the overridden fields and its **Revert to spec** clears the whole stored entry.
 - A manual pool above the autoscale max shows the amber strip "Pool N sits above autoscale max M". What to do about it stays with you: the stepper, the Auto button, the next tick.
 
-![The MANAGE tab with a staged batch: the amber staged row, the footer's "1 field staged" with Confirm and Revert, the over-ceiling strip above](screenshots/pipeline-autoscale-staged.png)
+![The MANAGE tab with a staged batch: the amber staged row, the footer's "1 field staged" with Confirm and Revert, the over-ceiling strip above](screenshots/pipelines-manage-staged.png)
 
 - A pipeline that has ended shows only "The pipeline has ended. Start it again from the list."
 

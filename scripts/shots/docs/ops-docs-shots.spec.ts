@@ -1,16 +1,16 @@
 // The docs screenshots of the ops surfaces: docs/screenshots/pipelines-dialog.png (the master-detail with
 // the Needs-you answers and the queue on the RUNS tab), pipeline-autoscale.png (the MANAGE tab with its
-// pool line and the Auto toggle), pipeline-autoscale-staged.png (the same tab with a staged batch: one
+// pool line and the Auto toggle), pipelines-manage-staged.png (the same tab with a staged batch: one
 // amber row, the staged footer with Confirm and Revert, the over-ceiling strip), pipelines-spec-tab.png
 // (the read-only SPEC tab with a script step and the overridden markers), pipelines-runs-finished.png
 // (the RUNS tab with its Skipped and Done sections unfolded),
-// context-record.png (the amber context figure of an agent near its soft bound, with the COMPACT and RESET
+// context-compact.png (the amber context figure of an agent near its soft bound, with the COMPACT and RESET
 // slots) and open-items.png (the Open items panel of a notes workspace). Same rules as the rest of the docs
 // family: DOM asserts before every shot, generic readable fixtures, self-check at the end.
 // Not part of `npm run e2e`. Usage: SHOTS_DIR=<folder> E2E_PORT=4747 npm run shots:docs
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, createWs, open, post, tmp, DATA, metricsUiOff, fakeRunnerSource, type Page } from '../../../e2e/helpers.ts';
+import { test, expect, createWs, open, post, patch, tmp, DATA, metricsUiOff, fakeRunnerSource, fakeMetricCollector, type Page } from '../../../e2e/helpers.ts';
 import { caller, specFile, agentOf, block, line } from '../../../e2e/pipeline/panel-support.ts';
 import { seedWs, user, said } from './scene.ts';
 
@@ -131,6 +131,16 @@ test('pipelines-dialog.png: the rail, the Needs you block with five answers, the
 test('pipeline-autoscale.png: the pool line, the Auto toggle, the limits text @docs', async ({ page }) => {
   test.setTimeout(120_000);
   const name = 'CI load', ws = await createWs(page, name);
+  // The autoscale reads a pair of metric targets here too, the way the doc tells it: the build verdict
+  // of the CI health feed and the action row of the queue-depth collector.
+  const depth = fakeMetricCollector({ label: 'Queue depth', description: 'The CI queue: waiting, running and done counts, one sample per poll.', pollS: 15, timeoutS: 30 }, undefined, 'queue-depth', 'CI_QUEUE_URL');
+  await depth.approve(page);
+  expect((await patch(page, '/api/metric-collectors/enabled', { ws, metricCollectors: [depth.name] })).ok()).toBe(true);
+  depth.set([
+    { id: 'action', label: 'Pool action', value: 'hold' },
+    { id: 'waiting', label: 'Waiting', value: 6 },
+    { id: 'running', label: 'Running', value: 4 },
+  ]);
   await open(page, name);
   const replays = fakeRunnerSource({ label: 'CI replays', description: 'CI replay runs: queued, running or failed, with the replayed scenario, refreshed every second.' }, undefined, 'ci-replays');
   await replays.approve(page);
@@ -138,7 +148,7 @@ test('pipeline-autoscale.png: the pool line, the Auto toggle, the limits text @d
   const RUN = (ref: string, label: string, min: number, done: number, total: number) => replays.set(ref, { state: 'running', label, progress: { done, total }, startedAt: ago(min) });
   RUN('replay-514', 'replay/peak-traffic', 3.5, 2, 7); RUN('replay-521', 'replay/queue-depth', 12, 5, 9); RUN('replay-533', 'replay/worker-scale', 1.5, 1, 4); RUN('replay-547', 'replay/timings', 6, 4, 12);
   const LOAD = (id: string, title: string) => `{id: ${id}, title: "${title}"}`;
-  const load = `pipeline: load-shed\nversion: 2\nsource: {kind: list, items: [${LOAD('LOAD-514', 'Replay the peak traffic')}, ${LOAD('LOAD-521', 'Watch the queue depth')}, ${LOAD('LOAD-533', 'Scale the workers')}, ${LOAD('LOAD-547', 'Collect the timings')}, ${LOAD('LOAD-558', 'Replay the checkout storm')}, ${LOAD('LOAD-562', 'Profile the slow endpoints')}, ${LOAD('LOAD-577', 'Drain the canary pool')}, ${LOAD('LOAD-581', 'Capture the latency snapshot')}, ${LOAD('LOAD-590', 'Replay the midnight batch')}, ${LOAD('LOAD-603', 'Shadow the payment flows')}, ${LOAD('LOAD-617', 'Soak the new cache layer')}, ${LOAD('LOAD-628', 'Measure the tail latency')}]}\ngoal: {done: all}\npool: 4\npool_autoscale: {metrics: [{name: ci-health, actionRow: build verdict}], every: 300, min: 4, max: 8}\nstart: replay\nsteps:\n  replay:\n    agent: {name: replayer, role: coder}\n    workdir: none\n    prompt: sleep 60000\n    on: {verified: watch, failed: escalate}\n  watch:\n    kind: watch\n    status_source: ci-replays\n    on: {verified: done, failed: escalate}\n`;
+  const load = `pipeline: load-shed\nversion: 2\nsource: {kind: list, items: [${LOAD('LOAD-514', 'Replay the peak traffic')}, ${LOAD('LOAD-521', 'Watch the queue depth')}, ${LOAD('LOAD-533', 'Scale the workers')}, ${LOAD('LOAD-547', 'Collect the timings')}, ${LOAD('LOAD-558', 'Replay the checkout storm')}, ${LOAD('LOAD-562', 'Profile the slow endpoints')}, ${LOAD('LOAD-577', 'Drain the canary pool')}, ${LOAD('LOAD-581', 'Capture the latency snapshot')}, ${LOAD('LOAD-590', 'Replay the midnight batch')}, ${LOAD('LOAD-603', 'Shadow the payment flows')}, ${LOAD('LOAD-617', 'Soak the new cache layer')}, ${LOAD('LOAD-628', 'Measure the tail latency')}]}\ngoal: {done: all}\npool: 4\npool_autoscale: {metrics: [{name: ci-health, actionRow: build verdict}, {name: queue-depth, actionRow: action}], every: 300, min: 4, max: 8}\nstart: replay\nsteps:\n  replay:\n    agent: {name: replayer, role: coder}\n    workdir: none\n    prompt: sleep 60000\n    on: {verified: watch, failed: escalate}\n  watch:\n    kind: watch\n    status_source: ci-replays\n    on: {verified: done, failed: escalate}\n`;
   const call = caller(page, ws);
   await call('pipeline_start', { spec: specFile('load-shed', load) });
   const rows = block(page, 'load-shed');
@@ -205,10 +215,10 @@ test('pipeline-autoscale.png: the pool line, the Auto toggle, the limits text @d
   await post(page, '/api/workspaces/archive', { ws });
 });
 
-// context-record.png: the chat pane of a seeded agent past its soft context bound - the amber ctx figure in
+// context-compact.png: the chat pane of a seeded agent past its soft context bound - the amber ctx figure in
 // its header with the COMPACT and RESET slots beside it, over the audit talk that filled the record. The
 // whole pane is the subject: a strip of the input alone says nothing about the context record.
-test('context-record.png: the amber context figure of an agent past its soft bound @docs', async ({ page }) => {
+test('context-compact.png: the amber context figure of an agent past its soft bound @docs', async ({ page }) => {
   const name = 'Context watch';
   await seedWs(page, name, [
     user('How far are we into the log audit?'),
@@ -242,13 +252,13 @@ test('context-record.png: the amber context figure of an agent past its soft bou
   await expect(page.locator('#log')).toContainText('soft bound is behind us'); // the audit talk the record holds
   const pane = page.locator('#panel');
   expect((await pane.boundingBox())!.height).toBeGreaterThan(600); // the whole chat pane, not a strip of it
-  await pane.screenshot({ path: join(dir!, 'context-record.png') });
+  await pane.screenshot({ path: join(dir!, 'context-compact.png') });
 });
 
 // open-items.png: the Open items panel of a notes workspace: the you badge first, the parked line with its
 // reason, the done lines with their evidence, and the header counts.
 test('open-items.png: five items, one you badge, the parked reason, the header counts @docs', async ({ page }) => {
-  const name = 'Release notes';
+  const name = 'Notes desk'; // the demo spec leaves a 'Release notes' tab in the bar on the shared server: a distinct name keeps the tab locator strict
   const notes = tmp('oinotes'), ws = await createWs(page, name, { notes });
   await metricsUiOff(page, ws); // the Metrics panel ships on by default and takes the dock's room, which squeezed the Open items zone to two of its five rows: off in the workspace's own layout, the shot is about this panel
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -277,11 +287,11 @@ test('open-items.png: five items, one you badge, the parked reason, the header c
   await post(page, '/api/workspaces/archive', { ws });
 });
 
-// pipeline-autoscale-staged.png: the MANAGE tab of a suspended autoscale - the pool was raised by hand
+// pipelines-manage-staged.png: the MANAGE tab of a suspended autoscale - the pool was raised by hand
 // above the spec ceiling (the amber over-ceiling strip), and one more edit is staged: the every field
 // sits in the batch (its amber row, the footer's "1 field staged") with the live Confirm and Revert.
 // The shot lands before Confirm: the batch is the subject, so nothing applies yet.
-test('pipeline-autoscale-staged.png: the amber staged row, the staged footer with Confirm and Revert, the over-ceiling strip @docs', async ({ page }) => {
+test('pipelines-manage-staged.png: the amber staged row, the staged footer with Confirm and Revert, the over-ceiling strip @docs', async ({ page }) => {
   test.setTimeout(120_000);
   const name = 'Autoscale tuning', ws = await createWs(page, name);
   await open(page, name);
@@ -344,7 +354,7 @@ test('pipeline-autoscale-staged.png: the amber staged row, the staged footer wit
   await expect.poll(async () => {
     try {
       await detail.evaluate((el) => { el.scrollTop = el.scrollHeight; }); // a rebuilt node starts scrolled to its top
-      await detail.screenshot({ path: join(dir!, 'pipeline-autoscale-staged.png') });
+      await detail.screenshot({ path: join(dir!, 'pipelines-manage-staged.png') });
       return true;
     }
     catch { return false; }
@@ -359,7 +369,7 @@ test('pipeline-autoscale-staged.png: the amber staged row, the staged footer wit
 // "overridden" markers that name the spec values. No inputs anywhere.
 test('pipelines-spec-tab.png: the flow steps with a script step, the overridden markers of the autoscale config @docs', async ({ page }) => {
   test.setTimeout(120_000);
-  const farm = fakeRunnerSource({ label: 'Build farm', description: 'Build farm runs: queued, running or failed, with the failing step, refreshed every second.' }, undefined, 'spec-farm');
+  const farm = fakeRunnerSource({ label: 'Release gates', description: 'Release gate runs: the build, package and publish steps, refreshed every second.' }, undefined, 'spec-farm');
   await farm.approve(page);
   const name = 'Spec reader', ws = await createWs(page, name);
   await open(page, name);
@@ -432,6 +442,7 @@ test('pipelines-runs-finished.png: the Skipped and Done sections unfolded under 
   await expect(d.locator('.pl-trow[data-item="REV-21"]')).toBeVisible(); // the first done row
   await expect(d.locator('.pl-trow[data-item="REV-24"]')).toBeVisible(); // the second
   await expect(d.locator('.pl-trow')).toHaveCount(6); // three running, one queued, one skipped, two done: one row per alive or finished item
+  await expect(d.locator('.pl-trow.run .pl-ttime').first()).toHaveText(/^running \d+[sm]$/); // the running review counts from its step start, never a dash; the in-line rows keep theirs
   await density(d); // the runs table fills its Title track at this viewport
   await page.mouse.move(1, 1);
   await expect.poll(async () => {
@@ -443,7 +454,7 @@ test('pipelines-runs-finished.png: the Skipped and Done sections unfolded under 
 });
 
 // The self-check of the family: every png of this spec exists and is non-trivially sized.
-const SHOTS = ['pipelines-dialog.png', 'pipeline-autoscale.png', 'pipeline-autoscale-staged.png', 'pipelines-spec-tab.png', 'pipelines-runs-finished.png', 'context-record.png', 'open-items.png'];
+const SHOTS = ['pipelines-dialog.png', 'pipeline-autoscale.png', 'pipelines-manage-staged.png', 'pipelines-spec-tab.png', 'pipelines-runs-finished.png', 'context-compact.png', 'open-items.png'];
 test.afterAll(() => {
   if (!dir) return;
   for (const s of SHOTS) {

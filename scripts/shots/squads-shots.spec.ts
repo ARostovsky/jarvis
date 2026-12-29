@@ -1,9 +1,10 @@
-// Screenshots of the squads dialogs (the Squads list and the squad edit dialog) for a human to look at (and the docs images). Not part of `npm run e2e`.
+// Screenshots of the squads dialogs (the Squads list and the squad edit dialog) for a human to look at (and the docs images). The docs family's squad-edit.png (the Default squad, the showcase desk) comes from misc-shots.spec.ts; this spec still exercises the edit dialog for its own tab shots, it just never captures the General tab.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4742 npm run shots:squads
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
-import { test, expect, post, writeConnections, type Page } from '../../e2e/helpers.ts';
+import { test, expect, post, writeConnections, DATA, type Page } from '../../e2e/helpers.ts';
+import { CLAUDE_HOME } from './shots.config.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4742 npm run shots:squads');
@@ -46,10 +47,9 @@ const NIGHT = {
 };
 
 let nightId = '';
-// Migration crew: the squad the Roles shot opens (its custom role runs on a gateway connection) and a row
-// of the list shot - one story across the squad pictures. The gateway is the connections shot's Team
-// gateway, its one model the one the migration role uses.
-const MIG_GW = { id: 'docs-gw', name: 'Team gateway', baseUrl: 'http://127.0.0.1:9', apiKey: 'sk-docs-0123456789', harness: 'claude-code', models: [{ id: 'qwen2.5-72b', capabilities: { vision: true } }], effortMap: { medium: 'high' } };
+// Migration crew: the squad the Roles shot opens (its custom role runs on the built-in Anthropic login
+// like every other role of the docs desk - no gateway, no fictional model) and a row of the list shot -
+// one story across the squad pictures.
 const MIGRATION = {
   name: 'Migration crew',
   costCeilingUsd: 40,
@@ -58,10 +58,10 @@ const MIGRATION = {
     { id: 'coder', description: 'Writes and edits code.', model: 'sonnet', effort: 'medium', base: 'coder' },
     { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'opus', effort: 'high', base: 'reviewer' },
     { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'opus', effort: 'high', base: 'planner' },
-    { id: 'migration-coder', label: 'Migration coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen2.5-72b', connection: 'docs-gw', effort: 'medium', base: 'coder' },
+    { id: 'migration-coder', label: 'Migration coder', description: 'Ports modules to the new API.', model: 'opus', effort: 'medium', base: 'coder' },
   ],
   logists: [
-    { id: 'git-ops', description: 'Git housekeeping for the migration branches.', model: 'qwen2.5-72b', connection: 'docs-gw', effort: 'low', scope: 'workspace' },
+    { id: 'git-ops', description: 'Git housekeeping for the migration branches.', model: 'sonnet', effort: 'low', scope: 'workspace' },
   ],
 };
 test.describe.configure({ mode: 'serial' });
@@ -92,21 +92,20 @@ test.afterEach(async ({ page }) => {
     nightId = '';
   }
   for (const id of made.splice(0).reverse()) await post(page, '/api/squads/delete', { id });
-  writeConnections([]); // the gateway of the roles shot never leaks into the next test
+  writeConnections([]); // the states test's gateway never leaks into the next test
 });
 
 // squads-list.png: one row per squad, the Default column header, the default radio, the dim summary line, EDIT on the right.
 test('squads list dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   await ensureNight(page);
-  writeConnections([MIG_GW]); // the Migration crew row: the Roles shot below opens this squad
-  await makeSquad(page, MIGRATION);
+  await makeSquad(page, MIGRATION); // the Migration crew row: the Roles shot below opens this squad
   await page.setViewportSize({ width: 1280, height: 1000 });
   await openSquadsUi(page);
   await expect(squadsDlg(page).locator('.dlg-sub')).toHaveText('Teams of agents and the connections they use');
   await expect(squadsDlg(page).locator('.sq-head')).toHaveText('Default');
-  // The shared server may still carry squads other specs left (misc-shots keeps its Migration crew for its
-  // later pickers), so the row count is not a constant: assert the rows of this state by name instead.
+  // The shared server may still carry squads other specs left, so the row count is not a constant:
+  // assert the rows of this state by name instead.
   await expect(rowOf(page, 'Default squad')).toHaveCount(1);
   await expect(rowOf(page, 'Night shift')).toHaveCount(1);
   await expect(rowOf(page, 'Migration crew')).toHaveCount(1);
@@ -127,8 +126,9 @@ test('squads list dialog @docs', async ({ page }) => {
   await squadsDlg(page).screenshot({ path: join(dir!, 'squads-list.png') }).then(() => took.add('squads-list'));
 });
 
-// squad-edit.png: the edit dialog on Night shift, General tab (three groups, ceiling USD unit tag, limits with
-// chips and hints), then squad-logists.png: the Logists tab with its collapsed summary rows, and the Tools tab
+// The edit dialog on Night shift: the General tab's groups, ceiling USD unit tag and limits with their
+// chips asserted (the General tab capture itself lives in the docs family now), then squad-logists.png:
+// the Logists tab with its collapsed summary rows, and the Tools tab
 // with the shared catalog, plus the open logist form's MCP dropdown and the ADD FROM TEMPLATE picker.
 test('squad edit dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
@@ -154,13 +154,7 @@ test('squad edit dialog @docs', async ({ page }) => {
   const budgetRow = editDlg(page).locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
   for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();
   await expect(editDlg(page).getByRole('button', { name: 'DELETE SQUAD' })).toBeVisible();
-  // the Effective efforts block rides below the fold of the capped dialog frame: stretch the frame to its
-  // content, so the whole block (the arbiter, 5 roles, 7 logists) is in the shot, cut at no row
-  await editDlg(page).evaluate((el) => { el.style.height = 'fit-content'; el.style.maxHeight = 'none'; });
-  await expect(editDlg(page).locator('.se-effsum-r')).toHaveCount(13);
-  await page.mouse.move(1, 1); // the EDIT click parks the pointer on a chip of the new dialog
-  await editDlg(page).screenshot({ path: join(dir!, 'squad-edit.png') }).then(() => took.add('squad-edit'));
-  await editDlg(page).evaluate((el) => { el.style.height = ''; el.style.maxHeight = ''; }); // back to the capped frame for the tab shots
+  await expect(editDlg(page).locator('.se-effsum-r')).toHaveCount(13); // the arbiter, 5 roles and 7 logists
   await editDlg(page).getByRole('tab', { name: 'Logists' }).click();
   await expect(editDlg(page).locator('.se-lcount')).toHaveText('7 logists');
   await expect(editDlg(page).locator('.se-item')).toHaveCount(7); // collapsed summary rows, no form open
@@ -182,6 +176,73 @@ test('squad edit dialog @docs', async ({ page }) => {
   await expect(pop).toHaveCount(0);
   await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
   await expect(editDlg(page)).not.toBeVisible();
+});
+
+// squad-skills.png and squad-role-skills-open.png: the two Skills surfaces of the squad dialog. The shots
+// server runs with its own CLI config dir (CLAUDE_HOME of shots.config), so the catalog is this scene's
+// own - one installed plugin with two skills plus two user skills, next to the repo's read-only
+// jarvis-skills group - never the machine's real skills folder. The store names the plugin for the
+// scene and drops it again at the end, so the later tests and the afterEach see the booted store.
+test('squad-skills.png and squad-role-skills-open.png: the Skills tab grouped by source, collapsed, and the role form picker @docs', async ({ page }) => {
+  mkdirSync(dir!, { recursive: true });
+  await ensureNight(page);
+  // the fixture CLI config: one installed plugin (two skills) and two user skills, the release-ops story
+  rmSync(join(CLAUDE_HOME, 'skills'), { recursive: true, force: true }); // a stale dir of an older run never leaks a skill
+  const skill = (root: string, name: string, desc: string) => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n---\nbody\n`); };
+  const plug = join(CLAUDE_HOME, 'plug');
+  rmSync(plug, { recursive: true, force: true });
+  mkdirSync(join(plug, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(plug, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'releaseplug' }));
+  skill(join(plug, 'skills'), 'changelog-notes', 'Drafts changelog entries from the merged work.');
+  skill(join(plug, 'skills'), 'deploy-checklist', 'Walks a deploy through its checklist.');
+  mkdirSync(join(CLAUDE_HOME, 'plugins'), { recursive: true });
+  writeFileSync(join(CLAUDE_HOME, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'releaseplug@fp': [{ installPath: plug }] } }));
+  skill(join(CLAUDE_HOME, 'skills'), 'incident-timeline', 'Sums up an incident timeline from its alerts.');
+  skill(join(CLAUDE_HOME, 'skills'), 'screenshot-review', 'Reads screenshots and reports what they show.');
+  const squadsFile = join(DATA, 'squads.json');
+  const orig = readFileSync(squadsFile, 'utf8');
+  writeFileSync(squadsFile, JSON.stringify({ ...JSON.parse(orig), plugins: ['releaseplug@fp'] }, null, 2));
+  const catalog: { name: string; source: string }[] = (await store(page)).skillsCatalog;
+  expect(catalog.filter((e) => e.source !== 'jarvis-skills').map((e) => e.name).sort()).toEqual(['incident-timeline', 'releaseplug:changelog-notes', 'releaseplug:deploy-checklist', 'screenshot-review']); // only the seeded names: no machine-local skill ever lists (the catalog keeps disk order, the picker sorts)
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openSquadsUi(page);
+  await rowOf(page, 'Night shift').getByRole('button', { name: 'EDIT' }).click();
+  const g = editDlg(page);
+  await expect(g).toBeVisible();
+  await g.getByRole('tab', { name: 'Skills' }).click();
+  await expect(g.locator('.se-lhead', { hasText: 'Skills' }).locator('.se-lcount')).toHaveText(`${catalog.length} on`); // default-all: nothing was switched
+  await expect(g.getByRole('button', { name: 'Expand all' })).toBeVisible(); // the head button of the folded overview
+  const heads = g.locator('.se-skill-grp');
+  await expect(heads).toHaveCount(3); // one group per source
+  const house = catalog.filter((e) => e.source === 'jarvis-skills').length;
+  await expect(heads.nth(0)).toContainText('jarvis-skills (arbiter, always on)'); // the read-only house group
+  await expect(heads.nth(0).locator('.se-dim')).toHaveText(`${house} skills, folded`);
+  await expect(heads.nth(1)).toContainText('releaseplug');
+  await expect(heads.nth(1).locator('.se-dim')).toHaveText('2 skills, folded');
+  await expect(heads.nth(2)).toContainText('user skills');
+  await expect(heads.nth(2).locator('.se-dim')).toHaveText('2 skills, folded');
+  await expect(g.locator('.se-skill:not(.se-skill-grp)')).toHaveCount(0); // collapsed default: the heads alone, no skill row
+  for (const i of [1, 2]) await expect(heads.nth(i).getByRole('switch')).toHaveAttribute('aria-checked', 'true'); // the master switch of every switchable group
+  await expect(heads.nth(0).getByRole('switch')).toHaveCount(0);
+  await page.mouse.move(1, 1);
+  await g.screenshot({ path: join(dir!, 'squad-skills.png') }).then(() => took.add('squad-skills'));
+  // the role form's own Skills picker: the offered list alphabetical, the house-keeping group absent
+  await g.getByRole('tab', { name: 'Roles' }).click();
+  await g.locator('.se-item', { hasText: 'coder' }).getByRole('button', { name: 'EDIT' }).click();
+  const skillsBtn = g.locator('.se-form').getByRole('button', { name: 'Skills', exact: true });
+  await expect(skillsBtn).toHaveText('default'); // the role follows the squad's list
+  await skillsBtn.click();
+  const pop = g.locator('.se-pop');
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.se-pop-name')).toHaveText(['incident-timeline', 'releaseplug:changelog-notes', 'releaseplug:deploy-checklist', 'screenshot-review']); // ascending alphabetical, never catalog order, no house-keeping name
+  await expect(pop.locator('input').first()).toBeChecked(); // default: everything on offer is on
+  await page.mouse.move(1, 1);
+  await g.screenshot({ path: join(dir!, 'squad-role-skills-open.png') }).then(() => took.add('squad-role-skills-open'));
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await g.getByRole('button', { name: 'CANCEL' }).click(); // no checkbox was touched: no guard
+  await expect(g).not.toBeVisible();
+  writeFileSync(squadsFile, orig); // the plugin list was this scene's prop, the booted store is back
 });
 
 // squad-template-pop.png and squad-tools-tab.png: raw dialog states of the Logists template picker and the
@@ -251,13 +312,12 @@ test('squad-role-prompt.png: the role System prompt with real guidance and its c
   await expect(editDlg(page)).not.toBeVisible();
 });
 
-// squad-roles.png: the Roles tab of a squad that shows the whole register - the stock roles on the login and
-// a custom one on a gateway connection - with one role expanded: the Id/Label/Base grid, the
+// squad-roles.png: the Roles tab of a squad that shows the whole register - the stock roles and a custom
+// one, all on the built-in Anthropic login - with one role expanded: the Id/Label/Base grid, the
 // Connection/Model/Effort selects and the effort-map suffix line.
-test('squad-roles.png: the Roles tab, five roles, the custom one on the gateway expanded @docs', async ({ page }) => {
+test('squad-roles.png: the Roles tab, five roles, the custom one expanded @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
-  writeConnections([MIG_GW]); // the list shot's Migration crew, its gateway and its custom role
-  await makeSquad(page, MIGRATION);
+  await makeSquad(page, MIGRATION); // the list shot's Migration crew and its custom role
   await page.setViewportSize({ width: 1280, height: 1200 });
   await openSquadsUi(page);
   await rowOf(page, 'Migration crew').getByRole('button', { name: 'EDIT' }).click();
@@ -269,15 +329,15 @@ test('squad-roles.png: the Roles tab, five roles, the custom one on the gateway 
   await expect(rolesHead.getByRole('button', { name: 'ADD ROLE' })).toBeVisible();
   await expect(g.locator('.se-sum')).toHaveCount(5);
   await expect(g.locator('.se-sum', { hasText: 'searcher' })).toContainText('Anthropic login, haiku, effort low, base searcher');
-  await expect(g.locator('.se-sum', { hasText: 'migration-coder' })).toContainText('Team gateway, qwen2.5-72b'); // the custom role names its connection
+  await expect(g.locator('.se-sum', { hasText: 'migration-coder' })).toContainText('Anthropic login, opus, effort medium, base coder'); // the custom role reads like the login rows
   await g.locator('.se-item', { hasText: 'migration-coder' }).getByRole('button', { name: 'EDIT' }).click();
   await expect(g.getByLabel('Role id')).toHaveValue('migration-coder'); // the Id / Label / Base grid
   await expect(g.getByLabel('Label')).toHaveValue('Migration coder');
   await expect(g.getByLabel('Base')).toHaveValue('coder');
-  await expect(g.getByLabel('Connection')).toHaveValue('docs-gw'); // the Connection / Model / Effort row
-  await expect(g.getByLabel('Model')).toHaveValue('qwen2.5-72b');
-  await expect(g.locator('.se-effline')).toHaveText("medium sends 'high' to Team gateway"); // the effort-map suffix
-  await expect(g.getByLabel('Role description')).toHaveValue('Ports modules to the new API, on the team gateway.');
+  await expect(g.getByLabel('Connection')).toHaveValue(''); // the Connection select: the empty value is the Anthropic login
+  await expect(g.getByLabel('Model')).toHaveValue('opus');
+  await expect(g.locator('.se-effline')).toHaveText("medium sends 'medium' to Anthropic login"); // the effort-map suffix, pass-through under the login
+  await expect(g.getByLabel('Role description')).toHaveValue('Ports modules to the new API.');
   await page.mouse.move(1, 1);
   await g.screenshot({ path: join(dir!, 'squad-roles.png') }).then(() => took.add('squad-roles'));
   await g.getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
@@ -517,7 +577,7 @@ test('squad edit dialog at 900x700: the capped frame scrolls the panel', async (
 
 // The self-check: every state png exists and is non-trivially sized; the mapping lands in manifest-squads.json.
 const SHOTS = [
-  'squads-list', 'squad-edit', 'squad-logists',
+  'squads-list', 'squad-logists',
   'squads-effort-popover', 'squads-effort-popover-above', 'squads-save-error-line', 'squads-add-prefill',
   'squads-role-long-id', 'squads-catalog-long-args', 'squads-edit-900', 'squads-effective-efforts',
 ];

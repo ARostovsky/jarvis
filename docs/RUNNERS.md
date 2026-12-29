@@ -4,6 +4,29 @@ A runner source is a small program that reads the state of ONE long job (a CI ru
 
 This page is the contract (manifest schema 1). Field details are not repeated here: [`templates/runner-source/schema.json`](../templates/runner-source/schema.json) describes `manifest.json` (every property has a title, a description and the allowed values), and [`src/runners/runners-config.schema.json`](../src/runners/runners-config.schema.json) describes `runners.json`. Builder agents use [`templates/runner-source/SKILL.md`](../templates/runner-source/SKILL.md), a skeleton program and [examples](../templates/runner-source/examples/README.md). Jarvis is at `1`.
 
+Contents:
+
+- [Terms](#terms)
+- [How it works](#how-it-works)
+- [Modes](#modes)
+- [Batch mode](#batch-mode)
+- [Restart policy](#restart-policy)
+- [Queue](#queue)
+- [Daemon protocol](#daemon-protocol)
+- [Output](#output)
+- [Cancel (optional)](#cancel-optional)
+- [Screenshot](#screenshot)
+- [Run logs](#run-logs)
+- [The Jobs, Logs and Files tabs of the detail pane](#the-jobs-logs-and-files-tabs-of-the-detail-pane)
+- [The Runners dialog](#the-runners-dialog)
+- [Config file runners.json](#config-file-runnersjson)
+- [Where things live](#where-things-live)
+- [Approval](#approval)
+- [Location rules](#location-rules)
+- [Security](#security)
+- [Log lines](#log-lines)
+- [Testing](#testing)
+
 ## Terms
 
 - **Runner source**: an approved folder with `manifest.json` and a program. The manifest `name` equals the folder name and is also the key of the source's request queue.
@@ -27,7 +50,7 @@ This page is the contract (manifest schema 1). Field details are not repeated he
 6. Tradeoff: when the arbiter watches an id itself and a pipeline item later binds it, the arbiter hears nothing about that id while the item waits.
 7. A pipeline step of kind `watch` or a [check](PIPELINES.md#watch-steps-and-checks) can use a runner source. Nothing lets a pipeline approve one.
 
-![The Jobs panel a runner source feeds: the failed build with its error inline, two running, one waiting on a person, the header chips](screenshots/jobs-panel.png)
+![The Jobs panel a runner source feeds: the wide board with the run id first, the failed harness run red with its cause inline, five running with live times and spends, three done dim, the header chips 1 failed, 5 running, 3 done](screenshots/jobs-panel.png)
 
 ## Modes
 

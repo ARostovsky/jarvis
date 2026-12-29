@@ -7,24 +7,38 @@ import { test, expect, post, writeConnections, type Page } from '../../e2e/helpe
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:connections');
 
-// The seeded gateway: three models that show what a row carries (vision flag, context window, prices incl.
-// the cache read, reset percents, a display label on the first row), plus a non-default effortMap. One name
-// across every docs shot ('Team gateway', the squads shots name it too) and a squad that uses it, so the
-// row never says 'Not used by any squad'; every model carries its full pricing, so no 'optional' placeholder
-// peeks out of a price field.
-const GATEWAY = {
-  id: 'company-gw',
-  name: 'Team gateway',
-  baseUrl: 'https://llm.example.com',
-  apiKey: 'sk-shots-0123456789abcdef',
+// The seeded registry: a synthetic default desk, never a copy of anyone's live connections.json (the
+// file src/agents/connections-config.ts reads). One stored connection in the shape of a plain Anthropic
+// API login - a generic name, the two current Claude flagships with their plain labels and their real
+// 1000K default windows (the SDK shifts nothing), placeholder key so no secret reaches the png - plus a
+// local Ollama entry (localhost url, its 'ollama' key). No squad runs on either on this server, so every
+// row says so - the desk keeps to the plain login. The picked row is the Anthropic connection: its record
+// carries a window, reset percents, prices and a non-default effortMap, so the form shows what a row
+// carries.
+const ANTHROPIC = {
+  id: 'c-anthropic',
+  name: 'Anthropic API',
+  baseUrl: 'https://api.anthropic.com',
+  apiKey: 'sk-ant-shots-0123456789abcdef',
   harness: 'claude-code',
   models: [
-    { id: 'qwen3-max', label: 'Qwen3 Max', capabilities: { vision: true }, contextWindow: 200000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 0.6, outputUsdPerMtok: 2.2, cacheReadUsdPerMtok: 0.06 } },
-    { id: 'qwen-flash', capabilities: { vision: false }, contextWindow: 128000, reset: { softPercent: 30, hardPercent: 60 }, pricing: { inputUsdPerMtok: 0.15, outputUsdPerMtok: 0.8, cacheReadUsdPerMtok: 0.015 } },
-    { id: 'qwen2.5-72b', label: 'Qwen2.5 72B', capabilities: { vision: false }, contextWindow: 128000, pricing: { inputUsdPerMtok: 1, outputUsdPerMtok: 3, cacheReadUsdPerMtok: 0.1 } },
+    { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', capabilities: { vision: true, websearch: true }, contextWindow: 1000000, reset: { softPercent: 50, hardPercent: 75 }, pricing: { inputUsdPerMtok: 3, outputUsdPerMtok: 15, cacheReadUsdPerMtok: 0.3 } },
+    { id: 'claude-opus-5-6', label: 'Opus 5.6', capabilities: { vision: true, websearch: true }, contextWindow: 1000000, pricing: { inputUsdPerMtok: 5, outputUsdPerMtok: 25, cacheReadUsdPerMtok: 0.5 } },
   ],
   effortMap: { low: 'low', medium: 'high', high: 'max' },
 };
+const OLLAMA = {
+  id: 'c-ollama',
+  name: 'Ollama local',
+  baseUrl: 'http://localhost:11434',
+  apiKey: 'ollama',
+  harness: 'claude-code',
+  models: [
+    { id: 'gemma4:e4b-it-qat', label: 'Gemma 4 E4B', capabilities: { vision: true, websearch: false }, contextWindow: 128000, thinking: false, reset: { softPercent: 75, hardPercent: 90 } },
+  ],
+  effortMap: {},
+};
+const CONNECTIONS = [ANTHROPIC, OLLAMA];
 
 const dlg = (page: Page) => page.locator('#connections');
 // The dialog's 820 px height cap scrolls the form inside #connDetail and a taller viewport alone cannot lift
@@ -48,29 +62,28 @@ const fits = async (page: Page) => {
 const PROMPT = 'Prefer short answers. Name the file you touch.';
 test('connections dialog @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
-  writeConnections([GATEWAY]);
+  writeConnections(CONNECTIONS);
   // the seeded context prompt (the squads store): the section shows a real text and its live counter
-  expect((await post(page, '/api/connections/update', { ...GATEWAY, apiKey: '', contextPrompt: PROMPT })).ok()).toBe(true);
-  // the squad of the squads shots: the gateway is in use, its row says so
-  expect((await post(page, '/api/squads/create', { name: 'Migration crew', costCeilingUsd: 40, roles: [{ id: 'migration-coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen2.5-72b', connection: 'company-gw' }] })).ok()).toBe(true);
+  expect((await post(page, '/api/connections/update', { ...ANTHROPIC, apiKey: '', contextPrompt: PROMPT })).ok()).toBe(true);
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Connections…' }).click();
-  // the dialog opened with the built-in login row and the rich gateway row beside it
+  // the dialog opened with the built-in login row and the two seeded connections; the list reads
+  // alphabetically (the way the product sorts it), the registry keeps its own order
   await expect(dlg(page)).toBeVisible();
   await expect(dlg(page).locator('.cd-row.login .cd-name')).toHaveText('Anthropic login');
-  const row = dlg(page).locator('.cd-row', { hasText: 'Team gateway' });
-  await expect(row).toContainText('3 models, Claude Code');
-  await expect(row).toContainText('Used by Migration crew');
+  await expect(dlg(page).locator('.cd-row:not(.login) .cd-name')).toHaveText(['Anthropic API', 'Ollama local']);
+  const row = dlg(page).locator('.cd-row:has(.cd-name:text-is("Anthropic API"))');
+  await expect(row).toContainText('2 models, Claude Code');
+  await expect(row).toContainText('Not used by any squad'); // no squad runs on the Anthropic connection on this server: the desk keeps to the plain login
   await row.click();
   // the form of the picked connection: the four sections, the read-only harness, the one TEST CONNECTION button
-  await expect(dlg(page).getByLabel('Name')).toHaveValue('Team gateway');
-  await expect(dlg(page).locator('.cf-model')).toHaveCount(3);
-  // the Label column: the first row's display label is set, the others fall back to their ids
-  await expect(dlg(page).locator('.cf-model').first().getByLabel('Display label')).toHaveValue('Qwen3 Max');
-  await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveValue('');
-  await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveAttribute('placeholder', 'qwen-flash');
+  await expect(dlg(page).getByLabel('Name')).toHaveValue('Anthropic API');
+  await expect(dlg(page).locator('.cf-model')).toHaveCount(2);
+  // the Label column: every row carries its display label, the way a kept record reads
+  await expect(dlg(page).locator('.cf-model').first().getByLabel('Display label')).toHaveValue('Sonnet 5.6');
+  await expect(dlg(page).locator('.cf-model').nth(1).getByLabel('Display label')).toHaveValue('Opus 5.6');
   for (const t of ['Identity', 'Endpoint', 'Models', 'Effort map', 'Context prompt']) await expect(dlg(page).locator('.se-sec-t', { hasText: t })).toBeVisible();
   // the Context prompt section: the Squads System-prompt block, prefilled from the store with its counter
   await expect(dlg(page).locator('.se-phead .se-lm')).toHaveText('System prompt');
@@ -82,13 +95,19 @@ test('connections dialog @docs', async ({ page }) => {
   await expect(dlg(page).locator('.cd-add')).toBeEnabled();
   await expect(dlg(page).locator('.dlg-foot')).toContainText('DELETE CONNECTION');
   await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
-  // the opened Context limits expander of the first model: percent inputs with the live token count
+  // the opened Context limits expander of the first model: the record sets a window and percents, so the
+  // inputs carry them and the live line recounts the soft share in tokens
   const model = dlg(page).locator('.cf-model').first();
   await model.getByRole('button', { name: 'Context limits' }).click();
   await expect(model.locator('.cf-rx')).toBeVisible();
+  await expect(model.getByLabel('Context window, tokens')).toHaveValue('1000000'); // the real 1000K default window
   await expect(model.getByLabel('Soft limit')).toHaveValue('50');
   await expect(model.getByLabel('Hard limit')).toHaveValue('75');
-  await expect(model.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 100000 tokens of 200000');
+  await expect(model.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 500000 tokens of 1000000');
+  await expect(model.locator('.cf-pct').nth(1).locator('.cf-live')).toHaveText('= 750000 tokens of 1000000');
+  // the explicit percents read selected: their own chips stay lit next to the numbers
+  await expect(model.locator('.cf-pct').first().getByRole('button', { name: '50%', exact: true })).toHaveClass(/on/);
+  await expect(model.locator('.cf-pct').nth(1).getByRole('button', { name: '75%', exact: true })).toHaveClass(/on/);
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('high');
   await fits(page);
   await stretch(page);
@@ -114,14 +133,15 @@ test('connections dialog @docs', async ({ page }) => {
 // The docs image of the built-in login pane (Q2 C): read-only Identity rows without the Models row, the
 // read-only endpoint block with its disabled TEST CONNECTION and hint, the shared models table with the
 // capability chips, Settings with the effort map, and the Context prompt section of the reserved @login
-// key. The record carries the seeded triple with every capability on; sonnet sits in the one-changed
-// state of the mockup (window 200000 entered, the expander open, the 40% soft chip lit, the live line
-// recounting in tokens).
+// key. The record carries the seeded triple with every capability on and the real 1000K default
+// windows; sonnet sits in the one-changed state of the mockup (the expander open, the 40% soft chip
+// lit, the hard limit at its inherited default with the ghost 75 and its lit chip naming the
+// effective percent, the live line recounting in tokens).
 test('connections login pane @docs', async ({ page }) => {
-  writeConnections([GATEWAY], { login: { models: [
-    { id: 'haiku', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
-    { id: 'sonnet', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
-    { id: 'opus', contextWindow: 180000, capabilities: { vision: true, websearch: true } },
+  writeConnections(CONNECTIONS, { login: { models: [
+    { id: 'haiku', contextWindow: 1000000, capabilities: { vision: true, websearch: true } },
+    { id: 'sonnet', contextWindow: 1000000, capabilities: { vision: true, websearch: true } },
+    { id: 'opus', contextWindow: 1000000, capabilities: { vision: true, websearch: true } },
   ] } });
   await page.setViewportSize({ width: 1400, height: 1300 });
   await page.goto('/');
@@ -148,14 +168,19 @@ test('connections login pane @docs', async ({ page }) => {
   await expect(sonnet.locator('.cf-caps .cf-chip').first()).toHaveClass(/on/); // lit = on
   // Settings: the effort inputs at the pass-through default
   await expect(dlg(page).getByLabel('medium sends')).toHaveValue('');
-  // the one-changed state: sonnet gets its window, the expander opens, the 40% soft chip lights
-  await sonnet.getByLabel('Context window, tokens').fill('200000');
+  // the one-changed state: sonnet's expander opens on the record's 1000K default window, the 40% soft
+  // chip lights, and the hard limit stays at its inherited default: the empty field ghosts the 75 and
+  // its chip stays lit, so the row reads the effective percent that the live line counts at
   await sonnet.getByRole('button', { name: 'Context limits' }).click();
   await expect(sonnet.locator('.cf-rx')).toBeVisible();
+  await expect(sonnet.getByLabel('Context window, tokens')).toHaveValue('1000000'); // the record's 1000K default window
   await sonnet.getByRole('button', { name: '40%', exact: true }).click();
-  await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 80000 tokens of 200000');
+  await expect(sonnet.locator('.cf-pct').first().locator('.cf-live')).toHaveText('= 400000 tokens of 1000000');
   await expect(sonnet.getByLabel('Soft limit', { exact: true })).toHaveValue('40');
   await expect(sonnet.getByLabel('Hard limit', { exact: true })).toHaveValue(''); // hard stays at the inherited default
+  await expect(sonnet.getByLabel('Hard limit', { exact: true })).toHaveAttribute('placeholder', '75'); // the ghost names it
+  await expect(sonnet.locator('.cf-pct').nth(1).getByRole('button', { name: '75%', exact: true })).toHaveClass(/on/); // and its chip reads selected
+  await expect(sonnet.locator('.cf-pct').nth(1).locator('.cf-live')).toHaveText('= 750000 tokens of 1000000'); // the 75 percent cut the tokens count at
   // the footer of the pane: CANCEL and SAVE, no DELETE CONNECTION (nothing is stored to delete)
   await expect(dlg(page).locator('.dlg-foot')).toContainText('CANCEL');
   await expect(dlg(page).locator('.dlg-foot')).toContainText('SAVE');
