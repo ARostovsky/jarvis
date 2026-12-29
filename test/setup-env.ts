@@ -4,16 +4,15 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testCollectorConfig, testPipelinesConfig, testRunnersConfig } from '../e2e/runners-config-file.ts';
+import { testCollectorConfig, testPipelinesConfig, testRunnersConfig, testVoiceConfig } from '../e2e/runners-config-file.ts';
 import { resolveRunnersConfig, setRunnersConfig } from '../src/runners/runners-config.ts';
 import { resolveCollectorConfig, setCollectorConfig } from '../src/metric-collectors/metric-collectors-config.ts';
 import { resolvePipelinesConfig, setPipelinesConfig } from '../src/pipeline/pipelines-config.ts';
+import { resolveVoiceConfig, setVoiceConfig } from '../src/voice/voice-config.ts';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('JARVIS_') && k !== 'JARVIS_TEST_LANE') delete process.env[k];
 Object.assign(process.env, {
   JARVIS_TEST_LANE: process.env.JARVIS_TEST_LANE ?? 'full', // fast skips the ten slow-lane tests, slow runs only them
-  JARVIS_VOICE: '0', // voice stays off unless a test turns it on
-  JARVIS_VOICE_MUTE_OUTPUT: '0',
   JARVIS_TMPGUARD: '0', // test servers never sweep the real /tmp
   JARVIS_ENV_FILE: '/dev/null', // never read the real local env file
   JARVIS_STATUS_URL: 'http://127.0.0.1:1/', // nothing listens on port 1: the status poll fails fast
@@ -31,3 +30,5 @@ const collectorDir = process.env.TMPDIR ? join(process.env.TMPDIR, 'collector-so
 setCollectorConfig(resolveCollectorConfig(testCollectorConfig(collectorDir), []));
 // The pipelines config of this process: on, the default limits (a test sets its own with setPipelinesConfig).
 setPipelinesConfig(resolvePipelinesConfig(testPipelinesConfig(), []));
+// The voice config of this process: the defaults (a test overrides single settings with setVoiceConfig).
+setVoiceConfig(resolveVoiceConfig(testVoiceConfig(), []));

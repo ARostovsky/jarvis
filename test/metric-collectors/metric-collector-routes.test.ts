@@ -20,7 +20,6 @@ Object.assign(process.env, {
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'runner-sources'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'config', 'jarvis', 'metric-collectors'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
-delete process.env.JARVIS_VOICE;
 const { addWorkspace } = await import('../../src/agents/agents.ts');
 const { activeIn } = await import('../../src/metric-collectors/metric-collectors.ts');
 await import('../../src/server/server.ts'); // listens on PORT at import

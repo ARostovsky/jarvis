@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, uniq, tmp, tab, type Page } from '../helpers.ts';
-import { writeServerConfigs } from '../runners-config-file.ts';
+import { writeServerConfigs, writeVoiceConfig } from '../runners-config-file.ts';
 
 // Voice is off on the shared server (the default), so the "on" cases run against servers of their own with the stub sidecar and the stub capture command (no PipeWire, no browser microphone).
 const PORT = MAIN_PORT + 1000;
@@ -16,18 +16,25 @@ const rpc = (base: string, path: string, body: object = {}, origin = base, type 
   fetch(`${base}${path}`, { method: 'POST', headers: { ...(origin ? { origin } : {}), 'content-type': type }, body: JSON.stringify(body) });
 const startId = async (base: string) => { const r = await rpc(base, '/api/voice/start'); expect(r.status).toBe(200); return (await r.json()).id as string; };
 const levelOf = async (base: string, id: string) => (await (await rpc(base, '/api/voice/level', { id })).json()) as { recording: boolean; level: number };
-const start = (port: number, extra: object) => {
-  const data = tmp('voice');
-  writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
+const start = (port: number, over: Record<string, unknown> = {}, env: Record<string, string> = {}) => {
+  const data = env.XDG_DATA_HOME ?? tmp('voice');
+  if (!env.XDG_DATA_HOME) writeServerConfigs(data); // a data dir of our own; a caller that passes XDG_DATA_HOME has written the configs into it already
+  writeVoiceConfig(data, {
+    command: [process.execPath, join(import.meta.dirname, '..', 'fake-voice.ts')],
+    muteCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-mute.ts'), join(tmp('voicesink'), 'sink')],
+    muteOutput: false, // the stub mute never runs unless a case turns it on
+    captureCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-capture.ts')],
+    ...over,
+  });
   return spawn(process.execPath, ['src/server/server.ts'], {
-  env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')}`, ...extra },
+  env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_VOICE: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', ...env },
   stdio: 'ignore',
 });
 };
 
 test.describe('voice on (autosend off)', () => {
   test.beforeAll(async () => {
-    server = start(PORT, { JARVIS_VOICE_AUTOSEND: '0' }); // these cases are about recording; the transcript lands in the input box
+    server = start(PORT, { autosend: false }); // these cases are about recording; the transcript lands in the input box
     await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true); // voice comes up just after listen
   });
   test.afterAll(async () => {
@@ -346,7 +353,7 @@ test.describe('voice server limits', () => {
   const pidfile = join(tmp('voicecap'), 'pid');
   let srv: ChildProcess;
   test.beforeAll(async () => {
-    srv = start(P, { JARVIS_VOICE_MAX_S: '1', JARVIS_VOICE_LEASE_S: '1', JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')} tone ${pidfile}` });
+    srv = start(P, { maxS: 1, leaseS: 1, captureCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-capture.ts'), 'tone', pidfile] });
     await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { if (srv.exitCode !== null || srv.signalCode) return; const exit = once(srv, 'exit'); srv.kill(); await exit; }); // the last case already killed it
@@ -382,7 +389,7 @@ test.describe('voice whose capture command fails', () => {
   const P = MAIN_PORT + 1004, U = `http://127.0.0.1:${P}`;
   let srv: ChildProcess;
   test.beforeAll(async () => {
-    srv = start(P, { JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-capture.ts')} exit` });
+    srv = start(P, { captureCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-capture.ts'), 'exit'] });
     await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
@@ -411,7 +418,8 @@ test.describe('voice without pw-record', () => {
   test('voice stays off and the log has one clear line', async () => {
     const P = MAIN_PORT + 1003, nopw = tmp('nopw');
     writeServerConfigs(nopw); // no config-created lines: the test asserts on the whole log
-    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: nopw, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-voice.ts')}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_CAPTURE_CMD: '/nonexistent/pw-record', JARVIS_SEED_COLLECTORS: '0' /* no seeded collector line: the test asserts on the whole log */ }, stdio: ['ignore', 'ignore', 'pipe'] });
+    writeVoiceConfig(nopw, { command: [process.execPath, join(import.meta.dirname, '..', 'fake-voice.ts')], muteCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-mute.ts'), join(tmp('voicesink'), 'sink')], muteOutput: false, captureCommand: ['/nonexistent/pw-record'] });
+    const srv = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(P), XDG_DATA_HOME: nopw, JARVIS_VOICE: '1', JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_SEED_COLLECTORS: '0' /* no seeded collector line: the test asserts on the whole log */ }, stdio: ['ignore', 'ignore', 'pipe'] });
     let log = '';
     srv.stderr!.on('data', (d) => { log += d; });
     try {
@@ -432,7 +440,7 @@ test.describe('voice autosend', () => {
   let srv: ChildProcess;
   test.beforeAll(async () => {
     writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
-    srv = start(P, { XDG_DATA_HOME: dir });
+    srv = start(P, {}, { XDG_DATA_HOME: dir });
     await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
@@ -616,7 +624,7 @@ test.describe('voice autosend guard', () => {
   let srv: ChildProcess;
   test.beforeAll(async () => {
     writeServerConfigs(dir); // this call overrides the data dir, so it needs the configs too
-    srv = start(P, { XDG_DATA_HOME: dir });
+    srv = start(P, {}, { XDG_DATA_HOME: dir });
     await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });
@@ -676,7 +684,7 @@ test.describe('voice mutes the output while recording', () => {
   const muted = () => existsSync(sink) && readFileSync(sink, 'utf8') === '1';
   let srv: ChildProcess;
   test.beforeAll(async () => {
-    srv = start(P, { JARVIS_VOICE_MUTE_OUTPUT: '1', JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', 'fake-mute.ts')} ${sink}` });
+    srv = start(P, { muteOutput: true, muteCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-mute.ts'), sink] });
     await expect.poll(() => fetch(`${U}/api/workspaces`).then((r) => r.json()).then((b) => b.voice, () => false), { timeout: 15_000 }).toBe(true);
   });
   test.afterAll(async () => { const exit = once(srv, 'exit'); srv.kill(); await exit; });

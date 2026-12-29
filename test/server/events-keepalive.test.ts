@@ -15,7 +15,6 @@ Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'providers'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'collector-sources'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
-delete process.env.JARVIS_VOICE;
 const { addWorkspace } = await import('../../src/agents/agents.ts');
 await import('../../src/server/server.ts'); // listens on PORT at import
 // server.ts listens at import and exports no handle to close, so the test file ends its own process.

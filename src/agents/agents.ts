@@ -2234,7 +2234,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
           const next = createWorkspaceFor(name, task, project);
           return ok(`created workspace ${next.name} (${next.id}) and sent it the task`);
         }),
-      ] : []), ...(owner === ARBITER && resolveFlag('JARVIS_VOICE', 'cpu').enabled ? [
+      ] : []), ...(owner === ARBITER && resolveFlag('JARVIS_VOICE').enabled ? [
         tool('voice_vocab', 'Edit the voice dictionary (words added to the speech recognizer prompt). Use it when the user asks to add or remove a word that voice input gets wrong. Write each word exactly as the user spelled it. Applies from the next recording.', {
           action: z.enum(['add', 'remove', 'list']),
           words: z.array(z.string()).optional().describe('words or short phrases, for add and remove'),

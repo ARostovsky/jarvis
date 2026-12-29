@@ -319,7 +319,7 @@ Jarvis, the coordinator of a workspace, is the only one that reads the global ru
 
 ## Settings
 
-`jarvis start` and `jarvis restart` print whether voice input and the Telegram bridge are on and where each setting came from. Details: [VOICE.md](VOICE.md#configuration), [TELEGRAM.md](TELEGRAM.md#start-with-jarvis). `jarvis restart` also waits for the restart to finish and prints the outcome: the new pid, or that the restart was aborted (the new server did not come up; the reason is in `server.log` in the data folder). A Ctrl-C during the wait leaves the outcome unknown.
+`jarvis start` and `jarvis restart` print whether voice input and the Telegram bridge are on (both env switches: `JARVIS_VOICE`, `JARVIS_TELEGRAM`). Details: [VOICE.md](VOICE.md#configuration), [TELEGRAM.md](TELEGRAM.md#start-with-jarvis). `jarvis restart` also waits for the restart to finish and prints the outcome: the new pid, or that the restart was aborted (the new server did not come up; the reason is in `server.log` in the data folder). A Ctrl-C during the wait leaves the outcome unknown.
 
 All optional. Set as environment variables before `jarvis` or `npm start`:
 
@@ -327,7 +327,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 |----------|---------|--------------|
 | `PORT` | `7777` | Web UI port |
 | `JARVIS_PERMISSION_MODE` | `auto` | `auto`, `acceptEdits`, `default`, ... |
-| `XDG_DATA_HOME` | `~/.local/share` | Data folder. `jarvis/squads.json` in it is the squads store (roles, logists, ceilings, plugins, the MCP catalog), created from the example on first start; `jarvis/runners.json`, `jarvis/metric-collectors.json` and `jarvis/pipelines.json` are the feature configs, created with defaults on first start ([CONNECTIONS.md](CONNECTIONS.md), [PIPELINES.md](PIPELINES.md#settings)). Restart Jarvis after editing any of these files; a must-have setting that is missing or invalid stops the server with a message |
+| `XDG_DATA_HOME` | `~/.local/share` | Data folder. `jarvis/squads.json` in it is the squads store (roles, logists, ceilings, plugins, the MCP catalog), created from the example on first start; `jarvis/runners.json`, `jarvis/metric-collectors.json`, `jarvis/pipelines.json` and `jarvis/voice.json` (voice input, [VOICE.md](VOICE.md#configuration)) are the feature configs, created with defaults on first start ([CONNECTIONS.md](CONNECTIONS.md), [PIPELINES.md](PIPELINES.md#settings)). Restart Jarvis after editing any of these files; a must-have setting that is missing or invalid stops the server with a message |
 | `XDG_CONFIG_HOME` | `~/.config` | Config folder: `jarvis/connections.json` (the gateways and their keys, readable only by you), `jarvis/telegram.json` (the Telegram bridge settings, created with defaults on first start, [TELEGRAM.md](TELEGRAM.md#configuration)), `jarvis/pins.json` and the env file below |
 | `JARVIS_OPEN_CMD` | `xdg-open` (`open` on macOS) | Program that opens a clicked file; it gets the real path as its only argument (tests use a stub) |
 | `JARVIS_FILE_ROOTS` | `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`), `~/IdeaProjects` | Colon-separated folders whose files chat links may open (see Clickable files) |
@@ -341,7 +341,6 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `JARVIS_DEBUG_LOGS` | unset (off) | `1` logs the HTTP requests Jarvis itself sends (method, URL, status, bodies) to `server.log`; off by default, no line and no other change. API keys never appear in it |
 | `JARVIS_LIMIT_CPU`, `JARVIS_LIMIT_MEMORY`, `JARVIS_LIMIT_MEMORY_MAX`, `JARVIS_LIMIT_SWAP_MAX`, `JARVIS_LIMIT_TASKS` | unset (off) | Resource limits for the whole daemon and its agents, see [Resource limits](#resource-limits) |
 | `JARVIS_TELEGRAM` | unset (off) | `1` starts the Telegram bridge with Jarvis; off by default. Other values and the env file: [TELEGRAM.md](TELEGRAM.md#start-with-jarvis) |
-| `JARVIS_VOICE`, `JARVIS_VOICE_*` | unset (off) | Voice input (`1`, or `cpu` for CPU mode; off by default) and its tuning. All variables are in [VOICE.md](VOICE.md#configuration) |
 
 Models, efforts, squads, session limits, the cost ceiling, agent plugins, the browser tool and the Claude binary live in the two config files, not in env flags. The full developer table of every setting: [ARCHITECTURE.md](ARCHITECTURE.md#configuration).
 

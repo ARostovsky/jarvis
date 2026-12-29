@@ -8,7 +8,8 @@ Bad frame (odd or zero length, > MAX_BYTES): odd/zero gives {"error"} and the lo
 The model loads on the first frame, from the local cache only. A missing model gives
 {"error":"model not found, run voice/setup.sh"}. Logs go to stderr and never hold transcript text or audio.
 
-Usage: python server.py [--cpu] [--model large-v3] [--langs en,ru] [--stub-text TEXT (tests)]
+Usage: python server.py [--cpu] [--model large-v3] [--langs en,ru] [--vocab FILE] [--prompt TERMS]
+                        [--no-prompt-default] [--stub-text TEXT (tests)]
 """
 
 import argparse
@@ -62,14 +63,17 @@ def main():
     sys.stdout = sys.stderr
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cpu", action="store_true")
-    ap.add_argument("--model", default=os.environ.get("JARVIS_VOICE_MODEL") or None, help="default large-v3 (CUDA float16); with --cpu large-v3-turbo int8")
-    ap.add_argument("--langs", default=os.environ.get("JARVIS_VOICE_LANGS", "en,ru"))
+    ap.add_argument("--model", default=None, help="default large-v3 (CUDA float16); with --cpu large-v3-turbo int8")
+    ap.add_argument("--langs", default="en,ru")
+    ap.add_argument("--vocab", type=Path, default=None, help="vocabulary file; default $XDG_CONFIG_HOME/jarvis/voice-vocab.txt")
+    ap.add_argument("--prompt", default="", help="extra terms appended to the Whisper prompt")
+    ap.add_argument("--no-prompt-default", action="store_true", help="leave the built-in term list out of the prompt")
     ap.add_argument("--stub-text", help="tests: skip the model and answer with this text for clips with speech")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="voice %(levelname)s %(message)s")
     if importlib.util.find_spec("faster_whisper") is None:
         sys.exit("voice sidecar: faster_whisper is not installed for this python; run voice/setup.sh "
-                 "and set JARVIS_VOICE_PYTHON=voice/.venv/bin/python")
+                 "and set python in voice.json to its interpreter")
     import stt
     try:
         from faster_whisper.tokenizer import _LANGUAGE_CODES  # private: skip the check if a release moves it
@@ -97,7 +101,9 @@ def main():
         try:
             if tr is None and n and not n % 2:
                 tr = stt.Transcriber(args.model or (stt.CPU_FALLBACK if args.cpu else stt.MODEL),
-                                     "cpu" if args.cpu else "cuda", languages=langs)
+                                     "cpu" if args.cpu else "cuda", languages=langs,
+                                     extra=args.prompt, use_default=not args.no_prompt_default,
+                                     vocab_file=args.vocab)
             reply(handle(pcm, tr, stt.trim_speech))
         except stt.ModelNotFound:
             reply({"error": "model not found, run voice/setup.sh"})

@@ -1,11 +1,11 @@
 // Optional voice input: server-side capture (pw-record) -> Python sidecar (voice/server.py, faster-whisper) -> text.
-// Loaded by server.ts only when JARVIS_VOICE is set, so a broken file here cannot break a plain start.
+// Loaded by server.ts only when voice.json enables voice, so a broken file here cannot break a plain start.
 // Sidecar protocol: stdin = frames of 4-byte big-endian length N + N bytes PCM s16le 16 kHz mono; stdout = one JSON line per frame, {"text"} or {"error"}; stderr = logs; EOF on stdin = exit.
 import { spawn, execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { resolve, delimiter, join } from 'node:path';
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolveFlag } from '../server/env-flag.ts';
+import { getVoiceConfig, type VoiceConfig } from './voice-config.ts';
 import { randomUUID } from 'node:crypto';
 
 type Job = { pcm: Buffer; ok: (text: string) => void; fail: (e: Error) => void };
@@ -73,7 +73,7 @@ export function createSidecar(cmd: string, args: string[], idleMs: number, timeo
   };
 }
 
-// JARVIS_VOICE_DEBUG_WAV=<dir>: deliberately writes the last clip (last.wav, 16 kHz mono s16) and its text (last.txt) to disk, overwriting. Off by default. A write failure never fails the transcription.
+// debugWavDir (voice.json): deliberately writes the last clip (last.wav, 16 kHz mono s16) and its text (last.txt) to disk, overwriting. Off by default. A write failure never fails the transcription.
 export function withDebugDump(transcribe: (pcm: Buffer) => Promise<string>, dir: string) {
   return async (pcm: Buffer) => {
     const text = await transcribe(pcm);
@@ -92,9 +92,8 @@ export function withDebugDump(transcribe: (pcm: Buffer) => Promise<string>, dir:
   };
 }
 
-// One recording at a time, captured by a child that writes raw 16 kHz mono s16le to stdout (pw-record from PipeWire; JARVIS_VOICE_CAPTURE_CMD replaces it in tests). Audio stays in memory.
+// One recording at a time, captured by a child that writes raw 16 kHz mono s16le to stdout (pw-record from PipeWire; the captureCommand setting replaces it in tests). Audio stays in memory.
 // The child dies on stop/cancel, at the maxMs cap (the samples stay for stop), when level() has not renewed the lease for leaseMs (a vanished client must not leave the microphone open), and when Jarvis exits (exit hook; setpriv --pdeathsig covers SIGKILL and SIGTERM).
-export const CAPTURE = ['pw-record', '--raw', '--rate', '16000', '--channels', '1', '--format', 's16', '-']; // no --target: PipeWire links the default source
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const SETPRIV = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ? ['/usr/bin/setpriv', '--pdeathsig', 'TERM'] : [];
 
@@ -102,12 +101,11 @@ const SETPRIV = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ?
 const live = new Set<ChildProcess>();
 process.on('exit', () => live.forEach((c) => c.kill('SIGKILL')));
 
-// Mutes the default output (sink) while a recording runs, so speakers do not bleed into the microphone. cmd is `wpctl` (JARVIS_VOICE_MUTE_CMD replaces it in tests).
+// Mutes the default output (sink) while a recording runs, so speakers do not bleed into the microphone. cmd is `wpctl` (the muteCommand setting replaces it in tests).
 // The sink is resolved to its numeric id and node.name once, at the first mute (`wpctl inspect @DEFAULT_AUDIO_SINK@`), and every later call targets that id: a default sink that changes mid-recording (headset reconnect) must not make the unmute hit another sink. If inspect fails, nothing is muted (one log line): muting the symbolic default could not be undone reliably.
 // Ownership lives in `marker` (a JSON file `{sink, name, holders: [{id, pid, start}]}`), shared by every Jarvis process and updated under a lock directory with write-temp + rename. Each muter is one holder, from its first engage() to its last restore() (engage/restore are counted inside a muter). The first holder mutes, the last one unmutes the sink the marker names. A holder whose pid is dead, whose process start time differs (recycled pid) or that has no start time (the old pid-only marker) is dropped.
 // A sink that was already muted when no holder existed is the user's: nothing is written and it is never unmuted. A marker without live holders is a mute Jarvis left behind: engage() and recover() (startup) undo it. If its id is gone or belongs to another node, the sink with the same node.name (a headset that came back with a new id) is unmuted instead; a node that is really gone is dropped with a log line. A failed unmute (wpctl error, timeout, or an inspect that cannot say) keeps the marker and is retried every 2 s up to 5 times, by the next engage/recover and by the exit and signal hooks; the last failure logs `voice: cannot unmute sink <id>`.
 // Blocking: wpctl runs through execFileSync (CALL_MS each, normally ~20 ms), at most six calls inside the lock, so a hanging wpctl can stall the server loop for seconds. The lock itself is waited for without blocking (a timer, 25 ms steps, LOCK_WAIT_MS) except in recover() and the exit hooks, which block for it. Known by design: a mute the user sets during a recording is undone at its end; if the marker file is deleted while two Jarvis record, the first to finish unmutes.
-export const MUTE = ['wpctl'];
 const SINK = '@DEFAULT_AUDIO_SINK@';
 const CALL_MS = 1_500, LOCK_WAIT_MS = 15_000, LOCK_STALE_MS = 30_000; // the wait exceeds six calls in a row (9 s); a lock older than LOCK_STALE_MS is broken
 type Holder = { id: string; pid: number; start?: string };
@@ -151,7 +149,7 @@ const withLock = <T>(file: string, f: () => T, waitMs = LOCK_WAIT_MS): T => {
   try { return f(); } finally { unlock(l); }
 };
 
-export function createMuter(cmd: string[] = MUTE, marker?: string, lockWaitMs = LOCK_WAIT_MS) { // lockWaitMs: tests only
+export function createMuter(cmd: string[], marker?: string, lockWaitMs = LOCK_WAIT_MS) { // lockWaitMs: tests only
   const me: Holder = { id: randomUUID(), pid: process.pid, start: startOf(process.pid) };
   // n: active recordings; phase: whether the current engage has been carried out; mine/mineName: the sink this muter must still unmute
   let n = 0, phase: 'idle' | 'on' = 'idle', mine: string | undefined, mineName: string | undefined, warned = false, noSink = false, retry: NodeJS.Timeout | undefined, tries = 0, waiting: NodeJS.Timeout | undefined, since = 0, mem: MuteState | undefined, unmuted = false;
@@ -350,9 +348,9 @@ const probe = (python: string) => new Promise<string | undefined>((ok) =>
   execFile(python, ['-I', '-c', 'import faster_whisper'], { timeout: 30_000 }, (err, _o, stderr) =>
     ok(err ? ((err as any).code === 'ENOENT' ? `${python} not found` : (stderr.trim().split('\n').pop() || err.message.trim().split('\n')[0])) : undefined)));
 
-// Python for the sidecar: JARVIS_VOICE_PYTHON, else the checkout venv <app>/voice/.venv, else the shared venv <prefix>/voice-venv of an installed copy (<app> = <prefix>/<version>, marked by .installed; outside the version dir, so an upgrade keeps it), else python3. Keep in step with voice/setup.sh.
-export function voicePython(app: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.JARVIS_VOICE_PYTHON) return env.JARVIS_VOICE_PYTHON;
+// Python for the sidecar: the python setting of voice.json, else the checkout venv <app>/voice/.venv, else the shared venv <prefix>/voice-venv of an installed copy (<app> = <prefix>/<version>, marked by .installed; outside the version dir, so an upgrade keeps it), else python3. Keep in step with voice/setup.sh.
+export function voicePython(app: string, python = ''): string {
+  if (python) return python;
   const own = resolve(app, 'voice', '.venv', 'bin', 'python');
   if (existsSync(own)) return own;
   const shared = resolve(app, '..', 'voice-venv', 'bin', 'python');
@@ -363,33 +361,33 @@ export type Voice = { maxS: number; start: () => Promise<string>; stop: (id: unk
 
 // Returns the voice backend, or undefined (after one log line) when voice cannot work. Never throws.
 export async function initVoice(): Promise<Voice | undefined> {
-  const mode = resolveFlag('JARVIS_VOICE', 'cpu').mode;
-  const secs = (name: string, dflt: number) => { const n = Number(process.env[name] ?? dflt); return (Number.isFinite(n) && n > 0 ? n : dflt) * 1000; }; // invalid values fall back
-  const idleMs = secs('JARVIS_VOICE_IDLE_S', 600), timeoutMs = secs('JARVIS_VOICE_TIMEOUT_S', 120);
-  const capture = process.env.JARVIS_VOICE_CAPTURE_CMD?.trim().split(/\s+/).filter(Boolean) ?? CAPTURE;
+  const cfg: VoiceConfig = getVoiceConfig();
+  const ms = (s: number) => s * 1000;
+  const idleMs = ms(cfg.idleS), timeoutMs = ms(cfg.timeoutS);
+  const capture = cfg.captureCommand;
   if (!found(capture[0])) { console.error(`voice disabled: ${capture[0]} not found (install pipewire: PipeWire's pw-record captures the microphone)`); return undefined; }
-  const stub = process.env.JARVIS_VOICE_CMD?.trim().split(/\s+/);
-  const dump = process.env.JARVIS_VOICE_DEBUG_WAV?.trim();
+  const stub = cfg.command;
+  const dump = cfg.debugWavDir || undefined;
   const wrap = (t: (pcm: Buffer) => Promise<string>) => dump ? withDebugDump(t, dump) : t;
   let transcribe: (pcm: Buffer) => Promise<string>;
-  if (stub?.[0]) transcribe = wrap(createSidecar(stub[0], stub.slice(1), idleMs, timeoutMs).transcribe);
+  if (stub.length) transcribe = wrap(createSidecar(stub[0], stub.slice(1), idleMs, timeoutMs).transcribe);
   else {
     const root = resolve(import.meta.dirname, '..', '..', 'voice');
-    const python = voicePython(resolve(root, '..'));
+    const python = voicePython(resolve(root, '..'), cfg.python);
     const why = await probe(python);
     if (why) {
-      console.error(`voice disabled: ${why} (run voice/setup.sh, or point JARVIS_VOICE_PYTHON at a Python with faster-whisper)`);
+      console.error(`voice disabled: ${why} (run voice/setup.sh, or set python in voice.json to a Python with faster-whisper)`);
       return undefined;
     }
-    transcribe = wrap(createSidecar(python, ['-I', resolve(root, 'server.py'), ...(mode === 'cpu' ? ['--cpu'] : [])], idleMs, timeoutMs).transcribe);
+    transcribe = wrap(createSidecar(python, ['-I', resolve(root, 'server.py'), ...(cfg.mode === 'cpu' ? ['--cpu'] : []), ...(cfg.model ? ['--model', cfg.model] : []), '--langs', cfg.langs, ...(cfg.prompt ? ['--prompt', cfg.prompt] : []), ...(!cfg.promptDefault ? ['--no-prompt-default'] : []), ...(cfg.vocabFile ? ['--vocab', cfg.vocabFile] : [])], idleMs, timeoutMs).transcribe);
   }
-  const maxMs = secs('JARVIS_VOICE_MAX_S', 60);
+  const maxMs = ms(cfg.maxS);
   let muter: ReturnType<typeof createMuter> | undefined;
-  const mc = process.env.JARVIS_VOICE_MUTE_CMD?.trim().split(/\s+/).filter(Boolean) ?? MUTE;
-  const muteOff = process.env.JARVIS_VOICE_MUTE_OUTPUT === '0'; // never mutes, but still undoes a mute an earlier run (with the mute on) left behind
+  const mc = cfg.muteCommand;
+  const muteOff = !cfg.muteOutput; // never mutes, but still undoes a mute an earlier run (with the mute on) left behind
   if (found(mc[0])) { const mm = createMuter(mc, join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'jarvis', 'voice-muted')); mm.recover(); if (!muteOff) muter = mm; }
   else if (!muteOff) console.error(`voice: ${mc[0]} not found, the output is not muted while recording`);
-  const rec = createRecorder(capture, { maxMs, leaseMs: secs('JARVIS_VOICE_LEASE_S', 4), muter });
+  const rec = createRecorder(capture, { maxMs, leaseMs: ms(cfg.leaseS), muter });
   // an empty clip (nothing captured) is no speech, not an error
   return { maxS: maxMs / 1000, start: rec.start, cancel: rec.cancel, level: rec.level, stop: async (id) => { const pcm = await rec.stop(id); return pcm.length ? transcribe(pcm) : ''; } };
 }

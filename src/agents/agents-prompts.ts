@@ -18,7 +18,7 @@ export const SKILLS_PLUGIN = { type: 'local' as const, path: join(REPO_ROOT, 'pl
 export const BOARD_TOOLS = ['board_post', 'board_read', 'host_load', 'cmd_estimate'].map((t) => `mcp__jarvis__${t}`);
 export const REPORT_TOOLS = ['send_report'].map((t) => `mcp__jarvis__${t}`);
 export const NOTES_TOOLS = ['notes_message'].map((t) => `mcp__jarvis__${t}`);
-export const VOICE_TOOLS = resolveFlag('JARVIS_VOICE', 'cpu').enabled ? ['mcp__jarvis__voice_vocab'] : [];
+export const VOICE_TOOLS = resolveFlag('JARVIS_VOICE').enabled ? ['mcp__jarvis__voice_vocab'] : [];
 export const INTERCOM_TOOLS = ['list_workspaces', 'tell_workspace', 'create_workspace'].map((t) => `mcp__jarvis__${t}`);
 export const ARBITER_TOOLS = ['board_remove'].map((t) => `mcp__jarvis__${t}`);
 export const MEMORY_TOOLS = ['memory_promote', 'memory_task_remove'].map((t) => `mcp__jarvis__${t}`);

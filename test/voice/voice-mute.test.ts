@@ -299,13 +299,14 @@ test('a lock that stays held past the wait is ignored: the hold is still release
   spawnSync('rm', ['-rf', lock]);
 });
 
-test('JARVIS_VOICE_MUTE_OUTPUT=0 never mutes but still releases a stuck mute at startup', async () => {
+test('muteOutput false never mutes but still releases a stuck mute at startup', async () => {
   const t = setup(); t.flag('mute.1');
   const xdg = join(t.dir, 'xdg'); spawnSync('mkdir', ['-p', join(xdg, 'jarvis')]);
   writeFileSync(join(xdg, 'jarvis', 'voice-muted'), JSON.stringify({ sink: '1', name: 'sink1', holders: [{ id: 'x', pid: deadPid(), start: '1' }] }));
   const e2e = join(import.meta.dirname, '..', '..', 'e2e');
+  writeFileSync(join(xdg, 'jarvis', 'voice.json'), JSON.stringify({ version: 1, command: [process.execPath, join(e2e, 'fake-voice.ts')], captureCommand: [process.execPath, join(e2e, 'fake-capture.ts')], muteCommand: t.cmd, muteOutput: false }, null, 2));
   const src = `import { initVoice } from ${JSON.stringify(join(import.meta.dirname, '..', '..', 'src', 'voice', 'voice.ts'))}; const v = await initVoice(); console.log(v ? 'on' : 'off'); process.exit(0);`;
-  const r = spawnSync(process.execPath, ['-e', src, '--input-type=module'], { encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: xdg, JARVIS_VOICE: '1', JARVIS_VOICE_CMD: `${process.execPath} ${join(e2e, 'fake-voice.ts')}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(e2e, 'fake-capture.ts')}`, JARVIS_VOICE_MUTE_OUTPUT: '0', JARVIS_VOICE_MUTE_CMD: t.cmd.join(' ') } });
+  const r = spawnSync(process.execPath, ['-e', src, '--input-type=module'], { encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: xdg } });
   assert.equal(r.stdout.trim(), 'on', r.stderr);
   assert.deepEqual(t.muted(), []);
   assert.equal(existsSync(join(xdg, 'jarvis', 'voice-muted')), false);

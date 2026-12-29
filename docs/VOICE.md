@@ -55,19 +55,19 @@ Hold, talk, let go. Jarvis does the rest.
 1. The UI posts `/api/voice/start`. The server spawns `pw-record --raw --rate 16000 --channels 1 --format s16 -` (the default source, no `--target`) and keeps the samples in memory. The browser never touches the microphone, so it asks for no permission.
 2. While the button is held, the UI polls `/api/voice/level` every 100 ms for the meter. Each poll also renews a lease.
 3. On release the UI posts `/api/voice/stop`. The server ends the capture and writes the audio to the sidecar as one frame. The sidecar cuts the silence (Silero VAD), runs Whisper and filters likely hallucinations. The server returns `{text}`.
-4. The UI sends the text to the agent that was selected at press time (`POST /api/send`), or inserts it into the input box (`JARVIS_VOICE_AUTOSEND=0`).
+4. The UI sends the text to the agent that was selected at press time (`POST /api/send`), or inserts it into the input box (autosend off in voice.json).
 
-Voice is off unless `JARVIS_VOICE` is `1` or `cpu`; `0` or unset means off. Any other value is reported in the log, ignored, and the next source decides: shell, then env file, then off. When voice is off, `src/voice/voice.ts` is not even loaded, there are no `/api/voice` routes and no process.
+Voice is off unless `JARVIS_VOICE` is `1`; `0` or unset means off. Any other value is reported in the log, ignored, and the next source decides: shell, then the Jarvis env file, then off. When voice is off, `src/voice/voice.ts` is not even loaded, there are no `/api/voice` routes and no process. Every other voice setting lives in `voice.json` (see [Configuration](#configuration)).
 
 The server calls `listen` first and runs the preflight afterwards, so a slow preflight never delays the start. The mic button appears a moment later; reload the page if it is missing right after a start.
 
-`jarvis start` and `jarvis restart` print one status line when they start the server, for example `voice input: enabled (env file)`, `voice input: enabled, cpu mode (shell)` or `voice input: disabled (default)`. A value that is not `1`, `0` or `cpu` is reported there too and ignored. A server that is already running is not touched and prints no such line.
+`jarvis start` and `jarvis restart` print one status line when they start the server, for example `voice input: enabled (env file)` or `voice input: disabled (default)`. A value that is not `1` or `0` is reported there too and ignored. A server that is already running is not touched and prints no such line.
 
 The sidecar (`voice/server.py`):
 
 - Starts on the first recording and handles one job at a time.
-- Exits after `JARVIS_VOICE_IDLE_S` without work, which frees the VRAM.
-- A crash or a job over `JARVIS_VOICE_TIMEOUT_S` fails that one recording; the next job starts a fresh sidecar.
+- Exits after `idleS` without work, which frees the VRAM.
+- A crash or a job over `timeoutS` fails that one recording; the next job starts a fresh sidecar.
 - On stdin: frames of a 4-byte big-endian length, then that many bytes of 16 kHz mono s16le PCM.
 - On stdout: one JSON line per frame (`{"text"}`, `""` meaning no speech, or `{"error"}`).
 - stderr is for logs, never audio or text. EOF on stdin ends the sidecar.
@@ -84,13 +84,13 @@ The sidecar (`voice/server.py`):
    - Downloads `large-v3` (or `$JARVIS_VOICE_MODEL`) and `large-v3-turbo`. This is the only network step; the sidecar never downloads.
    - `npm ci` does not touch `voice/`.
    - The installer offers this step (`--voice`/`--no-voice`, `JARVIS_INSTALL_VOICE`), and `jarvis voice-setup` runs it any time.
-   - To use another Python, set `JARVIS_VOICE_PYTHON` to one that has `faster-whisper`.
+   - To use another Python, set `python` in voice.json to one that has `faster-whisper`.
 
-3. Start Jarvis with `JARVIS_VOICE=1` (`cpu` forces the CPU). To have it on after every restart, put `JARVIS_VOICE=1` on a line in `$XDG_CONFIG_HOME/jarvis/env` (`~/.config/jarvis/env`): Jarvis reads that optional file of `KEY=value` lines at start. A variable in the shell wins over the file, so `JARVIS_VOICE=0` switches voice off even when the file says `1`. `JARVIS_ENV_FILE` points at another file.
+3. Turn voice on: set `JARVIS_VOICE=1` in the environment, or put `JARVIS_VOICE=1` on a line in the Jarvis env file (`~/.config/jarvis/env`): Jarvis reads that optional file of `KEY=value` lines at start. A variable in the shell wins over the file, so `JARVIS_VOICE=0` switches voice off even when the file says `1`. If there is no GPU, also set `mode` to `"cpu"` in `$XDG_DATA_HOME/jarvis/voice.json` (`~/.local/share/jarvis/voice.json`); Jarvis creates the file with defaults on first start, restart Jarvis after editing it. Every setting is in [Configuration](#configuration).
 
 Preflight: `pw-record` must be in `PATH`, and `<python> -I -c "import faster_whisper"` must work (checked once). If a check fails, Jarvis starts as usual, logs one `voice disabled: ...` line to `server.log` (for example `voice disabled: pw-record not found`) and shows no mic button.
 
-Models: `large-v3` on CUDA (float16, beam 5), loaded on the first recording and unloaded after the idle time. Before loading, the sidecar waits up to 20 s for 4500 MiB of free memory on GPU 0 (when `nvidia-smi` exists) and then fails with who holds it. On the CPU, `large-v3-turbo` (int8, beam 1) is used. After a lost CUDA context or an unusable GPU, the sidecar switches to that CPU model until it restarts. `JARVIS_VOICE_MODEL` picks another model.
+Models: `large-v3` on CUDA (float16, beam 5), loaded on the first recording and unloaded after the idle time. Before loading, the sidecar waits up to 20 s for 4500 MiB of free memory on GPU 0 (when `nvidia-smi` exists) and then fails with who holds it. On the CPU, `large-v3-turbo` (int8, beam 1) is used. After a lost CUDA context or an unusable GPU, the sidecar switches to that CPU model until it restarts. The `model` setting of voice.json picks another model.
 
 ## Using it
 
@@ -111,17 +111,17 @@ Hold the mic button, or hold `Ctrl+Space` in the input box, or `Alt+V` anywhere 
 - If the recording is cancelled, the transcription fails or the send fails, the draft stays in the box.
 - A failed send puts the transcript into that agent's draft.
 
-**`JARVIS_VOICE_AUTOSEND=0`.** The text is inserted into the input box at the caret and is never sent by itself. Losing the window then counts as a release, not a cancel.
+**Autosend off.** The `autosend: false` setting inserts the text into the input box at the caret and never sends it by itself. Losing the window then counts as a release, not a cancel.
 
 **Guard.** Voice follows the typing guard: for an agent that works for a lead the input is read-only, so recording does not start until you double-click the input to unlock it. The mic button is greyed out like SEND while the input is read-only. If the agent is guarded when the text arrives, it goes into the draft instead.
 
 **Messages.** `No speech recognized` (empty text; a muted microphone records silence, check `wpctl status`), `Microphone unavailable: <reason>` (start failed, for example `pw-record not found`), `voice failed: <reason>` (transcription failed), `Recording stopped` (the server ended the recording: lease expired, restart, another tab).
 
-**Limits on a recording.** It stops by itself after `JARVIS_VOICE_MAX_S` (60 s; the audio so far is still transcribed). The recorder never outlives its use: it also dies on release, `Esc`, when the page stops polling `/api/voice/level` for `JARVIS_VOICE_LEASE_S` (4 s: tab closed, crash) and when Jarvis exits. Only the tab that started a recording can stop or cancel it. There is one recording at a time.
+**Limits on a recording.** It stops by itself after `maxS` (60 s; the audio so far is still transcribed). The recorder never outlives its use: it also dies on release, `Esc`, when the page stops polling `/api/voice/level` for `leaseS` (4 s: tab closed, crash) and when Jarvis exits. Only the tab that started a recording can stop or cancel it. There is one recording at a time.
 
 ## Mute while recording
 
-By default Jarvis mutes the default output (sink) while it records, so speakers do not bleed into the microphone. It needs `wpctl`; without it Jarvis logs `voice: wpctl not found, the output is not muted while recording` and records anyway. `JARVIS_VOICE_MUTE_OUTPUT=0` turns the mute off (a mute left by an earlier run is still undone at start).
+By default Jarvis mutes the default output (sink) while it records, so speakers do not bleed into the microphone. It needs `wpctl`; without it Jarvis logs `voice: wpctl not found, the output is not muted while recording` and records anyway. `muteOutput: false` turns the mute off (a mute left by an earlier run is still undone at start).
 
 - The sink is resolved once, at the first mute, to its numeric id and `node.name` (`wpctl inspect @DEFAULT_AUDIO_SINK@`). Every later call targets that id, so a default sink that changes mid-recording (headset reconnect) is not unmuted by mistake. If inspect fails, nothing is muted (one log line).
 - A sink the user had already muted is left alone and never unmuted.
@@ -137,9 +137,9 @@ By default Jarvis mutes the default output (sink) while it records, so speakers 
 
 Whisper gets a prompt that biases it toward English names and developer terms, which it would otherwise transliterate from non-English speech. The prompt is a plain list of terms, never a sentence: Whisper can echo the prompt, and an echoed sentence would be sent to an agent. Order, first to last:
 
-1. The built-in list (`DEFAULT_PROMPT` in `voice/stt.py`). Its neighbours are ordered so no two form a phrase said alone ("git commit", "npm test"); a test guards that. `JARVIS_VOICE_PROMPT_DEFAULT=0` leaves it out.
-2. The words of the vocabulary file `$XDG_CONFIG_HOME/jarvis/voice-vocab.txt` (`JARVIS_VOICE_VOCAB` overrides the path): one word or phrase per line, `#` lines and blank lines ignored. [`voice/voice-vocab.example.txt`](../voice/voice-vocab.example.txt) is a starting point. The sidecar checks the file's mtime before each transcription and rebuilds the prompt when it changed, so edits apply to the next recording without a restart.
-3. `JARVIS_VOICE_PROMPT`, extra terms joined with `, `.
+1. The built-in list (`DEFAULT_PROMPT` in `voice/stt.py`). Its neighbours are ordered so no two form a phrase said alone ("git commit", "npm test"); a test guards that. `promptDefault: false` leaves it out.
+2. The words of the vocabulary file `$XDG_CONFIG_HOME/jarvis/voice-vocab.txt` (the `vocabFile` setting overrides the path): one word or phrase per line, `#` lines and blank lines ignored. [`voice/voice-vocab.example.txt`](../voice/voice-vocab.example.txt) is a starting point. The sidecar checks the file's mtime before each transcription and rebuilds the prompt when it changed, so edits apply to the next recording without a restart.
+3. The `prompt` setting, extra terms joined with `, `.
 
 Whisper keeps only the last 223 prompt tokens (`PROMPT_TOKENS`, estimated by `est_tokens`), so the vocabulary file words are cut from their end to fit.
 
@@ -147,40 +147,41 @@ Whisper keeps only the last 223 prompt tokens (`PROMPT_TOKENS`, estimated by `es
 
 **Echo filter.** `echoes_prompt` in `voice/stt.py` drops a result that equals or nearly equals the prompt, starts like it, or repeats a run of 2 or more of its terms (a prompt under 4 words only when repeated whole). Other filters: segments with a high `no_speech` probability, a low log-probability or a high compression ratio; known subtitle-credit hallucinations ("thanks for watching"); and short phrases that are also real speech ("thank you", "thanks a lot") when they are the whole clip and Whisper doubts them or the voiced part is short. Speech shorter than 0.25 s counts as no speech.
 
-**Languages.** `JARVIS_VOICE_LANGS` (default `en,ru`) lists the allowed languages. If Whisper detects another one, the clip is decoded again with the best allowed language. An invalid code stops the sidecar at start.
+**Languages.** The `langs` setting (default `en,ru`) lists the allowed languages. If Whisper detects another one, the clip is decoded again with the best allowed language. An invalid code stops the sidecar at start.
 
 ## Configuration
 
-All variables are optional. They can go into the env file (see [Setup](#setup)).
+Voice has one environment variable: `JARVIS_VOICE`, the on/off switch ([How it works](#how-it-works)), the same pattern as `JARVIS_TELEGRAM`. Every other setting lives in `$XDG_DATA_HOME/jarvis/voice.json` (`~/.local/share/jarvis/voice.json`), the same pattern as `runners.json`. The file is created with defaults on first start and read once when the server starts; restart Jarvis after editing it. `version` is must-have: a missing or invalid one stops the server with a message; any other invalid setting prints a warning and its default is used. The field reference, with the allowed values of every setting, is `src/voice/voice.schema.json`.
 
-| Variable | Default | What it does |
+All settings are optional except `version`.
+
+| Setting | Default | What it does |
 |----------|---------|--------------|
-| `JARVIS_VOICE` | unset (off) | `1` turns voice input on, `cpu` forces the CPU. `0` or unset: no route, no process, `voice: false` |
-| `JARVIS_VOICE_AUTOSEND` | `1` | `0` inserts the transcript into the input box instead of sending it. Reported to the UI as `voiceAutosend` |
-| `JARVIS_VOICE_PYTHON` | `<app>/voice/.venv/bin/python`, else `<prefix>/voice-venv/bin/python` of an installed copy, else `python3` | Interpreter for the preflight and the sidecar |
-| `JARVIS_VOICE_MODEL` | `large-v3` | Sidecar model (on the CPU the default is `large-v3-turbo`) |
-| `JARVIS_VOICE_LANGS` | `en,ru` | Languages the sidecar picks from |
-| `JARVIS_VOICE_IDLE_S` | `600` | Idle seconds before the sidecar exits (invalid values fall back) |
-| `JARVIS_VOICE_TIMEOUT_S` | `120` | Seconds one job may take; then it fails, the sidecar is killed and the next job respawns it |
-| `JARVIS_VOICE_MAX_S` | `60` | Recording cap in seconds; capture stops, the samples stay for `/api/voice/stop`. Reported to the UI as `voiceMaxS`. Keep it under about 130 s (see [Known limits](#known-limits)) |
-| `JARVIS_VOICE_LEASE_S` | `4` | A recording whose `/api/voice/level` is not polled for this long is killed and discarded |
-| `JARVIS_VOICE_MUTE_OUTPUT` | `1` | `0` does not mute the output while recording |
-| `JARVIS_VOICE_PROMPT` | unset | Extra terms appended to the prompt |
-| `JARVIS_VOICE_VOCAB` | `$XDG_CONFIG_HOME/jarvis/voice-vocab.txt` | Vocabulary file |
-| `JARVIS_VOICE_PROMPT_DEFAULT` | `1` | `0` leaves the built-in term list out (an empty prompt when `JARVIS_VOICE_PROMPT` is unset too) |
-| `JARVIS_VOICE_DEBUG_WAV` | unset (off) | Directory. **Deliberately writes your audio and its transcript to disk** (see [Privacy](#privacy)) |
-
-Invalid or non-positive numbers in the `_S` variables fall back to the default.
+| `version` | 1 | File format version. Jarvis reads version 1 |
+| `mode` | `gpu` | `cpu` forces the CPU model |
+| `python` | `<app>/voice/.venv/bin/python`, else `<prefix>/voice-venv/bin/python` of an installed copy, else `python3` | Interpreter for the preflight and the sidecar |
+| `model` | `large-v3` (`large-v3-turbo` on the CPU) | Sidecar model |
+| `langs` | `en,ru` | Languages the sidecar picks from |
+| `prompt` | unset | Extra terms appended to the prompt |
+| `promptDefault` | `true` | `false` leaves the built-in term list out (an empty prompt when `prompt` is empty too) |
+| `vocabFile` | `$XDG_CONFIG_HOME/jarvis/voice-vocab.txt` | Vocabulary file |
+| `autosend` | `true` | `false` inserts the transcript into the input box instead of sending it. Reported to the UI as `voiceAutosend` |
+| `idleS` | `600` | Idle seconds before the sidecar exits |
+| `timeoutS` | `120` | Seconds one job may take; then it fails, the sidecar is killed and the next job respawns it |
+| `maxS` | `60` | Recording cap in seconds; capture stops, the samples stay for `/api/voice/stop`. Reported to the UI as `voiceMaxS`. Keep it under about 130 s (see [Known limits](#known-limits)) |
+| `leaseS` | `4` | A recording whose `/api/voice/level` is not polled for this long is killed and discarded |
+| `muteOutput` | `true` | `false` does not mute the output while recording |
+| `debugWavDir` | unset (off) | Directory. **Deliberately writes your audio and its transcript to disk** (see [Privacy](#privacy)) |
 
 Tests only (never needed in real use):
 
-| Variable | What it does |
-|----------|--------------|
-| `JARVIS_VOICE_CMD` | Whole spawn command of the sidecar; skips the Python preflight (`node e2e/fake-voice.ts`) |
-| `JARVIS_VOICE_CAPTURE_CMD` | Whole capture command (`node e2e/fake-capture.ts`); it must write raw 16 kHz mono s16le to stdout. Its executable is the one the preflight looks for |
-| `JARVIS_VOICE_MUTE_CMD` | Command prefix standing in for `wpctl` (`node e2e/fake-mute.ts <statefile>`; `e2e/fake-wpctl.ts <dir>` behaves like the real one, with several sinks, a movable default, gone nodes and hanging calls) |
+| Setting | What it does |
+|---------|--------------|
+| `command` | Whole spawn command of the sidecar as an array; skips the Python preflight (`["node", "e2e/fake-voice.ts"]`) |
+| `captureCommand` | Whole capture command; it must write raw 16 kHz mono s16le to stdout. Its executable is the one the preflight looks for |
+| `muteCommand` | Command standing in for `wpctl` (`["node", "e2e/fake-mute.ts", statefile]`; `e2e/fake-wpctl.ts <dir>` behaves like the real one, with several sinks, a movable default, gone nodes and hanging calls) |
 
-Tests and e2e run voice with `JARVIS_VOICE=1 JARVIS_VOICE_CMD="node e2e/fake-voice.ts"` and the capture stub, never real Python, models or PipeWire.
+Tests and e2e run voice with `JARVIS_VOICE=1` and the stub commands in the test server's voice.json, never real Python, models or PipeWire.
 
 ## Server endpoints
 
@@ -202,6 +203,7 @@ Every `/api/voice` POST has the same Host, Origin and content-type checks as oth
 |------|------------|
 | `src/voice/voice.ts` | Backend, imported by `server.ts` only when `JARVIS_VOICE` is on: `createRecorder` (capture, one recording, ids, cap, lease), `createMuter` (output mute), `createSidecar` (lazy spawn, one job at a time, idle kill, per-job timeout), `withDebugDump`, `initVoice` (preflight and wiring). The capture child also dies when Jarvis exits (`exit` hook, plus `setpriv --pdeathsig TERM` when `/usr/bin/setpriv` exists, which covers SIGKILL) |
 | `src/voice/voice-vocab.ts` | The vocabulary file and its `voice_vocab` rules (pure Node) |
+| `src/voice/voice-config.ts` | The voice config file (`voice.json`): schema validation, defaults, the typed config. Mirrors `src/pipeline/pipelines-config.ts` |
 | `src/server/server.ts` | Loads `voice.ts`, adds the `/api/voice` routes and the `voice*` fields of `GET /api/workspaces` |
 | `src/agents/agents.ts` | The `voice_vocab` MCP tool and the arbiter prompt line, both only with voice on |
 | `public/js/voice.js` | The voice block: `#mic`, `#recbar`, push-to-talk, cancel rules (`MIC_TAP_MS` 400 ms, `MIC_AWAY_PX` 60, tracked with pointer capture and `pointermove`, never `pointerleave`), meter, autosend and draft handling |
@@ -216,17 +218,17 @@ Every `/api/voice` POST has the same Host, Origin and content-type checks as oth
 
 ## Privacy
 
-Audio lives in memory only. It is never written to disk and never logged to `server.log`, and neither is the transcript. The one exception is the opt-in `JARVIS_VOICE_DEBUG_WAV=<dir>`: `withDebugDump` writes each clip to `<dir>/last.wav` (16 kHz mono s16) and the text to `<dir>/last.txt`, overwriting. The directory is `0700`, the files `0600`, and each is written through a temp file and renamed so that a symlink at `last.wav` is replaced, not followed. The "never stored" rule holds only while it is unset. A write failure never fails the transcription.
+Audio lives in memory only. It is never written to disk and never logged to `server.log`, and neither is the transcript. The one exception is the opt-in `debugWavDir` setting: `withDebugDump` writes each clip to `<dir>/last.wav` (16 kHz mono s16) and the text to `<dir>/last.txt`, overwriting. The directory is `0700`, the files `0600`, and each is written through a temp file and renamed so that a symlink at `last.wav` is replaced, not followed. The "never stored" rule holds only while the setting is empty. A write failure never fails the transcription.
 
-With autosend (default) the transcript is posted to `/api/send` like typed text, so it lands in the event log as a user message. With `JARVIS_VOICE_AUTOSEND=0` it only goes into the input box.
+With autosend (default) the transcript is posted to `/api/send` like typed text, so it lands in the event log as a user message. With autosend off it only goes into the input box.
 
 ## Known limits
 
 - Linux with PipeWire only (`pw-record`, optionally `wpctl`). No macOS capture.
 - The default model needs a GPU: it peaks near 4.1 GB of VRAM, and the sidecar waits for 4500 MiB free before loading it. The CPU fallback is slow.
-- Languages are selectable through `JARVIS_VOICE_LANGS`; each pick needs a model that supports it.
+- Languages are selectable through `langs`; each pick needs a model that supports it.
 - One recording at a time per server, and one transcription at a time; a second tab's start gets 409.
-- The sidecar refuses a frame over 4 MiB (about 131 s of audio). `JARVIS_VOICE_MAX_S` above that makes long recordings fail and restart the sidecar.
+- The sidecar refuses a frame over 4 MiB (about 131 s of audio). `maxS` above that makes long recordings fail and restart the sidecar.
 - Escaping while transcribing drops the text but does not abort the sidecar job.
 - A mic muted in the sound server records silence and gives `No speech recognized`.
 - The mute code calls `wpctl` synchronously; a hanging `wpctl` can stall the server for seconds. See [Mute while recording](#mute-while-recording) for the by-design cases.

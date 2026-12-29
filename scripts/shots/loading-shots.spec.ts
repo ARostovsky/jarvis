@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import type { Locator, Route } from '@playwright/test';
 import { test, expect, createWs, open, post, patch, say, uniq, tmp, events, tab, fakeRunnerSource, fakeMetricCollector, metricsCleanup, jobsBlock, jobRow, watchRunners, archivePolling, type Page } from '../../e2e/helpers.ts';
 import { caller, specFile, block } from '../../e2e/pipeline/panel-support.ts';
-import { writeServerConfigs } from '../../e2e/runners-config-file.ts';
+import { writeServerConfigs, writeVoiceConfig } from '../../e2e/runners-config-file.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 
 const dir = process.env.SHOTS_DIR;
@@ -495,7 +495,7 @@ test('loading-archiving-12: the tab menu shows the disabled "Archiving…" item 
 });
 
 // The voice strip: voice is off on the shared shots server, so this part starts its own server with
-// the stub sidecar, the stub mute and the stub capture command, like scripts/shots/voice-shots.spec.ts.
+// the flag on and the stub sidecar, the stub mute and the stub capture command, like scripts/shots/voice-shots.spec.ts.
 const VPORT = MAIN_PORT + 1000; // the shots server owns MAIN_PORT; the voice server its own slot
 const VURL = `http://127.0.0.1:${VPORT}`;
 test.describe('the voice server', () => {
@@ -504,16 +504,19 @@ test.describe('the voice server', () => {
   test.beforeAll(() => {
     const data = tmp('loadvoiceshots');
     writeServerConfigs(data);
+    writeVoiceConfig(data, {
+      autosend: false,
+      command: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-voice.ts')],
+      muteCommand: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts'), join(tmp('loadvoicesink'), 'sink')],
+      muteOutput: false,
+      captureCommand: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-capture.ts')],
+    });
     server = spawn(process.execPath, ['src/server/server.ts'], {
       cwd: join(import.meta.dirname, '..', '..'),
       env: {
-        ...process.env, PORT: String(VPORT), XDG_DATA_HOME: data,
+        ...process.env, PORT: String(VPORT), XDG_DATA_HOME: data, JARVIS_VOICE: '1',
         JARVIS_FAKE_SDK: join(import.meta.dirname, '..', '..', 'e2e', 'fake-sdk.ts'),
-        JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_AUTOSEND: '0',
-        JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-voice.ts')}`,
-        JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts')} ${join(tmp('loadvoicesink'), 'sink')}`,
-        JARVIS_VOICE_MUTE_OUTPUT: '0',
-        JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-capture.ts')}`,
+        JARVIS_STATUS_URL: 'http://127.0.0.1:1/',
       },
       stdio: 'ignore',
     });

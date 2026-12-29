@@ -1,4 +1,4 @@
-// Stand-in for voice/server.py for the docs voice shots (JARVIS_VOICE_CMD="node scripts/shots/docs/fake-voice-docs.ts").
+// Stand-in for voice/server.py for the docs voice shots (the command setting of voice.json: ["node", "scripts/shots/docs/fake-voice-docs.ts"]).
 // Same frame protocol as e2e/fake-voice.ts (a 4-byte big-endian length, then the frame; one JSON line out), but
 // the transcript is the docs scene - a plain spoken sentence, nothing script-like - and the answer comes only
 // after 2.5 s, so the 'transcribing' strip of docs/screenshots/voice/03-transcribing.png is a real, filmable

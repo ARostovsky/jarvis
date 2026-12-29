@@ -54,7 +54,7 @@ process.env.XDG_CONFIG_HOME ??= CONFIG_HOME;
 // Tests never reach the real audio server: PulseAudio/PipeWire clients (wpctl, pw-record, Chromium) find no socket and fail instead of muting or recording.
 process.env.PULSE_SERVER = `unix:${join(process.env.JARVIS_TMP_ROOT, 'no-pulse')}`;
 process.env.PIPEWIRE_REMOTE = join(process.env.JARVIS_TMP_ROOT, 'no-pipewire');
-process.env.JARVIS_VOICE = '0'; process.env.JARVIS_VOICE_MUTE_OUTPUT = '0'; // a shell that has voice on must not leak into the test servers; the specs that need voice or the mute set them with the wpctl stand-in
+process.env.JARVIS_VOICE = '0'; // a shell that has voice on must not leak into the test servers; the specs that need voice set the flag with the stub commands
 process.env.JARVIS_ENV_FILE ??= '/dev/null'; // never read the real local env file
 
 const server = (i: number) => {

@@ -15,7 +15,6 @@ Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'
 writeRunnersConfig(join(tmp, 'data'), join(tmp, 'runner-sources'));
 writeCollectorConfig(join(tmp, 'data'), join(tmp, 'collector-sources'));
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
-delete process.env.JARVIS_VOICE;
 const { addWorkspace, approveRunnerSource } = await import('../../src/agents/agents.ts');
 const { hashFolder } = await import('../../src/runners/runner-sources.ts');
 await import('../../src/server/server.ts'); // listens on PORT at import

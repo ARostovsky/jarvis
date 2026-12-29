@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis:voice-config:1",
+  "title": "Jarvis voice config ($XDG_DATA_HOME/jarvis/voice.json)",
+  "description": "All settings of the voice input feature, except the on/off switch (the JARVIS_VOICE environment flag). Read once when the Jarvis server starts; restart Jarvis after editing. A must-have setting stops the server when missing or invalid; any other invalid setting prints a warning and its default is used.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "title": "config version", "type": "integer", "const": 1, "x-required-group": "must-have", "description": "Version of this file format. Jarvis reads version 1.", "x-allowed": "the number 1" },
+    "mode": { "title": "run mode", "type": "string", "enum": ["gpu", "cpu"], "default": "gpu", "description": "Where the Whisper sidecar runs. gpu needs a CUDA card; cpu runs the slower int8 model.", "x-allowed": "gpu or cpu" },
+    "python": { "title": "python", "type": "string", "default": "", "description": "Interpreter with faster-whisper for the sidecar. Empty: voice/.venv of the checkout, then the shared venv of an installed copy, then python3.", "x-allowed": "a path to a python" },
+    "model": { "title": "sidecar model", "type": "string", "default": "", "description": "Whisper model the sidecar loads. Empty: large-v3 on gpu, large-v3-turbo on cpu.", "x-allowed": "a faster-whisper model name" },
+    "langs": { "title": "languages", "type": "string", "minLength": 1, "default": "en,ru", "description": "Comma-separated Whisper language codes the sidecar picks from. An invalid code stops the sidecar at start.", "x-allowed": "comma-separated Whisper language codes" },
+    "prompt": { "title": "extra prompt terms", "type": "string", "default": "", "description": "Extra terms appended to the Whisper prompt, joined with the rest by commas.", "x-allowed": "a plain list of terms" },
+    "promptDefault": { "title": "built-in prompt", "type": "boolean", "default": true, "description": "False leaves the built-in term list out of the prompt (an empty prompt when prompt is empty too).", "x-allowed": "true or false" },
+    "vocabFile": { "title": "vocabulary file", "type": "string", "default": "", "description": "The voice vocabulary file: one word or phrase per line. Empty: $XDG_CONFIG_HOME/jarvis/voice-vocab.txt.", "x-allowed": "a path to a text file" },
+    "autosend": { "title": "autosend", "type": "boolean", "default": true, "description": "True sends the transcript to the agent selected at press time. False inserts it into the input box at the caret and never sends it by itself.", "x-allowed": "true or false" },
+    "command": { "title": "sidecar command", "type": "array", "items": { "type": "string" }, "default": [], "description": "Tests only: the whole spawn command of the sidecar, which skips the Python preflight. Empty: the real Python sidecar.", "x-allowed": "an array of command parts" },
+    "captureCommand": { "title": "capture command", "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "default": ["pw-record", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"], "description": "Command that captures the microphone: it must write raw 16 kHz mono s16le to stdout. Its executable is the one the preflight looks for.", "x-allowed": "an array of command parts" },
+    "muteCommand": { "title": "mute command", "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "default": ["wpctl"], "description": "Command prefix standing in for wpctl, the mute of the default output while a recording runs.", "x-allowed": "an array of command parts" },
+    "muteOutput": { "title": "mute while recording", "type": "boolean", "default": true, "description": "False never mutes the output while recording (a mute an earlier run left behind is still undone at start).", "x-allowed": "true or false" },
+    "idleS": { "title": "sidecar idle seconds", "type": "number", "minimum": 1, "maximum": 3600, "default": 600, "description": "Idle seconds before the sidecar exits, which frees the VRAM.", "x-allowed": "a number of seconds from 1 to 3600" },
+    "timeoutS": { "title": "sidecar timeout", "type": "number", "minimum": 1, "maximum": 3600, "default": 120, "description": "Seconds one transcription job may take; then it fails, the sidecar is killed and the next job respawns it.", "x-allowed": "a number of seconds from 1 to 3600" },
+    "maxS": { "title": "recording cap", "type": "number", "minimum": 1, "maximum": 130, "default": 60, "description": "Recording cap in seconds; capture stops and the samples stay for /api/voice/stop. Keep it under about 130 s: the sidecar refuses a frame over 4 MiB.", "x-allowed": "a number of seconds from 1 to 130" },
+    "leaseS": { "title": "recording lease", "type": "number", "minimum": 1, "maximum": 60, "default": 4, "description": "A recording whose /api/voice/level is not polled for this long is killed and discarded.", "x-allowed": "a number of seconds from 1 to 60" },
+    "debugWavDir": { "title": "debug dump folder", "type": "string", "default": "", "description": "Deliberately writes each clip (last.wav) and its text (last.txt) to this folder, overwriting. Empty: audio is never written to disk.", "x-allowed": "a path to a folder" }
+  }
+}

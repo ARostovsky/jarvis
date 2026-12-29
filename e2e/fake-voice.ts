@@ -1,4 +1,4 @@
-// Stand-in for voice/server.py (JARVIS_VOICE_CMD="node e2e/fake-voice.ts"). Same frame protocol; the answer depends on the frame size so tests can pick it:
+// Stand-in for voice/server.py (the command setting of voice.json: ["node", "e2e/fake-voice.ts"]). Same frame protocol; the answer depends on the frame size so tests can pick it:
 // 2 bytes = crash, 4 bytes = error reply, 6 bytes = no speech, 14 bytes = never answers (hang), anything else = fixed text.
 let buf = Buffer.alloc(0);
 process.stdin.on('data', (d) => {

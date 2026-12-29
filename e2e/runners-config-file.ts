@@ -30,9 +30,11 @@ export function writeCollectorConfig(dataHome: string, sourcesDir: string, over:
 
 // Both configs of a server a spec spawns with its own data dir: without them the server creates them from the
 // templates, whose paths.sourcesDir points at the real home. The sources folders stay empty; these specs use no sources.
+// voice.json goes along so its created-line stays out of logs the specs assert on.
 export function writeServerConfigs(dataHome: string) {
   writeRunnersConfig(dataHome, join(dataHome, 'runner-sources'));
   writeCollectorConfig(dataHome, join(dataHome, 'collector-sources'));
+  writeVoiceConfig(dataHome);
 }
 
 export const testPipelinesConfig = (over: Over = {}) => ({
@@ -45,4 +47,14 @@ export function writePipelinesConfig(dataHome: string, over: Over = {}) {
   const dir = join(dataHome, 'jarvis');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'pipelines.json'), JSON.stringify(testPipelinesConfig(over), null, 2));
+}
+
+// The voice config of a test server: the defaults, unless the caller adds the stub commands. The on/off switch
+// is not in the file: a test server with voice on also needs JARVIS_VOICE=1 in its environment.
+export const testVoiceConfig = (over: Over = {}) => ({ version: 1, ...over });
+// Writes <dataHome>/jarvis/voice.json. A server without one creates it from templates/voice/voice.example.json, with the same values.
+export function writeVoiceConfig(dataHome: string, over: Over = {}) {
+  const dir = join(dataHome, 'jarvis');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'voice.json'), JSON.stringify(testVoiceConfig(over), null, 2));
 }
