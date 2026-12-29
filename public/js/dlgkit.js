@@ -148,8 +148,8 @@ export function secsField({ label, lo, hi, value = '', placeholder = '', emptyOk
   return h('div', 'se-row', h('span', 'se-l', label), h('div', 'se-f', h('div', 'numwrap', inp, h('span', 'unit', 's')), chips), rule);
 }
 
-// Detail tabs: click only (plain Tab order, no roving). tabs = [{ id?, label, count? }], `on` is the
-// active id (or label); the panel itself is the caller's element with role=tabpanel.
+// Detail tabs: click only (plain Tab order, no roving). tabs = [{ id?, label, count?, disabled? }],
+// `on` is the active id (or label); the panel itself is the caller's element with role=tabpanel.
 export function tabsRow(tabs, on, onSelect) {
   const row = h('div', 'dtabs');
   row.setAttribute('role', 'tablist');
@@ -157,6 +157,7 @@ export function tabsRow(tabs, on, onSelect) {
     const id = t.id ?? t.label, on_ = id === on;
     const b = h('button', `dtab${on_ ? ' on' : ''}`, t.label);
     b.type = 'button';
+    if (t.disabled) b.disabled = true; // a seat that states a fact, never a click target
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(on_));
     b.dataset.tab = id;

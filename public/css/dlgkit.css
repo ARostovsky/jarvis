@@ -574,6 +574,12 @@ button.sw:disabled {
 :is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-sec .se-l {
   width: auto; /* the grid track sizes the label; a fixed width clipped the long env keys */
 }
+/* a row hidden as a whole needs its own rule: the two display declarations above beat the hidden
+   attribute's plain UA display none. The Crons At row hides whole while its pick has no time
+   (Custom, every 5 or 15 minutes), never as a dangling label */
+:is(#connDetail, #squadEdit, #runners, #collectors, #wsSetup, #pipelinesDlg) .se-row[hidden] {
+  display: none;
+}
 /* the :not() form keeps the id-and-class specificity of the shared flexible rule above, so these win
    its flex and min-width exactly like a width class did in Squads */
 :is(#runners, #collectors, #wsSetup, #pipelinesDlg) .se-f input:not([type='checkbox']) {
@@ -731,6 +737,9 @@ button.dtab {
 button.dtab.on {
   color: var(--text);
   border-bottom-color: var(--cyan);
+}
+button.dtab:disabled { /* a seat that states a fact, not a click target */
+  cursor: default;
 }
 .dtab-n {
   display: inline-block;

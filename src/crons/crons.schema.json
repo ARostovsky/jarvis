@@ -65,7 +65,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The optional user-facing note the Crons panel shows in the prompt's place; absent when the cron has none (every cron stored before the field existed).",
+            "description": "The optional user-facing note the Crons panel shows beside the prompt; absent when the cron has none (every cron stored before the field existed).",
             "x-allowed": "a note of 1 to 200 characters, or nothing"
           },
           "agent": {

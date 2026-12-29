@@ -65,7 +65,7 @@ import { HASH_RE, runnerSourceDetails, runnerSourceFiles, runnerSourceList, runn
 import { query, ARBITER, EFFORTS, ARBITER_MODEL, sdkLimits, claudeBinary, SETTINGS, readJson, execFileP, git, gitA, exists, claudeConfigDir, type Status, type Agent, type WorkspaceMeta, type AskReply } from './agents-types.ts';
 import { descendantsOf, terminateChildren } from './child-pids.ts';
 import { SKILLS_PLUGIN, sharedPrompt, ARBITER_PROMPT, LEAD_PROMPT, BOARD_PROMPT, agentRow, finishMessage, finishParts, logistsRoster, BOARD_TOOLS, REPORT_TOOLS, NOTES_TOOLS, VOICE_TOOLS, INTERCOM_TOOLS, TEAM_TOOLS, ARBITER_TOOLS, MEMORY_TOOLS } from './agents-prompts.ts';
-import { createCrons, cronView, MAX_CRONS, type Cron } from '../crons/crons.ts';
+import { createCrons, cronView, MAX_CRONS, MAX_DESC, type Cron } from '../crons/crons.ts';
 import { cronPrompt, cronToolNames } from '../crons/crons-wiring.ts';
 import { memoryOn, memorySettings, memoryDenyRules, foreignMemoryDirs, foreignMemoryWrite, globalMemoryDir, globalMemorySection, projectMemoryDir, workspaceMemoryDir, promoteMemory, stageGlobalPromote, approveGlobalPromote, rejectGlobalPromote, stagedPromoteContent, pendingGlobalPromotes, dropWorkspacePromotes, PROMOTE_NAME_RE, taskRemove, liveTaskWarning, normalizeTaskSlug } from './agents-memory.ts';
 import { appendCmdDuration, cmdEstimate, normalizeCommand, pruneCmdDurations } from './command-durations.ts';
@@ -2117,23 +2117,25 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // one-line reason the arbiter reads; the entries live in the workspace, outlive agents and survive
   // restarts, so nothing here can die with a session.
   const cronTools = () => [
-    tool('cron_create', `Schedule a timer in the Jarvis server, not in the session: a standard 5-field cron expression in the server's local timezone, e.g. "*/29 * * * *" (every 29th minute) or "0 9 * * 1-5" (weekdays 09:00). The prompt is delivered as a message at each fire, to you or to the agent you name; a cron survives agent stops, arbiter resets and server restarts, and a schedule that fell due while the server was down fires once (the missed occurrences are not replayed). recurring false (default true) fires at the next match once, then deletes itself. The next fire is computed by the server, shown in cron_list and the Crons panel. At most ${MAX_CRONS} per workspace. Never use a cron to poll a job: runner sources own that.`, {
+    tool('cron_create', `Schedule a timer in the Jarvis server, not in the session: a standard 5-field cron expression in the server's local timezone, e.g. "*/29 * * * *" (every 29th minute) or "0 9 * * 1-5" (weekdays 09:00). The prompt is delivered as a message at each fire, to you or to the agent you name; a cron survives agent stops, arbiter resets and server restarts, and a schedule that fell due while the server was down fires once (the missed occurrences are not replayed). An optional description (at most ${MAX_DESC} characters) is a note for the user, shown in the Crons panel and in cron_list. recurring false (default true) fires at the next match once, then deletes itself. The next fire is computed by the server, shown in cron_list and the Crons panel. At most ${MAX_CRONS} per workspace. Never use a cron to poll a job: runner sources own that.`, {
       cron: z.string().describe('5-field cron expression: minute hour day-of-month month day-of-week'),
       prompt: z.string().describe('the message delivered at each fire'),
+      description: z.string().max(MAX_DESC).optional().describe('an optional note for the user, shown in the Crons panel and cron_list; empty means none'),
       recurring: z.boolean().optional().describe('true (default) = fires on every match until deleted; false = fires once at the next match'),
       agent: z.string().optional().describe('agent id that receives the fire; default you (the arbiter)'),
-    }, async ({ cron, prompt, recurring, agent }) => ok(cronView(crons.create({ cron, prompt, recurring, agent })))),
+    }, async ({ cron, prompt, description, recurring, agent }) => ok(cronView(crons.create({ cron, prompt, description, recurring, agent })))),
     tool('cron_list', 'Every cron of this workspace: id, schedule, prompt, target agent, recurring, last fire and the next fire the server itself computed (a restart does not move it).', {}, async () => ok(crons.list().map(cronView))),
     tool('cron_delete', 'Delete a cron by its id. A tick it queued for an agent that has not read it yet is dropped with it.', {
       id: z.string().describe('cron id from cron_list'),
     }, async ({ id }) => ok(`deleted ${crons.remove(id).removed}`)),
-    tool('cron_update', 'Change the schedule, prompt, target agent or recurring flag of one cron. A changed schedule starts from now. Refuses an invalid expression or an unknown agent.', {
+    tool('cron_update', 'Change the schedule, prompt, description, target agent or recurring flag of one cron. A changed schedule starts from now; an emptied description clears it. Refuses an invalid expression or an unknown agent.', {
       id: z.string().describe('cron id from cron_list'),
       cron: z.string().optional().describe('5-field cron expression: minute hour day-of-month month day-of-week'),
       prompt: z.string().optional().describe('the message delivered at each fire'),
+      description: z.string().max(MAX_DESC).optional().describe('an optional note for the user, shown in the Crons panel and cron_list; empty clears it'),
       recurring: z.boolean().optional().describe('true = fires on every match until deleted; false = fires once at the next match'),
       agent: z.string().optional().describe('agent id that receives the fire; default you (the arbiter)'),
-    }, async ({ id, cron, prompt, recurring, agent }) => ok(cronView(crons.update(id, { cron, prompt, recurring, agent })))),
+    }, async ({ id, cron, prompt, description, recurring, agent }) => ok(cronView(crons.update(id, { cron, prompt, description, recurring, agent })))),
   ];
 
   // Arbiter only. The server checks every move against the spec; the arbiter supplies the verdict and the values it read from a report.
