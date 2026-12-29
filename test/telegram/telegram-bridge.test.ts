@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, realpathSync, mkdtempSync, symlinkSync, readdirS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { writeCollectorConfig, writeRunnersConfig } from '../../e2e/runners-config-file.ts';
-import { configFromEnv, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../../src/telegram/telegram-bridge.ts';
+import { configFromJson, readTelegramConfig, telegramConfigFile, initTelegramConfig, EXAMPLE_TOKEN, lock, describePair, redact, split, mdToHtml, wellFormed, startBridge as start, pair, parseNew, checkPath, tilde, type Cfg } from '../../src/telegram/telegram-bridge.ts';
 
 const TOKEN = '123456:FAKE-token_for-tests';
 const USER = 111, CHAT = -100222;
@@ -133,13 +133,48 @@ async function setup(wss = [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }
 }
 const topicOf = (t: ReturnType<typeof fakeTelegram>, name: string) => t.calls.find((c) => c.method === 'createForumTopic' && c.params.name === name);
 
+// The parsed telegram.json of a ready setup.
+const conf = (o: Record<string, unknown> = {}) => ({ version: 1, botToken: TOKEN, allowedUser: USER, chatId: CHAT, ...o });
+
 test('config fails closed without user or chat; --pair only needs the token', () => {
-  assert.throws(() => configFromEnv({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: '-1' }), /TELEGRAM_ALLOWED_USER/);
-  assert.throws(() => configFromEnv({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_ALLOWED_USER: '1' }), /TELEGRAM_CHAT_ID/);
-  assert.throws(() => configFromEnv({ TELEGRAM_ALLOWED_USER: '1', TELEGRAM_CHAT_ID: '-1' }), /TELEGRAM_BOT_TOKEN/);
-  assert.throws(() => configFromEnv({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_ALLOWED_USER: 'abc', TELEGRAM_CHAT_ID: '-1' }), /TELEGRAM_ALLOWED_USER/);
-  assert.equal(configFromEnv({ TELEGRAM_BOT_TOKEN: TOKEN }, true).user, 0);
-  assert.equal(configFromEnv({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_ALLOWED_USER: '1', TELEGRAM_CHAT_ID: '-1' }).jarvis, 'http://127.0.0.1:7777');
+  const file = join(tmp, 'cfg-x', 'telegram.json'); // only for the message: the missing-value lines carry a copy-pasteable full path
+  assert.throws(() => configFromJson(conf({ allowedUser: undefined }), false, file), (e: Error) => e.message.endsWith(`set it in ${file}`) && /allowedUser is not set/.test(e.message));
+  assert.throws(() => configFromJson(conf({ chatId: undefined }), false, file), /chatId/);
+  assert.throws(() => configFromJson({ version: 1, allowedUser: USER, chatId: CHAT }, false, file), /botToken/);
+  assert.throws(() => configFromJson(conf({ allowedUser: 'abc' }), false, file), /allowedUser/);
+  assert.equal(configFromJson({ version: 1, botToken: TOKEN }, true).user, 0);
+  assert.equal(configFromJson(conf()).jarvis, 'http://127.0.0.1:7777');
+});
+
+test('the committed example creates a private file whose placeholder token and empty ids fail the start loud', () => {
+  const raw = JSON.parse(readFileSync(resolve('templates/telegram/telegram.example.json'), 'utf8')) as Record<string, unknown>;
+  const file = join(mkdtempSync(join(tmp, 'init-')), 'jarvis', 'telegram.json');
+  assert.equal(raw.botToken, EXAMPLE_TOKEN, 'the placeholder check must track the template');
+  assert.equal(initTelegramConfig(file), file, 'created');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), raw, 'the created file is the example');
+  assert.equal(statSync(file).mode & 0o777, 0o600, 'private (the bot token)');
+  assert.equal(initTelegramConfig(file), undefined, 'an existing file is not touched');
+  assert.throws(() => readTelegramConfig(file), (e: Error) => e.message.includes(`put the token from @BotFather in ${file}`) && /botToken is not filled in/.test(e.message));
+  assert.throws(() => readTelegramConfig(file, true), /botToken is not filled in/); // --pair needs the real token too
+  writeFileSync(file, JSON.stringify({ version: 1, botToken: TOKEN, allowedUser: 0, chatId: 0 }));
+  assert.throws(() => readTelegramConfig(file), (e: Error) => e.message.endsWith(`set it in ${file}`) && /allowedUser is not set/.test(e.message));
+  writeFileSync(file, JSON.stringify(conf()));
+  assert.doesNotThrow(() => readTelegramConfig(file));
+});
+
+test('readTelegramConfig: a missing file says where the example is, a broken file is not valid JSON', () => {
+  const had = process.env.XDG_CONFIG_HOME;
+  const home = mkdtempSync(join(tmp, 'cfg-'));
+  process.env.XDG_CONFIG_HOME = home;
+  try {
+    assert.throws(() => readTelegramConfig(), (e: Error) => /is not there; start Jarvis to get it created with defaults, or cp /.test(e.message) && e.message.includes(`'${join(home, 'jarvis', 'telegram.json')}'`));
+    assert.equal(telegramConfigFile(), join(home, 'jarvis', 'telegram.json'));
+    mkdirSync(join(process.env.XDG_CONFIG_HOME, 'jarvis'), { recursive: true });
+    writeFileSync(telegramConfigFile(), '{oops');
+    assert.throws(() => readTelegramConfig(), /is not valid JSON/);
+    writeFileSync(telegramConfigFile(), JSON.stringify(conf()));
+    assert.equal(readTelegramConfig().chat, CHAT);
+  } finally { if (had === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = had; }
 });
 
 test('startBridge refuses a config without ids and a chat that is not a forum', async () => {
@@ -416,14 +451,20 @@ test('a chat id that was migrated to a supergroup stops the start with a clear m
 test('real server with the fake SDK: the arbiter text of a workspace arrives in its topic; a Telegram message reaches the arbiter', async () => {
   const probe = createServer(); const port = await listen(probe); probe.close();
   const data = mkdtempSync(join(tmp, 'data-'));
+  const cfgHome = mkdtempSync(join(tmp, 'cfg-'));
   writeRunnersConfig(data, join(data, 'providers'));
   writeCollectorConfig(data, join(data, 'collector-sources'));
-  const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' }, stdio: 'ignore' });
+  const server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(port), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfgHome, JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_ENV_FILE: '/dev/null', JARVIS_TMPGUARD: '0', JARVIS_HEALTH_PROBE: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' }, stdio: 'ignore' });
+  let dead = false; server.on('exit', () => { dead = true; }); // a boot that stops early fails the test at once, not after 30 s of polling
   extras.push(() => server.kill());
   const origin = `http://127.0.0.1:${port}`;
   const post = (p: string, b: object) => fetch(origin + p, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
-    for (let i = 0; i < 300; i++) { if (await fetch(origin + '/api/workspaces').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 100)); }
+    for (let i = 0; i < 300 && !dead; i++) { if (await fetch(origin + '/api/workspaces').then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 100)); }
+    assert.ok(!dead, 'the server exited before it answered (a boot fault: see its data folder)');
+    const tgFile = join(cfgHome, 'jarvis', 'telegram.json');
+    assert.deepEqual(JSON.parse(readFileSync(tgFile, 'utf8')), JSON.parse(readFileSync(resolve('templates/telegram/telegram.example.json'), 'utf8')), 'the server created telegram.json with the example defaults');
+    assert.equal(statSync(tgFile).mode & 0o777, 0o600);
     const ws: any = await (await post('/api/workspaces', { name: 'Live one' })).json();
     const t = fakeTelegram();
     const tp = await listen(t.server);
@@ -441,12 +482,11 @@ test('real server with the fake SDK: the arbiter text of a workspace arrives in 
 });
 
 test('config: Jarvis must be loopback, Telegram https unless loopback', () => {
-  const base = { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_ALLOWED_USER: '1', TELEGRAM_CHAT_ID: '-1' };
-  for (const u of ['http://192.168.1.5:7777', 'http://example.com', 'ftp://127.0.0.1', 'nonsense']) assert.throws(() => configFromEnv({ ...base, JARVIS_URL: u }), /JARVIS_URL/, u);
-  for (const u of ['http://localhost:7777/', 'http://[::1]:7777', 'http://127.0.0.1:1']) assert.ok(configFromEnv({ ...base, JARVIS_URL: u }).jarvis);
-  assert.throws(() => configFromEnv({ ...base, TELEGRAM_API_BASE: 'http://api.example.com' }), /https/);
-  assert.equal(configFromEnv({ ...base, TELEGRAM_API_BASE: 'https://x.example/' }).api, 'https://x.example');
-  assert.equal(configFromEnv({ ...base, TELEGRAM_API_BASE: 'http://127.0.0.1:9' }).api, 'http://127.0.0.1:9');
+  for (const u of ['http://192.168.1.5:7777', 'http://example.com', 'ftp://127.0.0.1', 'nonsense']) assert.throws(() => configFromJson(conf({ jarvisUrl: u })), /jarvisUrl/, u);
+  for (const u of ['http://localhost:7777/', 'http://[::1]:7777', 'http://127.0.0.1:1']) assert.ok(configFromJson(conf({ jarvisUrl: u })).jarvis);
+  assert.throws(() => configFromJson(conf({ apiBase: 'http://api.example.com' })), /https/);
+  assert.equal(configFromJson(conf({ apiBase: 'https://x.example/' })).api, 'https://x.example');
+  assert.equal(configFromJson(conf({ apiBase: 'http://127.0.0.1:9' })).api, 'http://127.0.0.1:9');
 });
 
 test('split never cuts a surrogate pair; redact with an empty token leaves the text', () => {
@@ -631,14 +671,13 @@ test('the first run forwards the last N events: N, 0 and all', async () => {
   }
 });
 
-test('TELEGRAM_BACKFILL: default 10, a number, 0 or all; garbage is rejected', () => {
-  const base = { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_ALLOWED_USER: '1', TELEGRAM_CHAT_ID: '-1' };
-  assert.equal(configFromEnv(base).backfill, 10);
-  assert.equal(configFromEnv(base).gapMs, 3000, 'Telegram allows about 20 messages a minute in a group');
-  assert.equal(configFromEnv({ ...base, TELEGRAM_BACKFILL: '3' }).backfill, 3);
-  assert.equal(configFromEnv({ ...base, TELEGRAM_BACKFILL: '0' }).backfill, 0);
-  assert.equal(configFromEnv({ ...base, TELEGRAM_BACKFILL: 'all' }).backfill, Infinity);
-  for (const v of ['-1', 'ten', '1.5', '99999999', '1e3']) assert.throws(() => configFromEnv({ ...base, TELEGRAM_BACKFILL: v }), /TELEGRAM_BACKFILL/, v);
+test('backfill: default 10, a number, 0 or all; garbage is rejected', () => {
+  assert.equal(configFromJson(conf()).backfill, 10);
+  assert.equal(configFromJson(conf()).gapMs, 3000, 'Telegram allows about 20 messages a minute in a group');
+  assert.equal(configFromJson(conf({ backfill: 3 })).backfill, 3);
+  assert.equal(configFromJson(conf({ backfill: 0 })).backfill, 0);
+  assert.equal(configFromJson(conf({ backfill: 'all' })).backfill, Infinity);
+  for (const v of [-1, 'ten', 1.5, 99999999, '1e3']) assert.throws(() => configFromJson(conf({ backfill: v })), /backfill/, String(v));
 });
 
 test('the cursor is saved before the text is queued', async () => {

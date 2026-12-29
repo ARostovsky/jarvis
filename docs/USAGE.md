@@ -328,7 +328,7 @@ All optional. Set as environment variables before `jarvis` or `npm start`:
 | `PORT` | `7777` | Web UI port |
 | `JARVIS_PERMISSION_MODE` | `auto` | `auto`, `acceptEdits`, `default`, ... |
 | `XDG_DATA_HOME` | `~/.local/share` | Data folder. `jarvis/squads.json` in it is the squads store (roles, logists, ceilings, plugins, the MCP catalog), created from the example on first start; `jarvis/runners.json`, `jarvis/metric-collectors.json` and `jarvis/pipelines.json` are the feature configs, created with defaults on first start ([CONNECTIONS.md](CONNECTIONS.md), [PIPELINES.md](PIPELINES.md#settings)). Restart Jarvis after editing any of these files; a must-have setting that is missing or invalid stops the server with a message |
-| `XDG_CONFIG_HOME` | `~/.config` | Config folder: `jarvis/connections.json` (the gateways and their keys, readable only by you), `jarvis/pins.json` and the env file below |
+| `XDG_CONFIG_HOME` | `~/.config` | Config folder: `jarvis/connections.json` (the gateways and their keys, readable only by you), `jarvis/telegram.json` (the Telegram bridge settings, created with defaults on first start, [TELEGRAM.md](TELEGRAM.md#configuration)), `jarvis/pins.json` and the env file below |
 | `JARVIS_OPEN_CMD` | `xdg-open` (`open` on macOS) | Program that opens a clicked file; it gets the real path as its only argument (tests use a stub) |
 | `JARVIS_FILE_ROOTS` | `/tmp`, `~/Pictures`, `~/Downloads`, `~/Documents`, `~/.local/share/jarvis` (or `$XDG_DATA_HOME/jarvis`), `~/IdeaProjects` | Colon-separated folders whose files chat links may open (see Clickable files) |
 | `JARVIS_OPEN_ITEMS` | `1` | `0` turns off the Open items panel and its prompt text |

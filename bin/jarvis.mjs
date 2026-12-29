@@ -5,7 +5,7 @@ import { openSync, readFileSync, writeFileSync, rmSync, mkdirSync, realpathSync 
 import { join, dirname, resolve } from 'node:path';
 import { homedir, cpus, totalmem } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { statusLines } from '../src/server/env-flag.ts';
+import { statusLines, resolveFlag } from '../src/server/env-flag.ts';
 import { limitedCommand, limitsFromEnv } from '../src/server/limits.ts';
 import { rotateLog } from '../src/server/log-rotate.ts';
 import { waitRestart } from '../src/server/restart-outcome.ts';
@@ -42,6 +42,11 @@ async function start() {
   }
   console.log(`jarvis: ${URL}`);
   if (started) for (const l of statusLines()) console.log(l); // only for a server this run started: a running one keeps its own settings
+  // An unfilled or broken telegram.json stops the bridge child at once: that fault also goes to this terminal, not only the server log.
+  if (started && resolveFlag('JARVIS_TELEGRAM').enabled) {
+    try { const { readTelegramConfig } = await import('../src/telegram/telegram-bridge.ts'); readTelegramConfig(); }
+    catch (e) { console.error(`telegram bridge not started: ${e.message}`); }
+  }
   // Open the tab only on a fresh boot: a check-habit run against an already-up server must not multiply tabs. --no-open suppresses even that.
   if (started && !process.argv.includes('--no-open')) spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL], { detached: true, stdio: 'ignore' }).unref();
 }

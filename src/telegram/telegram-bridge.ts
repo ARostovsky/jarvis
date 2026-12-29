@@ -2,10 +2,11 @@
 // The chat is a forum supergroup: one topic per workspace. Run it with `npm run telegram` (`--pair` prints the chat and sender ids once and exits).
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { localEnvFile, loadLocalEnv } from '../server/local-env.ts';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { dataDir } from '../server/tmpguard.ts';
 import { debugRequest, debugResponse } from '../server/debug-log.ts';
+import { validateAgainst } from '../runners/runner-schema.ts';
 import { LOCK_EXIT } from './telegram-autostart.ts';
 
 export type Cfg = {
@@ -36,30 +37,61 @@ function baseUrl(name: string, value: string, mustBeLoopback: boolean): string {
   return value.replace(/\/+$/, '');
 }
 
-function backfill(v: string | undefined): number {
-  if (v === undefined || v.trim() === '') return 10;
-  if (v.trim() === 'all') return Infinity;
-  if (!/^\d{1,6}$/.test(v.trim())) throw new Error('TELEGRAM_BACKFILL must be a number of events, 0, or all');
-  return Number(v);
+export const TELEGRAM_CONFIG_FILE = 'telegram.json';
+// Secrets belong to config, not data (the connections.json pattern). Read at call time so a test can set XDG_CONFIG_HOME first.
+export const telegramConfigFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'jarvis', TELEGRAM_CONFIG_FILE);
+
+const EXAMPLE = new URL('../../templates/telegram/telegram.example.json', import.meta.url);
+// The created file keeps this text in botToken: an unfilled file fails the start with one clear line, not a 401 from Telegram.
+export const EXAMPLE_TOKEN = 'put the token from @BotFather here';
+
+function backfill(v: unknown): number {
+  if (v === undefined || v === '') return 10;
+  if (v === 'all') return Infinity;
+  return Number(v); // the schema has already proved a whole number from 0 to 999999
 }
 
-// Fail closed: without both ids nothing is forwarded in either direction.
-export function configFromEnv(env: NodeJS.ProcessEnv, pairing = false): Cfg {
-  const token = env.TELEGRAM_BOT_TOKEN;
-  if (!token) throw new Error('TELEGRAM_BOT_TOKEN is not set');
-  const id = (k: string) => {
-    const v = env[k];
-    if (!v || !/^-?\d+$/.test(v.trim())) { if (pairing) return 0; throw new Error(`${k} is not set (a numeric id); run with --pair to find it`); }
-    return Number(v);
+// Fail closed: without both ids nothing is forwarded in either direction. Every schema fault stops the start (unlike the server configs, the bridge has no defaults to fall back on); so does an unfilled file, with one line that names the file and its full path.
+export function configFromJson(raw: unknown, pairing = false, file = telegramConfigFile()): Cfg {
+  const bad = validateAgainst('telegram', raw, TELEGRAM_CONFIG_FILE)[0];
+  if (bad) throw new Error(bad.message);
+  const o = (raw ?? {}) as Record<string, any>;
+  if (o.botToken === EXAMPLE_TOKEN) throw new Error(`${TELEGRAM_CONFIG_FILE}: botToken is not filled in; put the token from @BotFather in ${file}`);
+  const id = (k: string): number => {
+    const v = o[k];
+    if (!Number.isInteger(v) || v === 0) { if (pairing) return 0; throw new Error(`${TELEGRAM_CONFIG_FILE}: ${k} is not set (a numeric id); run with --pair to find it and set it in ${file}`); } // 0 is the created default: no Telegram id is 0
+    return v;
   };
+  const url = (k: string, dflt: string, loopback: boolean) => baseUrl(k, typeof o[k] === 'string' && o[k].trim() ? o[k] : dflt, loopback);
   return {
-    token, user: id('TELEGRAM_ALLOWED_USER'), chat: id('TELEGRAM_CHAT_ID'),
-    jarvis: baseUrl('JARVIS_URL', env.JARVIS_URL || 'http://127.0.0.1:7777', true),
-    api: baseUrl('TELEGRAM_API_BASE', env.TELEGRAM_API_BASE || 'https://api.telegram.org', false), // TELEGRAM_API_BASE: tests only
-    stateFile: env.TELEGRAM_STATE_FILE || join(dataDir(), 'telegram-bridge.json'),
+    token: o.botToken, user: id('allowedUser'), chat: id('chatId'),
+    jarvis: url('jarvisUrl', 'http://127.0.0.1:7777', true),
+    api: url('apiBase', 'https://api.telegram.org', false), // apiBase: tests only
+    stateFile: typeof o.stateFile === 'string' && o.stateFile.trim() ? o.stateFile : join(dataDir(), 'telegram-bridge.json'),
     debounceMs: 1500, syncMs: 10_000, gapMs: 3000, // Telegram allows about 20 messages a minute in a group
-    backfill: backfill(env.TELEGRAM_BACKFILL),
+    backfill: backfill(o.backfill),
   };
+}
+
+// Reads telegram.json; a missing file means the bridge is not set up.
+export function readTelegramConfig(file = telegramConfigFile(), pairing = false): Cfg {
+  let raw: unknown;
+  try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${TELEGRAM_CONFIG_FILE}: ${file} is not there; start Jarvis to get it created with defaults, or cp '${fileURLToPath(EXAMPLE)}' '${file}' and fill in the token and the ids, and keep it private`);
+    throw new Error(`${TELEGRAM_CONFIG_FILE}: ${file} is not valid JSON (${(e as Error).message})`);
+  }
+  return configFromJson(raw, pairing, file);
+}
+
+// The server creates telegram.json from the committed example when it is missing (the voice-config pattern): atomic write, mode 0600 (the file holds the bot token). Returns the created path. No validation here: a fault in the file stops only the bridge child, never the server.
+export function initTelegramConfig(file = telegramConfigFile()): string | undefined {
+  if (existsSync(file)) return;
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, readFileSync(EXAMPLE), { mode: 0o600 });
+  chmodSync(tmp, 0o600); // the mode of writeFileSync is cut by the umask, the chmod is not
+  renameSync(tmp, file);
+  return file;
 }
 
 // General-topic commands. Every value here is typed by the user or produced by a model, so nothing is trusted until it passed these checks.
@@ -291,7 +323,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => {
 });
 
 export async function startBridge(cfg: Cfg): Promise<Handle> {
-  if (!cfg.user || !cfg.chat) throw new Error('TELEGRAM_ALLOWED_USER and TELEGRAM_CHAT_ID are required');
+  if (!cfg.user || !cfg.chat) throw new Error('allowedUser and chatId are required');
   // `quit` ends polling, the SSE readers and the sync; `stop` also aborts a send in flight, and is used only after the queue had its time to drain.
   const quit = new AbortController();
   const stop = new AbortController();
@@ -355,10 +387,10 @@ export async function startBridge(cfg: Cfg): Promise<Handle> {
   const unlock = lock(`${cfg.stateFile}.lock`);
   try {
     const chat = await tg('getChat', { chat_id: cfg.chat });
-    if (!chat?.is_forum) throw new Error('TELEGRAM_CHAT_ID is not a forum supergroup (enable Topics in the group)');
+    if (!chat?.is_forum) throw new Error('chatId is not a forum supergroup (enable Topics in the group)');
   } catch (e) {
     unlock();
-    if (e instanceof TgError && e.migrated) throw new Error('TELEGRAM_CHAT_ID is the id of a group that was upgraded to a supergroup (turning on Topics does this) and has a new id: run `npm run telegram -- --pair` again and set the new TELEGRAM_CHAT_ID');
+    if (e instanceof TgError && e.migrated) throw new Error('chatId is the id of a group that was upgraded to a supergroup (turning on Topics does this) and has a new id: run `npm run telegram -- --pair` again and set the new chatId');
     throw e;
   }
 
@@ -768,20 +800,25 @@ export function describePair(p: Paired): string {
   else if (p.type === 'private') out.push('WARNING: a private chat, not the group. Write in the group (any topic) and run --pair again.');
   if (p.type !== 'private' && p.type !== 'supergroup') out.push(`WARNING: this chat is a ${p.type ?? 'chat of unknown type'}, not a supergroup. Turn on Topics in the group settings (that makes it a supergroup with a new id), write again and run --pair again.`);
   else if (p.type === 'supergroup' && p.forum === false) out.push('WARNING: Topics is off in this group. Turn it on in the group settings, then run --pair again.');
-  out.push('Set TELEGRAM_CHAT_ID and TELEGRAM_ALLOWED_USER to these.');
+  out.push('Set allowedUser and chatId in telegram.json to these.');
   return out.join('\n');
 }
 
 if (import.meta.main) {
-  loadLocalEnv(process.env.TELEGRAM_ENV_FILE || join(dirname(localEnvFile()), 'telegram.env'));
-  const fail = (e: unknown) => {
-    const msg = redact((e as Error).message, process.env.TELEGRAM_BOT_TOKEN || '');
+  // The server passes its own address when it starts the bridge (--jarvis); a manual run takes it from telegram.json.
+  const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
+  const fail = (e: unknown, token = '') => {
+    const msg = redact((e as Error).message, token);
     console.error(msg);
     process.exit(msg.startsWith('another telegram bridge') ? LOCK_EXIT : 1); // the server started us: it tells this apart from a real failure
   };
   const pairing = process.argv.includes('--pair');
+  // A schema fault message echoes the bad value, so the token is redacted even before the config could be built.
+  const tokenOf = () => { try { const o = JSON.parse(readFileSync(telegramConfigFile(), 'utf8')); return typeof o?.botToken === 'string' ? o.botToken : ''; } catch { return ''; } };
+  let cfg: Cfg | undefined;
   try {
-    const cfg = configFromEnv(process.env, pairing);
+    cfg = readTelegramConfig(undefined, pairing);
+    if (arg('jarvis')) cfg.jarvis = baseUrl('jarvisUrl', arg('jarvis')!, true);
     if (pairing) {
       console.log('Write one message to the bot in the group...');
       console.log(describePair(await pair(cfg)));
@@ -791,5 +828,5 @@ if (import.meta.main) {
       for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => void b.stop().then(() => process.exit(0)));
       await b.done;
     }
-  } catch (e) { fail(e); }
+  } catch (e) { fail(e, cfg?.token ?? tokenOf()); }
 }

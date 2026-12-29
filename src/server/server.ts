@@ -15,6 +15,7 @@ import { LOGIST_TEMPLATES } from '../agents/logist-templates.ts';
 import { logLine, logSlow, slowRequestMs, startLagMonitor } from './perf.ts';
 import { startGuard } from './tmpguard.ts';
 import { startTelegram } from '../telegram/telegram-autostart.ts';
+import { initTelegramConfig } from '../telegram/telegram-bridge.ts';
 import { createIntent } from './create-intent.ts';
 import { initRunnersConfig } from '../runners/runners-config.ts';
 import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
@@ -41,6 +42,9 @@ if (fatalConfig.length) {
   for (const m of fatalConfig) process.stderr.write(`${m}\n`);
   process.exit(1);
 }
+// telegram.json is created with the example defaults when missing; the bridge child is its only reader, so a fault in it never stops the server.
+const telegramCreated = initTelegramConfig();
+if (telegramCreated) logLine(`telegram config: created ${telegramCreated} with defaults`);
 const PORT = Number(process.env.PORT ?? 7777);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // GETs that read local data (files, screenshots): a foreign page can embed them as <img>/<iframe> and learn from onload/size what exists. Only our own page may read them.
