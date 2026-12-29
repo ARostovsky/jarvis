@@ -85,11 +85,10 @@
   align-items: center;
   justify-content: center;
 }
-/* the remove button: one framed 24px icon slot like the header's columns button (the glyph sized to
-   the box, the frame on all four sides, the house radius), anchored with the same 3px of air: in the
-   narrow layout to the row's right edge, in the wide grid to the # chip's own right edge (the chip
-   carries the same air in the header); the danger reads in the red hover only, the rest state is
-   the same muted frame in every row, never a brighter box */
+/* the remove button: one frameless 24px icon slot (the glyph sized to the box, the house radius),
+   anchored with the same 3px of air: in the narrow layout to the row's right edge, in the wide grid
+   to the # chip's own right edge (the chip carries the same air in the header); the danger reads in
+   the red hover only, the rest state is the same muted glyph in every row, never a brighter box */
 .jr .x .xb {
   position: absolute;
   right: 3px;
@@ -104,22 +103,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: var(--rule); /* #panels .xb: the id rule `#panels button { border-left: 0 }` must not gut the frame's left side */
   border-radius: var(--radius);
   color: var(--muted);
   line-height: 1;
   font-size: var(--icon-md); /* the glyph fills the slot: the 18px tier of the dialog close cross */
-  transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast);
+  transition: color var(--t-fast), background-color var(--t-fast);
 }
 #panels .jr .xb:hover,
 #panels .jr .xb:focus-visible {
   color: var(--red);
-  border-color: var(--red);
   background: var(--red-a16);
 }
-/* the start stamp of a row: the house tip pattern (a fixed card on the body, clear of the scroll
-   clip), mono like the row's own time cell, below the row's right end so it never sits under the
-   cursor; a long stamp cuts with an ellipsis */
+/* the start stamp of a row's Time cell: the house tip pattern (a fixed card on the body, clear of
+   the scroll clip, the .pn-tip font: the UI family at caption size, weight 600 like every painted
+   tip), below the cell's right end so it never sits under the cursor; a long stamp cuts with an
+   ellipsis */
 .jr-tip {
   position: fixed;
   z-index: 6;
@@ -128,7 +126,7 @@
   border-radius: var(--radius);
   background: var(--tip-bg);
   color: var(--tip-ink);
-  font: 400 var(--fs-caption) var(--font-mono);
+  font: 600 var(--fs-caption) var(--font-ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

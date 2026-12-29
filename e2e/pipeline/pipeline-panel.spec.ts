@@ -412,10 +412,12 @@ test('every column has a handle on its right edge, also an empty one; widths are
     await page.mouse.move(g.x + g.width / 2, g.y + 32);
     await page.mouse.down(); await page.mouse.move(g.x + g.width / 2 + dx, g.y + 32, { steps: 5 }); await page.mouse.up();
   };
-  await drag(J, 1, 70); // the Runner column is 120 px by default
+  // the Runner column sizes to its cells by default: read its rendered track, the drag adds to that
+  const rs = await J.locator('.pn-list').evaluate((l) => Math.round(parseFloat(getComputedStyle(l).gridTemplateColumns.split(' ')[1])));
+  await drag(J, 1, 70);
   await drag(P, 0, -20);
   const jobs = await colsState(page, p.ws, 'jobs'), pipe = await colsState(page, p.ws, 'pipeline:tix');
-  expect(jobs.runnerSource).toBe(190); // 120 px default plus the 70 px drag
+  expect(jobs.runnerSource).toBe(rs + 70); // the rendered auto width plus the 70 px drag
   expect(Object.keys(jobs)).toEqual(['runnerSource']);
   expect(Object.keys(pipe)).toEqual(['ticket']); // each panel keeps its own widths
   // a drag past the visible room keeps the width: the columns are fixed and the zone scrolls sideways (C4)
@@ -446,7 +448,7 @@ test('every column has a handle on its right edge, also an empty one; widths are
   const step = (await colsState(page, p.ws, 'jobs')).step;
   await page.reload(); await open(page, p.wsName);
   await expect(J.locator('li.jr')).toHaveCount(2);
-  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: 190, step });
+  expect(await colsState(page, p.ws, 'jobs')).toEqual({ runnerSource: rs + 70, step });
   expect(await J.locator('.jr .runner-source').count()).toBe(2); // the Runner column exists in every row
   // the popover's Reset removes every stored width of the panel, the entry goes away (a double-click now fits a column instead)
   await J.locator('.ch .cb').click();
@@ -560,7 +562,7 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   drop = await dragCol(page, P, 'title', 'status'); await drop();
   expect(await labels(P)).toEqual(['Agent / run', 'Ticket', 'Title', 'Step', 'Retry', 'Steps', 'Time']);
   const row = P.locator('li.pi[data-item="t3"]');
-  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']); // t3 has no ticket: its row keeps the ticket cell under the header, empty
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status', 'dur']); // t3 has no ticket: its row keeps the ticket cell under the header, empty; its live duration rides the row's right end like every running agent row
   await expect(row.locator('.ptk')).toHaveText(''); // the ticket column shows nothing readable
   await expect(row.locator('.pt')).toHaveClass('pt ptl'); // the ticketless title is the main text of the Title column, ptl only marks it
   // the reason stays on the Title cell's one line, whatever the order
@@ -572,7 +574,8 @@ test('dragging a header label moves the whole column in a Pipelines panel, also 
   const title = await row.locator('.pt').evaluate((e) => e.getBoundingClientRect().width);
   expect(title).toBeGreaterThan(150);
   // same order in every row
-  for (const id of ['t3', 't4']) expect(await cellOrder(P, `li.pi[data-item="${id}"]`, PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status']);
+  for (const id of ['t3', 't4']) expect(await cellOrder(P, `li.pi[data-item="${id}"]`, PIPE_CELLS)).toEqual(['who', 'ticket', 'title', 'status', 'dur']);
+  await expect(P.locator('li.pi[data-item="t3"] .dur')).toHaveText(/^running \d+[sm]$/); // a running agent row carries its live duration, the way a watched run does
   expect(JSON.parse((await orderState(page, p.ws, 'pipeline:tix'))!).slice(0, 3)).toEqual(['who', 'ticket', 'title']);
   expect(await orderState(page, p.ws, 'jobs')).toBeNull(); // each panel keeps its own order
   // keyboard: Alt+ArrowRight moves Ticket one place right, focus stays on it
@@ -612,7 +615,7 @@ test('a saved column order that is junk, has unknown or repeated names, or lacks
   expect(await labels(J)).toEqual(['Time', 'Job', 'Runner', 'Id', 'Step', 'Detail', 'Progress', 'Cost']);
   expect(await labels(P)).toEqual(['Title', 'Ticket', 'Step', 'Retry', 'Steps', 'Agent / run', 'Time']);
   // rows still fill their cells in that order
-  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['title', 'ticket', 'status', 'who']); // t3 has no ticket: the cell stays in its place, empty
+  expect(await cellOrder(P, 'li.pi[data-item="t3"]', PIPE_CELLS)).toEqual(['title', 'ticket', 'status', 'who', 'dur']); // t3 has no ticket: the cell stays in its place, empty; its live duration rides the row's right end
   // junk values read as the default order
   for (const junk of ['{"a":1}', '"str"', '[1,', '7']) {
     await set(junk, junk);
@@ -718,16 +721,16 @@ test('a new pipeline panel starts with its empty columns unchecked; a column the
   await page.mouse.move(pg.x + pg.width / 2, pg.y + 100); await page.mouse.down(); await page.mouse.move(pg.x - 900, pg.y + 100, { steps: 5 }); await page.mouse.up();
   const b = block(page, 'tix'), heads = () => b.locator('.ch > .chc').allTextContents();
   await expect(b.locator('li.pi')).not.toHaveCount(0);
-  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Agent / run', 'Title']); // Retry, Steps and Time have no value in any item yet
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Agent / run', 'Title', 'Time']); // Retry and Steps have no value in any item yet; Time carries the live duration of every running row
   const key = `jarvis.colhidden.${ws}.pipeline:tix`;
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull(); // the default is not a saved choice
   await b.locator('.ch .cb').click();
   const pop = page.locator('.cpop');
   await expect(pop.locator('label', { hasText: 'Retry' }).locator('input')).not.toBeChecked();
   await pop.locator('label', { hasText: 'Retry' }).locator('input').check();
-  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title']);
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title', 'Time']);
   await page.reload(); await open(page, name);
-  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title']); // the choice stays, Steps and Time stay unchecked
+  await expect.poll(heads).toEqual(['Ticket', 'Step', 'Retry', 'Agent / run', 'Title', 'Time']); // the choice stays, Steps stays unchecked
 });
 
 // A wide, untouched pipeline panel of the TIX spec: its header labels and the columns popover.

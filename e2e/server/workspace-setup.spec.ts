@@ -70,6 +70,13 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   const graphs = dlg(page).locator('.mt-graphs input');
   await expect(graphs).toHaveCSS('padding', '0px');
   await expect(graphs).toHaveCSS('width', '13px');
+  // the checkbox rides the label text's line: both spans share its vertical center, one row
+  const mid = (b: any) => b.y + b.height / 2;
+  const box = (await graphs.boundingBox())!;
+  for (const s of await dlg(page).locator('.mt-graphs span').all()) {
+    const sb = (await s.boundingBox())!;
+    expect(Math.abs(mid(sb) - mid(box))).toBeLessThanOrEqual(1);
+  }
   await dlg(page).locator('.mt-graphs').click(); // the label toggles its wrapped checkbox (graphs are on by default)
   await expect(dlg(page).locator('.mt-graphs input')).not.toBeChecked();
   await expect(dlg(page).locator('.dlg-count')).toHaveText('Panel metrics: 1 unsaved change'); // the footer counts the active tab only

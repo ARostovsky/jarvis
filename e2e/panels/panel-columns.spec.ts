@@ -97,8 +97,8 @@ for (const P of PANELS) {
     await expect(popover(page).locator('.rs')).toHaveAttribute('aria-disabled', 'false');
     // the badge counts two, then one again; the button never moves
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').uncheck();
-    // the badge counts only hidden columns some row fills: an empty hidden column (the pipeline's Time) does not count
-    await expect(blk.locator('.cb-slot b')).toHaveText(P.id === 'jobs' ? '2' : '1');
+    // the badge counts only hidden columns some row fills: both do here, the pipeline's Time included, since every running row carries its live duration
+    await expect(blk.locator('.cb-slot b')).toHaveText('2');
     expect((await stable(() => geometry(blk))).btn![1]).toBe(base.btn![1]);
     await popover(page).locator('label', { hasText: P.all.at(-1)! }).locator('input').check();
     await expect(blk.locator('.cb-slot b')).toHaveText('1');
@@ -300,7 +300,7 @@ for (const P of PANELS) {
         const e = await empties();
         expect(e.every(([, x]) => x === null)).toBe(true); // nothing empty is on screen
         expect(await blk.locator(`.ch > .chc[data-col="${flex}"]`).evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(200);
-        expect(await blk.locator('.pn-list').evaluate((el) => parseFloat(getComputedStyle(el).gridTemplateColumns.split(' ')[0]))).toBeGreaterThanOrEqual(253); // the flexible Job column keeps its min and takes the rest
+        expect(await blk.locator('.pn-list').evaluate((el) => parseFloat(getComputedStyle(el).gridTemplateColumns.split(' ')[0]))).toBeGreaterThanOrEqual(213); // the flexible Job column keeps its min (200px track + 13px row pad) and takes the rest
       } else {
         await expect.poll(async () => { const e = await empties(); return e.length > 0 && e.every(([, x]) => x !== null && (x as number) > 0); }, `empty columns at ${w}`).toBe(true);
         expect(await blk.locator(`.ch > .chc[data-col="${flex}"]`).evaluate((e) => (e as HTMLElement).offsetWidth)).toBe(200);

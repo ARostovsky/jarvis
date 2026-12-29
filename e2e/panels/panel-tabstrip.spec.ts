@@ -1,51 +1,68 @@
-import { test, expect, post, createWs, open, tab, uniq, archivePolling } from '../helpers.ts';
+import { test, expect, createWs, open, say, tab, tmp, uniq, archivePolling } from '../helpers.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-// The chat window above the tab strip: dragged to the top of the viewport the panel sits over the
-// strip band (fixed at the top, z 2) and the SETTINGS head (z 3), and its own header buttons keep
-// their clicks; the strip keeps its clicks on the surface that stays visible beside the panel.
+// The workspace tab band (#tabs, with the SETTINGS #gear on the same fixed band) is the hard
+// ceiling of the free windows: the chat panel (panelgeom.js) and the docs dialog (mdview.js)
+// clamp their top edge under it on every drag, resize, restore and browser shrink, so no window
+// part renders over the band. The z 4 click-through fix (28435b5d) stays: the surfaces beside a
+// window keep their clicks, and with the clamp the band keeps all of its own.
 
 test.afterEach(({ page }) => archivePolling(page));
 
-test('the chat header buttons stay clickable when the window top covers the tab strip', async ({ page }) => {
+test('the chat panel top clamps below the tab band on a drag, a stored top and a browser shrink', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const name = uniq('topclick');
+  const name = uniq('topclamp');
   await createWs(page, name);
   await open(page, name);
+  const bar = await page.evaluate(() => (window as any).barBottom());
+  expect(bar).toBeGreaterThan(0); // the band measures: #tabs and #gear bottoms, whichever sits lower
   const g = (await page.locator('#pgripT').boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
-  await page.mouse.move(g.x + g.width / 2, 0, { steps: 5 }); // the top grip to the viewport top: the panel top edge rises above the strip band
+  await page.mouse.move(g.x + g.width / 2, 0, { steps: 5 }); // the top grip dragged to the viewport top: the panel stops under the band
   await page.mouse.up();
-  await expect(page.locator('#panel')).toHaveCSS('top', '0px');
-  await page.locator('#pview').click(); // under the strip band before the fix: the click died on #tabs
+  await expect(page.locator('#panel')).toHaveCSS('top', `${bar}px`);
+  await page.locator('#pview').click(); // the header buttons keep their clicks at the clamped seat
   await expect(page.locator('#viewMenu')).toHaveClass(/open/);
-  await page.locator('#pview').click(); // the menu toggles both ways through the band
+  await page.locator('#pview').click();
   await expect(page.locator('#viewMenu')).not.toHaveClass(/open/);
-  await page.locator('#pclose').click(); // the corner cross sits under the SETTINGS head
+  await tab(page, name).click(); // the band keeps its clicks: no window part renders over it
+  await expect(tab(page, name)).toHaveClass('active');
+  await page.locator('#pclose').click();
   await expect(page.locator('#panel')).not.toHaveClass('open');
+  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, t: 0 })); // a top from before the clamp (or a corrupt store) re-clamps on apply
+  await expect(page.locator('#panel')).toHaveCSS('top', `${bar}px`);
+  await page.setViewportSize({ width: 1000, height: 500 }); // a browser shrink re-clamps through the resize path
+  await expect(page.locator('#panel')).toHaveCSS('top', `${bar}px`);
 });
 
-test('the tab strip keeps its clicks on the surface that stays visible beside the overlapped panel', async ({ page }) => {
+test('the docs dialog top clamps below the tab band on a head drag and a stored box restore', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  // The panel covers the strip's left end, so the strip keeps its clicks only on the surface to its right. That surface
-  // exists only on a busy strip: the shared list may start near empty on a quiet worker, and then the new tab (the row's
-  // right end) still sits inside the panel footprint and its click dies on the panel. The seeds make the surface real.
-  const seeds: string[] = [];
-  for (let i = 0; i < 5; i++) seeds.push(await createWs(page, uniq('seed')));
-  const nameA = uniq('stripa'), nameB = uniq('stripb');
-  await createWs(page, nameA);
-  await open(page, nameA);
-  const g = (await page.locator('#pgripT').boundingBox())!;
-  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  const dir = tmp('mdclamp'), md = join(dir, `${uniq('c')}.md`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(md, '# Clamp\n');
+  const name = uniq('mdclamp');
+  const id = await createWs(page, name);
+  await open(page, name);
+  await say(page, id, `say see ${md}`);
+  await page.locator(`#log a[href="/api/local-file?path=${encodeURIComponent(md)}"]`).last().click();
+  const view = page.locator('#mdview[open]');
+  await expect(view).toBeVisible();
+  const bar = await page.evaluate(() => (window as any).barBottom());
+  const hb = (await view.locator('.dlg-head').boundingBox())!;
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + 8);
   await page.mouse.down();
-  await page.mouse.move(g.x + g.width / 2, 0, { steps: 5 });
+  await page.mouse.move(hb.x + hb.width / 2, 0, { steps: 5 }); // the head dragged to the viewport top: the dialog stops under the band
   await page.mouse.up();
-  await expect(page.locator('#panel')).toHaveCSS('top', '0px');
-  // The panel moves to the left edge (panelBox.x is the right inset, panel.css `right: var(--panel-x)`): the seeded tabs
-  // sit under its overlap and the new tab lands on the strip surface that stays visible beside the panel.
-  await page.evaluate(() => (window as any).setPanel({ ...(window as any).panelBox, x: innerWidth - (window as any).panelBox.w }));
-  await createWs(page, nameB);
-  await tab(page, nameB).click();
-  await expect(tab(page, nameB)).toHaveClass('active');
-  for (const ws of seeds) await post(page, '/api/workspaces/archive', { ws }); // the seeds are this test's own: never leak them into the batch's shared server
+  await expect(view).toHaveCSS('top', `${bar}px`);
+  await view.locator('.dlg-x').click();
+  await expect(view).toBeHidden();
+  await page.evaluate(() => localStorage.setItem('jarvis.mdbox', JSON.stringify({ x: 40, y: 0, w: 900, h: 400 }))); // a stored box from above the band
+  await page.reload();
+  await page.waitForFunction('es.readyState === 1 && !replaying');
+  await page.locator(`#log a[href="/api/local-file?path=${encodeURIComponent(md)}"]`).last().click(); // the first open after the reload restores through the clamp
+  await expect(view).toBeVisible();
+  await expect(view).toHaveCSS('top', `${bar}px`);
+  expect((await view.boundingBox())!.y).toBeGreaterThanOrEqual(bar);
 });

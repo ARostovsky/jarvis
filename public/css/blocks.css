@@ -496,3 +496,11 @@ html.po-drag * {
      never reads as a row cut off mid-height */
   padding: 4px 12px 4px;
 }
+/* two plain rows panels: their rows sit a little deeper than the list inset, so their text
+   lines up with the titled rows of the other panels */
+#pnb-open-items > ul > li {
+  padding-left: 10px;
+}
+#pnb-crons > ul > li {
+  padding-left: 14px;
+}

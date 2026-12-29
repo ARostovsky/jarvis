@@ -677,11 +677,11 @@ test('running rows share one duration tier: minutes only, then hours with padded
   await expect.poll(texts).toEqual(['running 0h 03m', 'running 0h 47m', 'running 1h 05m']);
 });
 
-// The remove cross of an ended row: one framed 24px icon slot (the glyph sized to the box, the frame
-// on all four sides, the house radius) riding the # column, its slot exactly under the header's #
-// chip slot, its right edge meeting the chip's own right edge (both carry the same 3px of air), the
-// danger red only on its own hover (a plain row hover changes nothing).
-test('the remove cross: a framed 24px slot under the # chip, aligned with its right edge, red only on its own hover', async ({ page }) => {
+// The remove cross of an ended row: one frameless 24px icon slot (the glyph sized to the box, the
+// house radius) riding the # column, its slot exactly under the header's # chip slot, its right edge
+// meeting the chip's own right edge (both carry the same 3px of air), the danger red only on its own
+// hover (a plain row hover changes nothing).
+test('the remove cross: a frameless 24px slot under the # chip, aligned with its right edge, red only on its own hover', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('d1', { state: 'done', label: 'Done one', startedAt: new Date(Date.now() - 3600_000).toISOString(), finishedAt: new Date().toISOString() });
@@ -703,15 +703,15 @@ test('the remove cross: a framed 24px slot under the # chip, aligned with its ri
   expect([seat.w, seat.h], 'the cross is the square 24px icon slot').toEqual([24, 24]);
   expect(seat.fs, 'the glyph fills the box').toBe('18px');
   expect(seat.radius, 'the house radius').toBe('2px');
-  expect(new Set(seat.borders).size, 'the frame sits on all four sides alike').toBe(1);
-  expect(seat.borders[0]).not.toBe('0px');
-  expect(seat.shadow, 'no glow ring, the frame alone').toBe('none');
+  expect(new Set(seat.borders).size, 'the frameless slot: no border on any side').toBe(1);
+  expect(seat.borders[0], 'the cross carries no frame').toBe('0px');
+  expect(seat.shadow, 'no glow ring, the bare glyph alone').toBe('none');
   expect(seat.seat, 'the cross slot sits exactly under the # chip slot').toBe(0);
   expect(seat.chip, 'the cross right edge meets the # chip own right edge').toBe(0);
   expect(seat.air, 'the cross carries the same 3px of air to the column edge as the chip').toBe(3);
   expect(seat.cbAir, 'the # chip carries the same air in its column').toBe(3);
   // the wide-grid cell rule clips every .l1 child; the 24px cross sits in an 18px cell, so the slot
-  // must stay unclipped or the frame loses its top and bottom sides (the stripes defect)
+  // must stay unclipped or the glyph loses its top and bottom rows (the stripes defect)
   expect(await xb.evaluate((e) => getComputedStyle(e.closest('.x') as Element).overflow), 'the slot clips nothing of the taller cross').toBe('visible');
   const shot = (await xb.screenshot()).toString('base64');
   const edges = await page.evaluate(async (b64) => {
@@ -722,12 +722,13 @@ test('the remove cross: a framed 24px slot under the # chip, aligned with its ri
     const px = (x: number, y: number) => { const i = 4 * (y * c.width + x); return [d[i], d[i + 1], d[i + 2]] as const; };
     const ref = px(3, 3), mid = (n: number) => Math.floor(n / 2);
     const ink = (x: number, y: number) => { const p = px(x, y); return Math.abs(p[0] - ref[0]) + Math.abs(p[1] - ref[1]) + Math.abs(p[2] - ref[2]) > 50; };
-    // a 2px band per side: the absolute cross sits on a fractional y, so the 1px frame line can land one device row outside the crop
+    // a 2px band per side must stay bare: the glyph keeps its 3px of air, so no ink may reach the crop
+    // edge on any side, frame or stripe
     const band = (pts: [number, number][]) => pts.some(([x, y]) => ink(x, y));
     const mx = mid(c.width), my = mid(c.height);
     return { top: band([[mx, 0], [mx, 1]]), bottom: band([[mx, c.height - 1], [mx, c.height - 2]]), left: band([[0, my], [1, my]]), right: band([[c.width - 1, my], [c.width - 2, my]]) };
   }, shot);
-  expect(edges, 'the frame paints on all four sides, not only the left and right stripes').toEqual({ top: true, bottom: true, left: true, right: true });
+  expect(edges, 'no frame or stripe paints at the slot edge, the bare glyph floats in its air').toEqual({ top: false, bottom: false, left: false, right: false });
   // the row hover alone leaves the cross at its rest state
   await row.locator('.lab').hover();
   const rest = await xb.evaluate((e) => { const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor, cs.borderColor]; });
@@ -741,25 +742,34 @@ test('the remove cross: a framed 24px slot under the # chip, aligned with its ri
 });
 
 // The start stamp of a row rides the painted .jr-tip (the house tip pattern: a fixed card on the
-// body, mono, below the row, clear of the pointer), never the native title with its own font.
-test('the start stamp of a row: the painted tip below the row, never the native title', async ({ page }) => {
+// body, the house tip font, below the row, clear of the pointer), never the native title with its
+// own font. The tip belongs to the Time cell alone: the other columns stay quiet.
+test('the start stamp of a row: the painted tip on the Time cell only, in the house tip font, never the native title', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const p = await jobsWorkspace(page);
   p.set('t1', { state: 'running', label: 'Run one', startedAt: new Date(Date.now() - 60_000).toISOString() });
   await watchRunners(page, p.ws, p.name, ['t1']);
   const row = jobRow(page, p.name, 't1');
   await expect(row).toBeVisible();
-  await expect(row).toHaveAttribute('data-tip', /^started /);
+  const dur = row.locator('.dur');
+  await expect(dur).toHaveAttribute('data-tip', /^started /);
   expect(await row.getAttribute('title'), 'no native title over the painted tip').toBeNull();
-  await row.locator('.lab').hover();
+  expect(await dur.getAttribute('title'), 'no native title over the painted tip').toBeNull();
   const tip = page.locator('.jr-tip');
+  await row.locator('.lab').hover(); // the Job column: no tip there
+  await expect(tip).toHaveCount(0);
+  await row.locator('.runner-source').hover(); // the Runner column: no tip there either
+  await expect(tip).toHaveCount(0);
+  await dur.hover();
   await expect(tip).toHaveText(/^started /);
   const read = await tip.evaluate((e) => {
-    const li = document.querySelector('.jr[data-tip]')!, t = e.getBoundingClientRect(), r = li.getBoundingClientRect(), cs = getComputedStyle(e);
-    return { top: t.top, rowBottom: r.bottom, left: t.left, rowRight: r.right, mono: cs.fontFamily, size: cs.fontSize, max: cs.maxWidth, ell: cs.textOverflow, events: cs.pointerEvents };
+    const cell = document.querySelector('.jr [data-tip]')!, t = e.getBoundingClientRect(), r = cell.getBoundingClientRect(), cs = getComputedStyle(e);
+    return { top: t.top, cellBottom: r.bottom, left: t.left, cellRight: r.right, fam: cs.fontFamily, wght: cs.fontWeight, size: cs.fontSize, max: cs.maxWidth, ell: cs.textOverflow, events: cs.pointerEvents };
   });
-  expect(read.top).toBeGreaterThanOrEqual(read.rowBottom + 3); // below the row, never under the cursor
-  expect(read.mono).toContain('JetBrains Mono'); // mono like the row's own time cell
+  expect(read.top).toBeGreaterThanOrEqual(read.cellBottom + 3); // below the cell, never under the cursor
+  expect(read.left).toBeLessThanOrEqual(read.cellRight); // under the Time cell's right end
+  expect(read.fam).toContain('Rajdhani'); // the house UI family, like every painted tip (.pn-tip)
+  expect(read.wght).toBe('600'); // the house tip weight
   expect(read.size).toBe('14px'); // the app text size
   expect(read.max).toBe('320px'); // a long stamp cuts with an ellipsis
   expect(read.ell).toBe('ellipsis');

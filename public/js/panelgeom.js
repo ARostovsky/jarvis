@@ -16,9 +16,18 @@ function loadPanel() {
   return { ...PANEL0(), ...own };
 }
 export let panelBox = loadPanel();
+// The top band (#tabs with the SETTINGS #gear beside it, two DOM objects on one fixed band) is the
+// hard ceiling of every free window: the panel below and the docs dialog (mdview.js, the same bound)
+// clamp their top edge under it, so no drag, resize or stored geometry can cover or rise past it.
+// Measured live, never cached: the strip only grows as its tabs render, and a value pinned at boot
+// (the empty strip) would seat a window over the band's bottom edge.
+export function barBottom() {
+  const t = $('tabs').getBoundingClientRect(), g = $('gear').getBoundingClientRect();
+  return Math.ceil(Math.max(t.bottom, g.bottom));
+}
 export function setPanel(p) {
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
-  const w = clamp(p.w, PANEL_MIN_W, innerWidth - 240), t = clamp(p.t, 0, innerHeight - p.b - 200);
+  const w = clamp(p.w, PANEL_MIN_W, innerWidth - 240), t = clamp(p.t, barBottom(), innerHeight - p.b - 200);
   panelBox = { w, t, x: clamp(p.x, 0, innerWidth - w), b: clamp(p.b, 0, innerHeight - t - 200) };
   for (const k in panelBox) document.documentElement.style.setProperty(`--panel-${k}`, `${Math.round(panelBox[k])}px`);
 }

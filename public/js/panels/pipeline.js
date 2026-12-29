@@ -212,6 +212,7 @@ export function itemCells(d, i, o = {}) {
     // the failed run's error rides the item's one line in the Title cell: the cell's ellipsis clips it, the full text in the title
     if (run.state === 'failed' && run.error) { pt.append(' \u00b7 ', Object.assign(h('span', 'err', run.error), { title: run.error })); pt.title = `${i.title ?? ''} \u00b7 ${run.error}`; }
   } else if (i.state === 'running' && !i.cut && i.agent && agents.has(i.agent)) { const b = h('button', 'pa', i.agent); b.type = 'button'; b.dataset.fk = `g:${i.id}`; b.title = `Open agent ${i.agent}`; b.onclick = () => ui.select(i.agent); l2.append(cell('pwho', b)); }
+  if (!run && i.state === 'running' && !i.cut && i.startedAt && Date.parse(i.startedAt)) { const t = h('span', 'dur'); t.dataset.s = i.startedAt; if (i.queued) t.dataset.w = 'in line'; tickDur(t); l1.append(t); } // an agent or script step: every running row carries a live duration, counting from the step's start the way a watched run counts from its own; a row in line at a serial step counts from when it entered the line and reads "in line Xm"
   for (const col of cols) l2.append(checkCell(col) ?? '');
   li.append(l1, l2);
   if (i.state === 'escalated' && (i.escTo ?? d.escalateTo) !== 'arbiter') { // this escalation is routed to the user too (an escalate.rules match may differ per item): the answer dialog is one click away

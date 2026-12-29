@@ -176,7 +176,8 @@ test('sideways scroll with nothing sticky at 700 px, every row one line', async 
     return { over, x0, x1: Math.round(lab.getBoundingClientRect().left), hs, head: getComputedStyle(el.querySelector('.ch')!).position, sl: body.scrollLeft };
   });
   expect(m.over).toBeGreaterThan(0); // the tracks are wider than the zone: it scrolls sideways
-  expect(Math.abs(m.x0 - m.x1 - 200)).toBeLessThanOrEqual(1); // the Job cell moved with the scroll: nothing is sticky
+  expect(m.sl).toBeGreaterThan(0); // the content-sized tracks leave less room than the 200 px asked, the scroll clamps to what there is
+  expect(Math.abs(m.x0 - m.x1 - m.sl)).toBeLessThanOrEqual(1); // the Job cell moved with the scroll: nothing is sticky
   expect(m.head).toBe('relative');
   for (const h of m.hs) expect(h).toBeLessThan(34); // one line per run, the long detail clips with an ellipsis
   expect(Math.max(...m.hs) - Math.min(...m.hs)).toBeLessThanOrEqual(3); // the long detail adds no line
