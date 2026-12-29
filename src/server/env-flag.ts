@@ -1,4 +1,5 @@
-// On/off switches (JARVIS_VOICE, JARVIS_TELEGRAM) from the shell or the Jarvis env file. `1` is on, `0` is off, `also` values (voice: `cpu`) are on with a mode. Unset or empty falls through to the next source; a garbage value logs one warning per name and source and falls through too. Order: shell, env file, off.
+// On/off switches (JARVIS_VOICE, JARVIS_TELEGRAM) from the shell or the Jarvis env file. `1` is on, `0` is off. Unset or empty falls through to the next source; a garbage value logs one warning per name and source and falls through too. Order: shell, env file, off.
+
 export type Flag = { enabled: boolean; source: 'shell' | 'env file' | 'default'; mode?: string };
 
 // Filled by local-env.ts: the parsed env file and the names it supplied (not set in the shell). process.env alone cannot show a garbage shell value behind a good file value.
@@ -22,4 +23,4 @@ export const resolveFlag = (name: string, ...also: string[]): Flag => pickFlag(n
 
 // The lines `jarvis start` prints; also what the arguments of the resolver mean to a reader.
 export const flagLine = (label: string, f: Flag) => `${label}: ${f.enabled ? 'enabled' : 'disabled'}${f.mode ? `, ${f.mode} mode` : ''} (${f.source})`;
-export const statusLines = () => [flagLine('voice input', resolveFlag('JARVIS_VOICE', 'cpu')), flagLine('telegram bridge', resolveFlag('JARVIS_TELEGRAM'))];
+export const statusLines = () => [flagLine('voice input', resolveFlag('JARVIS_VOICE')), flagLine('telegram bridge', resolveFlag('JARVIS_TELEGRAM'))];

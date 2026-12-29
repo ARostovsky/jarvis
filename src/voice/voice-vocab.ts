@@ -4,13 +4,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { getVoiceConfig } from './voice-config.ts';
 
 export const MAX_WORD = 80;
 export const MAX_FILE = 8 * 1024;
-// shortcut: the sidecar's real budget is 223 tokens minus the default and JARVIS_VOICE_PROMPT; this is a fixed estimate, fine for a warning.
+// shortcut: the sidecar's real budget is 223 tokens minus the built-in prompt and the extra terms; this is a fixed estimate, fine for a warning.
 const BUDGET_TOKENS = 150;
 
-export const vocabFile = () => process.env.JARVIS_VOICE_VOCAB?.trim() || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'jarvis', 'voice-vocab.txt');
+export const vocabFile = () => getVoiceConfig().vocabFile.trim() || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'jarvis', 'voice-vocab.txt');
 const isWord = (l: string) => l !== '' && !l.startsWith('#');
 const lines = (text: string) => text.replace(/\r?\n$/, '').split(/\r?\n/).filter((_, i, a) => a.length > 1 || a[0] !== '');
 const wordsOf = (ls: string[]) => ls.map((l) => l.trim()).filter(isWord);

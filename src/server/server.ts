@@ -20,6 +20,7 @@ import { createIntent } from './create-intent.ts';
 import { initRunnersConfig } from '../runners/runners-config.ts';
 import { initCollectorConfig } from '../metric-collectors/metric-collectors-config.ts';
 import { initPipelinesConfig } from '../pipeline/pipelines-config.ts';
+import { initVoiceConfig, getVoiceConfig } from '../voice/voice-config.ts';
 import { initConnectionsConfig } from '../agents/connections-config.ts';
 import { initSquadsConfig } from '../agents/squads-config.ts';
 import { health, current as healthNow } from './health.ts';
@@ -31,6 +32,7 @@ initRunnersConfig(); // a must-have fault in runners.json ends the process here,
 initCollectorConfig(); // the same for a must-have fault in metric-collectors.json
 seedBundledCollectors(); // the bundled host-metrics collector: seeded once at start, an untouched install moves to the current template
 initPipelinesConfig(); // the same for a must-have fault in pipelines.json
+initVoiceConfig(); // the same for a must-have fault in voice.json
 // connections.json and squads.json: warnings and the create line go to the log, a must-have fault ends the process here. A missing connections.json is fine (only the login runs), a missing squads.json is created from the example.
 const connectionsBoot = initConnectionsConfig();
 const squadsBoot = initSquadsConfig();
@@ -54,7 +56,7 @@ function ownPage(req: IncomingMessage): boolean {
   const from = req.headers.origin ?? req.headers.referer; // no fetch metadata (old clients, tests): a sent Origin/Referer must be ours
   return !from || ORIGINS.has(from.replace(/^(https?:\/\/[^/]+).*$/, '$1'));
 }
-// Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on. The /api/voice routes and `voice` in /api/workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
+// Voice input is opt-in: voice.ts is not even loaded unless JARVIS_VOICE is on (the env flag, like JARVIS_TELEGRAM). The /api/voice routes and `voice` in /api/workspaces appear once its preflight passed (after listen, so a slow preflight never delays the start).
 let voice: { maxS: number } | undefined;
 const PUBLIC = resolve(import.meta.dirname, '..', '..', 'public');
 const ASSET_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -255,7 +257,7 @@ const server = createServer(async (req, res) => {
         const squad = resolveSquad(w.meta.squadId);
         return { ...w.summary(), squadId: squad?.id ?? null, squadLabel: squad?.name ?? null, arbiterModel: squad?.arbiter?.model ?? ARBITER_MODEL };
       }),
-      archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: process.env.JARVIS_VOICE_AUTOSEND !== '0', voiceMaxS: voice?.maxS
+      archived: listArchived(), settingsModel: SETTINGS_MODEL, voice: !!voice, voiceAutosend: getVoiceConfig().autosend, voiceMaxS: voice?.maxS
     };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   } else if (req.method === 'GET' && url.pathname === '/api/connections') {
@@ -459,7 +461,7 @@ function boot() {
   startLagMonitor();
   loadWorkspaces();
   startGuard(() => workspaces.values());
-  if (resolveFlag('JARVIS_VOICE', 'cpu').enabled) {
+  if (resolveFlag('JARVIS_VOICE').enabled) {
     import('../voice/voice.ts').then((m) => m.initVoice()).then((v) => {
       if (!v) return;
       // Same Origin and content-type checks as every POST (the commands table), level included: it renews the lease. One recording at a time; start returns an id that the other calls must pass.

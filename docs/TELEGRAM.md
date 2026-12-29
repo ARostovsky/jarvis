@@ -98,9 +98,9 @@ You need a Telegram account and a running Jarvis.
 
 ### Start with Jarvis
 
-Jarvis starts the bridge itself when you ask for it, like voice input:
+Jarvis starts the bridge itself when you ask for it:
 
-- Set `JARVIS_TELEGRAM=1` in the environment or as a line in the Jarvis env file (`~/.config/jarvis/env`). `1` turns it on, like `JARVIS_VOICE`; `0` or unset turns it off.
+- Set `JARVIS_TELEGRAM=1` in the environment or as a line in the Jarvis env file (`~/.config/jarvis/env`). `1` turns it on; `0` or unset turns it off.
 - Any other value is reported in the log and ignored, and the next source decides: shell, then env file, then off. A variable in the shell wins over the file, so `JARVIS_TELEGRAM=0` switches it off even when the file says `1`.
 - `JARVIS_TELEGRAM` in the env file applies to every Jarvis instance started with that file. A second instance on another `PORT` or data dir starts its own bridge, and that bridge talks to its own Jarvis via `PORT`.
 - `jarvis start` and `jarvis restart` print one status line when they start the server, for example `telegram bridge: enabled (shell)` or `telegram bridge: disabled (default)`. A value that is not `1` or `0` is reported there too and ignored. A server that is already running is not touched and prints no such line.

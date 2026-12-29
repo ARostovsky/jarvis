@@ -1,4 +1,4 @@
-// Stand-in for pw-record (JARVIS_VOICE_CAPTURE_CMD="node e2e/fake-capture.ts [mode] [pidfile]"): raw 16 kHz mono s16le on stdout, 100 ms (3200 bytes) of a constant tone every 100 ms, the first block at once.
+// Stand-in for pw-record (the captureCommand setting of voice.json: ["node", "e2e/fake-capture.ts", mode, pidfile]): raw 16 kHz mono s16le on stdout, 100 ms (3200 bytes) of a constant tone every 100 ms, the first block at once.
 // mode: tone (default, amplitude 8000), odd (tone in blocks of 3201 bytes, so chunk edges fall inside a sample), silent (prints nothing), exit (prints an error and exits 1).
 import { writeFileSync } from 'node:fs';
 const [mode = 'tone', pidfile] = process.argv.slice(2);

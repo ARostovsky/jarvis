@@ -13,7 +13,6 @@ probe.close();
 const tmp = mkdtempSync(join(tmpdir(), 'jarvis-tmp-test-squads-'));
 Object.assign(process.env, { PORT: String(port), XDG_DATA_HOME: join(tmp, 'data'), XDG_CONFIG_HOME: join(tmp, 'config'), JARVIS_FAKE_SDK: resolve('e2e/fake-sdk.ts'), JARVIS_TMPGUARD: '0', JARVIS_STATUS_URL: 'http://127.0.0.1:1/' });
 process.env.JARVIS_ENV_FILE ??= '/dev/null';
-delete process.env.JARVIS_VOICE;
 const { addWorkspace } = await import('../../src/agents/agents.ts');
 await import('../../src/server/server.ts'); // listens on PORT at import
 after(() => { setTimeout(() => process.exit(0), 100); });

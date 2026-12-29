@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, tmp, type Page } from '../../../e2e/helpers.ts';
-import { writeServerConfigs } from '../../../e2e/runners-config-file.ts';
+import { writeServerConfigs, writeVoiceConfig } from '../../../e2e/runners-config-file.ts';
 import { PORT as MAIN_PORT } from '../../../playwright.config.ts';
 import { ffmpeg, animate } from './animate.ts';
 import { seedWs, spawned, user, said, finished, reported, usedContext, session, seedDocsGateway, MODEL, wideChat, expectChatWide, expectChatHistory, centerCore, type Ev } from './scene.ts';
@@ -28,20 +28,22 @@ let serverData = ''; // the voice server's XDG_DATA_HOME
 test.beforeAll(() => {
   const data = tmp('docvoiceshots');
   serverData = join(data, 'jarvis');
-  writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
+  writeServerConfigs(data); // a fresh data dir would otherwise log the config-created lines
   const cfg = tmp('docvoiceshots-cfg');
   seedDocsGateway(data, cfg); // the via line of every full-page shot names the plain default login, and the server gets its own config home, never the real one
+  writeVoiceConfig(data, {
+    command: [process.execPath, join(import.meta.dirname, 'fake-voice-docs.ts')],
+    muteCommand: [process.execPath, join(import.meta.dirname, '..', '..', '..', 'e2e', 'fake-mute.ts'), join(tmp('docvoicesink'), 'sink')],
+    muteOutput: false,
+    captureCommand: [process.execPath, join(import.meta.dirname, '..', '..', '..', 'e2e', 'fake-capture.ts')],
+  });
   server = spawn(process.execPath, ['src/server/server.ts'], {
     cwd: join(import.meta.dirname, '..', '..', '..'),
     env: {
-      ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg,
+      ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: cfg, JARVIS_VOICE: '1',
       JARVIS_FAKE_SDK: join(import.meta.dirname, '..', '..', '..', 'e2e', 'fake-sdk.ts'),
-      JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1',
+      JARVIS_STATUS_URL: 'http://127.0.0.1:1/',
       JARVIS_FAKE_SDK_MODEL: MODEL, // a paid scene: a live session reports the anthropic-class model, never the bare fake default
-      JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, 'fake-voice-docs.ts')}`,
-      JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', '..', 'e2e', 'fake-mute.ts')} ${join(tmp('docvoicesink'), 'sink')}`,
-      JARVIS_VOICE_MUTE_OUTPUT: '0',
-      JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', '..', 'e2e', 'fake-capture.ts')}`,
     },
     stdio: 'ignore',
   });

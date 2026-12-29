@@ -1,4 +1,4 @@
-// Stand-in for wpctl (JARVIS_VOICE_MUTE_CMD="node e2e/fake-mute.ts <statefile>"): the sink state lives in <statefile> ("1" = muted, missing = unmuted); every set-mute is appended to <statefile>.log; an unmute fails while <statefile>.fail exists.
+// Stand-in for wpctl (the muteCommand setting of voice.json: ["node", "e2e/fake-mute.ts", statefile]): the sink state lives in <statefile> ("1" = muted, missing = unmuted); every set-mute is appended to <statefile>.log; an unmute fails while <statefile>.fail exists.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 const [file, cmd, , val] = process.argv.slice(2);
 if (cmd === 'inspect') console.log('id 1, type PipeWire:Interface:Node\n  * node.name = "fake-sink"'); // the id and name the muter records

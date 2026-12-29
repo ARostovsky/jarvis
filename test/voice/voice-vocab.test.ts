@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { voiceVocab, MAX_WORD, MAX_FILE } from '../../src/voice/voice-vocab.ts';
+import { voiceVocab, vocabFile, MAX_WORD, MAX_FILE } from '../../src/voice/voice-vocab.ts';
+import { resolveVoiceConfig, setVoiceConfig } from '../../src/voice/voice-config.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'jarvis-vocab-'));
 
-test('uses JARVIS_VOICE_VOCAB, creates the folder and file on add, list creates nothing', () => {
+test('uses the vocabFile setting, creates the folder and file on add, list creates nothing', () => {
   const d = dir();
   const f = join(d, 'sub', 'v.txt');
-  process.env.JARVIS_VOICE_VOCAB = f;
+  const was = resolveVoiceConfig({}, []);
+  setVoiceConfig({ ...was, vocabFile: f });
   try {
+    assert.equal(vocabFile(), f);
     assert.deepEqual(voiceVocab('list').words, []);
     assert.equal(existsSync(f), false);
     const r = voiceVocab('add', [' Кафка ', 'Grafana']);
@@ -19,7 +22,7 @@ test('uses JARVIS_VOICE_VOCAB, creates the folder and file on add, list creates 
     assert.equal(r.total, 2);
     assert.equal(readFileSync(f, 'utf8'), 'Кафка\nGrafana\n');
     assert.deepEqual(readdirSync(join(d, 'sub')), ['v.txt']); // no temp file left
-  } finally { delete process.env.JARVIS_VOICE_VOCAB; }
+  } finally { setVoiceConfig(was); }
 });
 
 test('add dedupes case-insensitively, rejects bad words, keeps comments and other lines', () => {

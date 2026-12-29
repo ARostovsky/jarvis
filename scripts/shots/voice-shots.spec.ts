@@ -1,6 +1,6 @@
 // Screenshots of the voice input states: the idle mic button, the recording strip and the cancelled
-// tap. Voice is off on the shared shots server (the e2e config strips JARVIS_* env), so this spec
-// starts its own server with the stub sidecar, the stub mute and the stub capture command, like
+// tap. Voice is off on the shared shots server (the JARVIS_VOICE flag keeps it off), so this spec starts its
+// own server with the stub sidecar, the stub mute and the stub capture command, like
 // e2e/voice/voice.spec.ts. Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4753 npm run shots:voice
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, open, uniq, tmp, type Page } from '../../e2e/helpers.ts';
-import { writeServerConfigs } from '../../e2e/runners-config-file.ts';
+import { writeServerConfigs, writeVoiceConfig } from '../../e2e/runners-config-file.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 
 const dir = process.env.SHOTS_DIR;
@@ -21,17 +21,20 @@ const URL = `http://127.0.0.1:${PORT}`;
 let server: ChildProcess | undefined;
 test.beforeAll(() => {
   const data = tmp('voiceshots');
-  writeServerConfigs(data); // a fresh data dir would otherwise log the two config-created lines
+  writeServerConfigs(data); // a fresh data dir would otherwise log the config-created lines
+  writeVoiceConfig(data, {
+    autosend: false,
+    command: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-voice.ts')],
+    muteCommand: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts'), join(tmp('voicesink'), 'sink')],
+    muteOutput: false,
+    captureCommand: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-capture.ts')],
+  });
   server = spawn(process.execPath, ['src/server/server.ts'], {
     cwd: join(import.meta.dirname, '..', '..'),
     env: {
-      ...process.env, PORT: String(PORT), XDG_DATA_HOME: data,
+      ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_VOICE: '1',
       JARVIS_FAKE_SDK: join(import.meta.dirname, '..', '..', 'e2e', 'fake-sdk.ts'),
-      JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE: '1', JARVIS_VOICE_AUTOSEND: '0',
-      JARVIS_VOICE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-voice.ts')}`,
-      JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts')} ${join(tmp('voicesink'), 'sink')}`,
-      JARVIS_VOICE_MUTE_OUTPUT: '0',
-      JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-capture.ts')}`,
+      JARVIS_STATUS_URL: 'http://127.0.0.1:1/',
     },
     stdio: 'ignore',
   });

@@ -5,7 +5,7 @@ import { ARBITER, nameOf, parentOf, selected, voiceAutosend, voiceMaxS, WS } fro
 import { $, saveJson } from './util/dom.js';
 import { note, toast } from './util/toast.js';
 
-// ---- voice input: the server records the default microphone (pw-record) between POST /api/voice/start and /api/voice/stop, transcribes it and the text is sent at once to the agent selected at press time (JARVIS_VOICE_AUTOSEND=0: text at the caret instead, never sent). The browser never touches the microphone. ----
+// ---- voice input: the server records the default microphone (pw-record) between POST /api/voice/start and /api/voice/stop, transcribes it and the text is sent at once to the agent selected at press time (autosend off: text at the caret instead, never sent). The browser never touches the microphone. ----
 // The button is hidden unless the server reports voice.
 /** @type {any} */
 let rec = null; // {starting: true, cancelled?} while /api/voice/start is in flight, then {id, key, to, timer, poll, busy}

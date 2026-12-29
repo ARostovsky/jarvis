@@ -206,7 +206,7 @@ def test_no_gpu_and_no_cpu_model_names_the_fix(monkeypatch):
     _cuda_fails(monkeypatch, "CUDA failed with error no CUDA-capable device is detected", cpu_ok=False)
     with pytest.raises(RuntimeError) as e:
         stt.Transcriber("large-v3", "cuda")
-    assert "JARVIS_VOICE=cpu" in str(e.value) and "setup.sh" in str(e.value) and "context lost" not in str(e.value)
+    assert "mode to cpu in voice.json" in str(e.value) and "setup.sh" in str(e.value) and "context lost" not in str(e.value)
 
 
 def test_cpu_fallback_is_tried_once(monkeypatch):
@@ -250,24 +250,15 @@ def fake_transcriber(texts, prompt):
     return tr, seen
 
 
-def test_prompt_from_env(monkeypatch):
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT", raising=False)
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT_DEFAULT", raising=False)
-    assert stt.prompt_from_env() == stt.DEFAULT_PROMPT
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT", "")
-    assert stt.prompt_from_env() == stt.DEFAULT_PROMPT
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT", " Foo, bar ")
-    assert stt.prompt_from_env() == stt.DEFAULT_PROMPT + ", Foo, bar"
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT_DEFAULT", "0")
-    assert stt.prompt_from_env() == "Foo, bar"
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT", "")
-    assert stt.prompt_from_env() == ""
+def test_prompt_of():
+    assert stt.prompt_of() == stt.DEFAULT_PROMPT
+    assert stt.prompt_of((), " Foo, bar ") == stt.DEFAULT_PROMPT + ", Foo, bar"
+    assert stt.prompt_of((), "Foo, bar", use_default=False) == "Foo, bar"
+    assert stt.prompt_of((), "", use_default=False) == ""
 
 
-def test_default_prompt_reaches_the_model_when_env_unset(monkeypatch):
+def test_default_prompt_reaches_the_model(monkeypatch):
     import faster_whisper
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT", raising=False)
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT_DEFAULT", raising=False)
     calls = []
 
     def transcribe(audio, **kw):
@@ -346,19 +337,14 @@ def test_parse_vocab_skips_comments_and_blanks_and_keeps_utf8():
     assert stt.parse_vocab("# c\n\n  Кафка  \nfoo bar\n  # x\r\nГрафана\n") == ["Кафка", "foo bar", "Графана"]
 
 
-def test_vocab_orders_default_vocab_env_and_joins_with_commas(monkeypatch):
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT_DEFAULT", raising=False)
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT", "Env")
-    assert stt.prompt_from_env(["Кафка", "foo bar"]) == stt.DEFAULT_PROMPT + ", Кафка, foo bar, Env"
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT_DEFAULT", "0")
-    assert stt.prompt_from_env(["a"]) == "a, Env"
+def test_vocab_orders_default_vocab_extra_and_joins_with_commas():
+    assert stt.prompt_of(["Кафка", "foo bar"], "Env") == stt.DEFAULT_PROMPT + ", Кафка, foo bar, Env"
+    assert stt.prompt_of(["a"], "Env", use_default=False) == "a, Env"
 
 
-def test_vocab_is_cut_from_the_end_and_keeps_default_and_env(monkeypatch):
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT_DEFAULT", raising=False)
-    monkeypatch.setenv("JARVIS_VOICE_PROMPT", "Env")
+def test_vocab_is_cut_from_the_end_and_keeps_default_and_extra():
     words = [f"слово{i}" for i in range(500)]
-    p = stt.prompt_from_env(words)
+    p = stt.prompt_of(words, "Env")
     assert p.startswith(stt.DEFAULT_PROMPT + ", слово0, слово1,") and p.endswith(", Env")
     assert "слово499" not in p and stt.est_tokens(p) <= stt.PROMPT_TOKENS + 5
 
@@ -383,9 +369,7 @@ def test_vocab_file_missing_reload_and_invalid(tmp_path, caplog):
     assert v.words == [] and sum("ignored" in r.message for r in caplog.records) == 1
 
 
-def test_transcribe_picks_up_a_changed_vocab_file(tmp_path, monkeypatch):
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT", raising=False)
-    monkeypatch.delenv("JARVIS_VOICE_PROMPT_DEFAULT", raising=False)
+def test_transcribe_picks_up_a_changed_vocab_file(tmp_path):
     f = tmp_path / "v.txt"
     tr, seen = fake_transcriber(["hi"], stt.DEFAULT_PROMPT)
     tr._vocab = stt.VocabFile(f)
@@ -396,9 +380,6 @@ def test_transcribe_picks_up_a_changed_vocab_file(tmp_path, monkeypatch):
     assert seen["initial_prompt"] == stt.DEFAULT_PROMPT + ", Кафка"
 
 
-def test_vocab_path_env_and_xdg(monkeypatch):
-    monkeypatch.setenv("JARVIS_VOICE_VOCAB", "/x/v.txt")
-    assert str(stt.vocab_path()) == "/x/v.txt"
-    monkeypatch.delenv("JARVIS_VOICE_VOCAB")
+def test_vocab_path_is_xdg(monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", "/cfg")
     assert str(stt.vocab_path()) == "/cfg/jarvis/voice-vocab.txt"

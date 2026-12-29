@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { voicePython, createSidecar, createRecorder, createMuter, withDebugDump } from '../../src/voice/voice.ts';
+import { readVoiceConfig } from '../../src/voice/voice-config.ts';
+import { writeVoiceConfig } from '../../e2e/runners-config-file.ts';
 
 const stub = join(import.meta.dirname, '..', '..', 'e2e', 'fake-voice.ts');
 const mk = (idleMs = 60_000) => createSidecar(process.execPath, [stub], idleMs);
@@ -96,18 +98,48 @@ test('JARVIS_VOICE unset: voice is off and the /api/voice routes are 404', async
     const p = await fetch('http://127.0.0.1:${port}/api/voice/start', { method: 'POST', headers: { origin: 'http://127.0.0.1:${port}', 'content-type': 'application/json' }, body: '{}' });
     console.log(JSON.stringify({ voice: r.voice, status: p.status }));
     process.exit(0);`;
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
   const data = mkdtempSync(join(tmpdir(), 'jarvis-voice-'));
-  const { spawn } = await import('node:child_process');
-  const { JARVIS_VOICE: _, ...base } = process.env;
-  const env = { ...base, JARVIS_ENV_FILE: '/dev/null', PORT: String(port), XDG_DATA_HOME: data, JARVIS_STATUS_URL: 'http://127.0.0.1:1/', JARVIS_VOICE_CMD: `${process.execPath} ${stub}`, JARVIS_VOICE_CAPTURE_CMD: `${process.execPath} ${capture}`, JARVIS_VOICE_MUTE_CMD: `${process.execPath} ${join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts')} ${join(data, 'sink')}`, JARVIS_VOICE_MUTE_OUTPUT: '0' }; // never the real wpctl; the stubs must not switch voice on by itself
-  const srv = spawn(process.execPath, [join(import.meta.dirname, '..', '..', 'src', 'server', 'server.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  // the stubs are in place but the flag is unset: they must not switch voice on by themselves
+  writeVoiceConfig(data, { command: [process.execPath, stub], captureCommand: [process.execPath, capture], muteCommand: [process.execPath, join(import.meta.dirname, '..', '..', 'e2e', 'fake-mute.ts'), join(data, 'sink')], muteOutput: false });
+  // own config home too: the real connections.json can refuse the example squad's models and kill the server
+  const env = { ...process.env, PORT: String(port), XDG_DATA_HOME: data, XDG_CONFIG_HOME: join(data, 'config'), JARVIS_STATUS_URL: 'http://127.0.0.1:1/' };
+  const srv = spawn(process.execPath, [join(import.meta.dirname, '..', '..', 'src', 'server', 'server.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = '';
+  srv.stderr!.on('data', (d) => { err += d; });
   try {
-    await new Promise((ok) => srv.stdout.on('data', (d) => /jarvis UI/.test(String(d)) && ok(0)));
+    await new Promise((ok, no) => {
+      srv.stdout.on('data', (d) => /jarvis UI/.test(String(d)) && ok(0));
+      srv.once('exit', () => no(new Error(`the server exited before it listened: ${err.trim().split('\n').slice(-3).join(' | ')}`)));
+    });
     const out = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' }).stdout;
     assert.deepEqual(JSON.parse(out), { voice: false, status: 404 });
   } finally { srv.kill(); }
+});
+
+test('voice.json: created from the example, defaults resolved, a must-have fault is fatal, optional faults warn', () => {
+  const data = join(mkdtempSync(join(tmpdir(), 'jarvis-voice-cfg-')), 'jarvis');
+  const first = readVoiceConfig(data);
+  assert.ok(first.created, 'the missing file is created from the example');
+  assert.equal(first.fatal.length, 0);
+  const c = first.config!;
+  assert.equal(c.mode, 'gpu');
+  assert.deepEqual(c.captureCommand, ['pw-record', '--raw', '--rate', '16000', '--channels', '1', '--format', 's16', '-']);
+  assert.deepEqual(c.muteCommand, ['wpctl']);
+  assert.equal(c.autosend, true);
+  assert.equal(c.muteOutput, true);
+  assert.equal(c.idleS, 600);
+  assert.equal(c.timeoutS, 120);
+  assert.equal(c.maxS, 60);
+  assert.equal(c.leaseS, 4);
+  assert.deepEqual(c.command, []);
+  writeFileSync(join(data, 'voice.json'), '{}');
+  const missing = readVoiceConfig(data);
+  assert.deepEqual(missing.fatal.map((m) => /version/.test(m)), [true], 'version is a must-have');
+  writeFileSync(join(data, 'voice.json'), 'not json');
+  const bad = readVoiceConfig(data);
+  assert.equal(bad.config, undefined);
+  assert.match(bad.fatal[0], /is not valid JSON/);
+  rmSync(data, { recursive: true, force: true });
 });
 
 test('debug dump writes last.wav (16 kHz mono s16) and last.txt, overwriting', async () => {
@@ -406,18 +438,18 @@ createMuter([process.execPath, ${JSON.stringify(join(import.meta.dirname, '..', 
   assert.equal(readFileSync(file, 'utf8'), '0');
 });
 
-test('voicePython: env, checkout venv, shared venv of an installed copy, python3', () => {
+test('voicePython: the config value, checkout venv, shared venv of an installed copy, python3', () => {
   const top = mkdtempSync(join(tmpdir(), 'voice-python-'));
   const touch = (...p: string[]) => { mkdirSync(join(top, ...p.slice(0, -1)), { recursive: true }); writeFileSync(join(top, ...p), ''); };
   const app = join(top, 'prefix', '1.0.0');
   const own = join(app, 'voice', '.venv', 'bin', 'python'), shared = join(top, 'prefix', 'voice-venv', 'bin', 'python');
-  assert.equal(voicePython(app, {}), 'python3');
+  assert.equal(voicePython(app), 'python3');
   touch('prefix', 'voice-venv', 'bin', 'python');
-  assert.equal(voicePython(app, {}), 'python3', 'a shared venv beside a checkout is ignored: no .installed marker');
+  assert.equal(voicePython(app), 'python3', 'a shared venv beside a checkout is ignored: no .installed marker');
   touch('prefix', '1.0.0', '.installed');
-  assert.equal(voicePython(app, {}), shared);
+  assert.equal(voicePython(app), shared);
   touch('prefix', '1.0.0', 'voice', '.venv', 'bin', 'python');
-  assert.equal(voicePython(app, {}), own, 'the app own venv beats the shared one');
-  assert.equal(voicePython(app, { JARVIS_VOICE_PYTHON: '/x/python' }), '/x/python', 'the env wins');
+  assert.equal(voicePython(app), own, 'the app own venv beats the shared one');
+  assert.equal(voicePython(app, '/x/python'), '/x/python', 'the config value wins');
   rmSync(top, { recursive: true, force: true });
 });

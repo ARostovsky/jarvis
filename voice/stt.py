@@ -46,7 +46,7 @@ DOUBT_PHRASES = ("thank you", "спасибо", "you", "до новых встр
 DOUBT_NO_SPEECH = 0.3
 DOUBT_VOICED_S = 0.6
 # Bias for English names and dev terms spoken inside Russian speech, which Whisper otherwise transliterates.
-# JARVIS_VOICE_PROMPT is appended to it; JARVIS_VOICE_PROMPT_DEFAULT=0 leaves it out.
+# The extra terms (the prompt setting of voice.json) are appended to it; promptDefault false leaves it out.
 # A plain list of terms, never a sentence: Whisper echoes parts of the prompt, and an echoed command would be sent to an agent.
 # Neighbours are ordered so no two form a phrase someone says alone ("git commit", "npm test"): a run of 2 terms is an echo.
 DEFAULT_PROMPT = ("Jarvis, workspace, Claude, worktree, arbiter, Kafka, Opus, agent, TypeScript, spawn, Python, board, "
@@ -181,8 +181,7 @@ def est_tokens(text: str) -> int:
 
 
 def vocab_path() -> Path:
-    env = os.environ.get("JARVIS_VOICE_VOCAB", "").strip()
-    return Path(env) if env else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "jarvis" / "voice-vocab.txt"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "jarvis" / "voice-vocab.txt"
 
 
 def parse_vocab(text: str) -> list[str]:
@@ -217,10 +216,10 @@ class VocabFile:
         return self.words != old
 
 
-def prompt_from_env(vocab: list[str] = ()) -> str:
-    """Default terms, vocabulary file words, then JARVIS_VOICE_PROMPT. The vocabulary is cut from its end to fit PROMPT_TOKENS."""
-    base = "" if os.environ.get("JARVIS_VOICE_PROMPT_DEFAULT", "").strip() == "0" else DEFAULT_PROMPT
-    extra = os.environ.get("JARVIS_VOICE_PROMPT", "").strip()
+def prompt_of(vocab: list[str] = (), extra: str = "", use_default: bool = True) -> str:
+    """Default terms, vocabulary file words, then the extra terms. The vocabulary is cut from its end to fit PROMPT_TOKENS."""
+    base = DEFAULT_PROMPT if use_default else ""
+    extra = extra.strip()
     room = PROMPT_TOKENS - est_tokens(base) - est_tokens(extra)
     kept = []
     for w in vocab:
@@ -228,8 +227,8 @@ def prompt_from_env(vocab: list[str] = ()) -> str:
         if room < 0:
             break
         kept.append(w)
-    if len(kept) < len(vocab) and not getattr(prompt_from_env, "warned", False):
-        prompt_from_env.warned = True
+    if len(kept) < len(vocab) and not getattr(prompt_of, "warned", False):
+        prompt_of.warned = True
         log.warning("stt vocabulary too long for the Whisper prompt: using %d of %d words", len(kept), len(vocab))
     return ", ".join(p for p in (base, ", ".join(kept), extra) if p)
 
@@ -271,16 +270,20 @@ class Transcriber:
     """faster-whisper wrapper. Loads the model on construction, from the local cache only."""
 
     _vocab: VocabFile | None = None
+    _extra: str = ""
+    _use_default: bool = True
 
     def __init__(self, model: str = MODEL, device: str = "cuda", beam_size: int = BEAM_SIZE,
                  languages: tuple[str, ...] = LANGUAGES, cpu_fallback: str | None = CPU_FALLBACK,
-                 artifacts: ArtifactFilter = ArtifactFilter(), prompt: str | None = None):
+                 artifacts: ArtifactFilter = ArtifactFilter(), prompt: str | None = None,
+                 extra: str = "", use_default: bool = True, vocab_file: Path | None = None):
         from faster_whisper import WhisperModel
         self.languages, self.artifacts, self.beam_size = languages, artifacts, beam_size
-        self._vocab = VocabFile() if prompt is None else None  # an explicit prompt (tests) skips the file
+        self._extra, self._use_default = extra.strip(), use_default
+        self._vocab = VocabFile(vocab_file) if prompt is None else None  # an explicit prompt (tests) skips the file
         if self._vocab:
             self._vocab.refresh()
-        self.prompt = prompt_from_env(self._vocab.words if self._vocab else ()) if prompt is None else prompt
+        self.prompt = prompt_of(self._vocab.words if self._vocab else (), self._extra, self._use_default) if prompt is None else prompt
         self._cpu_fallback = cpu_fallback
         self._clock, self._reload_after = time.monotonic, 0.0
         self._cpu = device == "cpu"
@@ -379,7 +382,7 @@ class Transcriber:
         except Exception as e:
             self._reload_after = self._clock() + OOM_COOLDOWN
             log.error("stt GPU unusable (%s) and the CPU fallback %s failed to load: %s", cause, name, e)
-            raise RuntimeError(f"the GPU is unusable and the CPU model {name} is not available: run voice/setup.sh or set JARVIS_VOICE=cpu") from None
+            raise RuntimeError(f"the GPU is unusable and the CPU model {name} is not available: run voice/setup.sh or set mode to cpu in voice.json") from None
         log.warning("stt GPU unusable (%s): switching to %s int8 on the CPU until restart", cause, name)
         self._load = None
         self._model, self._cpu, self.beam_size = model, True, 1
@@ -394,7 +397,7 @@ class Transcriber:
     def transcribe(self, audio: np.ndarray, voiced: float | None = None) -> str:
         """`voiced`: seconds of speech the VAD found in `audio` (default: all of it)."""
         if self._vocab and self._vocab.refresh():
-            self.prompt = prompt_from_env(self._vocab.words)
+            self.prompt = prompt_of(self._vocab.words, self._extra, self._use_default)
         segs, info = self._run(audio, None)
         if info.language not in self.languages:
             # Whisper sometimes labels Russian as Ukrainian/Bulgarian etc.: pick the best allowed language
