@@ -13,6 +13,24 @@ Every property of both schemas has a `title`, a `description` and an `x-allowed`
 
 The code: `src/agents/connections.ts` (the connection store), `src/agents/squads.ts` (the squad store), `src/agents/logists.ts` (the logist lifecycle), `src/agents/agents-roles.ts` (role resolution and clamping). Internals: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+Contents:
+
+- [Connections](#connections)
+- [The Anthropic login and its settings record](#the-anthropic-login-and-its-settings-record)
+- [Models](#models)
+- [effortMap](#effortmap)
+- [Harness](#harness)
+- [Squads](#squads)
+- [Roles](#roles)
+- [Logists](#logists)
+- [Skills](#skills)
+- [Squad](#squad)
+- [Cost](#cost)
+- [Status and health](#status-and-health)
+- [The cache-stable seed invariant](#the-cache-stable-seed-invariant)
+- [The LiteLLM cache_control transparency note](#the-litellm-cache_control-transparency-note)
+- [Example](#example)
+
 ## Connections
 
 ![The Connections dialog: the login row, a gateway, its model table and the Settings block](screenshots/connections-dialog.png)
@@ -93,7 +111,7 @@ Each connection lists the models its gateway serves, one entry per model:
 
 ## effortMap
 
-`effortMap` translates the Jarvis efforts `low`, `medium`, `high` into the words this provider understands. Without it the words pass through unchanged. Example for Qwen: `{low: "low", medium: "high", high: "max"}`.
+`effortMap` translates the Jarvis efforts `low`, `medium`, `high` into the words this provider understands. Without it the words pass through unchanged. Example for GLM: `{low: "low", medium: "high", high: "max"}`.
 
 Where the mapped word goes:
 
@@ -160,17 +178,19 @@ Guards:
 
 ## Roles
 
-![The Roles tab: five roles, the custom one on the gateway expanded, its Id/Label/Base grid and effort-map line](screenshots/squad-roles.png)
+![The Roles tab: five roles on the Anthropic login, the custom one expanded, its Id/Label/Base grid and effort-map line](screenshots/squad-roles.png)
 
 A **role** is one slot of the spawn pool: `{id, label?, description, connection?, model, effort?, base?, prompt?, skills?, tools?, disabled?}`.
 
-- `id` is the address: what `spawn_agent` names and what pipeline steps name. `label` is the user-facing name, any language (for example Разведчик).
+- `id` is the address: what `spawn_agent` names and what pipeline steps name. `label` is the user-facing name, any language (for example Scout).
 - `description` tells the arbiter what the role is for; it is shown in the spawn tool.
 - `connection` + `model`: which connection and which model id the role runs on. Left out: the built-in Anthropic login. `model` must be one of that connection's model ids, or, under the login, one of the login catalog's ids (validated at load and save).
 - `effort`: low, medium or high, sent through the connection's effort map.
 - `base`: one of the canonical kinds `searcher, coder, vision, planner, reviewer`, or absent for a custom role. It appends a one-line hint to the spawned agent's system prompt and marks `vision` roles for the [sees images] tag of the tool list.
 - `prompt`: optional system prompt for agents spawned under this role. When set it is the full prompt (the base hint does not apply); when empty the base hint alone applies.
 - `skills`: the role's own allow-set of skills, picked from the squad's attached list (the Skills picker of the role form, which offers that list without the repo's own `jarvis-skills` group: those house-keeping skills instruct arbiter/logist-only tools a role session never has, so the form never offers them, while an array that names one by hand still applies). Left out, the role loads the squad's attached skills; a name the squad does not attach never loads, whatever this lists. See [Skills](#skills).
+
+![The Skills picker of the role form, open: the offered names in ascending alphabetical order, no house-keeping skill among them](screenshots/squad-role-skills-open.png)
 - `tools`: the role's allow-list of built-in session tools (`Read`, `Bash`, `Grep`, ...), edited as one comma-separated Tools field of the role form. An agent spawned under the role can use only the named tools, so its session prompt lists just them; left out or empty means the full default tool set. The Jarvis tools (the board, reports and the like) are not built-in and ride along either way. This is not the logist `tools` field, which names MCP servers from the catalog; a logist's own built-in allow-list is its `agentTools` (see [Logists](#logists)).
 - `disabled`: turns the role off for the squad. The spawn role list omits it and `spawn_agent` refuses it; a live agent already spawned under it is untouched. The edit card carries the Enabled switch (checked while the member works), the collapsed row greys with a Disabled chip, and a workspace can force the role on or off for itself alone (see [Squad](#squad)).
 
@@ -205,6 +225,8 @@ A **logist** is a long-lived named support agent the arbiter messages by id inst
 
 The **Skills** tab of the squad edit dialog (between Logists and Tools) is the one place a skill gets enabled or disabled for the squad: every skill the catalog finds gets its own row with a switch, and a switch off means no session of the squad loads that skill.
 
+![The Skills tab of the squad edit dialog: the catalog grouped by source, every group folded, the master switch on each group head, the repo's jarvis-skills group read-only](screenshots/squad-skills.png)
+
 - The catalog lists the attachable skills found on disk: the skills of the plugin ids the file's top-level `plugins` lists (plugin-qualified names like `caveman:caveman-review`) and the user skills folder of the Claude CLI config dir (bare names). A skill of a plugin the file does not list, or a folder without a `SKILL.md`, does not appear. The CLI's own built-in skills are not enumerable and stay out.
 - The switches write the squad's `skills` field: the attached list. Left out entirely (a squad that never opened the tab), no skill is attached and the squad's sessions run with no skills at all.
 - Who loads the attached skills: the arbiter (always together with its built-in `jarvis-skills`, which are not listed and cannot be turned off) and every role without its own `skills` set. A role's own set (the Skills picker of its form) narrows the attached list; a name the squad does not attach never loads. Logists run without skills.
@@ -220,7 +242,7 @@ The **Squad** tab of **Workspace setup** (right-click a workspace tab) overrides
 - The chain applies live at every refusal point (`memberEnabled`): the workspace choice wins over the squad flag, no restart follows a save. A row resolved off greys like the squad dialog's disabled card.
 - The map saves through `PATCH /api/workspaces/members` and lives on the workspace registry; an empty map clears every override. Ids of members the squad no longer defines are inert until the squad names them again.
 
-  ![The open logist form with its Tools dropdown and the template picker](screenshots/squad-logist-tools-open.png)
+![The open logist form with its Tools dropdown and the template picker](screenshots/squad-logist-tools-open.png)
 
 ## Cost
 
@@ -282,7 +304,7 @@ One LiteLLM connection with an effort map and one priced connection, as `connect
       "harness": "claude-code",
       "models": [
         {
-          "id": "qwen3-max",
+          "id": "glm-5.4",
           "capabilities": { "vision": true },
           "contextWindow": 1000000,
           "reset": { "softPercent": 50, "hardPercent": 75 },

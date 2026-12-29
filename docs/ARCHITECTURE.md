@@ -2,7 +2,7 @@
 
 This file is for people (and their coding agents) who want to change Jarvis. The [README](../README.md) explains what Jarvis is and the [usage guide](USAGE.md) covers using it in detail. The runner source contract is in [RUNNERS.md](RUNNERS.md), the metric collector contract in [METRIC-COLLECTORS.md](METRIC-COLLECTORS.md), voice input in [VOICE.md](VOICE.md), the notes folder in [NOTES.md](NOTES.md) and connections, models and squads in [CONNECTIONS.md](CONNECTIONS.md). Here you find how it is built, where each thing lives, and how to extend it without breaking the guarantees it makes.
 
-## Contents
+Contents:
 
 - [Design in one paragraph](#design-in-one-paragraph)
 - [Repository map](#repository-map)
@@ -22,6 +22,7 @@ This file is for people (and their coding agents) who want to change Jarvis. The
 - [Recipes: common changes](#recipes-common-changes)
 - [Conventions](#conventions)
 - [Known shortcuts](#known-shortcuts)
+- [Token report](#token-report)
 
 ## Design in one paragraph
 
@@ -874,7 +875,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - RUNS: the step tabs ("All (N)" with the queue counted in, one tab per flow step with its row count in parentheses, zero counts hidden, a cyan dot before the current step).
 - A click filters every section of the list to that step, "All" resets it, there is no separate note-and-clear row.
 - The "Needs you" blocks (one per escalated item: id and title, the reason, the who-decides line and the shared `answerBox()`).
-- One scrollable table list (sticky Item / Step / Title / Time header, a flat 2 px status bar on each row, the mono cyan id middle-truncated with the whole id in the tooltip, the attempt appended to a retry's step, the elapsed time of a watched run right-aligned) folded into an accordion of four sections.
+- One scrollable table list (sticky Item / Step / Title / Time header, a flat 2 px status bar on each row, the mono cyan id middle-truncated with the whole id in the tooltip, the attempt appended to a retry's step, the elapsed time right-aligned: a watched run from its own start, an agent or script step from the step's start, a queued row a dash) folded into an accordion of four sections.
 - Running (open by default, holds `Add next from queue`, armed "Confirm?" while paused).
 - Queued (collapsed, its first six rows, an "and M more" line, Show all / Show less).
 - Skipped and Done (each collapsed, the finished rows grouped from `d.finished` by state, never merged; the panel payload carries the full finished list, so every section shows all of its rows, no truncation).

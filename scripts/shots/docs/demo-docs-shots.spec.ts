@@ -172,7 +172,7 @@ test('demo.webp: the hired team, the request, the approval @docs', async ({ page
     // vision finding); the end-state probe below measures that. The gate measures the text's own
     // width through a Range: an ellipsized line never grows scrollWidth, so a width assert there
     // would pass vacuously, while this one fails the day the row stops fitting.
-    await expect(vpage.locator('#pmeta')).toContainText('Sonnet 4.5');
+    await expect(vpage.locator('#pmeta')).toContainText('claude-sonnet-5-6'); // the arbiter runs on the login at its default model: the header shows the id
     await expect(vpage.locator('#pmeta')).toContainText('Σ $0.42 / $50');
     await expect.poll(() => vpage.evaluate(() => {
       const m = document.getElementById('pmeta')!;
@@ -236,7 +236,10 @@ test('demo.webp: the hired team, the request, the approval @docs', async ({ page
     // The story finishes on screen: the lead reports the green build, and the report wakes the session
     // into the closing relay turn whose own words and done line ship the story - the end state is the
     // finished story, not a frame caught mid-work.
-    await expect(vpage.locator('#log')).toContainText('The dbt build ran green against staging: the fix is shipped');
+    // The chat's tier read renders the lead's live report folded: the finish line carries the report's
+    // size, its body sits one unfold click away (never on screen mid-video). The size is the say text's
+    // own length, so the affordance is the gate: it names the green-build report the relay answers to.
+    await expect(vpage.locator('#log')).toContainText(`report ${'The dbt build ran green against staging: the fix is shipped and the changelog carries the 0.4.2 entry.'.length} chars`);
     await expect(vpage.locator('#log')).toContainText('Shipped: the nightly now runs green on fresh data'); // the relay's own words, the queue's second block
     await expect(vpage.locator('#log')).toContainText('■ done · $0.360'); // the relay's done line: the $0.33 of the summary plus the relay's fresh $0.03
     await expect(vpage.locator('#log .result', { hasText: '$0.360' })).toHaveCount(1); // the story's only $0.360: each relay turn spent once

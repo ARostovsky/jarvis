@@ -1,48 +1,60 @@
 // Screenshots of four smaller UI areas for a human to look at (and the docs images): the New workspace
-// dialog, the gear menu, the status bar and the Workspace setup dialog. Not part of `npm run e2e`.
+// dialog, the gear menu, the status bar, the Workspace setup dialog and the squad edit dialog of the
+// Default squad (the docs family's squad-edit.png comes from here now, on the priced desk the showcase
+// tells; the squads spec exercises the edit dialog for its own tab shots). Not part of `npm run e2e`.
 // Usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, createWs, open, openSetup, post, patch, tmp, uniq, callTool, say, fakeRunnerSource, fakeMetricCollector, DATA } from '../../e2e/helpers.ts';
 import { CONFIG_HOME, DATA_HOME } from '../../playwright.config.ts';
-import { DOCS_GATEWAY, seedDocsGateway, draftFolder, user, said, reported } from './docs/scene.ts';
+import { seedDocsGateway, draftFolder, user, said, reported } from './docs/scene.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4743 npm run shots:misc');
-if (dir) seedDocsGateway(DATA_HOME, CONFIG_HOME, true); // the via line of status-bar.png and the squad summaries name the generic gateway, never the built-in login; the free class puts the arbiter on the gateway's qwen flagship, the one model family the connections shot lists
+if (dir) seedDocsGateway(DATA_HOME, CONFIG_HOME); // the priced class: the desk on the plain Anthropic login, the way the showcase tells it, so status-bar.png reads via Default squad (Anthropic login) and the squad summaries name the raw login ids
 
 // One server for the whole file: the second squad of the first test is what makes the pickers of the later shots show a choice.
 test.describe.configure({ mode: 'serial' });
-// The squad the squad pictures know (squads-shots' Migration crew, the one the connections shot's Team
-// gateway is "Used by"): one story across the gallery, never a squad only this dialog has heard of.
-const SQUAD = 'Migration crew';
+// The second squad of the picker: the night watch of the same desk story, on the same plain login -
+// no Meridian member anywhere, the priced class keeps the benchmark gateway model-free (the lanes drive it,
+// no squad names it). The summaries read the raw login ids, the way a real default setup does.
+const SQUAD = 'Night shift';
 
 test('new-workspace.png: the squad radio list of the New workspace dialog, the file default preselected @docs', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
   expect((await post(page, '/api/squads/create', {
     name: SQUAD, costCeilingUsd: 40,
-    arbiter: { model: 'qwen3-max', effort: 'high', connection: DOCS_GATEWAY.id },
-    roles: [ // the whole crew on the team gateway, the free class of this server: one story with the $0.000 chats
-      { id: 'searcher', description: 'Lookups and quick checks.', model: 'qwen-flash', effort: 'low', base: 'searcher', connection: DOCS_GATEWAY.id },
-      { id: 'coder', description: 'Writes and edits code.', model: 'qwen3-max', effort: 'medium', base: 'coder', connection: DOCS_GATEWAY.id },
-      { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'qwen3-max', effort: 'high', base: 'reviewer', connection: DOCS_GATEWAY.id },
-      { id: 'planner', description: 'Plans work and breaks work into steps.', model: 'qwen3-max', effort: 'high', base: 'planner', connection: DOCS_GATEWAY.id },
-      { id: 'migration-coder', label: 'Migration coder', description: 'Ports modules to the new API, on the team gateway.', model: 'qwen3-max', connection: DOCS_GATEWAY.id, effort: 'medium', base: 'coder' },
+    arbiter: { model: 'claude-sonnet-5-6', effort: 'medium' },
+    roles: [
+      { id: 'searcher', description: 'Mechanical tasks, lookups and quick checks.', model: 'claude-haiku-5-5', effort: 'low', base: 'searcher' },
+      { id: 'coder', description: 'Writes and edits code.', model: 'claude-sonnet-5-6', effort: 'medium', base: 'coder' },
+      { id: 'reviewer', description: 'Hard reasoning and code review.', model: 'claude-sonnet-5-6', effort: 'high', base: 'reviewer' },
+      { id: 'planner', description: 'Plans work and writes the pipeline manifests.', model: 'claude-opus-5-6', effort: 'high', base: 'planner' },
+      { id: 'night-triager', label: 'Night triager', description: 'Triages the overnight flake reports and pages nobody for a known flake.', model: 'claude-haiku-5-5', effort: 'medium', base: 'searcher' },
     ],
     logists: [
-      { id: 'git-ops', description: 'Git housekeeping for the migration branches.', model: 'qwen3-max', connection: DOCS_GATEWAY.id, effort: 'low', scope: 'workspace' },
+      { id: 'git-ops', description: 'Git housekeeping for the night branches.', model: 'claude-haiku-5-5', effort: 'low', scope: 'workspace' },
     ],
   })).ok()).toBe(true);
   await page.goto('/');
   await page.locator('#tabs button', { hasText: '+' }).click();
   const dlg = page.locator('#newws');
   await expect(dlg).toBeVisible();
+  // The docs shot must carry no machine-local names: the project picker's placeholder is a generic
+  // path (never the local IDE folder name the old one spelled), and the throwaway server has no
+  // recent folders to list, so the shot holds only the seeded squad names and the placeholders.
+  await expect(dlg.locator('#wsProject')).toHaveAttribute('placeholder', '/home/you/projects/something');
+  const recent = await (await page.request.get('/api/recent')).json();
+  expect(recent.project).toEqual([]); // no recent folders on this server: the pickers list nothing
+  expect(recent.notes).toEqual([]);
+  await expect(dlg.locator('#recentProject option')).toHaveCount(0);
+  await expect(dlg.locator('#recentNotes option')).toHaveCount(0);
   const rows = dlg.locator('#wsSquads .sp-row');
   await expect(rows).toHaveCount(2); // one line per squad
   await expect(rows.first()).toContainText('Default squad');
   await expect(rows.first().locator('input[type="radio"]')).toBeChecked(); // the file default is preselected
   await expect(rows.nth(1)).toContainText(SQUAD);
-  await expect(rows.nth(1).locator('.sp-sub')).toContainText('Ceiling $40. 5 roles and 1 logist on Team gateway. Arbiter: Qwen3 Max.'); // the arbiter names a model of the gateway it runs on
+  await expect(rows.nth(1).locator('.sp-sub')).toContainText('Ceiling $40. 5 roles and 1 logist on Anthropic login. Arbiter: claude-sonnet-5-6.'); // the login squad's summary names the login and the raw id, no gateway
   // N1: the radio renders as a small circle, not a stretched field
   expect((await rows.first().locator('input[type="radio"]').boundingBox())!.width).toBeLessThan(30);
   // N3: the footer buttons fit inside the dialog
@@ -95,7 +107,7 @@ test('gear-menu-pending.png: the amber dot on the Settings gear while two propos
   await expect.poll(async () => (await post(page, '/api/workspaces/archive', { ws })).ok(), { timeout: 30_000 }).toBe(true);
   const log = join(DATA, 'archive', ws, 'events.jsonl');
   const kept = readFileSync(log, 'utf8').split('\n').filter(Boolean).filter((l) => !['routed', 'tool', 'text', 'result'].includes(JSON.parse(l).type));
-  const chat = [user('Please add the release bots runner and the queue depth collector, both drafts are ready.'), said('arbiter', 'Both are up for approval: the Release bots runner and the Pending tasks collector, with their checks green. They wait for your word.'), reported('arbiter', '', 0)];
+  const chat = [user('Please add the release bots runner and the queue depth collector, both drafts are ready.'), said('arbiter', 'Both are up for approval: the Release bots runner and the Pending tasks collector, with their checks green. They wait for your word.'), reported('arbiter', '', 0.02)];
   writeFileSync(log, [...kept, ...chat.map((e, i) => JSON.stringify({ at: Date.now() - (chat.length - i) * 1500, ...e }))].join('\n') + '\n');
   await post(page, '/api/workspaces/restore', { id: ws });
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -147,7 +159,7 @@ test.describe(() => {
   const name = uniq('shotstatus');
   await createWs(page, name);
   await open(page, name);
-  await expect(page.locator('#via')).toHaveText('via Default squad (Team gateway)');
+  await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
   const dot = page.locator('#health');
   await expect(dot).toBeVisible();
   await dot.click(); // the probe run paints the dot green, like a workspace that just worked
@@ -206,9 +218,9 @@ test('workspace-setup.png: the Panel metrics tab, two curated collectors, search
   const dlg = page.locator('#wsSetup');
   await expect(dlg).toBeVisible();
   const tabs = dlg.locator('.ws-tabs .dtab');
-  await expect(tabs).toHaveCount(4);
-  for (const [i, label] of ['Squad', 'Panel metrics', 'Crons', 'Settings'].entries()) await expect(tabs.nth(i)).toHaveText(label);
-  await expect(dlg.getByText('Cost ceiling')).toHaveCount(0); // the tab is gone with the workspace ceiling
+  await expect(tabs).toHaveCount(6);
+  for (const [i, label] of ['Squad', 'Runners', 'Metric collectors', 'Panel metrics', 'Crons', 'Settings'].entries()) await expect(tabs.nth(i)).toHaveText(label);
+  await expect(dlg.getByText('Cost ceiling')).toHaveCount(1); // the Members tab's head: the squad's ceiling with its per-workspace Override row
   const top = dlg.locator('.mt-top');
   await expect(top.locator('.mt-search')).toBeVisible(); // the Find a metric search
   await expect(top.locator('.mt-graphs')).toBeVisible(); // the graphs-by-default switch
@@ -224,4 +236,46 @@ test('workspace-setup.png: the Panel metrics tab, two curated collectors, search
   await expect(cell).toBeVisible();
   await page.mouse.move(1, 1);
   await dlg.screenshot({ path: join(dir!, 'workspace-setup.png') });
+});
+
+// squad-edit.png: the edit dialog of the Default squad, the priced desk the showcase tells (the docs
+// family's shot; the squads spec keeps its own edit-dialog exercises without this capture). The
+// General tab whole: the name and the ceiling, the arbiter on the plain Anthropic login at its raw id
+// and the product's default effort, the limit rows with their preset chips (the 500 turns chip lit,
+// the $10 budget on its own lit chip), and the Effective efforts block holding every member.
+test('squad-edit.png: the Default squad, the General tab with the arbiter, the ceiling and the limit chips @docs', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Squads…' }).click();
+  const list = page.locator('#squads');
+  await expect(list).toBeVisible();
+  await list.locator('.sq-row', { hasText: 'Default squad' }).getByRole('button', { name: 'EDIT' }).click();
+  const g = page.locator('#squadEdit');
+  await expect(g).toBeVisible();
+  await expect(page.locator('#squadEditSub')).toHaveText('Default squad');
+  for (const t of ['General', 'Roles', 'Logists', 'Skills', 'Tools']) await expect(g.getByRole('tab', { name: t })).toBeVisible();
+  await expect(g.getByLabel('Squad name')).toHaveValue('Default squad');
+  await expect(g.getByLabel('Cost ceiling, USD')).toHaveValue('50');
+  await expect(g.locator('.se-unit', { hasText: 'USD' }).first()).toBeVisible(); // the ceiling unit tag
+  await expect(g.getByLabel('Arbiter connection')).toHaveValue(''); // the plain Anthropic login
+  await expect(g.getByLabel('Arbiter model')).toHaveValue('claude-sonnet-5-6'); // the login's raw id
+  await expect(g.getByLabel('Arbiter effort')).toHaveValue('medium'); // the product's own default
+  await expect(g.getByLabel('Max turns')).toHaveValue('500');
+  await expect(g.getByLabel('Max budget, USD')).toHaveValue('10');
+  const turnsRow = g.locator('.se-row', { hasText: 'Max turns' }); // the maxTurns preset chips
+  for (const v of ['100', '250', '500', '1000', '2000']) await expect(turnsRow.getByRole('button', { name: v, exact: true })).toBeVisible();
+  await expect(turnsRow.locator('.pchip.on', { hasText: '500' })).toBeVisible(); // the chip of the current value lights
+  const budgetRow = g.locator('.se-row', { hasText: 'Max budget per agent' }); // the maxBudget preset chips
+  for (const v of ['5', '10', '25', '50', '100']) await expect(budgetRow.getByRole('button', { name: v, exact: true })).toBeVisible();
+  await expect(budgetRow.locator('.pchip.on', { hasText: '10' })).toBeVisible(); // the $10 budget, its own chip lit
+  await expect(g.getByRole('button', { name: 'DELETE SQUAD' })).toBeVisible();
+  await expect(g.locator('.se-effsum-r')).toHaveCount(10); // the arbiter, six roles and three logists of the desk
+  // the Effective efforts block rides below the fold of the capped dialog frame: stretch the frame to
+  // its content, so the whole block is in the shot, cut at no row
+  await g.evaluate((el) => { el.style.height = 'fit-content'; el.style.maxHeight = 'none'; });
+  await page.mouse.move(1, 1); // the EDIT click parks the pointer on the row: no hover state in the shot
+  await g.screenshot({ path: join(dir!, 'squad-edit.png') });
+  await g.getByRole('button', { name: 'CANCEL' }).click(); // nothing was edited: no guard
+  await expect(g).not.toBeVisible();
 });

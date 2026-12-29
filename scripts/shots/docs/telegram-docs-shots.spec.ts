@@ -12,7 +12,7 @@ import { test, expect, tmp, events, say, open, post, metricsUiOff } from '../../
 import { CONFIG_HOME, DATA_HOME, ORIGIN } from '../../../playwright.config.ts';
 import { startBridge, type Cfg } from '../../../src/telegram/telegram-bridge.ts';
 import { ffmpeg, animate } from './animate.ts';
-import { seedDocsGateway, seedWsHistory, spawned, user, said, reported, session, settled, centerCore, QWEN, wideChat, expectChatWide, expectChatHistory, type Ev } from './scene.ts';
+import { seedDocsGateway, seedWsHistory, spawned, user, said, reported, session, settled, centerCore, GLM, wideChat, expectChatWide, expectChatHistory, type Ev } from './scene.ts';
 
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, 'usage: SHOTS_DIR=<folder> E2E_PORT=4741 npm run shots:docs');
@@ -111,11 +111,11 @@ const WS_B_HISTORY: Ev[] = [
   user(TASK),
   said('arbiter', 'On it. I will put two agents on the flaky login test and report back.'),
   reported('arbiter', '', 0),
-  spawned('tests', 'Fix the flaky login test', { model: QWEN, text: '' }),
-  spawned('docs', 'Update the changelog with the fix', { model: QWEN, text: '' }),
-  session('arbiter', QWEN),
-  session('tests', QWEN),
-  session('docs', QWEN),
+  spawned('tests', 'Fix the flaky login test', { model: GLM, text: '' }),
+  spawned('docs', 'Update the changelog with the fix', { model: GLM, text: '' }),
+  session('arbiter', GLM),
+  session('tests', GLM),
+  session('docs', GLM),
 ];
 
 test.beforeAll(async () => {
@@ -207,6 +207,9 @@ test('04-jarvis-web-ui.png: the same moment in the web UI, the phone task in the
   await expect(page.locator('#nodes .node.running')).toHaveCount(2);
   await expect(page.locator('#log')).not.toContainText('rmodel'); // no script-protocol line in the chat, the point of this shot
   await settled(page);
+  // The shot carries the whole tab strip: no tab may wear the red cross of an error badge, a leak from an
+  // earlier spec on the shared server must fail here, not land in the png.
+  await expect(page.locator('#tabs .pbadge.error')).toHaveCount(0);
   await centerCore(page);
   await page.screenshot({ path: out('04-jarvis-web-ui.png') });
 });

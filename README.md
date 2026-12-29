@@ -46,9 +46,13 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 - **Live map** of Jarvis and its agents, one tab per workspace.
 - **Safe by default.** Every agent works in its own git worktree; you review and merge; nothing is lost silently.
 - **Approvals, costs, teams.** ALLOW / DENY cards only when needed; cost per agent and workspace; leads hire helpers.
-- **Notes folder, open items, pipelines, jobs panel, metrics panel.** Shared markdown notes, specs-driven pipelines, long jobs and live system numbers with graphs, polled without tokens.
+- **Squads and skills.** Each squad picks its roles and its skills from a catalog grouped by source; every role and logist runs on its own built-in tools allow-list. [Details](docs/CONNECTIONS.md)
+- **Connections.** Your Anthropic login or a company gateway such as LiteLLM, per workspace: a model catalog per connection, a chip to turn a model's thinking off, and a context prompt appended to every session on that connection. [Details](docs/CONNECTIONS.md)
+- **Crons.** Scheduled prompts per workspace, made and changed from chat through the `cron_create` family, listed in a Crons panel. [Details](docs/USAGE.md#panels-and-jobs)
+- **Notes folder, open items, pipelines, jobs panel, metrics panel.** Shared markdown notes, specs-driven pipelines, long jobs and live system numbers with graphs, polled without tokens; the dock panels reorder by dragging their headers.
+- **Runners and metric collectors.** Agents propose a runner source or a collector as files with a manifest; you approve, and the approval pins the folder's hash. [Details](docs/RUNNERS.md), [details](docs/METRIC-COLLECTORS.md)
+- **Memory promote.** An agent's memory can move up to the project, workspace or global tier; a promote into the global rule book waits for your approval.
 - **Pins.** Save a message once per project, send it to Jarvis with one click from a tag on the orbit around the Jarvis circle. [Details](docs/USAGE.md#pins)
-- **Connections.** Your Anthropic login or a company gateway such as LiteLLM, per workspace.
 - **Voice input** (optional, off by default). Push-to-talk with a local Whisper model. [Details](docs/VOICE.md)
 - **Telegram** (optional, off by default). Talk to Jarvis from your phone, a topic per workspace. [Details](docs/TELEGRAM.md)
 - **Local only.** Listens on `127.0.0.1`, every event is on disk.
@@ -56,8 +60,10 @@ Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NE
 ## Docs
 
 - [docs/HARNESS.md](docs/HARNESS.md): agent turn and spend limits, verdict parsing and an optional gate.
+- [docs/CONNECTIONS.md](docs/CONNECTIONS.md): connections, model catalog, squads, roles, logists and per-squad skills.
 - [docs/RUNNERS.md](docs/RUNNERS.md): runner source contract, with a [skill](templates/runner-source/SKILL.md) and [examples](templates/runner-source/examples/README.md).
 - [docs/METRIC-COLLECTORS.md](docs/METRIC-COLLECTORS.md): metric collector contract (numbers and verdicts with 24 h history), with a [skill](templates/metric-collector/SKILL.md) and an [example](templates/metric-collector/examples/README.md).
+- [docs/FORMAT-CHANGES.md](docs/FORMAT-CHANGES.md): every breaking change of the pipeline spec, runner source and collector manifest formats, and how to migrate by hand.
 - [docs/NOTES.md](docs/NOTES.md): notes folder and open items.
 - [docs/PIPELINES.md](docs/PIPELINES.md): pipelines.
 - [docs/TELEGRAM.md](docs/TELEGRAM.md): Telegram bridge.

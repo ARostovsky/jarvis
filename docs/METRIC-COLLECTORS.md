@@ -12,6 +12,22 @@ Jarvis is at `1`.
 
 Metric collectors are their own feature, separate from runners: own folder, own registry, own config file, own approval. A collector is a pure poller with no ids and no state in Jarvis: use a runner source for things with ids that start and finish (a CI run), a collector for how a system is doing right now.
 
+Contents:
+
+- [Terms](#terms)
+- [How it works](#how-it-works)
+- [Output](#output)
+- [Config file metric-collectors.json](#config-file-metric-collectorsjson)
+- [Where things live](#where-things-live)
+- [Approval](#approval)
+- [The dependents guard](#the-dependents-guard)
+- [The Metric collectors dialog](#the-metric-collectors-dialog)
+- [The Metrics panel](#the-metrics-panel)
+- [The bundled host-metrics collector](#the-bundled-host-metrics-collector)
+- [HTTP endpoints](#http-endpoints)
+- [Location rules and security](#location-rules-and-security)
+- [Testing](#testing)
+
 ## Terms
 
 - **Metric collector** (collector): an approved folder with `manifest.json` and a program. The manifest `name` equals the folder name.

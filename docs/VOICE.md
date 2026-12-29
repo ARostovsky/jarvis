@@ -4,40 +4,9 @@ Voice input is an optional push-to-talk feature. A mic button next to SEND recor
 
 This page is the reference for voice: use, setup, configuration and internals. [USAGE.md](USAGE.md) only points here.
 
-## See it in action
+Contents:
 
-Hold, talk, let go. Jarvis does the rest.
-
-![Hold the mic, speak, release: the sentence is sent and Jarvis starts two agents](screenshots/voice/hold-to-talk.gif)
-
-1. **One button.** A MIC button sits next to SEND. Hold it (or `Ctrl+Space`, or `Alt+V`) and speak.
-
-   ![The MIC button next to SEND](screenshots/voice/01-mic-button.png)
-
-2. **Live meter.** The button turns red and a strip shows the time: `release sends`.
-
-   ![Recording: red MIC button and a timer strip](screenshots/voice/02-recording.png)
-
-3. **Local transcription.** Let go: Whisper runs on your own machine and turns the audio into text.
-
-   ![Transcribing, Esc discards](screenshots/voice/03-transcribing.png)
-
-4. **Spoken goal in, team out.** The text goes to Jarvis like a typed message. Jarvis splits the job and starts agents.
-
-   ![Two agents working after a spoken request](screenshots/voice/04-agents-working.png)
-
-5. **Report back.** When the agents are done, Jarvis tells you what they did.
-
-   ![Jarvis reports that both agents finished](screenshots/voice/05-report.png)
-
-6. **Changed your mind?** Drag the pointer away from the button and let go: nothing is sent.
-
-   ![Dragging away cancels the recording](screenshots/voice/06-cancel-by-dragging.png)
-
-*The pictures are real screenshots of Jarvis. They are recorded headless on an isolated instance with a stubbed microphone, a stubbed Whisper (the spoken sentence is fixed) and scripted agents, so no audio device, model or API is used.*
-
-## Contents
-
+- [See it in action](#see-it-in-action)
 - [How it works](#how-it-works)
 - [Setup](#setup)
 - [Using it](#using-it)
@@ -48,6 +17,38 @@ Hold, talk, let go. Jarvis does the rest.
 - [Files](#files)
 - [Privacy](#privacy)
 - [Known limits](#known-limits)
+
+## See it in action
+
+Hold, talk, let go. Jarvis does the rest.
+
+![Hold the mic, speak, release: the sentence is sent and Jarvis starts two agents](screenshots/voice/hold-to-talk.gif)
+
+1. **One button.** A MIC button sits next to SEND. Hold it (or `Ctrl+Space`, or `Alt+V`) and speak.
+
+![The MIC button next to SEND](screenshots/voice/01-mic-button.png)
+
+2. **Live meter.** The button turns red and a strip shows the time: `release sends`.
+
+![Recording: red MIC button and a timer strip](screenshots/voice/02-recording.png)
+
+3. **Local transcription.** Let go: Whisper runs on your own machine and turns the audio into text.
+
+![Transcribing, Esc discards](screenshots/voice/03-transcribing.png)
+
+4. **Spoken goal in, team out.** The text goes to Jarvis like a typed message. Jarvis splits the job and starts agents.
+
+![Two agents working after a spoken request](screenshots/voice/04-agents-working.png)
+
+5. **Report back.** When the agents are done, Jarvis tells you what they did.
+
+![Jarvis reports that both agents finished](screenshots/voice/05-report.png)
+
+6. **Changed your mind?** Drag the pointer away from the button and let go: nothing is sent.
+
+![Dragging away cancels the recording](screenshots/voice/06-cancel-by-dragging.png)
+
+*The pictures are real screenshots of Jarvis. They are recorded headless on an isolated instance with a stubbed microphone, a stubbed Whisper (the spoken sentence is fixed) and scripted agents, so no audio device, model or API is used.*
 
 ## How it works
 
@@ -134,7 +135,7 @@ By default Jarvis mutes the default output (sink) while it records, so speakers 
 
 ## Vocabulary
 
-Whisper gets a prompt that biases it toward English names and developer terms, which it would otherwise transliterate inside Russian speech. The prompt is a plain list of terms, never a sentence: Whisper can echo the prompt, and an echoed sentence would be sent to an agent. Order, first to last:
+Whisper gets a prompt that biases it toward English names and developer terms, which it would otherwise transliterate from non-English speech. The prompt is a plain list of terms, never a sentence: Whisper can echo the prompt, and an echoed sentence would be sent to an agent. Order, first to last:
 
 1. The built-in list (`DEFAULT_PROMPT` in `voice/stt.py`). Its neighbours are ordered so no two form a phrase said alone ("git commit", "npm test"); a test guards that. `JARVIS_VOICE_PROMPT_DEFAULT=0` leaves it out.
 2. The words of the vocabulary file `$XDG_CONFIG_HOME/jarvis/voice-vocab.txt` (`JARVIS_VOICE_VOCAB` overrides the path): one word or phrase per line, `#` lines and blank lines ignored. [`voice/voice-vocab.example.txt`](../voice/voice-vocab.example.txt) is a starting point. The sidecar checks the file's mtime before each transcription and rebuilds the prompt when it changed, so edits apply to the next recording without a restart.
@@ -144,7 +145,7 @@ Whisper keeps only the last 223 prompt tokens (`PROMPT_TOKENS`, estimated by `es
 
 **By chat.** With voice on, the arbiter has the tool `voice_vocab` (`add`, `remove`, `list`). Tell Jarvis "add the word X to the voice dictionary". It writes the word as you spelled it. `src/voice/voice-vocab.ts` skips a word that is empty, starts with `#`, contains a newline, is over 80 characters, is already there (case-insensitive) or would push the file over 8 KiB; `remove` matches case-insensitively; writes go through a temp file and rename. When the words probably exceed the prompt it returns a warning (a fixed estimate of about 150 tokens, not the exact budget). The tool and a line of the arbiter prompt exist only when `JARVIS_VOICE` is on.
 
-**Echo filter.** `echoes_prompt` in `voice/stt.py` drops a result that equals or nearly equals the prompt, starts like it, or repeats a run of 2 or more of its terms (a prompt under 4 words only when repeated whole). Other filters: segments with a high `no_speech` probability, a low log-probability or a high compression ratio; known subtitle-credit hallucinations ("thanks for watching" and Russian equivalents); and short phrases that are also real speech ("thank you", "спасибо") when they are the whole clip and Whisper doubts them or the voiced part is short. Speech shorter than 0.25 s counts as no speech.
+**Echo filter.** `echoes_prompt` in `voice/stt.py` drops a result that equals or nearly equals the prompt, starts like it, or repeats a run of 2 or more of its terms (a prompt under 4 words only when repeated whole). Other filters: segments with a high `no_speech` probability, a low log-probability or a high compression ratio; known subtitle-credit hallucinations ("thanks for watching"); and short phrases that are also real speech ("thank you", "thanks a lot") when they are the whole clip and Whisper doubts them or the voiced part is short. Speech shorter than 0.25 s counts as no speech.
 
 **Languages.** `JARVIS_VOICE_LANGS` (default `en,ru`) lists the allowed languages. If Whisper detects another one, the clip is decoded again with the best allowed language. An invalid code stops the sidecar at start.
 
@@ -223,7 +224,7 @@ With autosend (default) the transcript is posted to `/api/send` like typed text,
 
 - Linux with PipeWire only (`pw-record`, optionally `wpctl`). No macOS capture.
 - The default model needs a GPU: it peaks near 4.1 GB of VRAM, and the sidecar waits for 4500 MiB free before loading it. The CPU fallback is slow.
-- English and Russian by default; other languages need `JARVIS_VOICE_LANGS` and a model that supports them.
+- Languages are selectable through `JARVIS_VOICE_LANGS`; each pick needs a model that supports it.
 - One recording at a time per server, and one transcription at a time; a second tab's start gets 409.
 - The sidecar refuses a frame over 4 MiB (about 131 s of audio). `JARVIS_VOICE_MAX_S` above that makes long recordings fail and restart the sidecar.
 - Escaping while transcribing drops the text but does not abort the sidecar job.

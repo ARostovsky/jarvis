@@ -2,6 +2,12 @@
 
 What the server checks on its own around an agent's work. Internals: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+Contents:
+
+- [Session limits](#session-limits)
+- [Verdict](#verdict)
+- [Gate](#gate)
+
 ## Session limits
 
 Every coding-agent session gets two limits from the `limits` block of its squad in `squads.json` ([CONNECTIONS.md](CONNECTIONS.md)). The arbiter (Jarvis itself) and probes get none.

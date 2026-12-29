@@ -212,7 +212,7 @@ test('icons-jobs-cross-5, icons-panel-cross-4, icons-tab-badge-9: the row cross,
 test('icons-conn-cross-6: the connections model-remove cross and the capability chips', async ({ page }) => {
   test.setTimeout(120_000);
   writeConnections([{ id: 'icons-gw', name: 'Icons gateway', baseUrl: 'https://llm.example.com', apiKey: 'sk-icons-corpus-0123456789abcd', harness: 'claude-code', effortMap: {}, models: [
-    { id: 'qwen3-max', capabilities: { vision: false, websearch: false } },
+    { id: 'glm-5.4', capabilities: { vision: false, websearch: false } },
     { id: 'vision-model', capabilities: { vision: true, websearch: false } },
   ] }]);
   await page.setViewportSize({ width: 1400, height: 900 });

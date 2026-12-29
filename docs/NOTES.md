@@ -4,7 +4,7 @@ A workspace can point at a persistent markdown folder, the notes folder, that ou
 
 This page is the reference for the notes folder: use, layout, open items, commits, archiving, configuration, endpoints and internals. [USAGE.md](USAGE.md) and [ARCHITECTURE.md](ARCHITECTURE.md) only point here.
 
-## Contents
+Contents:
 
 - [Setting it up](#setting-it-up)
 - [Layout](#layout)
