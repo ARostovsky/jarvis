@@ -245,9 +245,9 @@ flowchart LR
   - `queueTickProblem()` and `pollSProblem()` check a value against the schema 1 property (`queueTickS`, `pollS`) and, for `pollS`, `limits.minPollS`..`maxPollS`; they return a plain message.
 - **`src/runners/runner-source-edit.ts`** - the manifest edit of the Runners dialog (the optional display `label`): `editRunnerSourceConfig()` rewrites `manifest.json` atomically, re-validates it and re-pins the approval at the new hash, so an approved source stays approved; an unapproved folder stays unapproved and a source that changed out-of-band is refused. Mirrors `metric-collector-edit.ts`; wired as `PATCH /api/runner-sources/config`.
 - **`src/runners/runner-queue.ts`** - one request queue per runner type (runner source name), shared by every workspace: `createRunnerQueue()` (injectable clock for tests), `runnerQueue()` (the server-wide one).
-  - One entry is dispatched per tick (the first at once, then every tick; tick = UI override via `setTick`, else `queues.<type>.tickS`, else the manifest `queueTickS`). Kinds `fast`, `slow`, `signal`, `start`.
+  - An entry arriving into a drained queue dispatches at once; entries that pile up behind a waiting one dispatch one per tick (tick = UI override via `setTick`, else `queues.<type>.tickS`, else the manifest `queueTickS`; a drained queue resets the tick clock, so a lone arrival never waits out a past dispatch). Kinds `fast`, `slow`, `signal`, `start`.
   - `enqueue()` returns false (and logs `skip-duplicate`) when the runner already waits with that kind; `request()` wraps a function and resolves `{ran:false}` for a duplicate or a removed runner; `removeRunner(runnerId)` drops waiting entries.
-  - `fast` and `slow` entries are also capped by `limits.maxProcesses` running at once.
+  - `fast` and `slow` entries are also capped by `limits.maxProcesses` running at once; an entry that finds the cap full retries every second on a timer, so a cap freed or raised without a settle is still seen promptly.
 - **`src/runners/runner-daemon.ts`** - process side of daemon runners.
   - `spawnDaemon` (own process group via `detached`, stdout and stderr to `<stateDir>/<runnerId>/stderr.log`, `O_EXCL` `lock` file, `pid` file, env `JARVIS_RUNNER_ID`, `JARVIS_RUNNER_STATUS_FILE`, `JARVIS_RUNNER_SCHEMA`), `proc.json` (pid, start time from `/proc/<pid>/stat`, argv, type and workspace, written at spawn).
   - `daemonUp` (`kill(pid, 0)` plus the recorded start time; the cmdline is not compared), `daemonsOfType` (finds daemons by their records), `killDaemon` (SIGTERM to the group, SIGKILL after `limits.killGraceS`, pid removed unless a recorded daemon is still alive).
@@ -262,7 +262,7 @@ flowchart LR
 - **`src/metric-collectors/`** - metric collectors, see [METRIC-COLLECTORS.md](METRIC-COLLECTORS.md).
   - `metric-collector-manifest.ts`: manifest validated against `templates/metric-collector/schema.json`.
   - `metric-collector-output.ts`: `parseMetrics`, the untrusted-output boundary.
-  - `metric-collector-store.ts`: sample log: append, safe-rewrite prune, `downsample`.
+  - `metric-collector-store.ts`: sample log: append, safe-rewrite prune, `downsample`; the read and the prune are async (`node:fs/promises`) and the parse yields every 5000 lines, so a log past 100 MB never stalls the event loop.
   - `metric-collectors.ts`: `createMetricCollectorsHub` one poller per server, `createMetricCollectors` the per-workspace sink: state machine, panel, restore; the sample history is one shared `History` per log file.
   - `metric-collector-sources.ts`: the registry, the shared `createRegistry`/`loadSource` of runners with collector paths and the script-pin hash strategy.
   - `metric-collectors-config.ts`: `metric-collectors.json`, validated at server start.
@@ -781,7 +781,7 @@ Panels are named blocks of live data that the UI pins above the arbiter chat. On
 - `GET .../hist?ws=&name=&id=` answers one metric's downsampled `[atMs, value]` pairs (400 a bad name or id, 404 an unknown workspace or collector, `[]` when none).
 - A truncated entry of `GET .../files?name=&hash=` also carries `totalLines`.
 - The list answer also carries `limits` (`minPollS`, `maxPollS`, `minTimeoutS`, `maxTimeoutS`), the bounds the dialog's field checks quote in their messages.
-- `POST /api/metric-collectors/poll {name}`: forces one out-of-schedule poll of one collector (the dialog head's Sync now): due at once under the same busy-guard, backoff and maxConcurrent cap, the answer waits for the poll so the client refetches into fresh values; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs.
+- `POST /api/metric-collectors/poll {name}`: forces one out-of-schedule poll of one collector (the dialog head's Sync now): due at once under the same busy-guard and backoff as the scheduled polls, ahead of the due queue, the answer waits for this collector's own poll only (the other due collectors are left to the tick) so the client refetches into fresh values; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs.
 - The dependents guard rides on the same list: each row also carries `dependents {count, names}` (the pipelines whose `pool_autoscale.metrics` name the collector, that workspace's own with `ws`, every workspace's in the global scope; absent when none does).
 - The card head shows them as a cyan counter chip next to the name plus a muted line with the names under the head.
 - The proposal and re-approve panes and the ask card show them as an amber warnbar above the buttons.

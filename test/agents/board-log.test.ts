@@ -16,26 +16,26 @@ const { addWorkspace, loadWorkspaces, workspaces, ARBITER } = await import('../.
 const log = (id: string): any[] => readFileSync(join(tmp, 'data', 'jarvis', 'workspaces', id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const restart = (id: string) => (workspaces.clear(), loadWorkspaces(), workspaces.get(id)!);
 // The board lines one agent's log fetch serves, and the state batch carrying no board line at all.
-const fetched = (w: ReturnType<typeof addWorkspace>, id: string) => JSON.parse(w.agentLog(id)).events.filter((e: any) => e.type === 'board').map((e: any) => e.text);
+const fetched = async (w: ReturnType<typeof addWorkspace>, id: string) => (JSON.parse(await w.agentLog(id)).events as any[]).filter((e) => e.type === 'board').map((e) => e.text);
 const batchHasBoard = (w: ReturnType<typeof addWorkspace>) => w.snapshot().includes('"type":"board"');
 
-test('a removed note leaves no line in any agent log fetch or the snapshot, across partial removals and a restart', () => {
+test('a removed note leaves no line in any agent log fetch or the snapshot, across partial removals and a restart', async () => {
   const w = addWorkspace('bl remove'), id = w.meta.id;
   w.postNote('user', ['all'], 'one'); // #1
   w.postNote('user', ['all'], 'two'); // #2
   w.postNote('user', [ARBITER], 'direct'); // #3
   w.removeNotes([1]); // two board_removed events, one number each: the set is rebuilt from both
   w.removeNotes([2]);
-  assert.deepEqual(fetched(w, ARBITER), ['direct']);
-  assert.deepEqual(fetched(w, 'agent-that-never-existed'), []); // "all" lines used to reach every fetch
+  assert.deepEqual(await fetched(w, ARBITER), ['direct']);
+  assert.deepEqual(await fetched(w, 'agent-that-never-existed'), []); // "all" lines used to reach every fetch
   assert.equal(batchHasBoard(w), false);
   assert.ok(log(id).filter((e) => e.type === 'board_removed').length === 2, 'the removals stay in the log for audit');
   const w2 = restart(id);
-  assert.deepEqual(fetched(w2, ARBITER), ['direct'], 'the rebuilt set drops both removed numbers');
+  assert.deepEqual(await fetched(w2, ARBITER), ['direct'], 'the rebuilt set drops both removed numbers');
   assert.equal(batchHasBoard(w2), false);
 });
 
-test('an "all" note past its window leaves no line; a fresh one and an aged direct note stay', () => {
+test('an "all" note past its window leaves no line; a fresh one and an aged direct note stay', async () => {
   const w = addWorkspace('bl ttl'), id = w.meta.id;
   w.postNote('user', ['all'], 'stale for all');
   w.postNote('user', [ARBITER], 'stale direct');
@@ -52,20 +52,20 @@ test('an "all" note past its window leaves no line; a fresh one and an aged dire
 
   const w2 = restart(id);
   w2.postNote('user', ['all'], 'fresh for all');
-  assert.deepEqual(fetched(w2, ARBITER), ['stale direct', 'fresh for all']);
-  assert.deepEqual(fetched(w2, 'agent-that-never-existed'), ['fresh for all']);
+  assert.deepEqual(await fetched(w2, ARBITER), ['stale direct', 'fresh for all']);
+  assert.deepEqual(await fetched(w2, 'agent-that-never-existed'), ['fresh for all']);
   assert.equal(batchHasBoard(w2), false);
 });
 
-test('a note posted after a removal gets a number above the removed ones, so the filter keeps it', () => {
+test('a note posted after a removal gets a number above the removed ones, so the filter keeps it', async () => {
   const w = addWorkspace('bl reuse'), id = w.meta.id;
   w.postNote('user', ['all'], 'one'); // #1
   w.removeNotes([1]); // the board is empty and nothing was seen: without topping the removed numbers the next note would reuse #1
   w.postNote('user', ['all'], 'two');
   assert.equal(log(id).find((e) => e.type === 'board' && e.text === 'two').n, 2);
-  assert.deepEqual(fetched(w, 'agent-that-never-existed'), ['two']);
+  assert.deepEqual(await fetched(w, 'agent-that-never-existed'), ['two']);
   const w2 = restart(id); // the rebuilt set keeps the rule across a restart
-  assert.deepEqual(fetched(w2, 'agent-that-never-existed'), ['two']);
+  assert.deepEqual(await fetched(w2, 'agent-that-never-existed'), ['two']);
 });
 
 after(() => void setTimeout(() => process.exit(process.exitCode), 300));

@@ -48,6 +48,21 @@ test('a folder without a repo gets a plain .git directory and commits without ru
   assert.equal(git(notes, 'ls-tree', 'HEAD', 'sub'), '', 'embedded repo left out');
 });
 
+test('a file tracked before its folder became an embedded repo stays out of later commits', async () => {
+  const notes = join(tmp, 'notes-late-embedded');
+  prepareNotes(notes);
+  const sub = join(notes, 'sub');
+  mkdirSync(sub);
+  write(notes, 'test', 'sub/f', 'v1\n');
+  await commitNotes(notes, 'test', 'test');
+  assert.equal(git(notes, 'show', 'HEAD:sub/f'), 'v1');
+  git(sub, 'init', '-q'); // the folder becomes its own repo after its file was tracked
+  write(notes, 'test', 'sub/f', 'v2\n');
+  await commitNotes(notes, 'test', 'test');
+  assert.equal(git(notes, 'show', 'HEAD:sub/f'), 'v1', 'the change inside the embedded repo stays out');
+  assert.equal(git(notes, 'status', '--porcelain', '--', 'sub/f'), 'M sub/f', 'but git still sees it');
+});
+
 test('notes inside a parent repo get their own repo, the commit lands there and the parent gets none', async () => {
   const repo = join(tmp, 'repo'), notes = join(repo, 'notes');
   mkdirSync(repo);

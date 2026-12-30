@@ -1,5 +1,5 @@
 // The request queue of runner types: one queue per type (= runner source name), shared by every runner of that type on the server, so a backend is not flooded.
-// One entry is dispatched per tick: the first at once, the next ones every tick. An entry waits at most once per runner and kind. Fast and slow runs (oneshot spawns) are also capped by limits.maxProcesses.
+// One entry is dispatched per tick: the first at once, the next ones every tick; a drained queue restarts the clock, so a lone arrival is never kept waiting. An entry waits at most once per runner and kind. Fast and slow runs (oneshot spawns) are also capped by limits.maxProcesses.
 import { logDispatch, logDrop, logEnqueue, logSkipDuplicate, logTick } from './runner-log.ts';
 import { getRunnersConfig, queueTickS } from './runners-config.ts';
 
@@ -19,6 +19,9 @@ type TypeState = { list: Waiting[]; last?: number; timer?: unknown; manifestTick
 
 const realClock: Clock = { now: () => Date.now(), setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return t; }, clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) };
 const counted = (k: Kind) => k === 'fast' || k === 'slow';
+// A capped queue entry retries at this pace: a process that settles pumps at once, but a cap freed or raised
+// another way (a config edit, a settle of a type whose tick has not come) is only seen by a retry.
+const CAPPED_RETRY_MS = 1000;
 
 export function createRunnerQueue(o: { clock?: Clock; tickS?: (type: string, manifestTickS?: number) => number; maxActive?: () => number } = {}) {
   const clock = o.clock ?? realClock;
@@ -32,7 +35,8 @@ export function createRunnerQueue(o: { clock?: Clock; tickS?: (type: string, man
   function arm(type: string, s: TypeState) {
     if (s.timer !== undefined) clock.clearTimeout(s.timer);
     s.timer = undefined;
-    if (!s.list.length) return;
+    // The queue is empty: the tick clock restarts, so an entry arriving now dispatches at once instead of waiting out the tick of a dispatch long past.
+    if (!s.list.length) { s.last = undefined; return; }
     const due = s.last === undefined ? 0 : s.last + tickMs(type, s);
     s.timer = clock.setTimeout(() => { s.timer = undefined; pump(type, s); }, Math.max(0, due - clock.now()));
   }
@@ -40,7 +44,12 @@ export function createRunnerQueue(o: { clock?: Clock; tickS?: (type: string, man
     const t = clock.now();
     if (s.list.length && (s.last === undefined || t >= s.last + tickMs(type, s))) {
       const e = s.list[0];
-      if (counted(e.kind) && active >= maxActive()) return; // a finished process pumps again
+      if (counted(e.kind) && active >= maxActive()) {
+        // The cap is full: arm a retry instead of waiting for a settle, which may be a long process away.
+        if (s.timer !== undefined) clock.clearTimeout(s.timer);
+        s.timer = clock.setTimeout(() => { s.timer = undefined; pump(type, s); }, CAPPED_RETRY_MS);
+        return;
+      }
       s.list.shift();
       s.last = t;
       logDispatch({ type, runnerId: e.runnerId, kind: e.kind, waitMs: t - e.at, argv: e.argv, pass: e.pass });

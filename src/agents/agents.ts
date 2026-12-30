@@ -1,6 +1,8 @@
 import { tool, createSdkMcpServer, renameSession, type SDKUserMessage, type Query, type Options, type McpSdkServerConfigWithInstance, type SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { EventEmitter } from 'node:events';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { execFileSync, spawn } from 'node:child_process';
 import { lstat as lstatP, mkdir as mkdirP, readdir as readdirP, rename as renameP, rm as rmP, unlink as unlinkP, writeFile as writeFileP } from 'node:fs/promises';
 import { accessSync, existsSync, mkdirSync, readFileSync, appendFileSync, rmSync, writeFileSync, renameSync, readdirSync, rmdirSync, lstatSync, statSync, realpathSync, openSync, closeSync, fstatSync, ftruncateSync, unlinkSync, constants } from 'node:fs';
@@ -124,6 +126,31 @@ function readLog(file: string): { line: string; e: any }[] {
       console.warn(`skipping a damaged line in ${file}: ${line.slice(0, 80)}`);
     }
   }
+  return out;
+}
+// The parsed events of an events.jsonl, streamed line by line, `fn(e, i, line)` per parsed event (`i` counts the
+// parsed events, so it matches the positions readLog indexes): a line that does not parse is skipped like readLog
+// skips it, with the same warning. A missing or unreadable file is no events.
+async function streamLog(file: string, fn: (e: any, i: number, line: string) => void): Promise<void> {
+  let i = 0;
+  try {
+    for await (const line of createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity })) {
+      if (!line) continue;
+      let e: any;
+      try {
+        e = JSON.parse(line);
+      } catch {
+        console.warn(`skipping a damaged line in ${file}: ${line.slice(0, 80)}`);
+        continue;
+      }
+      fn(e, i++, line);
+    }
+  } catch {} // missing or unreadable: no events
+}
+// The events of an events.jsonl that `keep` wants, streamed line by line: an archived log can be hundreds of MB, and a sync read of it stalled the event loop for seconds.
+async function readLogKept(file: string, keep: (e: any) => boolean): Promise<any[]> {
+  const out: any[] = [];
+  await streamLog(file, (e) => { if (keep(e)) out.push(e); });
   return out;
 }
 // The agent of a spawned event. Older logs can name another agent's worktree as repo; that agent's repo outlives the worktree, so it is used instead.
@@ -384,13 +411,18 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // first fetch) bounds the answer to the last `tail` line events of the agent plus everything interleaved: the suffix
   // is long enough that the same last lines render as from the whole log, and `more` says older events exist on the
   // server. A `from` inside the rotated-out head (the client asked for the whole log) is served from the disk file,
-  // so "earlier lines" keeps working after rotation.
-  const agentLog = (id: string, from = 0, tail?: number) => {
+  // so "earlier lines" keeps working after rotation; that read streams the file, because a workspace restored from
+  // an archive can carry a hundreds-of-MB log that a sync read of the whole file would stall the loop on for seconds.
+  const agentLog = async (id: string, from = 0, tail?: number): Promise<string> => {
     const inLog = (en: Entry) => !boardGone(en) && (en.ids?.includes(id) || en.ids?.includes('*') || (en.type === 'status' && en.agent === id));
     // [entry, its log position]: the position of the answer's first event is what the client needs to place it.
-    const list: [Entry, number][] = (tail || from >= base
-      ? history.slice(Math.max(0, from - base)).map((en, i) => [en, base + Math.max(0, from - base) + i + 1] as [Entry, number])
-      : readLog(LOG).map(({ line, e }, i) => [entryOf(line, e), i + 1] as [Entry, number]).slice(from)).filter(([en]) => inLog(en));
+    const list: [Entry, number][] = [];
+    if (tail || from >= base) {
+      const from_ = Math.max(0, from - base);
+      history.slice(from_).forEach((en, i) => { if (inLog(en)) list.push([en, base + from_ + i + 1]); });
+    } else { // the whole-log walk of the disk head: `i + 1` is the event's position, counted over parsed events like readLog indexed it
+      await streamLog(LOG, (e, i, line) => { if (i + 1 <= from) return; const en = entryOf(line, e); if (inLog(en)) list.push([en, i + 1]); });
+    }
     let start = 0;
     if (tail) { let seen = 0; start = list.length; while (start > 0 && seen < tail) { start--; if (LINE_TYPES.has(list[start][0].type)) seen++; } }
     const first = list[start];
@@ -401,7 +433,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
   // (the chat's read_agent: the routed event itself carries only the header). The RAM history first, the log
   // file below the rotation base, the same two paths agentLog walks; `pos` 0 or junk means unbounded, the
   // sender's latest text event. A sender with no text event (or only notices) answers an empty text.
-  const reportText = (from: string, pos = 0): string => {
+  // The disk walk streams the file (an archived workspace can carry a hundreds-of-MB log, like agentLog's).
+  const reportText = async (from: string, pos = 0): Promise<string> => {
     const upto = Math.min(pos > 0 ? pos : Infinity, base + history.length);
     for (let p = upto; p > base; p--) {
       const en = history[p - base - 1];
@@ -410,8 +443,10 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (!e.notice && e.text) return e.text;
     }
     if (base > 0) { // an anchor at or below the base is a disk-only answer: the Math.min below clamps the walk start
-      const disk = readLog(LOG);
-      for (let p = Math.min(upto, base); p > 0; p--) { const e = disk[p - 1].e; if (e.type === 'text' && e.agentId === from && !e.notice && e.text) return e.text; }
+      const uptoDisk = Math.min(upto, base);
+      let text = ''; // the stream walks forward, so the last match kept is the latest one at or before the anchor
+      await streamLog(LOG, (e, i) => { if (i + 1 > uptoDisk) return; if (e.type === 'text' && e.agentId === from && !e.notice && e.text) text = e.text; });
+      return text;
     }
     return '';
   };
@@ -3155,12 +3190,12 @@ export function listMetricCollectors(ws?: unknown) {
 // GET /api/metric-collectors/metrics?name=: the metrics of one collector from its newest good sample (server memory, or
 // the sample log after a restart), each with its value, unit, group, hint, state, text and headline flag next to the
 // default the collector itself set and the stored show mode. Empty when it never ran. 400 bad name, 404 unknown collector.
-export function metricCollectorMetrics(name: unknown) {
+export async function metricCollectorMetrics(name: unknown) {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw fail(400, 'metric collector metrics: name is not a metric collector name');
   if (!metricCollectorList(collectorRegistry()).some((p) => p.name === name)) throw fail(404, `no metric collector ${name}`);
   const last = metricCollectorsHub().last(name);
   if (last?.ok) return metricsOf(name, last.metrics);
-  const s = latest(readSamples(join(DATA, 'metric-collector-samples.jsonl')), name);
+  const s = latest(await readSamples(join(DATA, 'metric-collector-samples.jsonl')), name);
   return s ? metricsOf(name, metricsOfSample(s)) : [];
 }
 const metricsOf = (name: string, ms: Metric[]) => {
@@ -3584,15 +3619,16 @@ export function listArchived(): (WorkspaceMeta & { archivedAt: string })[] {
 }
 
 // What a permanent delete of an archived workspace would remove (parked workdirs) and keep (agent branches).
-export function archivedInfo(id: string) {
+// Async: the archived events.jsonl can be hundreds of MB, and a sync read of it stalled the event loop for seconds.
+export async function archivedInfo(id: string) {
   const dir = join(ARCHIVE, id);
   if (!existsSync(join(dir, 'meta.json'))) throw new Error(`no archived workspace ${id}`);
   const meta = readJson(join(dir, 'meta.json'));
   const agents = new Map<string, Agent>();
   const repoAt = new Map<string, string>();
-  for (const { e } of readLog(join(dir, 'events.jsonl'))) {
+  for (const e of await readLogKept(join(dir, 'events.jsonl'), (e) => e.type === 'spawned' || e.type === 'removed')) {
     if (e.type === 'spawned') agents.set(e.agent.id, spawned(e, repoAt));
-    else if (e.type === 'removed') agents.delete(e.agentId);
+    else agents.delete(e.agentId);
   }
   const parkedDir = join(dir, 'parked-workdirs');
   const parked = existsSync(parkedDir) ? readdirSync(parkedDir) : [];
@@ -3608,9 +3644,9 @@ export function archivedInfo(id: string) {
 }
 
 // Permanent. The caller must repeat the workspace name. Agent branches in your repos are left alone.
-export function deleteArchived(id: string, confirmName: string) {
+export async function deleteArchived(id: string, confirmName: string) {
   if (archiving.has(id)) throw new ArchiveInProgress(id); // its notes move is still pending
-  const info = archivedInfo(id);
+  const info = await archivedInfo(id);
   if (confirmName !== info.name) throw new Error('the name does not match, nothing deleted');
   dropWorkspacePromotes(DATA, id); // staged before the archive (or by an older build): no list will show them again
   rmSync(join(ARCHIVE, id), { recursive: true });

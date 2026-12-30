@@ -173,7 +173,7 @@ Jarvis commits the notes folder after each arbiter turn (a sub-agent finishing t
 - Present files are staged with `git add -A`, files gone from the tree with `git rm --cached`, then one pathspec commit on exactly those files. Other workspaces' changes and other staged files in a shared repo are not committed. With nothing changed there is no commit.
 - Commits queue per notes folder: two workspaces sharing a folder never commit at the same moment, and a slow commit does not stall another folder's turn end. Git runs async; a commit that hits git's `index.lock` retries once.
 - It never throws: a failure logs a warning and the files go in the next commit. A `Jarvis` identity is supplied when git has none.
-- Embedded repos under the folder are excluded (`:(exclude)` pathspecs from `embeddedRepos()`, a hand walk that does not follow symlinks): git checks an embedded repo by running `git status` inside it with that repo's own config.
+- Embedded repos under the folder are excluded: `git status` never descends into a folder with its own `.git` but lists it as one folder entry, so the commit reads them from its own status output (no walk of every file), and a file whose folder became a repo after the file was tracked is checked per listed path. Git checks an embedded repo by running `git status` inside it with that repo's own config.
 
 ## Sharing one folder between workspaces
 

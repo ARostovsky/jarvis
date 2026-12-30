@@ -555,14 +555,15 @@ test('a slow id does not hold the other rows back: each row applies as its own c
   assert.equal(f.rows().find((r) => r.id === 'a')?.state, 'running');
 });
 
-test('a fresh id polled while a round runs still waits its queue turn: the one-per-tick rate holds', async () => {
+test('a fresh id polled while a round runs goes at once: the drained queue costs no tick wait', async () => {
   const f = fixture({ pollS: 60, queueTickS: 0.3 }), j = f.make();
   f.ctl({ sleeps: { a: 700 }, rows: { a: { state: 'running' }, b: { state: 'running' } } });
   const first = j.watch('fake', ['a']);
   await new Promise((r) => setTimeout(r, 100));
   await j.watch('fake', ['b']); // pollFresh: b's call goes through the same queue
   const at = Object.fromEntries(f.calls().map((c) => [c.argv[0], c.t]));
-  assert.ok(at.b - at.a >= 250, `b waited its tick: a=${at.a} b=${at.b}`);
+  assert.ok(at.b - at.a < 250, `b waited no tick: a=${at.a} b=${at.b}`);
+  assert.ok(at.b < at.a + 700, 'b went while the round of a still ran');
   await first;
 });
 
@@ -1127,19 +1128,19 @@ test('batch: a fresh bind while a round runs gets its own sweep, and the single-
   assert.deepEqual(s.calls().map((c) => c.argv).sort(), [['a'], ['b']], 'the single-id mode is untouched: one process per id');
 });
 
-test('polls go through the type queue: one dispatch per tick, shared by the workspaces, and a removed row takes its entries along', async () => {
+test('polls go through the type queue: a full process cap paces the waiting entries by the tick, shared by the workspaces, and a removed row takes its entries along', async () => {
   const f = fixture({ queueTickS: 0.3 });
-  const q = createRunnerQueue({ tickS: (_t, m) => m ?? 1, maxActive: () => 9 });
+  const q = createRunnerQueue({ tickS: (_t, m) => m ?? 1, maxActive: () => 1 });
   const j = f.make({ ws: 'w1', queue: q }), k = f.make({ ws: 'w2', queue: q });
-  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' }, c: { state: 'running' } } });
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' }, c: { state: 'running' } }, sleeps: { a: 400, b: 400, c: 400 } });
   await Promise.all([j.watch('fake', ['a', 'b']), k.watch('fake', ['c'])]);
   const at = f.calls().map((c) => c.t);
   assert.equal(at.length, 3);
   assert.ok(at[1] - at[0] >= 250 && at[2] - at[1] >= 250, `ticks apart: ${at.join(',')}`);
   assert.equal(q.size('fake'), 0);
-  f.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' } }, sleepMs: 0 });
+  f.ctl({ rows: { a: { state: 'done' }, b: { state: 'done' } }, sleeps: { a: 800 } });
   const p = j.refresh();
-  j.unwatch('b'); // its entry is waiting, the row goes, the entry is dropped
+  j.unwatch('b'); // its entry waits at the cap behind a's call, the row goes, the entry is dropped
   await p;
   assert.equal(q.waiting(runnerIdOf('w1', 'fake', 'b')), false);
 });
@@ -1223,19 +1224,16 @@ dtest('daemon: starts detached, writes pid, gets its env, and its status file be
   assert.equal(readFileSync(join(runnerDir(row.runnerId!), 'stderr.log'), 'utf8'), '');
 });
 
-dtest('daemon: SIGUSR1 is sent only on a queue turn', 'kill_on_stop', async (d) => {
+dtest('daemon: a signal goes through the queue and is sent at once, a drained queue costs no tick wait', 'kill_on_stop', async (d) => {
   let now = 0; const timers = new Map<number, { at: number; f: () => void }>(); let seq = 0;
   const q = createRunnerQueue({ tickS: () => 10, maxActive: () => 99, clock: { now: () => now, setTimeout: (f, ms) => { timers.set(++seq, { at: now + ms, f }); return seq; }, clearTimeout: (h) => { timers.delete(h as number); } } });
   const j = d.supervisor(q);
   await j.watch('fake', ['a']); await d.up(...['a']); // the start takes the first turn at once
   await until(() => d.starts() === 1);
-  d.setAt(d.at() + 200); await j.tick(d.at()); // the signal waits for the next turn
-  assert.equal(q.waiting(runnerIdOf(d.ws, 'fake', 'a'), 'signal'), true);
-  await sleep(150);
-  assert.equal(d.calls().filter((c) => c.w === 'signal').length, 0);
-  now = 10_000; for (const [k, x] of [...timers]) { timers.delete(k); x.f(); }
+  d.setAt(d.at() + 200); await j.tick(d.at()); // the signal is enqueued and dispatched at once: the 10 s tick never comes into it
   await until(() => d.calls().some((c) => c.w === 'signal'));
   assert.equal(d.calls().filter((c) => c.w === 'signal').length, 1);
+  assert.equal(timers.size, 0, 'nothing waits: the queue holds no timer');
 });
 
 dtest('daemon: no fresh write after a signal marks the row stale, a write clears it', 'kill_on_stop', async (d) => {
@@ -1422,19 +1420,22 @@ dtest('daemon: a daemon whose cmdline is not the argv (shebang script) is not re
   assert.ok(pidAlive(p1));
 }, { shebang: true });
 
-dtest('daemon: a signal queued before the daemon died is not sent to its pid', 'kill_on_stop', async (d) => {
+dtest('daemon: a dead daemon gets no signal; its restart goes through the queue', 'kill_on_stop', async (d) => {
   let now = 0; const timers = new Map<number, { at: number; f: () => void }>(); let seq = 0;
   const q = createRunnerQueue({ tickS: () => 10, maxActive: () => 99, clock: { now: () => now, setTimeout: (f, ms) => { timers.set(++seq, { at: now + ms, f }); return seq; }, clearTimeout: (h) => { timers.delete(h as number); } } });
   const j = d.supervisor(q);
   await j.watch('fake', ['a']); await d.up('a');
   const p1 = d.pidOf('a');
-  d.setAt(d.at() + 200); await j.tick(d.at());
-  assert.equal(q.waiting(runnerIdOf(d.ws, 'fake', 'a'), 'signal'), true);
-  await d.kill9(p1); // dies before its turn
   const sent: unknown[] = [], real = process.kill;
   process.kill = ((pid: number, sig?: string | number) => { if (sig === 'SIGUSR1') sent.push(pid); return real(pid, sig as any); }) as typeof process.kill;
-  try { now = 10_000; for (const [k, x] of [...timers]) { timers.delete(k); x.f(); } await sleep(100); } finally { process.kill = real; }
-  assert.deepEqual(sent, []);
+  try {
+    await d.kill9(p1);
+    d.setAt(d.at() + 200); await j.tick(d.at()); // the tick sees the exit: no signal, a start is queued for after the backoff
+    await sleep(100);
+    assert.deepEqual(sent, [], 'no SIGUSR1 went to the dead pid');
+    d.setAt(d.at() + 200); await j.tick(d.at()); // past the backoff: the start is enqueued and dispatched at once
+    await until(() => d.starts() === 2, 4000);
+  } finally { process.kill = real; }
 });
 
 dtest('daemon: a status file over limits.maxOutputBytes is refused unread', 'kill_on_stop', async (d) => {
@@ -1459,11 +1460,11 @@ dtest('daemon: stderr.log is cut on every tick, not only at the start', 'kill_on
 
 test('oneshot: files that change between the request and its turn prevent the spawn', async () => {
   const f = fixture();
-  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } } });
-  const q = createRunnerQueue({ tickS: () => 0.4, maxActive: () => 9 });
+  f.ctl({ rows: { a: { state: 'running' }, b: { state: 'running' } }, sleeps: { a: 500 } });
+  const q = createRunnerQueue({ tickS: () => 0.4, maxActive: () => 1 });
   const j = f.make({ queue: q });
   const w = j.watch('fake', ['a', 'b']);
-  await until(() => f.calls().length === 1); // one id took the first turn; the other waits a tick
+  await until(() => f.calls().length === 1); // a took the first turn and holds the cap; b waits behind it
   writeFileSync(join(f.dir, 'fake.mjs'), SCRIPT + '\n// edited\n');
   await w;
   await sleep(100);

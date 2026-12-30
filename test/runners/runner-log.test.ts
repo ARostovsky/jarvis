@@ -54,9 +54,10 @@ test('a token never reaches the log: --token=abc, the value after --token, an en
 
 test('through the queue: enqueue, skip-duplicate and dispatch are logged with the redacted argv', () => {
   const lines = capture();
-  const q = createRunnerQueue({ tickS: () => 60, maxActive: () => 9 });
+  const q = createRunnerQueue({ tickS: () => 60, maxActive: () => 1 });
+  // r0 holds the cap with a run that never settles, so r1 waits and the duplicate is skipped.
   const entry = { type: 'q-test', runnerId: 'r1', kind: 'fast' as const, item: 'x', argv: ['run', '--token=abc'], run: () => {} };
-  q.enqueue({ ...entry, runnerId: 'r0' }); q.enqueue(entry); q.enqueue(entry); q.setTick('q-test', 5);
+  q.enqueue({ ...entry, runnerId: 'r0', run: () => new Promise(() => {}) }); q.enqueue(entry); q.enqueue(entry); q.setTick('q-test', 5);
   assert.deepEqual(lines.map((l) => l.split(' ').slice(0, 2).join(' ')), ['runner enqueue', 'runner dispatch', 'runner enqueue', 'runner skip-duplicate', 'runner tick']);
   assert.ok(lines.every((l) => !l.includes('abc')));
   assert.match(lines[1], /wait_ms=[0-9]{1,2} argv=\["run","\*\*\*"\]/); // a dispatch that beats the tick waits under a moment of load

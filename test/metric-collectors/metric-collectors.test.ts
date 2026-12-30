@@ -63,20 +63,20 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 test('the hub polls an approved source at start, then each pollS', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start();
+  await s.m.start();
   await hub.tick();
   assert.equal(f.runs(), 1);
   assert.deepEqual([one(s.m).state, one(s.m).metrics[0].value, one(s.m).pollS], ['ok', 1, 10]);
   f.clock.add(9_000); await hub.tick(); assert.equal(f.runs(), 1);
   f.clock.add(1_000); await hub.tick(); assert.equal(f.runs(), 2);
-  assert.equal(readSamples(s.file).length, 2);
+  assert.equal((await readSamples(s.file)).length, 2);
 });
 
 // The dialog's Sync now (Q32 B): one out-of-schedule poll of one collector, under the same busy-guard
 // as the scheduled polls; a poll already in flight is awaited, never started twice.
 test('pollNow forces one out-of-schedule poll; a busy collector is awaited, never polled twice', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start();
+  await s.m.start();
   await hub.tick();
   assert.equal(f.runs(), 1);
   f.clock.add(1_000); // long before the next due poll (pollS is 10 s)
@@ -92,11 +92,63 @@ test('pollNow forces one out-of-schedule poll; a busy collector is awaited, neve
   assert.equal(f.runs(), 3, 'one program run, not two');
 });
 
+// A stop() (an archive) that lands while start() is suspended at the async log read cancels that start: the
+// sink never subscribes after it was stopped, and it starts cleanly again afterwards.
+test('a stop during the async log read cancels the start, and a later start works', async () => {
+  const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
+  const starting = s.m.start();
+  s.m.stop(); // runs before the suspended start resumes
+  await starting;
+  await hub.tick();
+  assert.equal(f.runs(), 0, 'the cancelled start never subscribed, so nothing was polled');
+  await s.m.start();
+  await hub.tick();
+  assert.equal(f.runs(), 1, 'the sink starts cleanly after the cancelled start');
+});
+
+// A poll already in flight is awaited; a fresh one starts at once, ahead of the due queue. Either way the
+// answer waits for the named collector only: another collector's slow due poll never holds it.
+test('pollNow waits for its own collector only, never for the other due polls', async () => {
+  const f = fixture(['m1', 'm2']);
+  const pending: Record<string, (() => void)[]> = {}, ran: Record<string, number> = { m1: 0, m2: 0 };
+  const run: typeof runMetricCollector = async (folder) => {
+    const name = folder.endsWith('m1') ? 'm1' : 'm2';
+    await new Promise<void>((r) => (pending[name] ??= []).push(r)); // every poll blocks until its test release
+    ran[name]++;
+    return { ok: true, metrics: [{ id: 'up', label: 'Up', value: ran[name] }], warnings: [] };
+  };
+  const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, run });
+  const s = f.sink(hub, 'a', ['m1', 'm2']);
+  await s.m.start();
+  await settle();
+  assert.deepEqual(Object.keys(pending).sort(), ['m1', 'm2'], 'the subscribe tick started both polls');
+  const busy = hub.pollNow('m1'); // m1 is in flight: the busy-guard awaits it, never starts a second
+  pending.m1.shift()!();
+  await busy; // resolves while m2's poll is still held
+  assert.deepEqual(ran, { m1: 1, m2: 0 }, 'the forced poll answered, the other is still running');
+  assert.equal(hub.last('m2'), undefined, 'no result of m2 reached the sink yet');
+  pending.m2.shift()!(); // let the first round finish
+  await settle();
+  assert.deepEqual(ran, { m1: 1, m2: 1 });
+
+  f.clock.add(10_000); // both due again
+  const fresh = hub.pollNow('m2'); // starts m2's poll at once, ahead of the due queue, and does not await m1's
+  pending.m2.shift()!();
+  await fresh;
+  assert.deepEqual(ran, { m1: 1, m2: 2 }, 'the fresh poll answered without waiting for m1');
+  assert.equal(one(s.m, 'm2').metrics[0].value, 2);
+  assert.equal(one(s.m, 'm1').metrics[0].value, 1, 'm1 is still on its first result');
+  pending.m1.shift()!();
+  await settle();
+  assert.deepEqual(ran, { m1: 2, m2: 2 }, 'm1 was polled too, after the answer was already out');
+  assert.equal(one(s.m, 'm1').metrics[0].value, 2);
+});
+
 test('a files-changed flip notices once per flip, and a good poll re-arms it', async () => {
   const f = fixture(), notices: { kind: string; source: string; text: string }[] = [];
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, onNotice: (n) => notices.push(n) });
   const s = f.sink(hub, 'a');
-  s.m.start();
+  await s.m.start();
   await hub.tick();
   assert.equal(notices.length, 0, 'a good poll notices nothing');
   const file = join(f.r, 'src', 'm1', 'm.mjs'), good = readFileSync(file, 'utf8');
@@ -117,54 +169,54 @@ test('a files-changed flip notices once per flip, and a good poll re-arms it', a
 test('two workspaces share one process per interval and one history; a source nobody allows is not run', async () => {
   const f = fixture(['m1', 'm2']), hub = f.hub();
   const a = f.sink(hub, 'a', ['m1']), b = f.sink(hub, 'b', ['m1']);
-  a.m.start(); b.m.start();
+  await a.m.start(); await b.m.start();
   await hub.tick();
   assert.equal(f.runs(), 1, 'm2 is allowed nowhere, m1 ran once for two sinks');
   assert.deepEqual(hub.polling(), ['m1']);
-  assert.equal(readSamples(a.file).length, 1, 'one sample per poll, not one per workspace');
+  assert.equal((await readSamples(a.file)).length, 1, 'one sample per poll, not one per workspace');
   assert.equal(a.m.views().length, 1);
   f.clock.add(10_000); await hub.tick();
   assert.equal(f.runs(), 2);
-  assert.equal(readSamples(a.file).length, 2);
+  assert.equal((await readSamples(a.file)).length, 2);
   a.m.stop(); b.m.stop();
 });
 
 test('a workspace created later has the full history of the source at once', async () => {
   const f = fixture(['m1']), hub = f.hub();
   const a = f.sink(hub, 'a');
-  a.m.start();
+  await a.m.start();
   for (let i = 0; i < 3; i++) { await hub.tick(); f.clock.add(10_000); }
   const b = f.sink(hub, 'b');
-  b.m.start();
+  await b.m.start();
   assert.deepEqual(b.m.hist('m1', 'up'), a.m.hist('m1', 'up'));
   assert.equal(b.m.hist('m1', 'up').length, 3);
-  assert.equal(readSamples(a.file).length, 3);
+  assert.equal((await readSamples(a.file)).length, 3);
   a.m.stop(); b.m.stop();
 });
 
 test('a poll replayed to a sink that joins after all others stopped is not stored twice', async () => {
   const f = fixture(), hub = f.hub(), a = f.sink(hub, 'a');
-  a.m.start(); await hub.tick();
+  await a.m.start(); await hub.tick();
   a.m.stop(); // the shared history is dropped with the last sink, the hub keeps the last result
   const b = f.sink(hub, 'b');
-  b.m.start(); await settle();
+  await b.m.start(); await settle();
   assert.equal(f.runs(), 1);
-  assert.equal(readSamples(b.file).length, 1, 'the replay adds no line to the log');
+  assert.equal((await readSamples(b.file)).length, 1, 'the replay adds no line to the log');
   b.m.stop();
 });
 
 test('a late sink gets the last good result without a new run', async () => {
   const f = fixture(), hub = f.hub(), a = f.sink(hub, 'a');
-  a.m.start(); await hub.tick();
+  await a.m.start(); await hub.tick();
   const b = f.sink(hub, 'b');
-  b.m.start(); await settle();
+  await b.m.start(); await settle();
   assert.equal(f.runs(), 1);
   assert.equal(one(b.m).state, 'ok');
 });
 
 test('failed polls keep the last good values and back off; the next good poll returns to ok', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   for (const [mode, re] of [['exit', /^boom last line$/], ['badjson', /not valid JSON/], ['nometrics', /no "metrics" array/]] as const) {
     f.ctl({ mode }); f.clock.add(60_000); await hub.tick();
     const v = one(s.m);
@@ -181,26 +233,26 @@ test('failed polls keep the last good values and back off; the next good poll re
   f.clock.add(1); await hub.tick(); assert.equal(f.runs(), before + 2);
   f.clock.add(19_999); await hub.tick(); assert.equal(f.runs(), before + 2);
   f.clock.add(1); await hub.tick(); assert.equal(f.runs(), before + 3);
-  assert.equal(readSamples(s.file).length, 4, 'only good polls are sampled');
+  assert.equal((await readSamples(s.file)).length, 4, 'only good polls are sampled');
 });
 
 test('a timeout is a failure', async () => {
   const f = fixture(['m1'], { timeoutS: 5 });
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, run: async () => ({ ok: false, error: 'timed out after 5s' }) });
   const s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.deepEqual([one(s.m).state, one(s.m).err], ['failed', 'timed out after 5s']);
 });
 
 test('no good poll for 3 intervals is stale; files changed after approval is stale with the reason', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   f.clock.add(30_000);
   assert.equal(one(s.m).state, 'ok');
   f.clock.add(1);
   assert.equal(one(s.m).state, 'stale');
-  assert.equal(s.m.tick(), true);
-  assert.equal(s.m.tick(), false);
+  assert.equal(await s.m.tick(), true);
+  assert.equal(await s.m.tick(), false);
   await hub.tick();
   assert.equal(one(s.m).state, 'ok');
   appendFileSync(join(f.r, 'src', 'm1', 'm.mjs'), '\n// edit');
@@ -216,7 +268,7 @@ test('no good poll for 3 intervals is stale; files changed after approval is sta
 
 test('a __pycache__ left in the folder never voids the approval', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.equal(one(s.m).state, 'ok');
   const d = join(f.r, 'src', 'm1');
   mkdirSync(join(d, '__pycache__'));
@@ -259,19 +311,19 @@ test('a command that points at a .pyc file is refused with a plain error, never 
 
 test('restart restores the latest values and history as stale until the first poll; old samples are pruned', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start();
+  await s.m.start();
   for (const v of [1, 2, 3]) { f.ctl({ metrics: [{ id: 'up', label: 'Up', value: v, default: false }, { id: 'verdict', label: 'V', value: 'ok', always: true }] }); await hub.tick(); f.clock.add(10_000); }
   s.m.stop(); hub.stop();
   // a sample older than 24 h and a torn line
-  const old = readSamples(s.file);
+  const old = await readSamples(s.file);
   writeFileSync(s.file, JSON.stringify({ ...old[0], at: f.clock.now() - RETENTION_MS - 1 }) + '\n' + old.map((x) => JSON.stringify(x)).join('\n') + '\n{"type":"metrics_sa');
   const hub2 = f.hub(), s2 = f.sink(hub2, 'a');
-  s2.m.start();
+  await s2.m.start();
   const v = one(s2.m);
   assert.deepEqual([v.state, v.restored, v.metrics.map((m) => [m.id, m.value])], ['stale', true, [['up', 3], ['verdict', 'ok']]]);
   assert.deepEqual(v.metrics.map((x) => [x.id, x.label, x.default, x.always]), [['up', 'Up', false, undefined], ['verdict', 'V', undefined, true]]);
   assert.deepEqual(s2.m.hist('m1', 'up').map((p) => p[1]), [1, 2, 3]);
-  assert.equal(readSamples(s.file).length, 3, 'the old sample and the torn line are gone');
+  assert.equal((await readSamples(s.file)).length, 3, 'the old sample and the torn line are gone');
   await hub2.tick();
   assert.deepEqual([one(s2.m).state, one(s2.m).restored], ['ok', undefined]);
   assert.equal(s2.m.hist('m1', 'up').length, 4);
@@ -279,18 +331,18 @@ test('restart restores the latest values and history as stale until the first po
 
 test('the sink prunes by itself once an hour', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.equal(s.m.samples().length, 1);
   f.clock.add(RETENTION_MS + 1_000); // more than 24 h later and an hour since the last prune
-  s.m.tick();
+  await s.m.tick();
   assert.equal(s.m.samples().length, 0);
-  assert.equal(readSamples(s.file).length, 0);
+  assert.equal((await readSamples(s.file)).length, 0);
 });
 
 test('collectors off runs nothing', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
   const restore = collectorsOff();
-  try { s.m.start(); await hub.tick(); } finally { restore(); }
+  try { await s.m.start(); await hub.tick(); } finally { restore(); }
   assert.equal(f.runs(), 0);
 });
 
@@ -305,7 +357,7 @@ function panelFixture(f: ReturnType<typeof fixture>, hub: ReturnType<typeof crea
 test('the panel has the decided shape, is never logged, and carries hist only for numbers', async () => {
   const f = fixture(), hub = f.hub(), p = panelFixture(f, hub);
   f.ctl({ metrics: [{ id: 'q', label: 'Queue', group: 'Load', value: 3, unit: 'req', range: [0, 10], default: false }, { id: 'v', label: 'Verdict', value: 'ok', state: 'ok', always: true }, { id: 'n', label: 'N', value: null }, { id: 'bogus', label: 'B', value: [1] }] });
-  p.m.start(); await hub.tick();
+  await p.m.start(); await hub.tick();
   assert.ok(p.calls.length > 0 && p.calls.every((c) => c.logData === null), 'never written to the event log');
   const d = p.last();
   assert.deepEqual([d.panelId, d.kind, d.title, d.badge], ['metrics', 'metrics', 'Metrics', undefined]);
@@ -321,7 +373,7 @@ test('the panel has the decided shape, is never logged, and carries hist only fo
 
 test('hist is at most 60 points; the badge is a red cross for failed and a warning for stale; the panel goes away with the last source', async () => {
   const f = fixture(), hub = f.hub(), p = panelFixture(f, hub, ['m1']);
-  p.m.start();
+  await p.m.start();
   for (let i = 0; i < 100; i++) { f.ctl({ metrics: [{ id: 'a', label: 'A', value: i }] }); await hub.tick(); f.clock.add(10_000); }
   const hist = p.last().data.sources[0].metrics[0].hist;
   assert.ok(hist.length <= 60 && hist.length > 30);
@@ -331,20 +383,20 @@ test('hist is at most 60 points; the badge is a red cross for failed and a warni
   assert.equal(p.statuses.at(-1).ok, false);
   f.ctl({}); f.clock.add(60_000); await hub.tick();
   assert.equal(p.last().badge, undefined);
-  f.clock.add(31_000); p.m.tick();
+  f.clock.add(31_000); await p.m.tick();
   assert.deepEqual(p.last().badge, { text: '⚠', level: 'warn' });
   // the source is rejected away: the panel is removed at the next tick
   const restore = collectorsOff();
-  try { p.m.tick(); f.clock.add(1_000); await hub.tick(); } finally { restore(); }
+  try { await p.m.tick(); f.clock.add(1_000); await hub.tick(); } finally { restore(); }
   assert.ok(p.removed.includes('metrics'));
 });
 
 test('restart restores the panel from the sample file before the first poll, stale', async () => {
   const f = fixture(), hub = f.hub(), a = panelFixture(f, hub);
-  a.m.start(); await hub.tick(); a.m.stop(); hub.stop();
+  await a.m.start(); await hub.tick(); a.m.stop(); hub.stop();
   const hub2 = f.hub(), b = panelFixture(f, hub2);
   f.clock.add(5_000);
-  b.m.start();
+  await b.m.start();
   const [src] = b.last().data.sources;
   assert.deepEqual([src.state, src.metrics[0].value, src.metrics[0].hist.length, b.last().badge?.text], ['stale', 1, 1, '⚠']);
 });
@@ -355,7 +407,7 @@ test('changing the allow list resyncs: a newly allowed source is polled, a disal
   const calls: any[] = [], removed: string[] = [];
   const panels = { setPanel: (p: any) => calls.push(p), removePanel: (id: string) => removed.push(id), setPanelStatus() {} };
   const m = createMetricCollectors({ hub, file: join(f.r, 'ws', 'x', 's.jsonl'), allowed: () => allowed, now: f.clock.now, panels });
-  m.start(); await hub.tick();
+  await m.start(); await hub.tick();
   assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m1']);
   allowed = ['m1', 'm2']; await m.resync();
   assert.deepEqual(calls.at(-1).data.sources.map((s: any) => s.name), ['m1', 'm2']);
@@ -369,7 +421,7 @@ test('changing the allow list resyncs: a newly allowed source is polled, a disal
 test('collectors off is a kill switch too: nothing runs and the panel goes away', async () => {
   const f = fixture(), hub = f.hub(), p = panelFixture(f, hub);
   const restore = collectorsOff();
-  try { p.m.start(); await hub.tick(); } finally { restore(); }
+  try { await p.m.start(); await hub.tick(); } finally { restore(); }
   assert.equal(f.runs(), 0);
   assert.ok(p.removed.includes('metrics'));
   assert.equal(p.calls.length, 0);
@@ -382,7 +434,7 @@ test('a source disabled and enabled again while its poll runs is not started a s
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, run: async () => { started++; await gate; return { ok: true, metrics: [{ id: 'up', label: 'Up', value: 1 }], warnings: [] }; } });
   let allowed: string[] = ['m1'];
   const m = createMetricCollectors({ hub, file: join(f.r, 'ws', 'b', 's.jsonl'), allowed: () => allowed, now: f.clock.now });
-  m.start(); await settle();
+  await m.start(); await settle();
   assert.equal(started, 1);
   allowed = []; await hub.tick();
   allowed = ['m1']; const again = hub.tick(); await settle();
@@ -397,7 +449,7 @@ test('a wall clock that steps back does not freeze the values or the schedule', 
   let mono = 5_000;
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, mono: () => mono, timers: false });
   const s = f.sink(hub, 'a');
-  s.m.start();
+  await s.m.start();
   f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 1 }] }); await hub.tick();
   f.clock.add(-3600_000); mono += 10_000; // the wall clock jumps back an hour, ten real seconds pass
   f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 2 }] }); await hub.tick();
@@ -407,14 +459,14 @@ test('a wall clock that steps back does not freeze the values or the schedule', 
   mono += 10_000; f.clock.add(10_000); f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 3 }] }); await hub.tick();
   assert.equal(one(s.m).metrics[0].value, 3);
   // a replay of the same result (a second sink joining) is still ignored
-  const b = f.sink(hub, 'b'); b.m.start(); await settle();
+  const b = f.sink(hub, 'b'); await b.m.start(); await settle();
   assert.equal(f.runs(), 3);
-  assert.equal(readSamples(b.file).length, 3, 'the replay adds no sample to the shared history');
+  assert.equal((await readSamples(b.file)).length, 3, 'the replay adds no sample to the shared history');
 });
 
 test('a manifest that breaks after approval shows as stale with the error, not gone', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.equal(one(s.m).state, 'ok');
   writeFileSync(join(f.r, 'src', 'm1', 'manifest.json'), '{ not json');
   f.clock.add(10_000); await hub.tick();
@@ -431,7 +483,7 @@ test('idle cost: no timer and no folder hashing without a collector; the folder 
   const reg = { ...f.registry, list: () => (lists++, f.registry.list()) } as typeof f.registry;
   const hub = createMetricCollectorsHub({ registry: reg, now: f.clock.now, timers: true });
   const s = f.sink(hub, 'a');
-  s.m.start(); await settle();
+  await s.m.start(); await settle();
   assert.equal(hub.armed(), false, 'no collector folder: no timer');
   const base = lists;
   for (let i = 0; i < 5; i++) { f.clock.add(5_000); await hub.tick(); }
@@ -458,8 +510,8 @@ test('a sample log whose last line has no newline does not swallow the next samp
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
   mkdirSync(join(f.r, 'ws', 'a'), { recursive: true });
   writeFileSync(s.file, JSON.stringify({ type: 'metrics_sample', at: f.clock.now() - 1000, source: 'm1', v: { up: 5 } })); // complete line, newline lost in a crash: nothing to prune, so only start() can fix it
-  s.m.start(); await hub.tick();
-  assert.deepEqual(readSamples(s.file).map((x) => x.v.up), [5, 1]);
+  await s.m.start(); await hub.tick();
+  assert.deepEqual((await readSamples(s.file)).map((x) => x.v.up), [5, 1]);
 });
 
 test('the metrics panel never reaches the event log, not even its removal', async () => {
@@ -469,7 +521,7 @@ test('the metrics panel never reaches the event log, not even its removal', asyn
   const panels = createPanels((type, _d, persist) => logged.push([type, persist]), new Map());
   let allowed = ['m1'];
   const m = createMetricCollectors({ hub, file: join(f.r, 'ws', 'l', 's.jsonl'), allowed: () => allowed, now: f.clock.now, panels });
-  m.start(); await hub.tick();
+  await m.start(); await hub.tick();
   allowed = []; await m.resync();
   // nothing is shown here: the panel is re-published with empty sources, never logged (the stub basis)
   assert.ok(logged.some(([t]) => t === 'panel'), 'the UI is told');
@@ -489,18 +541,18 @@ test('history of a source with 200 metrics: one pass over the samples, bounded m
   let n = 0;
   const hub = createMetricCollectorsHub({ registry: f.registry, now: clock.now, timers: false, run: async () => ({ ok: true, metrics: metrics.map((m) => ({ ...m, value: n })), warnings: [] }) });
   const p = panelFixture(f, hub, ['m1']);
-  p.m.start();
+  await p.m.start();
   for (n = 1; n <= MEM_CAP + 50; n++) { await hub.tick(); clock.add(10_000); }
   assert.ok(p.m.samples().length <= MEM_CAP, `${p.m.samples().length} samples in memory`);
   const mt = p.last().data.sources[0].metrics;
   assert.equal(mt.length, 200);
   assert.equal(mt[7].hist.at(-1)[1], MEM_CAP + 50);
   assert.ok(mt[7].hist.length <= 60);
-  const file = readSamples(p.file);
+  const file = await readSamples(p.file);
   assert.equal(file.length, MEM_CAP + 50, 'the file keeps every sample');
   p.m.stop(); hub.stop();
   const p2 = panelFixture(f, f.hub());
-  p2.m.start();
+  await p2.m.start();
   assert.ok(p2.m.samples().length <= MEM_CAP);
   assert.equal(p2.last().data.sources[0].metrics[7].hist.at(-1)[1], MEM_CAP + 50);
 });
@@ -510,7 +562,7 @@ test('a timer set for the next relist is moved up when a source becomes wanted, 
   let allowed: string[] = [];
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: true });
   const m = createMetricCollectors({ hub, file: join(f.r, 'ws', 't', 's.jsonl'), allowed: () => allowed, now: f.clock.now });
-  m.start(); await settle();
+  await m.start(); await settle();
   assert.ok(hub.dueIn()! > 50_000, 'nothing is wanted: the timer waits for the relist');
   allowed = ['m1']; await m.resync();
   assert.equal(f.runs(), 1);
@@ -520,7 +572,7 @@ test('a timer set for the next relist is moved up when a source becomes wanted, 
 
 test('a source whose folder is removed drops out at the next poll, not after the minute the folder list is trusted', async () => {
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a');
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.equal(s.m.views().length, 1);
   rmSync(join(f.r, 'src', 'm1'), { recursive: true });
   f.clock.add(10_000); await hub.tick();
@@ -532,7 +584,7 @@ test('a rescan with no subscriber or with the collectors off ends (the stale lis
   const f = fixture(), hub = f.hub();
   await hub.rescan();
   const restore = collectorsOff();
-  try { const s = f.sink(hub, 'a'); s.m.start(); await hub.rescan(); } finally { restore(); }
+  try { const s = f.sink(hub, 'a'); await s.m.start(); await hub.rescan(); } finally { restore(); }
   assert.deepEqual(hub.polling(), []);
 });
 
@@ -543,7 +595,7 @@ test('at most limits.maxConcurrent collector programs run at the same time', asy
   setCollectorConfig({ ...on, limits: { ...on.limits, maxConcurrent: 1 } });
   try {
     const hub = f.hub(), s = f.sink(hub, 'w', ['a', 'b', 'c']);
-    s.m.start();
+    await s.m.start();
     const linesOf = () => (existsSync(join(f.r, 'log.txt')) ? readFileSync(join(f.r, 'log.txt'), 'utf8').split('\n').filter(Boolean) : []);
     for (let i = 0; i < 100 && linesOf().length < 6; i++) await new Promise((r) => setTimeout(r, 20));
     const lines = linesOf();
@@ -556,7 +608,7 @@ test('at most limits.maxConcurrent collector programs run at the same time', asy
 test('the show mode override and the fail time are published; a collector turned off everywhere leaves the views (C10)', async () => {
   const { setShowMode, setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a', ['m1']);
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   f.ctl({ metrics: [{ id: 'up', label: 'Up', value: 1 }, { id: 'hid', label: 'Hid', value: 2, always: true }] });
   f.clock.add(60_000); await hub.tick();
   let v = one(s.m);
@@ -580,7 +632,7 @@ test('the Runs choice: Everywhere overrides the workspace list, Per workspace fo
   const { setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
   setGlobalEnabled('m1', 'per-workspace'); // the settings file is shared by the tests of this file: start clean
   const f = fixture(), hub = f.hub(), s = f.sink(hub, 'a', []); // this workspace allows nothing
-  s.m.start(); await hub.tick();
+  await s.m.start(); await hub.tick();
   assert.deepEqual(s.m.views(), []); // Per workspace (no override): the list decides
   setGlobalEnabled('m1', true); // Everywhere: the list loses
   await hub.tick();
@@ -592,7 +644,7 @@ test('with the feature on and nothing shown, the panel is published with empty s
   const { setGlobalEnabled } = await import('../../src/metric-collectors/metric-collector-settings.ts');
   setGlobalEnabled('m1', 'per-workspace'); // the settings file is shared by the tests of this file: start clean
   const f = fixture(), hub = f.hub(), p = panelFixture(f, hub, []);
-  p.m.start(); await hub.tick();
+  await p.m.start(); await hub.tick();
   assert.equal(p.removed.length, 0);
   assert.deepEqual(p.last().data.sources, []);
   assert.equal(p.last().badge, undefined);
