@@ -515,10 +515,20 @@ async function softRestart(): Promise<void> {
       const timer = setTimeout(() => done(false), 10_000).unref();
       process.once('SIGUSR2', () => { clearTimeout(timer); done(true); }); // the child signals once it is up (onListening)
     });
+    // A handoff child inherits this process's environment, not the user's shell: without the drop below, any
+    // JARVIS_* value set in the shell of the original start (a debug flag, a latency threshold, a feature
+    // switch) would ride every restart, and JARVIS_DEBUG_LOGS kept the UI's forced-on debug view exactly this
+    // way, with no restart able to end it. So the child starts with every JARVIS_* dropped and re-reads the
+    // env file, the single source of truth for anything meant to persist past one start. Only the handoff
+    // mechanism carries: JARVIS_ENV_FILE, so the child reads the same env file the parent did (the socket fd
+    // and the parent pid are set fresh below). Non-JARVIS_* variables (PATH, HOME, XDG_*) inherit as before.
+    const childEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('JARVIS_') || k === 'JARVIS_ENV_FILE'));
+    const shellOnly = Object.keys(process.env).filter((k) => k.startsWith('JARVIS_') && !['JARVIS_ENV_FILE', 'JARVIS_LISTEN_FD', 'JARVIS_RESTART_PARENT_PID'].includes(k));
+    if (shellOnly.length) logLine(`restart: the JARVIS_* shell variables of the old start do not carry over: ${shellOnly.join(', ')}`);
     const child = spawn(process.execPath, [join(import.meta.dirname, 'server.ts')], {
       cwd: join(import.meta.dirname, '..', '..'),
       stdio: ['ignore', out, out, fd], // fd 3 of the child: the inherited listening socket
-      env: { ...process.env, JARVIS_LISTEN_FD: '3', JARVIS_RESTART_PARENT_PID: String(process.pid) },
+      env: { ...childEnv, JARVIS_LISTEN_FD: '3', JARVIS_RESTART_PARENT_PID: String(process.pid) },
     });
     if (!(await ready)) {
       try { child.kill('SIGKILL'); } catch {}

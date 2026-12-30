@@ -54,6 +54,7 @@ function renderViewMenu() {
     const label = VIEW.find((v) => v[0] === k)[1];
     const l = document.createElement('label');
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: shown(id, k, all) });
+    if (debugLogs) c.disabled = true; // the flag forces every row shown: the click would only snap back, so the toggle does not pretend to answer
     c.dataset.fk = `v:${k}`;
     c.onchange = () => {
       const v = viewAll();
@@ -74,6 +75,8 @@ function renderViewMenu() {
     rows.push(Object.assign(document.createElement('hr'), { className: 'sep' }));
   }
   const menuHead = Object.assign(document.createElement('div'), { textContent: id === ARBITER ? 'Jarvis (agents inherit this)' : `${agents.get(id)?.agent.name ?? id}`, style: 'font-size:12px;letter-spacing:.15em;color:var(--cyan-dim);padding-bottom:4px' });
+  // the forced state above needs its why in the menu, or it reads as a broken click; a restart without the flag ends it
+  const dbg = debugLogs ? [Object.assign(document.createElement('div'), { textContent: 'JARVIS_DEBUG_LOGS on: every line and panel is forced shown, restart without it to change the view', style: 'font-size:12px;color:var(--cyan-dim);padding-bottom:4px' })] : [];
   const reset = Object.keys(own).length && id !== ARBITER
     ? [Object.assign(document.createElement('button'), { textContent: 'RESET TO INHERITED', className: 'sbtn', onclick: () => { const v = viewAll(); delete v[id]; saveView(v); applyView(); renderViewMenu(); } })]
     : [];
@@ -83,11 +86,12 @@ function renderViewMenu() {
     : [];
   const pr = id === ARBITER && panelMap.size ? [head('Panels'), ...orderedPanels([...panelMap.values()]).map((p) => {
     const c = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !panelHidden(p.panel.panelId, loadJson(panelUiKey())) });
+    if (debugLogs) c.disabled = true; // same forced-shown state as the rows above
     c.dataset.fk = `p:${p.panel.panelId}`;
     c.onchange = () => { setPanelHidden(p.panel.panelId, !c.checked); renderPanels(); renderViewMenu(); };
     return h('label', '', c, p.panel.title);
   })] : [];
-  $('viewMenu').replaceChildren(menuHead, ...rows, ...pr, ...reset, ...setDefault);
+  $('viewMenu').replaceChildren(menuHead, ...dbg, ...rows, ...pr, ...reset, ...setDefault);
   if (fk) $('viewMenu').querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
 }
 $('pview').onclick = () => { renderViewMenu(); $('viewMenu').classList.toggle('open'); };

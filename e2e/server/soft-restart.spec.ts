@@ -4,7 +4,7 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, open, uniq, tmp } from '../helpers.ts';
-import { writeServerConfigs } from '../runners-config-file.ts';
+import { writeServerConfigs, writeVoiceConfig } from '../runners-config-file.ts';
 
 // The CLI stubs and runner shared by the jarvis-restart tests below.
 const cliStubs = () => {
@@ -35,9 +35,18 @@ const running = () => list().then((w: any) => w.running);
 
 let server: ChildProcess | undefined;
 let dataDir: string | undefined;
+// The handoff child drops every shell JARVIS_* of the old start (server.ts), so a spec server that
+// handoff-restarts carries its plumbing in an env file instead: the fake SDK a post-restart turn needs, and
+// the worker defaults (tmpguard off, no collector seeding) the child must not lose. JARVIS_ENV_FILE is the
+// one JARVIS_* the handoff keeps, so the child reads this file.
+const envFile = (data: string) => {
+  const file = join(data, 'env-file');
+  writeFileSync(file, `JARVIS_FAKE_SDK=${FAKE_SDK}\nJARVIS_TMPGUARD=0\nJARVIS_SEED_COLLECTORS=0\n`);
+  return file;
+};
 async function boot(data: string, extra: Record<string, string> = {}) {
   dataDir = data;
-  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, ...extra }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, JARVIS_FAKE_SDK: FAKE_SDK, JARVIS_ENV_FILE: envFile(data), ...extra }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
   return pidOf(data); // the server writes its own pid at listen
 }
@@ -198,4 +207,40 @@ test('jarvis restart reports the abort and exits non-zero when the new server fa
   expect(alive(old)).toBe(true);
   const still = await fetch(`${URL}/api/workspaces`);
   expect(still.ok).toBe(true); // the port never went down
+});
+
+// The general rule of the handoff environment: every shell JARVIS_* of the old start is gone in the child,
+// and the env file is the only thing that re-applies. JARVIS_VOICE set in the shell (with the stub voice
+// config, so its preflight passes) is on in the old start and off in the child, because the env file does
+// not name it; the fake SDK, which lives only in the env file, still answers a turn in the child.
+test('the handoff child drops every shell JARVIS_* and keeps only what the env file names', async ({ page }) => {
+  const data = tmp('softenv');
+  writeServerConfigs(data);
+  writeVoiceConfig(data, {
+    command: [process.execPath, join(import.meta.dirname, '..', 'fake-voice.ts')],
+    captureCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-capture.ts')],
+    muteCommand: [process.execPath, join(import.meta.dirname, '..', 'fake-mute.ts'), join(tmp('softenvmute'), 'sink')],
+    muteOutput: false, // the stub mute never runs: nothing records
+  });
+  const voiceOn = async () => fetch(`${URL}/api/workspaces`).then((r) => r.json()).then((b: any) => !!b.voice, () => true);
+  const old = await boot(data, { JARVIS_VOICE: '1' }); // shell-only: this start's setting
+  await expect.poll(voiceOn, { timeout: 15_000 }).toBe(true); // the flag and the stub config passed the preflight
+  const name = uniq('softenv');
+  const id = await quietWorkspace(name);
+  await post('/api/say', { ws: id, text: 'say during restart\nsleep 2500' }); // a real turn, so a session id exists to resume
+  await expect.poll(() => arbiterSession(data, id), { timeout: 10_000 }).toBeTruthy();
+  const sessionId = arbiterSession(data, id);
+  await expect.poll(running, { timeout: 10_000 }).toBe(0);
+
+  const r = await post('/api/restart', {});
+  expect(r.status).toBe(200);
+  await expect.poll(() => { const p = pidOf(data); return p !== old && alive(p) ? p : 0; }, { timeout: 20_000 }).toBeGreaterThan(0);
+  // the shell flag did not carry: voice is off in the child, and no env-file line re-applies it
+  await expect.poll(voiceOn, { timeout: 15_000 }).toBe(false);
+  // the env-file line still applies: the fake SDK (JARVIS_FAKE_SDK lives only in the env file) answers a turn
+  await open(page, name);
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
+  await send(page, 'option resume');
+  await expect(line(page, `resume="${sessionId}"`)).toBeVisible();
+  await expect(page.locator('#core')).toHaveClass(/\bidle\b/);
 });
