@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
@@ -12,7 +12,9 @@ import { writeServerConfigs } from '../runners-config-file.ts';
 // default, absent in a workspace without pipelines, hiding exactly the autoscale pool chat lines; the Agent run
 // details toggle, off by default, hiding the agent card's three detail rows and their separator as one block
 // while the card head stays; and
-// JARVIS_DEBUG_LOGS on a server of its own forcing every toggle checked and every panel shown over stored-off values.
+// JARVIS_DEBUG_LOGS on a server of its own forcing every toggle checked and every panel shown over stored-off
+// values, the toggles sitting disabled behind a note that names the flag, and a handoff restart dropping the
+// shell flag so the menu answers the stored state again.
 
 // The menu's whole reading order: one entry per direct child (an hr reads as the group divider).
 const readMenu = (menu: Locator) => menu.evaluate((m) => [...m.children].map((c) => (c.tagName === 'HR' ? '|' : (c.textContent ?? '').replace('inherited', '').trim())));
@@ -140,7 +142,7 @@ const PORT = MAIN_PORT + 1050;
 const URL = `http://127.0.0.1:${PORT}`;
 test.describe('with JARVIS_DEBUG_LOGS on', () => {
   let server: ChildProcess | undefined;
-  test.use({ baseURL: URL });
+  test.use({ baseURL: URL, cutStream: true }); // the restart test cuts the open event stream on the handoff
   test.afterEach(async ({ page }) => {
     await page.close(); // the page holds the event stream open: stopping the server first would make the browser log a cut stream
     if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; }
@@ -174,5 +176,59 @@ test.describe('with JARVIS_DEBUG_LOGS on', () => {
     await expect(page.locator('#cwdrow')).toBeVisible(); // the card's detail rows show too, stored off or not
     await expect(menu.locator('label').filter({ hasText: 'Open items' }).locator('input')).toBeChecked();
     await expect(menu.locator('label').filter({ hasText: 'Pipeline notices' })).toHaveCount(0); // no pipeline in this workspace: the row needs one
+    // the forced state does not pretend to be clickable: the toggles sit disabled behind a note naming the flag
+    for (const label of ['Tool calls', 'Costs', 'Open items']) await expect(menu.locator('label').filter({ hasText: label }).locator('input')).toBeDisabled();
+    await expect(menu.getByText('JARVIS_DEBUG_LOGS on: every line and panel is forced shown', { exact: false })).toBeVisible();
+  });
+
+  // The shell flags are one start's diagnostics: a handoff restart drops every shell JARVIS_* (JARVIS_DEBUG_LOGS
+  // gone, the stuck all-checked menu answers again, the way out of a debug session that plain `jarvis restart`
+  // could not provide before). The env file below names none of them, so nothing re-applies them in the child.
+  // JARVIS_LAG_MS=0 makes the old process log an event-loop-lag line within its first one-second sample, and
+  // every request over the zero slow-request threshold logs, so the new server.log staying free of both proves
+  // the child dropped the trio.
+  test('a handoff restart drops the shell flag: the toggles answer the stored state again', async ({ page }) => {
+    const data = tmp('vrst'), config = tmp('vrstcfg');
+    writeServerConfigs(data);
+    // the child re-reads this file (JARVIS_ENV_FILE is the one JARVIS_* the handoff keeps): the fake SDK for
+    // the boot's imports, and the worker defaults the child must not lose when its shell copies are dropped
+    const envFile = join(config, 'env-file');
+    writeFileSync(envFile, `JARVIS_FAKE_SDK=${join(import.meta.dirname, '..', 'fake-sdk.ts')}\nJARVIS_TMPGUARD=0\nJARVIS_SEED_COLLECTORS=0\n`);
+    server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: config, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts'), JARVIS_ENV_FILE: envFile, JARVIS_DEBUG_LOGS: '1', JARVIS_LAG_MS: '0', JARVIS_SLOW_EXEC_MS: '0', JARVIS_SLOW_REQUEST_MS: '0' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    server.stderr!.on('data', (c) => { err += c; });
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => err, { timeout: 10_000 }).toContain('event loop lag'); // the shell lag threshold is live in this process
+    const send = (path: string, body: object) => page.request.post(path, { headers: { origin: URL }, data: body });
+    const notes = tmp('vnotes'), name = uniq('vrst');
+    const ws = (await (await send('/api/workspaces', { name, notes })).json()).id;
+    await page.addInitScript(([id]) => localStorage.setItem(`jarvis.view.${id}`, JSON.stringify({ arbiter: { report: false, outgoing: false, tool: false, note: false, card: false, cost: false, ts: false } })), [ws]);
+    await open(page, name);
+    await page.locator('#pview').click();
+    const toolCalls = page.locator('#viewMenu').locator('label').filter({ hasText: 'Tool calls' }).locator('input');
+    await expect(toolCalls).toBeChecked();
+    await expect(toolCalls).toBeDisabled(); // the flag forces it on and unclickable
+    const before = (await (await fetch(`${URL}/api/boot`)).json()).pid;
+    expect((await send('/api/restart', {})).ok()).toBe(true);
+    // the boot probe answers 503 while the restart runs, then the new pid
+    const bootPid = async () => { try { const r = await fetch(`${URL}/api/boot`); return r.ok ? (await r.json()).pid : 0; } catch { return 0; } };
+    let child = 0;
+    await expect.poll(async () => { const p = await bootPid(); if (p > 0 && p !== before) child = p; return p > 0 && p !== before; }, { timeout: 60_000 }).toBe(true);
+    expect(child).toBeGreaterThan(0);
+    // the child dropped the latency pair with the debug flag: its fresh server.log holds no lag or slow line in
+    // the window where the carried-over thresholds (0) would have logged both within the first seconds
+    await page.waitForTimeout(3500);
+    const childLog = readFileSync(join(data, 'jarvis', 'server.log'), 'utf8');
+    expect(childLog).not.toContain('event loop lag');
+    expect(childLog).not.toContain('slow ');
+    await open(page, name); // a fresh page reads the new state batch: no debug flag, so the stored-off rows render unchecked
+    await page.locator('#pview').click();
+    await expect(toolCalls).not.toBeChecked();
+    await expect(toolCalls).toBeEnabled();
+    await toolCalls.check(); // the click answers again
+    await expect(toolCalls).toBeChecked();
+    // afterEach kills the old process only: the handoff child is this test's to stop, and its port must go free
+    process.kill(child);
+    await expect.poll(() => fetch(`${URL}/api/workspaces`).then(() => false, () => true), { timeout: 15_000 }).toBe(true);
   });
 });
