@@ -78,7 +78,7 @@ test('enabled false is the off-switch the wiring reads', async () => {
   const before = resolveCollectorConfig(GOOD, []);
   setCollectorConfig({ ...before, enabled: false });
   const { metricCollectorsOn, metricCollectorToolNames } = await import('../../src/metric-collectors/metric-collectors-wiring.ts');
-  assert.deepEqual([metricCollectorsOn(), metricCollectorToolNames('/n')], [false, []]);
+  assert.deepEqual([metricCollectorsOn(), metricCollectorToolNames()], [false, []]);
   setCollectorConfig(before);
 });
 test('readCollectorConfig leaves the file alone when it exists', () => {

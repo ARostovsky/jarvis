@@ -34,12 +34,14 @@ const draft = (name: string) => {
 };
 writeFileSync(ctl, JSON.stringify({ schema: 1, metrics: [{ id: 'q', label: 'Queue', group: 'Load', value: 4, unit: 'req' }, { id: 'v', label: 'Verdict', value: 'ok', state: 'ok' }] }));
 
-test('the arbiter prompt carries the metric collectors paragraph; the template path needs a notes folder', () => {
+test('the arbiter prompt carries the metric collectors paragraph; without a notes folder the offer stays and the decision note degrades to a warning', () => {
   const w = addWorkspace('mprompt', undefined, {}, notes), bare = addWorkspace('mprompt bare');
   const p = w.arbiterPrompt(), b = bare.arbiterPrompt();
   for (const s of ['list_metric_collectors', 'metric_collector_status', 'Offer to build a metric collector', join(REPO_ROOT, 'templates', 'metric-collector', 'SKILL.md')]) assert.ok(p.includes(s), s);
   assert.ok(existsSync(join(REPO_ROOT, 'templates', 'metric-collector', 'SKILL.md')));
-  assert.ok(b.includes('metric_collector_status') && !b.includes('metric-collector/SKILL.md'));
+  // the proposal works everywhere: the offer text and the template path stay, only the record clause goes
+  for (const s of ['metric_collector_status', 'Offer to build a metric collector', 'propose_metric_collector', join(REPO_ROOT, 'templates', 'metric-collector', 'SKILL.md'), 'no notes folder']) assert.ok(b.includes(s), s);
+  assert.ok(!b.includes('metric-collectors.md'));
   const restore = collectorsOff();
   try { assert.ok(!w.arbiterPrompt().includes('metric_collector_status')); } finally { restore(); }
 });
@@ -102,6 +104,36 @@ test('a metric collector: propose, approve (note), panel from the sink, tools, a
   setWorkspaceMetricCollectors(id, []);
   await until(() => panel().data.sources.some((s: any) => s.name === 'fakem'));
   assert.equal(panel().data.sources[0].name, 'fakem');
+});
+
+// A workspace without a notes folder still gets propose_metric_collector: the tool is in the arbiter's list, the
+// proposal succeeds with a warning, and the approval card still decides (nothing is usable before the click).
+test('no notes folder: the arbiter still gets propose_metric_collector, the proposal warns, the approval card still decides', async () => {
+  const w = addWorkspace('mbare'), id = w.meta.id;
+  const call = async (name: string, input: object) => {
+    const n = log(id).length;
+    w.tellArbiter(`tool mcp__jarvis__${name} ${JSON.stringify(input)}\nresult`);
+    await settled(id, n);
+    return log(id).slice(n).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string).join('\n');
+  };
+  let n = log(id).length;
+  w.tellArbiter('option allowedTools');
+  await settled(id, n);
+  assert.ok(log(id).slice(n).some((e) => e.type === 'text' && e.agentId === ARBITER && e.text.includes('mcp__jarvis__propose_metric_collector')), 'the propose tool is in the arbiter list');
+  const listed = async () => JSON.parse(await call('list_metric_collectors', {})) as any[];
+  assert.ok(!(await listed()).some((c) => c.name === 'barec')); // another test's approved collector may show, barec does not: approval still required
+  const out = await call('propose_metric_collector', { name: 'barec', dir: draft('barec'), report: 'metric-collector-check OK' });
+  assert.match(out, /approval card is waiting/);
+  assert.match(out, /no notes folder/); // the degrade warning, not a withheld tool
+  assert.equal(w.proposals().length, 1);
+  assert.ok(!(await listed()).some((c) => c.name === 'barec')); // not usable before the click
+  assert.match(await call('metric_collector_status', { name: 'barec' }), /no metric collector named/);
+  const before = log(id).length;
+  approveMetricCollector('barec', w.proposals().at(-1).hash);
+  await settled(id, before);
+  const note = log(id).slice(before).find((e) => e.type === 'routed' && /approved metric collector barec/.test(e.text));
+  assert.ok(note && /no notes folder, the approval is not recorded/.test(note.text));
+  assert.ok((await listed()).some((c) => c.name === 'barec')); // usable after the click
 });
 
 // The dependents guard: an out-of-band edit flips an approved collector to 'changed' at its next poll, and each

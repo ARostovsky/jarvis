@@ -36,7 +36,8 @@ test('prompt gating: no offer text and no propose_runner_source without notes; b
     expect(r).toContain('Never spawn an agent or send an agent a message only to check');
   }
   expect(bareRules).not.toContain('runners.md');
-  expect(bareRules).not.toContain('SKILL.md');
+  expect(bareRules).not.toContain('templates/runner-source'); // the runner-source offer rules still need a notes folder
+  expect(bareRules).toContain('templates/metric-collector/SKILL.md'); // the collector offer rules now work without one
   expect(bareRules).toContain('needs a notes folder');
   expect(notesRules).toContain('runners.md');
   expect(notesRules).toContain('SKILL.md');

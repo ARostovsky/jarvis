@@ -1516,7 +1516,8 @@ export function createWorkspace(meta: WorkspaceMeta) {
     const ev = { name, hash: l.sha256, manifest: l.manifest, manifestVersion: l.manifest.schema, files: l.files, report: report.slice(0, 8000), ...(note && { note: note.slice(0, 500) }), warnings: l.warnings, ...(dep.length && { dependents: { count: dep.length, names: dep } }), from: meta.id };
     proposals.set(`metric_collector_proposed:${name}:${l.sha256}`, { type: 'metric_collector_proposed', ...ev });
     emit('metric_collector_proposed', ev);
-    return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide`;
+    // Without a notes folder the decision note is skipped, the approval card still decides.
+    return `proposed ${name} (${l.sha256.slice(0, 12)}); an approval card is waiting for the user, you are told when they decide${meta.notes ? '' : '; this workspace has no notes folder, so the decision is not recorded in metric-collectors.md'}`;
   }
 
   // The body lives in agents-squads.ts (squadSetter); the ctx is this closure's bound state.
@@ -2140,12 +2141,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
       if (!v) return ok(`no metric collector named "${name}" is shown in this workspace; call list_metric_collectors for the names`);
       return ok({ source: v.name, state: v.state, lastGoodPoll: v.at ? new Date(v.at).toISOString() : undefined, error: v.err, metrics: v.metrics.map((m) => ({ id: m.id, label: m.label, group: m.group, value: m.value, unit: m.unit, state: m.state })) });
     }),
-    ...(meta.notes ? [tool('propose_metric_collector', 'Offer a finished metric collector folder for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
+    tool('propose_metric_collector', 'Offer a finished metric collector folder for the user to approve (an approval card appears in the UI). Jarvis copies the folder, runs nothing, and tells you when the user decided. The folder must not be in a notes folder.', {
       name: z.string().describe('metric collector name, equal to the manifest name'),
       dir: z.string().describe('absolute path of the metric collector folder'),
       report: z.string().describe('the builder agent report with the metric-collector-check output'),
       note: z.string().optional(),
-    }, async ({ name, dir: from, report, note }) => ok(proposeMetricCollector(name, from, report, note)))] : []),
+    }, async ({ name, dir: from, report, note }) => ok(proposeMetricCollector(name, from, report, note))),
   ];
 
   // Cron tools: arbiter only, always on (the scheduler is part of the server). Errors are thrown with a
@@ -2401,7 +2402,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       // A logist session carries exactly the MCP servers its squad declared for it, from the store's catalog;
       // every other session carries only the jarvis tools.
       mcpServers: { jarvis: jarvisTools(a.id, team), ...logistMcp(a.id, meta.id) },
-      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames(meta.notes)] : []), ...(a.id === ARBITER ? [...pipelineToolNames(), ...cronToolNames()] : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
+      allowedTools: [...(team ? [...BOARD_TOOLS, ...TEAM_TOOLS] : BOARD_TOOLS), ...REPORT_TOOLS, ...(a.id === ARBITER ? [...INTERCOM_TOOLS, ...ARBITER_TOOLS] : []), ...(a.id === ARBITER && memoryOn() ? MEMORY_TOOLS : []), ...(a.id === ARBITER && meta.notes ? NOTES_TOOLS : []), ...(a.id === ARBITER ? VOICE_TOOLS : []), ...(a.id === ARBITER ? [...jobsToolNames(meta.notes), ...metricCollectorToolNames()] : []), ...(a.id === ARBITER ? [...pipelineToolNames(), ...cronToolNames()] : []), ...Object.keys(logistMcp(a.id, meta.id)).map((t) => `mcp__${t}`)],
       // The built-in subagents are out for every agent: they would stay invisible in the graph, and whoever has
       // spawn_agent must use it instead. The harness peer tools are out for every agent too: cross-session
       // traffic goes through the jarvis buses only. The SDK cron tools are out as well: their timers are
@@ -3296,20 +3297,22 @@ export const getMetricCollectorDetails = (name: string) => metricCollectorDetail
 export const getMetricCollectorScreenshot = (name: string) => metricCollectorScreenshot(collectorRegistry(), name);
 
 // Tells the workspaces that hold the proposal (the card hides there too). Only the user's click gets here (POST with the Origin check); no tool approves.
-function decided(kind: 'runner_source' | 'metric_collector' | 'memory_promote', name: string, hash: string, approved: boolean, text: string, reason?: string) {
+// For a metric collector the text may be a builder that gets the workspace's notes folder: without one the approval is not recorded.
+function decided(kind: 'runner_source' | 'metric_collector' | 'memory_promote', name: string, hash: string, approved: boolean, text: string | ((notes?: string) => string), reason?: string) {
   for (const w of workspaces.values()) {
     if (!w.proposals().some((p) => p.type === `${kind}_proposed` && p.name === name && p.hash === hash)) continue;
+    const t = typeof text === 'function' ? text(w.meta.notes) : text;
     if (kind === 'metric_collector') {
       w.emitMetricCollectorDecided({ name, hash, approved, ...(reason && { reason }) });
       // The collector guard: the decision note names the pipelines of this workspace that reference the collector.
       const dep = w.pipelines.usingCollector(name);
-      w.systemNote(dep.length ? `${text} Pipeline${dep.length === 1 ? '' : 's'} ${dep.join(', ')} of this workspace reference${dep.length === 1 ? 's' : ''} it.` : text);
+      w.systemNote(dep.length ? `${t} Pipeline${dep.length === 1 ? '' : 's'} ${dep.join(', ')} of this workspace reference${dep.length === 1 ? 's' : ''} it.` : t);
     } else if (kind === 'memory_promote') {
       w.emitMemoryPromoteDecided({ name, hash, approved, ...(reason && { reason }) });
-      w.systemNote(text);
+      w.systemNote(t);
     } else {
       w.emitRunnerSourceDecided({ name, hash, approved, ...(reason && { reason }) });
-      w.systemNote(text);
+      w.systemNote(t);
     }
   }
 }
@@ -3332,7 +3335,7 @@ export function approveMetricCollector(name: string, hash: string) {
   let rec;
   try { rec = collectorRegistry().approve(name, hash); } catch (e) { throw stale(e); }
   void collectorHubOf?.rescan(); // a metric collector starts polling now
-  decided('metric_collector', name, hash, true, collectorApprovedNote(name));
+  decided('metric_collector', name, hash, true, (notes) => collectorApprovedNote(name, notes));
   return { name, hash, approvedAt: rec.approvedAt };
 }
 // GET /api/memory-promotes/files?name=&hash=: the staged text for the approval card.
