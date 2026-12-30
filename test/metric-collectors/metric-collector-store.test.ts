@@ -13,7 +13,7 @@ test('toSample keeps every metric, text and null too, with the per-metric metada
     { type: 'metrics_sample', at: 5, source: 's', v: { a: 1, b: 'ok', c: null }, m: { a: { label: 'a' }, b: { label: 'b' }, c: { label: 'c' } } });
 });
 
-test('metricsOfSample rebuilds metrics with the stored metadata; old lines still give the id as the label', () => {
+test('metricsOfSample rebuilds metrics with the stored metadata; old lines still give the id as the label', async () => {
   const f = join(dir(), 'm.jsonl');
   appendSample(f, toSample('s', 1, [
     { id: 'cpu', label: 'CPU load', value: 1, default: false, always: false },
@@ -21,7 +21,7 @@ test('metricsOfSample rebuilds metrics with the stored metadata; old lines still
   ]));
   appendFileSync(f, '{"type":"metrics_sample","at":2,"source":"o","v":{"old":3}}\n'); // the old format: no metadata
   appendFileSync(f, '{"type":"metrics_sample","at":3,"source":"x","v":{},"m":5}\n'); // m must be an object: skipped
-  const all = readSamples(f);
+  const all = await readSamples(f);
   assert.equal(all.length, 2, 'a sample with a bad m is junk');
   assert.deepEqual(metricsOfSample(latest(all, 's')), [
     { id: 'cpu', label: 'CPU load', value: 1, default: false, always: false },
@@ -31,48 +31,68 @@ test('metricsOfSample rebuilds metrics with the stored metadata; old lines still
   assert.deepEqual(metricsOfSample(latest(all, 'none')), []);
 });
 
-test('append writes one line per sample; a torn last line and junk are skipped on read', () => {
+test('append writes one line per sample; a torn last line and junk are skipped on read', async () => {
   const f = join(dir(), 'ws', 'metrics-samples.jsonl');
-  assert.deepEqual(readSamples(f), []);
+  assert.deepEqual(await readSamples(f), []);
   appendSample(f, toSample('s', 1, [m('a', 1)]));
   appendSample(f, toSample('s', 2, [m('a', 2)]));
   assert.equal(readFileSync(f, 'utf8').split('\n').filter(Boolean).length, 2);
   appendFileSync(f, 'not json\n{"type":"other","at":3}\n{"type":"metrics_sample","at":4,"source":"s","v":{"a":');
-  assert.deepEqual(readSamples(f).map((s) => s.at), [1, 2]);
+  assert.deepEqual((await readSamples(f)).map((s) => s.at), [1, 2]);
 });
 
-test('prune removes samples older than the cutoff, and a torn line, by rewrite', () => {
+test('prune removes samples older than the cutoff, and a torn line, by rewrite', async () => {
   const f = join(dir(), 'm.jsonl'), now = 10 * RETENTION_MS;
   for (const at of [now - RETENTION_MS - 1, now - RETENTION_MS, now - 5, now]) appendSample(f, toSample('s', at, [m('a', at)]));
-  assert.equal(pruneFile(f, now - RETENTION_MS)!.length, 3);
-  assert.deepEqual(readSamples(f).map((s) => s.at), [now - RETENTION_MS, now - 5, now]);
+  assert.equal((await pruneFile(f, now - RETENTION_MS))!.length, 3);
+  assert.deepEqual((await readSamples(f)).map((s) => s.at), [now - RETENTION_MS, now - 5, now]);
   assert.equal(existsSync(`${f}.tmp`), false);
-  assert.equal(pruneFile(f, now - RETENTION_MS), undefined, 'nothing to remove: no rewrite');
+  assert.equal(await pruneFile(f, now - RETENTION_MS), undefined, 'nothing to remove: no rewrite');
   appendFileSync(f, '{"type":"metrics_sa');
-  assert.equal(pruneFile(f, 0)!.length, 3);
+  assert.equal((await pruneFile(f, 0))!.length, 3);
   assert.equal(readFileSync(f, 'utf8').endsWith('\n'), true);
 });
 
-test('a failed rewrite leaves the old file intact', () => {
+test('a failed rewrite leaves the old file intact', async () => {
   const d = dir(), f = join(d, 'm.jsonl');
   appendSample(f, toSample('s', 1, [m('a', 1)]));
   appendSample(f, toSample('s', 100, [m('a', 2)]));
   const before = readFileSync(f, 'utf8');
   chmodSync(d, 0o500); // no new file can be created in the folder
-  try { if (process.getuid?.() !== 0) assert.equal(pruneFile(f, 50), undefined); } finally { chmodSync(d, 0o700); }
+  try { if (process.getuid?.() !== 0) assert.equal(await pruneFile(f, 50), undefined); } finally { chmodSync(d, 0o700); }
   assert.equal(readFileSync(f, 'utf8'), before);
   assert.equal(existsSync(`${f}.tmp`), false);
   writeFileSync(f, before); // unchanged and still prunable once the folder is writable
-  assert.equal(pruneFile(f, 50)!.length, 1);
+  assert.equal((await pruneFile(f, 50))!.length, 1);
 });
 
-test('series gives the numeric history of one metric of one source; latest the newest sample', () => {
+test('a prune of a big log does not hold the event loop: a timer fires while it runs', async () => {
+  const f = join(dir(), 'big.jsonl');
+  const line = JSON.stringify(toSample('s', 1, [m('a', 1)])) + '\n';
+  writeFileSync(f, JSON.stringify(toSample('s', 0, [m('a', 1)])) + '\n' + line.repeat(150_000));
+  let settled = false;
+  const pruning = pruneFile(f, 1).then((kept) => { settled = true; return kept; }); // the first sample goes: still a full read, parse and rewrite
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settled, false, 'the prune is still running after 20 ms, so it never held the event loop');
+  assert.equal((await pruning)!.length, 150_000, 'every sample kept');
+});
+
+test('a prune of a log bigger than one parse chunk keeps the sample order across chunk boundaries', async () => {
+  const f = join(dir(), 'chunks.jsonl');
+  writeFileSync(f, Array.from({ length: 12_000 }, (_, i) => JSON.stringify(toSample('s', i, [m('a', i)])) + '\n').join(''));
+  const kept = (await pruneFile(f, 2_000))!;
+  assert.equal(kept.length, 10_000);
+  assert.ok(kept.every((s, i) => s.at === 2_000 + i), 'the file order survives the chunked parse');
+  assert.equal(readFileSync(f, 'utf8').split('\n').filter(Boolean).length, 10_000);
+});
+
+test('series gives the numeric history of one metric of one source; latest the newest sample', async () => {
   const f = join(dir(), 'm.jsonl');
   appendSample(f, toSample('s', 1, [m('a', 1), m('t', 'ok')]));
   appendSample(f, toSample('o', 2, [m('a', 9)]));
   appendSample(f, toSample('s', 3, [m('a', null), m('t', 'bad')]));
   appendSample(f, toSample('s', 4, [m('a', 4), m('t', 'ok')]));
-  const all = readSamples(f);
+  const all = await readSamples(f);
   assert.deepEqual(series(all, 's', 'a'), [[1, 1], [4, 4]]);
   assert.deepEqual(series(all, 's', 't'), []);
   assert.equal(latest(all, 's')!.at, 4);

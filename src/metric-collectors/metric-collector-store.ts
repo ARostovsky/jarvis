@@ -1,6 +1,7 @@
 // The sample log: one JSON line per good poll in one shared metric-collector-samples.jsonl in the data dir (all workspaces use it).
 // Not the event log: it is pruned by rewriting, which the event log (the source of truth) never is. The metric collectors sink is the only writer.
-import { appendFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Metric, Value } from './metric-collector-output.ts';
 import { retentionMs } from './metric-collectors-config.ts';
@@ -42,28 +43,35 @@ export function terminateLog(file: string) {
 }
 
 // Samples in file order; a line that is not a sample (torn, junk) is skipped. A missing or unreadable file is no samples.
-export function readSamples(file: string): Sample[] {
-  try { return parseLines(readFileSync(file, 'utf8')).samples; } catch { return []; }
+// Async: the log can grow past 100 MB, and a sync read of it stalled the event loop for seconds.
+export async function readSamples(file: string): Promise<Sample[]> {
+  try { return (await parseLines(await readFile(file, 'utf8'))).samples; } catch { return []; }
 }
-const parseLines = (text: string) => {
-  const lines = text.split('\n').filter(Boolean), samples = lines.map(parse).filter((s): s is Sample => !!s);
+// Parses in chunks of about 5000 lines, yielding to the event loop between chunks: one JSON.parse pass over a 100 MB log is hundreds of milliseconds, too long for one stretch.
+const CHUNK = 5000;
+async function parseLines(text: string): Promise<{ samples: Sample[]; junk: number }> {
+  const lines = text.split('\n').filter(Boolean), samples: Sample[] = [];
+  for (let i = 0; i < lines.length; i += CHUNK) {
+    for (let j = i; j < Math.min(i + CHUNK, lines.length); j++) { const s = parse(lines[j]); if (s) samples.push(s); }
+    if (i + CHUNK < lines.length) await new Promise((r) => setImmediate(r));
+  }
   return { samples, junk: lines.length - samples.length };
-};
+}
 
 // Removes the samples older than `cutoff` by writing a temp file and renaming it over the log. The old file stays until the rename, so a crash or a failed write loses nothing.
 // Returns the samples kept, or undefined when nothing needed removing or the rewrite failed (the file is then as it was).
-export function pruneFile(file: string, cutoff: number): Sample[] | undefined {
+export async function pruneFile(file: string, cutoff: number): Promise<Sample[] | undefined> {
   let all: Sample[], junk: number;
-  try { ({ samples: all, junk } = parseLines(readFileSync(file, 'utf8'))); } catch { return undefined; }
+  try { ({ samples: all, junk } = await parseLines(await readFile(file, 'utf8'))); } catch { return undefined; }
   const kept = all.filter((s) => s.at >= cutoff);
   if (kept.length === all.length && !junk) return undefined;
   const tmp = `${file}.tmp`;
   try {
-    writeFileSync(tmp, kept.map((s) => JSON.stringify(s) + '\n').join(''));
-    renameSync(tmp, file);
+    await writeFile(tmp, kept.map((s) => JSON.stringify(s) + '\n').join(''));
+    await rename(tmp, file);
     return kept;
   } catch {
-    try { rmSync(tmp, { force: true }); } catch {}
+    try { await rm(tmp, { force: true }); } catch {}
     return undefined;
   }
 }

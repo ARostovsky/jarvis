@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat as lstatP, readdir as readdirP } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { DATA_DIR } from '../server/local-file.ts';
@@ -35,15 +35,6 @@ async function notesGitA(notes: string): Promise<string[]> {
   if (top !== real) await gitA(notes, 'init', '-q');
   return NOTES_GIT_SAFE;
 }
-
-// git checks an embedded repo by running git status inside it, with that repo's own (agent-written) config, so commits leave them out.
-// A hand walk: readdirSync's recursive mode follows symlinks, and a link to / would stall the server.
-const embeddedRepos = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (!e.isDirectory() || e.name === '.git' ? [] : existsSync(join(dir, e.name, '.git')) ? [join(dir, e.name)] : embeddedRepos(join(dir, e.name))));
-
-// Async twin of embeddedRepos: keep in step.
-const embeddedReposA = async (dir: string): Promise<string[]> =>
-  (await Promise.all((await readdirP(dir, { withFileTypes: true })).map(async (e) => (!e.isDirectory() || e.name === '.git' ? [] : (await exists(join(dir, e.name, '.git'))) ? [join(dir, e.name)] : embeddedReposA(join(dir, e.name)))))).flat();
 
 // Creates the notes folder and gives it its own git repo unless it has one (an enclosing repo is never used).
 // Home or a folder above it would give every agent write access to all of home and commit it: refused.
@@ -260,8 +251,22 @@ async function commitNotesNow(notes: string, id: string, name: string) {
     const at = await notesGitA(notes);
     try { syncJournals(notes, { id, name }); } catch (e) { console.warn(`notes: cannot move journals in ${notes}: ${(e as Error).message}`); }
     const mine = [...notesOwner].filter(([f, o]) => o.ws === id && !relative(notes, f).startsWith('..')).map(([f]) => f);
-    const spec = ['--', ...mine.map((f) => `:(literal)${f}`), `:(glob)journal/????-??-??-*${idSuffix(id)}.md`, `:(glob)workspaces/${id}/**`, `:(glob)workspaces/_archive/${id}/**`, ...(await embeddedReposA(notes)).map((d) => `:(exclude)${d}`)];
-    const paths = (await gitA(notes, ...at, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', ...spec)).split('\0').filter(Boolean).map((l) => l.slice(3));
+    const spec = ['--', ...mine.map((f) => `:(literal)${f}`), `:(glob)journal/????-??-??-*${idSuffix(id)}.md`, `:(glob)workspaces/${id}/**`, `:(glob)workspaces/_archive/${id}/**`];
+    // Embedded repos are read from the status output this commit runs anyway, not from a walk of every file under the
+    // notes folder (427k entries, 5.3 s on a big one, per commit): git never descends into a folder with its own .git,
+    // it lists the folder as one entry ending in a slash. A folder entry is never committed, and neither is a file of
+    // a repo whose files were tracked before its .git was planted (checked per listed path, a handful, not per file).
+    const insideEmbedded = async (p: string) => {
+      const segs = p.split('/');
+      for (let i = 1; i < segs.length; i++) if (await exists(join(notes, ...segs.slice(0, i), '.git'))) return true;
+      return false;
+    };
+    const paths: string[] = [];
+    for (const l of (await gitA(notes, ...at, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', ...spec)).split('\0').filter(Boolean)) {
+      if (l.endsWith('/')) continue; // a folder entry is an embedded repo: never committed from here
+      const p = l.slice(3);
+      if (!(await insideEmbedded(p))) paths.push(p);
+    }
     const top = (await gitA(notes, ...at, 'rev-parse', '--show-toplevel')).trim();
     const changed: string[] = [], absent: string[] = []; // absent: deleted from the tree (maybe staged), which `git add` refuses to name
     for (const p of paths) {

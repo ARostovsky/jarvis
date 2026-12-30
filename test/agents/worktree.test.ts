@@ -251,10 +251,27 @@ test('files git ignores move with the archive and come back on restore', async (
   assert.ok(!existsSync(wt('g1')));
   hasSecrets(join(parked, 'g1'), 'g1');
   assert.ok(!existsSync(join(parked, 'g2.json')), 'g2 has no ignored files');
-  assert.deepEqual(archivedInfo('eight').ignored, ['g1: .env, node_modules, scratch/deep/run.log']);
+  assert.deepEqual((await archivedInfo('eight')).ignored, ['g1: .env, node_modules, scratch/deep/run.log']);
   await restoreWorkspace('eight');
   hasSecrets(wt('g1'), 'g1');
   assert.ok(!existsSync(join(data, 'workspaces', 'eight', 'parked-ignored')));
+});
+
+test('archivedInfo streams the archived log: filler lines are skipped, spawned and removed are kept, and the read is async', async () => {
+  const dir = join(data, 'archive', 'handmade');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({ id: 'handmade', name: 'handmade', archivedAt: '' }));
+  const filler = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ type: 'text', agentId: 'x', at: i, text: 'filler line of a long archived log. '.repeat(20) }));
+  writeFileSync(join(dir, 'events.jsonl'), [
+    ...filler,
+    JSON.stringify({ type: 'spawned', agent: { id: 'k1', name: 'k1', task: '', cwd: join(data, 'worktrees', 'k1'), repo, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } }),
+    JSON.stringify({ type: 'spawned', agent: { id: 'gone', name: 'gone', task: '', cwd: join(data, 'worktrees', 'gone'), repo, status: 'idle', lastText: '', costUsd: 0, parentId: 'arbiter' } }),
+    JSON.stringify({ type: 'removed', agentId: 'gone' }),
+    'not json',
+  ].join('\n') + '\n');
+  const info = archivedInfo('handmade');
+  assert.ok(info instanceof Promise, 'archivedInfo is async');
+  assert.deepEqual(await info, { id: 'handmade', name: 'handmade', archivedAt: '', agents: 0, parked: [], ignored: [], branches: [`${repo}: jarvis/k1`] });
 });
 
 test('a restore that fails partway parks again the ignored files it had put back', async () => {

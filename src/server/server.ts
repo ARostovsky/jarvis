@@ -311,9 +311,15 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out);
       }
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
-  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details' || url.pathname === '/api/metric-collectors/metrics' || url.pathname === '/api/metric-collectors/hist')) {
+  } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/metrics') {
+    // One async handler among sync ones: it falls back to the sample log, whose read is async (the file can be over 100 MB).
     try {
-      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors(url.searchParams.get('ws') ?? '') : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/metrics' ? metricCollectorMetrics(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/hist' ? metricCollectorHist(url.searchParams.get('ws') ?? '', url.searchParams.get('name') ?? '', url.searchParams.get('id') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
+      const out = JSON.stringify(await metricCollectorMetrics(url.searchParams.get('name') ?? ''));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(out);
+    } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
+  } else if (req.method === 'GET' && (url.pathname === '/api/metric-collectors' || url.pathname === '/api/metric-collectors/files' || url.pathname === '/api/metric-collectors/details' || url.pathname === '/api/metric-collectors/hist')) {
+    try {
+      const out = url.pathname === '/api/metric-collectors' ? listMetricCollectors(url.searchParams.get('ws') ?? '') : url.pathname === '/api/metric-collectors/details' ? getMetricCollectorDetails(url.searchParams.get('name') ?? '') : url.pathname === '/api/metric-collectors/hist' ? metricCollectorHist(url.searchParams.get('ws') ?? '', url.searchParams.get('name') ?? '', url.searchParams.get('id') ?? '') : listMetricCollectorFiles(url.searchParams.get('name') ?? '', url.searchParams.get('hash') ?? '');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (e) { res.writeHead(statusOf(e)).end((e as Error).message); }
   } else if (req.method === 'GET' && url.pathname === '/api/metric-collectors/ui') {
@@ -383,7 +389,7 @@ const server = createServer(async (req, res) => {
     if (!w) return void res.writeHead(404).end();
     const from = Math.max(0, Number(url.searchParams.get('pos')) || 0); // the log position the client already holds; missing, 0 or junk answers the whole log
     const tail = Math.max(0, Number(url.searchParams.get('tail')) || 0) || undefined; // the client's first fetch: only the last `tail` line events of the agent
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(w.agentLog(url.searchParams.get('id') ?? '', from, tail));
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(await w.agentLog(url.searchParams.get('id') ?? '', from, tail));
   } else if (req.method === 'GET' && url.pathname === '/api/agent-prompt') {
     // The composed system prompt of one agent, exactly as its last session start sent it (the card's prompt
     // row). Read-only: the captured text of the record, recomposed from the current workspace meta only for
@@ -398,7 +404,7 @@ const server = createServer(async (req, res) => {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();
     const pos = Math.max(0, Number(url.searchParams.get('pos')) || 0); // 0 or junk: unbounded, the sender's latest text event
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ text: w.reportText(url.searchParams.get('from') ?? '', pos) }));
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ text: await w.reportText(url.searchParams.get('from') ?? '', pos) }));
   } else if (req.method === 'GET' && url.pathname === '/api/events') {
     const w = workspaces.get(url.searchParams.get('ws') ?? '');
     if (!w) return void res.writeHead(404).end();

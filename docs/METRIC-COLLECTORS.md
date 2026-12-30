@@ -202,7 +202,7 @@ All under `/api/metric-collectors`, loopback only; the PATCH and POST routes tak
 | `PATCH /settings` | `{name, showMode?, globalEnabled?}`: the show mode per metric (`showMode`) and the Runs control (`globalEnabled`: `true` = Everywhere, `false` = Nowhere, `'per-workspace'` = clear the override; the workspace lists are kept) |
 | `PATCH /config` | `{name, label?, description?, pollS?, timeoutS?, env?}`: edits `manifest.json`; the approval pin (the program hash) does not move. An empty `label` removes the field, so the UI shows the name again. A refused value is named in plain words ("Poll every is 0. Allowed: a number of seconds from 1 to 3600."), never the raw manifest key |
 | `POST /approve` / `POST /reject` | The user's decision on a folder or proposal |
-| `POST /poll` | `{name}`: forces one out-of-schedule poll of one collector (the detail head's **Sync now**). The answer waits for the poll; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs |
+| `POST /poll` | `{name}`: forces one out-of-schedule poll of one collector (the detail head's **Sync now**). The answer waits for this collector's own poll only, never for the other due collectors; a poll already in flight is awaited, never started twice. 400 a bad name, 404 an unknown collector, 409 one that is not approved or that no workspace runs |
 
 Fields of the `GET /?ws=` answer:
 

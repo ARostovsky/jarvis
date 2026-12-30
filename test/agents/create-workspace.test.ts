@@ -105,7 +105,7 @@ test('an agent that is not the arbiter has no create_workspace tool', async () =
   assert.equal(workspaces.size, count);
   // the routed event carries the header only; the refusal the preview used to show waits behind the unfold route
   const ev = log(w.meta.id).find((e) => e.type === 'routed' && e.to === ARBITER && /finished/.test(e.text))!;
-  assert.match(w.reportText(ev.from, 0), /no such tool|not found|unknown|Tool/i);
+  assert.match(await w.reportText(ev.from, 0), /no such tool|not found|unknown|Tool/i);
 });
 
 // The fake sessions keep the process alive: end it once the report is out (a failure keeps its exit code).

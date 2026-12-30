@@ -134,10 +134,20 @@ export function createMetricCollectorsHub(o: HubOpts) {
   const resync = () => tick().then(arm, () => {});
   // A collector was approved or rejected: list the folders again.
   const rescan = () => { dirty = true; return resync(); };
-  // One out-of-schedule poll of one collector (the dialog's Sync now): due at once, under the same busy-guard,
-  // backoff and maxConcurrent cap as the scheduled polls, the schedule re-armed after. A poll already in
-  // flight is awaited, never started twice. The caller waits for the poll, so it can refetch into fresh values.
-  const pollNow = (name: string) => { state(name).next = 0; return tick().catch(() => {}).then(arm); };
+  // One out-of-schedule poll of one collector (the dialog's Sync now): due at once, under the same busy-guard
+  // and backoff as the scheduled polls, ahead of the due queue. A poll already in flight is awaited, never
+  // started twice. The caller waits for this collector's own poll only: the other due collectors are left to
+  // the tick, which the caller does not wait for (they can hold the answer for the length of every due
+  // collector's script otherwise, tens of seconds). shortcut: the asked poll runs outside the maxConcurrent
+  // cap; one extra user-asked program is benign.
+  const pollNow = (name: string) => {
+    const s = state(name);
+    s.next = 0;
+    if (s.busy) return s.running!;
+    s.running = pollSource(name, listing().find((i) => i.name === name)?.manifest?.pollS ?? s.pollS);
+    void tick().catch(() => {}).then(arm); // the other due collectors and the re-arm run on their own
+    return s.running;
+  };
   const stop = () => { subs.clear(); if (timer) clearTimeout(timer); timer = undefined; };
   // `known`: the collectors wanted at the last tick (undefined before the first one); `script`: the file shown on the card; `label`: the display label of the card title.
   return { subscribe, tick, resync, rescan, pollNow, armed: () => !!timer, dueIn: () => (timer ? timerAt - mono() : undefined), wanted, stop, polling: () => [...st.keys()], known: () => active,
@@ -189,9 +199,9 @@ class History {
     try { appendSample(this.file, s); } catch {} // a full disk must not stop the panel
     this.add(s);
   }
-  prune(now: number) {
+  async prune(now: number) {
     this.lastPrune = now;
-    const cutoff = now - retentionMs(), kept = pruneFile(this.file, cutoff);
+    const cutoff = now - retentionMs(), kept = await pruneFile(this.file, cutoff);
     if (kept) { this.bySource = new Map(); kept.forEach(this.add); } else for (const [n, a] of this.bySource) this.bySource.set(n, a.filter((s) => s.at >= cutoff));
   }
 }
@@ -199,7 +209,7 @@ const histories = new Map<string, History>();
 
 export function createMetricCollectors(o: SinkOpts) {
   const now = o.now ?? Date.now;
-  let h: History | undefined, unsub: (() => void) | undefined, lastSig = '', timer: ReturnType<typeof setInterval> | undefined;
+  let h: History | undefined, unsub: (() => void) | undefined, lastSig = '', timer: ReturnType<typeof setInterval> | undefined, run = 0;
   const recs = new Map<string, Rec>();
   const bySource = { get: (n: string) => h?.bySource.get(n) };
   const all = () => [...(h?.bySource.values() ?? [])].flat();
@@ -263,15 +273,21 @@ export function createMetricCollectors(o: SinkOpts) {
   }
 
   // Joins the shared history of the log file (the first sink reads the 24 h and prunes it) and the hub. The newest sample of each collector is the restored value until the first poll answers.
-  function start() {
+  // Async: the log read and prune are async (the file can be over 100 MB), so they never stall the event loop.
+  // The history is held in a local across the awaits and the start carries an epoch: a stop() (or a second
+  // start()) during the read cancels the suspended one, so a sink never subscribes after it was stopped.
+  async function start() {
+    const mine = ++run;
     if (unsub) return;
-    h = histories.get(o.file);
-    if (!h) {
-      h = new History(o.file); histories.set(o.file, h);
-      readSamples(o.file).forEach(h.add);
-      h.prune(now());
+    let hist = histories.get(o.file);
+    if (!hist) {
+      hist = new History(o.file); histories.set(o.file, hist);
+      (await readSamples(o.file)).forEach(hist.add);
+      await hist.prune(now());
       terminateLog(o.file);
     }
+    if (mine !== run) return; // stopped or started again while the log was being read
+    h = hist;
     h.refs++;
     for (const [n, a] of h.bySource) { const l = latest(a, n); if (l) rec(n).restored = l; }
     unsub = o.hub.subscribe({ allowed: () => o.allowed?.(), onResult, onTick: () => emit() });
@@ -279,13 +295,14 @@ export function createMetricCollectors(o: SinkOpts) {
     emit(true);
   }
   function stop() {
+    run++; // a start() still reading the log gives up when it resumes
     unsub?.(); unsub = undefined; if (timer) clearInterval(timer); timer = undefined;
     if (h && !--h.refs) histories.delete(h.file);
     h = undefined;
   }
   // Re-evaluates the states against the clock (a collector goes stale with no result at all) and prunes once an hour. Called by the owner's timer; true when something changed.
-  function tick() {
-    if (h && now() - h.lastPrune >= PRUNE_EVERY_MS) h.prune(now());
+  async function tick() {
+    if (h && now() - h.lastPrune >= PRUNE_EVERY_MS) await h.prune(now());
     const before = lastSig;
     emit();
     return lastSig !== before;

@@ -76,10 +76,10 @@ test('the gate markers are notices, so the finish line unfolds the real report w
     const mark = events().find((e) => e.type === 'text' && e.agentId === id && (e.text as string).startsWith(marker));
     assert.ok(mark, `no ${marker} marker in the log`);
     assert.equal(mark.notice, true, 'the marker is a server notice, not what the agent said');
-    assert.ok(JSON.parse(w.agentLog(id)).events.some((e: any) => String(e.text) === marker), 'the agent log still renders the marker');
+    assert.ok(JSON.parse(await w.agentLog(id)).events.some((e: any) => String(e.text) === marker), 'the agent log still renders the marker');
     const pos = events().findIndex((e) => e.type === 'routed' && e.to === ARBITER && /^\[agent \S+ finished/.test(e.text)) + 1; // a line's log position is its 1-based index
-    assert.equal(w.reportText(id, pos), 'done'); // the real report, not the marker
-    assert.equal(w.reportText(id, 0), 'done'); // unbounded too: reportText skips notices on every walk
+    assert.equal(await w.reportText(id, pos), 'done'); // the real report, not the marker
+    assert.equal(await w.reportText(id, 0), 'done'); // unbounded too: reportText skips notices on every walk
   }
 });
 
