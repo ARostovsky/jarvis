@@ -5,7 +5,7 @@ description: Offer the user a metric collector for a system whose numbers someon
 
 # Offer a metric collector
 
-The notes folder is the path named in your prompt. Never offer during an urgent task or in the same message as a failure report.
+The notes folder is the path named in your prompt. Never offer during an urgent task or in the same message as a failure report. Without a notes folder: skip every record step below, tell the user that the decision is not recorded, and still ask before building.
 
 1. Read `<notes>/metric-collectors.md` first.
 2. If it already records a decision for this system, follow it and do not offer.

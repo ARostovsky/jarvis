@@ -84,7 +84,7 @@ One JSON object on stdout, exit 0; logs go to stderr:
 - Same flow and safety rules as a runner source ([RUNNERS.md](RUNNERS.md)): the card shows manifest, files, hashes and warnings, and only the user approves.
 - The pin covers only the program file the manifest's `command` points at. Editing `manifest.json` (pollS, label, thresholds) keeps the collector approved; editing the program makes it changed. A folder whose command runs only programs outside the folder pins every file except `manifest.json`.
 - The folder rules still run: plain files, no symlinks, no `.venv` or `node_modules`, the file and size caps. `__pycache__` folders and `.pyc` files are skipped by the hash.
-- The arbiter offers a finished folder with `propose_metric_collector` (needs a notes folder; the decision is recorded in `metric-collectors.md` there).
+- The arbiter offers a finished folder with `propose_metric_collector` (works without a notes folder; with one the decision is recorded in `metric-collectors.md` there, without one the decision note is skipped with a warning and the approval card still decides).
 - A hand-placed folder shows as `not approved`, and APPROVE in the dialog pins it as it is. A folder that changed since answers 409.
 - An update proposal of an installed collector lists as its own row under the installed one, its "Not approved" chip beside the same name. Its review pane holds the code-first review: **Approve** stays off until every file was opened, and the reason counts what you opened.
 - Before every poll the server hashes the pinned program again. On a mismatch the collector stops, its card goes stale ("files changed, approve again") and each workspace whose pipelines tick on it is told once (see [the dependents guard](#the-dependents-guard)).

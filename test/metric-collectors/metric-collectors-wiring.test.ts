@@ -18,26 +18,33 @@ const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jarvis-collectors-wiring-te
 setRunnersConfig(resolveRunnersConfig(testRunnersConfig(join(tmp, 'runner-sources')), [], tmp));
 setCollectorConfig(resolveCollectorConfig(testCollectorConfig(join(tmp, 'collector-sources')), []));
 
-test('the metric collectors paragraph and tools exist only with the feature enabled; the runners config does not gate them', () => {
+test('the metric collectors paragraph and tools exist only with the feature enabled; the proposal needs no notes folder; the runners config does not gate them', () => {
   assert.equal(metricCollectorsOn(), true);
-  assert.deepEqual(metricCollectorToolNames(), ['mcp__jarvis__list_metric_collectors', 'mcp__jarvis__metric_collector_status']);
-  assert.deepEqual(metricCollectorToolNames('/n'), ['mcp__jarvis__list_metric_collectors', 'mcp__jarvis__metric_collector_status', 'mcp__jarvis__propose_metric_collector']);
+  const tools = ['mcp__jarvis__list_metric_collectors', 'mcp__jarvis__metric_collector_status', 'mcp__jarvis__propose_metric_collector'];
+  assert.deepEqual(metricCollectorToolNames(), tools); // no notes folder: the propose tool stays
   const withNotes = metricCollectorsPrompt('/notes', '/repo');
   assert.match(withNotes, /templates\/metric-collector\/SKILL\.md/);
   assert.match(withNotes, /\/notes\/metric-collectors\.md/);
   assert.match(withNotes, new RegExp(METRIC_COLLECTOR_RULES.slice(0, 40)));
-  assert.match(metricCollectorsPrompt(undefined, '/repo'), /needs a notes folder/);
+  const bare = metricCollectorsPrompt(undefined, '/repo');
+  assert.match(bare, /no notes folder/); // the decision note degrades to a warning, the offer stays
+  assert.match(bare, /propose_metric_collector/);
+  assert.match(bare, /templates\/metric-collector\/SKILL\.md/);
+  assert.ok(!bare.includes('metric-collectors.md'));
   const on = getCollectorConfig();
   setCollectorConfig({ ...on, enabled: false });
   try {
-    assert.deepEqual([metricCollectorsOn(), metricCollectorToolNames('/n'), metricCollectorsPrompt('/n')], [false, [], '']);
+    assert.deepEqual([metricCollectorsOn(), metricCollectorToolNames(), metricCollectorsPrompt('/n')], [false, [], '']);
     assert.ok(jobsPrompt('/n')); // the runners stay on: the two configs are separate
   } finally { setCollectorConfig(on); }
 });
 
-test('the approval note sends a metric collector to the panel, not to watch_runners', () => {
-  assert.match(approvedNote('eu'), /approved metric collector eu\. It shows in the Metrics panel/);
-  assert.doesNotMatch(approvedNote('eu'), /watch_runners/);
+test('the approval note sends a metric collector to the panel, not to watch_runners; without notes it says the approval is not recorded', () => {
+  assert.match(approvedNote('eu', '/n'), /approved metric collector eu\. It shows in the Metrics panel/);
+  assert.match(approvedNote('eu', '/n'), /record it in the notes/);
+  assert.doesNotMatch(approvedNote('eu', '/n'), /watch_runners/);
+  assert.match(approvedNote('eu'), /no notes folder, the approval is not recorded/);
+  assert.ok(!approvedNote('eu').includes('record it in the notes'));
 });
 
 const DIR = new URL('../../templates/metric-collector/', import.meta.url).pathname;
