@@ -472,24 +472,24 @@ test('labels-pin-10: the pin dialog field labels and hints', async ({ page }) =>
   await expect(dlg).toBeHidden();
 });
 
-// The squad picker: the anchored dialog under the via label, its question line, the squad names on
-// the 600 row tier and the muted sub-lines on the 12px caption tier.
-test('labels-squad-pick-11: the squad picker question line, names and sub-lines', async ({ page }) => {
+// The via entry of the Squads dialog (pick mode): its question line, the squad names on the 600 row
+// tier and the muted sub-lines on the 12px caption tier.
+test('labels-squad-pick-11: the squad pick question line, names and sub-lines', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1400, height: 900 });
   await open(page, WS_NAME);
   await page.locator('#via').click();
-  const dlg = page.locator('#squadPick');
+  const dlg = page.locator('#squads');
   await expect(dlg).toBeVisible();
-  await expect(dlg.locator('.sp-name')).toHaveText('Default squad');
+  await expect(dlg.locator('.sp-name').first()).toContainText('Default squad'); // the CURRENT tag rides the same name line
   await expect(dlg.locator('.sp-sub').first()).toBeVisible();
   await audit(page, 'labels-squad-pick-11', dlg, [
-    { sel: '#squadPickQ', size: '15px', color: '--text', pad: '0px 6px 10px' },
+    { sel: '#squadListQ', size: '15px', color: '--text', pad: '0px 6px 10px' },
     { sel: '.sp-name', min: 1, size: '15px', weight: '600', color: '--text' },
     { sel: '.sp-sub', min: 1, tier: 'caption-12', size: '12px', weight: '400', color: '--muted' },
   ]);
   await shot(page, 'labels-squad-pick-11', dlg);
-  await dlg.locator('#squadPickCancel').click();
+  await dlg.getByRole('button', { name: 'CANCEL' }).click();
   await expect(dlg).toBeHidden();
 });
 
@@ -553,7 +553,7 @@ const FAMILY: [string, RegExp][] = [
   ['graph.css', /\.node\b[^{]*?(text|\.sub|\.act)\b|#core text\b|\.badge(\.\w+)? text\b/],
   ['metrics.css', /\.ms-tag\b|\.ms \.grp\b|\.ms \.lb\b/],
   ['pins.css', /#pinDlg (label|\.hint)\b/],
-  ['squads.css', /#squadPickQ\b|#squadPick \.sp-(name|sub)\b|#squadList \.(sq-head|sq-newdef|sp-name|sp-sub)\b/],
+  ['squads.css', /#squadListQ\b|#squadList \.sp-(name|sub|tag)\b|#squadList \.(sq-head|sq-newdef)\b/],
   ['archived.css', /#archivedList \.(agh|agn|arn|agc|ard|are)\b/],
   ['empty.css', /#empty\b/],
 ];

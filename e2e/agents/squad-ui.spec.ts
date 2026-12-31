@@ -878,7 +878,7 @@ test('a squad delete refused by a live workspace names the workspaces in the res
   } finally { await post(page, '/api/workspaces/archive', { ws }); }
 });
 
-test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with the amber warning, APPLY disabled for the current squad', async ({ page }) => {
+test('#via opens the same Squads dialog in pick mode: rows sorted by name, the management buttons, CHANGE AND RESTART with the amber warning', async ({ page }) => {
   const early = uniq('Aardvark squad');
   const earlyId = ((await (await post(page, '/api/squads/create', { name: early, ...TEMPLATE })).json()) as any).id;
   await makeSquad(page);
@@ -888,28 +888,41 @@ test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with 
     await open(page, wsName);
     await expect(page.locator('#via')).toHaveText('via Default squad (Anthropic login)');
     await page.locator('#via').click();
-    const pick = page.locator('#squadPick');
+    const pick = page.locator('#squads'); // the one Squads dialog, opened from the via label
     await expect(pick).toBeVisible();
-    await expect(pick.locator('#squadPickSub')).toHaveText(`Workspace ${wsName}. Now: Default squad.`); // the subtitle under the title (F9)
-    await expect(pick.locator('#squadPickQ')).toHaveText('Which squad should its agents use?');
+    await expect(pick.locator('.dlg-sub')).toHaveText(`Workspace ${wsName}. Now: Default squad.`); // the subtitle under the title (F9)
+    await expect(pick.locator('#squadListQ')).toHaveText('Which squad should its agents use?');
+    await expect(pick.locator('.sq-note')).toHaveCount(0); // the settings note stays with the settings entry
+    await expect(pick.locator('.sq-add')).toHaveText('ADD SQUAD'); // the management actions ride the pick mode too
     // alphabetical by name: the A-named squad precedes both, whatever the creation order was
-    // (the shared server can hold other specs' squads between them, so the order of these three is all we pin)
-    const names = await pick.locator('.sp-name').evaluateAll((els) => els.map((e) => e.textContent));
+    // (the shared server can hold other specs' squads between them, so the order of these three is all we pin;
+    // the first child node is the name text, the CURRENT tag rides the same line)
+    const names = await pick.locator('.sp-name').evaluateAll((els) => els.map((e) => e.childNodes[0]?.textContent));
     expect(names.indexOf(early)).toBeLessThan(names.indexOf('Default squad'));
     expect(names.indexOf('Default squad')).toBeLessThan(names.indexOf(uiName));
-    const mine = pick.locator('.sp-row', { hasText: 'Default squad' });
-    const other = pick.locator('.sp-row', { hasText: uiName });
+    const mine = pick.locator('.sq-row', { hasText: 'Default squad' });
+    const other = pick.locator('.sq-row', { hasText: uiName });
+    await expect(mine.getByRole('button', { name: 'EDIT' })).toBeVisible();
+    await expect(mine.getByRole('button', { name: 'DUPLICATE' })).toBeVisible();
     await expect(mine.locator('input[type="radio"]')).toBeChecked();
     await expect(mine).toHaveClass(/sel/); // the selected row carries the cyan border highlight
     await expect(mine.locator('.sp-tag')).toHaveText('CURRENT'); // the tag rides the row of the squad in use now, wherever the sort put it
     await expect(other.locator('.sp-tag')).toHaveCount(0);
     await expect(mine.locator('.sp-sub')).toContainText(', Anthropic login'); // the row summary names the connection
+    // every pick radio names its own squad for a screen reader, so the radios of one workspace differ
+    const labels = await pick.locator('.sq-row input[type="radio"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    expect(labels).toContain(`Squad of ${wsName}: Default squad`);
+    expect(labels).toContain(`Squad of ${wsName}: ${uiName}`);
+    expect(new Set(labels).size).toBe(labels.length);
     await expect(pick.locator('.warnbar')).toBeHidden(); // the current squad: no warning (mockup F9)
-    await expect(pick.locator('#squadPickApply')).toBeDisabled(); // the current squad: nothing to apply
-    await expect(pick.locator('#squadPickApply')).not.toHaveClass(/danger/);
-    await other.locator('input[type="radio"]').check();
+    await expect(pick.locator('#squadClose')).toBeHidden(); // the pick footer keeps CANCEL and APPLY, not CLOSE
+    await expect(pick.locator('#squadCancel')).toBeVisible();
+    const apply = pick.locator('#squadSave');
+    await expect(apply).toBeDisabled(); // the current squad: nothing to apply
+    await expect(apply).toHaveText('APPLY');
+    await expect(apply).not.toHaveClass(/danger/);
+    await other.locator('.sp-txt').click(); // the row text picks like the radio does
     await expect(other).toHaveClass(/sel/);
-    const apply = pick.locator('#squadPickApply');
     await expect(apply).toHaveText('CHANGE AND RESTART');
     await expect(apply).toHaveClass(/danger/); // the restart action wears the red outline (F9)
     await expect(apply).toBeEnabled();
@@ -924,6 +937,91 @@ test('#via opens the squad picker: rows sorted by name, CHANGE AND RESTART with 
   } finally {
     await post(page, '/api/squads/delete', { id: earlyId });
     await post(page, '/api/workspaces/archive', { ws });
+  }
+});
+
+// The two entries open one dialog: the Settings menu shows the default-squad radio and its note, the
+// via label the workspace pick; both carry ADD SQUAD, EDIT and DUPLICATE on every row, and a row
+// DUPLICATE opens the edit dialog as an unsaved copy under a collision-free name.
+test('both entry points open the same dialog: ADD SQUAD, EDIT and DUPLICATE from the pick mode too, DUPLICATE saves a copy', async ({ page }) => {
+  await makeSquad(page);
+  const wsName = uniq('uione');
+  const ws = await createWs(page, wsName);
+  let copyId = '';
+  try {
+    // the Settings entry: the default radio column and the note
+    await openSquadsUi(page);
+    const dlg = squadsDlg(page);
+    await expect(dlg.locator('.sq-note')).toBeVisible();
+    await dlg.locator('.dlg-x').click();
+    await expect(dlg).toBeHidden();
+    // the via entry: the same #squads dialog in pick mode, the same management actions
+    await open(page, wsName);
+    await page.locator('#via').click();
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator('#squadListQ')).toBeVisible();
+    await expect(dlg.locator('.sq-note')).toHaveCount(0);
+    // ADD SQUAD from the pick mode opens the edit dialog prefilled from the template
+    await dlg.locator('.sq-add').click();
+    await expect(editDlg(page)).toBeVisible();
+    await expect(page.locator('#squadEditSub')).toHaveText('New squad');
+    await editDlg(page).getByRole('button', { name: 'CANCEL' }).click(); // a clean form closes without the ask
+    await expect(editDlg(page)).not.toBeVisible();
+    // EDIT from the pick mode opens the squad's own form
+    await dlg.locator('.sq-row', { hasText: uiName }).getByRole('button', { name: 'EDIT' }).click();
+    await expect(editDlg(page)).toBeVisible();
+    await expect(page.locator('#squadEditSub')).toHaveText(uiName);
+    await editDlg(page).getByRole('button', { name: 'CANCEL' }).click();
+    await expect(editDlg(page)).not.toBeVisible();
+    // DUPLICATE: the edit dialog opens as an unsaved copy under a name that never collides
+    await dlg.locator('.sq-row', { hasText: uiName }).getByRole('button', { name: 'DUPLICATE' }).click();
+    await expect(editDlg(page)).toBeVisible();
+    await expect(editDlg(page).getByLabel('Squad name')).toHaveValue(`${uiName} (copy)`);
+    await editDlg(page).getByLabel('Squad name').fill(`${uiName} (copy)`); // the connstyle rule: SAVE wakes on the first edit
+    await editDlg(page).getByRole('button', { name: 'SAVE', exact: true }).click();
+    await expect(editDlg(page)).not.toBeVisible();
+    const copy = (await store(page)).squads.find((s: any) => s.name === `${uiName} (copy)`);
+    expect(copy).toBeTruthy();
+    expect(copy.roles).toHaveLength(5); // the full member roster came along
+    expect(copy.logists).toHaveLength(2);
+    copyId = copy.id;
+    await post(page, '/api/squads/delete', { id: copyId });
+    copyId = '';
+  } finally {
+    if (copyId) await post(page, '/api/squads/delete', { id: copyId });
+    await post(page, '/api/workspaces/archive', { ws });
+  }
+});
+
+// The stale-pick heal: a squad picked in the via dialog and then deleted from its own row must not
+// leave APPLY holding a dead id (the server would throw "no squad <id>"); the list falls back to the
+// workspace's current squad, the footer back to a disabled APPLY.
+test('a picked squad deleted from its row dialog heals the pick back to the current squad', async ({ page }) => {
+  await makeSquad(page);
+  const wsName = uniq('uiheal');
+  const ws = await createWs(page, wsName);
+  try {
+    await open(page, wsName);
+    await page.locator('#via').click();
+    const pick = page.locator('#squads');
+    await expect(pick).toBeVisible();
+    const other = pick.locator('.sq-row', { hasText: uiName });
+    await other.locator('input[type="radio"]').check(); // the pick sits on the other squad, not applied
+    const apply = pick.locator('#squadSave');
+    await expect(apply).toHaveText('CHANGE AND RESTART');
+    // delete the picked squad from its own row: the pick would dangle
+    await other.getByRole('button', { name: 'EDIT' }).click();
+    await editDlg(page).getByRole('button', { name: 'DELETE SQUAD' }).click();
+    await page.locator('#choice').getByRole('button', { name: 'DELETE' }).click();
+    await expect(editDlg(page)).not.toBeVisible();
+    const mine = pick.locator('.sq-row', { hasText: 'Default squad' });
+    await expect(mine.locator('input[type="radio"]')).toBeChecked(); // healed: the current squad is picked again
+    await expect(mine).toHaveClass(/sel/);
+    await expect(apply).toBeDisabled(); // nothing to apply: no dead id reaches the server
+    await expect(apply).toHaveText('APPLY');
+  } finally {
+    await post(page, '/api/workspaces/archive', { ws });
+    uiId = ''; // the dialog already deleted the squad; the shared afterEach must not delete it twice
   }
 });
 
@@ -1201,7 +1299,7 @@ test('the sidebar pickers: the models of the agent connection in their own case,
       await open(page, wsName);
       await page.locator('#via').click(); // the label names the squad's arbiter connection
       await expect(page.locator('#via')).toHaveText(`via ${uiName} (UI gateway)`);
-      await page.locator('#squadPick').getByRole('button', { name: 'CANCEL' }).click();
+      await page.locator('#squads').getByRole('button', { name: 'CANCEL' }).click();
       await page.locator('#core').click({ button: 'right', force: true }); // the node pulses, so it is never stable
       await page.locator('#menu.open').getByRole('menuitem', { name: 'Model' }).click();
       const choice = page.locator('#choice');

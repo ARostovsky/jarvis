@@ -11,7 +11,7 @@ import { ui } from './ui.js';
 export async function loadSquads() {
   try { setSquadsStore(await (await fetch('/api/squads', { cache: 'no-store' })).json()); } catch {}
   renderVia();
-  if ($('squadPick').open) fillSquadPick(pickWs, pickSel);
+  if ($('squads').open) renderSquadList();
   if ($('connections').open) ui.renderConnections?.(); // the used-by lines of the connections list
 }
 // The squad of a workspace, by the id the server resolved for it.
@@ -65,47 +65,17 @@ $('via').onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.pr
 export const squadSub = (s) =>
   `ceiling ${s?.costCeilingUsd ? `$${s.costCeilingUsd}` : 'off'}, ${arr(s?.roles).length} role${arr(s?.roles).length === 1 ? '' : 's'}, ${arr(s?.logists).length} logist${arr(s?.logists).length === 1 ? '' : 's'}`;
 
-// ---- the squad picker of the status bar: one radio per squad, the amber restart warning, APPLY ----
-let pickWs = null; // the workspace whose squad is being picked
-let pickSel = null; // the picked squad id
+// ---- the squad picker of the status bar: the via label opens the same Squads dialog in pick mode ----
+let pickWs = null; // the workspace whose squad is being picked; null = the Settings entry, the radio marks the default
+let pickSel = null; // the picked squad id of the via entry
 
 export function squadPicker(wsId) {
   pickWs = wsId;
   pickSel = wsSquad.get(wsId) ?? null;
-  $('squadPickSub').textContent = `Workspace ${wsNames.get(wsId) ?? wsId}. Now: ${squadOf(wsId)?.name ?? 'no squad'}.`;
-  fillSquadPick(wsId, pickSel);
-  openDlg($('squadPick'));
+  pendingDefault = storeDefault();
+  renderSquadList();
+  openDlg($('squads'));
 }
-
-function fillSquadPick(wsId, sel) {
-  const cur = wsSquad.get(wsId) ?? null;
-  if (!squadList().some((s) => s.id === sel)) sel = cur;
-  const rows = [...squadList()].sort((a, b) => a.name.localeCompare(b.name)).map((s) => { // alphabetical: the CURRENT chip rides its own row wherever it lands
-    const row = h('label', `sp-row${s.id === sel ? ' sel' : ''}`);
-    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'squad', checked: s.id === sel });
-    radio.onchange = () => { pickSel = s.id; fillSquadPick(pickWs, pickSel); };
-    row.append(radio, h('div', 'sp-txt', h('div', 'sp-name', s.name), h('div', 'sp-sub', `${squadSub(s)}, ${connName(arbiterConn(s))}`)));
-    if (s.id === cur) row.append(h('span', 'sp-tag', 'CURRENT')); // the tag of the squad the workspace uses now
-    return row;
-  });
-  $('squadPickList').replaceChildren(...rows);
-  $('squadPickWarn').hidden = sel === cur; // only a squad change restarts the sessions (mockup F9)
-  const apply = $('squadPickApply');
-  apply.disabled = sel === cur;
-  apply.textContent = sel === cur ? 'APPLY' : 'CHANGE AND RESTART';
-  apply.className = sel === cur ? 'btn' : 'btn danger'; // the restart action wears the danger outline (F9)
-}
-
-$('squadPickCancel').onclick = () => $('squadPick').close();
-$('squadPickApply').onclick = () => busyClick($('squadPickApply'), async () => {
-  const id = pickSel, cur = wsSquad.get(pickWs) ?? null;
-  if (!pickWs || !id || id === cur) return;
-  const r = await patch('/api/workspaces/squad', { ws: pickWs, squadId: id });
-  if (!r) return;
-  note(`Squad of ${wsNames.get(pickWs) ?? pickWs}: ${squadList().find((s) => s.id === id)?.name ?? id}. Agents restart with new sessions.`);
-  $('squadPick').close();
-  ui.refreshTabs();
-});
 
 // A guard-style confirm used by the dialogs that hold unsaved edits (the choice dialog has its own close X).
 export const askUnsaved = () => choose('Unsaved changes:', '', 'The open form has edits that are not saved.', [
@@ -115,13 +85,17 @@ export const askUnsaved = () => choose('Unsaved changes:', '', 'The open form ha
 
 loadSquads();
 
-// ---- the Squads list dialog (Settings menu) and the squad edit dialog (plan 3.12) ----
-// The list holds one row per squad with the Default radio, the bold name, the dim summary line and
-// EDIT; a moved radio mark (amber edge, NEW DEFAULT tag) is applied by SAVE CHANGES. EDIT opens the
-// tabbed edit dialog (General / Roles / Logists / Tools); ADD SQUAD prefills it from the template.
+// ---- the one Squads dialog, called from two places, and the squad edit dialog (plan 3.12) ----
+// One list dialog for both entries: the Settings menu and the via label of the status bar. The rows
+// are the same everywhere: the radio, the bold name, the dim summary line, EDIT and DUPLICATE, under
+// ADD SQUAD. The radio meaning follows the entry point: the Settings entry marks the default squad
+// (a moved mark, amber edge and NEW DEFAULT tag, applies on SAVE CHANGES), the via entry picks the
+// squad of that workspace (the in-use squad wears the CURRENT tag, a changed pick applies on the
+// danger CHANGE AND RESTART). EDIT opens the tabbed edit dialog (General / Roles / Logists / Skills
+// / Tools); ADD SQUAD prefills it from the template.
 
-// The list subtitle (the frame lives in index.html, the text here): the empty state carries the
-// shorter "Teams of agents" (F10 panel 7), the list keeps the long one.
+// The list subtitle (the frame lives in index.html, the text here): the via entry carries the
+// workspace line, the empty state the shorter "Teams of agents" (F10 panel 7), the list the long one.
 const squadsSub = Object.assign(document.createElement('small'), { className: 'dlg-sub', textContent: 'Teams of agents and the connections they use' });
 const squadsHead = $('squads').querySelector('.dlg-head');
 squadsHead.insertBefore(squadsSub, squadsHead.querySelector('.dlg-x'));
@@ -142,10 +116,11 @@ const TEMPLATE = () => ({
   ],
 });
 
-// ---- the list dialog ----
-let pendingDefault = null; // the moved radio mark; applied by SAVE CHANGES, reverted by CANCEL
+// ---- the unified list dialog ----
+let pendingDefault = null; // the moved radio mark of the Settings entry; applied by SAVE CHANGES, reverted by CANCEL
 
 export async function openSquads() {
+  pickWs = null;
   await loadSquads();
   pendingDefault = storeDefault();
   renderSquadList();
@@ -154,19 +129,30 @@ export async function openSquads() {
 const storeDefault = () => squadsStore?.defaultSquadId ?? null;
 
 function renderSquadList() {
-  const cur = pendingDefault;
-  const dirty = cur !== storeDefault();
+  const pick = pickWs != null;
+  // a picked squad deleted from its row dialog heals back to the workspace's current one, or APPLY
+  // would patch a dead id (the old picker's stale-selection heal)
+  if (pick && !squadList().some((s) => s.id === pickSel)) pickSel = wsSquad.get(pickWs) ?? null;
+  const sel = pick ? pickSel : pendingDefault;
+  const saved = pick ? (wsSquad.get(pickWs) ?? null) : storeDefault();
+  const dirty = sel !== saved;
   const empty = !squadList().length;
-  squadsSub.textContent = empty ? 'Teams of agents' : 'Teams of agents and the connections they use';
+  squadsSub.textContent = pick
+    ? `Workspace ${wsNames.get(pickWs) ?? pickWs}. Now: ${squadOf(pickWs)?.name ?? 'no squad'}.`
+    : (empty ? 'Teams of agents' : 'Teams of agents and the connections they use');
+  $('squadListQ').hidden = !pick; // the question line of the via entry only
   const rows = [];
   if (!empty) rows.push(h('div', 'sq-head', 'Default')); // the column header over the radios; none under an empty list (F10)
-  for (const s of squadList()) {
-    const row = h('div', `sq-row${dirty && s.id === cur ? ' dirty' : ''}`);
-    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'sqDefault', checked: s.id === cur });
-    radio.setAttribute('aria-label', `Default squad: ${s.name}`);
-    radio.onchange = () => { pendingDefault = s.id; renderSquadList(); }; // the mark moves, SAVE CHANGES applies it
+  for (const s of [...squadList()].sort((a, b) => a.name.localeCompare(b.name))) { // alphabetical: the CURRENT tag rides its own row wherever it lands
+    const row = h('div', `sq-row${pick ? ' pick' : ''}${pick && s.id === sel ? ' sel' : ''}${!pick && dirty && s.id === sel ? ' dirty' : ''}`);
+    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'sqDefault', checked: s.id === sel });
+    radio.setAttribute('aria-label', pick ? `Squad of ${wsNames.get(pickWs) ?? pickWs}: ${s.name}` : `Default squad: ${s.name}`); // the pick radios differ by squad, a screen reader tells them apart
+    radio.onchange = () => { if (pick) pickSel = s.id; else pendingDefault = s.id; renderSquadList(); };
     const name = h('div', 'sp-name', s.name);
-    if (dirty && s.id === cur) name.append(h('span', 'sq-newdef', 'NEW DEFAULT'));
+    if (pick && s.id === saved) name.append(h('span', 'sp-tag', 'CURRENT')); // the tag of the squad the workspace uses now
+    if (!pick && dirty && s.id === sel) name.append(h('span', 'sq-newdef', 'NEW DEFAULT'));
+    const txt = h('div', 'sp-txt', name, h('div', 'sp-sub', pick ? `${squadSub(s)}, ${connName(arbiterConn(s))}` : squadSub(s)));
+    if (pick) txt.onclick = () => { pickSel = s.id; renderSquadList(); }; // the row text picks too, like the old picker rows
     const edit = h('button', 'btn sm', 'EDIT');
     edit.type = 'button';
     edit.onclick = () => { openSquadEdit(s); renderSquadList(); };
@@ -181,7 +167,7 @@ function renderSquadList() {
       openSquadEdit({ ...s, id: null, name });
       renderSquadList();
     };
-    row.append(radio, h('div', 'sp-txt', name, h('div', 'sp-sub', squadSub(s))), edit, dup);
+    row.append(radio, txt, edit, dup);
     rows.push(row);
   }
   const add = h('button', 'sq-add', 'ADD SQUAD');
@@ -193,18 +179,35 @@ function renderSquadList() {
   const kids = [...rows];
   if (empty) kids.push(h('p', 'cd-empty', 'No squads yet. ADD SQUAD creates one from the canonical template.'));
   kids.push(add);
-  if (!empty) kids.push(h('p', 'sq-note', 'The default squad is preselected in new workspaces. The radio change applies on save.'));
+  if (!empty && !pick) kids.push(h('p', 'sq-note', 'The default squad is preselected in new workspaces. The radio change applies on save.'));
   host.replaceChildren(...kids);
-  // the footer: clean = CLOSE only, dirty = the hint plus CANCEL and SAVE CHANGES
-  $('squadDirtyHint').hidden = !dirty;
-  $('squadDirtyHint').textContent = dirty ? '1 change not saved' : '';
-  $('squadCancel').hidden = !dirty;
-  $('squadClose').hidden = dirty;
-  $('squadSave').hidden = !dirty;
+  // the via entry: only a changed pick restarts the sessions (mockup F9)
+  $('squadWarn').hidden = !(pick && dirty);
+  // the footer: the via entry keeps CANCEL and APPLY (the danger CHANGE AND RESTART under a changed
+  // pick), the Settings entry shows the dirty hint plus CANCEL / SAVE CHANGES, CLOSE while clean
+  $('squadDirtyHint').hidden = pick || !dirty;
+  $('squadDirtyHint').textContent = dirty && !pick ? '1 change not saved' : '';
+  $('squadCancel').hidden = pick ? false : !dirty;
+  $('squadClose').hidden = pick || dirty;
+  const save = $('squadSave');
+  save.hidden = pick ? false : !dirty;
+  save.textContent = pick ? (dirty ? 'CHANGE AND RESTART' : 'APPLY') : 'SAVE CHANGES';
+  save.className = pick ? (dirty ? 'btn danger' : 'btn') : 'btn pri';
+  save.disabled = !dirty;
 }
-$('squadCancel').onclick = () => { pendingDefault = storeDefault(); renderSquadList(); };
+$('squadCancel').onclick = () => { if (pickWs != null) return void $('squads').close(); pendingDefault = storeDefault(); renderSquadList(); };
 $('squadClose').onclick = () => $('squads').close();
 $('squadSave').onclick = () => busyClick($('squadSave'), async () => {
+  if (pickWs != null) { // the via entry: the pick lands on the workspace and restarts its sessions
+    const id = pickSel, cur = wsSquad.get(pickWs) ?? null;
+    if (!id || id === cur) return;
+    const r = await patch('/api/workspaces/squad', { ws: pickWs, squadId: id });
+    if (!r) return;
+    note(`Squad of ${wsNames.get(pickWs) ?? pickWs}: ${squadList().find((s) => s.id === id)?.name ?? id}. Agents restart with new sessions.`);
+    $('squads').close();
+    ui.refreshTabs();
+    return;
+  }
   const r = await postJson('/api/squads/default', { id: pendingDefault }).catch((e) => e);
   if (r instanceof Error || !r.ok) return toast(`squads/default failed: ${r instanceof Error ? r.message : (await r.text()) || r.status}`);
   await loadSquads();
@@ -213,7 +216,7 @@ $('squadSave').onclick = () => busyClick($('squadSave'), async () => {
   note('Default squad saved');
 });
 async function tryCloseSquads() {
-  if (pendingDefault !== storeDefault() && !await askUnsaved()) return;
+  if (pickWs == null && pendingDefault !== storeDefault() && !await askUnsaved()) return;
   $('squads').close();
 }
 $('squads').addEventListener('cancel', (ev) => { ev.preventDefault(); tryCloseSquads(); });

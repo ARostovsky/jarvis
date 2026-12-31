@@ -42,7 +42,6 @@ const FRAMES: Record<string, { head: Head; padX: number; foot: boolean; footPadX
   pinDlg: { head: 'flex', padX: 20, foot: true, footPadX: 20, w: [560, 94] },
   choice: { head: 'flex', padX: 20, foot: true, footPadX: 20, w: [560, 94] }, // the confirm bar moved into the standard footer (Q1-A)
   archived: { head: 'flex', padX: 20, foot: false, w: [560, 94] },
-  squadPick: { head: 'block', padX: 20, foot: true, footPadX: 20, w: [560, 94] },
   squads: { head: 'block', padX: 14, foot: true, footPadX: 14, w: [800, 94] },
   squadEdit: { head: 'block', padX: 14, foot: true, footPadX: 14, w: [1100, 94] },
   connections: { head: 'block', padX: 20, foot: true, footPadX: 20, w: [1320, 96] },
@@ -285,16 +284,6 @@ test('frames-pin-head.png / -foot.png: the pin dialog (its SAVE and CANCEL ride 
   await audit(again, 'pinDlg');
   await page.keyboard.press('Escape');
   await expect(again).toBeHidden();
-});
-
-test('frames-squadpick-head.png / -foot.png: the squad picker of the status strip (the block head, 20px edge)', async ({ page }) => {
-  test.setTimeout(60_000);
-  await page.setViewportSize({ width: 1400, height: 1000 });
-  await page.goto('/');
-  await page.locator('#via').click();
-  const dlg = await pass(page, 'squadPick', 'squadpick');
-  await page.keyboard.press('Escape');
-  await expect(dlg).toBeHidden();
 });
 
 test('frames-squads-head.png / -foot.png / -frame.png: the Squads list dialog (the pinned 800px)', async ({ page }) => {

@@ -416,9 +416,9 @@ test('the squad pick: the disabled APPLY dims to .45, the row hover shows', asyn
   await open(page, WS_NAME);
   await fontsReady(page);
   await page.locator('#via').click();
-  const pick = page.locator('#squadPick');
+  const pick = page.locator('#squads'); // the one Squads dialog, opened from the via label
   await expect(pick).toBeVisible();
-  const apply = pick.locator('#squadPickApply');
+  const apply = pick.locator('#squadSave');
   await expect(apply).toBeDisabled(); // nothing picked yet
   await expect(apply).toHaveCSS('opacity', '0.45');
   tier('disabled-opacity', '0.45');
@@ -427,7 +427,7 @@ test('the squad pick: the disabled APPLY dims to .45, the row hover shows', asyn
   // body and over the --raised lists of the settings dialogs alike. The first row is the selected
   // squad: its .sel fill (cyan-a08 plus the cyan border) matches the wash value, so the hover shot
   // rides the second row and the selected one proves its own state.
-  const rows = pick.locator('.sp-row');
+  const rows = pick.locator('.sq-row.pick');
   await expect(rows.first()).toHaveCSS('background-color', 'rgba(79, 216, 255, 0.08)');
   await expect(rows.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await hoverShot(page, 'hover-row-9.png', rows.nth(1), [], 'rgba(79, 216, 255, 0.08)', 'hover-row');
