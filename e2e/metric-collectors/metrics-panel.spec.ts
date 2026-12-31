@@ -151,8 +151,10 @@ test('the head gear opens the settings popover: Group headers and Show graphs wi
   // the hint under a toggle starts at the label text's left edge, not left of it
   const hintX = (await cfg.locator('.hint').first().boundingBox())!.x;
   expect(Math.round(hintX)).toBe(Math.round((await cfg.getByText('Group headers', { exact: true }).boundingBox())!.x));
-  // the gear glyph sits in its button: base.css fixes every bare svg to the viewport as the graph canvas, so the pin must hold
-  const gearSvg = await gear.locator('svg').evaluate((s) => { const b = s.getBoundingClientRect(), r = s.closest('button')!.getBoundingClientRect(); return { w: b.width, in: b.x >= r.x && b.y >= r.y && b.right <= r.right && b.bottom <= r.bottom, off: b.x + b.width / 2 - (r.x + r.width / 2) }; });
+  // the gear glyph sits in its button: base.css fixes every bare svg to the viewport as the graph canvas, so the pin must hold.
+  // One atomic read of the persistent section: the head rebuilds on every collector poll (two collectors poll every
+  // second here), and a locator evaluate can straddle a rebuild and measure the detached old svg.
+  const gearSvg = await blk.evaluate((el) => { const s = el.querySelector('.ms-gear svg')!, b = s.getBoundingClientRect(), r = s.closest('button')!.getBoundingClientRect(); return { w: b.width, in: b.x >= r.x && b.y >= r.y && b.right <= r.right && b.bottom <= r.bottom, off: b.x + b.width / 2 - (r.x + r.width / 2) }; });
   expect(gearSvg.w).toBe(14); // body.panel-open svg (graph.css) would flatten it to 0 without the .pn-btn specificity
   expect(gearSvg.in).toBe(true);
   expect(Math.abs(gearSvg.off)).toBeLessThanOrEqual(0.5); // the glyph centres in its square: the .pn-btn side padding would leave a 6px content box and bias it 4px right

@@ -1,6 +1,6 @@
 import { test, expect, createWs, open, uniq, addFakeAgent, jobsWorkspace, watchRunners, archivePolling, type Page } from '../helpers.ts';
 import { specFile, caller, block, TIX } from '../pipeline/panel-support.ts';
-import { parseColor, box } from '../ux-support.ts';
+import { parseColor } from '../ux-support.ts';
 
 // Phase 1 style tokens: the token values the whole UI is built on, opaque dialogs, one focus
 // ring, the 11px text floor and the panel control sizes.
@@ -135,18 +135,21 @@ test('panel controls keep their sizes: buttons 24px, the stepper box the same 24
   expect(await call('pipeline_start', { spec: specFile('tix', TIX) })).toContain('started tix');
   const b = block(page, 'tix');
   await expect(b).toBeVisible();
-  const btn = await box(b.locator('.pn-btn').first());
-  expect(btn.height).toBeGreaterThanOrEqual(24);
-  const stepBox = await box(b.locator('.pn-step'));
-  expect(stepBox.height).toBe(24); // the shared control height: flush tops and bottoms with PAUSE and PIPELINES
-  const step = await box(b.locator('.pn-step-b').first());
+  // the whole head tier in one atomic read: the pipeline head rebuilds on every pipeline event while the
+  // items run, and separate locator reads can straddle a rebuild and measure a detached control
+  const g = await b.evaluate((el) => {
+    const r = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
+    const cells = [...el.querySelectorAll('.pn-step-b')].map((x) => x.getBoundingClientRect());
+    return { btn: r('.pn-btn'), stepBox: r('.pn-step'), step: cells[0], second: cells[1] };
+  });
+  expect(g.btn.height).toBeGreaterThanOrEqual(24);
+  expect(g.stepBox.height).toBe(24); // the shared control height: flush tops and bottoms with PAUSE and PIPELINES
   // the first cell carries the divider to the label (blocks.css .pn-step-b:first-of-type: one pixel
   // narrower inside the same frame), so its box is 21 while the second cell is the square 22
-  expect(step.width).toBe(21);
-  expect(step.height).toBe(22);
-  const second = await box(b.locator('.pn-step-b').nth(1));
-  expect(second.width).toBe(22);
-  expect(second.height).toBe(22);
+  expect(g.step.width).toBe(21);
+  expect(g.step.height).toBe(22);
+  expect(g.second.width).toBe(22);
+  expect(g.second.height).toBe(22);
   // every control of the head row shares one top and one bottom edge
   const edges = await b.evaluate((el) => { const rs = [...el.querySelectorAll('.pn-h .pn-btn, .pn-h .pn-step')].map((x) => x.getBoundingClientRect()); return { tops: new Set(rs.map((r) => Math.round(r.top * 10) / 10)).size, bottoms: new Set(rs.map((r) => Math.round(r.bottom * 10) / 10)).size, n: rs.length }; });
   expect(edges.n).toBeGreaterThanOrEqual(3);
