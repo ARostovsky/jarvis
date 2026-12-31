@@ -351,7 +351,7 @@ test('graph-node-streaming.png: a node mid-stream, the act line under the name',
   expect((await post(page, '/api/send', { ws, id: id(), text: 'usage 90000\npace 400\nsay The build is green and the deploy window is open, so I will go ahead and push the release branch now\nsleep 5000' })).ok()).toBe(true);
   const n = node(page, 'talker');
   await expect(n).toHaveClass(/running/);
-  await expect(n.locator('.sub')).toHaveText(/^running · .* · 45%$/, { timeout: 15_000 }); // the paced deltas run ~9 s before the assistant message reports its usage
+  await expect(n.locator('.sub')).toHaveText(/^.* · 45%$/, { timeout: 15_000 }); // the paced deltas run ~9 s before the assistant message reports its usage
   await expect.poll(() => subPaintIs(n.locator('.sub'), '--cyan')).toBe(true); // the running sub carries the bright status cyan
   await expect.poll(() => n.locator('.act').textContent()).toMatch(/^…/);
   await mapOnly(page);
@@ -369,7 +369,7 @@ test('graph-node-stopped.png: an agent node in the stopped state after STOP mid-
   await expect.poll(id).toBeTruthy();
   await idleAgent(ws, id());
   expect((await post(page, '/api/send', { ws, id: id(), text: 'say two' })).ok()).toBe(true);
-  await expect(node(page, 'pauser').locator('.sub')).toHaveText(/^idle · .* · 30%$/); // two turns done: 30k each of the 200k window
+  await expect(node(page, 'pauser').locator('.sub')).toHaveText(/^.* · 30%$/); // two turns done: 30k each of the 200k window
   await expect.poll(() => subPaintIs(node(page, 'pauser').locator('.sub'), '--label')).toBe(true); // the idle sub paints the readable caption ink, not the ring's dim cyan
   expect((await post(page, '/api/send', { ws, id: id(), text: 'sleep 30000\nsay never' })).ok()).toBe(true);
   await expect(node(page, 'pauser')).toHaveClass(/running/);
@@ -437,7 +437,7 @@ test('graph-gray-arc.png: a lead fan split into a bright inner arc and a gray ou
     const m = node(page, n);
     await expect(m).not.toHaveClass(/folded/);
     await expect(m).toHaveClass(/gray/);
-    await expect(m.locator('.sub')).toHaveText(/^stopped · \d+m$/);
+    await expect(m.locator('.sub')).toHaveText(/^\d+m$/);
   }
   for (const n of ['old1', 'old2']) { // the oldest stay behind the handle
     const m = node(page, n);
@@ -498,7 +498,7 @@ test('graph-gray-core-closed.png and graph-gray-core-arc.png: the core gray hand
     const m = node(page, n);
     await expect(m).not.toHaveClass(/folded/);
     await expect(m).toHaveClass(/gray/);
-    await expect(m.locator('.sub')).toHaveText(/^stopped · \d+m$/);
+    await expect(m.locator('.sub')).toHaveText(/^\d+m$/);
   }
   for (const n of ['old1', 'old2', 'old3', 'old4']) await expect(node(page, n)).toHaveClass(/folded/); // the older ones wait behind the remainder
   await expect(handle).toHaveText('−'); // the open pool's minus, parked on the arbiter's rim at any depth of the reveal
@@ -584,7 +584,7 @@ test('graph-lead-mixed.png: a busy lead with its running moons out, the hidden i
     const m = node(page, n);
     await expect(m).toHaveClass(/running/);
     await expect(m).not.toHaveClass(/folded/);
-    await expect(m.locator('.sub')).toHaveText(/^running · /); // the captions of the running moons are on stage
+    await expect(m.locator('.st')).toHaveText('running'); // the captions of the running moons are on stage
   }
   await stopOld(page, spawnedId(ws, 'old1')()!);
   await stopOld(page, spawnedId(ws, 'stale')()!);

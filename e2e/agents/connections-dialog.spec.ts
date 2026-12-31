@@ -381,7 +381,7 @@ test('a per-model display label: edited in the models table, saved to the file, 
     // a spawned agent on the role: the node status line shows the label, the raw id line rides the node tooltip
     await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"helper","task":"say done","role":"searcher"}');
     const node = page.locator('#nodes .node', { hasText: 'helper' });
-    await expect(node.locator('.sub')).toHaveText(/^idle · Qwen3 Max( ·|$)/); // the label, never the id
+    await expect(node.locator('.sub')).toHaveText(/^Qwen3 Max( ·|$)/); // the label, never the id
     await expect(node.locator('title')).toHaveText(/^idle · nvidia\/qwen3-235b-a22b-nvfp4( ·|$)/); // the id rides the node tooltip
     // a live session reports a suffixed runtime id (claude-opus-5-5[1m], ARCHITECTURE.md) with no exact
     // entry: the card still shows the label, and the raw runtime id stays in the header tooltip. The fake

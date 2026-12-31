@@ -60,7 +60,7 @@ test('the figure moves mid-turn, live only; a reload replays the turn-end measur
   await open(page, name);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"ctxhelp","task":"say hi"}');
   const node = page.locator('#nodes .node', { hasText: 'ctxhelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle · .* · 15%$/); // 30k of the 200k window
+  await expect(node.locator('.sub')).toHaveText(/^.* · 15%$/); // 30k of the 200k window
   const agentId = events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'ctxhelp').agent.id;
   await node.press('Enter');
   await expect(page.locator('#ptitle')).toHaveText('CTXHELP');
@@ -68,10 +68,10 @@ test('the figure moves mid-turn, live only; a reload replays the turn-end measur
   // The assistant message reports 90k mid-turn: the header shows it while the turn is still running.
   expect((await post(page, '/api/send', { ws, id: agentId, text: 'usage 90000\nsay thinking\nsleep 2500\nsay done' })).ok()).toBe(true);
   await expect(pmeta(page)).toContainText('ctx 90k/120k/200k (45%)');
-  await expect(node.locator('.sub')).toHaveText(/^running · .* · 45%$/);
+  await expect(node.locator('.sub')).toHaveText(/^.* · 45%$/);
   expect(events(ws).some((e) => e.type === 'context' && e.tokens === 90_000)).toBe(false); // live only: never persisted
   // The turn ends with the real measurement: the first turn's 30k plus this one's.
-  await expect(node.locator('.sub')).toHaveText(/^idle · .* · 30%$/);
+  await expect(node.locator('.sub')).toHaveText(/^.* · 30%$/);
   expect(events(ws).filter((e) => e.type === 'context' && e.agentId === agentId).map((e) => e.tokens)).toEqual([30_000, 60_000]);
   // A reload replays the persisted events only: the mid-turn figure is gone, the turn-end one stays.
   await open(page, name);
@@ -128,7 +128,7 @@ test('the button slots hold their x position in every state', async ({ page }) =
   // A sub-agent: VIEW COMPACT DELETE X, the RESET slot a ghost.
   await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"slotshelp","task":"say hi"}');
   const node = page.locator('#nodes .node', { hasText: 'slotshelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   await node.press('Enter');
   await expect(page.locator('#ptitle')).toHaveText('SLOTSHELP');
   await expect(page.locator('#pcompact')).toBeVisible();
@@ -180,7 +180,7 @@ test('one row at the 440px panel: the metadata gives way before the name, the bu
   // gone, does the name start ellipsizing; the row stays one line and the buttons stay in place.
   await say(page, ws, 'tool mcp__jarvis__spawn_agent ' + JSON.stringify({ name: 'rowhelp-with-a-name-far-longer-than-the-panel-is-wide', task: 'say hi' }));
   const node = page.locator('#nodes .node', { hasText: 'rowhelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle · .* · 15%$/); // the sub's turn measured its context
+  await expect(node.locator('.sub')).toHaveText(/^.* · 15%$/); // the sub's turn measured its context
   await node.press('Enter');
   await expect(page.locator('#ptitle')).toContainText('ROWHELP');
   const sub = await geo();
@@ -231,7 +231,7 @@ test('DELETE asks twice: armed in red, the double-click guard, the auto-disarm, 
   await open(page, name);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"delhelp","task":"say hi"}');
   const node = page.locator('#nodes .node', { hasText: 'delhelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   await node.press('Enter');
   const btn = page.locator('#pdelete');
   await btn.dblclick(); // the rapid second click is swallowed by the guard: the button stays armed
@@ -334,7 +334,7 @@ test('the node menu Delete agent asks twice: armed in place, the second click de
   await open(page, name);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"menuhelp","task":"say hi"}');
   const node = page.locator('#nodes .node', { hasText: 'menuhelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   await node.dispatchEvent('contextmenu');
   const item = page.locator('#menu button.danger'); // the Delete item: the only danger one, and its name changes to Confirm? once armed
   await item.dblclick(); // the rapid second click is swallowed by the guard: the item stays armed
@@ -367,7 +367,7 @@ test('the agent card: three uniform rows collapsed by default, expand by label c
   await open(page, name);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent ' + JSON.stringify({ name: 'cardhelp', role: 'coder', task: 'say hi' }));
   const node = page.locator('#nodes .node', { hasText: 'cardhelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   const spawned = events(ws).find((e) => e.type === 'spawned' && e.agent.name === 'cardhelp')!.agent;
   await node.press('Enter');
   const rows = [['stepprompt', 'System prompt'], ['taskrow', 'Task'], ['cwdrow', 'Working folder']] as const;
@@ -406,7 +406,7 @@ test('the prompt row fetches once per agent and reads the cache on every later e
   await open(page, name);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent ' + JSON.stringify({ name: 'cachehelp', role: 'coder', task: 'say hi' }));
   const node = page.locator('#nodes .node', { hasText: 'cachehelp' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   await node.press('Enter');
   const sp = row(page, 'stepprompt');
   let asks = 0;

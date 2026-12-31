@@ -7,7 +7,7 @@ test('COMPACT on an agent: compacted in the log, context counted again, no repor
   await open(page, name);
   await say(page, id, 'tool mcp__jarvis__spawn_agent {"name":"helper","task":"say helper done"}');
   const node = page.locator('#nodes .node', { hasText: 'helper' });
-  await expect(node.locator('.sub')).toHaveText(/^idle · .* · 15%$/);
+  await expect(node.locator('.sub')).toHaveText(/^.* · 15%$/);
   const agentId = events(id).find((e) => e.type === 'spawned' && e.agent.name === 'helper').agent.id;
   const reports = () => events(id).filter((e) => e.type === 'routed' && e.from === agentId && e.to === 'arbiter').length;
   await expect.poll(() => events(id).filter((e) => e.type === 'result' && e.agentId === 'arbiter').length).toBe(2); // Jarvis has run a turn on the report
@@ -23,7 +23,7 @@ test('COMPACT on an agent: compacted in the log, context counted again, no repor
   await page.locator('#pcompact').click();
   await expect(page.locator('#log .result').filter({ hasText: '⇣ compacted 30k → 3k' })).toBeVisible();
   // 'summary' would still report the 30k of the last response; after a compact the server asks for a full count.
-  await expect(node.locator('.sub')).toHaveText(/^idle · .* · 2%$/);
+  await expect(node.locator('.sub')).toHaveText(/^.* · 2%$/);
   await expect(page.locator('#pmeta')).toContainText('ctx 3k/120k/200k (2%)');
   const last = events(id).filter((e) => e.agentId === agentId).at(-1);
   expect(last).toMatchObject({ type: 'context', tokens: 3_000, max: 200_000, window: 200_000, soft: 100_000, cap: 120_000 });

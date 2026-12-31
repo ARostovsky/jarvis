@@ -128,7 +128,7 @@ test('fold.png: an expanded fan split into a bright and a gray arc, a folded lea
   for (let i = 2; i < 5; i++) {
     await expect(lead(`fe-${i}`)).toHaveClass(/gray/);
     await expect(lead(`fe-${i}`)).not.toHaveClass(/folded/);
-    await expect(lead(`fe-${i}`).locator('.sub')).toHaveText(/^stopped · 2d$/); // the gray label trades the model line for the status and age
+    await expect(lead(`fe-${i}`).locator('.sub')).toHaveText(/^2d$/); // the gray label trades the model line for the age; the status word sits on its own line
   }
   await expect(lead('fe-5')).toHaveClass(/folded/); // the pool's cap holds the fourth stopped moon behind the remainder
   await expect(lead('frontend').locator('.badge.gray:not(.more)')).toHaveText('−'); // the open pool's minus, parked on the lead's own rim

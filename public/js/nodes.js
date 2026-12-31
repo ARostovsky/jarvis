@@ -26,8 +26,9 @@ export function addAgent(agent, at = Date.now()) {
   el('circle', { class: 'ring', r: 38 }, g);
   const name = el('text', { y: 5 }, g);
   name.textContent = short(agent.name, 12);
-  const sub = el('text', { class: 'sub', y: 72 }, g); // labels start below the selection reticle (r 58)
-  const act = el('text', { class: 'act', y: 88 }, g);
+  const sub = el('text', { class: 'sub', y: 72 }, g); // line 1, the model line: model · effort · context %; labels start below the selection reticle (r 58)
+  const st = el('text', { class: 'st', y: 88 }, g); // line 2, the status word alone, in the state's ink (Q40-A)
+  const act = el('text', { class: 'act', y: 104 }, g); // the peek tail (Q41-D): fades in on stream or tool activity, fades out by itself
   const badge = el('g', { class: 'badge folded' }, g);
   el('circle', { cx: 36, cy: -36, r: 15 }, badge);
   el('text', { x: 36, y: -30 }, badge);
@@ -64,7 +65,7 @@ export function addAgent(agent, at = Date.now()) {
   ]);
   g.onkeydown = (e) => { if (e.key === 'Enter') select(agent.id); };
   const p = savedPos()[agent.id];
-  agents.set(agent.id, { agent, g, link, sub, act, badge, gray, more, name, log: [], durs: new Map(), loaded: !replaying, p, pinned: !!p });
+  agents.set(agent.id, { agent, g, link, sub, st, act, badge, gray, more, name, log: [], durs: new Map(), loaded: !replaying, p, pinned: !!p });
   if (agent.parentId && agent.parentId !== ARBITER) link.classList.add('sublink');
   setStatus(agent.id, agent.status, at);
   layout();
@@ -104,10 +105,13 @@ export function setStatus(id, status, at = Date.now()) {
     // The model shows its display label; the raw id line rides a <title> tooltip on the node (never inside
     // the text element: its textContent stays what the line shows, so text assertions see the label only).
     const raw = [status, a.agent.model, a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
-    // A gray-pool agent trades the model line for its age; the tooltip keeps the full line.
-    a.sub.textContent = grayOf(a) ? grayLabel(a) : [status, a.agent.model ? modelLabelOf(connOfAgent(id, a.agent), a.agent.model) : '', a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
+    // Line 1 is today's caption minus the status word (Q40-A); a gray-pool agent trades it for its age, the
+    // tooltip keeps the full line either way.
+    a.sub.textContent = grayOf(a) ? grayLabel(a) : [a.agent.model ? modelLabelOf(connOfAgent(id, a.agent), a.agent.model) : '', a.agent.effort, ctxPct(a.agent) && `${ctxPct(a.agent)}%`].filter(Boolean).join(' · ');
     (a.tip ??= el('title', {}, a.g)).textContent = raw;
   }
+  if (a.st) a.st.textContent = status;
+  if (status !== 'running') { clearTimeout(a.peekT); a.act?.classList.remove('peek'); } // only a running moon ever shows a tail (Q41-D)
   if (a.link) a.link.style.stroke = status === 'running' ? 'var(--cyan)' : '';
   a.link?.classList.toggle('stopped', status === 'stopped');
   if (id === selected) syncStop();

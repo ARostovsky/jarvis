@@ -386,7 +386,7 @@ test('RESET button is hidden for a sub-agent', async ({ page }) => {
   const ws = await selectArbiter(page);
   await say(page, ws, 'tool mcp__jarvis__spawn_agent {"name":"helper","task":"say helper done"}');
   const node = page.locator('#nodes .node', { hasText: 'helper' });
-  await expect(node.locator('.sub')).toHaveText(/^idle/);
+  await expect(node.locator('.st')).toHaveText('idle');
   await node.press('Enter');
   await expect(page.locator('#ptitle')).toContainText('HELPER');
   await expect(page.locator('#pcompact')).toBeVisible();

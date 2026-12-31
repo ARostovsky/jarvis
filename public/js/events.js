@@ -25,6 +25,13 @@ function endLive(id) {
   if (a) a.live = '';
   if (selected === id) $('log').querySelector('.live')?.remove();
 }
+// The auto-peek (Q41-D): stream or tool activity fades the act tail in under the status word, and it fades
+// out by itself ~4 s after the last update, so a moon gone quiet returns to its two-line rest on its own.
+function peek(a) {
+  a.act.classList.add('peek');
+  clearTimeout(a.peekT);
+  a.peekT = setTimeout(() => a.act.classList.remove('peek'), 4000);
+}
 
 export const handlers = {
   ready: () => {
@@ -59,7 +66,7 @@ export const handlers = {
     if (!a) return;
     a.live = (a.live ?? '') + e.text;
     speak(a);
-    if (a.act) a.act.textContent = '…' + a.live.replace(/\s+/g, ' ').slice(-22);
+    if (a.act) { a.act.textContent = '…' + a.live.replace(/\s+/g, ' ').slice(-22); peek(a); }
     if (selected === e.agentId) {
       const box = $('log');
       const stick = atBottom(box); // follow the stream only if the user hasn't scrolled up
@@ -77,7 +84,7 @@ export const handlers = {
     endLive(e.agentId);
     logEvent(e);
     const a = agents.get(e.agentId);
-    if (a?.act) a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18);
+    if (a?.act) { a.act.textContent = short(e.name.replace(/^mcp__\w+?__/, ''), 18); if (!replaying) peek(a); } // a replayed history peeks for nothing: rest is two lines
   },
   tool_done: (e) => toolDone(e),
   routed: (e) => {
