@@ -14,7 +14,7 @@ import { toast } from './util/toast.js';
 import { fmtMoment } from './util/time.js';
 
 // Workspace setup: one dialog, six tabs (Squad, Runners, Metric collectors, Panel metrics, Crons, Settings), each with
-// its own Cancel and Save (C8). The Settings tab (Workspace before the rename, first before the reorder) holds
+// its own footer: one Close while the tab is clean, Cancel and Save & Close once it holds changes (C8: the save writes the active tab, then the dialog closes). The Settings tab (Workspace before the rename, first before the reorder) holds
 // the workspace's own facts (the Notes folder row, changed through the house CHANGE box of the set-notes flow,
 // which replaced the old native prompt of wsops.js); the Runners
 // and Metric collectors tabs reuse the master-detail views of their dialogs; the Crons tab edits the workspace's

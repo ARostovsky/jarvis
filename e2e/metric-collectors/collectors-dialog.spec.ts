@@ -324,15 +324,18 @@ test('workspace scope: the Enabled switch, the Not running here sublist and the 
   const sw = detail(page).locator('[role=switch]');
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   await expect(detail(page).locator('.sw-hint')).toContainText(`Runs in ${name} only`);
-  // the clean footer: SAVE is a disabled ghost button, no save line, no env note (Q10)
-  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' });
-  await expect(save).toBeDisabled();
-  await expect(save).not.toHaveClass(/pri/);
+  // the clean footer: one active Close, no Cancel, no Save & Close, no save line, no env note (Q10)
+  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' });
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Close' })).toBeEnabled();
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(save).toHaveCount(0);
   await expect(page.locator('#collectors .dlg-saveline')).toHaveCount(0);
   await expect(page.locator('#collectors .dlg-envnote')).toHaveCount(0);
   await sw.click();
   await expect(row(page, a.name)).toHaveClass(/chg/);
   await expect(page.locator('#collectors .dlg-foot .dlg-count')).toHaveText('1 unsaved change');
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Cancel' })).toBeEnabled(); // dirty: both footer buttons are active
+  await expect(save).toBeEnabled();
   await expect(detail(page).locator('.sw-row')).toHaveClass(/chg/); // the amber dot of the edited field row
   await expect(page.locator('#collectors .dlg-saveline')).toHaveCount(0); // a machine setting does not touch manifest.json
   await rowAbove(page, a.name, 'Not running here'); // still in the upper list
@@ -512,7 +515,7 @@ test('Runs: the three states store the tri-state; the per-workspace switch is he
   await openGlobal(page);
   await row(page, src.name).click();
   const seg = (val: string) => detail(page).locator(`.runs-seg .runs-b[data-val="${val}"]`);
-  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' });
+  const save = page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' });
 
   // the normal state: Per workspace, each workspace decides with its own Enabled setting
   await expect(seg('perws')).toHaveAttribute('aria-checked', 'true');
@@ -629,7 +632,7 @@ test('the show mode override model: eye + labels, amber overrides, search, group
   await d.locator('.sm-search').fill('');
   await expect(upRow).toBeVisible();
 
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   const metrics = await (await page.request.get(`/api/metric-collectors/metrics?name=${src.name}`)).json();
   expect(metrics.find((m: any) => m.id === 'hid')?.showMode).toBe('always');
@@ -648,7 +651,7 @@ test('the show mode override model: eye + labels, amber overrides, search, group
   await expect(hid2).not.toHaveClass(/ovr/);
   await expect(hid2).toHaveClass(/chg/); // the pending reset rides the same Save
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   const metrics2 = await (await page.request.get(`/api/metric-collectors/metrics?name=${src.name}`)).json();
   expect(metrics2.find((m: any) => m.id === 'hid')?.showMode).toBe('default');
 });
@@ -713,7 +716,7 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   const nm0 = (await row(page, src.name).locator('.md-name').boundingBox())!.x; // nor the sidebar name
   await d.getByLabel('Poll every').fill('0');
   await expect(pollRow.locator('.f-rule.err')).toHaveText('Poll every must be a number of seconds from 1 to 3600.');
-  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' })).toBeDisabled();
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change'); // the invalid value is still an edit
   await expect(pollRow).toHaveClass(/chg/); // the amber dot of the edited number field
   const rb = (await pollRow.locator('.f-rule.err').boundingBox())!, ib = (await pollRow.locator('.inp-num').boundingBox())!;
@@ -726,7 +729,7 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
 
   // the good save: description, pollS and the env value reach manifest.json on disk
   await d.getByLabel('Poll every').fill('2');
-  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' })).toBeEnabled();
   // the S1 save line under the counter, and no env note while no env value changed
   await expect(page.locator('#collectors .dlg-saveline')).toHaveText('Saving rewrites manifest.json and keeps the collector approved. Code files are not touched.');
   await expect(page.locator('#collectors .dlg-envnote')).toHaveCount(0);
@@ -746,7 +749,7 @@ test('the manifest config fields render from manifest.json; SAVE writes the file
   await d.getByLabel('env EXTRA2', { exact: true }).fill('three'); // a second env edit must not drop the first one
   await d.getByLabel('env EXTRA2', { exact: true }).fill('one'); // a reverted env key leaves the edit, the other keys stay
   await expect(page.locator('#collectors .dlg-count')).toHaveText('3 unsaved changes'); // Description, Poll every and EXTRA
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   const onDisk = JSON.parse(readFileSync(file, 'utf8'));
   expect(onDisk.description).toBe('Edited in the dialog');
@@ -789,7 +792,7 @@ test('the display label: the list row, the head and the panel card show it, SAVE
   await lb.fill('Disk space');
   await expect(d.locator('[data-field="label"]')).toHaveClass(/chg/); // the amber dot of the edited field
   await expect(page.locator('#collectors .dlg-count')).toHaveText('1 unsaved change');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   expect(JSON.parse(readFileSync(file, 'utf8')).label).toBe('Disk space');
   const p = await info(page, src.name);
@@ -804,7 +807,7 @@ test('the display label: the list row, the head and the panel card show it, SAVE
   await openWs(page, ws);
   await row(page, src.name).click();
   await detail(page).getByLabel('Label').fill('');
-  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#collectors')).not.toBeVisible();
   expect('label' in JSON.parse(readFileSync(file, 'utf8'))).toBe(false);
   await openWs(page, ws);
@@ -861,7 +864,7 @@ test('the empty state: numbered steps, the copyable prompt chip, the folder foot
   // the empty state keeps a Close-only footer: no Cancel, no Save (Q10)
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Close' })).toBeVisible();
   await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
-  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(page.locator('#collectors .dlg-foot').getByRole('button', { name: 'Save & Close' })).toHaveCount(0);
   // the prompt chip and the folder footnote each carry a Copy button that copies their text
   await box.getByRole('button', { name: 'Copy the prompt' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll');

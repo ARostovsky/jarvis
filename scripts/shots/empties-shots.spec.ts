@@ -246,7 +246,7 @@ test('empties-metrics-panel-8, empties-wssetup-9: the collector-free workspace s
   const msig = await collect('wssetup mt-none', 'center', mt);
   expect(msig.pad).toBe('34px 24px');
   await shot(page, 'empties-wssetup-9', setup);
-  await setup.getByRole('button', { name: 'Close' }).click(); // the search box keeps the focus: Escape only blurs it
+  await setup.locator('.dlg-foot').getByRole('button', { name: 'Close' }).click(); // the clean footer closes; the search box keeps the focus: Escape only blurs it
   await expect(setup).not.toBeVisible();
 });
 
@@ -328,7 +328,7 @@ test('empties-metrics-disabled-10, empties-collector-noreport-11, empties-collec
   await collect('wssetup no-metric match', 'center', nm);
   expect(await sig(nm).then((s) => s.pad)).toBe('34px 24px');
   await shot(page, 'empties-wssetup-search-14', setup);
-  await setup.getByRole('button', { name: 'Close' }).click(); // the search box keeps the focus: Escape only blurs it
+  await setup.locator('.dlg-foot').getByRole('button', { name: 'Close' }).click(); // the clean footer closes; the search box keeps the focus: Escape only blurs it
   await expect(setup).not.toBeVisible();
 });
 

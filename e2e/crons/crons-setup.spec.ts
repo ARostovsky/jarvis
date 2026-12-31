@@ -61,7 +61,7 @@ const tab = (page: Page) => dlg(page).locator('.ws-host:not(.off)'); // the cron
 const rows = (page: Page) => tab(page).locator('.md-row');
 const row = (page: Page, text: string) => rows(page).filter({ hasText: text });
 const detail = (page: Page) => tab(page).locator('.md-detail');
-const save = (page: Page) => dlg(page).getByRole('button', { name: 'Save' });
+const save = (page: Page) => dlg(page).getByRole('button', { name: 'Save & Close' });
 
 test('the tab sits sixth, lists only its own workspace crons, the caption counts the cap', async ({ page }) => {
   const a = await newWs(page);
@@ -214,7 +214,9 @@ test('creation through the form: nothing is marked before the Save attempt, the 
   await openSetup(page, ws, 'crons');
   await tab(page).getByRole('button', { name: 'New cron' }).click();
   await expect(detail(page).locator('.rd-title .rd-name')).toHaveText('New cron');
-  await expect(save(page)).toBeDisabled(); // clean: nothing edited yet
+  // clean: the footer is one active Close, no Cancel, no Save & Close
+  await expect(dlg(page).locator('.dlg-foot').getByRole('button', { name: 'Close' })).toBeEnabled();
+  await expect(save(page)).toHaveCount(0);
   await expect(detail(page).locator('.f-rule.err')).toHaveCount(0); // a fresh form never opens red: validation waits for the Save attempt
   // a schedule edit alone dirties the form with the prompt still empty: the Save attempt validates
   await detail(page).getByLabel('Repeat').selectOption('daily');
@@ -236,10 +238,13 @@ test('creation through the form: nothing is marked before the Save attempt, the 
   await expect(detail(page).locator('.f-rule.err')).toHaveCount(0);
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
-  await expect(row(page, 'water the plants report')).toHaveCount(1);
-  await expect(tab(page).locator('.md-cap')).toHaveText('1 of 12');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   expect((await getCrons(page, ws)).crons[0]).toMatchObject({ cron: '*/29 * * * *', prompt: 'water the plants report', agent: 'arbiter', recurring: true });
   await expect(page.locator('#panels section.pn[data-panel="crons"]')).toBeVisible(); // the mutation republished the panel, like the tools do
+  // a reopen shows the created cron in the list
+  await openSetup(page, ws, 'crons');
+  await expect(row(page, 'water the plants report')).toHaveCount(1);
+  await expect(tab(page).locator('.md-cap')).toHaveText('1 of 12');
   await page.keyboard.press('Escape');
   await expect(dlg(page)).not.toBeVisible();
 });
@@ -270,17 +275,21 @@ test('the optional description: the list, the panel and the form carry it, the p
   await desc.fill('the morning note v2');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   // the description edit changed the note and nothing else: the cron still lists with its schedule,
   // prompt, target, next run and recurring flag exactly as they were (the lost-cron regression: a UI
   // description edit must never move or arm another field)
   const edited = (await getCrons(page, ws)).crons.find((c) => c.id === before.id)!;
   expect(edited).toMatchObject({ description: 'the morning note v2', cron: before.cron, prompt: before.prompt, agent: before.agent, recurring: before.recurring, nextRun: before.nextRun });
+  await openSetup(page, ws, 'crons');
   await row(page, 'the morning note v2').click();
   await detail(page).getByLabel('Description').fill('');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved again and closed the dialog
   const after = (await getCrons(page, ws)).crons;
   expect(after.every((c) => c.description === undefined)).toBe(true); // an emptied note clears it, nothing carries the key
+  await openSetup(page, ws, 'crons');
   await expect(row(page, 'prompt of the noted cron')).toHaveCount(1); // the list falls back to the prompt
   await page.keyboard.press('Escape');
   await expect(dlg(page)).not.toBeVisible();
@@ -308,9 +317,8 @@ test("the Agent select offers the arbiter and this workspace's logists only; a s
   await detail(page).getByLabel('Prompt').fill('aimed at a one-shot v2');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   expect((await getCrons(page, ws)).crons.find((c) => c.prompt === 'aimed at a one-shot v2')?.agent).toBe(ticker()!);
-  await page.keyboard.press('Escape');
-  await expect(dlg(page)).not.toBeVisible();
 });
 
 test('update via PATCH: a prompt edit and a picker schedule change save, a changed schedule restarts from now', async ({ page }) => {
@@ -327,12 +335,14 @@ test('update via PATCH: a prompt edit and a picker schedule change save, a chang
   await expect(dlg(page).locator('.dlg-count')).toHaveText('Crons: 2 unsaved changes');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   const saved = (await getCrons(page, ws)).crons[0];
   expect(saved).toMatchObject({ cron: '15 7 * * *', prompt: 'self-check v2' });
   expect(saved.nextRun).toBeGreaterThan(Date.now()); // a changed schedule starts from now
-  await expect(dlg(page).locator('.dlg-count')).toHaveCount(0); // clean again
-  // a dirty close attempt holds the dialog: the amber bar names the tab, Discard drops the edit
-  await prompt.fill('self-check v3');
+  // a reopen and a dirty close attempt holds the dialog: the amber bar names the tab, Discard drops the edit
+  await openSetup(page, ws, 'crons');
+  await row(page, 'self-check v2').click();
+  await detail(page).getByLabel('Prompt').fill('self-check v3');
   await page.keyboard.press('Escape');
   await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Crons.');
   await dlg(page).getByRole('button', { name: 'Discard' }).click();
@@ -398,7 +408,9 @@ test('the one-shot switch owns the top group of the form and writes recurring fa
   await expect(dlg(page).locator('.dlg-count')).toHaveText('Crons: 2 unsaved changes');
   await save(page).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   expect((await getCrons(page, ws)).crons[0]).toMatchObject({ prompt: 'one-time reminder', recurring: false });
+  await openSetup(page, ws, 'crons');
   const r = row(page, 'one-time reminder');
   await expect(r.locator('.md-meta')).toHaveText(/ once$/); // the once marker on the list row
   await r.click();
@@ -421,10 +433,8 @@ test('the one-shot switch owns the top group of the form and writes recurring fa
   await sw.click();
   await bar.getByRole('button', { name: 'Arm one-shot' }).click();
   await save(page).click();
-  // the note already reads Saved from the draft save above, so it proves nothing here: the empty
-  // counter is the save's completion proof, and only then may the Escape close a clean dialog
-  await expect(dlg(page).locator('.dlg-count')).toHaveCount(0);
-  expect((await getCrons(page, ws)).crons.find((c) => c.prompt === 'the recurring one')?.recurring).toBe(false); // only through the bar
-  await page.keyboard.press('Escape');
+  // the note already reads Saved from the draft save above, so it proves nothing here: the closed
+  // dialog is the save's completion proof
   await expect(dlg(page)).not.toBeVisible();
+  expect((await getCrons(page, ws)).crons.find((c) => c.prompt === 'the recurring one')?.recurring).toBe(false); // only through the bar
 });

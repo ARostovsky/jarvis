@@ -170,8 +170,10 @@ test('the Cost ceiling tab of Workspace setup', async ({ page }) => {
   await bk.shoot(page, 'wssetup-ceiling', setup);
 });
 
-// ---- the footer: the per-tab Cancel and Save. A tab with content is opened so the footer sits
-// under a real pane; both buttons are asserted by their accessible names and never clicked ----
+// ---- the footer of a clean tab: one active Close, no Cancel, no Save & Close. A tab with content
+// is opened so the footer sits under a real pane; the live instance is read-only, so the dirty
+// footer (Cancel + Save & Close) is never staged here. The buttons are asserted by their accessible
+// names and never clicked ----
 test('the footer of Workspace setup', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1400, height: 1000 });
@@ -183,8 +185,9 @@ test('the footer of Workspace setup', async ({ page }) => {
   await expect(host.locator('.mt-left')).toBeVisible({ timeout: 30_000 }); // built even for the empty pane, so the footer has a pane above it
   const foot = setup.locator('.dlg-foot');
   await expect(foot).toBeVisible();
-  await expect(foot.getByRole('button', { name: 'Save', exact: true })).toBeVisible(); // never clicked
-  await expect(foot.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible(); // never clicked
+  await expect(foot.getByRole('button', { name: 'Close', exact: true })).toBeVisible(); // never clicked
+  await expect(foot.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+  await expect(foot.getByRole('button', { name: 'Save & Close', exact: true })).toHaveCount(0);
   await bk.shoot(page, 'wssetup-footer', setup); // the whole dialog: the pane and the footer share the frame
 });
 

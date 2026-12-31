@@ -127,7 +127,7 @@ test('the empty state of the dialog', async ({ page }) => {
   await expect(box.locator('.es-chip')).toContainText(PROMPT);
   await expect(box.locator('.es-path-t')).toHaveText(COLLECTOR_SOURCES_DIR);
   await expect(foot(page).getByRole('button', { name: 'Close' })).toBeVisible(); // the empty state keeps a Close-only footer
-  await expect(foot(page).getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(foot(page).getByRole('button', { name: 'Save & Close' })).toHaveCount(0);
   await shoot(page, 'dialog-empty');
 });
 
@@ -356,7 +356,7 @@ test('config edits: the dirty form, the dirty guard, an invalid value, the show 
   await expect(d.locator('.se-row[data-field="description"]')).toHaveClass(/chg/); // the amber dots of the edited field rows
   await expect(d.locator('.se-row[data-field="pollS"]')).toHaveClass(/chg/);
   await expect(dlg(page).locator('.dlg-saveline')).toHaveText('Saving rewrites manifest.json and keeps the collector approved. Code files are not touched.');
-  await expect(foot(page).getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(foot(page).getByRole('button', { name: 'Save & Close' })).toBeEnabled();
   await shoot(page, 'dialog-dirty-form');
 
   // the dirty guard: Escape asks before the edits are lost, names them, dims the body under an overlay
@@ -373,7 +373,7 @@ test('config edits: the dirty form, the dirty guard, an invalid value, the show 
   // an invalid value: the plain-word rule in the row's second line, SAVE held off, the edits kept
   await d.getByLabel('Poll every').fill('0');
   await expect(d.locator('.se-row[data-field="pollS"] .f-rule.err')).toHaveText('Poll every must be a number of seconds from 1 to 3600.');
-  await expect(foot(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(foot(page).getByRole('button', { name: 'Save & Close' })).toBeDisabled();
   await expect(dlg(page)).toBeVisible();
   await expect(d.locator('.coll-desc')).toHaveText('Renamed in the dialog but not saved yet');
   await shoot(page, 'dialog-invalid');
@@ -417,7 +417,7 @@ test('global scope: the Runs control in its Nowhere and Everywhere states', asyn
   // Nowhere, saved: the row sits under the sublist caption, the control holds the choice with its hint
   await seg('nowhere').click();
   await expect(dlg(page).locator('.dlg-count')).toHaveText('1 unsaved change');
-  await foot(page).getByRole('button', { name: 'Save' }).click();
+  await foot(page).getByRole('button', { name: 'Save & Close' }).click();
   await expect(dlg(page)).not.toBeVisible(); // the save closes the dialog
   await openGlobal(page);
   await rowBelow(page, src.name, 'Disabled everywhere');

@@ -348,7 +348,7 @@ test('frames-runners-head.png / -foot.png: the Runners dialog (the wide clamp, t
   await gear(page, 'Runners…').click();
   const dlg = dlgOf(page, 'runners');
   await expect(dlg.locator(`.md-row[data-name="${R.ci}"]`)).toBeVisible({ timeout: 15_000 }); // the list fills from the poll, not the open
-  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Save' })).toBeVisible(); // the guard builds the footer at open
+  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Close' })).toBeVisible(); // the guard builds the clean footer at open: one Close
   await pass(page, 'runners', 'runners');
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();
@@ -362,7 +362,7 @@ test('frames-collectors-head.png / -foot.png: the Metric collectors dialog (the 
   await gear(page, 'Metric collectors…').click();
   const dlg = dlgOf(page, 'collectors');
   await expect(dlg.locator(`.md-row[data-name="${C.ch}"]`)).toBeVisible({ timeout: 15_000 });
-  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Save' })).toBeVisible();
+  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Close' })).toBeVisible(); // the clean footer at open: one Close
   await pass(page, 'collectors', 'collectors');
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();

@@ -449,7 +449,7 @@ test('the Runners dialog: footer, Approve, tabs, code tabs, the empty state', as
   const dlg = page.locator('#runners');
   const detail = () => dlg.locator('.md-detail');
   await expect(dlg).toBeVisible();
-  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Save' })).toBeDisabled(); // the ghost Save while clean
+  await expect(dlg.locator('.dlg-foot .btn', { hasText: 'Close' })).toBeEnabled(); // the clean footer: one active Close, no Save
   await shot(page, 'buttons-runners-foot-15.png', dlg.locator('.dlg-foot'));
   await audit(page, 'buttons-runners-foot-15.png', '#runners .dlg-foot');
   // the unapproved runner: the Approve pri button under the warning bar

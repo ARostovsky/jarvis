@@ -1,5 +1,8 @@
 // Workspace setup: one dialog, six tabs (Squad, Runners, Metric collectors, Panel metrics, Crons, Settings; the
-// Cost ceiling tab is gone, the ceiling lives on the squad), each with its own Cancel and Save (C8), the
+// Cost ceiling tab is gone, the ceiling lives on the squad), each with its own footer: one Close while the tab
+// is clean, Cancel and Save & Close once it holds changes
+// (C8: the footer's save writes the active tab, then the dialog closes; the close ask holds it while another
+// tab is still dirty), the
 // warn dot per dirty tab and the one ask on close that lists the dirty tabs. The Settings tab (Workspace
 // before the rename, first before the reorder) holds the
 // Notes folder row, changed through the house CHANGE box that replaced the old native prompt. The tab menu
@@ -37,6 +40,10 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   // a plain open lands on the Squad tab, the first of the row
   await expect(tabsBar(page).getByRole('tab', { name: 'Squad' })).toHaveAttribute('aria-selected', 'true');
   await expect(tabsBar(page).getByRole('tab', { name: 'Cost ceiling' })).toHaveCount(0); // the ceiling is squad-wide now
+  // the clean footer: one active Close, no Cancel, no Save & Close
+  await expect(dlg(page).locator('.dlg-foot').getByRole('button', { name: 'Close' })).toBeEnabled();
+  await expect(dlg(page).locator('.dlg-foot').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(dlg(page).locator('.dlg-foot').getByRole('button', { name: 'Save & Close' })).toHaveCount(0);
   await page.keyboard.press('Escape'); // clean: it closes at once
   await expect(dlg(page)).not.toBeVisible();
   // the old menu items are gone: the workspace scope of the dialogs and the ceiling live here now
@@ -45,7 +52,7 @@ test('the tab menu opens Workspace setup below the tab, with the subtitle of tha
   await page.keyboard.press('Escape');
 });
 
-test('each tab saves alone: the footer counts the active tab, the warn dot marks the dirty ones, Cancel reverts, the close ask lists them', async ({ page }) => {
+test('each tab saves alone: the footer counts the active tab, the warn dot marks the dirty ones, Cancel reverts, Save & Close closes the dialog, the close ask lists the dirty tabs', async ({ page }) => {
   const r = fakeRunnerSource();
   await r.approve(page);
   const name = uniq('tabsave');
@@ -53,18 +60,28 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   await open(page, name);
   const sources = async () => (await (await page.request.get('/api/runner-sources')).json()).runnerSources.find((p: any) => p.name === r.name);
   const info = async () => (await (await page.request.get('/api/workspaces')).json()).workspaces.find((w: any) => w.id === ws);
+  const saveClose = () => dlg(page).getByRole('button', { name: 'Save & Close' });
 
-  // Poll every in Runners, the graphs toggle in Panel metrics: two dirty tabs
+  // one dirty tab: an invalid value keeps the tab's Save & Close off (the wrapped runners model reports valid())
   await openSetup(page, ws, 'runners');
   await dlg(page).locator(`.md-row[data-name="${r.name}"]`).click();
   const poll = dlg(page).locator('input[aria-label="Poll every"]');
   await expect(poll).toHaveValue('1');
-  // an invalid value keeps the tab's Save off: the wrapped runners model reports valid()
   await poll.fill('-1');
   await expect(dlg(page).locator('.f-rule.err')).toHaveText('Poll every must be a number of seconds from 1 to 3600.'); // the rule quotes limits.minPollS of the test runners.json, the bounds the server enforces
-  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(saveClose()).toBeDisabled();
   await poll.fill('60');
-  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(saveClose()).toBeEnabled();
+  // Save & Close saves the Runners tab and closes the whole dialog
+  await saveClose().click();
+  await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible();
+  expect((await sources()).pollSOverride).toBe(60); // the save landed
+
+  // two dirty tabs: Save & Close saves its own tab, the close ask holds the other one
+  await openSetup(page, ws, 'runners');
+  await dlg(page).locator(`.md-row[data-name="${r.name}"]`).click();
+  await poll.fill('61'); // Poll every dirty again
   await tabsBar(page).getByRole('tab', { name: 'Panel metrics' }).click();
   // N6O-2: the graphs checkbox kept its native look when the composer draft rule stopped styling every input
   const graphs = dlg(page).locator('.mt-graphs input');
@@ -81,23 +98,26 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   await expect(dlg(page).locator('.mt-graphs input')).not.toBeChecked();
   await expect(dlg(page).locator('.dlg-count')).toHaveText('Panel metrics: 1 unsaved change'); // the footer counts the active tab only
   await expect(dlg(page).getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeVisible();
+  await expect(dlg(page).getByRole('button', { name: 'Cancel' })).toBeEnabled(); // dirty: both footer buttons are active
+  await expect(saveClose()).toBeVisible();
   await expect(dot(page, 'Runners')).toHaveCount(1); // both dirty tabs carry the warn dot
   await expect(dot(page, 'Panel metrics')).toHaveCount(1);
 
-  // Save saves only the Panel metrics tab and the dialog stays open
-  await dlg(page).getByRole('button', { name: 'Save' }).click();
+  // Save & Close saves only the Panel metrics tab, then the close ask names the dirty Runners tab
+  await saveClose().click();
   await expect(page.locator('#note')).toHaveText('Saved');
   expect((await metricsUiOf(ws)).graphs).toBe(false);
-  expect((await sources()).pollSOverride).toBeNull(); // the Runners change is untouched
-  await expect(dlg(page)).toBeVisible();
+  expect((await sources()).pollSOverride).toBe(60); // the Runners edit is untouched
+  await expect(dlg(page).locator('.dlg-dirty-t')).toHaveText('Unsaved changes in Runners.');
   await expect(dot(page, 'Panel metrics')).toHaveCount(0); // saved: the dot is gone
+  await dlg(page).getByRole('button', { name: 'Keep editing' }).click();
+  await expect(dlg(page)).toBeVisible();
 
   // Cancel on the Runners tab reverts its field and its dot
   await tabsBar(page).getByRole('tab', { name: 'Runners' }).click();
   await expect(dlg(page).locator('.dlg-count')).toHaveText('Runners: 1 unsaved change');
   await dlg(page).getByRole('button', { name: 'Cancel' }).click();
-  await expect(poll).toHaveValue('1');
+  await expect(poll).toHaveValue('60');
   await expect(dot(page, 'Runners')).toHaveCount(0);
 
   // Both dirty again: Escape asks once and lists the tabs
@@ -113,7 +133,7 @@ test('each tab saves alone: the footer counts the active tab, the warn dot marks
   await dlg(page).getByRole('button', { name: 'Discard' }).click();
   await expect(dlg(page)).not.toBeVisible(); // Discard closes and saves nothing
   expect((await metricsUiOf(ws)).graphs).toBe(false);
-  expect((await sources()).pollSOverride).toBeNull();
+  expect((await sources()).pollSOverride).toBe(60); // only the first save ever landed
 });
 
 test('the Panel metrics tab: shown checkboxes, always rows without a box, the drag order, search, saved by Save', async ({ page }) => {
@@ -159,13 +179,19 @@ test('the Panel metrics tab: shown checkboxes, always rows without a box, the dr
   await page.mouse.up();
   await expect(dlg(page).locator('.mt-crow .mt-cname').first()).toHaveText(b.name);
 
-  await dlg(page).getByRole('button', { name: 'Save' }).click();
+  await dlg(page).getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
+  await expect(dlg(page)).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
   const ui = await metricsUiOf(ws);
   expect(ui.over).toEqual({ [`${a.name}/queued`]: false });
   expect(ui.order.s).toEqual([b.name, a.name]);
 
-  // the search narrows every group, and a miss says so
+  // the panel follows the save at once
+  await expect(metricCard(page, a.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
+
+  // reopen on the saved state: the search narrows every group, and a miss says so
+  await openSetup(page, ws, 'metrics');
+  await aRow.click(); // the first row is b since the saved reorder: select a for its three metrics
   const search = dlg(page).locator('.mt-search');
   // the metric search carries the standard input chrome of base.css, with room inside for the clear button
   await expect(search).toHaveCSS('height', '32px');
@@ -182,9 +208,6 @@ test('the Panel metrics tab: shown checkboxes, always rows without a box, the dr
   await expect(right.locator('.mt-nomatch')).toContainText('Clear the search to see all groups again');
   await dlg(page).locator('.mt-clear').click();
   await expect(right.locator('.mt-mrow')).toHaveCount(3); // the selected collector again
-
-  // the panel follows the save at once
-  await expect(metricCard(page, a.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
   await page.keyboard.press('Escape'); // clean since the save: it closes at once
   await expect(dlg(page)).not.toBeVisible();
 });
@@ -348,43 +371,43 @@ test('the Squad tab (Members before the rename) carries the cost ceiling: the he
     const inp = dlg(page).getByLabel('Override, USD');
     await expect(inp).toHaveValue('');
     await expect(dlg(page).locator('.ms-row', { hasText: 'Override, USD' }).locator('.ms-sub')).toHaveText('Replaces the squad\'s ceiling until removed. Empty removes the override.');
-    // typing marks the row and the footer; an invalid number keeps Save off
+    // typing marks the row and the footer; an invalid number keeps Save & Close off
     await inp.fill('25');
     await expect(dlg(page).locator('.ms-row', { hasText: 'Override, USD' })).toHaveClass(/chg/);
     await expect(dlg(page).locator('.dlg-count')).toHaveText('Squad: 1 unsaved change');
     await inp.fill('-3');
-    await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await expect(dlg(page).getByRole('button', { name: 'Save & Close' })).toBeDisabled();
     await inp.fill('25');
-    await expect(dlg(page).getByRole('button', { name: 'Save' })).toBeEnabled();
+    await expect(dlg(page).getByRole('button', { name: 'Save & Close' })).toBeEnabled();
     // Cancel reverts the row and the count; nothing was written
     await dlg(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(inp).toHaveValue('');
     await expect(dlg(page).locator('.dlg-count')).toHaveCount(0);
     expect((await info()).ceiling).toBe(50); // the squad's number still resolves
-    // Save writes the override: the row is clean, the success note says it, the summary flows the resolved ceiling
+    // Save & Close writes the override and closes: the success note says it, the summary flows the resolved ceiling
     await inp.fill('25');
-    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await dlg(page).getByRole('button', { name: 'Save & Close' }).click();
     await expect(page.locator('#note')).toHaveText('Cost ceiling override set: $25'); // note(), not the error toast
+    await expect(dlg(page)).not.toBeVisible();
     expect((await info()).ceiling).toBe(25);
     expect((await info()).ceilingOverrideUsd).toBe(25);
     // a reopen shows the stored number, and a members-only save carries it along untouched
-    await page.keyboard.press('Escape'); // clean since the save: closes at once
-    await expect(dlg(page)).not.toBeVisible();
     await openSetup(page, ws, 'members');
     await expect(dlg(page).getByLabel('Override, USD')).toHaveValue('25');
     await dlg(page).locator('.ms-row', { hasText: 'coder' }).getByRole('radio', { name: 'Off' }).click();
-    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await dlg(page).getByRole('button', { name: 'Save & Close' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
+    await expect(dlg(page)).not.toBeVisible();
     expect((await info()).ceilingOverrideUsd).toBe(25);
     // empty saves as removal: the success note says it, the squad number is back
+    await openSetup(page, ws, 'members');
     await dlg(page).getByLabel('Override, USD').fill('');
     await expect(dlg(page).locator('.dlg-count')).toHaveText('Squad: 1 unsaved change');
-    await dlg(page).getByRole('button', { name: 'Save' }).click();
+    await dlg(page).getByRole('button', { name: 'Save & Close' }).click();
     await expect(page.locator('#note')).toHaveText('Cost ceiling override removed'); // note(), not the error toast
+    await expect(dlg(page)).not.toBeVisible();
     expect((await info()).ceiling).toBe(50);
     expect((await info()).ceilingOverrideUsd).toBeUndefined();
-    await page.keyboard.press('Escape');
-    await expect(dlg(page)).not.toBeVisible();
   } finally { await post(page, '/api/workspaces/archive', { ws }); }
 });
 
