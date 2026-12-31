@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpa
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMetricCollectors, createMetricCollectorsHub, runMetricCollector, type SourceView } from '../../src/metric-collectors/metric-collectors.ts';
+import { editMetricCollectorConfig } from '../../src/metric-collectors/metric-collector-edit.ts';
 import { createMetricCollectorRegistry } from '../../src/metric-collectors/metric-collector-sources.ts';
 import { hashCollectorFolder, loadMetricCollector } from '../../src/metric-collectors/metric-collector-sources.ts';
 import { MEM_CAP, readSamples, RETENTION_MS, seriesAll, toSample } from '../../src/metric-collectors/metric-collector-store.ts';
@@ -144,6 +145,46 @@ test('pollNow waits for its own collector only, never for the other due polls', 
   assert.equal(one(s.m, 'm1').metrics[0].value, 2);
 });
 
+// The dialog's Poll every edit (PATCH /api/metric-collectors/config rewrites the manifest, then rescans): the next
+// poll must follow the new interval, not wait out the slot the old one scheduled.
+test('a pollS edit retimes the next poll: a shorter interval fires within it, a longer one keeps the pending slot', async () => {
+  const f = fixture(['m1'], { pollS: 300 }), hub = f.hub(), s = f.sink(hub, 'a');
+  await s.m.start(); await hub.tick();
+  assert.equal(f.runs(), 1);
+  editMetricCollectorConfig(f.registry, 'm1', { pollS: 1 }); // what the PATCH writes, approval kept
+  await hub.rescan();
+  f.clock.add(999); await hub.tick(); assert.equal(f.runs(), 1, 'inside the new 1 s interval: not due yet');
+  f.clock.add(1); await hub.tick(); assert.equal(f.runs(), 2, 'the 1 s interval fired, not the old 300 s slot');
+  f.clock.add(999); await hub.tick(); assert.equal(f.runs(), 2, 'no extra poll inside the new interval');
+  f.clock.add(1); await hub.tick(); assert.equal(f.runs(), 3, 'the new cadence holds');
+  editMetricCollectorConfig(f.registry, 'm1', { pollS: 300 }); // longer: the pending 1 s slot stays
+  await hub.rescan();
+  assert.equal(f.runs(), 3, 'the pending slot is kept, no poll added or skipped');
+  f.clock.add(1_000); await hub.tick(); assert.equal(f.runs(), 4, 'the pending slot fired');
+  f.clock.add(299_000); await hub.tick(); assert.equal(f.runs(), 4, 'the new 300 s cadence holds');
+  f.clock.add(1_000); await hub.tick(); assert.equal(f.runs(), 5);
+  assert.deepEqual([one(s.m).state, one(s.m).pollS], ['ok', 300]);
+});
+
+test('a pollS edit that lands mid-poll retimes the poll that just finished, not its old slot', async () => {
+  const f = fixture(['m1'], { pollS: 300 });
+  let ran = 0, release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const run: typeof runMetricCollector = async () => { ran++; await gate; return { ok: true, metrics: [{ id: 'up', label: 'Up', value: ran }], warnings: [] }; };
+  const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, run });
+  const s = f.sink(hub, 'a');
+  await s.m.start();
+  await settle(); // the subscribe tick is mid-poll: the first poll is held
+  editMetricCollectorConfig(f.registry, 'm1', { pollS: 1 });
+  const rescanned = hub.rescan(); // the rescan tick awaits the mid-flight poll, then retimes it
+  await settle();
+  release();
+  await rescanned;
+  f.clock.add(999); await hub.tick(); assert.equal(ran, 1, 'inside the new 1 s interval: not due yet');
+  f.clock.add(1); await hub.tick();
+  assert.equal(ran, 2, 'the poll after the edit fired on the new 1 s interval, not the old 300 s slot');
+});
+
 test('a files-changed flip notices once per flip, and a good poll re-arms it', async () => {
   const f = fixture(), notices: { kind: string; source: string; text: string }[] = [];
   const hub = createMetricCollectorsHub({ registry: f.registry, now: f.clock.now, timers: false, onNotice: (n) => notices.push(n) });
@@ -212,6 +253,43 @@ test('a late sink gets the last good result without a new run', async () => {
   await b.m.start(); await settle();
   assert.equal(f.runs(), 1);
   assert.equal(one(b.m).state, 'ok');
+});
+
+test('a sink that joins during the backoff gets the last failure at once, without a new run', async () => {
+  const f = fixture(), hub = f.hub(), a = f.sink(hub, 'a');
+  f.ctl({ mode: 'exit' });
+  await a.m.start(); await hub.tick();
+  const failAt = f.clock.now();
+  f.clock.add(5_000);
+  const b = f.sink(hub, 'b');
+  await b.m.start(); await settle();
+  assert.equal(f.runs(), 1);
+  assert.deepEqual([one(b.m).state, one(b.m).err, one(b.m).failAt, one(b.m).metrics], ['failed', 'boom last line', failAt, []]);
+  // a failure after a good poll: the late sink has the last good values and the failure, like the others
+  f.ctl({}); f.clock.add(60_000); await hub.tick();
+  f.ctl({ mode: 'exit' }); f.clock.add(60_000); await hub.tick();
+  const c = f.sink(hub, 'c');
+  await c.m.start(); await settle();
+  assert.deepEqual([one(c.m).state, one(c.m).metrics[0].value], ['failed', 1]);
+  // healed: a later sink sees no old failure
+  f.ctl({}); f.clock.add(60_000); await hub.tick();
+  const d = f.sink(hub, 'd');
+  await d.m.start(); await settle();
+  assert.deepEqual([one(d.m).state, one(d.m).err], ['ok', undefined]);
+});
+
+test('a workspace that enables a collector during its backoff gets the last failure at once', async () => {
+  const f = fixture(), hub = f.hub(), a = f.sink(hub, 'a');
+  f.ctl({ mode: 'exit' });
+  await a.m.start(); await hub.tick();
+  const allowed: string[] = ['other'];
+  const b = f.sink(hub, 'b', allowed);
+  await b.m.start(); await settle();
+  assert.deepEqual(b.m.views(), []);
+  allowed.push('m1');
+  await b.m.resync();
+  assert.equal(f.runs(), 1);
+  assert.equal(one(b.m).state, 'failed');
 });
 
 test('failed polls keep the last good values and back off; the next good poll returns to ok', async () => {

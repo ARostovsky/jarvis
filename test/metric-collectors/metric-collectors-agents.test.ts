@@ -136,6 +136,32 @@ test('no notes folder: the arbiter still gets propose_metric_collector, the prop
   assert.ok((await listed()).some((c) => c.name === 'barec')); // usable after the click
 });
 
+// An approved collector with no good poll is never reported as "not shown": first no poll has finished, then every poll fails.
+test('metric_collector_status of an approved collector with no good poll: pending, then the failure, also in a new workspace', async () => {
+  const caller = (w: ReturnType<typeof addWorkspace>) => async (name: string, input: object) => {
+    const id = w.meta.id, n = log(id).length;
+    w.tellArbiter(`tool mcp__jarvis__${name} ${JSON.stringify(input)}\nresult`);
+    await settled(id, n);
+    return log(id).slice(n).filter((e) => e.type === 'text' && e.agentId === ARBITER).map((e) => e.text as string).join('\n');
+  };
+  const w = addWorkspace('mfail'), call = caller(w), gate = join(tmp, 'gate'), dir = draft('failc');
+  // the first poll hangs until the gate file exists, then every poll fails; a long tick keeps it in the backoff for the rest of the test
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ schema: 1, name: 'failc', description: 'fails', command: [process.execPath, 'run.mjs'], pollS: 600, timeoutS: 30, env: { set: { GATE: gate } } }));
+  writeFileSync(join(dir, 'run.mjs'), `import {existsSync} from 'node:fs';while(!existsSync(process.env.GATE))await new Promise((r)=>setTimeout(r,20));console.error('no backend');process.exit(1);\n`);
+  await call('propose_metric_collector', { name: 'failc', dir, report: 'metric-collector-check OK' });
+  const before = log(w.meta.id).length;
+  approveMetricCollector('failc', w.proposals().at(-1).hash);
+  await settled(w.meta.id, before);
+  assert.match(await call('metric_collector_status', { name: 'failc' }), /approved and enabled in this workspace, but no poll of it has finished yet/);
+  writeFileSync(gate, '');
+  const failed = (x: ReturnType<typeof addWorkspace>) => (x.panels.panels().find((p) => p.panelId === 'metrics') as any)?.data?.sources?.some((s: any) => s.name === 'failc' && s.state === 'failed');
+  await until(() => failed(w));
+  const w2 = addWorkspace('mfail2');
+  await until(() => failed(w2));
+  const st = JSON.parse(await caller(w2)('metric_collector_status', { name: 'failc' }));
+  assert.deepEqual([st.source, st.state, st.error, st.metrics], ['failc', 'failed', 'no backend', []]);
+});
+
 // The dependents guard: an out-of-band edit flips an approved collector to 'changed' at its next poll, and each
 // workspace whose pipelines tick on it gets one system note that names the collector and the pipelines. A collector
 // nothing depends on stays as quiet as before.

@@ -55,7 +55,7 @@ export async function runMetricCollector(folder: string, m: MetricManifest): Pro
 export type Subscriber = { allowed: () => string[] | undefined; onResult: (r: PollResult) => void; onTick?: () => void };
 export type HubNotice = { kind: 'changed'; source: string; text: string };
 export type HubOpts = { registry: Registry<MetricManifest>; now?: () => number; mono?: () => number; timers?: boolean; run?: typeof runMetricCollector; onNotice?: (n: HubNotice) => void };
-type SourceState = { pollS: number; next: number; failures: number; busy: boolean; running?: Promise<void>; last?: PollResult & { ok: true } };
+type SourceState = { pollS: number; next: number; failures: number; busy: boolean; running?: Promise<void>; last?: PollResult & { ok: true }; fail?: PollResult & { ok: false } }; // fail: the last poll, when it failed
 
 export function createMetricCollectorsHub(o: HubOpts) {
   const now = o.now ?? Date.now, run = o.run ?? runMetricCollector;
@@ -91,7 +91,7 @@ export function createMetricCollectorsHub(o: HubOpts) {
     };
     const r = await result();
     s.busy = false;
-    if (r.ok) { changedNoticed.delete(name); s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; } else s.next = mono() + backoffMs(pollS, s.failures++);
+    if (r.ok) { changedNoticed.delete(name); s.failures = 0; s.next = t0 + pollS * 1000; s.last = r; s.fail = undefined; } else { s.next = mono() + backoffMs(pollS, s.failures++); s.fail = r; }
     if (!r.ok && r.unavailable) dirty = true; // the folder may be gone or changed: list the folders again before the next look
     deliver(r);
   }
@@ -103,12 +103,25 @@ export function createMetricCollectorsHub(o: HubOpts) {
     active = names;
     for (const i of list) { const sc = i.manifest ? scriptOf(i.folder, i.manifest) : undefined; if (sc) scripts.set(i.name, sc); else scripts.delete(i.name); if (i.manifest?.label) labels.set(i.name, i.manifest.label); else labels.delete(i.name); }
     const t = mono();
+    // A pollS edited through the dialog (PATCH rewrites the manifest, then rescans) must not wait out the old interval.
+    // A shorter interval retimes the next poll into the new one; a longer one keeps the pending slot until it fires
+    // (simpler and no poll is added or skipped: the new cadence starts from the next poll on).
+    const retime = (i: SourceInfo<MetricManifest>) => {
+      const p = i.manifest?.pollS;
+      if (p === undefined) return;
+      const s = state(i.name);
+      if (p === s.pollS || s.busy) return; // a busy poll writes s.next with its own interval when it ends: retime after it, below, not before
+      s.pollS = p;
+      s.next = Math.min(s.next, t + p * 1000);
+    };
+    list.forEach(retime);
     // A poll that is already running is awaited, not started twice. At most limits.maxConcurrent collector programs run at once: each worker runs one poll at a time.
     const due = list.filter((i) => { const s = state(i.name); return !s.busy && s.next <= t; });
     let next = 0;
     const startDue = async () => { while (next < due.length) { const i = due[next++]; const s = state(i.name); s.running = pollSource(i.name, i.manifest?.pollS ?? s.pollS); await s.running; } };
     const cap = Math.max(1, Math.min(getCollectorConfig().limits.maxConcurrent, due.length));
     await Promise.all([...list.filter((i) => state(i.name).busy).map((i) => state(i.name).running!), ...Array.from({ length: cap }, startDue)]);
+    list.forEach(retime); // a poll that was mid-flight when the edit landed finished on the old interval: retime it now, not at its old slot
     if (dirty && !again) return tick(true); // a collector turned out to be unavailable: the list is stale, so look again once with a fresh one
     for (const s of subs) try { s.onTick?.(); } catch {} // the set of wanted collectors may have changed
   }
@@ -123,15 +136,18 @@ export function createMetricCollectorsHub(o: HubOpts) {
     timer = setTimeout(async () => { timer = undefined; try { await tick(); } catch {} arm(); }, at - mono());
     timer.unref();
   }
-  // A sink joins: its collectors are polled now when they have not been polled yet; a collector that has a good result already replays it, so the sink need not wait a full interval.
+  // What the hub already knows of the collectors a sink allows: the last good result, then the failure after it. Without the
+  // failure a sink that joins during the backoff would not know the collector at all until the next poll. A result the sink has seen changes nothing.
+  const replay = (s: Subscriber) => { for (const [name, x] of st) if (allows(s, name)) for (const r of [x.last, x.fail]) if (r) try { s.onResult(r); } catch {} };
+  // A sink joins: its collectors are polled now when they have not been polled yet; a collector that was polled already replays its result, so the sink need not wait a full interval.
   function subscribe(s: Subscriber) {
     subs.add(s);
-    for (const [name, x] of st) if (x.last && allows(s, name)) try { s.onResult(x.last); } catch {}
+    replay(s);
     void tick().catch(() => {}).then(arm);
     return () => { subs.delete(s); if (!subs.size && timer) { clearTimeout(timer); timer = undefined; } };
   }
-  // The allowed collectors of a sink changed: poll the newly wanted ones now.
-  const resync = () => tick().then(arm, () => {});
+  // The allowed collectors of a sink changed: replay what is known of them, poll the newly wanted ones now.
+  const resync = () => { subs.forEach(replay); return tick().then(arm, () => {}); };
   // A collector was approved or rejected: list the folders again.
   const rescan = () => { dirty = true; return resync(); };
   // One out-of-schedule poll of one collector (the dialog's Sync now): due at once, under the same busy-guard

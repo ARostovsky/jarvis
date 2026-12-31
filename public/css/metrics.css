@@ -20,6 +20,13 @@
   font-size: var(--fs-body);
   color: var(--muted);
 }
+/* every collector failed: the error text may be one long token (a path) */
+.ms-fail p {
+  overflow-wrap: anywhere;
+}
+.ms-fail b {
+  color: var(--crit-fg);
+}
 .ms {
   --e: var(--cyan);
   --sp: var(--cyan);

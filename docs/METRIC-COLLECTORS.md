@@ -41,7 +41,7 @@ Contents:
 1. The user approves the folder once, in the UI. Approval pins the program file the manifest's `command` points at by hash.
 2. On every tick (`pollS`, default 60 s) the server starts the program: `command` plus `args`, no shell, no arguments, cwd the collector folder unless `cwd` says otherwise. `timeoutS` (default 20 s) kills it. At most `limits.maxConcurrent` collector programs run at once.
 3. The server validates the answer and shows it in the Metrics panel of every workspace that allows the collector. A good poll records one sample in the shared history.
-4. A failed poll backs off 1x, 2x, 4x the tick, and the last good values stay on the card, marked failed (the program ran and failed) or stale (it could not run at all, or no good poll for 3 intervals). The arbiter reads the current values with `metric_collector_status`; nobody is told when a value changes.
+4. A failed poll backs off 1x, 2x, 4x the tick, and the last good values stay on the card, marked failed (the program ran and failed) or stale (it could not run at all, or no good poll for 3 intervals). A workspace opened or enabled during the backoff gets the last result, good or failed, at once. The arbiter reads the current values with `metric_collector_status`; nobody is told when a value changes.
 
 ## Output
 
@@ -165,7 +165,7 @@ The **Code** tab and the review pane of a not-approved or changed collector shar
 - Which metrics the panel shows is a per-workspace choice in the **Panel metrics** tab of Workspace setup: one checkbox per metric (**Always shown** metrics have no checkbox), the order of the cards and their tiles by drag, graphs on by default. The tab saves the whole layout (`metrics-ui.json`) with its **Save**; the panel's own settings popover (the head gear) still toggles the graphs at once.
 - The header counts what is wrong: **N failed** (a failed collector; a link opens it selected in the **Metric collectors** dialog), **N critical** and **N warning** (metrics above their threshold), **N stale**; with nothing wrong it shows the neutral **N collectors**.
 - Under a 520px panel the counts collapse into one **N issues** chip whose tooltip lists the parts. The **N hidden** link and the **Panel metrics** button open the **Panel metrics** tab; a folded section keeps only the header row.
-- A failed collector has no card: its values are not trusted to be current, it lives on the header chip. A stale one keeps its card with its last values, the time coloured and the tooltip "Showing last values".
+- A failed collector has no card: its values are not trusted to be current, it lives on the header chip. When every collector the panel shows failed, the body names each one with its error and an **Open collectors dialog** button. A stale one keeps its card with its last values, the time coloured and the tooltip "Showing last values".
 - A metric above its threshold tints its whole row or tile (amber or red) and its tooltip names the level (Warning or Critical); a null value shows the words "no data".
 - The panel lays the cards out as tiles from 640px up (each tile at least 180px, every tile one fixed height whatever its content; with **graphs** off the tiles narrow to one fixed 40px head row); hover a sparkline for the value and time of the nearest point. A long text metric clamps to two lines with a More button in the tile head that shows the full text.
 
@@ -173,7 +173,9 @@ The program runs with your rights, outside any sandbox. Approve only what you re
 
 ## The bundled host-metrics collector
 
-Every install ships `templates/metric-collector/host-metrics` (python3 standard library only): the 1-min load, RAM, the root disk, swap (used percent, and the swap-out rate over the previous poll from the `pswpout` counter) and, when `nvidia-smi` is present, the GPU, with a verdict tile (`ok`/`hold`/`bad`), a reason and hysteresis thresholds in `manifest.json`. Five tiles are always on (verdict, load, RAM used, disk free, swap used), the rest are `default: false`. A missing `nvidia-smi` or a machine without `/proc` means null values, never a failed poll.
+Every install ships `templates/metric-collector/host-metrics` (python3 standard library only): the 1-min load, RAM, the root disk, swap (used percent, and the swap-out rate over the previous poll from the `pswpout` counter) and, when `nvidia-smi` is present, the GPU, with a verdict tile (`ok`/`hold`/`bad`), a reason and hysteresis thresholds in `manifest.json`. Five tiles are always on (verdict, load, RAM used, disk free, swap used), the rest are `default: false`. On macOS, RAM and swap come from `sysctl` and `vm_stat`: RAM used is app memory, wired and compressed (the Memory Used of Activity Monitor), and the swap-out rate reads the `Swapouts` counter. macOS makes swap files on demand, so the used share of swap is shown there but does not count for the verdict; the swap-out rate does. A missing `nvidia-smi`, or a machine with neither `/proc` nor these tools, means null values, never a failed poll.
+
+The `host_load` agent tool reads this collector's cached poll; when the collector gives nothing usable (missing, unapproved or disabled) a built-in probe answers instead under `status: "fallback"` (see Roles and tools in `docs/ARCHITECTURE.md`): the 1/5/15-min load and the core count from `os.loadavg()` and `os.cpus()` (load1, load5, load15, cores, core_load), with the verdict scaled the same way the collector scales its load (1-min load as a percent of the cores, warn at 125, bad at 200, the shipped thresholds, no hysteresis). A `stale` collector stays silent as before: no probe there.
 
 At server start (after the collector config is read) Jarvis seeds it into `paths.sourcesDir`:
 

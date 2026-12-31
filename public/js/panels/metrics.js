@@ -335,6 +335,14 @@ export const metrics = {
       const total = typeof data?.total === 'number' ? data.total : 0;
       list.append(h('div', 'ms-empty', h('p', '', total ? 'No collector is enabled in this workspace.' : 'No collectors yet.'), b));
     }
+    // every collector the panel shows failed, so there is no card: the body says why instead of staying blank
+    const failed = shownSources(sources(data), hiddenSrc());
+    if (failed.length && !all.length) {
+      const b = h('button', 'btn sm quiet', 'Open collectors dialog');
+      b.type = 'button';
+      b.onclick = () => openMetricCollectors(wsOf(), failed[0].name);
+      list.append(h('div', 'ms-empty ms-fail', ...failed.map((s) => h('p', '', h('b', '', s.label || s.name), ` Last poll failed: ${s.err ?? 'no error text'}`)), b));
+    }
     for (const c of [...el.children]) if (c !== list) c.remove(); // a keepRows kind clears everything but its own list
     if (list.parentElement !== el) el.append(list);
   },

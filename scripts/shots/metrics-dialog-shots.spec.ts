@@ -61,7 +61,7 @@ const cardUp = (page: Page, src: { name: string }, label: string) => expect(metr
 // ---- the Metrics panel around the dialog ----
 // panel-stub: no collector anywhere, so the panel shows its "No collectors yet." stub (Q5).
 // panel-cards: one collector with values, a warning metric, a sparkline, a hidden metric (the "1 hidden" link).
-// panel-failed: the collector's card is gone, the header carries the "1 failed" chip that opens the dialog.
+// panel-failed: the collector's card is gone, the header carries the "1 failed" chip that opens the dialog, the body names the error.
 test('Metrics panel: the stub of no collectors, cards with values, a failed collector', async ({ page }) => {
   test.setTimeout(120_000);
   mkdirSync(dir!, { recursive: true });
@@ -103,6 +103,7 @@ test('Metrics panel: the stub of no collectors, cards with values, a failed coll
   await src.mode('exit');
   await expect(card).toHaveCount(0, { timeout: 15_000 });
   await expect(metricsBlock(page).locator('.pn-sum-w .chip.crit')).toHaveText('1 failed');
+  await expect(metricsBlock(page).locator('.ms-fail')).toContainText('Last poll failed: fake metric collector: backend refused the request');
   await metricsBlock(page).screenshot({ path: join(dir!, 'panel-failed.png') });
 });
 

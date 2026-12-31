@@ -2078,11 +2078,12 @@ export function createWorkspace(meta: WorkspaceMeta) {
   ];
 
   // host_load and cmd_estimate: every agent gets them, like the board tools (see jarvisTools). host_load is one read
-  // of the hub's cached poll of the "host-metrics" collector, runs and polls nothing; without a good sample it only
-  // says the status, and agents work unpaced (HOST_LOAD_RULES in src/agents/agents-prompts.ts). cmd_estimate reads the
+  // of the hub's cached poll of the "host-metrics" collector, runs and polls nothing; without a good sample a built-in
+  // os probe answers under status "fallback", and only a failed probe leaves the bare status (HOST_LOAD_RULES in
+  // src/agents/agents-prompts.ts). cmd_estimate reads the
   // machine-wide durations store of completed Bash calls, also runs nothing.
   const hostLoadTools = () => [
-    tool('host_load', 'The load of this host, from the "host-metrics" metric collector straight from Jarvis memory: runs nothing, polls nothing. Returns {verdict: ok|hold|bad, values, ageS, status}: status is ok, missing, unapproved, disabled or stale, verdict and values are null unless status is ok. Without status ok there are no usable numbers, so work unpaced as your pacing rule says.', {}, async () => ok(hostLoad(collectorRegistry(), metricCollectorsHub()))),
+    tool('host_load', 'The load of this host, from the "host-metrics" metric collector straight from Jarvis memory: runs nothing, polls nothing. Returns {verdict: ok|hold|bad, values, ageS, status}: status is ok, missing, unapproved, disabled, stale or fallback. verdict and values are null unless status is ok or fallback; fallback is a built-in probe of the 1/5/15-min load and the core count (load1, load5, load15, cores, core_load), not collector data, and its verdict scales the 1-min load by the core count. Without a verdict there are no usable numbers, so work unpaced as your pacing rule says.', {}, async () => ok(hostLoad(collectorRegistry(), metricCollectorsHub()))),
     tool('cmd_estimate', 'How long a command took on this host before, from the durations of completed Bash tool calls of all agents, straight from Jarvis memory: runs nothing. Give the command exactly as you would run it. Returns {count, medianS, p90S, lastS} of its past runs (the command matches exactly, with only FOO=bar environment-assignment tokens and a leading `cd <dir> &&` prefix stripped, so a differing path, flag value or argument does not match), count 0 when never run here. Use it to size heavy work before you start it.', {
       command: z.string().describe('the command as you would run it'),
     }, async ({ command }) => ok(cmdEstimate(CMD_DURATIONS, command))),
@@ -2138,6 +2139,7 @@ export function createWorkspace(meta: WorkspaceMeta) {
       name: z.string().describe('metric collector name from list_metric_collectors'),
     }, async ({ name }) => {
       const v = collectors.views().find((x) => x.name === name);
+      if (!v && usableSources(metricCollectorList(collectorRegistry()), meta.metricCollectors, collectorActiveIn).some((x) => x.name === name)) return ok(`metric collector "${name}" is approved and enabled in this workspace, but no poll of it has finished yet; ask again in a moment`);
       if (!v) return ok(`no metric collector named "${name}" is shown in this workspace; call list_metric_collectors for the names`);
       return ok({ source: v.name, state: v.state, lastGoodPoll: v.at ? new Date(v.at).toISOString() : undefined, error: v.err, metrics: v.metrics.map((m) => ({ id: m.id, label: m.label, group: m.group, value: m.value, unit: m.unit, state: m.state })) });
     }),

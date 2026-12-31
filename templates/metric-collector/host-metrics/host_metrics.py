@@ -8,6 +8,7 @@ delta baseline (kept in the cache folder, never in this folder).
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -92,11 +93,40 @@ def core_count():
         return max(1, os.cpu_count() or 1)
 
 
+def has_proc():
+    """Linux reads /proc; without it the macOS tools are asked instead."""
+    return os.path.exists("/proc/meminfo")
+
+
+def run_tool(*argv):
+    """stdout of a system tool in the C locale (a decimal point, never a comma)."""
+    env = {**os.environ, "LC_ALL": "C"}
+    return subprocess.run(argv, capture_output=True, text=True, timeout=5, check=True, env=env).stdout
+
+
+def vm_stat():
+    """(page size in bytes, {counter name: pages}) of the macOS vm_stat."""
+    out = run_tool("/usr/bin/vm_stat")
+    page = int(re.search(r"page size of (\d+) bytes", out).group(1))
+    return page, {k.strip('"'): int(v) for k, v in re.findall(r"^(.+?):\s+(\d+)\.?$", out, re.M)}
+
+
+def read_ram_macos():
+    """The "Memory Used" of Activity Monitor: app memory (anonymous pages that are not
+    purgeable), wired and compressed. Cached files count as free, like MemAvailable."""
+    total = int(run_tool("/usr/sbin/sysctl", "-n", "hw.memsize"))
+    page, n = vm_stat()
+    used = page * (n["Anonymous pages"] - n["Pages purgeable"]
+                   + n["Pages wired down"] + n["Pages occupied by compressor"])
+    used = min(max(used, 0), total)
+    return round(used / total * 100, 1), round(used / 1e9, 1), round((total - used) / 1e9, 1)
+
+
 def read_ram():
-    """(used_pct, used_gb, free_gb) or (None, None, free_gb): /proc/meminfo when present,
-    os.freemem (free only) where /proc is missing."""
-    used_pct = used_gb = None
+    """(used_pct, used_gb, free_gb) or (None, None, None)."""
     try:
+        if not has_proc():
+            return read_ram_macos()
         info = {}
         with open("/proc/meminfo", encoding="ascii") as f:
             for line in f:
@@ -104,12 +134,10 @@ def read_ram():
                 info[key] = float(rest.split()[0]) * 1024
         total, avail = info.get("MemTotal"), info.get("MemAvailable", info.get("MemFree"))
         if total and avail is not None:
-            used_pct = round((total - avail) / total * 100, 1)
-            used_gb = round((total - avail) / 1e9, 1)
-            return used_pct, used_gb, round(avail / 1e9, 1)
+            return round((total - avail) / total * 100, 1), round((total - avail) / 1e9, 1), round(avail / 1e9, 1)
     except Exception:
         pass
-    return used_pct, used_gb, round(os.freemem() / 1e9, 1)
+    return None, None, None
 
 
 def read_disk():
@@ -125,11 +153,31 @@ def read_disk():
         return None, None
 
 
+def read_swap_macos():
+    """(used_pct, used_gb) from vm.swapusage. macOS makes swap files on demand, so a
+    total of 0 is swap that was not needed yet: 0% used, not a missing value."""
+    out = run_tool("/usr/sbin/sysctl", "-n", "vm.swapusage")
+    unit = {"K": 2 ** 10, "M": 2 ** 20, "G": 2 ** 30}
+    size = {k: float(v) * unit[u] for k, v, u in re.findall(r"(total|used) = ([\d.]+)([KMG])", out)}
+    total, used = size["total"], size["used"]
+    return round(used / total * 100, 1) if total else 0.0, round(used / 1e9, 1)
+
+
 def read_swap():
-    """(used_pct, used_gb, pswpout_total) or (None, None, None): /proc/meminfo and
-    /proc/vmstat when present; a machine without /proc means null values, never
-    an error state. pswpout is the cumulative pages swapped out since boot, the
-    raw counter behind vmstat's so column."""
+    """(used_pct, used_gb, pswpout_total), each None when unknown: /proc/meminfo and
+    /proc/vmstat, or sysctl and vm_stat on macOS. pswpout is the cumulative pages
+    swapped out since boot, the raw counter behind vmstat's so column."""
+    if not has_proc():
+        used_pct = used_gb = pswpout = None
+        try:
+            used_pct, used_gb = read_swap_macos()
+        except Exception:
+            pass
+        try:
+            pswpout = float(vm_stat()[1]["Swapouts"])
+        except Exception:
+            pass
+        return used_pct, used_gb, pswpout
     used_pct = used_gb = pswpout = None
     try:
         info = {}
@@ -206,7 +254,9 @@ def main():
         "load_pct": band(load_pct, th.get("load_pct"), prev.get("load_pct")),
         "ram_used_pct": band(ram_pct, th.get("ram_used_pct"), prev.get("ram_used_pct")),
         "disk_free_pct": band(disk_pct, th.get("disk_free_pct"), prev.get("disk_free_pct")),
-        "swap_used_pct": band(swap_pct, th.get("swap_used_pct"), prev.get("swap_used_pct")),
+        # macOS grows its swap files on demand, so the used share is high with no pressure:
+        # there only the swap-out rate counts for the verdict.
+        "swap_used_pct": band(swap_pct if has_proc() else None, th.get("swap_used_pct"), prev.get("swap_used_pct")),
         "swap_out": band(swap_out, th.get("swap_out"), prev.get("swap_out")),
         "vram_used_pct": band(vram_pct, th.get("vram_used_pct"), prev.get("vram_used_pct")),
     }
