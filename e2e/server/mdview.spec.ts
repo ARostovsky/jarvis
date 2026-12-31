@@ -157,11 +157,15 @@ test('every strip tab copies the real workspace tab rule, with the cross and the
   // the hover tier is the shared one too
   await page.waitForTimeout(300); // settle the hover transition on both elements
   const hover = await inactive.evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.borderBottomColor, s.backgroundImage]; });
-  const wsTab = page.locator('#tabs button:not(.active)').filter({ has: page.locator('.tn') }).first();
-  await wsTab.hover();
-  await page.waitForTimeout(300);
-  const wsHover = await wsTab.evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.borderBottomColor, s.backgroundImage]; });
-  expect(hover).toEqual(wsHover);
+  // this spec's own never-opened workspace tab, never the first strip seat: on a shared server that seat
+  // belongs to a concurrent spec, whose badges churn the strip and can move the tab out from under the held
+  // pointer mid-wait; the poll re-resolves and re-hovers, so a rebuild only costs one round
+  const wsTab = page.locator('#tabs button:not(.active)').filter({ has: page.locator('.tn', { hasText: other2 }) });
+  await expect.poll(async () => {
+    await wsTab.hover();
+    await page.waitForTimeout(300); // the .15s hover transition
+    return wsTab.evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.borderBottomColor, s.backgroundImage]; });
+  }, { timeout: 10_000 }).toEqual(hover);
 });
 
 test('a second file opens its own tab; switching keeps every pane and its scroll, a repeat open never refetches', async ({ page }) => {

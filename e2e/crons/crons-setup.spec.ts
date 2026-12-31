@@ -16,12 +16,20 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { test, expect, uniq, tmp, open, openSetup, type Page } from '../helpers.ts';
+import { test, expect, uniq, tmp, open, openSetup, fakeRunnerSource, fakeMetricCollector, type Page } from '../helpers.ts';
 import { testSquad, writeSquadsFile } from '../write-squads-file.ts';
+import { writeServerConfigs } from '../runners-config-file.ts';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 
 const PORT = MAIN_PORT + 1237, URL = `http://127.0.0.1:${PORT}`;
 const data = tmp('crons-setup');
+// Without these the server creates runners.json and metric-collectors.json from the templates, whose
+// paths.sourcesDir points at the real home: the Runners and Metric collectors tabs would show only on a
+// machine whose ~/.config/jarvis holds sources. One seeded source and collector per registry make the
+// tab row deterministic everywhere; both stay unapproved, so nothing runs.
+writeServerConfigs(data);
+fakeRunnerSource({}, join(data, 'runner-sources'));
+fakeMetricCollector({}, join(data, 'collector-sources'));
 // One squad with one logist, the logists.spec seed: the Agent select scope test spawns it. Login roles
 // only, so the file stays valid without connections.json.
 writeSquadsFile(data, { squads: [testSquad({ logists: [{ id: 'gitops', description: 'the git-ops logist', model: 'haiku' }] })] });
@@ -62,7 +70,7 @@ test('the tab sits sixth, lists only its own workspace crons, the caption counts
   expect((await mkCron(page, b.id, '*/29 * * * *', 'digest of workspace b')).ok()).toBe(true);
   await open(page, a.name);
   await openSetup(page, a.id, 'crons');
-  // the tab row: Crons sits after Panel metrics, before Settings (this server seeds a runner source and the bundled collector)
+  // the tab row: Crons sits after Panel metrics, before Settings (the seeded source and collector above give the Runners and Metric collectors tabs)
   expect(await dlg(page).locator('.ws-tabs .dtab').allInnerTexts()).toEqual(['Squad', 'Runners', 'Metric collectors', 'Panel metrics', 'Crons', 'Settings']);
   await expect(dlg(page).getByRole('tab', { name: 'Crons' })).toHaveAttribute('aria-selected', 'true');
   await expect(tab(page).locator('.md-cap')).toHaveText('1 of 12');
