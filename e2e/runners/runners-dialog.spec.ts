@@ -180,7 +180,7 @@ test('workspace scope: the Enabled switch, the Not running here sublist and the 
   await expect(row(page, a.name)).toHaveClass(/chg/);
   await expect(page.locator('#runners .dlg-foot .dlg-count')).toHaveText('1 unsaved change');
   await rowAbove(page, a.name, 'Not running here'); // still in the upper list
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   const list = (await wsSummary(page, ws)).runnerSources ?? []; // other specs leave approved sources on this server, so only membership is stable
   expect(list).toContain(b.name);
@@ -201,7 +201,7 @@ test('Disabled everywhere: the global switch stores the flag, the workspace keep
   await expect(detail(page).locator('.sw-hint')).toHaveText('Off: each workspace decides with its own Enabled setting.');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await src(page, p.name))?.globalEnabled).toBe(false);
   await openGlobal(page);
@@ -222,7 +222,7 @@ test('Disabled everywhere: the global switch stores the flag, the workspace keep
   await openGlobal(page);
   await row(page, p.name).click();
   await detail(page).locator('[role=switch]').click();
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await src(page, p.name))?.globalEnabled).toBe(true);
   await expect((await wsSummary(page, p.ws)).runnerSources).toEqual([p.name]); // untouched all along
@@ -258,7 +258,7 @@ test('Poll every saves through the footer save and shows in the list', async ({ 
   await expect(inp).toHaveValue('1'); // the manifest value
   await inp.fill('60');
   await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await src(page, p.name))?.pollSOverride).toBe(60);
   await openWs(page, p.ws);
@@ -274,7 +274,7 @@ test('Queue tick lives in the global scope only: the field edits, saves through 
   await expect(inp).toHaveValue(''); // no override yet
   await inp.fill('30');
   await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await src(page, p.name))?.queueTickOverride).toBe(30);
   await openGlobal(page);
@@ -344,7 +344,7 @@ test('number fields: the row grid, the in-box unit, the preset chips, an invalid
   // the preset chips: bare numbers right of the field, one click sets the value and lights the match
   await expect(pollRow.locator('.pchip')).toHaveText(['15', '30', '60', '120']);
   await expect(qtRow.locator('.pchip')).toHaveText(['15', '30', '45']);
-  const save = page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' });
+  const save = page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' });
   await pollRow.locator('.pchip', { hasText: '30' }).click();
   await expect(pollRow.locator('.inp-num')).toHaveValue('30');
   await expect(pollRow.locator('.pchip.on')).toHaveText('30');
@@ -401,7 +401,7 @@ test('the display label: rows and headers show it, the id sits in the tooltip, S
   await expect(inp).toHaveValue('Cloud Build');
   await inp.fill('GCB builds');
   await expect(page.locator('#runners .dlg-count')).toHaveText('1 unsaved change');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible(); // the save closes the dialog
   await expect.poll(async () => (await src(page, p.name))?.label).toBe('GCB builds');
   await expect.poll(async () => (await src(page, p.name))?.status).toBe('approved'); // the edit re-pins the approval
@@ -410,7 +410,7 @@ test('the display label: rows and headers show it, the id sits in the tooltip, S
   await expect(detail(page).getByLabel('Label')).toHaveValue('GCB builds');
   // an empty label removes the field again
   await detail(page).getByLabel('Label').fill('');
-  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#runners')).not.toBeVisible();
   await expect.poll(async () => (await src(page, p.name))?.label).toBeUndefined();
   await openGlobal(page);

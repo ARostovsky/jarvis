@@ -147,7 +147,6 @@ function collModel() {
     saveLine: () => ([...collEdits.values()].some((e) => e.config !== undefined)
       ? 'Saving rewrites manifest.json and keeps the collector approved. Code files are not touched.'
       : ''),
-    empty: () => !collList.length && !collProps.length,
     discard: () => { collEdits.clear(); collCfgErr = null; collInvalid.clear(); buildCollectors(); },
     next: () => {
       const names = [...collEdits.keys()];
@@ -940,7 +939,7 @@ async function loadFiles(name, hash) {
 
 // ---- the empty state (no collectors and no proposals), Q5 ----
 // Three numbered steps, the prompt as a copyable chip, the sources folder as the footnote. The footer
-// stays Close-only (guardDlg's model.empty), so there is no Save on an empty dialog.
+// stays Close-only (the clean footer of the guard), so there is no Save on an empty dialog.
 // The one prompt string the empty-state chip and the "New collector" foot button copy (Q51).
 const NEW_COLLECTOR_PROMPT = 'Create a metric collector for the top 5 processes by memory via ps, with a verdict (ok, hold, bad) and a reason metric, a small always-on set, explicit warn and bad thresholds, null for missing tools, read-only, one scrape per poll';
 function collEmptyBox() {
@@ -1102,7 +1101,6 @@ function sigOf() {
     strip, // the strip's inputs: a new live block, headline or history rebuilds the head
   ]);
 }
-let collEmptyFoot = null; // the empty state the footer was last rendered for, so the footer flips only on a change
 function buildCollectors() {
   if (!collHost) return;
   const w = collFor;
@@ -1110,8 +1108,7 @@ function buildCollectors() {
   $('collectorSub').textContent = w ? `Workspace ${w.name}` : 'All workspaces';
   const list = collList.filter((p) => p.name);
   const props = collProps.filter((e) => e?.name); // a same-name update of an approved collector shows next to its installed row
-  const empty = !list.length && !props.length;
-  if (empty !== collEmptyFoot && $('collectors').open) { collEmptyFoot = empty; refreshFoot(); } // Close-only while empty, Cancel/Save once there is something
+  const empty = !list.length && !props.length; // the empty state keeps the clean footer: one Close, no Cancel, no Save (Q10)
   if (empty) { collHost.replaceChildren(collEmptyBox()); drawnCollSel = null; drawnCollTab = null; collSig = sigOf(); return; }
   const rows = [...list.map((p) => collListRow(p, w)), ...props.map((e) => collPropRow(e))];
   const grouped = collGroups(rows, w);
@@ -1172,7 +1169,7 @@ export function openMetricCollectors(w = null, select) {
   loadMetricCollectors().then(() => renderMetricCollectors());
 }
 // Closing the dialog drops the caches and the draft: the next open sees the server state as it is.
-$('collectors').addEventListener('close', () => { metricsCache.clear(); histCache.clear(); collLiveList = new Map(); collLiveAt = 0; collEmptyFoot = null; draftOpen = false; draftType = 'proc'; draftTarget = DRAFT_TYPES[0][2]; draftDetails = DRAFT_TYPES[0][3]; draftPollS = 60; smQuery = ''; smExpanded.clear(); smCollapsed.clear(); collCodeSel.clear(); collWrap = true; apUpdate = null; });
+$('collectors').addEventListener('close', () => { metricsCache.clear(); histCache.clear(); collLiveList = new Map(); collLiveAt = 0; draftOpen = false; draftType = 'proc'; draftTarget = DRAFT_TYPES[0][2]; draftDetails = DRAFT_TYPES[0][3]; draftPollS = 60; smQuery = ''; smExpanded.clear(); smCollapsed.clear(); collCodeSel.clear(); collWrap = true; apUpdate = null; });
 // The foot button renders in the Workspace setup host too: its close drops the draft the same way.
 $('wsSetup').addEventListener('close', () => { draftOpen = false; draftType = 'proc'; draftTarget = DRAFT_TYPES[0][2]; draftDetails = DRAFT_TYPES[0][3]; draftPollS = 60; });
 

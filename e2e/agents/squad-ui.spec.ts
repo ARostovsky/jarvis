@@ -632,7 +632,7 @@ test('the Squad tab: Follow keeps the squad flag, On and Off win over it at spaw
     await expect(browserRow).not.toHaveClass(/off/);
     for (const r of [coderRow, gitopsRow, searchRow, browserRow]) await expect(r.locator('.seg-b.on')).toHaveText('Follow');
     await expect(coderRow.locator('.ms-sub')).toContainText('disabled in the squad');
-    // On and Off flip the rows, the footer counts the changes, Save writes the override map
+    // On and Off flip the rows, the footer counts the changes, Save & Close writes the override map and closes the dialog
     await coderRow.getByRole('radio', { name: 'On' }).click();
     await expect(coderRow).not.toHaveClass(/off/);
     await gitopsRow.getByRole('radio', { name: 'On' }).click();
@@ -641,10 +641,8 @@ test('the Squad tab: Follow keeps the squad flag, On and Off win over it at spaw
     await searchRow.getByRole('radio', { name: 'Off' }).click();
     await expect(searchRow).toHaveClass(/off/);
     await expect(dlg.locator('.dlg-count')).toHaveText('Squad: 4 unsaved changes');
-    await dlg.getByRole('button', { name: 'Save' }).click();
+    await dlg.getByRole('button', { name: 'Save & Close' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
-    await expect(dlg.locator('.dlg-count')).toHaveCount(0);
-    await page.keyboard.press('Escape');
     await expect(dlg).not.toBeVisible();
     // the server applies the same chain live (memberEnabled: the override over the squad flag)
     const arbiterTexts = () => events(ws).filter((e: any) => e.type === 'text' && e.agentId === 'arbiter').map((e: any) => e.text).join('\n');

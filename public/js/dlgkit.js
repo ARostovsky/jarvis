@@ -227,9 +227,11 @@ const nextBtn = (model) => {
 };
 
 // The normal footer: the change counter and "Next change" on the left, the model's save line under
-// them, CANCEL and SAVE on the right. SAVE is the primary button while there are changes, a disabled
-// ghost button while there are none; a model may also carry an amber env note that says what a save
-// will do (Q8-A). An empty view (model.empty) keeps a Close-only footer.
+// them, CANCEL and SAVE & CLOSE on the right while there are changes; a clean dialog shows one active
+// Close instead (nothing to save, the close bar still asks while another tab holds changes). SAVE is
+// the primary button; a model may also carry an amber env note that says what a save will do (Q8-A).
+// The save lands, then the dialog closes, and only the dirty close bar can stop it when another tab
+// still holds changes.
 function renderFoot(dlg) {
   const g = guards.get(dlg);
   dlg.querySelector(':scope > .dlg-dim')?.remove(); // the guard's overlay goes with the guard bar
@@ -238,43 +240,50 @@ function renderFoot(dlg) {
   f.classList.remove('guard');
   const countText = (n) => (n === 1 ? '1 unsaved change' : `${n} unsaved changes`);
   const left = h('div', 'dlg-left'), right = h('div', 'dlg-right');
+  const closeFoot = () => { // the clean footer: one active Close, closeDlg still asks while another tab holds changes
+    const close = h('button', 'btn', 'Close');
+    close.type = 'button';
+    close.onclick = () => closeDlg(dlg);
+    right.append(close);
+    f.replaceChildren(left, right);
+  };
   if (g.tabs) {
     const t = g.tabs[g.active ?? 0], m = t?.model, n = m?.count?.() ?? 0;
+    if (!n) return closeFoot();
     const row = h('div', 'dlg-lrow');
-    if (n) row.append(h('span', 'dlg-count', `${t.label}: ${countText(n)}`), nextBtn(m));
+    row.append(h('span', 'dlg-count', `${t.label}: ${countText(n)}`), nextBtn(m));
     left.append(row);
     const line = m?.saveLine?.();
     if (line) left.append(h('span', 'dlg-saveline', line));
     const envTxt = m?.envNote?.();
     if (envTxt) right.append(h('span', 'dlg-envnote', envTxt));
-    const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save'); // Q11: the per-tab footer says just Save
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save & Close'); // Q11: the per-tab footer saves just its tab, and the save closes the dialog
     cancel.type = save.type = 'button';
     cancel.onclick = () => { m?.discard?.(); renderFoot(dlg); };
-    save.onclick = () => busyClick(save, async () => { if (await m?.save()) { note(m?.saveNote?.() ?? 'Saved'); renderFoot(dlg); } }); // a model may name its own save word (the Squad tab's override notice, a success note, not the error toast)
-    save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
+    save.onclick = () => busyClick(save, async () => {
+      if (!(await m?.save())) return; // a model may name its own save word (the Squad tab's override notice, a success note, not the error toast)
+      note(m?.saveNote?.() ?? 'Saved');
+      if (countOf(dlg) > 0) return dirtyBar(dlg); // another tab is still dirty: the close ask decides, a save never drops its edits
+      dlg.close();
+    });
+    save.disabled = m?.valid ? !m.valid() : false; // a model may report a field that fails its check
     right.append(cancel, save);
     f.replaceChildren(left, right);
   } else {
     const m = g.model, n = m?.count?.() ?? 0;
-    if (m?.empty?.()) { // the empty state has nothing to save or discard: one Close button
-      const close = h('button', 'btn', 'Close');
-      close.type = 'button';
-      close.onclick = () => dlg.close();
-      f.replaceChildren(h('div', 'dlg-left'), h('div', 'dlg-right', close));
-      return;
-    }
+    if (!n) return closeFoot(); // the clean and the empty dialog alike: one Close, nothing to save
     const row = h('div', 'dlg-lrow');
-    if (n) row.append(h('span', 'dlg-count', countText(n)), nextBtn(m));
+    row.append(h('span', 'dlg-count', countText(n)), nextBtn(m));
     left.append(row);
     const line = m?.saveLine?.();
     if (line) left.append(h('span', 'dlg-saveline', line));
     const envTxt = m?.envNote?.();
     if (envTxt) right.append(h('span', 'dlg-envnote', envTxt));
-    const cancel = h('button', 'btn', 'Cancel'), save = h('button', `btn${n ? ' pri' : ''}`, 'Save');
+    const cancel = h('button', 'btn', 'Cancel'), save = h('button', 'btn pri', 'Save & Close');
     cancel.type = save.type = 'button';
     cancel.onclick = () => { if (countOf(dlg) > 0) return dirtyBar(dlg); m?.discard?.(); dlg.close(); };
     save.onclick = () => busyClick(save, async () => { if (await m?.save()) { dlg.close(); note('Saved'); } });
-    save.disabled = !n || (m?.valid ? !m.valid() : false); // a model may report a field that fails its check
+    save.disabled = m?.valid ? !m.valid() : false; // a model may report a field that fails its check
     right.append(cancel, save);
     f.replaceChildren(left, right);
   }
@@ -379,15 +388,18 @@ function closeDlg(dlg) {
 
 // One form, one footer (the standalone global dialogs). model = { count(), discard(), save(), next(), valid?(),
 // names?() (the edited field labels, for the dirty bar), saveLine?() (a line under the counter while a save
-// would change stored files), envNote?() (the amber note next to Save, Q8-A), empty?() (a Close-only footer) }.
+// would change stored files), envNote?() (the amber note next to Save, Q8-A) }. A clean model shows the
+// Close-only footer, a dirty one Cancel and Save & Close.
 export function guardDlg(dlg, model) {
   guards.set(dlg, { model });
   renderFoot(dlg);
 }
 
 // Per-tab saving (Workspace setup, C8). tabs = [{ label, model }]; the returned controller sets the
-// active tab and redraws the footer. A tab model may carry saveNote(): the word its own successful
-// save notes, in place of the generic "Saved" (the Squad tab's override notice).
+// active tab and redraws the footer. The footer's Save & Close saves the active tab, then closes the
+// dialog (the dirty close bar holds it while another tab still holds changes). A tab model may carry
+// saveNote(): the word its own successful save notes, in place of the generic "Saved" (the Squad
+// tab's override notice).
 export function guardTabs(dlg, tabs) {
   const g = { tabs, active: 0 };
   guards.set(dlg, g);

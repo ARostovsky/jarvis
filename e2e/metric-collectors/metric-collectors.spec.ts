@@ -143,7 +143,7 @@ test('the Panel metrics tab of Workspace setup: checkboxes, always, off by defau
   await openTab();
   const dlg = page.locator('#wsSetup'), right = dlg.locator('.mt-rpane');
   const box = (l: string) => right.locator('.mt-mrow', { hasText: l }).locator('input');
-  const save = async () => { await dlg.getByRole('button', { name: 'Save' }).click(); await expect(page.locator('#note')).toHaveText('Saved'); };
+  const save = async () => { await dlg.getByRole('button', { name: 'Save & Close' }).click(); await expect(page.locator('#note')).toHaveText('Saved'); await expect(dlg).not.toBeVisible(); };
   // always: no checkbox at all; the reason of an off-by-default metric says who says off
   await expect(right.locator('.mt-mrow', { hasText: 'Running' }).locator('input')).toHaveCount(0);
   await expect(right.locator('.mt-mrow', { hasText: 'Running' })).toHaveAttribute('title', 'Always shown, set in Metric collectors');
@@ -158,6 +158,7 @@ test('the Panel metrics tab of Workspace setup: checkboxes, always, off by defau
   await expect(card.locator('.mt', { hasText: 'Hit rate' })).toHaveCount(1); // the panel follows the save at once
   await expect.poll(over).toEqual({ [`${src.name}/hit`]: true });
   // hide one: only a difference from the default is stored
+  await openTab(); // Save & Close closed the dialog: reopen for the next edit
   await box('Queued').uncheck();
   await save();
   await expect(card.locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
@@ -181,6 +182,7 @@ test('the Panel metrics tab of Workspace setup: checkboxes, always, off by defau
   await save();
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(1);
   // Reset defaults removes every override, so the default-hidden metric is hidden again
+  await openTab(); // Save & Close closed the dialog: reopen for the next edit
   await dlg.getByRole('button', { name: 'Reset defaults' }).click();
   await save();
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Hit rate' })).toHaveCount(0);
@@ -455,7 +457,7 @@ test('cards and tiles reorder by drag and Alt+Arrow, the order is kept per works
   await openSetup(page, ws, 'metrics');
   await expect(page.locator('#wsSetup .mt-crow')).toHaveCount(2); // wait for the tab's own load, or the reset races it
   await page.locator('#wsSetup').getByRole('button', { name: 'Reset order' }).click();
-  await page.locator('#wsSetup').getByRole('button', { name: 'Save' }).click();
+  await page.locator('#wsSetup').getByRole('button', { name: 'Save & Close' }).click();
   await expect(page.locator('#note')).toHaveText('Saved');
   await expect.poll(cards).toEqual(names);
   await expect.poll(labels).toEqual(base);

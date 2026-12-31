@@ -60,7 +60,7 @@ test('propose_runner_source shows the card, Approve installs it and the arbiter 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Runners…' }).click();
   await expect(page.locator('#runners .md-list')).toContainText(`${draft.name}`); // pending proposals are listed in the dialog
-  await page.locator('#runners').getByRole('button', { name: 'Close' }).click();
+  await page.locator('#runners .dlg-foot').getByRole('button', { name: 'Close' }).click(); // the clean footer closes the dialog
   await card.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(card).toHaveCount(0);
   await expect.poll(async () => (await draft.info(page))?.status).toBe('approved');
@@ -85,8 +85,10 @@ test('Runners dialog keeps unsaved switch changes over a refresh and an all-on s
   await expect(row).toHaveClass(/chg/); // the edit survives the rebuild
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click(); // everything back on
-  // the row is clean again: SAVE is a disabled ghost, the X closes the dialog without a guard
-  await expect(page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save' })).toBeDisabled();
+  // the row is clean again: the footer is one active Close, no Cancel, no Save & Close
+  await expect(page.locator('#runners .dlg-foot').getByRole('button', { name: 'Close' })).toBeEnabled();
+  await expect(page.locator('#runners .dlg-foot').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(page.locator('#runners .dlg-foot').getByRole('button', { name: 'Save & Close' })).toHaveCount(0);
   await page.locator('#runners .dlg-x').click();
   await expect(page.locator('#runners')).not.toBeVisible();
   const w = (await (await page.request.get('/api/workspaces')).json()).workspaces.find((x: any) => x.id === ws);

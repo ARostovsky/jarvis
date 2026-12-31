@@ -29,13 +29,14 @@ test('every change saves at once, an identical PATCH writes nothing, close write
   }
   await open(page, nA);
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
-  // hide one metric in the Panel metrics tab of Workspace setup: the Save button writes the file
+  // hide one metric in the Panel metrics tab of Workspace setup: the Save & Close button writes the file and closes the dialog
   const hide = async (ws: string, id: string) => {
     await openSetup(page, ws, 'metrics');
     const dlg = page.locator('#wsSetup');
     await dlg.locator(`.mt-mrow[data-k="${src.name}/${id}"] input`).uncheck();
-    await dlg.getByRole('button', { name: 'Save' }).click();
+    await dlg.getByRole('button', { name: 'Save & Close' }).click();
     await expect(page.locator('#note')).toHaveText('Saved');
+    await expect(dlg).not.toBeVisible();
   };
   await hide(wsA, 'queued');
   await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
@@ -107,9 +108,9 @@ test.describe('server restart', () => {
     await expect(metricCard(page, src.name)).toHaveClass(/st-ok/);
     await openSetup(page, ws, 'metrics');
     await page.locator(`#wsSetup .mt-mrow[data-k="${src.name}/queued"] input`).uncheck();
-    await page.locator('#wsSetup').getByRole('button', { name: 'Save' }).click();
+    await page.locator('#wsSetup').getByRole('button', { name: 'Save & Close' }).click();
+    await expect(page.locator('#wsSetup')).not.toBeVisible(); // Save & Close saved the tab and closed the dialog
     await expect(metricCard(page, src.name).locator('.mt', { hasText: 'Queued' })).toHaveCount(0);
-    await page.keyboard.press('Escape'); // clean since the save: it closes at once
     await metricsBlock(page).getByRole('button', { name: 'Metrics panel settings' }).click();
     await page.locator('.ms-cfg').getByRole('checkbox', { name: 'Show graphs' }).uncheck();
     await expect.poll(() => uiOf().over).toEqual({ [`${src.name}/queued`]: false });

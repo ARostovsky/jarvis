@@ -178,14 +178,14 @@ Every job keeps a log of its run: one run is one job (one `runnerId`) from the m
 The Settings menu opens the global dialog (subtitle "All workspaces"); the **Runners** tab of Workspace setup opens the same view for one workspace (subtitle "Workspace <name>").
 
 - The left list holds one row per runner source with its state chip; the right pane shows the detail of the selected one.
-- Save sits in the footer and applies every changed row at once; a changed row shows a fill and an Undo link until then.
+- The footer follows the shared save-footer rule: one **Close** while nothing changed, **Cancel** and **Save & Close** once a row holds changes. Save & Close applies every changed row at once and then closes the dialog; a changed row shows a fill and an Undo link until then.
 - The Settings tab follows the Connections dialog pattern:
   - the sections (Runner settings, Facts) hold their bold title and muted caption in a left column;
   - every row is one grid with a plain 140 px label column, the field on the same line and a thin divider;
   - the seconds fields (Poll every, Queue tick) are uniform 84 px boxes with the muted unit "s" inside at their left and one-click preset chips right of them;
   - the Label and Keep logs rows sit in the same grid;
   - a seconds box showing its placeholder (no override yet) hides the unit, so the two never smear.
-- An invalid number shows its plain-word rule in the row's second line and keeps Save off; a blocked Save renders in a clearly disabled style.
+- An invalid number shows its plain-word rule in the row's second line and keeps Save & Close off; a blocked Save & Close renders in a clearly disabled style.
 - The Poll every rule quotes the `limits` (`minPollS`..`maxPollS`) of `runners.json`, the same bounds the server enforces.
 - The Facts render as standard rows of the same grid and value style; the Approved row carries the exact stamp (DD-MM-YYYY HH:mm), not a relative age.
 - The list: the rows that run first, alphabetical, then the lower sublist. In workspace scope "Not running here" holds disabled here, disabled everywhere, failed and not approved rows, all in grey. In global scope "Disabled everywhere" holds exactly the sources turned off everywhere.
