@@ -36,7 +36,7 @@ const draft = () => {
   return d;
 };
 
-test('host_load says missing, not stale, when no workspace allows the collector: the hub never polls it', async () => {
+test('host_load falls back to the os probe, not stale, when no workspace allows the collector: the hub never polls it', async () => {
   const w = addWorkspace('hl-nobody', undefined, {}, notes, undefined, undefined, ['other']), id = w.meta.id; // the list excludes host-metrics
   writeFileSync(ctl, JSON.stringify({ schema: 1, metrics: [{ id: 'load1', label: 'Load 1m', value: 2.3 }] }));
   const n = log(id).length;
@@ -53,7 +53,9 @@ test('host_load says missing, not stale, when no workspace allows the collector:
     }
     throw new Error('no host_load result');
   };
-  assert.deepEqual(await load(), { verdict: null, values: null, ageS: null, status: 'missing' }); // approved but never polled: nothing is wrong, no cry of stale
+  const silent = await load();
+  assert.equal(silent.status, 'fallback'); // approved but never polled: the built-in os probe answers, not the collector
+  assert.ok(['ok', 'hold', 'bad'].includes(silent.verdict) && typeof silent.values.load1 === 'number' && silent.ageS === 0);
   rmSync(join(getCollectorConfig().paths.sourcesDir, 'host-metrics'), { recursive: true, force: true }); // the next test starts from no folder again
 });
 
@@ -80,7 +82,7 @@ test('every agent gets host_load pre-approved and the pacing rule, whatever the 
   } finally { restore(); }
 });
 
-test('host_load answers from the hub sample: ok with values, then hold, bad, stale, disabled, unapproved - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
+test('host_load answers from the hub sample: ok with values, then hold, bad, stale, and the fallback probe on the silent branches - slow lane', { skip: process.env.JARVIS_TEST_LANE === 'fast' }, async () => {
   const w = addWorkspace('hl-flow', undefined, {}, notes), id = w.meta.id;
   // A queued turn (the approval note) ends with an empty result first, so wait for the result that carries the tool's JSON.
   const load = async () => {
@@ -95,7 +97,9 @@ test('host_load answers from the hub sample: ok with values, then hold, bad, sta
   };
   const untilStatus = async (want: string) => { for (let i = 0; i < 50; i++) { if ((await load()).status === want) return; await new Promise((r) => setTimeout(r, 300)); } assert.equal((await load()).status, want); };
 
-  assert.deepEqual(await load(), { verdict: null, values: null, ageS: null, status: 'missing' }); // no folder yet
+  const bare = await load();
+  assert.equal(bare.status, 'fallback'); // no folder yet: the built-in os probe answers
+  assert.ok(['ok', 'hold', 'bad'].includes(bare.verdict) && typeof bare.values.load1 === 'number' && bare.ageS === 0);
   writeFileSync(ctl, JSON.stringify({ schema: 1, metrics: [{ id: 'load1', label: 'Load 1m', value: 2.3 }, { id: 'ramUsedPct', label: 'RAM used', value: 54, unit: '%' }, { id: 'diskFreePct', label: 'Disk free', value: 21 }] }));
   const n = log(id).length;
   w.tellArbiter(`tool mcp__jarvis__propose_metric_collector ${JSON.stringify({ name: 'host-metrics', dir: draft(), report: 'metric-collector-check OK' })}\nresult`);
@@ -118,7 +122,26 @@ test('host_load answers from the hub sample: ok with values, then hold, bad, sta
   await untilStatus('stale');
   assert.deepEqual(await load(), { verdict: null, values: null, ageS: null, status: 'stale' });
   setGlobalEnabled('host-metrics', false); // the Runs choice Nowhere
-  assert.deepEqual(await load(), { verdict: null, values: null, ageS: null, status: 'disabled' });
+  assert.equal((await load()).status, 'fallback'); // the collector is off: the probe answers, never the bare status
   appendFileSync(join(getCollectorConfig().paths.sourcesDir, 'host-metrics', 'run.mjs'), '\n// changed'); // the program script changed since approval: it needs approval again (a manifest edit would not)
-  assert.deepEqual(await load(), { verdict: null, values: null, ageS: null, status: 'unapproved' });
+  assert.equal((await load()).status, 'fallback'); // the pin check names the change in the panel, the probe still answers
+});
+
+test('the built-in fallback probe: live numbers marked as fallback, the collector statuses only when the probe itself fails', async () => {
+  const { hostLoad, fallbackHostLoad } = await import('../../src/metric-collectors/host-load.ts');
+  const boom = () => { throw new Error('no os.loadavg here'); };
+  const hub = {} as any, noFolder = { folderOf: () => join(tmp, 'no-such-folder') } as any;
+  const okOrProbe = (r: any) => assert.ok(['ok', 'hold', 'bad'].includes(r.verdict) && typeof r.values.load1 === 'number' && r.values.cores >= 1 && r.ageS === 0 && r.status === 'fallback');
+  okOrProbe(hostLoad(noFolder, hub)); // the real probe: missing collector, live answer
+  assert.deepEqual(hostLoad(noFolder, hub, () => 0, boom), { verdict: null, values: null, ageS: null, status: 'missing' }); // the probe failed: the bare status
+  const approved = { folderOf: () => tmp, info: () => ({ state: 'approved' }) } as any;
+  const changed = { folderOf: () => tmp, info: () => ({ state: 'changed' }) } as any;
+  assert.equal(hostLoad(changed, hub, () => 0, boom).status, 'unapproved'); // a probe failure on each silent branch keeps its own status
+  setGlobalEnabled('host-metrics', false);
+  assert.equal(hostLoad(approved, hub, () => 0, boom).status, 'disabled');
+  setGlobalEnabled('host-metrics', true);
+  const at = (load1: number, cores: number) => fallbackHostLoad(() => ({ load1, load5: 1, load15: 1, cores }));
+  assert.deepEqual(at(2, 16), { verdict: 'ok', values: { load1: 2, load5: 1, load15: 1, cores: 16, core_load: 12.5 }, ageS: 0, status: 'fallback' });
+  assert.equal(at(20, 16).verdict, 'hold'); // 125 percent of the cores: the collector's warn threshold
+  assert.equal(at(32, 16).verdict, 'bad'); // 200 percent: the collector's bad threshold
 });

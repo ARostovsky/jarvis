@@ -40,6 +40,15 @@ test('the wide header: a failed collector is a "1 failed" chip with the error in
   await expect(metricCard(page, src.name)).toHaveCount(0, { timeout: 15_000 });
   const chip = blk.locator('.pn-sum-w .chip.crit');
   await expect(chip).toHaveText('1 failed');
+  // every collector failed, so no card is left: the body names the collector and the error instead of staying blank
+  const why = blk.locator('.ms-fail');
+  await expect(why.locator('p')).toHaveCount(1);
+  await expect(why).toContainText(src.name);
+  await expect(why).toContainText('Last poll failed: fake metric collector: backend refused the request');
+  await why.getByRole('button', { name: 'Open collectors dialog' }).click();
+  await expect(page.locator('#collectors .md-row.sel')).toHaveAttribute('data-name', src.name);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#collectors')).not.toBeVisible();
   await expect(chip).toHaveAttribute('role', 'button');
   await expect(chip).toHaveAttribute('title', /Last poll failed: fake metric collector: backend refused the request/); // the error line in the tooltip (M8)
   await chip.click();
@@ -51,6 +60,7 @@ test('the wide header: a failed collector is a "1 failed" chip with the error in
   src.mode('ok');
   await expect(metricCard(page, src.name)).toHaveClass(/st-ok/, { timeout: 30_000 });
   await expect(blk.locator('.pn-sum-w .chip')).toHaveText(['1 collector']); // nothing wrong: the neutral total
+  await expect(why).toHaveCount(0);
 });
 
 test('the graphs switch lives in the gear popover, not the head; the Panel metrics button opens the panel-layout tab, no hidden count anywhere', async ({ page }) => {
@@ -246,6 +256,7 @@ test('the narrow header: the count chips collapse into one "N issues" chip, the 
   await expect(metricCard(page, ok.name).locator('.mt')).toHaveCount(2, { timeout: 15_000 });
   bad.mode('exit'); // one failed collector, two warning metrics: the parts sum to 3
   await expect(metricCard(page, bad.name)).toHaveCount(0, { timeout: 15_000 });
+  await expect(blk.locator('.ms-fail')).toHaveCount(0); // a card is left: the failure stays on the header chip
   await panelW(page, 440);
   const one = blk.locator('.pn-sum .pn-sum-1');
   await expect(one).toHaveText('3 issues');
