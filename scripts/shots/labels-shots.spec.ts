@@ -349,7 +349,7 @@ test('labels-graph-8: the node labels, sub-labels and the core label', async ({ 
   await expect(node).toHaveClass(/running/);
   await expect(node.locator('.sub')).toBeVisible();
   await audit(page, 'labels-graph-8', null, [
-    { sel: '.node text:not(.sub):not(.act)', min: 1, tier: 'node-name', size: '15px', weight: '400', fill: '--text' },
+    { sel: '.node text:not(.sub):not(.st):not(.act)', min: 1, tier: 'node-name', size: '15px', weight: '400', fill: '--text' },
     { sel: '.node .sub', min: 1, tier: 'graph-sub', size: '12px', weight: '400', fill: '--cyan' }, // a running node sets --c to the bright cyan; the idle and stopped states paint var(--label) instead (graph-shots)
     { sel: '#core > text', size: '22px', weight: '600', fill: '--text', ls: 0.3 }, // the JARVIS label; the badge text is the 12px tier of the graph
   ]);
@@ -358,10 +358,10 @@ test('labels-graph-8: the node labels, sub-labels and the core label', async ({ 
   // below shows it: the selection is pinned in frame before the png is taken
   await node.press('Enter'); // the graph keeps moving and the node can sit under the core disc, so no click (the select key path, archive-shots pattern)
   await expect(node).toHaveClass(/selected/);
-  const name = node.locator(':scope > text:not(.sub):not(.act)'); // direct child: the badge's own text nest is not the name
+  const name = node.locator(':scope > text:not(.sub):not(.st):not(.act)'); // direct child: the badge's own text nest is not the name
   await expect(name).toBeVisible(); // the selected node's name text is in the shot, not only its style
   await audit(page, 'labels-graph-8', null, [
-    { sel: '.node.selected text:not(.sub):not(.act)', min: 1, tier: 'node-name-selected', size: '15px', weight: '600', fill: '--text' },
+    { sel: '.node.selected text:not(.sub):not(.st):not(.act)', min: 1, tier: 'node-name-selected', size: '15px', weight: '600', fill: '--text' },
   ]);
   // selection switches #nodes to the focus layout, so the node travels for .8s (transform transition)
   // and the lock-on reticle runs its .35s scale-in: wait both out before any box is read. The reticle
@@ -392,7 +392,7 @@ test('labels-graph-8: the node labels, sub-labels and the core label', async ({ 
   // exists, and the in-frame assert below pins them all inside the frame.
   const boxes = await page.evaluate(() => {
     const out: { s: string; b: [number, number, number, number] }[] = [];
-    for (const [s, e] of [['core', document.querySelector('#core')], ['ring', document.querySelector('.node.selected .ring')], ['name', document.querySelector('.node.selected > text:not(.sub):not(.act)')], ['sub', document.querySelector('.node.selected > text.sub')], ['lock', document.querySelector('#lock')], ['halo', document.querySelector('.node.selected .halo')], ['tabs', document.querySelector('#tabs')]] as [string, Element | null][]) {
+    for (const [s, e] of [['core', document.querySelector('#core')], ['ring', document.querySelector('.node.selected .ring')], ['name', document.querySelector('.node.selected > text:not(.sub):not(.st):not(.act)')], ['sub', document.querySelector('.node.selected > text.sub')], ['lock', document.querySelector('#lock')], ['halo', document.querySelector('.node.selected .halo')], ['tabs', document.querySelector('#tabs')]] as [string, Element | null][]) {
       if (!e) continue;
       const r = e.getBoundingClientRect();
       out.push({ s, b: [r.x, r.y, r.width, r.height] });
@@ -404,7 +404,7 @@ test('labels-graph-8: the node labels, sub-labels and the core label', async ({ 
   // assert-before-shoot, no wait in between: the stable surfaces sit fully inside the clip
   const escaped = await page.evaluate(([cx, cy, cw, ch]) => {
     const bad: string[] = [];
-    for (const [s, e] of [['ring', document.querySelector('.node.selected .ring')], ['name', document.querySelector('.node.selected > text:not(.sub):not(.act)')], ['sub', document.querySelector('.node.selected > text.sub')], ['tabs', document.querySelector('#tabs')]] as [string, Element | null][]) {
+    for (const [s, e] of [['ring', document.querySelector('.node.selected .ring')], ['name', document.querySelector('.node.selected > text:not(.sub):not(.st):not(.act)')], ['sub', document.querySelector('.node.selected > text.sub')], ['tabs', document.querySelector('#tabs')]] as [string, Element | null][]) {
       if (!e) { bad.push(`${s} missing`); continue; }
       const r = e.getBoundingClientRect();
       if (!(r.x >= cx - 1 && r.y >= cy - 1 && r.x + r.width <= cx + cw + 1 && r.y + r.height <= cy + ch + 1)) bad.push(`${s} ${JSON.stringify([r.x, r.y, r.width, r.height])} escapes ${JSON.stringify([cx, cy, cw, ch])}`);
@@ -550,7 +550,7 @@ const FAMILY: [string, RegExp][] = [
   ['status.css', /#via\b|#conn\b|#hint\b|\.hpop\b/],
   ['tabs.css', /#tabs\b|\.tcost\b|\.mail\b|\.tn\b/],
   ['panel.css', /#panel (header )?h2|#pmeta\b|#taskrow\b|#cwdrow\b|#stepprompt\b|#panel hr\.sep\b|#log th\b|#log \.codeblock button|#log:not\(\.hide-ts\) \[data-ts\]::before/],
-  ['graph.css', /\.node\b[^{]*?(text|\.sub|\.act)\b|#core text\b|\.badge(\.\w+)? text\b/],
+  ['graph.css', /\.node\b[^{]*?(text|\.sub|\.st|\.act)\b|#core text\b|\.badge(\.\w+)? text\b/],
   ['metrics.css', /\.ms-tag\b|\.ms \.grp\b|\.ms \.lb\b/],
   ['pins.css', /#pinDlg (label|\.hint)\b/],
   ['squads.css', /#squadListQ\b|#squadList \.sp-(name|sub|tag)\b|#squadList \.(sq-head|sq-newdef)\b/],

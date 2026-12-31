@@ -59,7 +59,7 @@ body.panel-open svg {
 .node.selected .ring {
   fill: rgba(8, 52, 80, .95);
 }
-.node.selected text:not(.sub):not(.act) {
+.node.selected text:not(.sub):not(.st):not(.act) {
   fill: var(--text);
   font-weight: 600;
 }
@@ -209,15 +209,29 @@ body.panel-open svg {
   fill: var(--c, var(--cyan-dim));
   font-size: 12px;
 }
+/* line 2, the status word alone (Q40-A): the state's ink */
+.node .st {
+  fill: var(--c, var(--cyan-dim));
+  font-size: 12px;
+}
 /* the ring dims with the state, the caption must not: the idle and stopped inks sit under 3:1 on the graph ink */
 .idle .sub,
-.stopped .sub {
+.stopped .sub,
+.idle .st,
+.stopped .st {
   fill: var(--label);
 }
+/* the peek tail (Q41-D): under the status word only while a running agent streams or calls a tool, a
+   fade in and a self-expiring fade out, gone between peeks */
 .node .act {
   fill: var(--muted);
   font-size: 12px;
   font-family: var(--font-mono);
+  opacity: 0;
+  transition: opacity .35s;
+}
+.node .act.peek {
+  opacity: 1;
 }
 .running {
   --c: var(--cyan);

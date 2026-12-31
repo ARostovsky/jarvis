@@ -97,7 +97,7 @@ test('hero.png: Jarvis in the middle, the team that fixed the nightly build arou
   // No backing highlight on the subagent caption rows: the paint-order stroke halo the graph once
   // painted behind the .sub and .act label lines is gone from the product, and this assert keeps
   // it from creeping back into the frame (and the png) silently.
-  const caps = await page.evaluate(() => [...document.querySelectorAll('#nodes .node :is(.sub, .act)')].map((t) => { const s = getComputedStyle(t); return `${s.paintOrder}/${s.stroke}`; }));
+  const caps = await page.evaluate(() => [...document.querySelectorAll('#nodes .node :is(.sub, .st, .act)')].map((t) => { const s = getComputedStyle(t); return `${s.paintOrder}/${s.stroke}`; }));
   expect(caps.length, 'the hero graph paints subagent caption rows').toBeGreaterThan(0);
   expect([...new Set(caps)], 'a node caption row carries a backing highlight').toEqual(['normal/none']);
   await expect(page.locator('#log')).toContainText('nightly build is green again');
@@ -456,7 +456,8 @@ test('fold.png + fold-gray.png: the leads open with their helpers, and the gray 
   for (const n of KEEPERS.map((k) => k.slice(0, 12))) { // the map's 12-glyph name cut (nodes.js short): a 13-char keeper matches by its rendered prefix
     const gray = page.locator('#nodes .node', { hasText: n });
     await expect(gray).toHaveClass(/^(?!.*folded).*gray$/); // every keeper sits on the open gray orbit
-    await expect(gray.locator('.sub')).toHaveText(/^idle · 2[56]m$/); // the gray label trades the model line for the status and age
+    await expect(gray.locator('.sub')).toHaveText(/^2[56]m$/); // the gray label trades the model line for the age; the status word sits on its own line
+    await expect(gray.locator('.st')).toHaveText('idle');
   }
   await expect(page.locator('#coreGray')).toHaveText('−'); // the open pool's close affordance parked on the core's rim
   await expect(page.locator('#coreGrayMore')).toBeHidden(); // nothing remains: the remainder is gone

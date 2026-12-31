@@ -29,9 +29,10 @@ export const grayN = (id) => grayClicks()[id] ?? (id === ARBITER ? 0 : 1);
 // Reveals page newest-first: `since` is the start of an agent's current idle stretch, the moment it
 // last finished, so an open pool shows the most recently stopped agents, never day-old ones first.
 export const newestFirst = (arr) => arr.sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
-// A gray-pool agent trades the model line of its sub-label for its age: the age is what the pool is about.
+// A gray-pool agent trades the model line of its sub-label for its age: the age is what the pool is about,
+// and the status word below carries the state on its own (Q40-A).
 const ageShort = (ms) => { const m = Math.max(1, Math.round(ms / 6e4)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
-export const grayLabel = (a) => `${a.agent.status} · ${ageShort(Date.now() - (a.since ?? 0))}`;
+export const grayLabel = (a) => ageShort(Date.now() - (a.since ?? 0));
 // Single agents of Jarvis can be hidden by hand; one comes back when it, or one of its sub-agents, turns busy after the hide time (by the event's `at`, so replayed history from before the hide never unhides).
 const hiddenSets = {};
 // Entries from before hide times were stored are `true`: they count as hidden now, so replayed history stays older and live work still unhides.

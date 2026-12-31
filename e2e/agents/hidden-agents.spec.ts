@@ -231,7 +231,7 @@ test('a lead fan pages its long-stopped moons newest-first behind the gray contr
   // newest first: old4 stopped last, so the open pool pages old4, old3 and old2 before the day-old old1
   for (const o of [olds[3], olds[2], olds[1]]) {
     await expect(o).not.toHaveClass(/folded/); // the open pool shows the three newest stopped moons
-    await expect(o.locator('.sub')).toHaveText(/^stopped · \d+m$/); // the gray label trades the model line for the age
+    await expect(o.locator('.sub')).toHaveText(/^\d+m$/); // the gray label trades the model line for the age
   }
   await expect(olds[0]).toHaveClass(/folded/); // the oldest stays behind the remainder
   await expect(lead.locator('.badge.gray:not(.more)')).toHaveText('−'); // the open pool's minus, parked on the lead's own rim
@@ -340,7 +340,7 @@ test('both cyan minuses stay over dimmed idle moons, and each takes them', async
   await lead.locator('.badge:not(.gray)').dispatchEvent('pointerdown'); // unfold: the dimmed moons sit on the gray arc
   for (const n of ['dim1', 'dim2']) {
     await expect(dim(n)).not.toHaveClass(/folded/);
-    await expect(dim(n).locator('.sub')).toHaveText(/^idle · \d+m$/);
+    await expect(dim(n).locator('.sub')).toHaveText(/^\d+m$/);
   }
   await expect(lead.locator('.badge:not(.gray)')).toHaveText('−'); // the regression: the lead minus renders over dimmed idle moons, nothing hidden yet
   await expect(page.locator('#coreBadge')).toHaveText('−'); // the core minus is full-reach too: the dimmed gray moons of a visible lead are takeable through it
@@ -391,7 +391,7 @@ test('the core gray handle toggles the gray tail of the newest three, strictly i
   // newest first: stale4 stopped last, so the open pool pages stale4, stale3 and stale2 before stale1
   for (const n of ['stale2', 'stale3', 'stale4']) {
     await expect(stale(n)).not.toHaveClass(/folded/);
-    await expect(stale(n).locator('.sub')).toHaveText(/^stopped · \d+m$/);
+    await expect(stale(n).locator('.sub')).toHaveText(/^\d+m$/);
   }
   await expect(stale('stale1')).toHaveClass(/folded/); // the oldest waits behind the remainder
   await expect(handle).toHaveText('−'); // the open pool's rim minus, on the arbiter's rim at any depth

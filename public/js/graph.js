@@ -330,7 +330,7 @@ function place(a) {
     const c = clip(o.x, o.y, x2, y2, -72, 128, 72, 162); // the JARVIS label: 22px, wide letter spacing, baseline at y 150; t runs on the whole o-to-node span, so the trimmed start can never fall back toward the core
     if (c) { const t = Math.min(1, c[1] + 6 / d); x1 = o.x + dx * t; y1 = o.y + dy * t; }
   }
-  const c = clip(x1, y1, x2, y2, a.p.x - 96, a.p.y + 56, a.p.x + 96, a.p.y + 100); // the sub and act lines
+  const c = clip(x1, y1, x2, y2, a.p.x - 96, a.p.y + 56, a.p.x + 96, a.p.y + 116); // the sub, status and peek lines
   if (c && c[0] > 0) { const t = Math.max(0, c[0] - 6 / d); x2 = x1 + (a.p.x - x1) * t; y2 = y1 + (a.p.y - y1) * t; }
   a.link.setAttribute('x1', x1);
   a.link.setAttribute('y1', y1);
