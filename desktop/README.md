@@ -136,6 +136,8 @@ The staged contents of `desktop/resources` are gitignored; only a small
 `README.md` placeholder stays tracked so the build works from a fresh
 checkout without staging.
 
+The desktop version stays numeric (msi cannot bundle prerelease identifiers); package.json may carry the prerelease suffix.
+
 The icon source of truth is `../public/favicon.svg` (the web favicon).
 `cargo install resvg --locked` once, then after changing the SVG:
 

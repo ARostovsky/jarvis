@@ -1,6 +1,6 @@
 [package]
 name = "jarvis-desktop"
-version = "0.1.0"
+version = "1.1.1"
 description = "Tauri shell for the jarvis loopback server"
 edition = "2021"
 
