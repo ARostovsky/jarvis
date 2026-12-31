@@ -129,6 +129,8 @@ test('a cut outgoing line unfolds its whole local text, and a routed line withou
 // A gated finish on a server of its own (JARVIS_VERIFY_GATE, the turn-end pattern): the finish line renders its
 // header alone - one line, the gate note never a chat line of its own - and the unfold grows the fetched report
 // body with the gate note below it.
+test.describe('gated finish', () => {
+  test.use({ cutStream: true }); // the test stops the server under the open page
 test('a gated finish renders one line, the gate note hides behind the unfold, which grows the body with the note', async ({ page }) => {
   test.setTimeout(60_000);
   const port = MAIN_PORT + 1450, url = `http://127.0.0.1:${port}`, data = tmp('w6gate'), repo = tmp('w6gate-repo');
@@ -173,4 +175,5 @@ test('a gated finish renders one line, the gate note hides behind the unfold, wh
   } finally {
     if (server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; }
   }
+});
 });

@@ -60,9 +60,9 @@ function ownPage(req: IncomingMessage): boolean {
 let voice: { maxS: number } | undefined;
 const PUBLIC = resolve(import.meta.dirname, '..', '..', 'public');
 const ASSET_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
-// The UI is static: index.html at `/`, modules under /js/ and styles under /css/. A strict name pattern (no `%`, no `..`, no dot-segments) and a check that the resolved file lies in public/ keep it from serving anything else; a directory or an unknown path is a plain 404, never index.html.
+// The UI is static: index.html at `/`, modules under /js/, styles under /css/, favicon.svg at the root. A strict name pattern (no `%`, no `..`, no dot-segments) and a check that the resolved file lies in public/ keep it from serving anything else; a directory or an unknown path is a plain 404, never index.html.
 function asset(pathname: string): { file: string; type: string; etag: string } | undefined {
-  if (pathname !== '/' && !/^\/(js|css)\/[\w-]+(\/[\w-]+)*\.(js|css|svg|json)$/.test(pathname)) return undefined;
+  if (pathname !== '/' && !/^\/(js|css)\/[\w-]+(\/[\w-]+)*\.(js|css|svg|json)$/.test(pathname) && !/^\/[\w-]+\.(svg|json)$/.test(pathname)) return undefined;
   const file = resolve(PUBLIC, pathname === '/' ? 'index.html' : pathname.slice(1));
   if (!file.startsWith(PUBLIC + sep)) return undefined;
   const st = statSync(file, { throwIfNoEntry: false });

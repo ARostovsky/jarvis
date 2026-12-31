@@ -33,9 +33,81 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Only publishes what build made; runs no repo code.
+  # Runs repo code (the Tauri shell) with a read-only token and no stored credentials.
+  # Windows and macOS need no system deps: WebView2 ships on windows runners, WKWebView on macOS.
+  desktop:
+    strategy:
+      matrix:
+        # Bundles per OS: ubuntu makes deb + AppImage, windows msi + nsis exe, macos dmg.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install system deps
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Stage bundled payload and node
+        # desktop/resources/server and desktop/resources/node are what desktop/tauri.conf.json
+        # bundles as app resources and desktop/src/lib.rs resolves at runtime.
+        # desktop/.gitignore ignores the dir, so staging never dirties the tree.
+        # Runner node only runs npm ci and the checksum check; the bundled runtime is the downloaded dist.
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Git-bash GNU tar parses the "D:\a\_temp" drive-letter colon as an rsh remote host;
+          # every path below uses the MSYS form instead.
+          case "$RUNNER_OS" in
+            Windows) RT="$(cygpath -u "$RUNNER_TEMP")" ;;
+            *) RT="$RUNNER_TEMP" ;;
+          esac
+          ver="${GITHUB_REF_NAME#v}"
+          sh scripts/package.sh "$RT/pkg" "$ver"
+          mkdir -p desktop/resources/server desktop/resources/node
+          tar -xzf "$RT/pkg/jarvis-v$ver.tar.gz" -C desktop/resources/server --strip-components=1
+          (cd desktop/resources/server && npm ci --omit=dev)
+          case "$RUNNER_OS" in
+            Linux) dist=node-v24.24.0-linux-x64.tar.xz; hash=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;;
+            Windows) dist=node-v24.24.0-win-x64.zip; hash=97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc ;;
+            macOS) dist=node-v24.24.0-darwin-arm64.tar.gz; hash=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
+          esac
+          curl -fsSLo "$RT/$dist" "https://nodejs.org/dist/v24.24.0/$dist"
+          node -e "const c=require('crypto'),f=require('fs');const h=c.createHash('sha256').update(f.readFileSync(process.argv[1])).digest('hex');if(h!==process.argv[2]){console.error('sha256 mismatch');process.exit(1)}" "$RT/$dist" "$hash"
+          # Unix tarballs wrap a top node-v24.24.0-<arch>/ dir; the windows zip extracts flat
+          # via System32 bsdtar (unzip was dropped from windows runners in Git for Windows 2.56).
+          case "$RUNNER_OS" in
+            Windows) /c/Windows/System32/tar.exe -xf "$RT/$dist" -C desktop/resources/node ;;
+            *) tar -xf "$RT/$dist" -C desktop/resources/node --strip-components=1 ;;
+          esac
+      - name: Build desktop app
+        run: cd desktop && cargo tauri build
+      - name: Stage bundles flat
+        # upload-artifact v7 stores files relative to their deepest common ancestor,
+        # so the per-format bundle dirs would nest subdirs inside the artifact zip
+        # and break the flat desktop-dist/* glob in the publish job.
+        shell: bash
+        run: |
+          mkdir -p desktop/bundle-flat
+          find desktop/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' -o -name '*.dmg' \) \
+            ! -name 'linuxdeploy*' \
+            -exec cp {} desktop/bundle-flat/ \;
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-assets-${{ matrix.os }}
+          path: desktop/bundle-flat
+          if-no-files-found: error
+
+  # Only publishes what build and desktop made; runs no repo code.
   publish:
-    needs: build
+    needs: [build, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -44,10 +116,16 @@ jobs:
         with:
           name: release-assets
           path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          # Every desktop-assets-<os> artifact, merged flat into desktop-dist.
+          pattern: desktop-assets-*
+          merge-multiple: true
+          path: desktop-dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
+          gh release create "$GITHUB_REF_NAME" dist/* desktop-dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre

@@ -17,7 +17,7 @@ trap 'rm -rf "$stage"' EXIT INT TERM
 
 # What a run needs stays in; tests, CI files and big screenshots stay out. The one list of exclusions.
 git archive --format=tar --prefix="jarvis-$ver/" HEAD -- . \
-  ':(exclude)e2e' ':(exclude)test' ':(exclude).github' ':(exclude)playwright.config.ts' ':(exclude)docs/screenshots' |
+  ':(exclude)e2e' ':(exclude)test' ':(exclude).github' ':(exclude)playwright.config.ts' ':(exclude)docs/screenshots' ':(exclude)desktop' |
   tar -x -C "$stage"
 printf '%s\n' "$ver" > "$stage/jarvis-$ver/VERSION"
 

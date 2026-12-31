@@ -40,8 +40,15 @@ test('a matching If-None-Match gets 304 without a body, a stale one gets the fil
   assert.equal((await get('/js/main.js', { 'if-none-match': 'W/"stale"' })).status, 200);
 });
 
+test('the favicon is served with its exact type', async () => {
+  const r = await get('/favicon.svg');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'image/svg+xml; charset=utf-8');
+  assert.ok(r.body.includes('<svg'));
+});
+
 test('traversal, directories, other types and unknown paths are 404', async () => {
-  for (const path of ['/js/../../package.json', '/js/%2e%2e/%2e%2e/package.json', '/css/../index.html', '/js/', '/js', '/js/nope.js', '/css/../../src/server/server.ts', '/js/panels', '/index.html', '/js/main.js/x', '/nope']) {
+  for (const path of ['/js/../../package.json', '/js/%2e%2e/%2e%2e/package.json', '/css/../index.html', '/js/', '/js', '/js/nope.js', '/css/../../src/server/server.ts', '/js/panels', '/index.html', '/js/main.js/x', '/nope', '/../../etc/passwd.json', '/favicon.svg/', '/app.ico', '/package.json', '/secret.svg.css']) {
     const r = await get(path);
     assert.equal(r.status, 404, path);
     assert.ok(!r.body.includes('<!doctype'), path);

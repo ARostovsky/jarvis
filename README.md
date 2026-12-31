@@ -39,6 +39,13 @@ jarvis
 Also `jarvis stop|restart|status|logs`; foreground: `npm start`. Then click **NEW WORKSPACE**, name it, optionally give the path to your git project, and describe a goal in the Jarvis chat.
 
 
+## Desktop app
+
+An optional desktop shell for Linux, Windows and macOS: a tray icon and a window over the same UI, started from one click instead of a browser tab.
+
+- **Download** the built assets from the [releases page](https://github.com/ARostovsky/jarvis/releases): `.deb` or `.AppImage` on Linux, `.msi` (or the NSIS setup `.exe`) on Windows, `.dmg` on macOS. For the AppImage: `chmod +x jarvis-desktop_*.AppImage`, then run it. The deb installs with your package manager.
+- **Build it yourself**: see [desktop/README.md](desktop/README.md).
+
 ## Features
 
 ![Jarvis in the center, agents around it, Jarvis's chat on the right](docs/screenshots/hero.png)
