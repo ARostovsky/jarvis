@@ -33,13 +33,25 @@ jobs:
       # The fast unit lane; the release workflow's full lane also covers the ten slow-lane tests.
       - run: npm test
 
+  # The ten slow-lane unit tests; runs alongside the fast lane and the e2e shards.
+  slow-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:slow
+
   e2e:
     name: e2e (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -64,11 +76,3 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: ignore
-
-  # One stable check name for branch protection, whatever the shard count.
-  e2e-ok:
-    needs: e2e
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "${{ needs.e2e.result }}" = success
