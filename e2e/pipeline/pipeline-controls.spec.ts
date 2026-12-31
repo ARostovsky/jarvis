@@ -243,7 +243,8 @@ test('the AUTO tag: cyan on the head while autoscale owns the pool, gone while a
   const b = block(page, 'ctl'), tag = b.locator('.pn-auto');
   await expect(tag).toHaveText('AUTO', { timeout: 15_000 });
   await expect(tag).toHaveAttribute('title', 'Autoscale owns the pool');
-  expect(await tag.evaluate((e) => getComputedStyle(e).color)).toBe('rgb(79, 216, 255)'); // --cyan
+  // one atomic read: the head rebuilds on every pipeline event while the items run, and a locator evaluate can straddle a rebuild and hit the detached old tag
+  expect(await b.evaluate((el) => getComputedStyle(el.querySelector('.pn-auto')!).color)).toBe('rgb(79, 216, 255)'); // --cyan
   const headH = async () => (await b.locator('.pn-h').boundingBox())!.height;
   const withTag = await headH();
   // a pending stepper value hides the tag at once, before the server has suspended anything
