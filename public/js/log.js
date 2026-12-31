@@ -214,11 +214,28 @@ function fillLog(a, all = false) {
   $('log').replaceChildren(...[more, ...(a.loaded ? lines.slice(skip).map((l) => logLine(l.cls, l.text, l.cost, l.at, l.toolUseId, a.durs, l)) : [logLine('meta', 'loading the log…')])].filter(Boolean));
   if (more) more.classList.add('more');
 }
+// The stream's follow decision and its scroll, once per frame: a burst of stream events must not
+// read the box geometry and write the scroll per line (a forced layout per event). The first
+// caller of a frame decides "is the user at the bottom", every caller of that frame shares the
+// answer, and one rAF before the frame's paint writes the scroll, so the painted state is the
+// same as the per-line scroll was. The decision is re-checked at paint time: between it and the
+// rAF the user (or anything) may have scrolled, and a scroll decision made before that scroll
+// must not fire after it - the frame re-validates the position the decision was made at, not the
+// box geometry (the burst's own appends grow the box, and re-reading the gap at paint time would
+// drop a legitimate follow), so the follow fires only if the user still sits where they sat.
+let followStick = false, followMark = 0, followTick = 0;
+export function followLog() {
+  if (!followTick) {
+    const box = $('log');
+    followStick = atBottom(box);
+    followMark = box.scrollTop;
+    followTick = requestAnimationFrame(() => { followTick = 0; if (followStick && box.scrollTop === followMark) box.scrollTop = box.scrollHeight; });
+  }
+}
 export function appendLog(cls, text, cost, at, toolUseId, durs, extra) {
   const box = $('log');
-  const stick = atBottom(box);
+  followLog();
   box.appendChild(logLine(cls, text, cost, at, toolUseId, durs, extra));
-  if (stick) box.scrollTop = box.scrollHeight;
 }
 // A panel above the log can still change height after `select` scrolled (panels redraw on the next tick): keep the bottom when the log was at the bottom before the resize, leave a log the user scrolled up alone. Judged against the old height: a scroll event arrives after the resize and would already see a gap.
 {

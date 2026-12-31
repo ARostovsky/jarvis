@@ -144,7 +144,17 @@
     min-width: 6ch;
   }
 }
+/* the manual-order edge pulse: the bar keeps its width, the glow rides a shadow-only overlay whose
+   opacity animates, so the blur is painted once and the compositor fades it */
 .jr.hot::before {
+  width: 5px;
+}
+.jr.hot::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
   width: 5px;
   box-shadow: 0 0 10px 1px var(--red);
   animation: pnhot 1.6s ease-in-out infinite;

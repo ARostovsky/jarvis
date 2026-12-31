@@ -4,8 +4,7 @@ import { layout } from './graph.js';
 import { removeMemoryProposal, showMemoryProposal } from './memory-promotes.js';
 import { metricCollectorsSoon, showCollProposal } from './metric-collectors.js';
 import { runnerPanelSoon, runnerSrcSoon, showProposal } from './runners.js';
-import { appendLog, logEvent, showLog, toolDone } from './log.js';
-import { atBottom } from './markdown.js';
+import { appendLog, followLog, logEvent, showLog, toolDone } from './log.js';
 import { addAgent, pulse, removeAgent, setStatus } from './nodes.js';
 import { schedulePanels } from './panels/body.js';
 import { cpop, cpopClose } from './panels/columns.js';
@@ -69,11 +68,10 @@ export const handlers = {
     if (a.act) { a.act.textContent = '…' + a.live.replace(/\s+/g, ' ').slice(-22); peek(a); }
     if (selected === e.agentId) {
       const box = $('log');
-      const stick = atBottom(box); // follow the stream only if the user hasn't scrolled up
       let live = box.querySelector('.live');
       if (!live) { appendLog('live', ''); live = box.querySelector('.live'); }
       live.textContent = a.live;
-      if (stick) box.scrollTop = box.scrollHeight;
+      followLog(); // follows the stream only if the user hasn't scrolled up; one scroll per frame (log.js)
     }
   },
   spawned: (e) => addAgent(e.agent, e.at ?? 0),

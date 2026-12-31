@@ -236,7 +236,17 @@ body.panel-open svg {
 .running {
   --c: var(--cyan);
 }
-.running .ring {
+/* the breathe overlay: a stroke-4 twin of the ring, transparent at rest, faded in and out by the
+   compositor. Animating stroke-width itself would repaint the ring's whole glow-filter region every
+   frame; here the filter runs on the twin once at full opacity and only alpha changes */
+.node .breath {
+  fill: none;
+  stroke: var(--c, var(--cyan-dim));
+  stroke-width: 4;
+  filter: url(#glow);
+  opacity: 0;
+}
+.running .breath {
   animation: breathe 1.6s ease-in-out infinite;
 }
 .idle {
@@ -266,7 +276,7 @@ body.panel-open svg {
 }
 @keyframes breathe {
   50% {
-    stroke-width: 4;
+    opacity: 1;
   }
 }
 @keyframes blink {

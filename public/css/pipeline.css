@@ -219,8 +219,21 @@
 .jr.new {
   animation: pnin var(--t-fast) ease-out;
 }
-.jr.chg::before {
+/* the changed-row pulse rides a shadow-only overlay whose opacity animates: the compositor fades a
+   painted glow, the row never repaints its own blur every frame */
+.jr.chg::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  box-shadow: 0 0 12px 2px var(--e);
+  opacity: 0;
   animation: pnpulse .6s ease-out;
+}
+.jr.st-waiting.chg::after {
+  animation: none; /* the waiting row blinks the bar itself instead, its ::before rule below */
 }
 .jr.st-waiting.chg::before {
   animation: blink .8s 1;
@@ -232,18 +245,19 @@
 }
 @keyframes pnhot {
   50% {
-    box-shadow: 0 0 3px var(--red);
+    opacity: .3;
   }
 }
 @keyframes pnpulse {
   40% {
-    box-shadow: 0 0 12px 2px var(--e);
+    opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   #panels,
   #panels *,
-  #panels *::before {
+  #panels *::before,
+  #panels *::after {
     animation: none !important;
     transition: none !important;
   }

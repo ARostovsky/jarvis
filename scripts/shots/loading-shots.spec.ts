@@ -334,13 +334,14 @@ test('loading-nodes-9: a running node breathes, its halo rotates and the Jarvis 
   await expect.poll(spawnedId(ws, 'worker')).toBeTruthy();
   const n = node(page, 'worker');
   await expect(n).toHaveClass(/running/);
-  // the node's busy tier: the ring r38 breathes between 2px and 4px, the halo r50 rotates
+  // the node's busy tier: the ring r38 stays put, its stroke-4 .breath twin fades in and out (the
+  // compositor-friendly breathe), the halo r50 rotates
   const nodeTier = await n.evaluate((e) => {
-    const ring = e.querySelector('.ring')!, halo = e.querySelector('.halo')!;
-    const rs = getComputedStyle(ring), hs = getComputedStyle(halo);
-    return { ringR: ring.getAttribute('r'), ringAnim: rs.animationName, haloR: halo.getAttribute('r'), haloAnim: hs.animationName, haloDur: hs.animationDuration };
+    const ring = e.querySelector('.ring')!, breath = e.querySelector('.breath')!, halo = e.querySelector('.halo')!;
+    const rs = getComputedStyle(ring), bs = getComputedStyle(breath), hs = getComputedStyle(halo);
+    return { ringR: ring.getAttribute('r'), ringAnim: rs.animationName, breathR: breath.getAttribute('r'), breathAnim: bs.animationName, breathDur: bs.animationDuration, haloR: halo.getAttribute('r'), haloAnim: hs.animationName, haloDur: hs.animationDuration };
   });
-  expect(nodeTier).toEqual({ ringR: '38', ringAnim: 'breathe', haloR: '50', haloAnim: 'spin', haloDur: '12s' });
+  expect(nodeTier).toEqual({ ringR: '38', ringAnim: 'none', breathR: '38', breathAnim: 'breathe', breathDur: '1.6s', haloR: '50', haloAnim: 'spin', haloDur: '12s' });
   // the core mid-turn: the arbiter runs a paced say, so the arcs speed up and the disc pulses
   expect((await post(page, '/api/send', { ws, id: 'arbiter', text: 'pace 400\nsay the deploy window is open and the release branch is ready\nsleep 12000' })).ok()).toBe(true);
   const core = page.locator('#core');
@@ -423,7 +424,7 @@ steps:
   // a state change lights the row's edge pulse: the chg tier of the jobs rows (the window is the
   // 1.5 s after the change first renders, so the poll starts before the change and catches it)
   ci.set('run-1', { state: 'done', label: 'Build one', startedAt: new Date(Date.now() - 120_000).toISOString(), finishedAt: new Date().toISOString() });
-  await expect.poll(() => jobRow(page, ci.name, 'run-1').evaluate((e) => getComputedStyle(e, '::before').animationName), { timeout: 30_000 }).toBe('pnpulse');
+  await expect.poll(() => jobRow(page, ci.name, 'run-1').evaluate((e) => getComputedStyle(e, '::after').animationName), { timeout: 30_000 }).toBe('pnpulse');
   // the control request in flight: the gate holds the pause, the header controls sit disabled
   const gate = hold(page, '**/api/pipelines/cnt/pause*');
   await P.getByRole('button', { name: /pause pipeline cnt/i }).click();
@@ -574,7 +575,7 @@ test('the loading rules carry no raw hex colors outside the two documented mocku
   const fams: [string, RegExp][] = [
     ['status.css', /(^|[\s,>~])(#health|\.hdot\.probe)([\s,:.[-]|$)/],
     ['pins.css', /(^|[\s,>~])(#orbit \.sat|#orbit \.beam)([\s,:.[-]|$)/],
-    ['graph.css', /(^|[\s,>~])(\.node \.ring|\.node \.halo|\.running \.ring|\.waiting \.ring|#core \.arc|#core \.disc|#core\.running|\.link|#log \.live)([\s,:.[-]|$)/],
+    ['graph.css', /(^|[\s,>~])(\.node \.ring|\.node \.halo|\.node \.breath|\.running \.breath|\.waiting \.ring|#core \.arc|#core \.disc|#core\.running|\.link|#log \.live)([\s,:.[-]|$)/],
     ['tabs.css', /(^|[\s,>~])(#tabs \.dot)([\s,:.[-]|$)/],
     ['pipeline.css', /(^|[\s,>~])(\.jr\.new|\.jr\.chg|\.jr\.st-waiting\.chg)([\s,:.[-]|$)/],
     ['pipelines-dialog.css', /(^|[\s,>~])(\.pl-empty)([\s,:.[-]|$)/],
@@ -602,6 +603,7 @@ test('the loading rules carry no raw hex colors outside the two documented mocku
     'composer.css #mic i height 3px', 'composer.css #mic i width calc(var(--lvl, 0) * 100%)',
     'blocks.css .pn-btn height var(--ctl-min)', 'blocks.css .pn-btn min-height var(--ctl-min)', 'blocks.css .pn-btn padding 0 var(--gap)',
     'blocks.css .pn[data-status] .pn-h .pn-btn margin-left 12px', 'blocks.css .pn[data-status] .pn-h .pn-btn + .pn-step margin-left 0',
+    'pipeline.css .jr.chg::after width 3px', // the shadow-only pulse carrier copies the house row's 3px edge bar (jobs.css)
   ]);
   for (const [f, re] of fams) {
     const css = (await (await page.request.get(`/css/${f}`)).text()).replace(/\/\*[\s\S]*?\*\//g, ''); // comments carry no rules

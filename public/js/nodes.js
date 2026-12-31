@@ -24,6 +24,7 @@ export function addAgent(agent, at = Date.now()) {
   const g = el('g', { class: 'node' + fold, role: 'button', tabindex: 0 }, $('nodes'));
   el('circle', { class: 'halo', r: 50 }, g);
   el('circle', { class: 'ring', r: 38 }, g);
+  el('circle', { class: 'breath', r: 38 }, g); // the running-state stroke-4 twin of the ring, opacity-animated by the compositor (graph.css)
   const name = el('text', { y: 5 }, g);
   name.textContent = short(agent.name, 12);
   const sub = el('text', { class: 'sub', y: 72 }, g); // line 1, the model line: model · effort · context %; labels start below the selection reticle (r 58)
