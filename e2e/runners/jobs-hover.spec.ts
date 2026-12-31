@@ -23,7 +23,10 @@ test('a poll redraw keeps the hovered job row element and its hover styling', as
   await expect(block(page).locator('li.jr')).toHaveCount(2);
   expect(await row(page, h2).locator('.prog .bar i').evaluate((e) => e.style.width)).toBe('25%');
   const plain = await bgOf(page, h1);
-  await row(page, h1).hover();
+  // The row's exact center sits on the name column's resize handle for some runner-name widths
+  // (the handle's x follows the auto-width runner column), so hover the Job cell: clear of every
+  // handle regardless of the resolved column widths.
+  await row(page, h1).locator('.lab').hover();
   const hovered = await bgOf(page, h1);
   expect(hovered, 'the row under the pointer shows its hover styling').not.toBe(plain);
   // The live row nodes, remembered before the tick.
