@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { PORT as MAIN_PORT } from '../../playwright.config.ts';
 import { test, expect, uniq, tmp } from '../helpers.ts';
 import { writeServerConfigs } from '../runners-config-file.ts';
@@ -15,9 +16,12 @@ let server: ChildProcess | undefined;
 test.use({ baseURL: URL });
 
 test.beforeAll(async () => {
-  const data = tmp('api'), config = tmp('apicfg');
+  const data = tmp('api'), config = tmp('apicfg'), claude = tmp('apiclaude');
+  // settingsModel is the model of the Claude CLI's own settings.json: point CLAUDE_CONFIG_DIR at a fixture,
+  // or the answer depends on whether the machine's real ~/.claude has one (a CI runner has none).
+  writeFileSync(join(claude, 'settings.json'), JSON.stringify({ model: 'fake-model' }));
   writeServerConfigs(data);
-  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: config, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['src/server/server.ts'], { env: { ...process.env, PORT: String(PORT), XDG_DATA_HOME: data, XDG_CONFIG_HOME: config, CLAUDE_CONFIG_DIR: claude, JARVIS_FAKE_SDK: join(import.meta.dirname, '..', 'fake-sdk.ts') }, stdio: 'ignore' });
   await expect.poll(() => fetch(`${URL}/api/workspaces`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 });
 test.afterAll(async () => { if (server && server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; } });

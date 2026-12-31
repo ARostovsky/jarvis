@@ -106,7 +106,7 @@ test('resolve skip removes a waiting @add item and an item in line, with no agen
   expect(await call('pipeline_advance', { pipeline: pid, item: 'i3', resolve: 'skip' })).toContain('ok: i3 a -> skip');
   const status = await call('pipeline_status', { pid });
   expect(status).toContain('waiting, in start order:\n1. in line for step a: i2');
-  expect(status).not.toContain('x1');
+  expect(status).not.toMatch(/\bx1\b/); // exact token: a random pid can carry "x1" as a substring
   expect(status).toContain('| i3 | skipped |');
   await expect(row(page, pid, 'i3')).toHaveCount(0); // not in the active list; it shows among the finished items
   expect(agents(ws, `${pid}w`)).toHaveLength(1);
