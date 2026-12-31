@@ -56,7 +56,7 @@ test('the docs dialog top clamps below the tab band on a head drag and a stored 
   await page.mouse.move(hb.x + hb.width / 2, 0, { steps: 5 }); // the head dragged to the viewport top: the dialog stops under the band
   await page.mouse.up();
   await expect(view).toHaveCSS('top', `${bar}px`);
-  await view.locator('.dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await expect(view).toBeHidden();
   await page.evaluate(() => localStorage.setItem('jarvis.mdbox', JSON.stringify({ x: 40, y: 0, w: 900, h: 400 }))); // a stored box from above the band
   await page.reload();

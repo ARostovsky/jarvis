@@ -230,7 +230,7 @@ test('the md viewer paints the relative images of the opened md', async ({ page 
   test.skip(!(await imgs.count()), 'the opened md holds no image: the relative-src state is not held by the live data');
   await expect.poll(() => imgs.evaluateAll((ns) => Math.min(...ns.map((n) => (n as HTMLImageElement).naturalWidth))), { timeout: 30_000 }).toBeGreaterThan(0); // a relative src the resolver missed never sets src, so the img paints 0x0
   await bk.shoot(page, 'dialogs-mdview', page.locator('#mdview'));
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
@@ -265,14 +265,14 @@ test('the docs viewer restores its moved geometry after a reload', async ({ page
   await page.mouse.up();
   const moved = (await view.boundingBox())!;
   expect(moved.x).toBeGreaterThan(0); // the drag really moved the window
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await page.reload();
   await openLive(page, hit!.id); // the reload keeps the workspace; the wait inside rides out the replay
   await page.locator(`#log a[href="${href.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`).last().click(); // .last: the same href can name the file in more than one log line
   await expect(page.locator('#mdview[open]')).toBeVisible();
   expect(await view.boundingBox()).toEqual(moved); // the stored box came back, not the centered default
   await bk.shoot(page, 'dialogs-mdview-geometry', view);
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
@@ -310,7 +310,7 @@ test('the md viewer strip with several tabs', async ({ page }) => {
   const unread = await page.locator('#mdStrip .md-dot:not([hidden])').count();
   if (unread) await expect(page.locator('#mdSub')).toContainText('unread'); // a queued report of the live data rides the same strip as a dotted tab
   await bk.shoot(page, 'dialogs-mdview-strip', page.locator('#mdview'));
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
 });
 
