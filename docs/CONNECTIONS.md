@@ -263,7 +263,7 @@ Session budget (squad `limits.maxBudgetUsd`, default 50): the graceful stop. At 
 
 ![The status strip: the via line with the squad and connection, and the health dot](screenshots/status-bar.png)
 
-- The status bar shows `via <squad label> (connection name)` or `via <squad label> (Anthropic login)`; a click opens the squad picker.
+- The status bar shows `via <squad label> (connection name)` or `via <squad label> (Anthropic login)`; a click opens the Squads dialog (the same dialog as the Settings menu, its radio picking the squad of the open workspace).
 - The health dot shows the outcome of recent real runs through the connection of the open workspace, keyed by connection:
   - gray = nothing ran through it yet
   - green = last run ok

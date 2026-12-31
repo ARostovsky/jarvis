@@ -163,19 +163,13 @@
   </div>
 </dialog>
 
-<dialog id="squadPick" class="dlg">
-  <div class="dlg-head"><h3 class="dlg-title">Squad</h3><small id="squadPickSub" class="dlg-sub"></small><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div class="dlg-body dlg-scroll">
-  <div id="squadPickQ">Which squad should its agents use?</div>
-  <div id="squadPickList" role="radiogroup" aria-label="Squads"></div>
-  <div class="warnbar" id="squadPickWarn" hidden>Picking another squad stops all agents of this workspace. They start new sessions without their earlier conversation. Files and worktrees stay.</div>
-  </div>
-  <footer class="dlg-foot"><div class="dlg-left"></div><div class="dlg-right"><button type="button" id="squadPickCancel" class="btn">CANCEL</button><button type="button" id="squadPickApply" class="btn" disabled>APPLY</button></div></footer>
-</dialog>
-
 <dialog id="squads" class="dlg">
   <div class="dlg-head"><h3 class="dlg-title">Squads</h3><button type="button" class="dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div class="dlg-body"><div id="squadList" class="dlg-list"></div></div>
+  <div class="dlg-body">
+  <div id="squadListQ" hidden>Which squad should its agents use?</div>
+  <div id="squadList" role="radiogroup" aria-label="Squads" class="dlg-list"></div>
+  <div class="warnbar" id="squadWarn" hidden>Picking another squad stops all agents of this workspace. They start new sessions without their earlier conversation. Files and worktrees stay.</div>
+  </div>
   <footer class="dlg-foot">
   <div class="dlg-left"><span id="squadDirtyHint" class="dlg-count" hidden></span></div>
   <div class="dlg-right"><button type="button" id="squadCancel" class="btn" hidden>CANCEL</button><button type="button" id="squadClose" class="btn quiet">CLOSE</button><button type="button" id="squadSave" class="btn pri" hidden>SAVE CHANGES</button></div>

@@ -1,65 +1,38 @@
-/* The squad pickers and dialogs (plan 3.12): the status-bar squad picker first; the list and edit
-   dialogs build on the same row look. */
+/* The Squads dialog (plan 3.12): one dialog for both entries, the Settings menu and the via label of
+   the status bar; the edit dialog builds on the same row look. */
 
-/* the picker head (F9): the subtitle "Workspace X. Now: Y." sits on its own line under the title */
-#squadPick .dlg-head {
-  display: block;
-  height: auto;
-  padding: 14px 20px 10px;
-}
-#squadPick .dlg-head .dlg-sub {
-  display: block;
-  max-width: none;
-  margin-top: 1px;
-}
-#squadPick .dlg-head .dlg-x {
-  position: absolute;
-  top: 15px;
-  right: 20px;
-}
-#squadPickQ {
+/* the question line of the via entry: shown only while the radio picks the squad of a workspace */
+#squadListQ {
   flex: none;
   padding: 0 6px 10px;
   font-size: var(--fs-body);
   color: var(--text);
 }
-/* the picker rows (F9): bordered rows, the selected one carries the cyan border highlight */
-#squadPick .sp-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 6px 8px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
+/* the row text of the via entry picks like the radio does (F9): the whole row reads clickable */
+#squadList .sq-row.pick .sp-txt {
   cursor: pointer;
 }
-#squadPick .sp-row:hover {
+#squadList .sq-row.pick:hover {
   background: var(--cyan-a08); /* the one row-hover tier of every row list */
 }
-#squadPick .sp-row.sel {
+/* the selected row of the via entry carries the cyan border highlight (F9) */
+#squadList .sq-row.sel {
   border-color: var(--cyan);
   background: var(--cyan-a08);
 }
-#squadPick .sp-row input {
-  flex: none;
-  margin: 0;
-}
-#squadPick .sp-txt {
+#squadList .sp-txt {
   flex: 1;
   min-width: 0;
 }
-#squadPick .sp-name {
-  font: 600 var(--fs-body) var(--font-ui);
-  color: var(--text);
-}
-#squadPick .sp-sub {
+#squadList .sp-sub {
   margin-top: 1px;
   font-size: 12px;
   color: var(--muted);
 }
-#squadPick .sp-tag {
+/* the CURRENT tag of the via entry: rides the name of the squad the workspace uses now */
+#squadList .sp-tag {
   flex: none;
-  margin-left: auto;
+  margin-left: 10px;
   display: inline-flex;
   align-items: center;
   padding: 3px 8px 1px; /* Rajdhani caps sit above the line-box centre: the tilt drops them level */
@@ -70,11 +43,11 @@
   border: 1px solid var(--line);
   white-space: nowrap;
 }
-#squadPick .warnbar {
+#squads .warnbar {
   margin: 4px 6px 12px;
 }
 /* CHANGE AND RESTART wears the danger outline (F9): the restart stops live agents */
-#squadPick .btn.danger {
+#squads .dlg-foot .btn.danger {
   color: var(--fail-text);
   border-color: rgba(242, 120, 120, .6);
   background: transparent;

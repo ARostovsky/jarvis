@@ -575,15 +575,16 @@ test('the squad dialogs: the list footer, the edit footer, the pick footer', asy
   await expect(edit).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();
-  // the squad pick of the status strip: CANCEL and the disabled APPLY
+  // the via entry of the same dialog (pick mode): CANCEL and the disabled APPLY
   await page.locator('#via').click();
-  const pick = page.locator('#squadPick');
+  const pick = page.locator('#squads');
   await expect(pick).toBeVisible();
-  await expect(pick.locator('.dlg-foot #squadPickApply')).toBeDisabled();
+  await expect(pick.locator('.dlg-foot #squadSave')).toBeDisabled();
+  await expect(pick.locator('.dlg-foot #squadSave')).toHaveText('APPLY');
   await shot(page, 'buttons-squad-pick-27.png', pick.locator('.dlg-foot'));
-  await audit(page, 'buttons-squad-pick-27.png', '#squadPick .dlg-foot');
+  await audit(page, 'buttons-squad-pick-27.png', '#squads .dlg-foot');
   // the pick rows hover with the one row-hover wash of every row list (--cyan-a08), not the old --raised
-  const row = pick.locator('.sp-row').nth(1);
+  const row = pick.locator('.sq-row.pick').nth(1);
   if (await row.count()) {
     await row.hover();
     const wash = await page.evaluate(() => {

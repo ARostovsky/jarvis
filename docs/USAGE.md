@@ -118,7 +118,7 @@ Off by default. A mic button next to SEND turns speech into text with a local Wh
 
 - **Connections…** (the Settings menu at the top right) lists how agents reach an LLM: the built-in **Anthropic login** and the gateways you add, for example a company LiteLLM.
 - Every workspace runs on a **squad**: the role pool its Jarvis spawns from, the long-lived support agents (logists, which may run their own MCP servers from the squad's catalog), the skills its sessions may use, the built-in tools allow-list every role and logist runs on, the cost ceiling and the session limits. **Squads…** (Settings menu) lists the squads, marks the default and edits them through their General, Roles, Logists, Skills and Tools tabs; the New workspace form picks the squad with the default preselected.
-- The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the squad picker (the rows in name order, the current squad marked CURRENT).
+- The label `via <squad name>` at the bottom left shows the squad of the open workspace and the connection its arbiter uses; clicking it opens the Squads dialog (the same one as the Settings entry, the rows in name order, the current squad marked CURRENT, ADD SQUAD with an EDIT and a DUPLICATE on every row).
 - Changing the squad stops all agents of the workspace and starts new sessions without their earlier conversation (the files stay): Jarvis never continues a conversation under another provider.
 - Everything about the two dialogs, their files, their fields and their guards: [CONNECTIONS.md](CONNECTIONS.md).
 

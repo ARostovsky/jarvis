@@ -53,7 +53,7 @@ const GATEWAY = { id: 'shots-gw', name: 'Shots gateway', baseUrl: 'https://llm.e
 const connDlg = (page: Page) => page.locator('#connections');
 const squadsDlg = (page: Page) => page.locator('#squads');
 const editDlg = (page: Page) => page.locator('#squadEdit');
-const pickDlg = (page: Page) => page.locator('#squadPick');
+const pickDlg = (page: Page) => page.locator('#squads'); // the via entry of the one Squads dialog
 const store = async (page: Page) => (await page.request.get('/api/squads')).json();
 const openConnUi = async (page: Page) => {
   await page.goto('/');
@@ -284,7 +284,7 @@ test.describe(() => {
   });
 });
 
-// f9.png (F9 left): the squad picker from the status bar, the current squad checked and APPLY disabled;
+// f9.png (F9 left): the Squads dialog from the status bar (pick mode), the current squad checked and APPLY disabled;
 // no warning in this state (the mockup shows the amber one only on the right).
 test('squad picker with the current squad selected', async ({ page }) => {
   mkdirSync(dir!, { recursive: true });
@@ -295,17 +295,18 @@ test('squad picker with the current squad selected', async ({ page }) => {
   await page.locator('#via').click();
   await expect(pickDlg(page)).toBeVisible();
   // Earlier specs on a shared server can leave extra squads in the picker; count the named rows, not all rows.
-  const pickRow = (n: string) => pickDlg(page).locator('.sp-row', { hasText: n });
+  const pickRow = (n: string) => pickDlg(page).locator('.sq-row', { hasText: n });
   await expect(pickRow('Default squad')).toHaveCount(1);
   await expect(pickRow('Night crew')).toHaveCount(1);
-  // the rows sort by squad name (these two's order is pinned; other specs' squads may sit anywhere)
-  const names = await pickDlg(page).locator('.sp-name').evaluateAll((els) => els.map((e) => e.textContent));
+  // the rows sort by squad name (these two's order is pinned; other specs' squads may sit anywhere;
+  // the first child node of a name is the text itself, the CURRENT tag rides the same line)
+  const names = await pickDlg(page).locator('.sp-name').evaluateAll((els) => els.map((e) => e.childNodes[0]?.textContent));
   expect(names.indexOf('Default squad')).toBeLessThan(names.indexOf('Night crew'));
-  await expect(pickDlg(page).locator('.sp-row', { hasText: 'Default squad' }).locator('.sp-tag')).toHaveText('CURRENT'); // the chip rides its row wherever the sort put it
-  await expect(pickDlg(page).locator('.sp-row', { hasText: 'Default squad' }).locator('input[type="radio"]')).toBeChecked();
+  await expect(pickDlg(page).locator('.sq-row', { hasText: 'Default squad' }).locator('.sp-tag')).toHaveText('CURRENT'); // the chip rides its row wherever the sort put it
+  await expect(pickDlg(page).locator('.sq-row', { hasText: 'Default squad' }).locator('input[type="radio"]')).toBeChecked();
   await expect(pickDlg(page).locator('.warnbar')).toBeHidden(); // the current squad: no restart to warn about
-  await expect(pickDlg(page).locator('#squadPickApply')).toBeDisabled();
-  await expect(pickDlg(page).locator('#squadPickApply')).toHaveText('APPLY');
+  await expect(pickDlg(page).locator('#squadSave')).toBeDisabled();
+  await expect(pickDlg(page).locator('#squadSave')).toHaveText('APPLY');
   await pickDlg(page).screenshot({ path: join(dir!, 'f9.png') });
   await pickDlg(page).getByRole('button', { name: 'CANCEL' }).click();
 });
@@ -319,10 +320,10 @@ test('squad picker with another squad selected', async ({ page }) => {
   await open(page, name);
   await page.locator('#via').click();
   await expect(pickDlg(page)).toBeVisible();
-  await pickDlg(page).locator('.sp-row', { hasText: 'Night crew' }).locator('input[type="radio"]').check();
+  await pickDlg(page).locator('.sq-row', { hasText: 'Night crew' }).locator('input[type="radio"]').check();
   await expect(pickDlg(page).locator('.warnbar')).toBeVisible();
   await expect(pickDlg(page).locator('.warnbar')).toContainText('Picking another squad stops all agents of this workspace');
-  const apply = pickDlg(page).locator('#squadPickApply');
+  const apply = pickDlg(page).locator('#squadSave');
   await expect(apply).toHaveText('CHANGE AND RESTART');
   await expect(apply).toBeEnabled();
   await pickDlg(page).screenshot({ path: join(dir!, 'f9-warning.png') });
