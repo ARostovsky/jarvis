@@ -9,10 +9,11 @@ import { createWs, DATA, events, open, say, tab, tmp, uniq, callTool } from '../
 // horizontal strip of workspace-style tabs (the shared #tabs button rule, tabs.css): open documents
 // and unread report files are the same tabs, an unread one carries the amber dot, a click on it
 // serves the file (the serve dequeues it server-side), opens its pane and clears the dot. The pane
-// column is the one scroll region, the chevron, the cross, the footer Close and Escape dock
-// everything to the #docsPill corner pill, the registry is per workspace (a switch swaps, a switch
-// back restores), and an idle Escape reopens the docked docs. A re-sent report (same path, newer
-// mtime) re-fetches and re-renders the open pane in place, keeping its scroll.
+// column is the one scroll region, the chevron and Escape dock everything to the #docsPill corner
+// pill (a reopen always shows an open tab: the last one the user was on), the footer Close All
+// removes every open tab and closes the dialog with them, the registry is per workspace (a switch
+// swaps, a switch back restores), and an idle Escape reopens the docked docs. A re-sent report
+// (same path, newer mtime) re-fetches and re-renders the open pane in place, keeping its scroll.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const WIDE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAAAyCAIAAABET8urAAAAWElEQVR4nO3PAQ3AIADAMEAI2pGDrLv4k71VsM197viT9XXM2wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6x4XCwHqzxxZjQAAAABJRU5ErkJggg==', 'base64'); // 80x50: a known natural size the stretch assert reads
 const openLog = () => (existsSync(OPEN_LOG) ? readFileSync(OPEN_LOG, 'utf8') : '');
@@ -83,25 +84,25 @@ ${Array.from({ length: 40 }, (_, i) => `- filler ${i}`).join('\n')}
   expect(sb).toEqual(['auto', 'auto', true]);
   expect(openLog()).not.toContain(md); // no system-program round-trip for .md
   expect(page.context().pages()).toHaveLength(1);
-  // the dock seat: the chevron of the ask dock pattern, beside the close cross
+  // the head carries no close cross (it duplicated the minimize seat to its left): the chevron of
+  // the ask dock pattern is the head's one right-end button
+  await expect(page.locator('#mdview .dlg-head .dlg-x')).toHaveCount(0);
   const fold = await page.locator('#mdCollapse').evaluate((e) => {
     const s = e.querySelector('svg')!;
     const b = s.getBoundingClientRect(), r = e.getBoundingClientRect();
     return { w: b.width, in: b.x >= r.x && b.y >= r.y && b.right <= r.right && b.bottom <= r.bottom, sw: getComputedStyle(s).strokeWidth, d: s.querySelector('path')!.getAttribute('d') };
   });
-  const cross = (await page.locator('#mdview .dlg-x').boundingBox())!;
   const seat = (await page.locator('#mdCollapse').boundingBox())!;
   expect(fold.w).toBe(18);
   expect(fold.in).toBe(true);
   expect(fold.sw).toBe('2.4px');
   expect(fold.d).toBe('M6 9l6 6 6-6'); // chevron-down: the dialog folds down to the pill
-  expect(Math.abs((cross.x - 14) - (seat.x + seat.width)), 'the fold seat sits immediately left of the cross, one head gap').toBeLessThanOrEqual(1);
   const head = (await page.locator('#mdview .dlg-head').boundingBox())!;
-  expect(Math.abs((head.x + head.width - 14) - (cross.x + cross.width)), 'the cross is the head bar rightmost button, the 14px head padding from its edge').toBeLessThanOrEqual(1);
-  // the footer Close: the fourth closer, the word-labeled house button
+  expect(Math.abs((head.x + head.width - 14) - (seat.x + seat.width)), 'the fold is the head bar rightmost button, the 14px head padding from its edge').toBeLessThanOrEqual(1);
+  // the footer Close All: the word-labeled house button
   await expect(page.locator('#mdview .dlg-foot')).toBeVisible();
-  await expect(page.locator('#mdClose')).toHaveText('Close');
-  await page.locator('#mdview .dlg-x').click();
+  await expect(page.locator('#mdClose')).toHaveText('Close All');
+  await page.locator('#mdCollapse').click();
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPill')).toBeVisible(); // docked, not lost
   await expect(page.locator('#docsPillN')).toHaveText('1');
@@ -296,33 +297,68 @@ test('the chevron docks to the pill, the row keeps the Questions slot, and the r
   await expect(paneOf(page).locator('h1')).toHaveText('Docked');
   await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(150);
   expect(await view.boundingBox()).toEqual(b2);
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await page.locator('#askPill').click(); // clean the corner: answer the pending ask
   await page.locator('#askPanes .btn-pair button', { hasText: 'DENY' }).click();
   await expect(page.locator('#askPanes .ask-pane')).toHaveCount(0);
 });
 
-test('the four closers dock the same: the footer Close, the chevron, the head cross and Escape', async ({ page }) => {
+test('the dock closers dock the same: the chevron and Escape; the footer Close All takes everything down', async ({ page }) => {
   const dir = tmp('mdvc'), md = join(dir, `${uniq('v')}.md`);
   writeFileSync(md, `# Closers\n\n${Array.from({ length: 40 }, (_, i) => `- filler ${i}`).join('\n')}\n`); // long enough to hold a scroll position
   await wsSeeing(page, md);
   await chatLink(page, md).click();
   await expect(paneOf(page).locator('h1')).toHaveText('Closers');
   await page.locator('#mdPanes').evaluate((e) => { e.scrollTop = 60; });
-  for (const closer of ['#mdClose', '#mdCollapse', '#mdview .dlg-x']) {
-    await page.locator('#mdview[open]').waitFor();
-    await page.locator(closer).click();
-    await expect(page.locator('#mdview[open]')).toHaveCount(0); // docked, not lost
-    await expect(page.locator('#docsPill')).toBeVisible();
-    await expect(page.locator('#docsPillN')).toHaveText('1');
-    await page.locator('#docsPill').click(); // the reopen keeps the pane
-    await expect(paneOf(page).locator('h1')).toHaveText('Closers');
-  }
-  await page.keyboard.press('Escape'); // the non-modal stack close: the fourth closer
+  await page.locator('#mdCollapse').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0); // docked, not lost
+  await expect(page.locator('#docsPill')).toBeVisible();
+  await expect(page.locator('#docsPillN')).toHaveText('1');
+  await page.locator('#docsPill').click(); // the reopen keeps the pane
+  await expect(paneOf(page).locator('h1')).toHaveText('Closers');
+  await page.keyboard.press('Escape'); // the non-modal stack close: the second dock closer
   await expect(page.locator('#mdview[open]')).toHaveCount(0);
   await expect(page.locator('#docsPillN')).toHaveText('1');
   await page.locator('#docsPill').click();
-  await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(60); // the scroll came back through every close
+  await expect.poll(() => page.locator('#mdPanes').evaluate((e) => e.scrollTop)).toBe(60); // the scroll came back through both closes
+  // the footer Close All: every open tab goes, the dialog with them, the dock pill behind them
+  await page.locator('#mdClose').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+  await expect(page.locator('#docsPill')).toBeHidden();
+  await expect(stripTabs(page)).toHaveCount(0);
+});
+
+test('a pill reopen always shows an open tab: the last one the user was on, across minimize and restore cycles', async ({ page }) => {
+  const dir = tmp('mdvp'), one = join(dir, `${uniq('a')}.md`), two = join(dir, `${uniq('b')}.md`), three = join(dir, `${uniq('c')}.md`);
+  writeFileSync(one, '# One\n');
+  writeFileSync(two, '# Two\n');
+  writeFileSync(three, '# Three\n');
+  await wsSeeing(page, one, two, three);
+  for (const p of [one, two, three]) {
+    await chatLink(page, p).click();
+    if (p !== three) await page.locator('#mdCollapse').click(); // the centered dialog covers the chat: dock between links
+  }
+  await expect(paneOf(page).locator('h1')).toHaveText('Three'); // the newcomer is the active one
+  await tabOf(page, two).click(); // the middle tab becomes the last one the user was on
+  await expect(paneOf(page).locator('h1')).toHaveText('Two');
+  // two full minimize and restore cycles: the choice persists, never falling back to the first tab
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#mdCollapse').click();
+    await expect(page.locator('#mdview[open]')).toHaveCount(0);
+    await expect(page.locator('#docsPillN')).toHaveText('3');
+    await page.locator('#docsPill').click();
+    await expect(page.locator('#mdview[open]')).toBeVisible();
+    await expect(paneOf(page).locator('h1')).toHaveText('Two'); // the last tab the user was on
+    await expect(tabOf(page, two)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabOf(page, one)).toHaveAttribute('aria-selected', 'false');
+  }
+  // the Escape dock keeps it too
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+  await page.locator('#docsPill').click();
+  await expect(paneOf(page).locator('h1')).toHaveText('Two');
+  await page.locator('#mdCollapse').click(); // leave the dialog docked: a fresh page of the next test must not inherit it
+  await expect(page.locator('#docsPillN')).toHaveText('3');
 });
 
 test('the window geometry is global: it persists to localStorage, survives a reload, serves every workspace and clamps into the viewport', async ({ page }) => {
@@ -354,21 +390,21 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('jarvis.mdbox') ?? 'null'));
   expect(stored).toMatchObject({ x: moved.x, y: moved.y, w: moved.width, h: moved.height }); // the global key, no per-workspace suffix
   // a reload rebuilds the strip from the server registry, the geometry comes back from localStorage
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await page.reload();
   await page.waitForFunction('es.readyState === 1 && !replaying');
   await chatLink(page, one).click();
   await expect(view).toBeVisible();
   expect(await view.boundingBox()).toEqual(moved);
   // one setup for every workspace: the other workspace's first open restores the same box
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await tab(page, bName).click();
   await page.waitForFunction('es.readyState === 1 && !replaying');
   await chatLink(page, two).click();
   await expect(view).toBeVisible();
   expect(await view.boundingBox()).toEqual(moved);
   // a stored box from a bigger screen cannot park the dialog off-screen: the restore clamps into the viewport
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await page.evaluate(() => localStorage.setItem('jarvis.mdbox', JSON.stringify({ x: 5000, y: 4000, w: 3000, h: 2000 })));
   await page.reload();
   await page.waitForFunction('es.readyState === 1 && !replaying');
@@ -382,7 +418,7 @@ test('the window geometry is global: it persists to localStorage, survives a rel
   expect(clamped.x + clamped.width).toBeLessThanOrEqual(vp.width);
   expect(clamped.y + clamped.height).toBeLessThanOrEqual(vp.height);
   // a corrupt value keeps the centered defaults (defBox)
-  await page.locator('#mdview .dlg-x').click();
+  await page.locator('#mdCollapse').click();
   await page.evaluate(() => localStorage.setItem('jarvis.mdbox', 'not json'));
   await page.reload();
   await page.waitForFunction('es.readyState === 1 && !replaying');
@@ -664,6 +700,28 @@ test('a re-sent open file re-renders in place with its scroll kept, without any 
   await expect(page.locator('#docsPill')).not.toHaveClass(/unopened/);
 });
 
+test('a re-sent image report re-renders the pane with the new bytes, not the browser cached old image', async ({ page }) => {
+  const name = uniq('mvim');
+  const id = await createWs(page, name);
+  await open(page, name);
+  const shared = sharedOf(id);
+  mkdirSync(shared, { recursive: true });
+  const png = join(shared, `${uniq('i')}.png`);
+  const size = () => paneOf(page).locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth);
+  writeFileSync(png, PNG); // 1x1
+  await sendReport(page, id, png);
+  await page.locator('#docsPill').click();
+  await tabOf(page, png).click(); // served and opened
+  await expect.poll(size).toBe(1);
+  // the image changes and is sent again: the open pane re-renders, and its fresh img must fetch the
+  // new bytes (the img src carries the mtime it answers to, else the browser serves the cached old one)
+  writeFileSync(png, WIDE); // 80x50
+  await sendReport(page, id, png);
+  await expect.poll(size).toBe(80);
+  expect(seenFiles(id)).toEqual([baseName(png), baseName(png)]); // the re-render was a real serve
+  await expect(paneOf(page).locator('.md-miss')).toHaveCount(0); // no miss line: the load answered
+});
+
 test('a reload rebuilds the open strip and the unread tabs from the server registry', async ({ page }) => {
   const name = uniq('mvr');
   const id = await createWs(page, name);
@@ -717,8 +775,8 @@ test('an unread image report opens a plain img pane, its own serve the view', as
   await expect(page.locator('#mdview[open]')).toBeVisible();
   await tabOf(page, png).click();
   await expect(page.locator('#mdview[open]')).toBeVisible();
-  // a simple img pane: no markdown rendering, the local-file URL itself is the src
-  const img = paneOf(page).locator(`img[src="/api/local-file?path=${encodeURIComponent(png)}"]`);
+  // a simple img pane: no markdown rendering, the local-file URL itself is the src (plus the &v= mtime tag)
+  const img = paneOf(page).locator(`img[src^="/api/local-file?path=${encodeURIComponent(png)}"]`);
   await expect(img).toHaveCount(1);
   await expect(img).toHaveAttribute('alt', baseName(png));
   await expect.poll(() => img.evaluate((n) => (n as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -791,6 +849,17 @@ test('closing the dialog on the unread tabs alone re-shows the pill with the amb
   await expect(page.locator('#docsPill')).toHaveClass(/unopened/);
   await expect(page.locator('#docsPillN')).toBeHidden();
   await expect(page.locator('#docsPill')).toHaveAttribute('title', '1 sent report file to read');
+  // Close All closes the whole viewer even though the unread tab is server queue state, not a
+  // closable one: the dialog goes down, the pill keeps the dot, the queued tab survives it
+  await page.locator('#docsPill').click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  await page.locator('#mdClose').click();
+  await expect(page.locator('#mdview[open]')).toHaveCount(0);
+  await expect(page.locator('#docsPill')).toBeVisible();
+  await expect(page.locator('#docsPill')).toHaveClass(/unopened/);
+  await page.locator('#docsPill').click();
+  await expect(page.locator('#mdview[open]')).toBeVisible();
+  await expect(tabOf(page, report)).toHaveCount(1);
 });
 
 test('a report file the serve refuses keeps its dot lit on the open tab', async ({ page }) => {

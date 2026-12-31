@@ -1500,6 +1500,8 @@ test('docs-dialog-report.png: the matrix report open, the summary still unread b
   await expect(rep.locator('.md-dot')).toBeHidden();
   await expect(sum.locator('.md-dot')).toBeVisible(); // the unread dot of the summary
   await expect(page.locator('#mdSub')).toHaveText('1 open · 1 unread');
+  await expect(dlg.locator('.dlg-head .dlg-x')).toHaveCount(0); // no head close cross: the chevron is the head's one button
+  await expect(page.locator('#mdClose')).toHaveText('Close All');
   await page.mouse.move(1, 1);
   await dlg.screenshot({ path: out('docs-dialog-report.png') });
   await page.keyboard.press('Escape');

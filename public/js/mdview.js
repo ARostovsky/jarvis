@@ -11,8 +11,9 @@ import { barBottom } from './panelgeom.js';
 // #tabs button rule): open documents and unread report files are the same tabs, an unread one carries
 // the amber dot, one pane per open file, exactly one pane visible. A click on an unread tab serves
 // the file (the serve is the view, it dequeues it server-side), opens its pane and clears the dot.
-// The chevron, the head cross, the footer Close and Escape close the dialog to the #docsPill corner
-// pill without losing anything; the geometry is global: one box shared by every workspace,
+// The chevron and Escape close the dialog to the #docsPill corner pill without losing anything; the
+// footer Close All also removes every open tab and takes the dialog down with them; the geometry is
+// global: one box shared by every workspace,
 // persisted in localStorage at every drag and resize end. The registry is per workspace: a switch
 // swaps the strip and panes to the other workspace's own files (nothing is cleared), a reconnect on
 // the same workspace keeps everything. The registry itself lives on the server (the docs_* events of
@@ -54,10 +55,12 @@ drag(grip, (p, dx, dy) => ({ // the .dlg.wide clamp of dialog.css, kept inside t
 }));
 // A browser shrink re-clamps the open dialog below the band: the drag and restore clamps run on their own paths only.
 addEventListener('resize', () => { if (box && dlg.open) { box = { ...box, y: Math.max(box.y, barBottom()) }; apply(); } });
-// The head's dock-to-pill seat and the footer Close: the same close as the cross and Escape, the
-// files stay docked and the pill keeps their count (the ask dock pattern, ask.js).
+// The head's dock-to-pill seat: the same close as Escape, the files stay docked and the pill keeps
+// their count (the ask dock pattern, ask.js).
 fold.onclick = () => dlg.close();
-$('mdClose').onclick = () => dlg.close();
+// The footer Close All: every open tab goes, then the whole dialog with them. Unread report tabs
+// are server queue state, not closable here: the dialog still closes and the pill keeps their dot.
+$('mdClose').onclick = () => { for (const k of [...w.files.keys()]) removeDoc(k); if (dlg.open) dlg.close(); };
 
 // The server registry mirror: every strip change posts to /api/docs (the docs_* events of the log).
 // Fire-and-forget, with the server's own same-value guard keeping the journal lean. Keepalive carries
@@ -329,7 +332,13 @@ function reopen() {
   postOp(WS, { kind: 'docs_dlg', open: true });
   if (!box) ensureBox(); // unread files alone can show the pill before any open file set the geometry
   apply();
-  if (w.active != null) panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0;
+  if (w.files.size) {
+    // always an open tab: the only one, else the last one the user was on (the choice survives
+    // every minimize and restore; a defensive reselect also heals any stale active pointer)
+    if (!w.files.has(w.active)) w.active = [...w.files.keys()][0];
+    select(w.active, false);
+    panesBox.scrollTop = w.files.get(w.active)?.scroll ?? 0;
+  }
   syncPill();
 }
 pill.onclick = () => { if (!dlg.open) reopen(); };
@@ -347,7 +356,9 @@ onIdleEscape(() => {
 const isImage = (p) => /\.(png|jpe?g|webp|gif|svg|pdf)$/i.test(p);
 const imgPane = (abs, d) => {
   const img = document.createElement('img');
-  img.src = `/api/local-file?path=${encodeURIComponent(abs)}`;
+  // &v= the mtime this render answers to: a re-sent changed image must not come back from the
+  // browser's same-URL image cache (no-cache alone does not beat it), an unchanged one keeps its URL.
+  img.src = `/api/local-file?path=${encodeURIComponent(abs)}&v=${d.mtime}`;
   img.alt = abs.split('/').pop() ?? abs;
   img.loading = 'lazy';
   img.onerror = () => {

@@ -27,7 +27,7 @@
 /* the collapse control: the square icon-button look of .dlg-x (dlgkit.css) */
 #mdview .md-fold {
   flex: none;
-  margin: 0 0 0 auto; /* the seat pair sits at the head's right end, the ask dock pattern: the fold takes the free space, the cross stays the rightmost button of every head */
+  margin: 0 0 0 auto; /* the head's one right-end button (the ask dock pattern): the fold takes the free space, no close cross follows it */
   width: var(--icon-box);
   height: var(--icon-box);
   padding: 0;
@@ -51,9 +51,6 @@
 }
 #mdview .md-fold:hover {
   background: var(--selected);
-}
-#mdview .dlg-x {
-  margin-left: 0; /* the fold's auto margin already pushed the pair right, the cross must not add its own */
 }
 
 /* the strip: transparent, no band and no strip-wide rule; the tabs sit bottom-aligned 8px under the
