@@ -165,7 +165,8 @@ test.describe('with JARVIS_DEBUG_LOGS on', () => {
     await open(page, name);
     const mark = uniq('mark');
     await send('/api/say', { ws, text: ['bash echo hello', `say ${mark}`].join('\n') });
-    await expect(page.locator('#log div').filter({ hasText: mark })).toBeVisible();
+    // the user echo line (`⇐ user: ... say ${mark}`) carries the mark too: exclude it, assert the reply only
+    await expect(page.locator('#log div').filter({ hasText: mark, hasNotText: '⇐ user:' })).toBeVisible();
     await expect(page.locator('#log .tool').filter({ hasText: 'Bash' })).toBeVisible(); // tool calls stay shown, stored off or not
     await expect(page.locator('#log .cost').last()).toBeVisible();
     await expect(page.locator('#panels section.pn[data-panel="open-items"]')).toBeVisible(); // hidden by hand, shown anyway

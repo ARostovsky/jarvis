@@ -579,7 +579,8 @@ test('a wide panel tiles the card: every tile takes one grid column, a long text
   const txt = card.locator('.mt', { hasText: 'Long reason' }).locator('.txt');
   await expect(txt).toBeVisible();
   await expect(card.locator('.mt', { hasText: 'Long reason' }).locator('.more')).toBeVisible();
-  expect(await card.evaluate((c) => c.scrollWidth)).toBeLessThanOrEqual(await card.evaluate((c) => c.clientWidth) + 1);
+  const [scrollWidth, clientWidth] = await card.evaluate((c) => [c.scrollWidth, c.clientWidth]); // both widths from one node state: an SSE event can detach the card between two evaluates
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
   // a drag up a row in the grid reorders the tiles
   const tile = (l: string) => card.locator('.mt', { hasText: l });
   await tile('Cache used').hover();

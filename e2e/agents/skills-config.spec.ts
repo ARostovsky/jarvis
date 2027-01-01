@@ -102,7 +102,11 @@ test('GET /api/squads carries the catalog: the repo jarvis-skills plugin first, 
 test('the session skills option per role: the arbiter unions the jarvis-skills, a role narrows within the attached set, a logist gets none', async ({ page }) => {
   const ws = await newWs(page, uniq('skillsarch'));
   await say(page, ws, 'option skills', 'option plugins');
-  await expect.poll(() => texts(ws, 'arbiter')).toContain('skills=');
+  // the fake SDK answers each option line as its own text event, so both lines must be in before either parses
+  await expect.poll(() => {
+    const t = texts(ws, 'arbiter');
+    return t.includes('skills=') && t.includes('plugins=');
+  }).toBe(true);
   const arbiter = JSON.parse(texts(ws, 'arbiter').split('\n').find((l) => l.startsWith('skills='))!.slice('skills='.length));
   expect([...arbiter].sort()).toEqual([...new Set([...JARVIS_SKILLS, 'fakeplug:alpha', 'gamma'])].sort());
   // the user skills folder rides as a local plugin (skills.ts), so the bare name gamma resolves; the repo plugin stays arbiter-only
@@ -115,7 +119,11 @@ test('the session skills option per role: the arbiter unions the jarvis-skills, 
     await spawnUnder(role);
     const id = () => events(ws).find((e) => e.type === 'spawned' && e.agent.name === role)?.agent?.id;
     await expect.poll(() => id()).toBeTruthy();
-    await expect.poll(() => texts(ws, id()!).match(/skills=\[.*\]/)?.[0]).toBeTruthy();
+    // both option lines arrive as separate events; wait for both, the coder plugins parse below needs them
+    await expect.poll(() => {
+      const t = texts(ws, id()!);
+      return t.match(/skills=\[.*\]/)?.[0] && t.match(/plugins=\[.*\]/)?.[0];
+    }).toBeTruthy();
     return JSON.parse(texts(ws, id()!).match(/skills=(\[[^\n]*)/)![1]);
   };
   expect(await skillsOf('coder')).toEqual(['fakeplug:alpha']); // the role's own set, within the attached list
